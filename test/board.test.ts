@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { acceptRefusal, requestChangesPayload, requestChangesRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, pausedLine, pausedWorkFor, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, breakdownOf, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, pausedLine, pausedWorkFor, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
@@ -606,6 +606,12 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   const permInbox: Inbox = { ...emptyInbox, permissions: [{ run: "r1", request: "req1", role: "implementer", provider: "claude", model: null, ref: { issue: 191 }, agentId: "a1", subject: "git push", rule: "ask", pattern: null, at: "2026-12-06T11:00:00Z" }] };
   assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine({ inbox: permInbox })), { kind: "answer", label: "Answer", target: "apm" });
   assert.deepEqual(issuePrimaryAction(issue("Blocked"), K, engine()), { kind: "ready", label: "Ready", to: "PendingPick" });
+  // A task-breakdown parent waits on its children: neither Answer nor Ready.
+  assert.equal(issuePrimaryAction({ ...issue("Blocked", { blocker }), breakdown: { done: 1, total: 2 } }, K, engine()), null);
+  const checklist = "Split.\n\n## Children\n\n- [x] #11 A <!-- apm:child A -->\n- [ ] #12 B <!-- apm:child B -->\n- [ ] hand written #13\n";
+  assert.deepEqual(breakdownOf(checklist), { done: 1, total: 2 });
+  assert.equal(breakdownOf("No checklist."), null);
+  assert.equal(breakdownOf(null), null);
 
   // Paused work: Resume is the primary action, ahead of Blocked's Answer and Ready; the hold entry's words show on the card.
   const pausedHold: RuntimeEntry = { id: "h2", kind: "hold", at: "2026-12-06T11:00:00Z", by: "alice", reason: "release freeze", issue: 191, paused: true };
@@ -651,7 +657,7 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
     repo: "acme/widgets", number: 10, title: "PR", url: "https://github.com/acme/widgets/pull/10", author: "bot",
     column: "review", draft: false, changes: false, verdict: "pass", checks: "pass", state: "PendingReview",
     blocked: false, headSha: "abc1234", updatedAt: "2026-12-06T12:00:00Z", mine: false, selfApprove: null,
-    issues: [191], blocker: null, progress: null, agents: [], manual: false, ...over,
+    issues: [191], blocker: null, progress: null, agents: [], manual: false, conflicting: false, ...over,
   });
   const draftPr = mkPr({ number: 11, draft: true, state: "PendingDesign" });
   const reviewPr = mkPr({ number: 12, draft: false, column: "review" });

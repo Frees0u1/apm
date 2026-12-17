@@ -1,5 +1,5 @@
 // The engine's files in the repository's state directory (workflow/spec/engine.md). Everything here belongs to the
-// repository, not to an overseer session: `overseer claim` never moves these files.
+// repository, not to an supervisor session: `supervisor claim` never moves these files.
 //
 //   runs/<day>/<run>.json  one record per run (runs.mjs) by the UTC day it was admitted, rewritten atomically under a
 //                     per-run mutex; runs/active.json indexes the live and unrouted ones (state/files.mjs)

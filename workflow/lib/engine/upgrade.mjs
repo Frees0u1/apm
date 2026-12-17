@@ -1,5 +1,5 @@
 // Upgrade on restart, the engine state (docs/architecture-v3 section 18): no migrate command. The engine's first v3
-// tick upgrades the state directory once (state.json records the version) and the overseer reports what changed.
+// tick upgrades the state directory once (state.json records the version) and the supervisor reports what changed.
 import path from "node:path";
 import { DECISION_KINDS, dismissDecisions } from "./decisions.mjs";
 import { beginTurn, bindAgent, editBinding, readBinding } from "./implementers.mjs";
@@ -12,7 +12,7 @@ export { STATE_VERSION, assertStateVersion, INCOMPATIBLE_STATE_VERSION };
 const iso = (now) => new Date(now).toISOString();
 
 // Upgrades the engine's state directory to STATE_VERSION. Refuses a recorded version above the supported one.
-// Returns null when it already is; else the list of changes, which the "upgrade" event carries to the overseer's watch.
+// Returns null when it already is; else the list of changes, which the "upgrade" event carries to the supervisor's watch.
 export function upgradeState(dir, { now = Date.now(), maxVersion = STATE_VERSION } = {}) {
   if (typeof dir === "string") assertStateVersion(dir, { maxVersion });
   const state = stateOf(dir);

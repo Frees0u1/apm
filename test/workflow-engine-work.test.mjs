@@ -413,3 +413,15 @@ test("close: works on a paused issue, and on one with no PR and no binding", asy
   assert.equal((await workStep(bare, snap))[0].done, true);
   assert.ok(s.gh.log.some((c) => c[0] === "issue" && c[2] === "40"));
 });
+
+test("resume: a split parent (task breakdown) stays Blocked and starts nothing (#837)", async (t) => {
+  const s = setup(t);
+  requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
+  await workStep(s.engine, s.snap);
+  s.calls.length = 0;
+  s.snap.issues[0].body = "Split.\n\n## Children\n\n- [ ] #13 Part <!-- apm:child A -->";
+  requestWork(s.dir, { action: "resume", issue: 12, by: "alice" }, T0 + 1000);
+  assert.deepEqual(await workStep(s.engine, s.snap), [{ issue: 12, action: "resume", done: true }]);
+  assert.deepEqual(s.calls.map((c) => c[0]), ["comment"], "no state move");
+  assert.equal(impl.readBinding(filesState(s.dir), 12).replaceApproved, undefined, "no replacement turn");
+});

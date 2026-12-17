@@ -22,7 +22,7 @@
 //                               status: "initializing" | "running" | "idle" | "error" | "closed"
 //   status(handle)           -> one agent in list()'s shape, or null when the backend has no such agent
 //   lastTurn(handle)         -> { id?, text, at } | null, the final assistant turn (the first report source)
-//   send(handle, text, opts?) -> continues the agent with a message (re-ask for a report, overseer briefs)
+//   send(handle, text, opts?) -> continues the agent with a message (re-ask for a report, supervisor briefs)
 //   respondToPermission(handle, requestId, response)
 //                            -> answers a pending permission request ({ behavior: "allow" | "deny", message? })
 //   archive(handle)          -> archives the agent (after published; never autoArchive)
@@ -80,7 +80,7 @@ export function runTitle(run) {
 }
 
 // The workspace's name: one workspace per issue, `#183 <issue title>`; a PR without an issue `PR #198 <title>`; the rest
-// (the overseer, a run for neither) `No issue`. A title that changed upstream is set again on the next run.
+// (the supervisor, a run for neither) `No issue`. A title that changed upstream is set again on the next run.
 export const NO_ISSUE_KEY = "no-issue";
 export function workspaceTitle({ issue = null, pr = null, title = "" } = {}) {
   if (issue) return `#${issue}${title ? ` ${title}` : ""}`;

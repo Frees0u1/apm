@@ -200,3 +200,11 @@ test("no card for a Blocked issue that is Manual, paused, stalled, running, quot
   assert.equal(cards(dir).length, 0);
   assert.equal(decisions.allDecisions(dir).find((d) => d.key === "blocked:12").status, "dismissed");
 });
+
+test("a Blocked split parent (task breakdown) is explained: no card, not listed as unexplained (#837)", (t) => {
+  const { engine } = setup(t);
+  const parent = { ...issue(), body: "Tracker.\n\n## Children\n\n- [ ] #13 Part <!-- apm:child A -->" };
+  const s = { issues: [parent], prs: [] };
+  assert.deepEqual([blockedStep(engine, s), blockedStep(engine, s)], [[], []]);
+  assert.deepEqual(unexplainedBlocked({ config, issues: s.issues, prs: [], dir: engine.dir, now: NOW }), []);
+});

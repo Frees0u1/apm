@@ -13,6 +13,7 @@ import { readBinding } from "./implementers.mjs";
 import { listRuns, OPEN_STATES, OWNING_STATES } from "./runs.mjs";
 import { filesState } from "./state/index.mjs";
 import { readStalls } from "./stalls.mjs";
+import { filedChildren } from "./publisher.mjs";
 import { engineState , stateOf } from "./state/index.mjs";
 import { readQueue } from "./store.mjs";
 import { requestWork } from "./work.mjs";
@@ -52,6 +53,8 @@ export function blockedFacts({ config, issues, prs = [], dir, state = filesState
     const pr = prs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number)?.number ?? null;
     const mine = (x) => x.issue === i.number || (pr != null && x.pr === pr);
     if (paused.some((p) => p.issue === i.number)) continue;
+    // A split parent (task breakdown) is Blocked by the engine while its children are open: nothing to explain.
+    if (Object.keys(filedChildren(i.body)).length) continue;
     const b = readBinding(state, i.number);
     const issueRuns = runs.filter((r) => mine(r.ref ?? {}));
     const live = Boolean(b?.turn || b?.inbox?.length || queue.some((j) => mine({ issue: j.issue ?? null, pr: j.pr ?? null })) || issueRuns.some((r) => [...OWNING_STATES, ...OPEN_STATES].includes(r.state)));

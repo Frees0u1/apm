@@ -1,5 +1,6 @@
 import { type RepoEngineSnapshot } from "../shared/cards.ts";
 import type { Pr } from "../shared/contracts";
+import type { PrActKind } from "./applied.ts";
 import { inboxItems, queueOrder, type Inbox, type MergeQueue } from "../shared/panel.ts";
 import { placePrReview } from "../shared/review-placement.mjs";
 
@@ -96,7 +97,7 @@ export function reviewBadge(inboxes: readonly (Inbox | null | undefined)[]): num
 // Reconcile the server's PR list with live engine feeds (mergeQueue, runs, queued, noVerdict) via the shared
 // placement module. Live engine work or red CI can move a To review / Merging row into Agents revising, while
 // missing client-side binding/review facts never promote an already-revising row back into To review or Merging.
-export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column" | "draft" | "verdict" | "manual"> & Partial<Pick<Pr, "headSha" | "checks" | "blocked" | "state" | "changes" | "issues">>>(
+export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column" | "draft" | "verdict" | "manual"> & Partial<Pick<Pr, "headSha" | "checks" | "blocked" | "state" | "changes" | "issues" | "conflicting">> & { optimistic?: PrActKind }>(
   prs: readonly T[], engines: ReadonlyMap<string, Pick<RepoEngineSnapshot, "inbox" | "runs" | "queued">>,
 ): (T & { verifying?: boolean; reason?: string })[] {
   return prs.map((pr) => {
@@ -113,6 +114,7 @@ export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column"
       manual: pr.manual,
       managed,
       checks: pr.checks ?? "none",
+      conflicting: pr.conflicting,
       verdict: pr.verdict,
       approved: pr.column === "merge",
       changesRequested: pr.changes,
@@ -124,12 +126,16 @@ export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column"
         issues: pr.issues ?? [],
       } : null,
     });
+    // An approval just clicked is still behind in the engine's holds (awaiting-approval / stale-approval): keep the card
+    // in Merging until the server catches up; real failures or rework (revise / working) still demote it.
+    const optimisticApproval = pr.column === "merge" && (pr.optimistic === "approve" || pr.optimistic === "own") && placed.column === "review";
     const demoted = (pr.column === "review" && (placed.column === "revise" || placed.column === "working"))
-      || (pr.column === "merge" && placed.column !== "merge");
+      || (pr.column === "merge" && placed.column !== "merge" && !optimisticApproval);
     const column = demoted ? placed.column : pr.column;
     const verifying = placed.verifying || undefined;
-    if (column === pr.column && !verifying && !placed.reason) return pr;
-    return { ...pr, column, ...(verifying ? { verifying } : {}), reason: placed.reason };
+    const reason = optimisticApproval ? undefined : placed.reason;
+    if (column === pr.column && !verifying && !reason) return pr;
+    return { ...pr, column, ...(verifying ? { verifying } : {}), reason };
   });
 }
 export const reviewsWhileVerifying = reconcileReviews;

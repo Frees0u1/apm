@@ -77,7 +77,7 @@ export const decisionSchema = z.object({
     count: z.number().nullable().optional(),
     rule: z.string().nullable().optional(),
   }).nullable().optional(),
-  maintainerOnly: z.boolean(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
+  maintainerOnly: z.boolean(), notifyOverseer: z.boolean().optional(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
 });
 export const askQuestionOptionSchema = z.object({
   label: z.string(),
@@ -191,7 +191,17 @@ export const panelSchema = z.object({
   stale: z.boolean().nullable(),
   overseerMode: z.enum(["on", "recommend", "off"]).optional(),
   supervisorMode: z.enum(["idle", "copilot", "autopilot"]).optional(),
-  overseer: z.object({ id: z.string().nullable(), host: z.string().nullable(), since: z.string().nullable(), seen: z.string().nullable(), agentId: z.string().nullable(), online: z.boolean() }).nullable(),
+  overseer: z.object({
+    id: z.string().nullable(),
+    host: z.string().nullable(),
+    since: z.string().nullable(),
+    seen: z.string().nullable(),
+    agentId: z.string().nullable(),
+    online: z.boolean(),
+    authorizePending: z.boolean().optional(),
+    waiting: z.string().nullable().optional(),
+    previousAgentId: z.string().nullable().optional(),
+  }).nullable(),
   preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable(), command: z.string().nullable().optional() })) }).nullable(),
   profile: z.object({ name: z.string().nullable(), overrides: z.number() }),
   runtime: z.array(runtimeEntrySchema),
@@ -214,7 +224,7 @@ export const panelSchema = z.object({
   signals: z.number(),
   promotions: z.array(promotionSchema).default([]),
   relays: z.array(relaySchema).default([]),
-  // The standby overseer's last status (apm-flow overseer say), the engine's watch facts and the report rates per
+  // The standby supervisor's last status (apm-flow supervisor say), the engine's watch facts and the report rates per
   // role x provider x model (workflow/lib/engine/watch.mjs).
   narrative: narrativeSchema.nullable().default(null),
   watch: watchSchema.default({ at: null, digest: null, facts: [] }),
@@ -232,7 +242,7 @@ export const engineStatusSchema = z.object({
   panel: panelSchema.pick({ health: true, stale: true, overseerMode: true, supervisorMode: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
-  openDecisions: z.number(),
+  openDecisions: z.number(), // only the decisions routed to the supervisor (notifyOverseer is not false)
   counts: z.object({ runs: z.number(), waits: z.number() }),
 });
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
@@ -345,9 +355,15 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
     return { state: "quota", line: `quota: ${out.map(quotaText).join(", ")}${resumes ? ` · resumes ${clock(resumes, now)}` : ""}` };
   }
   if (mode !== "idle" && !p?.overseer?.online && (s.openDecisions > 0 || mode === "autopilot")) {
-    const detail = s.openDecisions > 0
-      ? `${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait`
-      : "re-authorize to start";
+    const waiting = p?.overseer?.waiting === "quota";
+    const pending = Boolean(p?.overseer?.authorizePending);
+    const detail = waiting
+      ? (pending ? "authorized · waiting for provider quota" : "waiting for provider quota")
+      : pending
+        ? "starting · authorization pending"
+        : s.openDecisions > 0
+          ? `${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait`
+          : "re-authorize to start";
     return { state: "overseer-missing", line: `no supervisor agent · ${detail}` };
   }
   return { state: "running", line: [tick, overseer, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
@@ -465,6 +481,9 @@ export function queueRowLine(q: Pick<MergeQueue, "prs"> | null | undefined, pr: 
 }
 export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
   r?.pr && role !== "implementer" ? `PR #${r.pr}` : r?.issue ? `#${r.issue}` : r?.pr ? `PR #${r.pr}` : role ?? "";
+// "<ref> <role>", or the role alone when the run has no issue or PR (refText would repeat it).
+export const runLabel = (r: z.infer<typeof ref> | undefined, role: string, sep = " ") => (r?.pr || r?.issue ? `${role}${sep}${refText(r, role)}` : role);
+export const actorText = (r: z.infer<typeof ref> | undefined, role: string, sep = " ") => (r?.pr || r?.issue ? `${refText(r, role)}${sep}${role}` : role.charAt(0).toUpperCase() + role.slice(1));
 
 /* ---------- Runs ---------- */
 
@@ -511,7 +530,7 @@ export type ConfigRow = { key: string; value: unknown; source: Source; editable:
 
 const GROUP_OF: [RegExp, ConfigGroup][] = [
   [/^dispatch\.(provider|providers)$|^providers\./, "Providers and policy"],
-  [/^dispatch\.roles\.|^overseer\./, "Roles and models"],
+  [/^dispatch\.roles\.|^supervisor\./, "Roles and models"],
   [/^dispatch\.(capacity|maxImplementers|backlog)/, "Capacity"],
   [/^quota\./, "Quota"],
   [/^review\./, "Review"],

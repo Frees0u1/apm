@@ -4,7 +4,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Animated, Text, View } from "react-native";
-import { ago, decideRpc, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
+import { actorText, ago, decideRpc, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
 import { Group, Meta, Row, Title, useAct } from "./Apm";
 import { Btn, InlineError, MONO, Skeleton, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue } from "./motion";
@@ -82,7 +82,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
     const tagged = (meta: string) => (multi ? [repo, meta].filter(Boolean).join(" · ") : meta);
     if (it.kind === "permission") {
       const q = it.ask;
-      const who = `${refText(q.ref, q.role)} ${q.role}`;
+      const who = actorText(q.ref, q.role);
       if (q.kind === "question" || q.rule === "question" || Boolean(q.question?.questions?.length)) {
         const questions = q.question?.questions?.length
           ? q.question.questions
@@ -213,7 +213,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       const f = d.facts;
       const facts = d.kind !== "rule-gap" && f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
       const rec = d.recommendation;
-      // One primary button (the overseer's recommendation when it made one) plus an "Other actions" menu.
+      // One primary button (the supervisor's recommendation when it made one) plus an "Other actions" menu.
       // Giving the work up is never the one-click answer: it sits under Other actions and asks to confirm.
       const primary = (rec && rec.option !== "drop" && d.options.find((o) => o.id === rec.option)) || d.options[0];
       const rest = d.options.filter((o) => o !== primary);
@@ -230,9 +230,9 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
         void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`);
       };
       const role = d.context?.role ?? null;
-      const refLabel = [refText(d.ref, role ?? undefined), d.title ?? null].filter(Boolean).join(" ");
+      const refLabel = [d.ref?.pr || d.ref?.issue ? refText(d.ref, role ?? undefined) : null, d.title ?? null].filter(Boolean).join(" ");
       const who = d.kind === "ask"
-        ? (d.title ? `${refLabel} · ${role ?? "worker"} asks` : `${refText(d.ref, role ?? undefined)} ${role ?? "worker"} asks`)
+        ? (refLabel ? `${refLabel} · ${role ?? "worker"} asks` : `${actorText(undefined, role ?? "worker")} asks`)
         : [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
       const idLine = [`decision ${d.id}`, d.run ? `run ${d.run}` : null].filter(Boolean).join(" · ");
       const failureLine = f?.failure ? ["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ") : null;
@@ -242,7 +242,6 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           meta={tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
           <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
             <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
-            {d.kind === "rule-gap" && d.context?.pattern ? <Meta text={`grant pattern: ${d.context.pattern}${d.context.count ? ` · denied ${d.context.count}×` : ""}${d.context.rule ? ` (${d.context.rule})` : ""}`} /> : null}
             {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
             {rec ? <RecommendationBubble rec={rec} options={d.options} /> : null}
             {orderedOptions.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}

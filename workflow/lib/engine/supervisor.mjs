@@ -346,7 +346,7 @@ export function buildSupervisorPanel(engine, snap, now = engine.now()) {
 
 // Runs one supervisor event evaluation pass inside the engine: selects events, reconciles leases, escalates stuck
 // items to the maintainer via `sendNotify`, and (in autopilot) queues a one-time verifier re-run for stale-target PRs.
-// Returns { state, fresh, alerts, reverified } to feed into `briefOverseer`.
+// Returns { state, fresh, alerts, reverified } to feed into `briefSupervisor`.
 export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now(), enqueueJob = null }) {
   const st = engineState(engine);
   const doc = st.doc("supervisor");

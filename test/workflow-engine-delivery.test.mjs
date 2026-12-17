@@ -95,6 +95,7 @@ test("contract: the prompt carries the schema and run id; implementers keep outb
   assert.ok(impl.includes(JSON.stringify(reportSchema())), "the full schema");
   assert.match(impl, /\.apm\/outbox\/r-41\/report\.md/);
   assert.match(impl, /Do not post your report on GitHub/);
+  for (const role of ["implementer", "verifier", "planner"]) assert.match(reportContract({ role, issue: 12, pr: 30 }, "r-1"), /repository-relative paths.*never put a local home path/);
   assert.match(reask("r-41"), /\.apm\/outbox\/r-41\/report\.md/);
   const ver = reportContract({ role: "verifier", issue: 12, pr: 30 }, "r-42");
   assert.match(ver, /"run": "r-42"/);
@@ -181,6 +182,86 @@ test("collect: a run without a recorded worktree says so in the sources checked"
   s.advance(30_000);
   await tick(s.engine);
   assert.deepEqual(runs.readRun(s.dir, r.run).delivery.checked, ["last message", "outbox (no worktree recorded for the run)"]);
+});
+
+test("collect: a report with a home path is re-asked on the same session with the category only, then collected once clean (#806)", async (t) => {
+  const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
+  const s = setup(t, { publisher: true, gh, prs: [openPr()] });
+  const r = await verifierRun(s);
+  const secret = "/Users/jdoe/private/worktree";
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, `Checked ${secret}/file.mjs; see src/file.mjs.`));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, r.run).state, "running");
+  assert.equal(s.mem.sent.length, 1);
+  assert.match(s.mem.sent[0].text, /^Your report was not published: .*home path/);
+  assert.ok(!s.mem.sent[0].text.includes("jdoe"), "the re-ask never echoes the private value");
+  assert.ok(!JSON.stringify(runs.readRun(s.dir, r.run).delivery).includes("jdoe"), "nor does the stored state");
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, "Checked src/file.mjs."));
+  s.advance(30_000);
+  await tick(s.engine);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "recorded");
+  assert.equal(got.delivery.published.comment, "posted");
+  const posted = gh.items.get(30).map((i) => i.body).join("\n");
+  assert.ok(posted.includes("src/file.mjs") && !posted.includes("jdoe"), "the sanitized report is what was posted");
+});
+
+test("collect: a planner's planned report with a home path is re-asked, then published as the plan (#806)", async (t) => {
+  const gh = fakeGh();
+  const s = setup(t, { publisher: true, gh });
+  const run = "pl1";
+  const made = runs.createRun(s.dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "planner", run }, s.engine.now()), s.engine.now());
+  runs.transition(s.dir, made.run, "starting", {}, s.engine.now());
+  const handle = s.mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "planner", "apm.run": run }, idempotencyKey: run });
+  runs.transition(s.dir, run, "running", { backend: handle, cwd: s.wt }, s.engine.now());
+  const planned = (details) => `${details}\n\n${planText().split("\n\n").slice(1).join("\n\n")}\n${block({ role: "planner", issue: 12, pr: null, status: "planned", next: "dispatch", run })}\n`;
+  s.mem.finish(run, planned("Plan for /Users/jdoe/private/repo, see src/x.mjs."));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, run).state, "running");
+  assert.ok(!s.mem.sent[0].text.includes("jdoe"));
+  s.mem.finish(run, planned("Plan for src/x.mjs."));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, run).state, "recorded");
+  const posted = gh.items.get(12).map((i) => i.body).join("\n");
+  assert.match(posted, /<!-- apm:plan -->/);
+  assert.ok(!posted.includes("jdoe"));
+});
+
+test("collect: a report that stays private after the re-asks is no_report with the category only (#806)", async (t) => {
+  const s = setup(t);
+  const r = await verifierRun(s);
+  for (let i = 0; i < 3; i++) {
+    s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, "Checked /Users/jdoe/private/file.mjs."));
+    s.advance(30_000);
+    await tick(s.engine);
+  }
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "no_report");
+  assert.equal(s.mem.sent.length, 2);
+  assert.ok(!JSON.stringify(got).includes("jdoe"), "no private value anywhere in the run");
+});
+
+test("collect: a private path in a report field is caught on the exact comment body (#806)", async (t) => {
+  const s = setup(t);
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run, summary: "ok in /Users/jdoe/x" }));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, r.run).state, "running");
+  assert.ok(!s.mem.sent[0].text.includes("jdoe"));
+});
+
+test("collect: a file:// link that the comment strips is no privacy re-ask (#806)", async (t) => {
+  const s = setup(t);
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, "See [log](file:///Users/jdoe/log.txt)."));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.deepEqual(s.mem.sent, []);
+  assert.equal(runs.readRun(s.dir, r.run).state, "reported");
 });
 
 test("publisher: posts the report with the run id, syncs the verdict label, archives the verifier; recorded (A3)", async (t) => {
@@ -496,7 +577,7 @@ test("PendingReview rule: what counts as covered", (t) => {
   assert.equal(pendingReviewJobs(e, snap([outside()], [{ number: 518, labels: names(["PendingReview"]) }]), []).length, 1);
   assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved] }), outside({ number: 524, headRefName: "fix/other" })], issues), []), [], "another open PR closes the issue too");
   assert.deepEqual(pendingReviewJobs(e, snap([outside({ reviewItems: [approved], closes: [] })], issues), []), [], "no closing reference: not linked");
-  // The newest verifier run went to a decision after the head commit: the overseer decides, no new verifier.
+  // The newest verifier run went to a decision after the head commit: the supervisor decides, no new verifier.
   assert.deepEqual(pendingReviewJobs(e, snap([openPr()]), [run("lost", { routed: { next: "decision" } })]), []);
   // ... unless the head moved after that run.
   assert.equal(pendingReviewJobs(e, snap([openPr(undefined, { headAt: "2026-12-06T09:50:00Z" })]), [run("lost", { routed: { next: "decision" } })]).length, 1);
@@ -714,6 +795,64 @@ test("publisher: a planner's split is filed by the engine in the parent's approv
   parent.body = "Adopt ESLint.";
   parent.labels = names(["Backlog", "Size:L"]);
   assert.deepEqual((await pub(run("p3"))).children.map((c) => c.state), ["Backlog", "Backlog", "Backlog"]);
+});
+
+test("publisher: a split parent goes Blocked (task breakdown) once its children are filed, and stays put when filing fails (#837)", async () => {
+  const { PLAN } = await import("./plan-helper.mjs");
+  const children = [
+    { key: "A", title: "First", body: "One.", size: "M", dependsOn: [] },
+    { key: "B", title: "Second", body: "Two.", size: "M", dependsOn: ["A"] },
+  ];
+  const plan = { ...PLAN, size: "L", children };
+  const run = (id) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText(plan) } });
+  for (const failAt of [null, 2, "paused"]) {
+    let fail = failAt;
+    const parent = { state: "open", labels: names([failAt === "paused" ? "Blocked" : "PendingPick", "Size:L"]), body: "Adopt it." };
+    const gh = fakeGh();
+    const moved = [];
+    const posted = [];
+    let next = 400;
+    gh.json = (...a) => {
+      if (a[0] === "api" && a[1] === "-X" && a[2] === "POST" && a[3] === "repos/{owner}/{repo}/issues") {
+        if (++next - 400 === fail) throw new Error("boom");
+        return { number: next, id: 9000 + next };
+      }
+      return a[0] === "api" && /issues\/325$/.test(a[1]) ? parent : null;
+    };
+    gh.gh = (...a) => {
+      if (a[2] === "PATCH" && /issues\/325$/.test(a[3])) parent.body = a[5].slice("body=".length);
+      return "";
+    };
+    gh.setState = (n, _group, state) => moved.push([n, state]);
+    const items = [];
+    gh.issueItems = () => items;
+    gh.comment = (n, body) => { posted.push(body); items.push({ body }); return ""; };
+    const store = { runtime: () => (failAt === "paused" ? [{ kind: "hold", paused: true, issue: 325 }] : []) };
+    const pub = makePublisher({ config, gh, store });
+    const blockers = () => posted.filter((b) => b.includes("apm:engine-blocked"));
+    if (typeof failAt === "number") {
+      await assert.rejects(pub(run("s-fail")), /boom/, "the failure leaves publish, so the step retries it");
+      assert.deepEqual(moved, [], "the parent keeps its state");
+      assert.equal(blockers().length, 0);
+      fail = null;
+      const out = await pub(run("s-retry"));
+      assert.equal(out.children.length, 1, "the retry files only the child left");
+      assert.deepEqual(moved, [[325, "Blocked"]]);
+    } else if (failAt === "paused") {
+      await pub(run("s-paused"));
+      assert.equal(blockers().length, 1, "a paused parent gets the breakdown comment too");
+    } else {
+      const out = await pub(run("s-ok"));
+      assert.deepEqual(moved, [[325, "Blocked"]]);
+      assert.equal(out.state, "Blocked");
+      assert.equal(blockers().length, 1);
+      assert.match(blockers()[0], /task breakdown/);
+      assert.match(blockers()[0], /<!-- apm:blocked -->/);
+      // Published again: no second comment.
+      await pub(run("s-again"));
+      assert.equal(posted.filter((b) => b.includes("apm:engine-blocked")).length, 1);
+    }
+  }
 });
 
 test("publisher: a plan published for a Blocked issue moves it to PendingPick, except while its work is paused", async () => {

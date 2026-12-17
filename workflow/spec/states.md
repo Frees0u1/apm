@@ -92,7 +92,7 @@ An issue qualifies when all of the following hold:
 - no open PR linked to it (branch `<branchPrefix><n>`);
 - trusted: opened by a maintainer or (with `identity: app`) the bot account, or its latest `labeled: Backlog` event came from one of them. Issues filed or labeled `Backlog` by strangers are never picked.
 
-Issues with the largest size label (the last `size` label in the catalog) are not auto-implemented; a planner splits them into child issues (section 1.2).
+Issues with the largest size label (the last `size` label in the catalog) are not auto-implemented; a planner splits them into child issues (section 1.2). Once the engine has filed every child, it moves the parent to `Blocked` with the reason `task breakdown` (an engine blocker comment carrying `<!-- apm:blocked -->` and `<!-- apm:engine-blocked -->`; the move is `planner-split-block` in [`workflow/lib/lifecycle.mjs`](../lib/lifecycle.mjs), along the existing edges into `Blocked`), so nothing starts it again. If filing fails part way, the parent keeps its state and the publish fails, so the engine publishes again until it succeeds (the report comment, the filed children and the blocker comment are never posted twice). A paused parent gets the blocker comment too, and `apm-flow work resume` leaves a parent with filed children `Blocked`. A `Blocked` issue whose body lists engine-filed children (`<!-- apm:child <key> -->`) is explained: it gets no unexplained-`Blocked` card, no `apm-flow doctor` warning, no `needsUser` entry and no push notification. The tracker sweep closes the parent and clears `Blocked` when every child is closed ([merge.md](merge.md)).
 
 Candidates rank by priority (catalog order, unlabeled last), then issue type (`issueTypes` order), then size (smaller first), then issue number (lowest first). Code: `backlogCandidates` in [`workflow/lib/protocol.mjs`](../lib/protocol.mjs).
 
@@ -178,7 +178,7 @@ Each tick, the engine reads signals from its snapshot (`maintainerJobs` in [`wor
 
 ### 3.3 Board reads
 
-The Paseo board reads each repository's engine state read-only. The APM panel calls `apm-flow engine panel --json` ([engine.md](engine.md), [design.md](../../docs/design.md) section 9). Card agent avatars read the state directory directly (`server/agents.ts`, [design.md](../../docs/design.md) section 2.6): `runs/active.json`, run records in `runs/<YYYY-MM-DD>/` (indexed days plus the last two: `ref.issue`, `ref.pr`, `role`, `state`, `backend.agentId`, `provider`, `times`), and `overseer.json` (`agent.agentId`, the filename `server/agents.ts` currently reads for the engine's supervisor agent). Any format change to these files must update the board reader and its tests in the same PR.
+The Paseo board reads each repository's engine state read-only. The APM panel calls `apm-flow engine panel --json` ([engine.md](engine.md), [design.md](../../docs/design.md) section 9). Card agent avatars read the state directory directly (`server/agents.ts`, [design.md](../../docs/design.md) section 2.6): `runs/active.json`, run records in `runs/<YYYY-MM-DD>/` (indexed days plus the last two: `ref.issue`, `ref.pr`, `role`, `state`, `backend.agentId`, `provider`, `times`), and `supervisor-session.json` (`agent.agentId`, the engine's supervisor agent; `server/agents.ts` falls back to the legacy `overseer.json` when the new file is absent). Any format change to these files must update the board reader and its tests in the same PR.
 
 ## 4. Blocker comment
 

@@ -1394,3 +1394,17 @@ test("review-fix (#703): open ask/paused/wait outranks inbox in implementerHoldO
   assert.deepEqual([retried.state, retried.routed], ["refused", "sync-main"]);
   assert.equal(impl.readBinding(filesState(dir), 12).inbox.length, 1);
 });
+
+test("trackerSweep closes a Blocked split parent when its last child closes, and clears its state (#837)", async () => {
+  const { trackerSweep } = await import("../workflow/lib/engine/merge.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sweep-"));
+  const issues = {
+    10: { number: 10, state: "open", labels: [{ name: "Blocked" }], body: `Split.\n\n## Children\n\n${box(11, "a")}${box(12, "b")}` },
+    11: { state: "closed", body: "" },
+    12: { state: "closed", body: "" },
+  };
+  const gh = trackerGh(issues);
+  assert.deepEqual(trackerSweep({ gh, dir, now: () => Date.now() }, { issues: [issues[10]] }), [10]);
+  assert.equal(issues[10].state, "closed");
+  assert.ok(gh.calls.includes("state 10"), "the state labels are cleared");
+});

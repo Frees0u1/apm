@@ -1,5 +1,5 @@
 // apm-flow say: the maintainer's instruction reaches the bound implementer through the engine's inbox, only from the
-// overseer or a maintainer's own gh login; no comment text is ever a relay.
+// supervisor or a maintainer's own gh login; no comment text is ever a relay.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

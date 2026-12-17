@@ -36,12 +36,13 @@ To add a feature:
 
 Both Tasks and Reviews show one collapsible lane per repository (in Board settings order; one section per repository on a phone). Each lane header shows the **engine chip**:
 
-- Engine state on this host: **Running**, **No new work**, **Draining (N left)**, **Paused**, **Paused (quota)**, **Off**, **Error**, **Supervisor missing**, or **Not set up**.
+- Engine state on this host: **Running**, **No new work**, **Draining (N left)**, **Paused**, **Paused (quota)**, **Off**, **Error**, **Supervisor missing** (in copilot mode only when an open decision is routed to the supervisor; maintainer-only quota prompts do not count), or **Not set up**.
 - Active profile, live run count, and how many items wait on you.
 
 Press the engine chip or the toolbar's **APM** segment to open the APM panel ([design.md section 9](design.md#9-the-apm-panel-architecture-v2)). It shows one repository at a time with:
 
 - **Engine:** State, last tick, host, GitHub rate limit, active profile, **Supervisor** mode switch (`idle`, `copilot`, `autopilot`), on/off menu (**Finish in-flight (no new work)**, **Drain**, **Stop now** with live-agent confirmation, **Resume**), plus **Retry now**, **Start supervisor**, and **Open supervisor**. Engine errors and failed preflight checks appear as banners above the columns.
+- **Outside-APM PRs handed back but blocked:** A PR on a non-agent branch in `PendingReview` with a merge conflict or red checks appears under **Needs you** with who acts (nobody syncs or fixes it for you) and a decision card: "I'll update the branch" or "Close the PR".
 - **Merge queue:** One row per PR that can merge now in queue order (stage icon, queue position, `queued <age>`, current step, head vs approved head, backoff attempts, `outside APM` or `duplicate of PR #n` tags), followed by merges from the last 15 minutes.
 - **Runs:** Filtered by **Active**, **Needs attention**, and **All 24 h** (50 at a time with **Show N more**). Opening a run shows its timeline, report source, **Retry**, **Cancel**, **Hand off** (when waiting for quota), and **Open conversation**.
 - **Providers, Runtime, Capacity:** Paseo usage (`usage.json`) with Pause/Resume; active pauses, holds, deferrals, and rules; per-role capacity meters with overrides marked.
@@ -51,7 +52,7 @@ Press the engine chip or the toolbar's **APM** segment to open the APM panel ([d
 
 **Board-only mode.** Without an engine, the board reads each repository's `.github/apm.example.yml` (or a committed legacy `.github/apm.yml`) and uses defaults otherwise. On a PR already Ready for review, **Accept** is refused so it never relabels a code review (except an accepted design whose move to `Working` failed, which retries the label move).
 
-**Installing and updating on Paseo.** GitHub installations require Node.js 22.6+ and `npm` on the Paseo daemon's `PATH`. Run `paseo plugin update apm --yes` after a merge (see [.github/apm/post-merge.md](../.github/apm/post-merge.md)), or pass `--ref v<version>` to `paseo plugin install` / `paseo plugin update apm` to pin a release tag.
+**Installing and updating on Paseo.** GitHub installations require Node.js 22.6+ and `npm` on the Paseo daemon's `PATH`. After a merge, follow the **Hot-Update** or **Formal Release Deployment** checklist in [.github/apm/post-merge.md](../.github/apm/post-merge.md): run `paseo plugin update apm --yes` (or pass `--ref v<version>` for a formal release) and `paseo plugin reload apm`, update user-scope skills for every configured provider, reinstall hooks for hook-capable providers (such as `claude`), and verify with `apm-flow doctor` and `apm-flow engine status`.
 
 ### Live updates and notifications (webhook)
 
@@ -111,8 +112,9 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
   - No state, `Triage`, `Backlog` → **Ready** (`PendingPick`).
   - `PendingPick` → **Start now** (or **Open agent** if already running; `apm.work.start` checks `apm-flow admit` and handles `alreadyRunning: true` with a dialog).
   - `Working` → **Open agent**; `PendingDesign` → **Review design**; `PendingReview` → **Review**; `Blocked` → **Answer** (or **Ready** if nothing waits).
+  - A `Blocked` split parent (reason `task breakdown`, set by the engine after a planner's split) stays in the `Blocked` column with a **Task breakdown** chip and `done/total` child progress read from its tracker checklist, and has no primary button and no push notification. The engine closes it when the last child closes.
   - Paused work → **Resume** (ahead of other buttons). **Pause** and **Close** sit before the primary button and call `apm.work.pause|resume|close` (`apm-flow work pause|resume|close`, see [workflow.md](workflow.md#session-recovery)); closing shows `Closing, asked by …` with no action buttons.
-- **Progress and queued jobs:** Managed PRs show a muted pipeline line (`Plan ✓ · Reviewer 1/2 · Handover #2 (self-review ✓) · CI ✓ · Verifier ✓ · Ready to approve`) with hover details. Queued jobs from `queue.json` show a muted reason line (`Queued revise · capacity: …`, `+n more` when multiple).
+- **Progress and queued jobs:** Managed PRs show a muted pipeline line (`Plan ✓ · Reviewer 1/2 · Handover #2 (self-review ✓) · Ready to approve`) with hover details; CI and the verdict are the row's own chips. Why nothing runs on a card or row is one chip, never a prose line: `Waiting for CI`, `Waiting for capacity`, `Waiting for quota`, `Held`, `Paused`, `Closing`, `Conflict` (`Conflict · queued` with an engine job waiting), `Queued`. Each has an icon and the status color, and its tooltip and accessibility label carry the full reasons (`shared/waiting.ts`; a PR conflict beats a queued job, which beats CI, and a paused or closing issue beats a queued job, which beats the Start now refusal). The chip springs in and fades out on `glide`, replays when the reason changes, and keeps only the fade under reduce motion.
 - **Agent avatars:** PR cards and active/Working Tasks cards show provider avatars (Claude, Codex, agy, or neutral) with role badges, Docker-style names, pulsing rings while running, and dashed rings when waiting for input. Tapping an avatar opens its profile and **Open conversation** (falling back to the supervisor if the conversation is gone).
 
 <picture>
@@ -125,7 +127,7 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
 
 The **Stats** segment shows spend for one repository over `24h`, `7d` (default), `30d`, or `All`: estimated cost, active time, runs, tokens, **By role**, and **By issue** (5 first, **Show more** adds 25). Expanded PR summaries end with an **Agents** section for that PR and its linked issue.
 
-The board server runs bundled `bin/apm-flow.mjs stats --json` ([overseer.md](overseer.md)) in a local checkout (from Settings → **Agent statistics**, else `apm-flow repos`, else a Paseo workspace), caches results for 2 minutes, and reads that checkout's `.github/apm.example.yml` and your active local profile (`worktreeDir`, `stats.prices`). Costs are API list-price estimates, not a bill, and Antigravity (`agy`) runs are not counted.
+The board server runs bundled `bin/apm-flow.mjs stats --json` ([running-agents.md](running-agents.md)) in a local checkout (from Settings → **Agent statistics**, else `apm-flow repos`, else a Paseo workspace), caches results for 2 minutes, and reads that checkout's `.github/apm.example.yml` and your active local profile (`worktreeDir`, `stats.prices`). Costs are API list-price estimates, not a bill, and Antigravity (`agy`) runs are not counted.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/stats-wide-dark.png">

@@ -17,12 +17,12 @@ test("stats view: totals, roles in the kit's order, issues by cost with No issue
   const runs = [
     run({ role: "verifier", issue: 3, costUsd: 5 }),
     run({ role: "implementer", issue: 1, costUsd: 2 }),
-    run({ role: "overseer", costUsd: 0.5 }),
+    run({ role: "supervisor", costUsd: 0.5 }),
     run({ role: "implementer", issue: 2, costUsd: 9, unpriced: ["mystery"] }),
     run({ role: "reviewer", issue: 3, costUsd: 1 }),
   ];
   const v = statsView(runs, { offset: 0, limit: 2 });
-  assert.deepEqual(v.byRole.map((r) => r.key), ["overseer", "implementer", "verifier", "reviewer"]);
+  assert.deepEqual(v.byRole.map((r) => r.key), ["supervisor", "implementer", "verifier", "reviewer"]);
   assert.equal(v.totals.runs, 5);
   assert.equal(v.totals.costUsd, 17.5);
   assert.equal(v.unpriced, true);
@@ -59,7 +59,7 @@ test("stats formats: the CLI's tokens, time and cost, with <$0.01 and the partly
 function fake(over: Partial<StatsDeps> = {}, workspaces: string[] = ["/work/acme-wt"]) {
   let clock = 1_000_000;
   const calls = { run: [] as string[], list: 0, titles: [] as number[][] };
-  const out = JSON.stringify({ since: "2026-11-28T00:00:00.000Z", runs: [run({ issue: 1, costUsd: 3 }), run({ issue: 2, pr: 8, role: "verifier" }), run({ role: "overseer" })] });
+  const out = JSON.stringify({ since: "2026-11-28T00:00:00.000Z", runs: [run({ issue: 1, costUsd: 3 }), run({ issue: 2, pr: 8, role: "verifier" }), run({ role: "supervisor" })] });
   const deps: StatsDeps = {
     settings: async () => ({ repos: ["acme/widgets"], statsCheckouts: {} }),
     remoteOf: async (dir) => (dir.startsWith("/work/acme") ? "Acme/Widgets" : null),

@@ -1,5 +1,5 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices";
-import { blockedLabel, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
+import { blockedLabel, breakdownOf, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic";
 import { checkRepo, gh, ghJson, reposOf, whoami } from "./gh";
@@ -28,7 +28,7 @@ const toIssue = (repo: string, config: Workflow, i: RawIssue): Issue => {
   const state = stateOf(config.stateLabels, i.labels);
   const type = (typeof i.issueType === "string" ? i.issueType : i.issueType?.name) || null;
   return {
-    repo, number: i.number, title: i.title, url: i.url, state, updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, agents: [],
+    repo, number: i.number, title: i.title, url: i.url, state, updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, breakdown: null, agents: [],
     // The stage chip of a PendingDesign card says "Design" (client Screen.tsx): a mode label of that name would repeat it.
     chips: issueChips(i.labels.map((l) => l.name), type, config.labels, state?.toLowerCase() === "pendingdesign" ? "Design" : null),
     manual: i.labels.some((l) => l.name === MANUAL_LABEL),
@@ -55,7 +55,7 @@ export async function listIssues() {
   const blocked = blockedLabels[0] ?? null;
   // Each repository's own states, so the board folds columns and checks moves per issue.
   const repoStates = Object.fromEntries(workflows.flatMap((w) => (w.status === "fulfilled" ? [[w.value.repo, w.value.workflow.stateLabels]] : [])));
-  // Agent avatars (docs/design.md 2.6): current and archived overseer ledgers on this host, for every open issue.
+  // Agent avatars (docs/design.md 2.6): current and archived supervisor ledgers on this host, for every open issue.
   const overseers: { repo: string; agentId: string }[] = [];
   for (const repo of repos) {
     if (!merged.items.some((i) => i.repo === repo)) continue;
@@ -80,6 +80,7 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
     await Promise.all(issues.filter((i) => blocked && i.state === blocked).map(async (i) => {
       const s = byNum.get(i.number);
       i.unblockTo = unblockTarget(config);
+      i.breakdown = breakdownOf(s?.body);
       if (s?.complete) {
         i.context = bodyExcerpt(s.body);
         const comments = s.items.map((c) => ({ body: c.body, author: c.login ? { login: c.login } : null, createdAt: c.at, url: c.url || i.url }));
@@ -90,6 +91,7 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
       type Comment = { body: string; author: { login: string } | null; createdAt: string; url: string };
       const { comments, body } = await ghJson<{ comments: Comment[]; body: string }>(["issue", "view", String(i.number), "-R", repo, "--json", "comments,body"]);
       i.context = bodyExcerpt(body);
+      i.breakdown ??= breakdownOf(body);
       const hit = blockerOf(comments, marker);
       i.blocker = hit && { body: hit.body, author: hit.author?.login ?? "ghost", createdAt: hit.createdAt, url: hit.url };
     }));
@@ -102,6 +104,7 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
     type Comment = { body: string; author: { login: string } | null; createdAt: string; url: string };
     const { comments, body } = await ghJson<{ comments: Comment[]; body: string }>(["issue", "view", String(i.number), "-R", repo, "--json", "comments,body"]);
     i.context = bodyExcerpt(body);
+    i.breakdown = breakdownOf(body);
     i.unblockTo = unblockTarget(config);
     const hit = blockerOf(comments, marker);
     i.blocker = hit && { body: hit.body, author: hit.author?.login ?? "ghost", createdAt: hit.createdAt, url: hit.url };
@@ -169,7 +172,7 @@ export async function listPrs() {
     if (w.status === "rejected") throw w.reason;
     return repoPrs(repo, w.value.workflow, me);
   })));
-  // Agent avatars (docs/design.md 2.6): current and archived overseer ledgers on this host, for every open PR.
+  // Agent avatars (docs/design.md 2.6): current and archived supervisor ledgers on this host, for every open PR.
   const overseers: { repo: string; agentId: string }[] = [];
   for (const repo of repos) {
     if (!merged.items.some((p) => p.repo === repo)) continue;
@@ -287,6 +290,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       issues,
       agents: [],
       manual: isManual,
+      conflicting: sp?.mergeable === "CONFLICTING",
     };
   }));
 }
@@ -478,7 +482,8 @@ export async function noticeSnapshot(repo: string): Promise<Snapshot> {
         ...(v ? { verdictAt: v.at, verdictRun: v.run } : {}),
       };
     }),
-    blocked: issues.filter((i) => blocked && i.state === blocked).map((i) => ({
+    // A split parent waits on its children: no notification.
+    blocked: issues.filter((i) => blocked && i.state === blocked && !i.breakdown).map((i) => ({
       number: i.number, title: i.title, at: i.blocker?.createdAt ?? i.updatedAt,
       needed: neededLine(i.blocker?.body ?? null),
     })),

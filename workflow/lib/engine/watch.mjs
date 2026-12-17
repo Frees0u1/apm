@@ -1,5 +1,5 @@
-// What the standby overseer watches (docs/architecture-v3 section 9): facts the engine computes from its own state on
-// every tick, deterministically, so the overseer never has to read transcripts or diffs to see where the line is stuck.
+// What the standby supervisor watches (docs/architecture-v3 section 9): facts the engine computes from its own state on
+// every tick, deterministically, so the supervisor never has to read transcripts or diffs to see where the line is stuck.
 // Stalls (stalls.mjs) are facts that already have a decision; these are observations that may need one:
 //
 //   stall         a recorded stall (stalls.json), with its reason
@@ -10,16 +10,19 @@
 //   decision      an open decision nobody answered for an hour
 //   permission    a permission request pending for an hour
 //   ci-red        a PR whose current head has failed checks while no implementer turn runs or waits for it
+//   conflict      an open outside-APM PR in PendingReview (or approved) that conflicts with the default branch
 //   no-report     a role x provider x model whose runs over the last 7 days ended without a report (no_report, lost)
 //                 at least a third of the time, over at least 4 runs
-//   merged        a PR merged in the last hour (the overseer tells the maintainer)
-//   upgraded      the state was upgraded to v3 in the last day and something changed (upgrade.mjs; the overseer reports it)
+//   merged        a PR merged in the last hour (the supervisor tells the maintainer)
+//   upgraded      the state was upgraded to v3 in the last day and something changed (upgrade.mjs; the supervisor reports it)
 //
 // watch.json { v: 1, at, digest, facts: [{ key, kind, issue, pr, text, since }] }. `digest` changes only when the set of
-// facts changes, so the overseer's 30-minute check wakes it only when something is new (overseer.mjs).
+// facts changes, so the supervisor's 30-minute check wakes it only when something is new (supervisor-agent.mjs).
 import crypto from "node:crypto";
 import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
+import { runtimeGates } from "./admit.mjs";
+import { outsideBlock } from "./outside-blocked.mjs";
 import { bindingRunId } from "./permissions.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
@@ -117,7 +120,11 @@ export function computeWatch(engine, snap, now = engine.now()) {
       if (!since || now - since < lim.idleHours * HOUR || covered(ref.issue, ref.pr)) continue;
       add({ key: `idle:${item.i ? "issue" : "pr"}-${x.number}`, kind: "idle", ...ref, text: `${item.i ? `#${x.number}` : `PR #${x.number}`} has been ${labelsOf(x).find((l) => WATCHED_LABELS.includes(l))} for ${ago(now - since)} with nothing running on it`, since: new Date(since).toISOString() });
     }
+    const held = engine.store ? runtimeGates(engine.store).held : [];
     for (const p of snap.prs) {
+      if (outsideBlock(p, snap, engine.config, held) === "conflict") {
+        add({ key: `conflict:${p.number}:${p.headRefOid}`, kind: "conflict", pr: p.number, text: `PR #${p.number} conflicts with the default branch at head ${String(p.headRefOid).slice(0, 7)}; it is outside APM, so nobody syncs it`, since: p.headSeenAt ?? null });
+      }
       if (ciState(p) !== "red") continue;
       const b = bindings.find((x) => x.pr === p.number);
       const busy = live.some((r) => r.role === "implementer" && (r.ref?.pr === p.number || (b && r.ref?.issue === b.issue))) || (b && (b.turn || b.wait || b.inbox?.length));
@@ -151,7 +158,7 @@ export function updateWatch(engine, snap, now = engine.now()) {
   return watch;
 }
 
-// Narrative: what the overseer last told the maintainer (apm-flow overseer say), shown on the board's APM panel.
+// Narrative: what the supervisor last told the maintainer (apm-flow supervisor say), shown on the board's APM panel.
 export const readNarrative = (dir) => stateOf(dir).doc("narrative").get();
 
 // { now, stuck, needs }: three plain-language parts (what runs now / what is stuck and why / what the maintainer needs

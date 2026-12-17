@@ -36,17 +36,6 @@ export function queuedJobsFor(queued: readonly QueuedJob[] | null | undefined, r
   return (queued ?? []).filter((j) => (ref.pr != null && j.pr === ref.pr) || (ref.issue != null && j.issue === ref.issue));
 }
 
-// One line for a card, `Queued revise · <reasons>`; `detail` (tooltip / accessibility label) names every job in full.
-export function queuedLine(jobs: readonly QueuedJob[]): { text: string; detail: string } | null {
-  if (!jobs.length) return null;
-  const words = jobs.map((j) => {
-    const what = `Queued ${j.phase ?? j.role ?? "job"}`;
-    const why = j.reasons.length ? j.reasons.join("; ") : "waiting for a tick";
-    return { short: `${what} · ${why}`, full: `${what} · ${why}${j.selfClearing ? "; resumes by itself" : ""}` };
-  });
-  return { text: words.length > 1 ? `${words[0].short} (+${words.length - 1} more)` : words[0].short, detail: words.map((w) => w.full).join("\n") };
-}
-
 // A repository uses the kit's workflow when it has all seven kit state labels.
 export const isKitWorkflow = (states: readonly string[]) => KIT_STATES.every((s) => states.includes(s));
 
@@ -147,7 +136,7 @@ export const pausedLine = (e: Pick<RuntimeEntry, "by" | "reason" | "closing" | "
 
 // The primary button for an issue card, or null when the repository or the card's state is outside the kit's workflow.
 export function issuePrimaryAction(
-  issue: Pick<Issue, "repo" | "number" | "state" | "blocker">,
+  issue: Pick<Issue, "repo" | "number" | "state" | "blocker"> & { breakdown?: Issue["breakdown"] },
   states: readonly string[],
   engine?: RepoEngineSnapshot | null,
 ): PrimaryAction | null {
@@ -172,6 +161,7 @@ export function issuePrimaryAction(
     case "PendingReview":
       return { kind: "review", label: "Review" };
     case "Blocked": {
+      if (issue.breakdown) return null; // a split parent: its children carry the work
       const hasBlocker = Boolean(issue.blocker);
       const hasEngineWait = hasIssueEngineWait(engine?.inbox, issue.number);
       if (hasBlocker || hasEngineWait) {

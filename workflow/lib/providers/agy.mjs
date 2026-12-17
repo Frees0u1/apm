@@ -85,7 +85,7 @@ export const AGY_RULES = {
   "paseo-plugin": ["command(paseo plugin)"],
   admin: [],
 };
-// agy: an agent other than the overseer never puts an issue in PendingPick or Backlog (a regex rule reads the whole line).
+// agy: an agent other than the supervisor never puts an issue in PendingPick or Backlog (a regex rule reads the whole line).
 export const AGY_APPROVE_WORK_DENY = [
   "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)",
   "command(regex:.*apm-flow issue-state [^ ]+ (PendingPick|Backlog)( .*)?)",

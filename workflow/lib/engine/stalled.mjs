@@ -1,11 +1,11 @@
 // The two decisions (docs/architecture-v3 section 10), opened from the stall facts (stalls.mjs) and applied by route():
 //   stalled              every recorded stall: `retry` (the same implementer session, the merge, or a fresh run of the
 //                        role), `fresh` (an implementer's new session on the same model, without the old conversation),
-//                        `hold` (a runtime hold on the target) or `drop` (give the work up, drop.mjs). The overseer
+//                        `hold` (a runtime hold on the target) or `drop` (give the work up, drop.mjs). The supervisor
 //                        answers `retry` of a session that exists (an implementer, a merge) and `hold`; every option that
-//                        starts a new agent or gives the work up is the maintainer's only (the overseer may recommend).
+//                        starts a new agent or gives the work up is the maintainer's only (the supervisor may recommend).
 //   implementer-handoff  a stall that only a model change can end (the pinned provider is gone): move the issue to
-//                        another model, or wait. Maintainer-only; the overseer may recommend an option.
+//                        another model, or wait. Maintainer-only; the supervisor may recommend an option.
 // A quota wait is never a stall: the run waits in place until the quota returns, unless the maintainer hands it off
 // (control.mjs handOffRun).
 // One decision per stall (its key names the stall and when it was recorded); a stall that is lifted or whose work closed
@@ -22,6 +22,7 @@ import { allDecisions, dismissDecisions, markApplied, overseerModeOf, reopenDeci
 import { requestDrop } from "./drop.mjs";
 import { approveReplacement, freshSession, moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
 import { prLink } from "./link.mjs";
+import { outsideBlockedStep } from "./outside-blocked.mjs";
 import { retryMerge } from "./merge.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { readReview, retryReviewers, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
@@ -56,19 +57,16 @@ function titleOf(snap, s) {
   return null;
 }
 
-const targetLabel = (s, title) => (title ? `${where(s)} "${title}"` : where(s));
-
-// Plain-language description of what the agent was doing when it stalled.
-function doingOf(s, title) {
-  const target = targetLabel(s, title);
+// Plain-language description of who stopped. The card title and the decision brief already name the target and its title.
+function doingOf(s) {
   switch (s.kind) {
-    case "implementer": return `The implementer working on ${target}`;
-    case "reviewer": return `Reviewers checking ${target}`;
-    case "verifier": return `The verifier checking ${target}`;
-    case "planner": return `The planner planning ${target}`;
-    case "merge": return `Merging ${target}`;
-    case "orphan": return `Work on ${target}`;
-    default: return `The ${s.retry?.job?.role ?? s.kind} working on ${target}`;
+    case "implementer": return "The implementer";
+    case "reviewer": return "Reviewers";
+    case "verifier": return "The verifier";
+    case "planner": return "The planner";
+    case "merge": return "The merge";
+    case "orphan": return "The work";
+    default: return `The ${s.retry?.job?.role ?? s.kind}`;
   }
 }
 
@@ -200,6 +198,7 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
   }
   // Last, so a stall, a run or a decision opened this tick already explains its issue's Blocked.
   opened.push(...blockedStep(engine, snap, now));
+  opened.push(...outsideBlockedStep(engine, snap, now));
   return opened;
 }
 
@@ -240,7 +239,7 @@ function stalledDecision(engine, s, now, snap = null) {
   return requestDecision(engineState(engine), {
     kind: "stalled", key: stallDecisionKey(s), target: targetOf(s), ref: refOf(s), run: s.run ?? null,
     title,
-    question: `${doingOf(s, title)} stopped: ${plainReason(s.reason)}.`,
+    question: `${doingOf(s)} stopped: ${plainReason(s.reason)}.`,
     facts: { original, proposed, quota: s.provider ? quotaNow(engine, [s.provider], now) : "not involved", failure: failureOf(engine, s) },
     options: stallOptions(engine, s, original),
     context: { stall: s.key, at: s.at, kind: s.kind },
@@ -263,7 +262,7 @@ export function handoffDecision(engine, s, now = engine.now(), snap = null) {
     kind: "implementer-handoff", key: stallDecisionKey(s), target: `issue-${s.issue}`, ref: { issue: s.issue, pr: s.pr ?? b?.pr ?? null }, run: s.run ?? null,
     title,
     maintainerOnly: true,
-    question: `The implementer working on ${targetLabel(s, title)} cannot continue on ${original ?? pinned}: ${plainReason(s.reason)}.`,
+    question: `The implementer cannot continue on ${original ?? pinned}: ${plainReason(s.reason)}.`,
     facts: { original, proposed: all.join(" or "), quota: quotaNow(engine, [pinned, ...all], now), failure: failureOf(engine, s) },
     options: [...options, {
       id: "wait", label: `Wait for ${pinned}`,
@@ -277,7 +276,7 @@ export function handoffDecision(engine, s, now = engine.now(), snap = null) {
 export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   const dir = engine.dir;
   const { state } = engine;
-  // An agent's answer recorded before the overseer was switched to recommend or off is void: the maintainer decides.
+  // An agent's answer recorded before the supervisor was switched to recommend or off is void: the maintainer decides.
   if (d.answer.fromAgent === true && overseerModeOf(engine.config, engine.dir) !== "on") {
     reopenDecision(stateOf(dir), d.id, `the supervisor is not in autopilot (${overseerModeOf(engine.config, engine.dir)})`, now);
     return [];

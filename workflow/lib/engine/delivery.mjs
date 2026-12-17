@@ -19,7 +19,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { WORKTREE_SETTINGS } from "../providers/index.mjs";
-import { extractReport, FENCE, reportText, stripLocalLinks } from "../report.mjs";
+import { extractReport, FENCE, reportText } from "../report.mjs";
+import { commentBody } from "./comment-body.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
 import { verifiedFor, COMPLETED } from "../verdict.mjs";
@@ -198,11 +199,13 @@ export async function collect(engine, runs) {
         continue;
       }
       try {
-        assertPublicText(stripLocalLinks(found.text));
+        // The exact body the publisher will post (report fields included, local links stripped).
+        assertPublicText(commentBody(found.text, { ...found.report, run: r.run }));
       } catch (e) {
         privacyRefusal = String(e?.message || e).split("\n")[0];
       }
-      if (!privacyRefusal || (r.delivery?.asks ?? 0) >= (engine.reasks ?? 2)) {
+      // A privacy-refused report is never recorded as reported: it is re-asked, and past the budget the run is no_report.
+      if (!privacyRefusal) {
         if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
         transition(engineState(engine), r.run, "reported", { result: found.report, quotaProbe: null, delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
         out.push({ run: r.run, to: "reported", source });
@@ -225,7 +228,7 @@ export async function collect(engine, runs) {
     const idleSince = r.delivery?.idleObservedAt ?? r.times?.ended;
     if (grace > 0 && idleSince && now - Date.parse(idleSince) < grace) continue;
     const asks = r.delivery?.asks ?? 0;
-    const lastError = why.join("; ");
+    const lastError = privacyRefusal ?? why.join("; ");
     const planProblem = found.plan ?? null;
     if (asks < (engine.reasks ?? 2)) {
       const intent = r.delivery?.askIntent ?? { id: messageId(r.run, `report:${asks + 1}`), at: new Date(now).toISOString(), previousTurn: turn ? turnKey(turn) : null };
@@ -239,10 +242,10 @@ export async function collect(engine, runs) {
         out.push({ run: r.run, to: "suspended", pool: rejection.pool });
         continue;
       }
-      transition(engineState(engine), r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError: privacyRefusal ?? lastError, checked, evidence: withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
+      transition(engineState(engine), r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
       out.push({ run: r.run, to: "running", ...(privacyRefusal ? { sanitize: asks + 1 } : { reask: asks + 1 }) });
     } else {
-      transition(engineState(engine), r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError, evidence: withEvidence(r, stale ? null : turn, now) } }, now);
+      transition(engineState(engine), r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now) } }, now);
       out.push({ run: r.run, to: "no_report", checked });
     }
   }
@@ -518,7 +521,7 @@ export async function stopRedVerifiers(engine, snap, runs) {
 //   - a verifier run for it is live or still being delivered (queued .. published);
 //   - a verifier run or a trusted report completed a verification of its current head (pass, fail, needs-user);
 //   - a verifier job for it is already queued (`pending`: queued and routed jobs);
-//   - its newest verifier run, admitted after the head commit, was routed to a decision: the overseer decides.
+//   - its newest verifier run, admitted after the head commit, was routed to a decision: the supervisor decides.
 // snap: the tick's snapshot; runs: the registry; pending: jobs already queued or routed this tick.
 export function pendingReviewJobs(engine, snap, runs, pending = []) {
   if (!snap) return [];

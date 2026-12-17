@@ -1,4 +1,4 @@
-// overseer.mode: on | recommend | off, against the in-memory backend.
+// supervisor.mode: on | recommend | off, against the in-memory backend.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,14 +8,14 @@ import { validateValue } from "../shared/config-schema.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
-import { briefOverseer, overseerBrief } from "../workflow/lib/engine/overseer.mjs";
+import { briefOverseer, overseerBrief } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { engineHeader } from "../shared/panel.ts";
-import { editOverseer, readOverseer } from "../workflow/lib/overseer.mjs";
+import { editOverseer, readOverseer } from "../workflow/lib/supervisor-session.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 import { needsUser, summarize } from "../workflow/lib/status.mjs";
 

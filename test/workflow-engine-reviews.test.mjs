@@ -9,7 +9,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { startHold } from "../workflow/lib/engine/delivery.mjs";
 import { bindAgent, readBinding } from "../workflow/lib/engine/implementers.mjs";
 import { pickProvider, readReview, reviewGate, reviewHold, reviewStep, reviewSummary } from "../workflow/lib/engine/reviews.mjs";
-import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
+import { createRun, listRuns, newRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { fill } from "../workflow/lib/engine/tick.mjs";
 import { writeJson } from "../workflow/lib/engine/store.mjs";
 import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
@@ -246,4 +246,112 @@ test("retargetReviewer rewinds superseded slot to current head without stalling 
   assert.equal(step2.stalled.length, 0);
   const step3 = await reviewStep(engine, snapNew, [{ ...r1, state: "cancelled" }]);
   assert.equal(step3.jobs.length, 0, "repeated tick while queued does not duplicate");
+});
+
+const ONE = { ...PLAN, review: { reviewers: [{ focus: "lease", paths: ["src/a.mjs"] }], why: "one" } };
+
+test("reviewers: a missing slot starts again once on a new head, and is missing again (no loop) if it fails there (#835)", async (t) => {
+  const { dir, engine, snap } = setup(t, ONE);
+  const [j1] = (await reviewStep(engine, snap(), [])).jobs;
+  await reviewStep(engine, snap(), [run(j1, "no_report")]);
+  assert.equal(readReview(filesState(dir), 30).slots[0].status, "missing");
+  assert.equal((await reviewStep(engine, snap(), [run(j1, "no_report")])).jobs.length, 0, "the same head starts nothing");
+  const out = await reviewStep(engine, snap(pr(H1)), [run(j1, "no_report")]);
+  assert.deepEqual(out.jobs.map((j) => [j.review.slot, j.review.head, j.attempt]), [[0, H1, 2]]);
+  assert.deepEqual(readStalls(filesState(dir)), [], "the obsolete stall is cleared");
+  const j2 = out.jobs[0];
+  const failed = await reviewStep(engine, snap(pr(H1)), [run(j1, "no_report"), run(j2, "lost")]);
+  assert.deepEqual([failed.jobs, failed.stalled], [[], [30]]);
+  assert.equal(readReview(filesState(dir), 30).slots[0].status, "missing");
+  assert.equal((await reviewStep(engine, snap(pr(H1)), [run(j1, "no_report"), run(j2, "lost")])).jobs.length, 0);
+});
+
+test("reviewers: a missing slot of a Manual PR is left alone on a new head (#835)", async (t) => {
+  const { dir, engine, snap } = setup(t, ONE);
+  const [j1] = (await reviewStep(engine, snap(), [])).jobs;
+  await reviewStep(engine, snap(), [run(j1, "no_report")]);
+  const out = await reviewStep(engine, snap(pr(H1, { labels: [{ name: "Manual" }] })), [run(j1, "no_report")]);
+  assert.deepEqual(out.jobs, []);
+  assert.equal(readReview(filesState(dir), 30).slots[0].status, "missing");
+});
+
+test("reviewers: a missing slot whose stall is gone gets a fresh stall once, and a fresh card (#835)", async (t) => {
+  const { dir, engine, snap, advance } = setup(t, ONE);
+  const [j1] = (await reviewStep(engine, snap(), [])).jobs;
+  await reviewStep(engine, snap(), [run(j1, "no_report")]);
+  const [d1] = openStallDecisions(engine, snap());
+  // The card is closed and its stall lifted (a hold, then released).
+  const { clearStall } = await import("../workflow/lib/engine/stalls.mjs");
+  clearStall(filesState(dir), "reviewer:pr-30", engine.now(), "released");
+  openStallDecisions(engine, snap());
+  advance(1000);
+  const out = await reviewStep(engine, snap(), [run(j1, "no_report")]);
+  assert.deepEqual(out.stalled, [30]);
+  const [d2] = openStallDecisions(engine, snap());
+  assert.ok(d2 && d2 !== d1, "a new card opens");
+  assert.equal((await reviewStep(engine, snap(), [run(j1, "no_report")])).stalled.length, 0, "idempotent while the card is open");
+  assert.equal(readStalls(filesState(dir)).length, 1);
+});
+
+test("reviewHold: a missing reviewer does not clear by itself (#835)", async (t) => {
+  const { dir, engine, snap } = setup(t, ONE);
+  const [j1] = (await reviewStep(engine, snap(), [])).jobs;
+  assert.equal(reviewHold(filesState(dir), 30, 12).selfClearing, true);
+  await reviewStep(engine, snap(), [run(j1, "no_report")]);
+  assert.equal(reviewHold(filesState(dir), 30, 12).selfClearing, false);
+});
+
+test("retryRun and handOffRun keep a planned reviewer's slot, so the findings reach the implementer (#835)", async (t) => {
+  const { retryRun } = await import("../workflow/lib/engine/control.mjs");
+  const { readQueue } = await import("../workflow/lib/engine/store.mjs");
+  const { dir, engine, snap } = setup(t, ONE);
+  const [j1] = (await reviewStep(engine, snap(), [])).jobs;
+  const r = newRun({ run: "rv-1", repo: "a/b", issue: 12, pr: 30, role: "reviewer", startedBy: { kind: "engine", cause: j1.cause } }, engine.now());
+  createRun(engine.state, { ...r, review: j1.review, state: "no_report" }, engine.now());
+  await reviewStep(engine, snap(), listRuns(engine.state));
+  assert.equal(readReview(filesState(dir), 30).slots[0].status, "missing");
+  const job = retryRun(dir, "rv-1", { by: "alice", now: engine.now() });
+  assert.deepEqual([job.review, job.cause, job.attempt], [{ focus: "lease", paths: ["src/a.mjs"], head: H0, slot: 0 }, "review:pr-30:0:1", 2]);
+  assert.deepEqual(readStalls(filesState(dir)), []);
+  assert.equal(readReview(filesState(dir), 30).slots[0].status, "queued");
+  assert.equal(readQueue(filesState(dir)).length, 1);
+  const done = newRun({ run: "rv-2", repo: "a/b", issue: 12, pr: 30, role: "reviewer", startedBy: { kind: "engine", cause: job.cause } }, engine.now());
+  const finished = { ...done, state: "recorded", result: reviewed([{ file: "src/a.mjs", line: 3, scenario: "s", suggestion: "f" }]) };
+  const out = await reviewStep(engine, snap(), [...listRuns(engine.state), finished]);
+  assert.deepEqual(out.sent, [30]);
+  assert.equal(readReview(filesState(dir), 30).slots[0].status, "returned");
+  assert.match(readBinding(filesState(dir), 12).inbox[0].text, /Address every finding/);
+});
+
+
+test("retryRun refuses a reviewer run its slot has moved past, and starts nothing (#835)", async (t) => {
+  const { retryRun } = await import("../workflow/lib/engine/control.mjs");
+  const { readQueue } = await import("../workflow/lib/engine/store.mjs");
+  const { retargetReviewer } = await import("../workflow/lib/engine/reviews.mjs");
+  const { dir, engine, snap } = setup(t, ONE);
+  const [j1] = (await reviewStep(engine, snap(), [])).jobs;
+  const r1 = { ...newRun({ run: "rv-1", repo: "a/b", issue: 12, pr: 30, role: "reviewer", startedBy: { kind: "engine", cause: j1.cause } }, engine.now()), review: j1.review, state: "running" };
+  await reviewStep(engine, snap(), [r1]);
+  retargetReviewer(filesState(dir), 30, r1, H1);
+  createRun(engine.state, { ...r1, state: "cancelled" }, engine.now());
+  const before = JSON.stringify(readReview(filesState(dir), 30));
+  assert.throws(() => retryRun(dir, "rv-1", { by: "alice", now: engine.now() }), (e) => e.code === "SUPERSEDED");
+  assert.equal(JSON.stringify(readReview(filesState(dir), 30)), before, "the slot is untouched");
+  assert.equal(readQueue(filesState(dir)).length, 0);
+});
+
+test("reviewers: no stall is recorded again for a PR whose drop is pending or done (#835)", async (t) => {
+  const { requestDrop } = await import("../workflow/lib/engine/drop.mjs");
+  const { unbind } = await import("../workflow/lib/engine/implementers.mjs");
+  const { dir, engine, snap } = setup(t, ONE);
+  const [j1] = (await reviewStep(engine, snap(), [])).jobs;
+  await reviewStep(engine, snap(), [run(j1, "no_report")]);
+  const { clearStall } = await import("../workflow/lib/engine/stalls.mjs");
+  clearStall(filesState(dir), "reviewer:pr-30", engine.now(), "x");
+  requestDrop(filesState(dir), { issue: 12, pr: 30, by: "alice" }, engine.now());
+  assert.deepEqual((await reviewStep(engine, snap(), [run(j1, "no_report")])).stalled, [], "pending drop");
+  assert.deepEqual(readStalls(filesState(dir)), []);
+  await filesState(dir).doc("drops").update(() => ({ v: 1, drops: [] }));
+  unbind(filesState(dir), 12, engine.now(), "given up");
+  assert.deepEqual((await reviewStep(engine, snap(), [run(j1, "no_report")])).stalled, [], "drop done: no binding");
 });

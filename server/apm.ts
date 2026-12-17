@@ -81,7 +81,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
     panel: p ? { health: p.health, stale: p.stale, overseerMode: p.overseerMode, supervisorMode: p.supervisorMode, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], relays: p.relays ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
-    openDecisions: p?.decisions.length ?? 0,
+    openDecisions: p?.decisions.filter((d) => d.notifyOverseer !== false).length ?? 0,
     counts: { runs: (p?.runs ?? []).filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length, waits: p ? inboxCount(p) : 0 },
   };
   return status;
@@ -305,12 +305,21 @@ export function createApm(deps: ApmDeps) {
     async startOverseer(repo: string) {
       await deps.checkRepo(repo);
       const snap = await read(repo);
+      const waitingQuota = snap.panel?.overseer?.waiting === "quota";
       if (snap.panel?.supervisorMode === "autopilot") {
-        return write(repo, ["supervisor", "mode", "autopilot", "--authorize"]);
+        const res = await write(repo, ["supervisor", "mode", "autopilot", "--authorize"]);
+        return waitingQuota
+          ? { ok: true as const, message: "Autopilot authorized; waiting for an available supervisor provider (paused or out of quota)." }
+          : res;
       }
       deps.nudge(repo);
       changed(repo);
-      return { ok: true as const, message: "The engine starts the supervisor at its next tick." };
+      return {
+        ok: true as const,
+        message: waitingQuota
+          ? "Engine nudged; waiting for an available supervisor provider (paused or out of quota)."
+          : "The engine starts the supervisor at its next tick.",
+      };
     },
     // The supervisor's mode (idle, copilot, autopilot): `apm-flow supervisor mode` writes the runtime switch the engine
     // reads on every tick and every decision; clicking Autopilot passes `--authorize` so the engine archives any old

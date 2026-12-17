@@ -2,7 +2,7 @@
 // brokerRequests() for each live run with the pending requests its agent lists (`agent.permission.before` only nudges
 // the board's engine host to tick early; hook events are hints). onPermission() decides each new request; an
 // approve or deny is answered on the backend (respondToPermission). A pending request is left for the maintainer: the
-// run is marked `waiting` and a `permission` signal is queued, so the board and the overseer see it; once the
+// run is marked `waiting` and a `permission` signal is queued, so the board and the supervisor see it; once the
 // maintainer answers in Paseo the agent lists no request and reconcile moves the run back to `running`. The maintainer's "Always allow" calls
 // alwaysAllow(), which writes a grant into permissions.yml (applied under every profile).
 import { engineState, stateOf } from "./state/index.mjs";
@@ -53,11 +53,11 @@ export const hostContext = (repo) => {
 
 const withNpmScripts = (ctx, request) => ({ ...ctx, npmScripts: npmScriptsContext({ worktree: ctx.worktree, repo: ctx.repo, defaultBranch: ctx.defaultBranch, state: ctx.state, command: request?.input?.command }) });
 
-// The distinct worktrees of the repository's run records (the overseer may read them), never the primary checkout.
+// The distinct worktrees of the repository's run records (the supervisor may read them), never the primary checkout.
 const runWorktrees = (state, root) => [...new Set(listRuns(state).map((r) => r.cwd).filter((c) => c && c !== root))];
 
-// The context a run of `role` is judged in, for a worktree at `cwd`: the one builder the engine's overseer broker and
-// `permissions explain` share. The overseer has no worktree; it reads the state directory and the recorded run worktrees.
+// The context a run of `role` is judged in, for a worktree at `cwd`: the one builder the engine's supervisor broker and
+// `permissions explain` share. The supervisor has no worktree; it reads the state directory and the recorded run worktrees.
 // `request` (optional) is the request to be judged: with an `npm run` command the context carries the npm scripts.
 export function brokerContext(config, { role, provider, cwd, state, request = null }) {
   const supervisor = role === "supervisor";
@@ -75,7 +75,7 @@ export function runFor(dir, { run = null, agentId = null } = {}) {
 // Whether an active unattended-allow runtime entry covers the run (by run id or by role).
 export const unattendedFor = (engine, r) => (engine.store?.runtime?.({ kind: "unattended-allow" }) ?? []).some((e) => (e.run ? e.run === r.run : e.role === r.role));
 
-const label = (r) => `${r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr}` : r.ref?.issue ? `#${r.ref.issue}` : r.role} ${r.role}`;
+export const label = (r) => (r.ref?.pr && r.role !== "implementer" ? `PR #${r.ref.pr} ${r.role}` : r.ref?.issue ? `#${r.ref.issue} ${r.role}` : r.role);
 
 export function extractQuestion(request) {
   const input = request?.input && typeof request.input === "object" && !Array.isArray(request.input) ? request.input : {};

@@ -51,6 +51,11 @@ export const HOLDS = {
   refused: { clears: "the branch is updated and the new head approved", needsYou: false },
   syncing: { clears: "GitHub merges the default branch into the branch and the checks pass on the new head", needsYou: false },
 };
+// The same two holds for a PR outside APM, where no implementer syncs or fixes the branch.
+const OUTSIDE_HOLDS = {
+  conflicting: { why: () => "conflicts with the default branch: outside APM, so nobody syncs it", clears: "you merge the default branch in and push, or close the PR" },
+  "checks-red": { why: (pr) => `checks failed on head ${short(pr.headRefOid)}: outside APM, so nobody fixes them`, clears: "you fix the failing checks and push, or close the PR" },
+};
 // The PRs merged in the last 15 minutes (the `merged` events), for the queue's tail.
 export const RECENT_MERGES_MS = 15 * 60_000;
 
@@ -140,7 +145,8 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const unconfirmed = rec?.awaiting && rec.from && rec.approval && pr.headRefOid !== rec.from ? rec : null;
     const carried = sync ?? unconfirmed;
     const approval = carried && !approvalOf(pr, config) ? { ...carried.approval, sha: pr.headRefOid } : latestApproval(pr, config);
-    if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview")) continue;
+    const closed = linkedBy ? (snap.issues || []).find((i) => i.number === link.issue) : null;
+    if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview") && !names(closed).includes("PendingReview")) continue;
     const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now, sync });
     const partial = pr.complete === false && !items.has(pr.number);
     const onHead = rec?.head === pr.headRefOid ? rec : null;
@@ -202,8 +208,10 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     } else if ((conflict = conflictHold(engine, pr, gate.code))) {
       [stage, code, why] = ["waiting", conflict.code, conflict.why];
     } else if (!gate.ok) {
-      code = gate.code;
-      why = gate.why;
+      // The gate meets the missing verdict first, but a verifier never starts on a red head: red checks are the hold.
+      const redFirst = outside && gate.code === "no-verdict" && ciState(pr) === "red";
+      code = redFirst ? "checks-red" : gate.code;
+      why = redFirst ? `checks failed on head ${short(pr.headRefOid)}` : gate.why;
       stage = gate.wait ? "waiting" : "held";
     } else {
       const hold = implementerHoldOf(engine, pr);
@@ -218,16 +226,19 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const prItems = items.get(pr.number) ?? pr.comments ?? [];
     const vInfo = verdictInfoFor(prItems, pr.headRefOid, config);
     const info = code ? HOLDS[code] : null;
+    // Nobody syncs or fixes a branch outside APM: the hold names who acts and shows in "Needs you".
+    const stuck = outside && (code === "conflicting" || code === "checks-red") ? OUTSIDE_HOLDS[code] : null;
+    if (stuck) why = stuck.why(pr);
     const entry = {
       pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
       verdictAt: vInfo?.at ?? null, verdictRun: vInfo?.run ?? null,
       outside, linkedBy, linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
-      decision: (["verifier-needs-user", "refused"].includes(code)
+      decision: (["verifier-needs-user", "refused"].includes(code) || stuck
         ? openDecisions(engineState(engine)).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id
         : code === "implementer-needs-user" && n
           ? openDecisions(engineState(engine)).find((d) => d.kind === "ask" && d.target === `issue-${n}`)?.id
           : null) ?? null,
-      stage, why, clears: info?.clears ?? null, needsYou: Boolean(info?.needsYou || (code === "refused" && !n)), step, attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
+      stage, why, clears: stuck?.clears ?? info?.clears ?? null, needsYou: Boolean(stuck || info?.needsYou || (code === "refused" && !n)), step, attempts, until, ...(stage === "unknown" ? { partial: true } : {}),
     };
     // A held entry is queued only when its hold is one the maintainer answers and nothing else stands in the way.
     const queued = stage === "merging"

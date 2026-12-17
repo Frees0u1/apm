@@ -4,7 +4,7 @@
 // `apm-flow supervisor mode` and the engine honors it immediately (every tick, every `apm-flow decide`), with no
 // profile save and no restart. It lives in supervisor-mode.json in the state directory: { mode, by, at }.
 //
-// When supervisor-mode.json does not exist yet, the default is `copilot`. Legacy `overseer.mode` in old profiles is
+// When supervisor-mode.json does not exist yet, the default is `copilot`. Legacy `supervisor.mode` in old profiles is
 // migrated once into supervisor-mode.json by `workflow/lib/config/upgrade.mjs`.
 import fs from "node:fs";
 import path from "node:path";
@@ -91,7 +91,7 @@ export function isAuthorizedAgent(dir, agentId) {
   return cur?.mode === "autopilot" && cur.authorizedAgentId === agentId;
 }
 
-// One-time migration from legacy `overseer.mode` or `supervisor.mode` in a profile into supervisor-mode.json.
+// One-time migration from legacy `supervisor.mode` or `supervisor.mode` in a profile into supervisor-mode.json.
 // Never overwrites an existing runtime switch.
 export function migrateLegacyMode(dir, rawMode, { by = "upgrade", now = Date.now() } = {}) {
   if (!dir || readMode(dir)) return null;

@@ -3,6 +3,7 @@
 import { backlogCandidates, blockedReply, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
 import { providerNames } from "./providers.mjs";
 import { ciState } from "./engine/snapshot.mjs";
+import { filedChildren } from "./engine/publisher.mjs";
 import { verifiedFor } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
 import { subscriptionOf, subscriptionText } from "./engine/subscription.mjs";
@@ -68,7 +69,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   let defaultBranch;
   const prs = rawPrs
     // A PR still labeled Working is the agent's (e.g. being revised), not yet the maintainer's to review.
-    .map((pr) => ({ number: pr.number, title: pr.title, isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr), checks: { statusCheckRollup: pr.statusCheckRollup || [], checkState: pr.checkState ?? null }, conflicting: pr.mergeable === "CONFLICTING" }))
+    .map((pr) => ({ number: pr.number, title: pr.title, handedBack: names(pr).includes("PendingReview") || (pr.closingIssuesReferences || []).some((c) => issues.some((i) => i.number === c.number && names(i).includes("PendingReview"))), isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr), checks: { statusCheckRollup: pr.statusCheckRollup || [], checkState: pr.checkState ?? null }, conflicting: pr.mergeable === "CONFLICTING" }))
     .filter((pr) => !pr.manual && !(pr.issue != null && manualIssues.has(pr.issue)))
     .filter((pr) => pr.issue || (pr.crossRepository === false && !pr.isDraft && !pr.working &&
       pr.reviewDecision !== "CHANGES_REQUESTED" && pr.headSha && pr.headBranch && pr.headBranch !== "main" &&
@@ -81,13 +82,14 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       const { checks, ...rest } = pr;
       return { ...rest, signal: prSignal(items, { ...pr, headAt }, opts), phase: phased.length ? phaseOf(phased.at(-1).body) : null, verdict: verifiedFor(items, pr.headSha, config), approved: items.some((i) => i.approved && i.commit === pr.headSha), ci: ciState(checks) };
     })
-    .filter((pr) => pr.issue || pr.signal?.action === "approve");
+    // An outside PR a maintainer handed back (PendingReview, or approved) stays: its conflict or red checks wait on them.
+    .filter((pr) => pr.issue || pr.signal?.action === "approve" || pr.handedBack || pr.approved);
   const prByIssue = new Map(prs.filter((p) => p.issue).map((p) => [p.issue, p]));
   const blocked = issues
     .filter((i) => names(i).includes("Blocked") && !isManualIssue(i.number))
     .map((i) => {
       const items = gh.issueItems(i.number);
-      return { number: i.number, title: i.title, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };
+      return { number: i.number, title: i.title, breakdown: Object.keys(filedChildren(i.body)).length > 0, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };
     });
   const pending = issues.filter((i) => names(i).includes("PendingPick") && !isManualIssue(i.number) && !prByIssue.has(i.number));
   const ready = [];
@@ -103,7 +105,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   return { prs, blocked, ready, waiting, open, unanswered };
 }
 
-// The overseer's summary: what needs whom. queue: the merge queue record (engine/merge-queue.mjs); with it, a PR is under
+// The supervisor's summary: what needs whom. queue: the merge queue record (engine/merge-queue.mjs); with it, a PR is under
 // "Your review" only when its entry waits on the maintainer (approval, or an answer), not on the verifier, CI or the
 // implementer. A PR without a usable entry (none, another head, unknown) is judged by awaitsMaintainer.
 // decisions: the open decision cards (engine/decisions.mjs). An issue that waits on one is listed under it, not as a
@@ -144,7 +146,8 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
     // Preserve needsYou hold visibility in CLI summary when no active/queued rework is running.
     const e = entries.get(p.number);
     const headOk = !p.headSha || (Boolean(e?.head) && e.head === p.headSha);
-    const activeRework = placed.column === "revise" && !placed.reason.startsWith("Held");
+    // An outside-APM PR has no implementer to do the rework: its hold waits on the maintainer.
+    const activeRework = placed.column === "revise" && !placed.reason.startsWith("Held") && !e?.outside;
     return Boolean(e && e.stage !== "unknown" && headOk && e.needsYou && placed.column !== "merge" && !activeRework);
   };
   const toAct = [
@@ -155,7 +158,8 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
     toAct,
     awaitingReview: s.prs.filter((p) => !p.signal && !p.working && yours(p)).map((p) => ({ number: p.number, issue: p.issue, title: p.title, draft: p.isDraft })),
     // Paused work is Blocked on GitHub, but it waits for a resume, not an answer: listed apart.
-    blocked: s.blocked.filter((b) => !b.signal && !b.reply && !pausedIssues.has(b.number) && !waiting.has(b.number)).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),
+    // A split parent (task breakdown) waits on its children; a reply or signal on it still goes to toAct.
+    blocked: s.blocked.filter((b) => !b.signal && !b.reply && !b.breakdown && !pausedIssues.has(b.number) && !waiting.has(b.number)).map((b) => ({ number: b.number, title: b.title, buried: b.buried })),
     pausedWork: paused,
     waitingOn: waits.flatMap((w) => { const sub = subscriptionOf(w.wait); return sub ? [{ role: w.role ?? "implementer", issue: w.issue ?? null, pr: w.pr ?? null, signal: sub.signal, target: sub.target, why: sub.why ?? "" }] : []; }),
     unanswered: s.unanswered.filter((u) => !waiting.has(u.number)),
