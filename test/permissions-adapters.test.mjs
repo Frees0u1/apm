@@ -56,8 +56,14 @@ test("agy: the kit's rule file is generated from the adapter's compile for every
   const spec = agyKitSpec({});
   assert.deepEqual(Object.keys(spec.roles).sort(), [...POLICY_ROLES].sort());
   // The supervisor alone may approve work: its group lacks the approve-work deny, every other role's has it.
-  assert.ok(!spec.groups["apm-supervisor"].deny.some((r) => /Ready/.test(r)));
-  for (const role of POLICY_ROLES.filter((r) => r !== "supervisor")) assert.ok(spec.groups[`apm-${role}`].deny.some((r) => /Ready/.test(r)), role);
+  // The rules read the whole line and ignore the case of the label (GitHub does too).
+  const denies = (role, line) => spec.groups[`apm-${role}`].deny.some((r) => {
+    const m = /^command\(regex:(.*)\)$/.exec(r);
+    return m !== null && new RegExp(`^${m[1]}$`).test(line);
+  });
+  const lines = ["gh issue edit 5 --add-label Ready", "gh issue edit 5 --add-label ready", "gh issue create --title t --label 'Size:S,READY'", "apm-flow issue-state 5 ready", "apm-flow issue-state 5 Backlog"];
+  for (const l of lines) assert.ok(!denies("supervisor", l), `supervisor: ${l}`);
+  for (const role of POLICY_ROLES.filter((r) => r !== "supervisor")) for (const l of lines) assert.ok(denies(role, l), `${role}: ${l}`);
   // A repository's file that names only the four roles of before is still read as additions to the kit's.
   const own = JSON.stringify({ groups: { mine: { allow: ["command(make lint)"] } }, roles: { implementer: ["mine"], verifier: [], reviewer: [], planner: [] } });
   const { spec: merged, problems } = effectiveSpec(own, "repository", {});

@@ -1118,6 +1118,8 @@ test("Tier 0: no agent but the supervisor approves work by putting an issue in R
     "gh api -X POST repos/o/r/issues/5/labels -f 'labels[]=Backlog'",
     "gh api -X POST repos/o/r/issues/5/labels -f 'labels[]=Ready'",
     "gh api -X PATCH repos/o/r/issues/5 -f 'labels[]=ready'",
+    "gh api -X POST repos/o/r/issues/5/labels -f 'labels[][name]=Ready'",
+    "gh api -X POST repos/o/r/issues/5/labels --raw-field 'labels=[\"Size:S\",{\"name\":\"Ready\"}]'",
     "apm-flow issue-state 309 ready",
     "bash -c \"gh issue create -t x --label Ready\"",
   ]) for (const role of ["implementer", "planner", "setup"]) assert.equal(asR(role, c).rule, "invariant:approve-work-maintainer-only", `${role}: ${c}`);

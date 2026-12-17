@@ -13,10 +13,11 @@ const iso = (now) => new Date(now).toISOString();
 
 // Upgrades the engine's state directory to STATE_VERSION. Refuses a recorded version above the supported one.
 // Returns null when it already is; else the list of changes, which the "upgrade" event carries to the supervisor's watch.
-export function upgradeState(dir, { now = Date.now(), maxVersion = STATE_VERSION } = {}) {
+// `migrated` is for apm-flow migrate, which has rewritten the live records of the state rename and stamps the version here.
+export function upgradeState(dir, { now = Date.now(), maxVersion = STATE_VERSION, migrated = false } = {}) {
   if (typeof dir === "string") {
     assertStateVersion(dir, { maxVersion });
-    assertStateMigrated(dir);
+    if (!migrated) assertStateMigrated(dir);
   }
   const state = stateOf(dir);
   state.checkVersion?.();

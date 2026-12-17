@@ -6,7 +6,8 @@
 //      and the queue, works, stalls, snapshot, drops and merge-queue documents. Finished runs, answered decisions,
 //      acknowledged signals and the event log are history and stay as written.
 //   3. Config: every local profile (a backup is kept), `.github/apm.example.yml` and a legacy `.github/apm.yml` of this checkout.
-//   4. state.json: version 4 becomes 5, last. A failure earlier leaves version 4 and the engine refusing; a second run completes.
+//   4. The state directory is upgraded to the current version, last (the steps of older versions run too). A failure earlier
+//      leaves the old version and the engine refusing; a second run completes.
 // --apply needs a dispatch-wide pause and the engine lease, so no tick writes next to it.
 // This file and shared/state-rename.mjs are the only code that knows the old name.
 import fs from "node:fs";
@@ -15,7 +16,9 @@ import { NEW_STATE, OLD_STATE, renameInText, renameInValue } from "../../../shar
 import { acquireLease, releaseLease } from "../engine/lease.mjs";
 import { editBinding, readBinding } from "../engine/implementers.mjs";
 import { indexed } from "../engine/state/common.mjs";
-import { STATE_VERSION, readStateVersion, stateDirExists } from "../engine/state/version.mjs";
+import { STATE_VERSION, hasStateRecords, readStateVersion, stateDirExists } from "../engine/state/version.mjs";
+import { upgradeState } from "../engine/upgrade.mjs";
+import { ignore } from "../../../shared/ignore.mjs";
 import { stateOf } from "../engine/state/index.mjs";
 import { readJson, writeJson } from "../state.mjs";
 import { atomicWrite } from "./store.mjs";
@@ -70,31 +73,61 @@ export function configTargets(store) {
   return out;
 }
 
+// The open PRs whose branch still has the old example file: after the deployment each such worktree fails the config check.
+function staleBranches(gh) {
+  const out = [];
+  for (const p of gh.openPrs?.() ?? []) {
+    if (p.isCrossRepository) continue;
+    try {
+      const file = gh.json("api", `repos/{owner}/{repo}/contents/.github/apm.example.yml?ref=${encodeURIComponent(p.headRefName)}`);
+      if (renameInText(Buffer.from(file?.content ?? "", "base64").toString("utf8")).count) out.push(`#${p.number} (${p.headRefName})`);
+    } catch (e) {
+      ignore("a branch without the example file has nothing to merge", e);
+    }
+  }
+  return out;
+}
+
+// The bindings that wait for the engine's key of the new updated_at (see applyReady): [issue].
+const marker = (n) => `migrate:ready:${n}`;
+const pendingMarkers = (st) => st.bindings.list().filter((b) => (b.seen || []).includes(marker(b.issue))).map((b) => b.issue);
+
+// What the state directory needs: the recorded version when it is below the current one (0 for records with no state.json).
+function versionToUpgrade(dir) {
+  const v = readStateVersion(dir);
+  if (v === null) return hasStateRecords(dir) ? 0 : null;
+  return v < STATE_VERSION ? v : null;
+}
+
 // What the migration would change for one repository. `gh` is null for a repository without a GitHub origin.
 export function planReady({ store, stateDir, gh }) {
   const notes = [];
-  const plan = { repo: store.slug, label: null, items: [], state: [], config: [], version: null, notes, blockers: [] };
+  const plan = { repo: store.slug, label: null, items: [], markers: [], state: [], config: [], version: null, notes, blockers: [] };
   if (gh) {
     const labels = gh.list("repos/{owner}/{repo}/labels?per_page=100");
     const old = labels.find((l) => isOld(l.name));
-    const fresh = labels.find((l) => l.name === NEW_STATE);
+    const fresh = labels.find((l) => l.name.toLowerCase() === NEW_STATE.toLowerCase());
+    // GitHub label names ignore case but the engine compares them exactly: another spelling must be renamed first.
+    if (fresh && fresh.name !== NEW_STATE) plan.blockers.push(`the label "${fresh.name}" exists: rename it to exactly "${NEW_STATE}" on GitHub (the engine compares label names exactly), then run again`);
     if (old) {
       plan.label = fresh ? null : { color: old.color, description: old.description ?? "" };
-      plan.items = gh.list(`repos/{owner}/{repo}/issues?state=open&labels=${encodeURIComponent(old.name)}&per_page=100`).map((i) => ({ number: i.number, pr: Boolean(i.pull_request) }));
+      plan.items = gh.list(`repos/{owner}/{repo}/issues?state=open&labels=${encodeURIComponent(old.name)}&per_page=100`).map((i) => ({ number: i.number, pr: Boolean(i.pull_request), updated_at: i.updated_at ?? "" }));
     } else if (!fresh) notes.push(`the repository has neither the label ${OLD_STATE} nor ${NEW_STATE}: labels sync creates ${NEW_STATE} from the config`);
+    const stale = staleBranches(gh);
+    if (stale.length) notes.push(`open PRs whose branch still has the old .github/apm.example.yml (merge the default branch into each after the config change lands): ${stale.join(", ")}`);
   } else notes.push("no GitHub origin: the label and the open items are not migrated");
   if (stateDirExists(stateDir)) {
     plan.state = stateTargets(stateDir);
-    const v = readStateVersion(stateDir);
-    if (v !== null && v < STATE_VERSION) plan.version = v;
+    plan.version = versionToUpgrade(stateDir);
+    plan.markers = pendingMarkers(stateOf(stateDir));
   }
   plan.config = configTargets(store);
-  if (plan.config.some((c) => c.kind === "example")) notes.push(`.github/apm.example.yml is rewritten in this checkout only: merge that change into the default branch (the engine reads the config there), and merge the default branch into open branches`);
-  notes.push(`the old label stays in the repository for closed issues and PRs; do not run labels sync --prune`);
+  if (plan.config.some((c) => c.kind === "example")) notes.push(".github/apm.example.yml is rewritten in this checkout only: merge that change into the default branch (the engine reads the config there), and merge the default branch into open branches");
+  notes.push("the old label stays in the repository for closed issues and PRs; do not run labels sync --prune");
   return plan;
 }
 
-export const readyIsEmpty = (p) => !p.label && !p.items.length && !p.state.length && !p.config.length && p.version === null;
+export const readyIsEmpty = (p) => !p.label && !p.items.length && !p.markers.length && !p.state.length && !p.config.length && p.version === null;
 
 export function formatReady(plan, { applied = false } = {}) {
   const lines = [];
@@ -102,9 +135,10 @@ export function formatReady(plan, { applied = false } = {}) {
   const p = (s) => lines.push(`${plan.repo}: ${v}${s}`);
   if (plan.label) p(`create the label ${NEW_STATE} (color ${plan.label.color}, the description of the old label)`);
   for (const i of plan.items) p(`move ${i.pr ? "PR" : "issue"} #${i.number} from ${OLD_STATE} to ${NEW_STATE}`);
+  for (const n of plan.markers) p(`record the engine's key for the moved issue #${n}`);
   for (const s of plan.state) p(`rewrite ${s.count} mention(s) in state ${path.relative(path.dirname(path.dirname(s.file)), s.file)}`);
   for (const c of plan.config) p(`rewrite ${c.count} mention(s) in ${c.kind} ${c.kind === "profile" ? path.basename(c.file) : path.relative(path.dirname(path.dirname(c.file)), c.file)}${c.kind === "profile" ? " (a backup is kept)" : ""}`);
-  if (plan.version !== null) p(`stamp the state directory at version ${STATE_VERSION} (now ${plan.version})`);
+  if (plan.version !== null) p(`upgrade the state directory to version ${STATE_VERSION} (now ${plan.version})`);
   if (readyIsEmpty(plan)) lines.push(`${plan.repo}: nothing to migrate for the state rename`);
   for (const n of plan.notes) lines.push(`${plan.repo}: note: ${n}`);
   for (const b of plan.blockers) lines.push(`${plan.repo}: blocked: ${b}`);
@@ -115,7 +149,7 @@ export function formatReady(plan, { applied = false } = {}) {
 export function applyReady(plan, { store, stateDir, gh, by, now = () => Date.now() }) {
   if (readyIsEmpty(plan)) return { label: false, items: 0, state: 0, config: 0, version: null };
   const pause = store.runtime({ kind: "pause" }).find((e) => !e.provider);
-  if (!pause) throw new Error(`${plan.repo}: not migrated. Pause dispatch first (apm-flow pause), so no new work starts during the migration; resume after it`);
+  if (!pause) throw new Error(`${plan.repo}: not migrated. Pause dispatch first (apm-flow pause in this repository), so no new work starts during the migration; resume after it`);
   let lease = null;
   if (stateDirExists(stateDir)) {
     const got = acquireLease(stateDir, { unmigrated: true });
@@ -124,26 +158,37 @@ export function applyReady(plan, { store, stateDir, gh, by, now = () => Date.now
   }
   const done = { label: false, items: 0, state: 0, config: 0, version: null };
   try {
+    const st = stateDirExists(stateDir) ? stateOf(stateDir) : null;
     if (gh) {
       if (plan.label) {
         gh.gh("api", "-X", "POST", "repos/{owner}/{repo}/labels", "-f", `name=${NEW_STATE}`, "-f", `color=${plan.label.color}`, "-f", `description=${plan.label.description}`);
         done.label = true;
       }
-      const st = stateDirExists(stateDir) ? stateOf(stateDir) : null;
+      // The label change moves updated_at, and the engine posts "Ready again" to a bound implementer for each new time.
+      // A binding that had handled the move before (a turn in progress, or the key of the old time seen) gets a marker
+      // first; once every label is moved the marker becomes the key of the new time. The marker lives in the binding,
+      // so a run that stops in between finishes the job. A binding that had not handled the state keeps no marker:
+      // the engine posts its turn, as it would have before.
+      if (st) {
+        for (const i of plan.items.filter((x) => !x.pr)) {
+          const b = readBinding(st, i.number);
+          const old = `ready:${i.number}@${i.updated_at}`;
+          if (b && (b.turn || (b.seen || []).includes(old) || b.inbox.some((e) => e.key === old))) editBinding(st, i.number, (x) => ({ ...x, seen: [...new Set([...(x.seen || []), marker(i.number)])] }), now());
+        }
+      }
       for (const i of plan.items) {
         gh.setState(i.number, [OLD_STATE], NEW_STATE);
         done.items += 1;
-        // The label change moved updated_at: the engine would post "Ready again" to a bound implementer for the new
-        // time. Record that key as seen first, so a run in flight gets no extra turn.
-        if (st && !i.pr && readBinding(st, i.number)) {
-          const at = gh.json("api", `repos/{owner}/{repo}/issues/${i.number}`)?.updated_at ?? "";
-          editBinding(st, i.number, (b) => ({ ...b, seen: [...new Set([...(b.seen || []), `ready:${i.number}@${at}`])] }), now());
+      }
+      if (st) {
+        for (const n of pendingMarkers(st)) {
+          const at = gh.json("api", `repos/{owner}/{repo}/issues/${n}`)?.updated_at ?? "";
+          editBinding(st, n, (x) => ({ ...x, seen: [...new Set([...(x.seen || []).filter((k) => k !== marker(n)), `ready:${n}@${at}`])] }), now());
         }
       }
     }
     // The targets are listed again under the lease: a record may have appeared since the plan was made.
     for (const s of stateDirExists(stateDir) ? stateTargets(stateDir) : []) {
-      // Read again under the lease: a document may have changed since the plan.
       const doc = readJson(s.file, null);
       if (doc === null) continue;
       const r = renameInValue(doc);
@@ -161,13 +206,10 @@ export function applyReady(plan, { store, stateDir, gh, by, now = () => Date.now
       atomicWrite(c.file, r.text);
       done.config += 1;
     }
-    if (plan.version !== null && stateDir) {
-      const file = path.join(stateDir, "state.json");
-      const cur = readJson(file, null);
-      if (cur && cur.v < STATE_VERSION) {
-        writeJson(file, { ...cur, v: STATE_VERSION, at: new Date(now()).toISOString(), changes: [...(cur.changes || []), `migrated: ${OLD_STATE} is ${NEW_STATE}`] });
-        done.version = STATE_VERSION;
-      }
+    // Last: the version. upgradeState runs the steps of the older versions too (a state from before version 3 has not had them).
+    if (stateDirExists(stateDir) && versionToUpgrade(stateDir) !== null) {
+      upgradeState(stateDir, { now: now(), migrated: true });
+      done.version = STATE_VERSION;
     }
     store.event?.("migrate.ready", { by, repo: plan.repo, items: done.items, state: done.state, config: done.config });
   } finally {

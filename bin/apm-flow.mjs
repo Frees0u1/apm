@@ -1016,7 +1016,7 @@ async function main() {
       const json = flag("--json");
       const name = option("--name", "default");
       const by = byLogin(root);
-      return emit(cmd, () => v2.migrate(store, { apply, force, json, name, by, primary, stateDir: stateDir(primary || root), all: flag("--all") }));
+      return emit(cmd, () => v2.migrate(store, { apply, force, json, name, by, explicit: force || name !== "default", primary, stateDir: stateDir(primary || root), all: flag("--all") }));
     }
 
     case "model": {

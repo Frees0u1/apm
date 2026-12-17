@@ -87,8 +87,8 @@ export const AGY_RULES = {
 };
 // agy: an agent other than the supervisor never puts an issue in Ready or Backlog (a regex rule reads the whole line).
 export const AGY_APPROVE_WORK_DENY = [
-  "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(Ready|Backlog)(['\",].*| .*)?)",
-  "command(regex:.*apm-flow issue-state [^ ]+ (Ready|Backlog)( .*)?)",
+  "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
+  "command(regex:.*apm-flow issue-state [^ ]+ ([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])( .*)?)",
 ];
 // The merge invariant for agy, in every role's group of the kit's agy settings.
 export const AGY_TIER0_DENY = ["command(gh pr merge)", "command(apm-flow merge)", "command(node bin/apm-flow.mjs merge)"];

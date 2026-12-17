@@ -80,21 +80,33 @@ function fixture(t) {
 function fakeGh({ labels, items }) {
   const calls = [];
   let tick = 0;
-  const fail = { on: null };
+  const fail = { on: null, read: null };
+  const prs = [];
+  const branches = {};
   const touch = (i) => { tick += 1; i.updated_at = `2026-12-17T12:00:0${tick}Z`; };
   const api = {
     calls,
     fail,
     labels,
     items,
+    prs,
+    branches,
+    openPrs: () => prs,
     list: (p) => {
       if (p.startsWith("repos/{owner}/{repo}/labels")) return labels.map((l) => ({ ...l }));
       const m = /labels=([^&]+)/.exec(p);
       const want = m ? decodeURIComponent(m[1]) : null;
-      return items.filter((i) => i.state === "open" && (!want || i.labels.includes(want))).map((i) => ({ number: i.number, ...(i.pull_request ? { pull_request: {} } : {}) }));
+      return items.filter((i) => i.state === "open" && (!want || i.labels.includes(want))).map((i) => ({ number: i.number, updated_at: i.updated_at, ...(i.pull_request ? { pull_request: {} } : {}) }));
     },
     json: (...a) => {
+      const ref = /contents\/.*\?ref=(.+)$/.exec(a[1])?.[1];
+      if (ref) {
+        const text = branches[decodeURIComponent(ref)];
+        if (text === undefined) throw new Error("not found");
+        return { content: Buffer.from(text).toString("base64") };
+      }
       const n = Number(/issues\/(\d+)$/.exec(a[1])?.[1]);
+      if (fail.read === n) throw new Error(`gh: read failed on #${n}`);
       const i = items.find((x) => x.number === n);
       return { number: n, labels: i.labels.map((name) => ({ name })), updated_at: i.updated_at };
     },
@@ -135,7 +147,7 @@ test("AC-3: a dry run lists every change and writes nothing to GitHub or to disk
   assert.match(out, /would rewrite \d+ mention\(s\) in state /);
   assert.match(out, /profile main\.yml \(a backup is kept\)/);
   assert.match(out, /example/);
-  assert.match(out, /would stamp the state directory at version 5 \(now 4\)/);
+  assert.match(out, /would upgrade the state directory to version 5 \(now 4\)/);
   assert.deepEqual(snapshot(fx.dir), before);
   assert.deepEqual(snapshot(fx.home), homeBefore);
   assert.deepEqual(snapshot(fx.root), rootBefore);
@@ -296,4 +308,93 @@ test("AC-10: the board reports a config that lists the old state as an error tha
   assert.match(bad.error ?? "", /apm-flow migrate/);
   const good = resolveWorkflow(`board:\n  unblockTo: Ready\nlabels:\n  - {name: Ready, group: state, color: "0E8A16"}\n  - {name: Blocked, group: state, color: "B60205"}\n`);
   assert.equal(good.error, null);
+});
+
+test("review 1 and 2: the rename runs first; a v1 file does not block it or change the active profile", (t) => {
+  const fx = fixture(t);
+  fx.pause();
+  fs.rmSync(path.join(fx.store.dir, "active"));
+  fs.writeFileSync(path.join(fx.root, ".github", "apm.yml"), "dispatch:\n  maxImplementers: 2\n");
+  // The toy config of this fixture cannot take the v1 import (it lacks maintainers); that failure is reported, and the rename is done.
+  assert.throws(() => run(fx, { apply: true, by: "alice" }), /v1 import: not migrated/);
+  assert.equal(readJson(path.join(fx.dir, "state.json")).v, STATE_VERSION);
+  assert.doesNotMatch(fs.readFileSync(path.join(fx.root, ".github", "apm.example.yml"), "utf8"), new RegExp(OLD));
+  assert.deepEqual(fx.gh.items.find((i) => i.number === 7).labels, ["Ready"]);
+  // With a profile active, the v1 file stays unread unless asked for.
+  const fy = fixture(t);
+  fy.pause();
+  fs.writeFileSync(path.join(fy.root, ".github", "apm.yml"), "dispatch:\n  maxImplementers: 2\n");
+  const dry = run(fy).out;
+  assert.doesNotMatch(dry, /local profile default/);
+  run(fy, { apply: true, by: "alice" });
+  assert.equal(fy.store.active(), "main");
+  assert.equal(fy.store.hasProfile("default"), false);
+});
+
+test("review 3 and 4: every version below 5, and records without state.json, are refused; the migration runs the older steps", async (t) => {
+  for (const v of [1, 3, 4]) {
+    const fx = fixture(t);
+    writeJson(path.join(fx.dir, "state.json"), { v, at: "2026-12-01T00:00:00Z", changes: [] });
+    await assert.rejects(() => tick({ dir: fx.dir, config: { repo: "acme/widgets", dispatch: {} }, now: () => T0, host: "h" }), (e) => e.code === STATE_NEEDS_MIGRATION, `version ${v}`);
+  }
+  const bare = fixture(t);
+  fs.rmSync(path.join(bare.dir, "state.json"));
+  await assert.rejects(() => tick({ dir: bare.dir, config: { repo: "acme/widgets", dispatch: {} }, now: () => T0, host: "h" }), (e) => e.code === STATE_NEEDS_MIGRATION);
+  // A version 2 directory: a run awaiting approval goes back to queued by the older step, then the version is stamped.
+  const old = fixture(t);
+  old.pause();
+  updateRun(old.dir, "live1", { state: "awaiting_approval" }, T0);
+  writeJson(path.join(old.dir, "state.json"), { v: 2, at: "2026-12-01T00:00:00Z", changes: [] });
+  run(old, { apply: true, by: "alice" });
+  assert.equal(readRun(old.dir, "live1").state, "queued");
+  assert.equal(readJson(path.join(old.dir, "state.json")).v, STATE_VERSION);
+});
+
+test("review 5 and 6: the key of the new time survives a stop in between, and is recorded only for a binding that had handled the state", (t) => {
+  const fx = fixture(t);
+  fx.pause();
+  bindAgent(fx.st, 8, { agent: { kind: "paseo", agentId: "ag-8" }, provider: "claude", model: "sonnet" }, "test", T0);
+  fx.gh.fail.read = 7;
+  assert.throws(() => run(fx, { apply: true, by: "alice" }), /read failed on #7/);
+  assert.deepEqual(fx.gh.items.find((i) => i.number === 7).labels, ["Ready"], "the label moved before the read failed");
+  fx.gh.fail.read = null;
+  run(fx, { apply: true, by: "alice" });
+  const at = fx.gh.items.find((i) => i.number === 7).updated_at;
+  const b7 = readBinding(filesState(fx.dir), 7);
+  assert.ok(b7.seen.includes(`ready:7@${at}`));
+  assert.ok(!b7.seen.some((k) => k.startsWith("migrate:")), "the marker is gone");
+  const b8 = readBinding(filesState(fx.dir), 8);
+  assert.ok(!(b8.seen || []).some((k) => k.startsWith("ready:8@") || k.startsWith("migrate:")), "an idle binding that never handled the state gets its turn from the engine");
+});
+
+test("review 7: a label that exists with another case blocks the migration with its name", (t) => {
+  const fx = fixture(t);
+  fx.pause();
+  fx.gh.labels.push({ name: "ready", color: "ffffff", description: "" });
+  const out = run(fx).out;
+  assert.match(out, /blocked: the label "ready" exists: rename it to exactly "Ready"/);
+  assert.throws(() => run(fx, { apply: true, by: "alice" }), /rename it to exactly/);
+  assert.deepEqual(fx.gh.calls, []);
+});
+
+test("review 10: with --all a failed repository gives a non-zero exit and no Next line", (t) => {
+  const fx = fixture(t);
+  const repoOf = { path: fx.root, slug: "acme/widgets" };
+  const r = run(fx, { apply: true, by: "alice", all: true, repos: [repoOf], storeFor: () => fx.store });
+  assert.equal(r.exit, 1);
+  assert.match(r.out, /failed: .*Pause dispatch first/);
+  assert.doesNotMatch(r.out, /Next: apm-flow doctor/);
+  fx.pause();
+  const ok = run(fx, { apply: true, by: "alice", all: true, repos: [repoOf], storeFor: () => fx.store });
+  assert.equal(ok.exit, 0);
+});
+
+test("review 11: the dry run names the open PRs whose branch still has the old example file", (t) => {
+  const fx = fixture(t);
+  fx.gh.prs.push({ number: 21, headRefName: "agent/issue-21", isCrossRepository: false }, { number: 22, headRefName: "agent/issue-22", isCrossRepository: false });
+  fx.gh.branches["agent/issue-21"] = `board:\n  unblockTo: ${OLD}\n`;
+  fx.gh.branches["agent/issue-22"] = "board:\n  unblockTo: Ready\n";
+  const out = run(fx).out;
+  assert.match(out, /branch still has the old .*#21 \(agent\/issue-21\)/);
+  assert.doesNotMatch(out, /#22/);
 });

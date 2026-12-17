@@ -186,7 +186,7 @@ Use this checklist when deploying a tagged formal release (`v<version>`).
 
 Use this checklist once, for the PR that renames the state. The new engine refuses the old state directory, and the new config check refuses the old label list, so the order matters. Run one command per shell call.
 
-1. **Pause dispatch before you approve.** The old engine reads the new `main` after the merge and rejects the new label list. Pause new work, and let running work end if you can:
+1. **Pause dispatch before you approve, in each registered repository.** A pause is stored for one repository (in its own config directory), and `migrate --apply` needs it in every repository it migrates. The old engine reads the new `main` after the merge and rejects the new label list. In each repository, pause new work, and let running work end if you can:
 
    ```sh
    apm-flow pause --reason "state rename"
@@ -200,7 +200,7 @@ Use this checklist once, for the PR that renames the state. The new engine refus
    apm-flow migrate --all
    ```
 
-4. **Apply.** The command needs the pause from step 1 and refuses while a tick holds the engine lease:
+4. **Apply.** The command needs the pause of step 1 in each repository and refuses a repository while a tick holds its engine lease. It exits non-zero, and prints `failed:` lines instead of the next steps, when any repository failed:
 
    ```sh
    apm-flow migrate --all --apply
@@ -212,7 +212,7 @@ Use this checklist once, for the PR that renames the state. The new engine refus
 
 6. **Restart sessions.** Running agent and supervisor sessions hold the old skills and compiled deny rules. Restart them.
 
-7. **Resume dispatch:**
+7. **Resume dispatch** in each repository you paused, only when step 4 reported no failure:
 
    ```sh
    apm-flow resume

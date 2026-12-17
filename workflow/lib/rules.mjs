@@ -48,7 +48,7 @@ const globsGuarded = (word, dots = true) => {
 const WORK_STATES = /^(?:Ready|Backlog)$/i;
 // A `gh api` call writes the label only when the word is a label value (`labels[]=Ready`, `"labels":["Ready"]`);
 // "Ready" elsewhere (a comment saying "Ready for review") is text.
-const API_WORK_LABEL = /\blabels?\b["']?(?:\[\])?\s*[=:]\s*\[?\s*(?:["']?[\w:-]+["']?\s*,\s*)*["']?(?:Ready|Backlog)["']?\s*(?:[,\]"']|$)/i;
+const API_WORK_LABEL = /\blabels?\b["']?(?:\[\])?(?:\[name\])?\s*[=:]\s*\[?\s*(?:\{\s*["']?name["']?\s*:\s*["']?[\w:-]+["']?\s*\}\s*,\s*|["']?[\w:-]+["']?\s*,\s*)*(?:\{\s*["']?name["']?\s*:\s*)?["']?(?:Ready|Backlog)["']?\s*(?:[,\]}"']|$)/i;
 const labelValues = (words, flags) => words.flatMap((w, i) => {
   const eq = flags.map((f) => (w.startsWith(`${f}=`) ? w.slice(f.length + 1) : null)).find((v) => v != null);
   const v = eq ?? (flags.includes(w) ? words[i + 1] : /^-l./.test(w) && flags.includes("-l") ? w.slice(2) : null);
