@@ -535,12 +535,16 @@ test("tick: an approval starts no agent (the engine merges), feedback revises th
   ]);
   const started = t1.started.map((s) => [s.job.role, s.job.phase ?? null, s.job.pr ?? s.job.issue]);
   assert.ok(!started.some(([role, , n]) => role !== "verifier" && n === 30), JSON.stringify(started));
-  assert.ok(started.some(([role, phase, n]) => role === "implementer" && phase === "revise" && n === 31));
+  // PR 31 has no implementer APM started: its feedback waits behind a hand-back card instead of starting an agent.
+  assert.ok(!started.some(([role]) => role === "implementer"), JSON.stringify(started));
+  assert.deepEqual(decisions.openDecisions(dir).filter((d) => d.context?.role === "handback").map((d) => d.target), ["issue-13"]);
   // The signals still show on the next tick, but their runs took them: nothing new starts for them.
   for (const s of t1.started) mem.finish(s.run, "still working");
   advance(30_000);
   const t2 = await tick(engine);
-  assert.deepEqual(t2.signalJobs, []);
+  // The feedback of PR 31 still waits behind its card (one card, the same event key): no second event, no agent.
+  assert.deepEqual(t2.signalJobs.map((j) => j.pr), [31]);
+  assert.equal(decisions.openDecisions(dir).filter((d) => d.context?.role === "handback").length, 1);
   assert.ok(runs.listRuns(dir).every((r) => r.ref?.pr !== 30 || r.role === "verifier"));
 });
 

@@ -64,6 +64,13 @@ const SCENARIOS = [
     ],
   },
   {
+    name: "handback",
+    steps: [
+      { label: "a verifier fail waits on a PR whose implementer APM never started: one hand-back card, no agent", issues: [["PendingReview"]], prs: true, post: { key: "verifier:fail", kind: "revise", source: "verifier", text: "The verifier failed the head." } },
+      { label: "the next tick opens no second card", prs: true },
+    ],
+  },
+  {
     name: "confine",
     worktree: true,
     steps: [{ label: "a start confines the worktree before the agent runs", issues: [["Ready"]] }],
@@ -74,9 +81,9 @@ const SCENARIOS = [
 // when that code has no id seam to fix its run ids.
 export async function runScenarios(root, { tmpBase = os.tmpdir() } = {}) {
   const load = (rel) => import(pathToFileURL(path.join(root, rel)).href);
-  const [{ parseConfig, KIT_ROOT }, store, runs, { memoryBackend }, { writeSnapshot }, { tick }, { planBlock }, { filesState }] = await Promise.all([
+  const [{ parseConfig, KIT_ROOT }, store, runs, { memoryBackend }, { writeSnapshot }, { tick }, { planBlock }, { filesState }, impl] = await Promise.all([
     load("workflow/lib/config.mjs"), load("workflow/lib/engine/store.mjs"), load("workflow/lib/engine/runs.mjs"),
-    load("workflow/lib/engine/backends/memory.mjs"), load("workflow/lib/engine/snapshot.mjs"), load("workflow/lib/engine/tick.mjs"), load("workflow/lib/plan.mjs"), load("workflow/lib/engine/state/index.mjs"),
+    load("workflow/lib/engine/backends/memory.mjs"), load("workflow/lib/engine/snapshot.mjs"), load("workflow/lib/engine/tick.mjs"), load("workflow/lib/plan.mjs"), load("workflow/lib/engine/state/index.mjs"), load("workflow/lib/engine/implementers.mjs"),
   ]);
   if (typeof store.setIdSource !== "function") throw new Error("this code has no id source (setIdSource): it cannot produce a trace");
   const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -107,7 +114,8 @@ export async function runScenarios(root, { tmpBase = os.tmpdir() } = {}) {
       const mem = memoryBackend();
       const issueOf = (labels) => ({ number: 12, title: "Issue 12", body: "", labels: labels.map((name) => ({ name })), items: [planItem], complete: true });
       let issues = [];
-      const snapshot = () => ({ v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues, prs: [] });
+      let withPr = false;
+      const snapshot = () => ({ v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues, prs: withPr ? [{ number: 30, title: "PR 30", isDraft: false, author: { login: "alice" }, headRefName: "agent/issue-12", baseRefName: "main", isCrossRepository: false, headRefOid: HEAD, labels: [], comments: [], reviewItems: [], complete: true }] : [] });
       writeSnapshot(dir, snapshot());
       const engine = {
         dir, state: filesState(dir), config, repo: "acme/widgets", now: () => clock, host: "trace-host", backends: { memory: mem },
@@ -147,6 +155,8 @@ export async function runScenarios(root, { tmpBase = os.tmpdir() } = {}) {
         clock += STEP_MS;
         const before = { mem: mem.agents.size };
         if (step.issues) issues = step.issues.map(issueOf);
+        if (step.prs) withPr = true;
+        if (step.post) impl.postEvent(engine.state, 12, { ...step.post, head: HEAD, pr: 30 }, clock);
         step.act?.(ctx);
         const result = await tick(engine);
         const events = store.readEvents(dir);
