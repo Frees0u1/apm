@@ -108,6 +108,7 @@ Plain `apm-flow stats` also prints how permission requests were settled in the `
 - Total requests, rule-approved, rule-denied, asked-user, and `unattended-allow` counts.
 - Both asked-user and `unattended-allow` count as **manual**, shown per request and per run (a run is manual if any of its requests was).
 - The commands that asked most often.
+- A `flow` (also in `--json`): where each request ended. **Whitelist** (rule-approved), **Blacklist** (denied), and **escalated**, split into **autopilot** (an `unattended-allow` covered by a `supervisor allow` allowance), **human** (`permission.answer`: once, always, denied, answered; or an `unattended-allow` the maintainer opened, "in advance"), a **later rule** (a re-decision by the broker) and **no decision** (closed in Paseo, or still open). The board's Stats view draws it as a Sankey chart ([board.md](board.md)).
 
 Each request counts once regardless of how many times the broker re-evaluated it. Because it reads only the current event log, a long window may be truncated; the output names the oldest event read. Counting rules: [workflow/spec/permissions.md](../workflow/spec/permissions.md) ("Measured asking").
 

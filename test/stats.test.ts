@@ -296,3 +296,19 @@ test("stats server: delivery passes through from the CLI, is served from the cac
   assert.equal(c.status === "ok" && c.delivery, null);
   assert.equal(c.status === "ok" && c.totals.runs, 1);
 });
+
+test("stats server: permissions keep a flow when the CLI prints one, and parse without it", async () => {
+  const flow = {
+    requests: 4, whitelist: 2, blacklist: 0, escalated: 2, autopilot: 1,
+    human: { once: 1, always: 0, denied: 0, answered: 0, advance: 0 }, later: { allowed: 0, denied: 0 }, unrecorded: { closed: 0, open: 0 },
+  };
+  const withF = fake({ run: async () => JSON.stringify({ runs: [run({ issue: 1 })], permissions: { ...perms, flow } }) });
+  const a = await withF.stats.agentStats(withF.api, { repo: "acme/widgets", window: "all" });
+  assert.deepEqual(a.status === "ok" && a.permissions?.flow, flow);
+  const noF = fake({ run: async () => JSON.stringify({ runs: [run({ issue: 1 })], permissions: perms }) });
+  const b = await noF.stats.agentStats(noF.api, { repo: "acme/widgets", window: "all" });
+  assert.equal(b.status === "ok" && b.permissions?.flow, undefined);
+  const bad = fake({ run: async () => JSON.stringify({ runs: [run({ issue: 1 })], permissions: { ...perms, flow: { requests: 1 } } }) });
+  const c = await bad.stats.agentStats(bad.api, { repo: "acme/widgets", window: "all" });
+  assert.equal(c.status === "ok" && c.permissions, null);
+});

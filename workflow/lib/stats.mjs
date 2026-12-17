@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import { ignore } from "../../shared/ignore.mjs";
 import { readEvents } from "./engine/store.mjs";
+import { durationMs } from "./engine/asktimeout.mjs";
 import os from "node:os";
 import path from "node:path";
 import { addTokens, GROUP_BY, group, human, minutes, money, ROLES, TOKEN_KEYS, zeroTokens as zero } from "../../shared/stats-view.mjs";
@@ -373,23 +374,94 @@ export function format(rows, by, { runs = [], since = 0 } = {}) {
 // pair, or (supervisor, agent, request id) for the supervisor; an event without a request id counts alone. A re-decision
 // (`again: true`) never adds a request. Outcome: `unattended` when any event of the request was an unattended-allow,
 // else the first event's decision (approve = rule, deny = denied, pending = pending). Manual = pending + unattended.
+//
+// `flow` follows each request to one end node (docs/design.md 8.3). The input holds `permission` events, and may hold
+// `permission.answer`, `permission.resolved` and `supervisor.allow` events too; the first of those to settle an
+// escalated request, in time order, wins. A settling event of a request that started before the window finds no request
+// and is dropped. An answer matches on (run, request id); one without a run (the supervisor's) matches the request id
+// alone, only when exactly one request has it.
 const rate = (n, d) => (d ? Number((n / d).toFixed(3)) : null);
+const at = (e) => Date.parse(e.at) || 0;
+const ANSWERS = { once: "once", always: "always", deny: "denied", answer: "answered" };
+
+export function permissionFlow(reqs, allows) {
+  const f = {
+    requests: 0, whitelist: 0, blacklist: 0, escalated: 0,
+    autopilot: 0,
+    human: { once: 0, always: 0, denied: 0, answered: 0, advance: 0 },
+    later: { allowed: 0, denied: 0 },
+    unrecorded: { closed: 0, open: 0 },
+  };
+  for (const r of reqs) {
+    f.requests++;
+    if (!r.escalated) {
+      f[r.first === "deny" ? "blacklist" : "whitelist"]++;
+      continue;
+    }
+    f.escalated++;
+    const s = r.settled;
+    if (!s) f.unrecorded.open++;
+    else if (s.kind === "unattended") {
+      // An allowance a supervisor opened for this role, running at that moment, makes it autopilot; any other is the maintainer's.
+      const covered = allows.some((a) => a.role === r.role && a.from <= s.at && s.at <= a.to);
+      if (covered) f.autopilot++;
+      else f.human.advance++;
+    } else if (s.kind === "answer") f.human[s.to]++;
+    else if (s.kind === "later") f.later[s.decision === "deny" ? "denied" : "allowed"]++;
+    else f.unrecorded.closed++;
+  }
+  return f;
+}
 
 export function permissionStats(events, { top = 10 } = {}) {
   const reqs = new Map();
+  const allows = [];
+  const settling = [];
   let from = null;
   let n = 0;
-  for (const e of events) {
+  const sorted = events.map((e, i) => [e, i]).sort((x, y) => at(x[0]) - at(y[0]) || x[1] - y[1]).map((x) => x[0]);
+  for (const e of sorted) {
+    if (e.kind === "supervisor.allow") {
+      const ms = durationMs(e.for);
+      if (ms && String(e.by ?? "").startsWith("supervisor:")) allows.push({ role: e.role, from: at(e), to: at(e) + ms });
+      continue;
+    }
+    if (e.kind === "permission.answer" || e.kind === "permission.resolved") {
+      settling.push(e);
+      continue;
+    }
+    if (e.kind != null && e.kind !== "permission") continue;
     if (!from || String(e.at) < from) from = String(e.at);
     const owner = e.run ?? `supervisor:${e.agentId ?? ""}`;
     const key = e.request == null ? `#${n++}` : `${owner}\u0000${e.request}`;
     const r = reqs.get(key);
     if (r) {
       if (e.rule === "unattended-allow") r.unattended = true;
+      // A re-decision settles what the first event left open; a later pending one settles nothing.
+      if (e.again && !r.settled) {
+        if (e.rule === "unattended-allow") r.settled = { kind: "unattended", at: at(e) };
+        else if (e.decision === "approve" || e.decision === "deny") r.settled = { kind: "later", decision: e.decision, at: at(e) };
+      }
     } else if (!e.again) {
-      reqs.set(key, { owner, day: String(e.at).slice(0, 10), role: e.role ?? "other", first: e.decision, unattended: e.rule === "unattended-allow", subject: e.subject ?? "" });
+      const nr = { owner, day: String(e.at).slice(0, 10), role: e.role ?? "other", first: e.decision, unattended: e.rule === "unattended-allow", subject: e.subject ?? "", run: e.run ?? null, request: e.request ?? null, start: at(e), settled: null };
+      if (nr.unattended) nr.settled = { kind: "unattended", at: at(e) };
+      reqs.set(key, nr);
     }
   }
+  const all = [...reqs.values()];
+  // Match each answer or resolution to its request, in time order; the first to settle one wins.
+  const byId = new Map();
+  for (const r of all) if (r.request != null) byId.set(r.request, [...(byId.get(r.request) || []), r]);
+  for (const e of settling) {
+    // Only a resolution in Paseo (or one that names none) is "closed in Paseo"; an archived or vanished session, or a run
+    // that covered it, ended the request without anyone answering, so it stays open or ended.
+    if (e.request == null || (e.kind === "permission.resolved" && e.resolution != null && e.resolution !== "paseo")) continue;
+    const only = byId.get(e.request)?.length === 1 ? byId.get(e.request)[0] : null;
+    const r = (e.run != null && reqs.get(`${e.run}\u0000${e.request}`)) || only;
+    if (!r || r.settled && r.settled.at <= at(e) || at(e) < r.start) continue;
+    r.settled = e.kind === "permission.resolved" ? { kind: "closed", at: at(e) } : { kind: "answer", to: ANSWERS[e.answer] ?? "answered", at: at(e) };
+  }
+  for (const r of all) r.escalated = r.unattended || (r.first !== "approve" && r.first !== "deny");
   const sum = (items) => {
     const t = { requests: 0, rule: 0, denied: 0, pending: 0, unattended: 0 };
     const runs = new Map();
@@ -403,7 +475,6 @@ export function permissionStats(events, { top = 10 } = {}) {
     const manualRuns = [...runs.values()].filter(Boolean).length;
     return { ...t, manual, manualRate: rate(manual, t.requests), runs: runs.size, manualRuns, runRate: rate(manualRuns, runs.size) };
   };
-  const all = [...reqs.values()];
   const by = (field) => [...new Set(all.map((r) => r[field]))].sort().map((v) => ({ [field]: v, ...sum(all.filter((r) => r[field] === v)) }));
   const cmds = new Map();
   for (const r of all.filter((r) => r.unattended || r.first === "pending")) {
@@ -413,11 +484,22 @@ export function permissionStats(events, { top = 10 } = {}) {
     cmds.set(c, x);
   }
   const topList = [...cmds.values()].sort((a, b) => b.count - a.count || a.command.localeCompare(b.command)).slice(0, top);
-  return { from, total: sum(all), byDay: by("day"), byRole: by("role"), top: topList };
+  return { from, total: sum(all), flow: permissionFlow(all, allows), byDay: by("day"), byRole: by("role"), top: topList };
 }
 
-// The permission events of the engine's state directory since `since` (epoch ms or null), as permissionStats.
-export const readPermissionStats = (dir, since = null) => permissionStats(readEvents(dir, { kind: "permission", since }));
+// The permission events of the engine's state directory since `since` (epoch ms or null), as permissionStats. An answer
+// or resolution is read from the window start too; a supervisor.allow from MAX_ALLOW_MS before it, since an allowance
+// opened before the window can still cover a request in it.
+const MAX_ALLOW_MS = 6 * 3600_000;
+export function readPermissionStats(dir, since = null) {
+  const read = (kind, s) => readEvents(dir, { kind, since: s });
+  return permissionStats([
+    ...read("permission", since),
+    ...read("permission.answer", since),
+    ...read("permission.resolved", since),
+    ...read("supervisor.allow", since == null ? null : since - MAX_ALLOW_MS),
+  ]);
+}
 
 export function formatPermissionStats(s) {
   if (!s.total.requests) return "";
