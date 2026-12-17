@@ -97,6 +97,7 @@ Baseline before the conflict hold (PRs first handed over on or after 2026-12-11 
 - **Median cycle time** (mean of two middle values for an even count): from first implementer start (`times.started`, else `times.admitted`) to `merged`, for merged PRs with a start (`cycleN` counts them).
 - **First-pass verifier rate**: merged PRs with no verifier `fail`, divided by merged PRs.
 - **Reviewer findings per PR**: sum of `result.findings` across reviewer runs, divided by merged PRs.
+- **By agent**: one row per profile (the profile of a PR's first implementer run): `prs`, `merged`, `reviseRounds`, `medianMs`, and `costUsd`, `tokens` (all five kinds) and `unpriced`, summed from the transcript runs (`stats.collect`) whose issue, or else PR, that profile owns. A run with no owner is left out, so the rows can add up to less than the totals. The three fields are `null` for a profile with no transcript run, and absent from an older CLI.
 - Each metric includes a UTC daily series (zero/`null` days kept) and `change` (absolute difference vs. previous window). An empty denominator yields `null`, never `0` or `NaN`.
 - **By agent**: grouped by the `profile` of each issue's first implementer run, tracking merges, cycle time, and `revise` rounds. Total PRs includes issues whose first implementer run started in the window plus those merged in it, so merged never exceeds PRs.
 - A `--since` timestamp in the future yields an empty window (`delivery: null`).

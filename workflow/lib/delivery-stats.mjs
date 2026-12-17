@@ -56,7 +56,8 @@ const delta = (a, b) => (a == null || b == null ? null : Number((a - b).toFixed(
 
 // since, until: epoch ms. The window is [since, until); the previous one is [since - (until - since), since), so an event
 // on a boundary lands in exactly one window.
-export function deliveryStats(runs, mergedEvents, { since, until }) {
+// transcripts: the runs read from the agent transcripts (stats.collect), for the per-agent cost and tokens.
+export function deliveryStats(runs, mergedEvents, { since, until }, transcripts = []) {
   if (!(until > since)) return null;
   const len = until - since;
   const prevSince = since - len;
@@ -76,13 +77,25 @@ export function deliveryStats(runs, mergedEvents, { since, until }) {
     if (r.phase === "revise") row.revise++;
   }
   const agents = new Map();
-  const row = (p) => agents.get(p) ?? agents.set(p, { agent: p, prs: new Set(), merged: 0, reviseRounds: 0, cycles: [] }).get(p);
+  const row = (p) => agents.get(p) ?? agents.set(p, { agent: p, prs: new Set(), merged: 0, reviseRounds: 0, cycles: [], costUsd: null, tokens: null, unpriced: null }).get(p);
   for (const [k, o] of owner) if (o.first >= since && o.first < until) row(o.profile).prs.add(k);
   for (const f of cur) {
     const r = row(f.profile);
     r.prs.add(f.key);
     r.merged++;
     if (f.cycleMs != null) r.cycles.push(f.cycleMs);
+  }
+  // Transcript runs are credited to the profile that owns their issue, or their PR when no issue names an owner. A run
+  // with no owner is left out, so the agent rows can add up to less than the total. A row with no run keeps null.
+  const byPr = new Map();
+  for (const r of runs) if (r.role === "implementer" && r.ref?.pr != null) byPr.set(r.ref.pr, owner.get(r.ref.issue ?? r.ref.pr));
+  for (const t of transcripts) {
+    const o = (t.issue != null ? owner.get(t.issue) : null) ?? (t.pr != null ? byPr.get(t.pr) ?? owner.get(t.pr) : null);
+    if (!o) continue;
+    const r = row(o.profile);
+    r.costUsd = (r.costUsd ?? 0) + (t.costUsd || 0);
+    r.tokens = (r.tokens ?? 0) + Object.values(t.tokens ?? {}).reduce((n, x) => n + (x || 0), 0);
+    r.unpriced = Boolean(r.unpriced) || (t.unpriced?.length ?? 0) > 0;
   }
   return {
     window: { since: new Date(since).toISOString(), until: new Date(until).toISOString() },
@@ -106,12 +119,14 @@ export function formatDelivery(d) {
     ["Reviewer findings / PR", d.findingsPerPr ?? "-", d.previous.findingsPerPr ?? "-", sign(d.change.findingsPerPr)],
   ];
   const out = ["", "Delivery (window vs the window before it)", ...rows.map(([k, a, b, c]) => `  ${String(k).padEnd(26)} ${String(a).padStart(8)} ${String(b).padStart(8)} ${String(c).padStart(8)}`)];
-  if (d.byAgent.length) out.push("", "  By agent", ...d.byAgent.map((r) => `  ${r.agent.padEnd(16)} ${r.prs} PRs · ${r.merged} merged · ${r.reviseRounds} revise rounds · median ${dur(r.medianMs)}`));
+  // A profile with transcript cost but no PR started in the window has a row for the board, but nothing to say here.
+  const agents = d.byAgent.filter((r) => r.prs > 0);
+  if (agents.length) out.push("", "  By agent", ...agents.map((r) => `  ${r.agent.padEnd(16)} ${r.prs} PRs · ${r.merged} merged · ${r.reviseRounds} revise rounds · median ${dur(r.medianMs)}`));
   return out.join("\n");
 }
 
 // The CLI's read: `runs` are the registry's records, `readMerged(sinceIso)` the event log's `merged` events from there on.
 // The previous window is read too, so events start at `since - length`. Null without a bounded window (--since all).
-export function deliveryFrom(runs, readMerged, since, until = Date.now()) {
-  return since ? deliveryStats(runs, readMerged(new Date(since - (until - since)).toISOString()), { since, until }) : null;
+export function deliveryFrom(runs, readMerged, since, until = Date.now(), transcripts = []) {
+  return since ? deliveryStats(runs, readMerged(new Date(since - (until - since)).toISOString()), { since, until }, transcripts) : null;
 }
