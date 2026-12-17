@@ -148,8 +148,10 @@ export function planState(issue, config) {
   const items = issue?.items || [];
   const item = latestPlanItem(items, config);
   const opts = { maintainers: config.maintainers || [], agents: providerNames(config) };
+  // A trusted `apm:stage-accepted` comment (the engine's record of a maintainer accepting a merged stage) is new input too.
+  const accepted = (after) => items.filter((i) => i.at > after && hasMarker(i.body, "stage-accepted") && isTrustedActor(i.login, i.bot, config)).map((i) => i.at);
   if (!item) {
-    const said = items.filter((i) => isSignalItem(i, opts) && (i.body || "").trim()).map((i) => i.at);
+    const said = [...items.filter((i) => isSignalItem(i, opts) && (i.body || "").trim()).map((i) => i.at), ...accepted("")];
     const bodyEdited = Boolean(
       issue?.lastEditedAt &&
       (!issue.editor || isMaintainer(issue.editor, opts.maintainers) || isTrustedActor(issue.editor, Boolean(issue.editorBot), config)),
@@ -160,7 +162,7 @@ export function planState(issue, config) {
   }
   const { plan, errors } = extractPlan(item.body, planOptions(config));
   if (!plan) return { ok: false, state: "invalid", reason: `the plan of #${issue.number} is invalid: ${errors.join("; ")}`, since: item.at };
-  const said = items.filter((i) => i.at > item.at && isSignalItem(i, opts) && (i.body || "").trim()).map((i) => i.at);
+  const said = [...items.filter((i) => i.at > item.at && isSignalItem(i, opts) && (i.body || "").trim()).map((i) => i.at), ...accepted(item.at)];
   const split = isSplit(plan, config);
   const bodyEdited = Boolean(
     issue.lastEditedAt && issue.lastEditedAt > item.at &&
