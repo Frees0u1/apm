@@ -51,7 +51,7 @@ const json = (file: string): unknown => {
 export function repoAgents(repo: string, base = stateBase()): RepoAgents {
   const dir = stateDirOf(repo, base);
   if (!dir) return { ledger: [], overseer: null };
-  return { ledger: runsLedger(runRecords(dir)), overseer: overseerAgent(json(path.join(dir, "overseer.json"))) };
+  return { ledger: runsLedger(runRecords(dir)), overseer: overseerAgent(json(path.join(dir, "supervisor-session.json")) ?? json(path.join(dir, "overseer.json"))) };
 }
 
 // The run records the board needs: runs/active.json (the live and unrouted runs, id -> day), the last two UTC day folders

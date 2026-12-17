@@ -15,6 +15,7 @@ import { reask, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
 import { planItem } from "./plan-helper.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { handoverAssignment, layoutAssignment } from "../workflow/lib/handover-experiment.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -146,6 +147,45 @@ function engineFor(t, { backend = memoryBackend() } = {}) {
   const engine = { ...cliEngine(config, null, dir, { refresh: false, backend, launcherDeps: { branchExists: () => false, checkout: (root, dir, run) => `/tmp/checkout-${run}` } }), repo: "acme/widgets", now: () => clock };
   return { dir, engine, backend, advance: (ms) => (clock += ms) };
 }
+
+test("handover experiment persists the arm and gives only eligible treatment turns the preflight", async (t) => {
+  for (const arm of ["control", "preflight"]) {
+    const { dir, engine, backend } = engineFor(t);
+    engine.config = { ...engine.config, handoverPreflight: true, promptLayoutExperiment: true };
+    while (handoverAssignment(engine.repo, 12).arm !== arm) engine.repo += "x";
+    queueStart(dir, startJob({ role: "implementer", target: "12" }));
+    const started = (await tick(engine)).started[0].run;
+    const run = runs.readRun(dir, started);
+    assert.equal(run.handoverExperiment.arm, arm);
+    assert.deepEqual(run.promptLayoutExperiment, layoutAssignment(engine.repo, 12));
+    assert.equal(backend.byRun(started).spec.prompt.startsWith("Run every git"), run.promptLayoutExperiment.arm === "stable-prefix");
+    assert.equal(backend.byRun(started).spec.prompt.includes("Run `apm-flow artifacts <pr>`"), arm === "preflight");
+    assert.doesNotMatch(backend.byRun(started).spec.prompt, /each one has a row/);
+    const job = { role: "implementer", issue: 12, pr: 30 };
+    const buildPrompt = (phase) => engine.launcher.build(job, { job: { phase } }, { ...run, phase }).prompt;
+    assert.equal(buildPrompt("review-fix").includes("advisory preflight"), arm === "preflight");
+    assert.doesNotMatch(buildPrompt("revise"), /advisory preflight/);
+    const bundled = {
+      ...job, turn: { kind: "sync-main", events: [{ kind: "sync-main" }, { kind: "review-fix", source: "reviewer" }] },
+    };
+    const sync = engine.launcher.build(bundled, { job: { phase: "sync-main" } }, { ...run, phase: "sync-main" }).prompt;
+    assert.equal(sync.includes("advisory preflight"), arm === "preflight");
+    assert.equal(sync.includes("each one has a row"), arm === "preflight");
+    assert.doesNotMatch(buildPrompt("sync-main"), /advisory preflight/);
+  }
+});
+
+test("stable-prefix layout moves the same instructions and report data behind a shared prefix", () => {
+  const job = { role: "implementer", issue: 12, pr: 30, provider: "claude", phase: "review-fix", handoverPreflight: true };
+  const original = rolePrompt(job, "abcabcabcabc", config);
+  const treatment = rolePrompt({ ...job, stablePromptPrefix: true }, "abcabcabcabc", config);
+  const anotherIssue = rolePrompt({ ...job, stablePromptPrefix: true, issue: 13, pr: 31, handoverPreflight: false }, "defdefdefdef", config);
+  assert.ok(original.startsWith("Use the apm-work-issue skill"));
+  assert.ok(treatment.startsWith("Run every git"));
+  assert.deepEqual(treatment.split("\n").filter(Boolean).sort(), original.split("\n").filter(Boolean).sort());
+  assert.equal(treatment.split("Set \"run\":")[0], anotherIssue.split("Set \"run\":")[0]);
+  assert.match(treatment, /Set "run": "abcabcabcabc", "role": "implementer", "issue": 12, "pr": 30/);
+});
 
 test("engine: a queued start is admitted and launched on the next tick, with labels, title and the run's prompt", async (t) => {
   const { dir, engine, backend } = engineFor(t);
