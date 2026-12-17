@@ -848,7 +848,7 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   useEffect(() => {
     if (needs.nonce) scroller.current?.scrollTo({ y: needsY.current, animated: !reduceMotion });
   }, [needs.nonce, reduceMotion]);
-  const pad = compact ? 12 : 16;
+  const pad = compact ? space[3] : space[4];
   let body: ReactNode;
   if (q.isLoading) body = <View style={{ padding: pad, gap: space[2] }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
   else if (!q.data) body = null;
