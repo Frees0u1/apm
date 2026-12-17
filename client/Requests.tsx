@@ -12,6 +12,7 @@ import {
 } from "../shared/contracts";
 import { canAttach, ImageTarget, pickImages, readImages, Thumbnails } from "./images";
 import { useNow } from "./useNow";
+import type { LoginState } from "./login";
 import { lift, optical, radius, space, type } from "./tokens";
 import { Banner, Btn, GhBanner, IconButton, INPUT_FONT_COMPACT, InlineError, msg, open, PickRow, Sheet, Spinner, TABULAR, useUi, type C, Press } from "./kit";
 import { useEnter } from "./motion";
@@ -52,7 +53,7 @@ export const useRequests = () => useContext(RequestsContext);
 // Owns the feed, the sheet, the list and the toasts; the toolbar and the FAB reach them through useRequests().
 export function RequestsProvider(p: {
   // repos: every configured repository (the form can file to any); repo: the one the Board shows, which scopes the chip and list and starts the form.
-  repos: string[]; repo: string; signedIn: boolean; openAgent?(agentId: string): void; onFiled(row: RequestRow): void; children: ReactNode;
+  repos: string[]; repo: string; login: LoginState; openAgent?(agentId: string): void; onFiled(row: RequestRow): void; children: ReactNode;
 }) {
   const { compact } = useUi();
   const toastApi = useToast();
@@ -293,9 +294,9 @@ export function RequestsProvider(p: {
           onEdit={(w) => { setToast(null); compose(w.repo, w.text, w.images); }} onOpenList={() => { setToast(null); openList(); }} />
       ) : null}
       <ComposeSheet open={sheet.open} repo={sheet.repo} opened={sheet.opened} repos={p.repos} compact={compact} toast={toastApi}
-        blocked={noProvider} signedIn={p.signedIn} loading={providers.isLoading} providers={providers.data}
+        blocked={noProvider} login={p.login} loading={providers.isLoading} providers={providers.data}
         onRepo={(repo) => setSheet((s) => ({ ...s, repo }))} onClose={() => setSheet((s) => ({ ...s, open: false }))} onSend={send} />
-      <PreviewSheet open={!!previewRow} row={previewRow} busy={busy} done={!!previewRow && previewRow.id === doneId} signedIn={p.signedIn} toast={toastApi}
+      <PreviewSheet open={!!previewRow} row={previewRow} busy={busy} done={!!previewRow && previewRow.id === doneId} login={p.login} toast={toastApi}
         onClose={() => setPreviewId(null)} onConfirm={doConfirm} onRevise={doRevise} onDiscard={doDiscard} />
       <RequestsList open={listOpen} rows={rows} busy={busy} refreshing={refreshing} canChange={!!p.openAgent} onClose={() => setListOpen(false)}
         onRefresh={() => void doRefresh()} onPreview={(r) => openPreview(r.id)} onDiscard={doDiscard}
@@ -308,7 +309,7 @@ export function RequestsProvider(p: {
 
 function ComposeSheet(p: {
   open: boolean; repo: string | null; opened: number; repos: string[]; compact: boolean; toast: ToastApi; blocked: string | null;
-  signedIn: boolean; loading: boolean; providers?: ProviderChoices; onRepo(repo: string): void; onClose(): void; onSend(repo: string, text: string, images: RequestImage[], provider?: string): void;
+  login: LoginState; loading: boolean; providers?: ProviderChoices; onRepo(repo: string): void; onClose(): void; onSend(repo: string, text: string, images: RequestImage[], provider?: string): void;
 }) {
   const [text, setText] = useState("");
   // The drafting provider the user switched to for this request; null = the suggestion.
@@ -347,7 +348,7 @@ function ComposeSheet(p: {
   };
   // Only a configured repository counts as selected: one no longer configured (Edit, or settings changed while open) shows as none.
   const repo = p.repo && p.repos.includes(p.repo) ? p.repo : null;
-  const canSend = canSendRequest(repo, p.repos, text) && !p.blocked && p.signedIn;
+  const canSend = canSendRequest(repo, p.repos, text) && !p.blocked && p.login === "signed-in";
   const send = () => { if (canSend && repo) p.onSend(repo, text.trim(), images, chosen ?? undefined); };
   return (
     <Sheet title="New request" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[4], gap: space[3] }}>
@@ -358,7 +359,7 @@ function ComposeSheet(p: {
 }
 
 function ComposeBody(p: {
-  repo: string | null; repos: string[]; toast: ToastApi; blocked: string | null; signedIn: boolean; loading: boolean;
+  repo: string | null; repos: string[]; toast: ToastApi; blocked: string | null; login: LoginState; loading: boolean;
   fieldKey: number; initial: string; picking: boolean; canSend: boolean; images: RequestImage[]; providers?: ProviderChoices; chosen: string | null; onChosen(id: string | null): void;
   onRepo(repo: string): void; onText(v: string): void; onPicking(v: boolean): void; onSendNow(): void;
   onFiles(files: ArrayLike<{ name: string; type: string; size: number }>): void; onRemoveImage(index: number): void;
@@ -391,7 +392,7 @@ function ComposeBody(p: {
           </View>
         ) : null}
       </View>
-      {!p.signedIn ? <GhBanner toast={p.toast} /> : p.blocked ? <Banner text={p.blocked} /> : null}
+      {p.login === "signed-out" ? <GhBanner toast={p.toast} /> : p.blocked ? <Banner text={p.blocked} /> : null}
       {/* The drafting agent: suggested from every provider of the host (never the profile), light model and low thinking; the user can switch. */}
       {shown ? (
         <View style={{ gap: space[1] + optical }}>
@@ -464,18 +465,18 @@ function ComposeBody(p: {
 /* ---------- Preview before filing ---------- */
 
 function PreviewSheet(p: {
-  open: boolean; row: RequestRow | null; busy: string | null; done: boolean; signedIn: boolean; toast: ToastApi;
+  open: boolean; row: RequestRow | null; busy: string | null; done: boolean; login: LoginState; toast: ToastApi;
   onClose(): void; onConfirm(r: RequestRow): Promise<void>; onRevise(r: RequestRow, feedback: string): Promise<void>; onDiscard(r: RequestRow): Promise<void>;
 }) {
   return (
     <Sheet title="Preview request" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[4], gap: space[3] }}>
-      {p.row ? <PreviewBody key={p.row.id} row={p.row} busy={p.busy} done={p.done} signedIn={p.signedIn} toast={p.toast} onConfirm={p.onConfirm} onRevise={p.onRevise} onDiscard={p.onDiscard} /> : null}
+      {p.row ? <PreviewBody key={p.row.id} row={p.row} busy={p.busy} done={p.done} login={p.login} toast={p.toast} onConfirm={p.onConfirm} onRevise={p.onRevise} onDiscard={p.onDiscard} /> : null}
     </Sheet>
   );
 }
 
 function PreviewBody(p: {
-  row: RequestRow; busy: string | null; done: boolean; signedIn: boolean; toast: ToastApi;
+  row: RequestRow; busy: string | null; done: boolean; login: LoginState; toast: ToastApi;
   onConfirm(r: RequestRow): Promise<void>; onRevise(r: RequestRow, feedback: string): Promise<void>; onDiscard(r: RequestRow): Promise<void>;
 }) {
   const { c, compact, reduceMotion } = useUi();
@@ -490,7 +491,7 @@ function PreviewBody(p: {
   const locked = regenerating || filing || discarding;
   // A filing that failed on GitHub (retry "github") keeps its draft: the sheet stays usable to confirm again or to revise it.
   const editable = r.status === "preview" || (r.status === "failed" && r.retry === "github");
-  const canConfirm = !!d && editable && !locked && p.signedIn;
+  const canConfirm = !!d && editable && !locked && p.login === "signed-in";
   const canRevise = !!d && editable && !locked && feedback.trim().length > 0;
   const sendFeedback = () => {
     if (!canRevise) return;
@@ -506,7 +507,7 @@ function PreviewBody(p: {
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{r.repo}</Text>
         <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>Not filed yet</Text>
       </View>
-      {!p.signedIn ? <GhBanner toast={p.toast} /> : null}
+      {p.login === "signed-out" ? <GhBanner toast={p.toast} /> : null}
       {r.error ? <InlineError text={r.error} /> : null}
       {d ? (
         <View style={{ borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, padding: space[3], gap: space[2] + optical, opacity: regenerating ? 0.6 : 1 }}>

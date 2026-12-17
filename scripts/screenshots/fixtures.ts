@@ -66,7 +66,7 @@ function statsFixture() {
 }
 
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
-// quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
+// login (the gh login read never answers, the board reads do), quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
 export const REPO2 = "acme/docs-site";
@@ -301,6 +301,7 @@ export const fixtureFor = (method: string): unknown => {
   if (scenario === "error" && board(method)) throw new Error("GitHub returned 502");
   if (scenario === "empty" && method === boardIssues.name) return { ...(out[method] as object), issues: [] };
   if (scenario === "empty" && method === boardPrs.name) return { ...(out[method] as object), prs: [] };
+  if (scenario === "login" && method === whoami.name) return new Promise(() => {});
   if (scenario === "signedout" && method === whoami.name) return { user: null, error: null };
   return out[method];
 };
