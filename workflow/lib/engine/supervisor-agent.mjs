@@ -407,7 +407,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       await backend.archive(view.handle);
       // Like switchOff: the archived agent is the replacement's `previous`, so its idempotency key is new and a retried
       // create cannot hand back an agent archived here.
-      if (editSession(engine.dir, (cur) => ({ ...(cur || {}), agent: null, previousAgent: { kind: backend.kind, agentId: view.handle.agentId, provider: view.provider ?? cur?.agent?.provider ?? null }, briefIntent: null }), now)?.ok === false) return { waiting: view.handle.agentId };
+      if (editSession(engine.dir, (cur) => ({ ...(cur || {}), agent: null, previousAgent: { kind: backend.kind, agentId: view.handle.agentId, provider: view.provider ?? cur?.agent?.provider ?? cur?.previousAgent?.provider ?? null }, briefIntent: null }), now)?.ok === false) return { waiting: view.handle.agentId };
     }
     lock = readSession(engine.dir);
   }
@@ -553,8 +553,9 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     });
     agentId = handle.agentId;
     created = true;
-    if (!stored((cur) => ({ ...cur, briefIntent: null, quota: null, previousAgent: null, agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString() } }))) return { waiting: null };
+    // Recorded before the session write, which a busy lock can refuse: the next tick only finds this agent by its label.
     engineState(engine).events.append({ kind: "supervisor.created", agentId, provider: choice.provider, ...(choice.why ? { why: choice.why } : {}) }, now);
+    if (!stored((cur) => ({ ...cur, briefIntent: null, quota: null, previousAgent: null, agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString() } }))) return { waiting: null };
     if (authorizePending) bindAuthorizedAgent(engine.dir, agentId, { now });
     if (previous !== "none") {
       const fromProvider = prior.provider ?? null;

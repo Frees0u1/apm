@@ -21,7 +21,8 @@ import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
-import { claimSession, editSession, readSession } from "../workflow/lib/supervisor-session.mjs";
+import { claimSession, editSession, readSession, releaseSession } from "../workflow/lib/supervisor-session.mjs";
+import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -670,6 +671,48 @@ test("supervisor: a replacement keeps its predecessor's provider while available
   assert.equal(third.created, true);
   assert.equal(readSession(dir).agent.provider, "claude");
   assert.equal(readSession(dir).agent.providerReason, undefined);
+});
+
+test("supervisor: with the previous provider unavailable the balancer picks the best of the rest, not the first (#838 AC-3)", async (t) => {
+  const { dir, mem, engine, store } = setup(t);
+  engine.config = balanced(engine, { dispatch: { ...balanced(engine).dispatch, providers: ["claude", "codex", "opencode"], roles: { planner: ["claude", "codex", "opencode"] } } });
+  engine.state.doc("usage").set(usageOf({ claude: 80, codex: 10, opencode: 60 }));
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  assert.equal(readSession(dir).agent.provider, "codex");
+  store.addRuntime({ kind: "pause", provider: "codex", reason: "weekly quota", by: "alice" });
+  mem.agents.get(first.agentId).archived = true;
+  ask(dir, "run:r2:lost");
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).agent.provider, "opencode", "opencode has more headroom than claude, which comes first in the list");
+  assert.match(readSession(dir).agent.providerReason, /^balancer: opencode/);
+});
+
+test("supervisor: Create new supervisor with a second labelled agent still keeps the available previous provider (#838 AC-3)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  engine.config = balanced(engine);
+  engine.state.doc("usage").set(usageOf({ claude: 80, codex: 10 }));
+  ask(dir, "run:r1:lost");
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).agent.provider, "codex");
+  const stray = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "an older supervisor" });
+  mem.agents.get(stray.agentId).status = "closed";
+  engine.state.doc("usage").set(usageOf({ claude: 5, codex: 60 }));
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r2:lost");
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.equal(readSession(dir).agent.provider, "codex", "the balancer does not move it to claude");
+});
+
+test("supervisor session: a claim and its release carry previousAgent along with agent (#838 AC-3)", (t) => {
+  const { dir } = setup(t);
+  const previousAgent = { kind: "memory", agentId: "old", provider: "codex" };
+  editSession(dir, () => ({ previousAgent }), T0);
+  const claim = claimSession(dir, { now: T0, id: "c1" });
+  assert.deepEqual(readSession(dir).previousAgent, previousAgent);
+  assert.equal(releaseSession(dir, claim.lock.id, T0), null);
+  assert.deepEqual(readSession(dir).previousAgent, previousAgent);
 });
 
 test("supervisor: with the balancer off a new supervisor keeps the first-provider choice and records no reason (#838 AC-4)", async (t) => {
