@@ -127,7 +127,7 @@ intake:
 
 ### Reviews rows, placement, and Manual mode
 
-The Reviews tab opens with **Needs you** (open decisions, `ask` cards, permission requests, and held PRs; badge counts Needs you cards only), followed by **To review**, **Agents revising**, and **Merging** (in merge-queue order with `#<position> · <state>` when queue data exists).
+The Reviews tab opens with **Needs you** (open decisions, `ask` cards, permission requests, and held PRs; badge counts Needs you cards only; a **Quota wait** card appears when a run has waited 2 hours for quota while another provider of its role has quota, with **Move to <provider>** and **Wait for <provider>**), followed by **To review**, **Agents revising**, and **Merging** (in merge-queue order with `#<position> · <state>` when queue data exists).
 
 One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number, and `headSha`, places every open PR across the board, live feeds, `toApprove`, and `apm-flow status`:
 

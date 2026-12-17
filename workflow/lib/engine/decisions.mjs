@@ -5,6 +5,8 @@
 //   stalled              a recorded stall (stalls.json): retry or hold (the supervisor or the maintainer answers)
 //   quota                a provider's weekly window at quota.weeklyAskPercent: pause it until the reset, or continue
 //                        (maintainer-only; quota.mjs weeklyQuotaAsks)
+//   quota-handoff        a run that has waited 2 hours for quota while another provider of its role has quota: move it
+//                        there or keep waiting (maintainer-only; quota-waits.mjs)
 // At most one decision is open per target (issue or PR) and kind: a newer request supersedes the older one, which is
 // closed with status `superseded` and `supersededBy`. A request states its facts (original model, proposed model,
 // quota now) and what each option does; it is answered with `apm-flow decide <id> <option> [--note ...]`, and the
@@ -16,7 +18,7 @@ import { supervisorModeOf } from "../supervisor-mode.mjs";
 import { checkedSubscription, parseOn } from "./subscription.mjs";
 import { stateOf } from "./state/index.mjs";
 
-export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask", "quota", "rule-gap"];
+export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask", "quota", "quota-handoff", "rule-gap"];
 const OPTION = /^[A-Za-z][\w-]{0,31}$/;
 const err = (message, code) => Object.assign(new Error(message), { code });
 

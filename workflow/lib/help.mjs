@@ -200,7 +200,7 @@ Work
                                             it would get; starts nothing. Exit 0 admitted, 3 refused
   decide <id> <option> [--note <text>] [--by <login>]
                                             answer an engine decision request (stalled: the supervisor or the
-                                            maintainer; implementer-handoff: the maintainer only)
+                                            maintainer; implementer-handoff, quota-handoff: the maintainer only)
   decide recommend <id> <option> --why <text>
                                             store the supervisor's recommendation on an open decision (shown in the
                                             brief and on the board; it answers nothing)

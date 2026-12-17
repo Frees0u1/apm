@@ -4,12 +4,12 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { execFileSync } from "node:child_process";
 import { parseTarget } from "../providers.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
-import { admit, gatherAdmitContext } from "./admit.mjs";
+import { admit, gatherAdmitContext, providerDropped, runtimeGates } from "./admit.mjs";
 import { heldRun } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
 import { providerFetchedAt, readUsage, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, transition, updateRun } from "./runs.mjs";
-import { requeueTurn } from "./implementers.mjs";
+import { readBinding, requeueTurn } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { retargetReviewer, reviewerHeadOf } from "./reviews.mjs";
 import { readQueue, samePath } from "./store.mjs";
@@ -351,7 +351,10 @@ function liftRunStalls(state, r, now) {
 export function suspendRun(engine, run, rejection, turn) {
   const now = engine.now();
   recordQuotaRejection(engine.dir, rejection, now);
-  const suspension = { ...rejection, observedAt: new Date(now).toISOString(), failedTurn: turn?.id ?? turn?.at ?? null, intent: null };
+  // `since` is when the run began waiting: a failed resume probe suspends it again, which must not restart the clock
+  // of the maintainer's hand-off card (quota-waits.mjs).
+  const since = run.state === "suspended" ? run.suspension?.since ?? run.suspension?.observedAt ?? new Date(now).toISOString() : new Date(now).toISOString();
+  const suspension = { ...rejection, observedAt: new Date(now).toISOString(), since, failedTurn: turn?.id ?? turn?.at ?? null, intent: null };
   const queueReason = queueReasonOf({ state: "suspended", provider: run.provider, times: run.times, suspension });
   const next = transition(engineState(engine), run.run, "suspended", { note: `queued: quota on ${rejection.pool}`, suspension, queueReason }, now);
   engineState(engine).events.append({ kind: "run.suspended", run: run.run, pool: rejection.pool }, now);
@@ -360,9 +363,10 @@ export function suspendRun(engine, run, rejection, turn) {
 
 // A suspended implementer turn whose session cannot resume goes back to the issue's inbox: the next turn takes the
 // recovery order (a replacement on the same model), with no decision (section 5).
-function handBack(engine, run, reason, now) {
+// `countRecovery: false`: the provider is gone, the session is not (the recoveries budget stays).
+function handBack(engine, run, reason, now, opts = {}) {
   transition(engine.dir, run.run, "cancelled", { note: `quota resume: ${reason} The turn goes back to the issue's implementer inbox.`, routed: { at: new Date(now).toISOString(), next: "retry", by: "engine" } }, now);
-  requeueTurn(engine.state, run, reason, now);
+  requeueTurn(engine.state, run, reason, now, opts);
   return { run: run.run, to: "cancelled", requeued: true };
 }
 
@@ -377,10 +381,40 @@ function lose(engine, run, reason, now) {
 // after a lost response. The run waits on its own provider and model (while the profile uses it or a drain entry names it: admit.mjs providerEnabled); its
 // permission mode is switched when the policy changed (never to a bypass mode); a session that is gone hands an
 // implementer's turn back to its inbox, and loses another role's run.
+// Whether the resume message of a suspended run may have arrived: only the backend's own "not delivered" answer says
+// it did not, so an unknown answer (no probe, a failed probe) counts as maybe delivered and the run waits.
+async function maybeDelivered(engine, run) {
+  const intent = run.suspension?.intent;
+  if (!intent) return false;
+  const backend = engine.backends?.[run.backend?.kind];
+  if (!hasHandle(run.backend)) return false;
+  if (!backend?.hasMessage) return true;
+  try {
+    return (await backend.hasMessage(run.backend, intent.id)) !== false;
+  } catch (e) {
+    ignore("the delivery probe failed: the message counts as maybe delivered", e);
+    return true;
+  }
+}
+
+// Why a suspended run must give way to the next owner of its target instead of waiting for its quota, or null: its
+// provider is gone from the active profile with no drain entry, or (an implementer) the issue's binding is pinned to
+// another provider target (an issue moved while the run was detached). No pause or unreadable runtime.json lets one go.
+function giveWayReason(engine, run, gates) {
+  if (gates.paused.all) return null;
+  if (providerDropped(engine.config, { draining: gates.draining }, run.provider)) {
+    return `its provider ${parseTarget(run.provider).provider} is not in the active profile and no drain entry names it (run ${run.run})`;
+  }
+  const b = run.role === "implementer" && run.ref?.issue ? readBinding(engine.state, run.ref.issue) : null;
+  if (b?.provider && run.provider && b.provider !== run.provider) return `issue #${run.ref.issue} is pinned to ${b.provider}, not ${run.provider} (run ${run.run})`;
+  return null;
+}
+
 export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited = false, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   if (engine.dryRun) return [];
   const out = [];
   const now = engine.now();
+  const gates = runtimeGates(engine.store ?? null);
   for (const run of listRuns(engineState(engine), { state: "suspended" })) {
     const hold = run.suspension;
     if (!hold || run.goneAt) continue;
@@ -420,6 +454,27 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
           out.push({ run: run.run, to: "cancelled", superseded: true });
           continue;
         }
+      }
+      // A run whose provider is gone, or whose issue moved on, gives way even while its quota is exhausted: waiting
+      // would keep the target for a provider that cannot run it. A resume message that may have arrived keeps the run.
+      const way = giveWayReason(engine, run, gates);
+      if (way && !await maybeDelivered(engine, run)) {
+        const b = impl ? readBinding(engine.state, run.ref.issue) : null;
+        if (!impl) {
+          const backend = engine.backends?.[run.backend?.kind];
+          let archiveErr = "";
+          if (backend && hasHandle(run.backend)) {
+            try { await backend.archive(run.backend); } catch (e) { archiveErr = ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`; }
+          }
+          out.push(lose(engine, run, `gave way: ${way}${archiveErr}`, now));
+        } else if (b?.turn?.run === run.run || !b) {
+          out.push(handBack(engine, run, `gave way: ${way}.`, now, { countRecovery: false }));
+        } else {
+          transition(engine.dir, run.run, "cancelled", { note: `quota resume: gave way: ${way}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+          out.push({ run: run.run, to: "cancelled", gaveWay: true });
+        }
+        engineState(engine).events.append({ kind: "run.gave-way", run: run.run, role: run.role, reason: way }, now);
+        continue;
       }
       const providerStatus = recoveryProviderStatus(engine, now);
       if (!providerStatus(hold.pool, { startWork: false, resumeRun: run.run }).available) continue;

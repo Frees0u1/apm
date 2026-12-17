@@ -62,7 +62,8 @@ export const runRowSchema = z.object({
 });
 export type RunRow = z.infer<typeof runRowSchema>;
 
-// A decision (docs/architecture-v3 section 10): implementer-handoff (a model change, maintainer-only), stalled
+// A decision (docs/architecture-v3 section 10): implementer-handoff (a model change, maintainer-only), quota-handoff (a run
+// waiting 2 hours for quota, moved to another provider or kept waiting, maintainer-only), stalled
 // (retry or hold) or ask (a worker's question, maintainer-only; context.role is the worker). Its facts and each
 // option's effect are shown on the card; the recommendation, when someone made one, is the primary button. An option
 // with needsNote is answered only with a note.

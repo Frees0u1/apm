@@ -223,13 +223,17 @@ export const providerEnabled = (config, ctx, target) => {
   return allParticipatingProviders(config).includes(base) || Boolean(ctx?.draining?.has(base));
 };
 
+// Whether pinned work on target has lost its provider: the active profile dropped it and no drain entry names it (or the
+// config no longer defines it). The one test behind the pin stall and the give-way of a suspended run (recovery.mjs).
+export const providerDropped = (config, ctx, target) => Boolean(target) && !providerEnabled(config, ctx, target);
+
 // The handoff stall reason for a refused bound turn, or null when it should wait: a pinned provider the config no
 // longer defines (a resolve error), or one the active profile dropped (only the profile's own providers run, and no
 // board or CLI control could otherwise move the binding). Pauses, holds, quota and capacity wait instead.
 export function pinnedStallReason(config, ctx, provider, reasons) {
   const gone = provider && reasons.find((r) => r.startsWith("provider: "));
   if (gone) return `the pinned provider ${provider} cannot be used (${gone.slice("provider: ".length)})`;
-  if (provider && !providerEnabled(config, ctx, provider)) return `the pinned provider ${provider} is not in the active profile (${reasons.join("; ")}); switch back, drain it, or hand it off`;
+  if (providerDropped(config, ctx, provider)) return `the pinned provider ${provider} is not in the active profile (${reasons.join("; ")}); switch back, drain it, or hand it off`;
   return null;
 }
 
