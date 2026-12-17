@@ -7,7 +7,7 @@ import {
   ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, profileAction, runsLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
-import { agentsOf, engineRecordsOf, overseerAgent, repoAgents, stateDirOf } from "../server/agents.ts";
+import { agentsOf, engineRecordsOf, supervisorAgent, repoAgents, stateDirOf } from "../server/agents.ts";
 
 test("names: 64 x 64 Docker-style words, stable for an id, _2 on a clash", () => {
   assert.equal(ADJECTIVES.length, 64);
@@ -83,7 +83,7 @@ const snap = (id: string, over: Partial<PaseoAgentInfo> = {}): PaseoAgentInfo =>
   id, provider: "claude", model: "opus", status: "idle", requiresAttention: false, attentionReason: null, createdAt: "2026-12-04T08:00:00Z", labels: {}, ...over,
 });
 
-test("card: Paseo snapshots win, labelled agents join, rings first, overseer as the fallback target", () => {
+test("card: Paseo snapshots win, labelled agents join, rings first, supervisor as the fallback target", () => {
   const ledger = [
     { id: "a1", role: "implementer", status: "idle" as const, since: "2026-12-04T11:00:00Z", provider: "agy:gemini" },
     { id: "v1", role: "verifier", status: "running" as const, since: "2026-12-04T12:00:00Z", provider: "codex" },
@@ -96,15 +96,15 @@ test("card: Paseo snapshots win, labelled agents join, rings first, overseer as 
     ["elsewhere", snap("elsewhere", { labels: { "apm.repo": "acme/api", "apm.issue": "28", "apm.role": "merger" } })],
     ["ov", snap("ov")],
   ]);
-  const list = cardAgents({ repo: "Acme/Widgets", number: 28, ledger, snapshots, overseer: "ov" });
+  const list = cardAgents({ repo: "Acme/Widgets", number: 28, ledger, snapshots, supervisor: "ov" });
   assert.deepEqual(list.map((a) => [a.id, a.role, a.provider, a.status, a.open]), [
     ["pl", "planner", "claude", "attention", "self"],
     ["a1", "implementer", "claude", "running", "self"], // the snapshot's provider and status
-    ["v1", "verifier", "codex", "running", "overseer"], // no snapshot: the ledger, opened through the supervisor
+    ["v1", "verifier", "codex", "running", "supervisor"], // no snapshot: the ledger, opened through the supervisor
   ]);
   assert.equal(list[1].name, agentName("a1"));
   // Without a resolvable supervisor, a subagent cannot be opened.
-  const lone = cardAgents({ repo: "acme/widgets", number: 28, ledger: [ledger[1]], snapshots: new Map(), overseer: "ov" });
+  const lone = cardAgents({ repo: "acme/widgets", number: 28, ledger: [ledger[1]], snapshots: new Map(), supervisor: "ov" });
   assert.equal(lone[0].open, null);
   assert.equal(agentLabel(lone[0], "#28", false), `${lone[0].name}, codex verifier for #28, running, no Paseo conversation`);
   assert.equal(agentLabel(list[1], "#28", true), `Open ${list[1].name}, claude implementer for #28, running`);
@@ -132,13 +132,13 @@ test("card: a clash suffix stays with its agent when statuses change; an errored
   }
   const [x, y] = pair;
   const at = (xs: "running" | "idle", ys: "running" | "idle") => cardAgents({
-    repo: "a/b", number: 1, overseer: null, snapshots: new Map(),
+    repo: "a/b", number: 1, supervisor: null, snapshots: new Map(),
     ledger: [{ id: x, role: "implementer", status: xs, since: null, provider: null }, { id: y, role: "verifier", status: ys, since: null, provider: null }],
   });
   const nameOf = (list: ReturnType<typeof at>, id: string) => list.find((a) => a.id === id)!.name;
   assert.equal(nameOf(at("idle", "running"), x), nameOf(at("running", "idle"), x));
   assert.notEqual(nameOf(at("idle", "running"), x), nameOf(at("idle", "running"), y));
-  const err = cardAgents({ repo: "a/b", number: 1, overseer: null, ledger: [{ id: "e", role: "reviewer", status: "idle", since: null, provider: null }], snapshots: new Map([["e", snap("e", { status: "error" })]]) });
+  const err = cardAgents({ repo: "a/b", number: 1, supervisor: null, ledger: [{ id: "e", role: "reviewer", status: "idle", since: null, provider: null }], snapshots: new Map([["e", snap("e", { status: "error" })]]) });
   assert.equal(err[0].status, "attention");
 });
 
@@ -156,7 +156,7 @@ test("card: past agents stay next to active ones; PR matches its own number and 
     ["pr-ver", snap("pr-ver", { provider: "codex", status: "idle", labels: { "apm.repo": "acme/widgets", "apm.pr": "80", "apm.role": "verifier" } })],
     ["iss-plan", snap("iss-plan", { provider: "claude", status: "idle", labels: { "apm.repo": "acme/widgets", "apm.issue": "72", "apm.role": "planner" } })],
   ]);
-  const list = cardAgents({ repo: "acme/widgets", number: 80, numbers: [80, 72], ledger, snapshots, overseer: null });
+  const list = cardAgents({ repo: "acme/widgets", number: 80, numbers: [80, 72], ledger, snapshots, supervisor: null });
   assert.deepEqual(list.map((a) => [a.id, a.role, a.status]), [
     ["cur-impl", "implementer", "running"],
     ["iss-plan", "planner", "idle"],
@@ -170,7 +170,7 @@ const writeRuns = (dir: string, runs: unknown[]) => {
   runs.forEach((r, i) => fs.writeFileSync(path.join(dir, "runs", `r${i}.json`), typeof r === "string" ? r : JSON.stringify(r)));
 };
 
-test("server: the run registry supplies the agents; agentsOf combines PR and linked issues; the overseer agent", () => {
+test("server: the run registry supplies the agents; agentsOf combines PR and linked issues; the supervisor agent", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-agents-"));
   try {
     const dir = path.join(base, "Acme-Widgets");
@@ -180,7 +180,7 @@ test("server: the run registry supplies the agents; agentsOf combines PR and lin
     assert.equal(stateDirOf("acme/other", base), null);
     const r = repoAgents("acme/widgets", base);
     // The engine's supervisor agent, not the claiming session.
-    assert.equal(r.overseer, "eng-ov");
+    assert.equal(r.supervisor, "eng-ov");
     assert.deepEqual(agentsOf(r, 29), [{ id: "p1", role: "planner", status: "running", since: "2026-12-04T09:00:00Z", provider: null }]);
     assert.deepEqual(agentsOf(r, [30, 28]).map((a) => [a.id, a.role, a.status, a.provider]), [
       ["a1", "implementer", "idle", "agy:gemini"],
@@ -189,12 +189,12 @@ test("server: the run registry supplies the agents; agentsOf combines PR and lin
     ]);
     // The supervisor session file wins; a state not yet migrated still reads overseer.json.
     fs.writeFileSync(path.join(dir, "supervisor-session.json"), JSON.stringify({ id: "o", agent: { kind: "paseo", agentId: "sup" } }));
-    assert.equal(repoAgents("acme/widgets", base).overseer, "sup");
+    assert.equal(repoAgents("acme/widgets", base).supervisor, "sup");
     fs.rmSync(path.join(dir, "supervisor-session.json"));
-    assert.equal(repoAgents("acme/widgets", base).overseer, "eng-ov");
-    assert.deepEqual(repoAgents("acme/none", base), { ledger: [], overseer: null });
-    assert.equal(overseerAgent({ seen: "2026-12-04T12:00:00Z", paseoAgentId: "ov" }), null);
-    assert.equal(overseerAgent(null), null);
+    assert.equal(repoAgents("acme/widgets", base).supervisor, "eng-ov");
+    assert.deepEqual(repoAgents("acme/none", base), { ledger: [], supervisor: null });
+    assert.equal(supervisorAgent({ seen: "2026-12-04T12:00:00Z", paseoAgentId: "ov" }), null);
+    assert.equal(supervisorAgent(null), null);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
@@ -239,38 +239,38 @@ test("issue cards: lookup by #<issue>, Working shows active and past, other colu
     const snapshots = new Map([["ov", snap("ov")]]);
 
     // Issue 101 has a running agent and a past one.
-    const activeIssue = cardAgents({ repo: "acme/widgets", number: 101, ledger: agentsOf(r, 101), snapshots, overseer: r.overseer });
+    const activeIssue = cardAgents({ repo: "acme/widgets", number: 101, ledger: agentsOf(r, 101), snapshots, supervisor: r.supervisor });
     assert.deepEqual(activeIssue.map((a) => [a.id, a.status, a.provider, a.open]), [
-      ["cur1", "running", "agy", "overseer"],
-      ["old1", "idle", "claude", "overseer"],
+      ["cur1", "running", "agy", "supervisor"],
+      ["old1", "idle", "claude", "supervisor"],
     ]);
     assert.deepEqual(issueCardAgents(activeIssue, true).map((a) => a.id), ["cur1", "old1"]);
     assert.deepEqual(issueCardAgents(activeIssue, false).map((a) => a.id), ["cur1", "old1"]);
 
     // Issue 102 has only an idle (past) agent: shown in Working, hidden in other columns.
-    const idleIssue = cardAgents({ repo: "acme/widgets", number: 102, ledger: agentsOf(r, 102), snapshots, overseer: r.overseer });
+    const idleIssue = cardAgents({ repo: "acme/widgets", number: 102, ledger: agentsOf(r, 102), snapshots, supervisor: r.supervisor });
     assert.deepEqual(idleIssue.map((a) => [a.id, a.status]), [["done1", "idle"]]);
     assert.deepEqual(issueCardAgents(idleIssue, true).map((a) => a.id), ["done1"]);
     assert.deepEqual(issueCardAgents(idleIssue, false), []);
 
     // Issue 103 has no agents in the ledger or Paseo: hidden everywhere.
-    const emptyIssue = cardAgents({ repo: "acme/widgets", number: 103, ledger: agentsOf(r, 103), snapshots, overseer: r.overseer });
+    const emptyIssue = cardAgents({ repo: "acme/widgets", number: 103, ledger: agentsOf(r, 103), snapshots, supervisor: r.supervisor });
     assert.deepEqual(emptyIssue, []);
     assert.deepEqual(issueCardAgents(emptyIssue, true), []);
     assert.deepEqual(issueCardAgents(emptyIssue, false), []);
 
     // An attention (needs input) Paseo agent outside Working still shows the card's agents.
     const attnSnap = new Map([["att1", snap("att1", { requiresAttention: true, attentionReason: "permission", labels: { "apm.repo": "acme/widgets", "apm.issue": "102", "apm.role": "verifier" } })]]);
-    const attnIssue = cardAgents({ repo: "acme/widgets", number: 102, ledger: agentsOf(r, 102), snapshots: attnSnap, overseer: null });
+    const attnIssue = cardAgents({ repo: "acme/widgets", number: 102, ledger: agentsOf(r, 102), snapshots: attnSnap, supervisor: null });
     assert.deepEqual(issueCardAgents(attnIssue, false).map((a) => [a.id, a.status]), [["att1", "attention"], ["done1", "idle"]]);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
 
-test("profileAction: own conversation, the overseer's, or nothing", () => {
+test("profileAction: own conversation, the supervisor's, or nothing", () => {
   assert.deepEqual(profileAction({ open: "self" }, true), { kind: "open", label: "Open conversation", note: null });
-  const sub = profileAction({ open: "overseer" }, true);
+  const sub = profileAction({ open: "supervisor" }, true);
   assert.equal(sub.kind === "open" && sub.label, "Open supervisor conversation");
   assert.equal(profileAction({ open: null }, false).kind, "none");
   assert.match(profileAction({ open: null }, false).note ?? "", /archived or gone/);

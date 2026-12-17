@@ -226,7 +226,7 @@ export const workPause = defineRpc({ name: "apm.work.pause", input: repoIn.exten
 export const workResume = defineRpc({ name: "apm.work.resume", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
 export const workClose = defineRpc({ name: "apm.work.close", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().trim().min(1) }), output: ok });
 // "Start supervisor": ticks the engine, which creates the supervisor agent while a decision is open.
-export const overseerStart = defineRpc({ name: "apm.overseer.start", input: repoIn, output: ok });
+export const supervisorStart = defineRpc({ name: "apm.supervisor.start", input: repoIn, output: ok });
 // The supervisor's mode switch (idle, copilot, autopilot): written to the runtime state, in force at once.
 export const supervisorMode = defineRpc({ name: "apm.supervisor.mode", input: repoIn.extend({ mode: z.enum(["idle", "copilot", "autopilot"]) }), output: ok });
 export const runtimeRelease = defineRpc({ name: "apm.runtime.release", input: repoIn.extend({ id: z.string() }), output: ok });
@@ -417,7 +417,7 @@ export const boardIssues = defineRpc({
     // Every repository's blocked label, for the column colors when repositories name it differently.
     blockedLabels: z.array(z.string()),
     // Per repository, the engine's supervisor agent (supervisor-session.json agent, 2.6.1), where a gone agent's avatar leads.
-    overseers: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
+    supervisors: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
   }),
 });
 // reason and needed are required when `to` is the blocked label; the server posts the blocker comment before moving.
@@ -445,7 +445,7 @@ export const boardPrs = defineRpc({
   output: z.object({
     prs: z.array(prSchema),
     errors: repoErrors,
-    overseers: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
+    supervisors: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
   }),
 });
 export const approvePr = defineRpc({

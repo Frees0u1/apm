@@ -136,7 +136,7 @@ test("cli: engine asks lists pending permission requests of the active runs (#44
   assert.match(run("engine", "asks").stdout, /^i5 p1 implementer · node -e x · rule rule:inline-script · since 2026-12-11/);
 });
 
-test("cli: decide recommend stores the overseer's recommendation; a newer decision supersedes the older one", (t) => {
+test("cli: decide recommend stores the supervisor's recommendation; a newer decision supersedes the older one", (t) => {
   const { dir, run } = scratch(t);
   stalled(dir, "stall:a", "PR #7 stalled once.");
   const r = run("decide", "recommend", "d-1", "hold", "--why", "CI is down today");

@@ -30,12 +30,12 @@ test("preflight: the Paseo version meets paseo-plugin.json's requirement", () =>
 
 test("preflight: a hook command naming a file that is gone is found, with the fix (A13)", () => {
   const home = "/home/m";
-  assert.deepEqual(commandPaths('node "/opt/paseo-apm/workflow/hooks/overseer-guard.mjs"', home), ["/opt/paseo-apm/workflow/hooks/overseer-guard.mjs"]);
+  assert.deepEqual(commandPaths('node "/opt/paseo-apm/workflow/hooks/supervisor-guard.mjs"', home), ["/opt/paseo-apm/workflow/hooks/supervisor-guard.mjs"]);
   assert.deepEqual(commandPaths("~/bin/guard.sh --x $HOME/y", home), ["/home/m/bin/guard.sh"]);
   assert.deepEqual(commandPaths("scripts/check.mjs", home), ["scripts/check.mjs"]);
-  const files = { "/home/m/.claude/settings.json": JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: 'node "/opt/paseo-apm/workflow/hooks/overseer-guard.mjs"' }, { type: "command", command: "node /kit/ok.mjs" }] }] } }) };
+  const files = { "/home/m/.claude/settings.json": JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: 'node "/opt/paseo-apm/workflow/hooks/supervisor-guard.mjs"' }, { type: "command", command: "node /kit/ok.mjs" }] }] } }) };
   const stale = staleHooks(Object.keys(files).concat("/r/.claude/settings.json"), (f) => files[f] ?? null, (p) => p === "/kit/ok.mjs", "/r");
-  assert.deepEqual(stale, [{ file: "/home/m/.claude/settings.json", event: "PreToolUse", path: "/opt/paseo-apm/workflow/hooks/overseer-guard.mjs" }]);
+  assert.deepEqual(stale, [{ file: "/home/m/.claude/settings.json", event: "PreToolUse", path: "/opt/paseo-apm/workflow/hooks/supervisor-guard.mjs" }]);
   const c = hooksCheck(stale);
   assert.deepEqual([c.ok, c.level], [false, "error"]);
   assert.match(c.detail, /PreToolUse hook in \/home\/m\/\.claude\/settings\.json runs \/opt\/paseo-apm/);

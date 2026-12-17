@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
-  MERGE_STAGE, queueOrder, mergeMeta, mergeStepText, mergeTitle, shortSha, overseerStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
+  MERGE_STAGE, queueOrder, mergeMeta, mergeStepText, mergeTitle, shortSha, supervisorStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
   eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
@@ -314,7 +314,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const { c } = useUi();
   const tick = useRpc(engineTickNow);
   const pause = useRpc(providerPause);
-  const start = useRpc(overseerStart);
+  const start = useRpc(supervisorStart);
   const setSupMode = useRpc(supervisorMode);
   const [setup, setSetup] = useState(false);
   const [menu, setMenu] = useState<"closed" | "menu" | "no-new" | "drain" | "stop" | "resume">("closed");
@@ -326,8 +326,8 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const h = engineHeader(p.data, now);
   const s = ENGINE[h.state];
   const prof = p.data.panel?.profile;
-  const agentId = p.data.panel?.overseer?.agentId;
-  const openSupervisorId = agentId || p.data.panel?.overseer?.previousAgentId;
+  const agentId = p.data.panel?.supervisor?.agentId;
+  const openSupervisorId = agentId || p.data.panel?.supervisor?.previousAgentId;
   const busy = p.a.busy;
   const allPause = p.data.pauses.find((e) => !e.provider && !e.expired) ?? null;
   const stoppedRuns = allPause?.stopped ?? [];
@@ -335,7 +335,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
   const liveRuns = (p.runs ?? []).filter(canCancel);
   const liveCount = runsLoading ? p.data.counts.runs : liveRuns.length;
   const isOffOrDraining = Boolean(allPause);
-  const canControl = h.state === "running" || h.state === "quota" || h.state === "paused" || h.state === "overseer-missing" || isOffOrDraining;
+  const canControl = h.state === "running" || h.state === "quota" || h.state === "paused" || h.state === "supervisor-missing" || isOffOrDraining;
   const openControl = () => {
     setReason("");
     setAutoResumeOnQuota(true);
@@ -356,7 +356,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
     );
   }
   if (h.state === "error") actions.push(<Btn key="retry" kind="secondary" label="Retry now" a11y="Tick the engine now" disabled={!!busy} onPress={() => void p.a.act("tick", () => tick({ repo: p.repo }))} />);
-  if (h.state === "overseer-missing") actions.push(<Btn key="start" kind="accent" label="Start supervisor" a11y="Start the supervisor agent" disabled={!!busy} onPress={() => void p.a.act("start", () => start({ repo: p.repo }))} />);
+  if (h.state === "supervisor-missing") actions.push(<Btn key="start" kind="accent" label="Start supervisor" a11y="Start the supervisor agent" disabled={!!busy} onPress={() => void p.a.act("start", () => start({ repo: p.repo }))} />);
   if (h.state === "unset") actions.push(<Btn key="setup" kind="secondary" label="Set up" a11y="How to set up APM here" onPress={() => setSetup(true)} />);
   if (openSupervisorId && p.openAgent) actions.push(<Btn key="open" kind="quiet" label="Open supervisor" a11y="Open the supervisor's conversation" onPress={() => p.openAgent!(openSupervisorId)} />);
   const curMode = panelSupervisorMode(p.data.panel);

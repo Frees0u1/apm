@@ -10,8 +10,8 @@ import { kitDefaults } from "../shared/config-schema.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { alwaysAllow, answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
-import { answerOverseerPermission, brokerOverseer } from "../workflow/lib/engine/supervisor-agent.mjs";
-import { editOverseer, readOverseer } from "../workflow/lib/supervisor-session.mjs";
+import { answerSupervisorPermission, brokerSupervisor } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { editSession, readSession } from "../workflow/lib/supervisor-session.mjs";
 import { pendingPermissions } from "../workflow/lib/engine/panel.mjs";
 import { formatAsks } from "../workflow/lib/engine/cli.mjs";
 import { allSignals } from "../workflow/lib/engine/signals.mjs";
@@ -237,27 +237,27 @@ test("permissions: retryable delivery failure persists across restarts and clear
   assert.equal(backend.sent.length, 1);
 });
 
-test("overseer: native question metadata, grant exemption, and structured delivery work consistently", async (t) => {
+test("supervisor: native question metadata, grant exemption, and structured delivery work consistently", async (t) => {
   const { dir, engine, backend } = setup(t);
   const handle = backend.create({ labels: { "apm.role": "supervisor" }, idempotencyKey: "sup-1" });
-  editOverseer(dir, () => ({ agent: { agentId: handle.agentId, provider: "claude" } }), T0);
+  editSession(dir, () => ({ agent: { agentId: handle.agentId, provider: "claude" } }), T0);
   const q = ask690("req-sup");
   const found = {
     handle,
     view: { labels: { "apm.role": "supervisor" }, requests: [q] },
   };
 
-  assert.equal(await brokerOverseer(engine, found, backend), 1);
-  const lock = readOverseer(dir);
+  assert.equal(await brokerSupervisor(engine, found, backend), 1);
+  const lock = readSession(dir);
   assert.equal(lock.permissions.asks["req-sup"].kind, "question");
   assert.equal(lock.permissions.asks["req-sup"].pattern, null);
 
   await assert.rejects(
-    answerOverseerPermission(engine, "req-sup", "always", { by: "alice", backend }),
+    answerSupervisorPermission(engine, "req-sup", "always", { by: "alice", backend }),
     (e) => e.code === "INVALID_ANSWER",
   );
   const answers = { "Which rollout path should we take for #690?": "Patch in place" };
-  const res = await answerOverseerPermission(engine, "req-sup", "answer", { by: "alice", backend, answers });
+  const res = await answerSupervisorPermission(engine, "req-sup", "answer", { by: "alice", backend, answers });
   assert.equal(res.answer, "answer");
   assert.equal(res.grant, null);
   assert.deepEqual(backend.sent.at(-1).response, { behavior: "allow", updatedInput: { ...q.input, answers } });
@@ -298,12 +298,12 @@ test("permissions: pre-upgrade pending question (rule: question without kind/que
   assert.equal(backend.sent.length, 0);
 });
 
-test("overseer: brokerOverseer merges against live cur.permissions so concurrent answerOverseerPermission is not overwritten", async (t) => {
+test("supervisor: brokerSupervisor merges against live cur.permissions so concurrent answerSupervisorPermission is not overwritten", async (t) => {
   const { dir, engine, backend } = setup(t);
   const handle = backend.create({ labels: { "apm.role": "supervisor" }, idempotencyKey: "sup-race" });
   const q = ask690("req-race-q");
   const autoReq = { id: "req-race-auto", kind: "tool", name: "Bash", input: { command: "git status" } };
-  editOverseer(dir, () => ({
+  editSession(dir, () => ({
     agent: { agentId: handle.agentId, provider: "claude" },
     permissions: {
       agentId: handle.agentId,
@@ -317,7 +317,7 @@ test("overseer: brokerOverseer merges against live cur.permissions so concurrent
     ...backend,
     async respondToPermission(h, id, response) {
       if (id === "req-race-auto") {
-        await answerOverseerPermission(engine, "req-race-q", "answer", {
+        await answerSupervisorPermission(engine, "req-race-q", "answer", {
           by: "alice",
           backend,
           answers: { "Which rollout path should we take for #690?": "Patch in place" },
@@ -330,8 +330,8 @@ test("overseer: brokerOverseer merges against live cur.permissions so concurrent
     handle,
     view: { labels: { "apm.role": "supervisor" }, requests: [q, autoReq] },
   };
-  await brokerOverseer(engine, found, racingBackend);
-  const lock = readOverseer(dir);
+  await brokerSupervisor(engine, found, racingBackend);
+  const lock = readSession(dir);
   assert.equal(lock.permissions.seen["req-race-q"], "approve");
   assert.equal(lock.permissions.asks["req-race-q"], undefined);
 });

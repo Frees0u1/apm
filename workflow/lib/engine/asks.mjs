@@ -42,7 +42,7 @@ const isAsk = (d) => d.kind === "ask";
 export const authorizedMaintainer = (engine, answer) => {
   if (!answer || answer.fromAgent === true) return false;
   const maintainers = engine.config?.maintainers ?? [];
-  return maintainers.length ? isMaintainer(answer.by, maintainers) : Boolean(answer.by && !/^overseer(?::|$)/i.test(answer.by));
+  return maintainers.length ? isMaintainer(answer.by, maintainers) : Boolean(answer.by && !/^(?:supervisor|overseer)(?::|$)/i.test(answer.by));
 };
 
 // The card a needs-user report opens (null for another role or status). `priorState` is what the publisher recorded.

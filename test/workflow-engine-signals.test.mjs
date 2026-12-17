@@ -39,7 +39,7 @@ test("signals: dedupe by key, ack once, re-open only on a newer `at`, prune acke
   signals.enqueue(dir, { key: "27:comment@2026-12-06T09:00:00Z", kind: "github", text: "comment" }, T0);
   signals.enqueue(dir, { key: "run:abc:lost", kind: "run", text: "lost" }, T0);
   assert.equal(signals.pendingSignals(dir).length, 3);
-  assert.deepEqual(signals.ackSignals(dir, ["137:land", "nope:land"], { by: "overseer:1", now: T0 + 2000 }), { acked: ["137:land"], missing: ["nope:land"] });
+  assert.deepEqual(signals.ackSignals(dir, ["137:land", "nope:land"], { by: "supervisor:1", now: T0 + 2000 }), { acked: ["137:land"], missing: ["nope:land"] });
   const acked = signals.allSignals(dir).find((s) => s.key === "137:land");
   signals.ackSignals(dir, ["137:land"], { now: T0 + 5000 });
   assert.equal(signals.allSignals(dir).find((s) => s.key === "137:land").ack.at, acked.ack.at);
@@ -75,7 +75,7 @@ test("decisions: only two kinds; open once per situation, answer with a listed o
     "Options: retry (Run the verifier again): a fresh verifier run starts | hold (Hold PR #144): a runtime hold on PR #144. Answer with `apm-flow decide d-1 <retry|hold> [--note ...]`.");
   assert.throws(() => decisions.decide(dir, "d-1", "Z"), /offers retry, hold, not Z/);
   assert.throws(() => decisions.decide(dir, "d-7", "retry"), /no decision d-7/);
-  const answered = decisions.decide(dir, "d-1", "RETRY", { note: "once more", by: "overseer:1", fromAgent: true, now: T0 + 2 });
+  const answered = decisions.decide(dir, "d-1", "RETRY", { note: "once more", by: "supervisor:1", fromAgent: true, now: T0 + 2 });
   assert.equal(answered.answer.option, "retry");
   assert.equal(answered.answer.note, "once more");
   assert.throws(() => decisions.decide(dir, "d-1", "hold"), /already answered/);
@@ -89,7 +89,7 @@ test("decisions: only two kinds; open once per situation, answer with a listed o
   assert.throws(() => decisions.requestDecision(dir, stalledReq("k", { options: [opts[0]] })), /at least two options/);
   assert.throws(() => decisions.requestDecision(dir, stalledReq("k", { options: [opts[0], { ...opts[1], id: "RETRY" }] })), /must differ/);
   assert.throws(() => decisions.requestDecision(dir, stalledReq("k", { options: [opts[0], { id: "hold", label: "Hold" }] })), /option hold needs its effect/);
-  assert.deepEqual(readEvents(dir, { kind: "decision.answer" }).map((e) => [e.id, e.option, e.by]), [["d-1", "retry", "overseer:1"]]);
+  assert.deepEqual(readEvents(dir, { kind: "decision.answer" }).map((e) => [e.id, e.option, e.by]), [["d-1", "retry", "supervisor:1"]]);
 });
 
 test("decisions: a newer decision for the same target and kind supersedes the older one, with a pointer", (t) => {
@@ -117,12 +117,12 @@ test("decisions: maintainer-only decisions refuse agents; any open decision take
     facts: { original: "codex/gpt-5", proposed: "claude", quota: "codex unavailable (removed), claude available" },
     options: [{ id: "model-1", label: "Move #12 to claude", effect: "#12 is pinned to claude" }, { id: "wait", label: "Keep codex and wait", effect: "nothing changes" }],
   }, T0).decision;
-  assert.equal(d.notifyOverseer, true, "the overseer is briefed, so it can recommend");
-  assert.throws(() => decisions.decide(dir, d.id, "model-1", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
-  assert.throws(() => decisions.recommend(dir, d.id, "model-1", { by: "overseer:1" }), (e) => e.code === "NO_WHY");
+  assert.equal(d.notifySupervisor, true, "the supervisor is briefed, so it can recommend");
+  assert.throws(() => decisions.decide(dir, d.id, "model-1", { by: "supervisor:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  assert.throws(() => decisions.recommend(dir, d.id, "model-1", { by: "supervisor:1" }), (e) => e.code === "NO_WHY");
   assert.throws(() => decisions.recommend(dir, d.id, "model-9", { why: "x" }), (e) => e.code === "BAD_OPTION");
-  const rec = decisions.recommend(dir, d.id, "MODEL-1", { why: "codex was removed from the profile", by: "overseer:1", now: T0 + 1 });
-  assert.deepEqual([rec.status, rec.recommendation.option, rec.recommendation.by], ["open", "model-1", "overseer:1"]);
+  const rec = decisions.recommend(dir, d.id, "MODEL-1", { why: "codex was removed from the profile", by: "supervisor:1", now: T0 + 1 });
+  assert.deepEqual([rec.status, rec.recommendation.option, rec.recommendation.by], ["open", "model-1", "supervisor:1"]);
   const text = decisions.describeDecision(rec);
   assert.match(text, /Facts: original model codex\/gpt-5; proposed model claude; quota now: codex unavailable \(removed\), claude available\./);
   assert.match(text, /The supervisor recommends model-1: codex was removed from the profile\. Maintainer only; the supervisor may recommend/);

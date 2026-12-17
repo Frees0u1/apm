@@ -23,6 +23,7 @@ import { Banner, Btn, Chip, GhBanner, IconButton, InlineError, MONO, MoreLink, m
 import { DropGlow, Meta, StateMark } from "./Marks";
 import { ApmSettingsTab } from "./ApmSettings";
 import { ApmView, EngineChip, useCollapsed } from "./Apm";
+import { ToolbarStatus } from "./ToolbarStatus";
 import { NeedsYou } from "./NeedsYou";
 import { BreakdownLine, useIssueWaiting, usePrWaiting, WaitingChip } from "./WaitingChip";
 import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
@@ -297,14 +298,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; settings: boolean
           <Text accessibilityLabel={p.repos.join(", ")} style={{ fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{p.repos.length} repos</Text>
         ) : null}
         <View style={{ flex: 1 }} />
-        {p.live ? (
-          <View accessible accessibilityLabel="Live updates on" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
-            {compact ? null : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Live</Text>}
-          </View>
-        ) : null}
-        {/* With one repository the engine shows here, not in its lane header; several keep a chip in each lane header. */}
-        {one ? <EngineChip repo={one} dotOnly={compact} onOpen={() => p.onOpenApm(one)} onOpenNeeds={needs.open} /> : null}
+        <ToolbarStatus live={!!p.live} one={one} onOpenApm={p.onOpenApm} onOpenNeeds={needs.open} />
         <RequestsIndicator />
         {compact ? null : <NewRequestButton />}
         {compact ? null : (
@@ -459,7 +453,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   };
 
   return (
-    <AgentsProvider items={q.data?.issues ?? NO_ISSUES} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
+    <AgentsProvider items={q.data?.issues ?? NO_ISSUES} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
         empty={<Empty title="No open issues"><NewRequestButton /></Empty>}
@@ -508,7 +502,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
 }
 const NO_ISSUES: Issue[] = [];
 const NO_PRS: Pr[] = [];
-const NO_OVERSEERS: { repo: string; agentId: string }[] = [];
+const NO_SUPERVISORS: { repo: string; agentId: string }[] = [];
 
 // Moves and replies both change cards optimistically. Refetch only when the last of them settles; an earlier
 // refetch would overwrite cards still moving. Keys share the ["apm", "issue-write"] prefix for that count.
@@ -886,7 +880,7 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   }
   const errors = q.data?.errors ?? [];
   return (
-    <AgentsProvider items={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
+    <AgentsProvider items={prs} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 24, gap: 4 }}
         refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
         {q.error ? <LoadError what="pull requests" error={q.error} onRetry={() => void q.refetch()} /> : null}

@@ -1,12 +1,12 @@
 # Workflow kit design
 
-> **Historical.** This is the original v1 design plan (it still describes the lander role, `.github/apm.yml` as the only config, and `apm-flow dispatch` and `schedule`). The current architecture is in [architecture-v3](architecture-v3/README.md); configuration is in [configuration.md](configuration.md).
+> **Historical.** This is the original v1 design plan (it still describes the lander role, `.github/apm.yml` as the only config, and `apm-flow dispatch` and `schedule`). The current architecture is in [architecture-v3](architecture-v3/README.md); configuration is in [configuration.md](configuration.md). `overseer` in the v1 file and skill names below is the old name of the supervisor.
 
 Status: accepted, implemented in this pull request, except migrating the origin project (section 6). The proposal this replaces recommended other options for several decisions. The maintainer's choices are recorded in section 2 and the rest of this document follows them.
 
 ## Goal
 
-APM began as a board: issues in columns by state label, plus a PR review board. The agent workflow behind that board has been run privately in one project (the "origin project"). It has five parts: a label taxonomy, an issue state machine, a comment-marker protocol, agent skills (overseer, work-issue, polish-pr) and the scripts that drive them. This repository now ships that workflow as a **workflow kit** that any GitHub repository can adopt, provider-neutral (Claude Code, Codex, and any provider with a headless CLI). The board and the kit share one spec.
+APM began as a board: issues in columns by state label, plus a PR review board. The agent workflow behind that board has been run privately in one project (the "origin project"). It has five parts: a label taxonomy, an issue state machine, a comment-marker protocol, agent skills (supervisor, work-issue, polish-pr) and the scripts that drive them. This repository now ships that workflow as a **workflow kit** that any GitHub repository can adopt, provider-neutral (Claude Code, Codex, and any provider with a headless CLI). The board and the kit share one spec.
 
 Out of scope: the origin project's own operations, and its migration to the kit (section 6).
 
@@ -14,14 +14,14 @@ Out of scope: the origin project's own operations, and its migration to the kit 
 
 Classes: **(a)** generic, move as is (translate to English only). **(b)** generic after parameterizing, with the hardcoded parts listed. **(c)** project-specific, stays in the origin project.
 
-### 1.1 Overseer skill (local, `~/.agents/skills/agent-overseer/`)
+### 1.1 Supervisor skill (local, `~/.agents/skills/agent-overseer/`)
 
 | File | Class | What it does / what is hardcoded |
 |---|---|---|
 | `SKILL.md` | b | The loop: discover → dispatch → follow up → verdict → report. Role table (implementer, verifier, lander), brief templates, parallelism cap, label and status upkeep, quota pause, token-saving rules. Hardcoded: repo path and `owner/name`, maintainer login (signal author, `--reviewer`, `--assignee`), bot app name, branch `codex/issue-<n>`, worktree `.worktrees/issue-<n>`, model per size (`S` → sonnet, else opus), cap of 5, deploy command, and Chinese copy with dated incident notes. Also mixes in project-only rules: a media-server feature rule, the UI design-skill routing, the screenshot branch `pr-assets`, the test login, and docker deploy. Those go to the adopter's own brief notes. Uses Claude Code primitives (Agent tool, SendMessage, ListAgents, `run_in_background`), so it is **Claude Code only**. |
 | `ab-review.md` | c | A/B experiment log (self-review by the implementer vs. independent reviewers). It is data, not a rule. Not migrated. polish-pr keeps a single fixed mode (section 3.6). |
 | `scripts/overseer-status.mjs` | b | Zero-token snapshot: PRs with a user signal, PRs awaiting review, stuck Blocked issues, unanswered user comments, the ready queue. Hardcoded: repo path, owner login, PR filter `^codex/`. **Coupling:** it imports `userSignal` from the origin repo's `scripts/codex-dispatch.mjs` by absolute path. **Inconsistency:** it treats any author other than the owner as a bot, while the dispatcher treats only `user.type == "Bot"` as a bot. On a public repo the dispatcher's rule lets any stranger's comment trigger work. |
-| `scripts/watch-signals.sh` | b | Polls every 120 s and exits to wake the overseer on: a new user signal, a new PendingPick, a non-empty pool after 15 min, audit findings, or the quota guard. Hardcoded: `cd` into the repo, state dir paths. Needs `jq`, `node`, `gh`. |
+| `scripts/watch-signals.sh` | b | Polls every 120 s and exits to wake the supervisor on: a new user signal, a new PendingPick, a non-empty pool after 15 min, audit findings, or the quota guard. Hardcoded: `cd` into the repo, state dir paths. Needs `jq`, `node`, `gh`. |
 | `scripts/pool.sh` | b | Lists PendingPick issues not in `handled.txt`/`deferred.txt`, plus agent-opened Backlog follow-ups. Hardcoded: repo `cd`, `[claude]`/`[codex]` title prefixes. |
 | `scripts/audit-issues.mjs` | b | Ticks tracking-issue checklists from child issue state, reports trackers ready to close, runs the label check, syncs native Status. Hardcoded: repo path and `owner/name`, and the label-checker path in the origin repo. |
 | `scripts/issue-status.sh` | b | Syncs GitHub's native issue Status from the state label plus linked PRs. Hardcoded: repo, owner, **Status option node IDs** (`IS_kg…`), branch `codex/issue-N`. Optional feature: native Status is not on every repo. |
@@ -37,7 +37,7 @@ Classes: **(a)** generic, move as is (translate to English only). **(b)** generi
 | `docs/labels.md` | b | Rules: naming, dimensions and exclusivity, exactly one state on every open issue and none on closed ones, required native issue type, the state diagram, the transition table, the Blocked comment format. About half the file is the one-time migration record (old → new table, decisions, rollout). That half stays in the origin project. |
 | `scripts/labels-migrate.mjs` | b (check, sync) / c (migration) | The `check()` rules are generic. `--apply`/`--revert` use a hardcoded rename map and a per-issue decisions file from that migration. Generic replacement: `labels sync` with an `aliases` field per label (renames keep issue associations). Depends on the `yaml` npm package. |
 | `scripts/labels-review.mjs` | c | One-time snapshot report for the migration. |
-| `scripts/codex-dispatch.mjs` | b (pure functions) / c (runner) | Headless Codex dispatcher started by launchd. The pure functions are the protocol and are generic: `userSignal`, `resumeSignal`, `blockedReply`, `pickIssue` (priority, then number, skipping open dependencies), `stateAfter`, `branchFor`/`issueFromBranch`. The runner is Codex-specific: binary path, model names, service tier, quota from Codex session files, `osascript` notifications, `data/` paths. **Currently disabled** (the overseer dispatches Claude subagents instead). The dependency syntax is a Chinese phrase plus `#n`. |
+| `scripts/codex-dispatch.mjs` | b (pure functions) / c (runner) | Headless Codex dispatcher started by launchd. The pure functions are the protocol and are generic: `userSignal`, `resumeSignal`, `blockedReply`, `pickIssue` (priority, then number, skipping open dependencies), `stateAfter`, `branchFor`/`issueFromBranch`. The runner is Codex-specific: binary path, model names, service tier, quota from Codex session files, `osascript` notifications, `data/` paths. **Currently disabled** (the supervisor dispatches Claude subagents instead). The dependency syntax is a Chinese phrase plus `#n`. |
 | `scripts/codex-monitor.mjs` | c | Tails the dispatcher log and sends macOS notifications. |
 | `scripts/overseer-status.mjs` (repo copy) | c | An older copy superseded by the skill's own script. Stays until the origin project adopts the kit. |
 | `scripts/overseer-report.mjs` | c | Pushes status into one chat thread through a personal CLI and a thread id. A generic kit would offer a `notify` command hook at most, and nothing in the first release. |
@@ -57,14 +57,14 @@ Classes: **(a)** generic, move as is (translate to English only). **(b)** generi
 
 | Source | Class | Notes |
 |---|---|---|
-| `~/.claude/agents/<project>-verifier.md` | b | Read-only verdict agent: reads every maintainer comment first, lists them verbatim, marks each respected or not, lists all blocking issues and nits at once, runs the test suite, and returns one JSON line. Hardcoded: repo path and name, maintainer and bot logins, the overseer skill path, docker/curl rules, the design doc. |
-| Workflow rules (from the maintainer's notes) | requirements | **Orchestrate only:** the overseer never reads diffs, edits code or judges findings, and sends a verifier for any judgment. **Keep parallelism filled:** count running agents and refill up to the cap before every report, and do not hold work back because of possible conflicts. **Reuse original agents:** one implementer and one separate verifier per PR, and call the same ones back for rework, landing and re-verification. **Fix small findings too:** "small scale" is never a reason to skip a valid finding. **Self-PR approve comment:** on a PR the maintainer authored, a maintainer comment that is exactly `/approve`, newer than the head commit, counts as approval. **Agent prefix:** everything written to GitHub starts with `[<agent>]`, and shared templates use the placeholder and never a literal. **Automation boundary:** opening issues is automatic, merging needs an approval signal, and confirmations are asynchronous through comments, never "wait in the terminal". **Revisit root constraints** before choosing a brute-force option. |
+| `~/.claude/agents/<project>-verifier.md` | b | Read-only verdict agent: reads every maintainer comment first, lists them verbatim, marks each respected or not, lists all blocking issues and nits at once, runs the test suite, and returns one JSON line. Hardcoded: repo path and name, maintainer and bot logins, the supervisor skill path, docker/curl rules, the design doc. |
+| Workflow rules (from the maintainer's notes) | requirements | **Orchestrate only:** the supervisor never reads diffs, edits code or judges findings, and sends a verifier for any judgment. **Keep parallelism filled:** count running agents and refill up to the cap before every report, and do not hold work back because of possible conflicts. **Reuse original agents:** one implementer and one separate verifier per PR, and call the same ones back for rework, landing and re-verification. **Fix small findings too:** "small scale" is never a reason to skip a valid finding. **Self-PR approve comment:** on a PR the maintainer authored, a maintainer comment that is exactly `/approve`, newer than the head commit, counts as approval. **Agent prefix:** everything written to GitHub starts with `[<agent>]`, and shared templates use the placeholder and never a literal. **Automation boundary:** opening issues is automatic, merging needs an approval signal, and confirmations are asynchronous through comments, never "wait in the terminal". **Revisit root constraints** before choosing a brute-force option. |
 
 ### 1.4 Hidden couplings to remove
 
 1. Scripts `cd` into one absolute repo path and hardcode `owner/name` → resolve the repo from the current checkout (`gh repo view`) or from `--repo`.
 2. A maintainer login is hardcoded as the only signal author → `maintainers` in config.
-3. The overseer imports a function from the origin repo by absolute path → one shared `signals` module inside the kit.
+3. The supervisor imports a function from the origin repo by absolute path → one shared `signals` module inside the kit.
 4. Branch name `codex/issue-<n>` is how PRs map back to issues (status, native Status, pool) → `branchPrefix` in config. The origin project keeps `codex/issue-`.
 5. Comment markers `<!-- work-issue:<state> -->`, `<!-- blocked -->`, `<!-- daily-ops:… -->`, plus `[claude]`/`[codex]` prefixes for older comments → one marker rule in the spec (section 3.3).
 6. `PATH` with `bot-bin` first, set in local agent settings → an optional identity mode, documented, never on by default.
@@ -86,10 +86,10 @@ Classes: **(a)** generic, move as is (translate to English only). **(b)** generi
 Later decisions, from review of this pull request:
 
 - **No A/B review experiment.** polish-pr has one mode: a self-review, then independent parallel reviewers, then a final self-review (section 3.6).
-- **Setup and preflight are part of the kit.** The apm-setup skill installs and configures everything idempotently. `apm-flow doctor` checks every requirement, with a fix per check. The overseer, work-issue, polish-pr and the dispatcher run it first and stop on failure. Installed skills carry a version stamp, and doctor reports drift. Practices: [skill-kit-maintenance.md](skill-kit-maintenance.md).
+- **Setup and preflight are part of the kit.** The apm-setup skill installs and configures everything idempotently. `apm-flow doctor` checks every requirement, with a fix per check. The supervisor, work-issue, polish-pr and the dispatcher run it first and stop on failure. Installed skills carry a version stamp, and doctor reports drift. Practices: [skill-kit-maintenance.md](skill-kit-maintenance.md).
 - **Verifier memory per repository** in `.github/apm/verifier-memory.md` ([memory.md](../workflow/spec/memory.md)).
 - **Configuration scope.** Every workflow setting lives in the repository's `.github/apm.yml`. The board reads it from each repository. The board's own settings (repositories, gh account and path) are Paseo plugin settings (section 4).
-- **Structural orchestrator discipline.** One report envelope for every role, a routing table the overseer follows, a one-line-per-agent ledger, and an optional Claude Code hook ([report.md](../workflow/spec/report.md), [research](research/orchestrator-discipline.md)).
+- **Structural orchestrator discipline.** One report envelope for every role, a routing table the supervisor follows, a one-line-per-agent ledger, and an optional Claude Code hook ([report.md](../workflow/spec/report.md), [research](research/orchestrator-discipline.md)).
 
 ## 3. What the kit is
 

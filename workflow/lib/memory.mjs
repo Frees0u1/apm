@@ -17,7 +17,7 @@ export const MAX_BYTES = 8000;
 export const TEMPLATE = `# Verifier memory
 
 Read by the apm-verifier before every verdict. Keep each entry to one line and the whole file under ${MAX_LINES} lines.
-Entries cite where the rule comes from (a file, an issue, a PR). The overseer adds lessons with \`apm-flow memory add\`.
+Entries cite where the rule comes from (a file, an issue, a PR). The supervisor adds lessons with \`apm-flow memory add\`.
 
 ${Object.values(SECTIONS).map((t) => `## ${t}\n`).join("\n")}`;
 

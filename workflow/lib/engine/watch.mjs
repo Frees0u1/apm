@@ -164,7 +164,7 @@ export const readNarrative = (dir) => stateOf(dir).doc("narrative").get();
 // { now, stuck, needs }: three plain-language parts (what runs now / what is stuck and why / what the maintainer needs
 // to do). Each is required; `needs` may say "nothing".
 export function writeNarrative(dir, { now: running, stuck, needs, by = null }, at = Date.now()) {
-  for (const [k, v] of Object.entries({ now: running, stuck, needs })) if (!String(v ?? "").trim()) throw new Error(`overseer say needs --${k} <text>`);
+  for (const [k, v] of Object.entries({ now: running, stuck, needs })) if (!String(v ?? "").trim()) throw new Error(`supervisor say needs --${k} <text>`);
   const n = { v: 1, at: new Date(at).toISOString(), by, now: running.trim(), stuck: stuck.trim(), needs: needs.trim(), watch: readWatch(dir).digest ?? null };
   stateOf(dir).doc("narrative").set(n);
   return n;

@@ -77,10 +77,10 @@ for (const [kind, make] of Object.entries(backends)) {
     s.signals.put({ key: "ready:planner", kind: "ready" }, T0 + 1000);
     assert.equal(s.signals.put({ key: "1:comment@1", kind: "github", at: "2026-12-06T10:00:00Z" }, T0 + 2000).added, false);
     assert.deepEqual(s.signals.pending().map((x) => x.key), ["1:comment@1", "ready:planner"]);
-    assert.deepEqual(s.signals.ack(["1:comment@1", "gone"], "overseer", T0 + 3000), { acked: ["1:comment@1"], missing: ["gone"] });
+    assert.deepEqual(s.signals.ack(["1:comment@1", "gone"], "supervisor", T0 + 3000), { acked: ["1:comment@1"], missing: ["gone"] });
     s.signals.ack(["1:comment@1"], "someone else", T0 + 4000);
     assert.deepEqual(s.signals.pending().map((x) => x.key), ["ready:planner"]);
-    assert.equal(s.signals.all().find((x) => x.key === "1:comment@1").ack.by, "overseer");
+    assert.equal(s.signals.all().find((x) => x.key === "1:comment@1").ack.by, "supervisor");
     const again = s.signals.put({ key: "1:comment@1", kind: "github", at: "2026-12-06T11:00:00Z" }, T0 + 5000);
     assert.deepEqual([again.added, again.reopened, again.signal.ack], [false, true, null]);
     assert.deepEqual(s.signals.remove(["1:comment@1", "gone"]), ["1:comment@1"]);
@@ -160,8 +160,8 @@ for (const [kind, make] of Object.entries(backends)) {
     const s = make(t);
     s.decisions.put({ id: "d-1", seq: 1, status: "open" });
     const answer = (by) => s.decisions.update("d-1", (d) => (d.status === "open" ? { ...d, status: "answered", by } : undefined));
-    assert.equal(answer("overseer").by, "overseer");
-    assert.equal(answer("maintainer").by, "overseer");
+    assert.equal(answer("supervisor").by, "supervisor");
+    assert.equal(answer("maintainer").by, "supervisor");
     assert.equal(s.decisions.update("nope", (d) => (d ? d : undefined)), null);
   });
 

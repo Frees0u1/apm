@@ -156,11 +156,11 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   const lost = start({ issue: 2, role: "implementer" });
   transition(dir, lost.run, "lost", { note: "backend gone" }, T0);
   requestDecision(dir, { kind: "stalled", key: "k1", question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" }, options: [{ id: "retry", label: "Retry the merge", effect: "the back-off starts over" }, { id: "hold", label: "Hold PR #137", effect: "a runtime hold" }], ref: { pr: 137 } }, T0);
-  recommend(dir, "d-1", "retry", { why: "GitHub is back", by: "overseer:1", now: T0 });
+  recommend(dir, "d-1", "retry", { why: "GitHub is back", by: "supervisor:1", now: T0 });
   tick(0);
   const p = panelState({ config, dir, store, now: T0 + 1000 });
   assert.equal(p.stale, false);
-  assert.deepEqual([p.overseer.agentId, p.overseer.online], ["agent-o", true]);
+  assert.deepEqual([p.supervisor.agentId, p.supervisor.online], ["agent-o", true]);
   assert.deepEqual(p.preflight.failed.map((c) => [c.id, c.command]), [["hooks.paths", null], ["engine", "paseo plugin reload apm"]]);
   assert.deepEqual(p.profile, { name: "fast", overrides: 1 });
   // The rule expired 5 minutes ago is still shown (struck through on the board); the hour-old one is gone.
@@ -168,8 +168,8 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   assert.deepEqual(p.decisions, [{
     id: "d-1", kind: "stalled", title: null, question: "PR #137 stalled.", facts: { original: "codex", proposed: null, quota: "codex available" },
     options: [{ id: "retry", label: "Retry the merge", effect: "the back-off starts over" }, { id: "hold", label: "Hold PR #137", effect: "a runtime hold" }],
-    ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false, notifyOverseer: true, context: { role: null },
-    recommendation: { option: "retry", why: "GitHub is back", by: "overseer:1", at: p.decisions[0].recommendation.at },
+    ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false, notifySupervisor: true, context: { role: null },
+    recommendation: { option: "retry", why: "GitHub is back", by: "supervisor:1", at: p.decisions[0].recommendation.at },
   }]);
   // A worker's ask carries its role and each option's needsNote.
   requestDecision(dir, { kind: "ask", key: "ask:r9", target: "issue-5", ref: { issue: 5, pr: null }, maintainerOnly: true, question: "Which way?", options: [{ id: "reply", label: "Reply", needsNote: true, effect: "your note is posted" }, { id: "drop", label: "Give up", effect: "the work is given up" }], context: { role: "implementer", issue: 5 } }, T0);
@@ -177,11 +177,11 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   assert.equal(ask.context.role, "implementer");
   assert.equal(ask.options[0].needsNote, true);
   assert.equal(ask.maintainerOnly, true);
-  assert.equal(ask.notifyOverseer, true);
+  assert.equal(ask.notifySupervisor, true);
   // A decision the engine never briefs (the weekly-quota prompt) reports notifySupervisor false.
-  requestDecision(dir, { kind: "quota", key: "quota:weekly", target: "quota", ref: null, maintainerOnly: true, notifyOverseer: false, question: "Quota?", options: [{ id: "wait", label: "Wait", effect: "waits" }, { id: "go", label: "Go", effect: "goes" }], context: { role: null } }, T0);
+  requestDecision(dir, { kind: "quota", key: "quota:weekly", target: "quota", ref: null, maintainerOnly: true, notifySupervisor: false, question: "Quota?", options: [{ id: "wait", label: "Wait", effect: "waits" }, { id: "go", label: "Go", effect: "goes" }], context: { role: null } }, T0);
   const quotaDecision = panelState({ config, dir, store, now: T0 + 1000 }).decisions.find((d) => d.kind === "quota");
-  assert.equal(quotaDecision.notifyOverseer, false);
+  assert.equal(quotaDecision.notifySupervisor, false);
   assert.equal(p.attention, 1);
   assert.deepEqual(p.capacity.find((c) => c.role === "implementer"), { role: "implementer", active: 1, max: 3 });
   assert.deepEqual(p.runs.map((r) => r.state).sort(), ["lost", "running"]);
@@ -196,7 +196,7 @@ test("panel: a provider over its quota gate reports what admission sees, from Pa
   writeJson(path.join(dir, "usage.json"), usage(92));
   const p = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy");
   assert.deepEqual([p.status.available, p.status.kind, p.status.pausePercent, p.status.resetsAt], [false, "threshold", 90, resetsAt]);
-  assert.deepEqual(p.quota, { error: null, windows: [{ name: "5h", usedPercent: 92, resetsAt }] });
+  assert.deepEqual(p.quota, { error: null, windows: [{ id: "5h", name: "5h", usedPercent: 92, resetsAt }] });
   // The engine gates admission on the same report.
   assert.equal(usageProviderStatus(cfg, usage(92), T0)("codebuddy").available, false);
   // Under the threshold (or with the guard off, the kit default) it is available.
@@ -205,16 +205,16 @@ test("panel: a provider over its quota gate reports what admission sees, from Pa
   assert.equal(panelState({ config, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.detail, "guard off");
 });
 
-test("panel: without a fresh claim, the overseer is the agent the engine created (supervisor-session.json agent)", (t) => {
+test("panel: without a fresh claim, the supervisor is the agent the engine created (supervisor-session.json agent)", (t) => {
   const { dir, store, config } = setup(t);
   writeJson(path.join(dir, "supervisor-session.json"), { id: "abc", host: "mira", since: new Date(T0 - 3 * 3600_000).toISOString(), seen: new Date(T0 - 2 * 3600_000).toISOString(), paseoAgentId: "old-session", agent: { kind: "paseo", agentId: "engine-o", at: new Date(T0).toISOString() } });
-  assert.deepEqual(((o) => [o.agentId, o.online])(panelState({ config, dir, store, now: T0 }).overseer), ["engine-o", true]);
+  assert.deepEqual(((o) => [o.agentId, o.online])(panelState({ config, dir, store, now: T0 }).supervisor), ["engine-o", true]);
   writeJson(path.join(dir, "supervisor-session.json"), { id: "abc", host: "mira", since: new Date(T0).toISOString(), seen: new Date(T0 - 2 * 3600_000).toISOString(), previousAgent: { agentId: "prev-o" } });
-  assert.deepEqual(((o) => [o.agentId, o.online, o.previousAgentId])(panelState({ config, dir, store, now: T0 }).overseer), [null, false, "prev-o"]);
-  // When all supervisor candidate providers are paused, panel.overseer surfaces waiting: "quota".
+  assert.deepEqual(((o) => [o.agentId, o.online, o.previousAgentId])(panelState({ config, dir, store, now: T0 }).supervisor), [null, false, "prev-o"]);
+  // When all supervisor candidate providers are paused, panel.supervisor surfaces waiting: "quota".
   store.addRuntime({ kind: "pause", provider: "codebuddy", reason: "quota", by: "engine" });
   const cfg = { ...config, dispatch: { ...config.dispatch, provider: "codebuddy", providers: ["codebuddy"], roles: { planner: ["codebuddy"], implementer: ["codebuddy"], verifier: ["codebuddy"], reviewer: ["codebuddy"] } } };
-  assert.equal(panelState({ config: cfg, dir, store, now: T0 }).overseer.waiting, "quota");
+  assert.equal(panelState({ config: cfg, dir, store, now: T0 }).supervisor.waiting, "quota");
 });
 
 test("runs: a run id from the board cannot name a file outside runs/", (t) => {

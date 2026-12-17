@@ -476,7 +476,7 @@ export function turnText(turn) {
     "",
     "Handle:",
     ...(turn.events || []).map((e) => (e.relayed
-      ? `- [${e.source}, relayed by ${e.relayedBy ?? "the overseer"}] The maintainer's instruction: ${e.text}`
+      ? `- [${e.source}, relayed by ${e.relayedBy ?? "the supervisor"}] The maintainer's instruction: ${e.text}`
       : `- [${e.source}${e.head ? `, head ${short(e.head)}` : ""}] ${e.text || e.kind}`)),
     "",
     "When you hand back `awaiting-approval`, set `head` in your report to the full SHA of the PR head you handed over: the engine records it as this issue's handover head.",

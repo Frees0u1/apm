@@ -36,7 +36,7 @@ function setup(t, { stall = {}, rest = {} } = {}) {
   const state = { at: new Date(T0 + 120_000).toISOString(), issues: [], prs: [{ number: 627 }], main: { oid: SHA, ci: "green", failed: [] } };
   return { dir, engine, store, d, state };
 }
-const answer = (s, opts) => decisions.decide(s.dir, s.d.id, "hold", { by: "overseer:abc", now: T0 + 1000, ...opts });
+const answer = (s, opts) => decisions.decide(s.dir, s.d.id, "hold", { by: "supervisor:abc", now: T0 + 1000, ...opts });
 const apply = (s) => applyDecision(s.engine, decisions.readDecision(s.dir, s.d.id), { authorized: true, now: T0 + 1000 });
 const mergedRest = { [PR_URL]: { number: 627, state: "closed", merged_at: "2026-12-12T10:01:00Z" } };
 
