@@ -29,8 +29,8 @@ import { readBinding } from "./implementers.mjs";
 import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
 import { subscriptionOf } from "./subscription.mjs";
-import { prLink } from "./link.mjs";
-import { readMerges, syncOf } from "./merge.mjs";
+import { closesOpenIssue, prLink } from "./link.mjs";
+import { readMerges, syncOf, WAIVED_VERDICT } from "./merge.mjs";
 import { latestApproval } from "./merge-queue.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { clearStall, readStalls, recordStall } from "./stalls.mjs";
@@ -550,7 +550,10 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     // The engine's own sync of the approved head (GitHub's clean merge with the default branch) inherits its verdict.
     // Also while GitHub's new head is not yet confirmed (the merge step reads it next): a non-sync head then gets its verifier.
     const sync = (engine.merges ?? (engine.dir ? readMerges(engine.state) : {}))[String(pr.number)];
-    if (syncOf(sync, pr) || (sync?.awaiting && sync.from !== pr.headRefOid)) continue;
+    // A waived verdict ("approved without a verdict", e.g. Manual) is not inherited: if a verdict is required again, the verifier starts.
+    const inherits = Boolean(sync?.verdict) && sync.verdict !== WAIVED_VERDICT;
+    const needsVerdict = !n && closesOpenIssue(pr, snap, engine.config);
+    if ((syncOf(sync, pr) && (inherits || !needsVerdict)) || (sync?.awaiting && sync.from !== pr.headRefOid)) continue;
     const latest = [...mine].sort((a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted))).at(-1);
     const stalledRoute = latest?.routed?.next === "decision" || latest?.routed?.next === "stall";
     const obsoleteOrUnverifiable = Boolean(

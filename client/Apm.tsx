@@ -212,6 +212,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const feed = useFeed<{ runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null }>(runsFeed as never, p.repo);
   const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, p.repo);
   const a = useAct(p.toast);
+  const startSupervisor = useRpc(supervisorStart);
   const [sheet, setSheet] = useState<RunRow | null>(null);
   // The open-run request (a nonce) opens its run's sheet, then tells the parent it was consumed.
   const { runs, openedNonce, more } = useRunsPaging(p.repo, feed.data, p.openRun, setSheet);
@@ -238,7 +239,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[6], paddingTop: space[2], paddingBottom: space[7] }}>
       <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap }}>
         {lost ? <Banner text={`Couldn't read the APM status: ${msg(status.state.status === "error" ? status.state.error : "")}`} /> : null}
-        <EngineBanners data={status.data} a={a} />
+        <EngineBanners data={status.data} a={a} repo={p.repo} onCreateSupervisor={() => startSupervisor({ repo: p.repo })} />
         {compact ? <View style={{ gap }}>{engine}{queue}{runsPanel}{promoted}{side}</View> : (
           <View style={{ flexDirection: "row", gap: space[5], alignItems: "flex-start" }}>
             <View style={{ flex: 1, gap, minWidth: 0 }}>{queue}{runsPanel}{promoted}</View>

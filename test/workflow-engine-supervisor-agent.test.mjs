@@ -366,7 +366,7 @@ test("supervisor: waits out quota and transient status errors, then replaces onl
   assert.equal(reused.agentId, first.agentId);
   assert.deepEqual(reused.briefed, [d2.id]);
 
-  old.status = "closed";
+  old.archived = true;
   const replacement = await briefSupervisor(engine);
   assert.equal(replacement.created, true);
   assert.notEqual(replacement.agentId, first.agentId);
@@ -596,7 +596,7 @@ test("supervisor: when pinned provider is paused and no live agent exists, brief
   // Previous supervisor ran on claude, which is now paused; codex is available.
   const first = await briefSupervisor((ask(dir, "run:r1:lost"), engine));
   const old = mem.agents.get(first.agentId);
-  old.status = "closed";
+  old.archived = true;
   store.addRuntime({ kind: "pause", provider: "claude", reason: "weekly quota", by: "alice" });
   const fallback = await briefSupervisor(engine);
   assert.equal(fallback.created, true);

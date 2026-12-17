@@ -63,7 +63,7 @@ Only maintainers give signals: an Approve review on the newest commit, `/approve
 
 **Engine merge loop.** The APM engine runs inside Paseo: it starts implementers, dispatches a read-only verifier once a handed-over head's checks are green, and merges the PR itself after approval. No agent merges.
 
-1. The engine merges when you approved the exact current head, the verifier passed it (or you approved without a verdict), and every check is green. Running checks make it wait ([merge.md](../workflow/spec/merge.md)).
+1. The engine merges when you approved the exact current head, the verifier passed it (or you approved without a verdict), and every check is green. Running checks make it wait ([merge.md](../workflow/spec/merge.md)). A PR outside the agent branch scheme that closes an issue normally needs a verdict, but a `Manual` PR, or one that closes only `Manual` issues, merges on your approval alone; a verifier `fail` still holds it.
 2. A head behind the default branch is never merged on old CI: the engine asks GitHub to merge the default branch into the PR branch (merge commit, no rebase) and waits for CI on the new head. Your approval and the verifier's verdict carry over only when the new head is GitHub's own verified merge of the approved head with the default branch; any other new head needs a new approval.
 3. The engine squash-merges pinned to that head, deletes the branch, closes the issue, clears labels, collects verifier lessons, and archives the implementer.
 4. A merge GitHub refuses (conflict or out-of-date branch) returns to the implementer with GitHub's message; it merges the default branch, and the new head is verified and approved anew.

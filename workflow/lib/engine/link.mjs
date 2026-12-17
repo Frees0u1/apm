@@ -2,7 +2,7 @@
 // scheme"). The branch is the only link that binds an implementer; a closing reference is a weaker, read-only link that
 // gives the PR a verifier and a verdict gate but never an implementer, a sync-main or a push.
 
-import { issueFromBranch } from "../protocol.mjs";
+import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 
 // { issue, via: "branch" | "closes" | null } for one PR of the snapshot.
 //   branch: the branch is `<branchPrefix><n>` (the issue need not be open or in the snapshot);
@@ -21,12 +21,21 @@ export function prLink(pr, snap, config) {
   return taken ? { issue: null, via: null } : { issue, via: "closes" };
 }
 
-// Whether the PR's branch maps to no issue and it closes an open issue, whoever else names that issue. The merge gate
-// uses this, not prLink: another PR appearing on the issue later must never lift the verdict requirement.
+// Whether the PR's branch maps to no issue and it closes an open issue that is not Manual, whoever else names that
+// issue. The merge gate uses this, not prLink: another PR appearing on the issue later must never lift the verdict
+// requirement. Manual work gets no verifier (nothing could clear the hold), so a Manual PR, or one that closes only
+// Manual issues, needs no verdict (workflow/spec/merge.md).
 export function closesOpenIssue(pr, snap, config) {
   if (config?.branchPrefix && issueFromBranch(config.branchPrefix, pr?.headRefName)) return false;
-  const open = new Set((snap?.issues || []).map((i) => i.number));
-  return (pr?.closes || []).some((c) => open.has(c));
+  if (hasManualLabel(pr)) return false;
+  const closes = new Set(pr?.closes || []);
+  return (snap?.issues || []).some((i) => closes.has(i.number) && !hasManualLabel(i));
+}
+
+// Whether the PR is exempt from the verdict because of Manual: it, or an open issue it closes, is Manual.
+export function manualWaiver(pr, snap) {
+  const closes = new Set(pr?.closes || []);
+  return hasManualLabel(pr) || (snap?.issues || []).some((i) => closes.has(i.number) && hasManualLabel(i));
 }
 
 // Open, non-draft PRs that work on the same issue: Map(pr number -> the other PRs' numbers, ascending). Two PRs are
