@@ -119,6 +119,17 @@ Compare first-request cache writes alongside reads, cost per turn, verifier outc
 
 See [workflow/spec/context-experiment.md](../workflow/spec/context-experiment.md).
 
+### Measuring the handover preflight
+
+APM enables `handoverPreflight` and `promptLayoutExperiment` in its repository config. Use the normal engine after deploying the change. New issues receive two independent assignments: the existing handover flow or an advisory preflight, and the existing prompt layout or a layout with stable instructions first. Keep run records, merge events and Claude transcripts for the reporting period. Generate a report before the first cohort ages past `state.keepDays` (30 days by default).
+
+```sh
+node scripts/context-experiment.mjs handover
+node scripts/context-experiment.mjs handover --since YYYY-MM-DD --json
+```
+
+The report shows pending issues immediately. Each issue enters the comparison after seven days of follow-up. Compare turns that address handover-related verifier failures for the preflight. For the layout, compare cache writes and reads on the first request of each issue's initial implementer turn. The report shows follow-up cache use separately. It also gives merge rate, verifier first-pass rate, time to merge and API-equivalent implementer cost per merged PR. Use the four combinations to see each effect with the other factor held fixed, and check their interaction. Check sample counts and cost coverage before interpreting differences. The report uses existing logs and can run while normal work continues.
+
 ## Release
 
 **CI prereleases**: When typecheck, tests, lint, and the Git-source install check pass on a merge to `main`, CI publishes a GitHub prerelease tagged `vX.Y.Z.<github.run_number>.<short-hash>` (for example `v1.2.4.128.0211f54`) with npm archive `apm-1.2.4-ci.128.g0211f54.tgz`:
