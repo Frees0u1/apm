@@ -9,7 +9,7 @@ import { validateValue } from "../shared/config-schema.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
-import { briefSupervisor, brokerSupervisor, supervisorBrief } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { briefSupervisor, brokerSupervisor, findSupervisor, supervisorBrief } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { allowWorkerGated, approvePrGated } from "../workflow/lib/supervisor-gates.mjs";
 import {
   buildSupervisorPanel,
@@ -23,8 +23,9 @@ import {
   selectSupervisorEvents,
 } from "../workflow/lib/engine/supervisor.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
-import { isAuthorizedAgent, readMode, setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
-import { readSession } from "../workflow/lib/supervisor-session.mjs";
+import { clearAuthorizedAgent, isAuthorizedAgent, readMode, setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
+import { claimSession, readSession } from "../workflow/lib/supervisor-session.mjs";
+import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { upgradeProfiles } from "../workflow/lib/config/upgrade.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
@@ -387,4 +388,96 @@ test("autopilot authorization: maintainer click archives copilot, binds authoriz
   assert.deepEqual(dead, { waiting: null, needsReauth: true });
   assert.equal(isAuthorizedAgent(dir, auto.agentId), false);
   assert.ok(readEvents(dir).some((e) => e.kind === "supervisor.reauth-needed"));
+});
+
+function authSetup(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-rights-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const mem = memoryBackend();
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: path.join(dir, ".cfg"), XDG_STATE_HOME: path.join(dir, ".st") } });
+  const engine = { dir, config: { ...base, root: dir }, store, repo: "acme/widgets", now: () => T0, backends: { memory: mem }, launcher: { backend: "memory" } };
+  const ask = (key) => decisions.requestDecision(dir, {
+    kind: "stalled", key, target: key, ref: { issue: 5 }, question: "Stuck?",
+    options: [{ id: "retry", label: "Retry", effect: "retries" }, { id: "hold", label: "Hold", effect: "holds" }],
+  }, T0);
+  return { dir, mem, engine, ask };
+}
+const reauthEvents = (dir) => readEvents(dir).filter((e) => e.kind === "supervisor.reauth-needed");
+
+test("autopilot rights: a closed bound agent keeps its binding and is briefed, an archived one is reported once", async (t) => {
+  const { dir, mem, engine, ask } = authSetup(t);
+  ask("stall:a");
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  const auto = await briefSupervisor(engine);
+  assert.equal(auto.created, true);
+  // closed means "not running": the same agent is woken by the next brief, the rights stay.
+  mem.agents.get(auto.agentId).status = "closed";
+  ask("stall:b");
+  const woken = await briefSupervisor(engine);
+  assert.equal(woken.agentId, auto.agentId);
+  assert.equal(woken.created, false);
+  assert.equal(readMode(dir).authorizedAgentId, auto.agentId);
+  assert.equal(reauthEvents(dir).length, 0);
+  // archived is gone: no replacement, one event across ticks, also with nothing to brief.
+  mem.agents.get(auto.agentId).archived = true;
+  for (let i = 0; i < 3; i++) await briefSupervisor(engine);
+  assert.equal(readMode(dir).authorizedAgentId, null);
+  assert.equal(reauthEvents(dir).length, 1);
+  assert.equal(mem.list({ labels: { "apm.role": "supervisor" } }).filter((v) => !v.archived).length, 0);
+});
+
+test("autopilot rights: a live agent that is not the bound one is reported once; a failed lookup keeps the binding", async (t) => {
+  const { dir, mem, engine, ask } = authSetup(t);
+  ask("stall:a");
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  const auto = await briefSupervisor(engine);
+  const status = mem.status;
+  const list = mem.list;
+  mem.list = () => [];
+  mem.status = () => { throw new Error("temporary status timeout"); };
+  await assert.rejects(briefSupervisor(engine), /temporary status timeout/);
+  assert.equal(readMode(dir).authorizedAgentId, auto.agentId);
+  mem.status = status;
+  mem.list = list;
+  // The bound agent is archived while another labelled agent is live.
+  mem.agents.get(auto.agentId).archived = true;
+  const other = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "other" });
+  mem.agents.get(other.agentId).status = "idle";
+  await briefSupervisor(engine);
+  await briefSupervisor(engine);
+  assert.equal(reauthEvents(dir).length, 1);
+  assert.equal(isAuthorizedAgent(dir, other.agentId), false);
+});
+
+test("autopilot rights: the bound agent is found before a fresh claiming session; a pending click survives a clear", async (t) => {
+  const { dir, mem, engine, ask } = authSetup(t);
+  ask("stall:a");
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  const auto = await briefSupervisor(engine);
+  const chat = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "maintainer chat" });
+  mem.agents.get(chat.agentId).status = "idle";
+  claimSession(dir, { now: T0, paseoAgentId: chat.agentId });
+  const found = await findSupervisor(engine, mem, T0);
+  assert.equal(found.handle.agentId, auto.agentId);
+  // A click between a tick's read and its clear is not lost.
+  setMode(dir, "autopilot", { by: "alice", now: T0 + 1, authorize: true });
+  assert.equal(clearAuthorizedAgent(dir, { notified: true, now: T0 + 2 }), null);
+  assert.equal(readMode(dir).authorizePending, true);
+});
+
+test("autopilot rights: the click archives a label-only supervisor agent but never a claiming chat; the panel flags missing rights", async (t) => {
+  const { dir, mem, engine, ask } = authSetup(t);
+  ask("stall:a");
+  setMode(dir, "autopilot", { by: "alice", now: T0 });
+  assert.equal(panelState({ config: engine.config, dir, store: engine.store, now: T0 }).supervisor.needsAuthorization, true);
+  const labelled = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "old" });
+  const chat = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "maintainer chat" });
+  claimSession(dir, { now: T0, paseoAgentId: chat.agentId });
+  setMode(dir, "autopilot", { by: "alice", now: T0 + 1, authorize: true });
+  const fresh = await briefSupervisor(engine);
+  assert.equal(fresh.created, true);
+  assert.equal(mem.agents.get(labelled.agentId).archived, true);
+  assert.notEqual(mem.agents.get(chat.agentId).archived, true);
+  assert.equal(isAuthorizedAgent(dir, fresh.agentId), true);
+  assert.equal(panelState({ config: engine.config, dir, store: engine.store, now: T0 }).supervisor.needsAuthorization, undefined);
 });

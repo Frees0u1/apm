@@ -40,7 +40,10 @@ import { enqueue, permissionKey } from "./signals.mjs";
 
 
 export const supervisorLabels = (repo) => ({ "apm.repo": repo, "apm.role": "supervisor" });
-const usable = (a) => a && !a.archived && a.status !== "closed";
+// A recorded agent (bound, claiming or engine-created) is gone only when archived: Paseo's `closed` means "not running" and a
+// message wakes it. The label fallback skips `closed` agents, so an old supervisor is not revived.
+const alive = (a) => a && !a.archived;
+const usable = (a) => alive(a) && a.status !== "closed";
 const busy = (a) => a.activeTurn || ["running", "initializing"].includes(a.status) || a.pendingPermissions > 0;
 
 // Ordered provider candidates for the supervisor: configured supervisor.provider, then planner providers, then any other
@@ -157,20 +160,23 @@ export function supervisorPrompt({ repo, root, rules, decisions, pause = null, l
 export async function findSupervisor(engine, backend, now) {
   const lock = readSession(engine.dir);
   const claim = activeSession(engine.dir, now);
+  const rec = readMode(engine.dir);
+  const bound = rec?.mode === "autopilot" ? rec.authorizedAgentId : null;
   const handles = [
+    bound ? { handle: { kind: backend.kind, agentId: bound }, isClaim: false } : null,
     claim?.paseoAgentId ? { handle: { kind: backend.kind, agentId: claim.paseoAgentId }, isClaim: true } : null,
     lock?.agent?.kind === backend.kind ? { handle: lock.agent, isClaim: false } : null,
-  ].filter(Boolean);
+  ].filter(Boolean).filter((x, i, all) => all.findIndex((y) => y.handle.agentId === x.handle.agentId) === i);
   const listed = [];
   for (const { handle: h, isClaim } of handles) {
     try {
       const view = await backend.status(h);
-      if (usable(view)) return { handle: view.handle ?? h, view, isClaim };
+      if (alive(view)) return { handle: view.handle ?? h, view, isClaim };
     } catch (error) {
       // Listing can recover a failed point lookup. A missing item in that list does not prove a failed lookup meant deletion.
       if (!listed.length && !isClaim) listed.push(...await backend.list({ labels: supervisorLabels(engine.repo) }));
       const exact = listed.find((view) => view.handle?.agentId === h.agentId);
-      if (usable(exact)) return { handle: exact.handle, view: exact, isClaim };
+      if (alive(exact)) return { handle: exact.handle, view: exact, isClaim };
       if (!exact) throw error;
     }
   }
@@ -367,6 +373,15 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     if (off.waiting) return { waiting: off.waiting };
     lock = readSession(engine.dir);
   }
+  if (authorizePending) {
+    // An agent found only by its label is the engine's too: archive it so exactly one new agent is bound. A maintainer's
+    // claiming chat is never archived.
+    const claimId = activeSession(engine.dir, now)?.paseoAgentId ?? null;
+    for (const view of await backend.list({ labels: supervisorLabels(engine.repo) })) {
+      if (view.archived || !view.handle?.agentId || view.handle.agentId === claimId) continue;
+      await backend.archive(view.handle);
+    }
+  }
   // editSupervisor() returns { ok: false, busy: true } when another writer holds the lock: the write did not happen,
   // so the caller returns early and retries next tick instead of assuming the state was stored.
   const stored = (fn) => editSession(engine.dir, fn, now)?.ok !== false;
@@ -383,17 +398,23 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     ? supEval.fresh.filter((x) => x.kind !== "decision" && !(x.kind === "review" && supEval.queuedReverify.includes(x.fact?.pr)))
     : [];
   const supEventLines = supEval ? formatEventLines(supFresh, supEval.state.items) : [];
+  // Autopilot rights follow the bound agent: look it up first. Another live agent, or none, means the rights are lost.
+  let found = null;
+  if (supMode === "autopilot" && !authorizePending) {
+    found = await findSupervisor(engine, backend, now);
+    if (found?.handle.agentId !== (modeRec?.authorizedAgentId ?? null) && !(modeRec?.reauthNotified && !modeRec.authorizedAgentId)) {
+      const cleared = clearAuthorizedAgent(engine.dir, { notified: true, now });
+      if (cleared && !modeRec?.reauthNotified) {
+        sendNotify(engine.config, `${engine.repo}: Autopilot supervisor has no autopilot rights`, "The Autopilot supervisor agent is archived or is not the one you authorized. Open the APM board and click Create new supervisor.");
+      }
+    }
+  }
   if (!open.length && !watchDue && !supFresh.length && !authorizePending) return null;
   const watchMark = watchDue ? { digest: watch.digest, keys: watch.facts.map((f) => f.key), at: new Date(now).toISOString() } : null;
-  const found = authorizePending ? null : await findSupervisor(engine, backend, now);
-  // In Autopilot mode, never auto-create a replacement agent without explicit maintainer authorization: pause and notify.
-  if (supMode === "autopilot" && !found && !authorizePending) {
-    if (!modeRec?.reauthNotified) {
-      sendNotify(engine.config, `${engine.repo}: Autopilot supervisor needs re-authorization`, "The Autopilot supervisor agent is no longer running. Open Paseo and click Start supervisor (or Autopilot) to authorize a new session.");
-    }
-    clearAuthorizedAgent(engine.dir, { notified: true, now });
-    return { waiting: null, needsReauth: true };
-  }
+  if (supMode !== "autopilot" && !authorizePending) found = await findSupervisor(engine, backend, now);
+  // In Autopilot mode, never auto-create a replacement agent without explicit maintainer authorization: wait (the
+  // maintainer was told above).
+  if (supMode === "autopilot" && !found && !authorizePending) return { waiting: null, needsReauth: true };
   if (found) found.view = { ...found.view, pendingPermissions: await brokerSupervisor(engine, found, backend) };
   const currentProvider = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent.provider ?? null : null;
   const priorQuota = lock?.quota?.agentId === found?.handle.agentId ? lock?.quota : null;

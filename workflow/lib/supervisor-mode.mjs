@@ -71,7 +71,8 @@ export function bindAuthorizedAgent(dir, agentId, { now = Date.now() } = {}) {
 // Clears the bound Autopilot agent when it is gone/archived so no replacement inherits its authority.
 export function clearAuthorizedAgent(dir, { notified = false, now = Date.now() } = {}) {
   const cur = readMode(dir);
-  if (!cur || cur.mode !== "autopilot") return null;
+  // A maintainer's click (authorizePending) must survive a tick that read the record before it.
+  if (!cur || cur.mode !== "autopilot" || cur.authorizePending) return null;
   const next = { ...cur, authorizedAgentId: null, authorizePending: false, reauthNotified: Boolean(cur.reauthNotified || notified) };
   writeJson(path.join(dir, MODE_FILE), next);
   try {

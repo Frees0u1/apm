@@ -73,9 +73,11 @@ The engine module `workflow/lib/engine/supervisor.mjs` keeps its state in `super
 
 Autopilot rights belong to one `agentId`: the agent that the maintainer's click on **Autopilot** (or **Start supervisor**) in Paseo creates. `supervisor-mode.json` records it as `authorizedAgentId`, through the single-use `authorizePending` handshake (`bindAuthorizedAgent`).
 
-- The click archives any older engine-created supervisor agent, creates one new agent and binds `authorizedAgentId` to it.
+- The click archives any older engine-created supervisor agent (also one found only by its `apm.role=supervisor` label; a maintainer's claiming chat is never archived), creates one new agent and binds `authorizedAgentId` to it.
 - Every mode switch clears `authorizedAgentId` at once: `setMode` always writes `authorizedAgentId: null`. Only a switch to `autopilot` with `--authorize` sets `authorizePending`.
-- When the authorized agent dies or is archived, the engine does not create a replacement. It clears `authorizedAgentId` (`clearAuthorizedAgent`, which acts only in `autopilot`), sends one notification with `sendNotify`, appends one `supervisor.reauth-needed` event `{ previousAgentId }`, and waits for the maintainer to authorize again with one click. The handshake appends a `supervisor.authorized` event when it binds an agent.
+- The authorized agent keeps its rights while its Paseo agent exists. Paseo status `closed` means "not running": a message wakes the agent, so the engine briefs it and keeps `authorizedAgentId`. The agent is gone only when it is archived or confirmed missing. A failed status lookup throws and changes nothing.
+- On every tick in `autopilot` (not in hard off, not while `authorizePending` is set), before the "nothing to brief" return, the engine looks up `authorizedAgentId` first. If the agent found is not the bound agent, or none is found, the rights are lost. `clearAuthorizedAgent` changes nothing while the record on disk has `authorizePending`, so a click during the lookup is never lost.
+- When the rights are lost, the engine does not create a replacement. It clears `authorizedAgentId` (`clearAuthorizedAgent`, which acts only in `autopilot`), sends one notification with `sendNotify`, appends one `supervisor.reauth-needed` event `{ previousAgentId }`, and waits for the maintainer to authorize again with one click. The handshake appends a `supervisor.authorized` event when it binds an agent.
 - Among agents, only that `agentId` can run the two gated commands. The broker and the CLI refuse every other agent session, including an agent session that has no `PASEO_AGENT_ID`. A human terminal session (no `PASEO_AGENT_ID` and not an agent session) can also run them; the `allow` entry then records `by: maintainer` (`assertAutopilotAuthorized`).
 
 **`apm-flow supervisor allow --role <implementer|planner|reviewer|verifier> --for <dur> [--reason <text>]`.** The command adds a worktree-scoped permission allowance for a worker role (`allowWorkerGated`). The role list is `WORKER_ALLOW_ROLES`. The maximum duration is 6 hours (`MAX_ALLOW_MS`); the default is `6h`. The role `supervisor` is not allowed. The Tier-0 hard denies and the worktree boundary still apply ([permissions.md](permissions.md)). The command appends a `supervisor.allow` event.
@@ -98,8 +100,8 @@ The review binds `commit_id` to the head and starts with `automated review:`. Th
 The engine briefs one supervisor Paseo agent for each repository. It picks the agent in this order:
 
 1. The agent of the claiming session (`paseoAgentId` in `supervisor-session.json`), while the claim is fresh (60 minutes).
-2. The agent the engine created earlier (`agent` in `supervisor-session.json`), while it is not archived.
-3. Any live agent with the labels `apm.repo=<repo>` and `apm.role=supervisor`.
+2. The agent the engine created earlier (`agent` in `supervisor-session.json`), while it is not archived. A `closed` agent counts: the brief wakes it. In `autopilot`, the bound `authorizedAgentId` is looked up before step 1, so the engine never briefs a fresh claiming session while the bound agent lives.
+3. Any live agent (not `closed`, so an old supervisor is not revived) with the labels `apm.repo=<repo>` and `apm.role=supervisor`.
 4. A new agent with those labels. Its title is `Supervisor · <owner/name>` and its first prompt is the brief. It runs on the provider of the agent it replaces, while the profile still lists that provider. Otherwise it runs on `supervisor.provider`, `supervisor.model` and `supervisor.effort`. It carries the conversation of the old agent when the backend can fork it (`supervisor.handoff` event, `hasContext`).
 
 **Recovery.** The supervisor keeps its model. The engine waits for a provider without quota and never switches away. A temporary lookup failure keeps the agent. The engine replaces only an agent that is confirmed gone. The replacement receives the open decisions.
