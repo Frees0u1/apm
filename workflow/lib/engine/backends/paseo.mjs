@@ -17,6 +17,7 @@ import fs from "node:fs";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
 import { acceptsOutputSchema, BYPASS_MODES, paseoModeAlias } from "../../providers/index.mjs";
 import { toPaseo } from "../models.mjs";
+import path from "node:path";
 
 export const PASEO_KIND = "paseo";
 export const MANUAL_USAGE_REFRESH_MS = 15 * 60_000;
@@ -38,7 +39,19 @@ export function markAgentTitle(title, tag = ARCHIVED_TAG) {
   return `[${tag}] ${raw}`;
 }
 
-const agentRank = (a) => (a.archived ? 2 : a.status === "running" || a.status === "initializing" || a.pendingPermissions > 0 ? 0 : 1);
+// Whether two folders are the same one (real paths: macOS spells /var and /private/var both).
+function sameFolder(a, b) {
+  const real = (p) => {
+    try {
+      return fs.realpathSync.native(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  return real(a) === real(b);
+}
+
+const agentRank =(a) => (a.archived ? 2 : a.status === "running" || a.status === "initializing" || a.pendingPermissions > 0 ? 0 : 1);
 
 // Opens the engine's own connection ({ api, close }, server/paseo-connect.mjs). The SDK is loaded on demand, so the
 // CLI's other commands do not need it installed. It ships with the board (a dev dependency of this package).
@@ -305,7 +318,11 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
         // Only a provider that enforces a schema gets one (Antigravity fails on one, the others ignore it).
         ...(spec.outputSchema && acceptsOutputSchema(spec.provider) ? { outputSchema: spec.outputSchema } : {}),
       };
-      const reused = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
+      // An existing worktree (one that already holds the branch): a labelled live workspace is reused only when it is that
+      // same folder; no checkout is requested, the folder is opened as a workspace of the repository's own project.
+      const existing = spec.worktree?.mode === "existing" ? spec.worktree : null;
+      let reused = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
+      if (existing && reused && !sameFolder(reused.workspaceDirectory, existing.path)) reused = null;
       let workspaceId = reused?.workspaceId ?? null;
       let preTargetDir = reused?.workspaceDirectory ?? (!spec.worktree ? spec.cwd : null);
       // A new worktree must exist before the agent starts, so preConfine can write its deny list before the first turn.
@@ -326,12 +343,19 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
       }
       if (!preTargetDir && spec.worktree) {
         if (typeof api.workspaces?.create !== "function") throw new Error("Paseo cannot create a workspace before the agent; refusing an unconfined first turn");
+        let source;
+        if (existing) {
+          // The project whose root is the repository's primary checkout; never one made here (ensureProject renames).
+          const project = ((await api.projects.list()).projects ?? []).find((p) => p.projectRootPath && sameFolder(p.projectRootPath, spec.cwd));
+          if (!project) throw new Error("Paseo has no project for the repository's primary checkout; open the repository in Paseo once");
+          source = { kind: "directory", path: existing.path, projectId: project.projectId };
+        } else source = workspaceSource(spec.worktree, spec.cwd);
         const ws = await api.workspaces.create({
-          source: workspaceSource(spec.worktree, spec.cwd),
+          source,
           ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
         });
         workspaceId = ws?.id ?? ws?.workspaceId ?? null;
-        preTargetDir = ws?.directory ?? (await ws?.refresh?.())?.workspaceDirectory ?? null;
+        preTargetDir = ws?.directory ?? (await ws?.refresh?.())?.workspaceDirectory ?? (existing ? existing.path : null);
         if (!workspaceId || !preTargetDir) throw new Error("Paseo created no workspace directory for the new worktree");
       }
       if (preTargetDir && typeof spec.preConfine === "function") {

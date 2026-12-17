@@ -5,7 +5,7 @@ import { verifiedFor, verdictInfoFor } from "../verdict.mjs";
 import { verifierMismatchStallKey } from "./delivery.mjs";
 import { readStalls } from "./stalls.mjs";
 import { runtimeGates } from "./admit.mjs";
-import { readBinding } from "./implementers.mjs";
+import { readBinding, refusalText } from "./implementers.mjs";
 import { duplicateOf, manualWaiver, prLink } from "./link.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { CHECKS_GRACE_MS, ciState } from "./snapshot.mjs";
@@ -83,6 +83,8 @@ function conflictHold(engine, pr, gateCode) {
   if (pr.mergeable !== "CONFLICTING" || CONFLICT_KEEPS.includes(gateCode)) return null;
   const b = n ? readBinding(engine.state, n) : null;
   if (b?.stall) return null;
+  const unsent = refusalText(b) && (b.inbox || []).some((e) => e.kind === "sync-main" && e.head === pr.headRefOid);
+  if (unsent) return { code: "conflicting", why: `conflicting: sync-main waiting; ${refusalText(b)}` };
   const sent = [...(b?.inbox || []), ...(b?.turn?.events || [])].some((e) => e.kind === "sync-main" && e.head === pr.headRefOid)
     || (b?.seen || []).some((k) => k.startsWith(`sync-main:conflict:${pr.headRefOid}:`) || k === `sync-main:${pr.headRefOid}`);
   return { code: "conflicting", why: sent ? "conflicting: sync-main sent" : "conflicting" };

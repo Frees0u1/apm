@@ -1,13 +1,13 @@
 // The APM status panel (docs/design.md section 9): the engine chip in each lane header, the
 // APM view (the Status page). Its settings are the APM pane of Settings, in ApmSettings.tsx. Every read is a
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
-import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
+import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
-  ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
+  ago, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
   MERGE_STAGE, mergePanelRows, mergeMeta, mergeStepText, mergeTitle, shortSha, supervisorStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
   eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
@@ -142,67 +142,14 @@ export function EngineChip({ repo, onOpen, onOpenNeeds }: { repo: string; onOpen
   );
 }
 
-/* ---------- Collapsed lanes (docs/design.md 7.1) ---------- */
-
-const same = (a: string[], b: string[]) => [...a].sort().join("\0") === [...b].sort().join("\0");
-// Collapsed lanes, kept in their own settings document (apm-view), so the Settings form never conflicts with them.
-// The toggle shows at once and one save at a time writes the latest choice (3 tries on a lost race).
-export function useCollapsed() {
-  const store = useSettings(apmView);
-  const saved = store.status === "ready" ? store.values.collapsed : null;
-  const [want, setWant] = useState<string[] | null>(null);
-  const [settled, setSettled] = useState(0);
-  const [saving, setSaving] = useState(false); // a save is in flight: keep `want`, it may differ from what that save writes
-  const busy = useRef(false);
-  const tries = useRef(0);
-  const revision = store.status === "ready" ? store.revision : null;
-  // Once the saved value matches the wanted one and no save is in flight, drop `want` so later changes of the saved value show (adjusted during render).
-  if (want && !saving && store.status === "ready" && same(want, store.values.collapsed)) setWant(null);
-  useEffect(() => {
-    if (!want || store.status !== "ready" || busy.current) return;
-    if (same(want, store.values.collapsed)) return;
-    if (tries.current >= 3) return;
-    busy.current = true;
-    tries.current += 1;
-    setSaving(true);
-    void store.save({ collapsed: want }, store.revision)
-      .then((ok) => (ok ? undefined : store.reload()))
-      .catch(() => undefined)
-      .finally(() => { busy.current = false; setSaving(false); setSettled((n) => n + 1); });
-  }, [want, revision, settled]); // eslint-disable-line react-hooks/exhaustive-deps -- store is read fresh each render
-  const collapsed = want ?? saved ?? [];
-  const toggle = (repo: string) => {
-    tries.current = 0;
-    setWant((cur) => {
-      const base = cur ?? saved ?? [];
-      return base.includes(repo) ? base.filter((r) => r !== repo) : [...base, repo];
-    });
-  };
-  return { isCollapsed: (repo: string) => collapsed.includes(repo), toggle };
-}
-
 /* ---------- The APM view (9.2) ---------- */
 
-export function ApmView(p: { repos: string[]; repo: string; onRepo(r: string): void; onSettings(repo: string): void; openAgent?: (agentId: string) => void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
-  const { c, compact } = useUi();
+// The repository comes from the Board title (docs/design.md 2.1): this view has no picker of its own.
+export function ApmView(p: { repo: string; onSettings(repo: string): void; openAgent?: (agentId: string) => void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
   const toast = useToast();
-  const [picking, setPicking] = useState(false);
-  const repo = p.repos.includes(p.repo) ? p.repo : p.repos[0];
   return (
     <View style={{ flex: 1 }}>
-      {p.repos.length > 1 ? (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingHorizontal: compact ? space[3] : space[6], paddingTop: compact ? space[3] : space[4], paddingBottom: compact ? space[1] : space[2], width: "100%", maxWidth: 1120 + 48, alignSelf: "center" }}>
-          <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
-            style={{ minHeight: compact ? 44 : 32, paddingHorizontal: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
-            <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{repo}</Text>
-            <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-          </Press>
-        </View>
-      ) : null}
-      <StatusTab key={repo} repo={repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onSettings(repo)} openRun={p.openRun} onConsumeOpenRun={p.onConsumeOpenRun} />
-      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
-        {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); p.onRepo(r); }} />)}
-      </Sheet>
+      <StatusTab key={p.repo} repo={p.repo} toast={toast} openAgent={p.openAgent} onSettings={() => p.onSettings(p.repo)} openRun={p.openRun} onConsumeOpenRun={p.onConsumeOpenRun} />
     </View>
   );
 }

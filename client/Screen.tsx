@@ -23,8 +23,11 @@ import { Banner, Btn, Chip, GhBanner, HAIRLINE, IconButton, INPUT_FONT_COMPACT, 
 import { DropGlow, Meta, StateMark } from "./Marks";
 import { ApmSettingsTab } from "./ApmSettings";
 import { useLegacyImport } from "./useLegacyImport";
-import { ApmView, EngineChip, useCollapsed } from "./Apm";
-import { RepoTitle, ToolbarStatus } from "./ToolbarStatus";
+import { ApmView } from "./Apm";
+import { RepoTitle } from "./RepoTitle";
+import { scopeIssues, scopePrs } from "./repo-scope";
+import { useRepoChoice } from "./useRepoChoice";
+import { ToolbarStatus } from "./ToolbarStatus";
 import { NeedsYou } from "./NeedsYou";
 import { BreakdownLine, useIssueWaiting, usePrWaiting, WaitingChip } from "./WaitingChip";
 import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
@@ -57,7 +60,9 @@ function useIssues() {
   const ms = useRefreshMs();
   // What the user just did is laid over the server's list until the server shows it (client/applied.ts).
   const version = useSyncExternalStore(applied.subscribe, applied.version);
-  const select = useCallback(<T extends IssueList>(d: T) => { void version; return applied.overlayIssues(d); }, [version]); // a new select re-runs when a record is added or dropped
+  const repo = useContext(ReposContext)[0] ?? "";
+  // Scoped to the selected repository after the overlay, so a pending change of another repository never shows here.
+  const select = useCallback(<T extends IssueList & Parameters<typeof scopeIssues>[0]>(d: T) => { void version; return scopeIssues(applied.overlayIssues(d), repo); }, [version, repo]); // a new select re-runs when a record is added or dropped or the repository changes
   const q = useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS, select });
   const qc = useQueryClient();
   useEffect(() => {
@@ -83,7 +88,7 @@ function usePrs(enabled: boolean, ms: number) {
 
 // The issue a New request just filed: its card is outlined for 2 s (docs/design.md 6.4 step 7).
 const HighlightContext = createContext<string | null>(null);
-// The repositories in Settings order: one lane each on the boards (docs/design.md section 7).
+// The one repository the Board shows, as a list of one (docs/design.md section 7): every view reads its repository here.
 const ReposContext = createContext<string[]>([]);
 // Opens the Reviews view focused on a PR (expanding its summary) from a Tasks card's Review / Review design button.
 // consume clears the request once the Reviews list has opened it.
@@ -104,31 +109,43 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const repos = settings?.repos ?? [];
   const configured = repos.length > 0;
   const multi = repos.length > 1;
+  // The repository the title selects; every view under it shows and changes this one only (docs/design.md 7).
+  const { repo, choose } = useRepoChoice(repos);
+  const scope = useMemo(() => (repo ? [repo] : []), [repo]);
   const ui = useMemo<Ui>(
     () => ({ c: theme.colors, base: theme.colors, compact: layout.compact, touch: layout.compact || layout.platform !== "web", reduceMotion, multi }),
     [theme.colors, layout.compact, layout.platform, reduceMotion, multi],
   );
   const c = ui.c;
   const [view, setView] = useState<BoardView>("reviews");
-  // Settings is one view with two panes (docs/design.md 9.1): null when closed. apmRepo is the repository the APM pane shows.
-  const [panel, setPanel] = useState<{ pane: SettingsPane; apmRepo: string } | null>(null);
+  // Settings is one view with two panes (docs/design.md 9.1): null when closed.
+  const [panel, setPanel] = useState<{ pane: SettingsPane } | null>(null);
   const settingsOpen = panel !== null;
   const closeSettings = () => setPanel(null);
-  const openSettings = (pane: SettingsPane, repo?: string) => setPanel({ pane, apmRepo: repo ?? panel?.apmRepo ?? "" });
+  const openSettings = (pane: SettingsPane) => setPanel({ pane });
   // The compact column picked per board, kept across board switches.
   const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined, stats: undefined, apm: undefined });
-  // The Stats view's window and repository, kept across view switches (docs/design.md 8.2).
+  // The Stats view's window, kept across view switches (docs/design.md 8.2).
   const [statsWindow, setStatsWindow] = useState<StatsWindow>(DEFAULT_WINDOW);
-  const [statsRepo, setStatsRepo] = useState("");
-  // The APM panel's repository, tab and optional run to open (docs/design.md 9), kept across view switches.
-  const [apmRepo, setApmRepo] = useState("");
+  // The optional run the APM panel opens (docs/design.md 9).
   const [apmRun, setApmRun] = useState<{ run: string; nonce: number } | null>(null);
   const [focusPr, setFocusPr] = useState<{ key: string; nonce: number } | null>(null);
   const focusValue = useMemo(() => ({ focus: focusPr, consume: () => setFocusPr(null) }), [focusPr]);
   const [needsNonce, setNeedsNonce] = useState(0);
   const needsValue = useMemo(() => ({ nonce: needsNonce, open: () => { setView("reviews"); setPanel(null); setNeedsNonce((n) => n + 1); } }), [needsNonce]);
-  const openApm = (repo: string, runId?: string) => {
-    setApmRepo(repo);
+  // A configured repository named by a link, a notification or a chip is selected first; its name is the one in the list.
+  // A switch drops the requests aimed at the old repository (a Review focus, a run to open), so they cannot fire when it is chosen again.
+  const switchRepo = (name: string) => {
+    if (name !== repo) { setFocusPr(null); setApmRun(null); }
+    choose(name);
+  };
+  const select = (name: string | undefined) => {
+    const own = name ? repos.find((r) => r.toLowerCase() === name.toLowerCase()) : undefined;
+    if (own) switchRepo(own);
+    return own;
+  };
+  const openApm = (name?: string, runId?: string) => {
+    select(name);
     setApmRun((prev) => (runId ? { run: runId, nonce: (prev?.nonce ?? 0) + 1 } : null));
     setView("apm");
     closeSettings();
@@ -162,7 +179,10 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) merger.push(webhookScopes(event.events));
     lastChangeVersion.current = event.version;
   });
-  const prs = usePrs(configured, live ? LIVE_REFRESH_MS : REFRESH_MS);
+  const allPrs = usePrs(configured, live ? LIVE_REFRESH_MS : REFRESH_MS);
+  // The selected repository's pull requests (client/repo-scope.ts); the cache keeps every repository's.
+  const scoped = useMemo(() => (allPrs.data ? scopePrs(allPrs.data, repo) : undefined), [allPrs.data, repo]);
+  const prs = { ...allPrs, data: scoped } as typeof allPrs;
   const data: ConfigData | null = settings && who.data ? {
     settings, user: who.data.user, error: who.data.error,
     save: async (next) => {
@@ -172,10 +192,12 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const retry = () => { void store.reload(); void who.refetch(); };
   const openAgent = useMemo(() => (navigation ? (agentId: string) => navigation.openAgent({ agentId }) : undefined), [navigation]);
   // Show a filed issue: the Tasks board, the card outlined, the list fetched again so the card is there.
-  const showIssue = (repo: string, number: number) => {
+  const showIssue = (name: string, number: number) => {
+    const own = select(name);
+    if (!own) return;
     setView("tasks");
     closeSettings();
-    setHighlight(`${repo}#${number}`);
+    setHighlight(`${own}#${number}`);
     void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
   };
   useEffect(() => {
@@ -186,13 +208,15 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // Screen params from a notification, the command center or the sidebar: issue (+repo), preview, requests, compose, view. An effect: showIssue also invalidates a query.
   const paramKey = JSON.stringify(params ?? {});
   useEffect(() => {
+    // The repositories come with the settings: until they are read, a repository named by the params cannot be matched, so the command waits.
+    if (!configured) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
-    else ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(apmRepo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.();
+    else { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.(); }
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
     if (params?.compose) setCompose((x) => ({ ...x, open: x.open + 1 }));
-  }, [paramKey]); // eslint-disable-line react-hooks/exhaustive-deps -- paramKey stands for params
+  }, [paramKey, configured]); // eslint-disable-line react-hooks/exhaustive-deps -- paramKey stands for params
 
   let body: ReactNode;
   if (store.status === "loading" || who.isLoading) body = <Loading />;
@@ -209,25 +233,27 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
     body = (
-      <RequestsProvider repos={repos} signedIn={!!data.user}
+      <RequestsProvider repos={repos} repo={repo} signedIn={!!data.user}
         openAgent={openAgent}
-        onFiled={(row) => { if (row.number) showIssue(row.repo, row.number); }}>
+        // A request filed for another repository keeps its toast but does not move the Board.
+        onFiled={(row) => { if (row.number && row.repo.toLowerCase() === repo.toLowerCase()) showIssue(row.repo, row.number); }}>
         <RepoEnginesProvider repos={repos}>
         <OpenRequests signal={compose} />
-        <Toolbar view={settingsOpen ? null : view} repos={repos} settings={settingsOpen} live={live} liveFailed={changes.status === "error"} onOpenApm={openApm}
-          onView={(v) => { setView(v); closeSettings(); }} onSettings={() => (settingsOpen ? closeSettings() : openSettings("board", apmRepo))} />
+        <Toolbar view={settingsOpen ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen} live={live} liveFailed={changes.status === "error"} onOpenApm={() => openApm()}
+          onView={(v) => { setView(v); closeSettings(); }} onSettings={() => (settingsOpen ? closeSettings() : openSettings("board"))} />
         <HighlightContext.Provider value={highlight}>
           <LiveContext.Provider value={live}>
-          <ReposContext.Provider value={repos}>
+          <ReposContext.Provider value={scope}>
           <OpenApmContext.Provider value={openApm}>
           <FocusPrContext.Provider value={focusValue}>
           <OpenNeedsContext.Provider value={needsValue}>
           <Animated.View style={[{ flex: 1 }, enter]}>
-          {panel ? <SettingsView data={data} onRetry={retry} pane={panel.pane} onPane={(pane) => openSettings(pane)} apmRepo={repos.includes(panel.apmRepo) ? panel.apmRepo : repos.includes(apmRepo) ? apmRepo : repos[0]} onApmRepo={(r) => setPanel({ pane: "apm", apmRepo: r })} />
-            : view === "tasks" ? <TaskBoard picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
-            : view === "stats" ? <StatsView repos={repos} window={statsWindow} onWindow={setStatsWindow} repo={statsRepo} onRepo={setStatsRepo} onOpenSettings={() => openSettings("board")} />
-            : view === "apm" ? <ApmView repos={repos} repo={repos.includes(apmRepo) ? apmRepo : repos[0]} onRepo={setApmRepo} onSettings={(r) => openSettings("apm", r)} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
-            : <ReviewBoard q={prs} openAgent={openAgent} />}
+          {panel ? <SettingsView data={data} onRetry={retry} pane={panel.pane} onPane={(pane) => openSettings(pane)} repo={repo} />
+            // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
+            : view === "tasks" ? <TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
+            : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} onOpenSettings={() => openSettings("board")} />
+            : view === "apm" ? <ApmView repo={repo} onSettings={() => openSettings("apm")} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
+            : <ReviewBoard key={repo} q={prs} openAgent={openAgent} />}
           </Animated.View>
           </OpenNeedsContext.Provider>
           </FocusPrContext.Provider>
@@ -258,11 +284,12 @@ function OpenRequests({ signal }: { signal: { open: number; list: number; previe
 
 /* ---------- Toolbar: brand and repository, then the engine, requests and settings; the view tabs on a row under it ---------- */
 
-function Toolbar(p: { view: BoardView | null; repos: string[]; settings: boolean; live: boolean; liveFailed: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(repo: string): void }) {
+function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; live: boolean; liveFailed: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(): void }) {
   const { c, compact } = useUi();
   const needs = useContext(OpenNeedsContext);
   const engines = useContext(RepoEnginesContext);
-  const badge = reviewBadge(p.repos.map((repo) => engines.get(repo.toLowerCase())?.inbox));
+  // The Reviews count is the selected repository's; every other repository only shows as the title's dot (RepoTitle).
+  const badge = reviewBadge([engines.get(p.repo.toLowerCase())?.inbox]);
   const qc = useQueryClient();
   const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : "prs"];
   // The button spins for its own press only, not for background refetches of the same lists.
@@ -271,13 +298,13 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; settings: boolean
     if (p.view === "stats" && !p.settings) return refreshStats(qc);
     return qc.invalidateQueries({ queryKey: key });
   });
-  const one = p.repos.length === 1 ? p.repos[0] : null;
+  const one = p.repo || null;
   return (
     <View style={{ paddingHorizontal: compact ? space[3] : space[4], borderBottomWidth: 1, borderColor: c.border }}>
       <View style={{ minHeight: compact ? 52 : 56, flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <RepoTitle repos={p.repos} />
+        <RepoTitle repos={p.repos} repo={p.repo} onRepo={p.onRepo} />
         <View style={{ flex: 1 }} />
-        <ToolbarStatus live={!!p.live} liveFailed={p.liveFailed} one={one} onOpenApm={p.onOpenApm} onOpenNeeds={needs.open} />
+        <ToolbarStatus live={!!p.live} liveFailed={p.liveFailed} one={one} onOpenApm={() => p.onOpenApm()} onOpenNeeds={needs.open} />
         <RequestsIndicator />
         {compact ? null : <NewRequestButton />}
         {compact ? null : (
@@ -1337,11 +1364,10 @@ type SettingsPane = "board" | "apm";
 
 // Settings (docs/design.md 9.1): one view, two panes. Board is the plugin's own settings, saved together; APM is the run
 // settings of one repository, saved per profile (ApmSettingsTab).
-function SettingsView({ data, onRetry, pane, onPane, apmRepo, onApmRepo }: { data: ConfigData; onRetry(): void; pane: SettingsPane; onPane(p: SettingsPane): void; apmRepo: string; onApmRepo(r: string): void }) {
+// The APM pane shows the repository the Board title has selected (docs/design.md 9.1): it has no picker of its own.
+function SettingsView({ data, onRetry, pane, onPane, repo }: { data: ConfigData; onRetry(): void; pane: SettingsPane; onPane(p: SettingsPane): void; repo: string }) {
   const { c, compact } = useUi();
   const toast = useToast();
-  const [picking, setPicking] = useState(false);
-  const repos = data.settings.repos;
   const pad = compact ? space[3] : space[6];
   return (
     <View style={{ flex: 1 }}>
@@ -1352,20 +1378,10 @@ function SettingsView({ data, onRetry, pane, onPane, apmRepo, onApmRepo }: { dat
             <Segmented a11y="Settings pane" value={pane} onChange={onPane} options={[{ value: "board", label: "Board" }, { value: "apm", label: "APM" }]} />
           </View>
         </View>
-        {pane === "apm" && repos.length > 1 ? (
-          <Press accessibilityRole="button" accessibilityLabel={`Repository: ${apmRepo}. Change`} onPress={() => setPicking(true)}
-            style={{ alignSelf: "flex-start", minHeight: compact ? 44 : 32, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
-            <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{apmRepo}</Text>
-            <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-          </Press>
-        ) : null}
       </View>
       {/* Both panes stay mounted: switching panes must not drop an unsaved draft. */}
       <View style={{ flex: 1, display: pane === "board" ? "flex" : "none" }}><BoardSettings data={data} onRetry={onRetry} pad={pad} /></View>
-      <View style={{ flex: 1, display: pane === "apm" ? "flex" : "none" }}><ApmSettingsTab key={apmRepo} repo={apmRepo} toast={toast} /></View>
-      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
-        {repos.map((r) => <PickRow key={r} label={r} current={r === apmRepo} onPress={() => { setPicking(false); onApmRepo(r); }} />)}
-      </Sheet>
+      <View style={{ flex: 1, display: pane === "apm" ? "flex" : "none" }}><ApmSettingsTab key={repo} repo={repo} toast={toast} /></View>
     </View>
   );
 }
@@ -1808,20 +1824,10 @@ function Board<T extends { repo: string; number: number }>(p: {
   const q = p.query;
   const loading = q.isLoading;
   const pull = useUserRefresh(() => q.refetch());
-  const lanes = useCollapsed();
-  const openApm = useContext(OpenApmContext);
-  const needs = useContext(OpenNeedsContext);
   const scrollX = useAnimatedValue(0);
-  const single = repos.length === 1;
   // Compact shows one column; its cards come and go with presence, and picking another pill starts the list over.
   const sel = p.cols.find((col) => col.key === p.picked) ?? p.cols[0];
   const compactCards = usePresence(compact && sel && !loading ? sel.items : NO_CARDS as T[], keyOf, loading || !compact, `${compact}:${sel?.key ?? ""}`);
-  // A card removed while its lane is collapsed is never rendered, so nothing would end its exit: drop it now, and it
-  // does not reappear when the lane opens.
-  const { shown: compactShown, gone: compactGone } = compactCards;
-  useEffect(() => {
-    for (const e of compactShown) if (e.leaving && repos.length > 1 && lanes.isCollapsed(e.item.repo)) compactGone(e.key);
-  }, [compactShown, compactGone, lanes, repos.length]);
   // Cells that have a card travelling through them are raised, so the card is not painted under the columns it crosses.
   const [flying, setFlying] = useState<Record<string, number>>({});
   const fly = useCallback((cell: string, on: boolean) => setFlying((f) => ({ ...f, [cell]: Math.max(0, (f[cell] ?? 0) + (on ? 1 : -1)) })), []);
@@ -1858,25 +1864,15 @@ function Board<T extends { repo: string; number: number }>(p: {
   const inLane = (col: Col<T>, repo: string) => col.items.filter((t) => t.repo === repo);
   const has = (col: Col<T>, repo: string) => col.has?.(repo) ?? true;
   const laneTotal = (repo: string) => p.cols.reduce((n, col) => n + inLane(col, repo).length, 0);
-  const chip = (repo: string) => (single ? null : <EngineChip repo={repo} onOpen={() => openApm(repo)} onOpenNeeds={needs.open} />);
   const errorsOf = (repo: string) => repoErrors.filter((e) => e.repo === repo).map((e, i) => (
     <Banner key={i} text={`Couldn't load ${p.noun} from ${repo}`} detail={e.message} onRetry={() => void q.refetch()} />
   ));
-  const toggle = (repo: string, shut: boolean, size: number) => single ? null : (
-    <Press accessibilityRole="button" aria-expanded={!shut} accessibilityState={{ expanded: !shut }} accessibilityLabel={`${shut ? "Expand" : "Collapse"} ${repo}`} onPress={() => lanes.toggle(repo)}
-      hitSlop={compact ? 6 : 4} hover={false}
-      style={(l) => ({ width: size, height: size, marginLeft: -(space[1] + optical), borderRadius: radius.control, alignItems: "center", justifyContent: "center", backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
-      <Icon name={shut ? "ChevronRight" : "ChevronDown"} size={14} color={c.foregroundMuted} />
-    </Press>
-  );
 
   if (compact) {
     type Row = { key: string; head?: string; entry?: Entry<T>; note?: string; errors?: ReactNode[] };
     const rows: Row[] = [];
     for (const repo of repos) {
-      const shut = !single && lanes.isCollapsed(repo);
       rows.push({ key: `h:${repo}`, head: repo });
-      if (shut) continue;
       const errs = errorsOf(repo);
       if (errs.length) rows.push({ key: `e:${repo}`, errors: errs });
       if (loading) { rows.push({ key: `s:${repo}`, note: "" }); continue; }
@@ -1901,15 +1897,11 @@ function Board<T extends { repo: string; number: number }>(p: {
           renderItem={({ item: r, index }) => {
             if (r.head) {
               const repo = r.head;
-              const shut = !single && lanes.isCollapsed(repo);
               // The section header keeps the host's colors (the chip is not a card of this column).
               return (
                 <UiContext.Provider value={ui}>
                 <View accessibilityRole="header" style={{ minHeight: 44, paddingHorizontal: space[3], marginTop: index ? space[2] : 0, flexDirection: "row", alignItems: "center", gap: space[2], backgroundColor: canvas }}>
-                  {toggle(repo, shut, 32)}
                   <Text numberOfLines={1} style={{ flex: 1, fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{repo}</Text>
-                  {shut && sel && has(sel, repo) && !loading ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>{inLane(sel, repo).length}</Text> : null}
-                  {chip(repo)}
                 </View>
                 </UiContext.Provider>
               );
@@ -1976,12 +1968,10 @@ function Board<T extends { repo: string; number: number }>(p: {
             ))}
           </View>
           {repos.map((repo, i) => {
-            const shut = !single && lanes.isCollapsed(repo);
             const errs = errorsOf(repo);
             return (
               <View key={repo} style={{ paddingTop: space[4], marginTop: i ? space[2] : 0, borderTopWidth: i ? 1 : 0, borderColor: c.border, gap: space[2] }}>
                 <Animated.View style={[{ height: 40, flexDirection: "row", alignItems: "center", gap: space[3], alignSelf: "flex-start" }, pinned]}>
-                  {toggle(repo, shut, 28)}
                   <Press accessibilityRole="link" accessibilityLabel={`Open ${repo} on GitHub`} onPress={() => open(`https://github.com/${repo}`)} hover={false}
                     style={(l) => ({ flexDirection: "row", alignItems: "center", gap: space[1], borderRadius: radius.control, backgroundColor: l.hovered || l.pressed ? step : "transparent" })}>
                     <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{repo}</Text>
@@ -1990,23 +1980,11 @@ function Board<T extends { repo: string; number: number }>(p: {
                   <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>
                     {loading ? "–" : laneTotal(repo)} {p.noun === "issues" ? (laneTotal(repo) === 1 ? "issue" : "issues") : laneTotal(repo) === 1 ? "PR" : "PRs"}
                   </Text>
-                  {chip(repo)}
                 </Animated.View>
                 {errs.length ? <Animated.View style={[{ gap: space[2], maxWidth: 720 }, pinned]}>{errs}</Animated.View> : null}
-                {shut ? (
-                  <View style={{ flexDirection: "row", gap: GAP }}>
-                    {p.cols.map((col) => (
-                      <Text key={col.key} accessibilityLabel={has(col, repo) ? `${col.title}: ${inLane(col, repo).length}` : `${col.title}: not a state here`}
-                        style={{ width: p.width, paddingHorizontal: space[1], fontSize: type.meta.fontSize, fontWeight: "500", color: muted, fontVariant: TABULAR }}>
-                        {loading ? "–" : has(col, repo) ? inLane(col, repo).length : "–"}
-                      </Text>
-                    ))}
-                  </View>
-                ) : (
-                  <View style={{ flexDirection: "row", gap: GAP, alignItems: "flex-start", paddingHorizontal: space[1] }}>
-                    {p.cols.map((col) => <View key={col.key} style={{ width: p.width, zIndex: flying[`${repo}\0${col.key}`] ? 20 : 0 }}>{cell(col, repo)}</View>)}
-                  </View>
-                )}
+                <View style={{ flexDirection: "row", gap: GAP, alignItems: "flex-start", paddingHorizontal: space[1] }}>
+                  {p.cols.map((col) => <View key={col.key} style={{ width: p.width, zIndex: flying[`${repo}\0${col.key}`] ? 20 : 0 }}>{cell(col, repo)}</View>)}
+                </View>
               </View>
             );
           })}

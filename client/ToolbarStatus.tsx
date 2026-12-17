@@ -1,16 +1,13 @@
 // The status cluster of the toolbar's title row: live updates, quota burn rate and the APM engine (docs/design.md 2.1).
 // Wide: flat labeled text for the two passive statuses and an outlined engine button. Compact: one button with a word
-// that opens a Status sheet naming all three. With one repository the engine shows here, not in its lane header; several
-// keep a chip in each lane header, so the sheet then has the Live updates row only.
+// that opens a Status sheet naming all three, for the selected repository.
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
-import { Text, useWindowDimensions, View } from "react-native";
+import { Text, View } from "react-native";
 import { EngineChip, useEngineStatus } from "./Apm";
 import { BurnRateText, useBurnRows } from "./BurnRate";
-import { ApmBrandMark } from "./brand";
 import { Press, Sheet, useUi } from "./kit";
 import { useEngineWaits } from "./RepoEngines";
-import { useRequests } from "./Requests";
 import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 import { engineStatusItem, liveStatus, quotaStatus, worstStatus, type StatusItem, type StatusLevel } from "../shared/toolbar-status.ts";
@@ -99,26 +96,5 @@ function StatusRow({ item, onPress, hint }: { item: StatusItem; onPress?(): void
     <Press accessibilityRole="button" accessibilityLabel={`${item.name}: ${item.state}. ${hint ?? ""}`} onPress={onPress} style={(st) => ({ ...box, backgroundColor: st.hovered || st.pressed ? c.surface2 : c.surface1 })}>
       {body}
     </Press>
-  );
-}
-
-// The brand mark and the repository in the title row. On a phone a failed request adds a worded pill beside the Status button:
-// the brand mark then gives its room to the name, and under 360 px the name is shown without its owner (its accessible name keeps both).
-export function RepoTitle({ repos }: { repos: string[] }) {
-  const { c, compact } = useUi();
-  const { width } = useWindowDimensions();
-  const failed = !!useRequests()?.rows.some((r) => r.status === "failed");
-  const crowded = compact && failed;
-  const one = repos.length === 1 ? repos[0] : null;
-  const title = { fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground } as const;
-  return (
-    <>
-      {crowded ? null : <ApmBrandMark size={compact ? 26 : 28} />}
-      {one ? (
-        <Text numberOfLines={1} accessibilityLabel={one} style={{ flexShrink: 1, ...title }}>{crowded && width < 360 ? one.split("/").pop() : one}</Text>
-      ) : repos.length > 1 ? (
-        <Text accessibilityLabel={repos.join(", ")} style={title}>{repos.length} repos</Text>
-      ) : null}
-    </>
   );
 }

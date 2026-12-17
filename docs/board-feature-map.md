@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-81 views, 268 sites.
+81 views, 261 sites.
 
 ## Board
 
@@ -23,6 +23,16 @@ Component `Toolbar` in `client/Screen.tsx`.
 | Toolbar › Refresh | control |
 | Toolbar › Settings | control |
 | Toolbar › View tabs | control |
+
+## Repository title
+
+Component `RepoTitle` in `client/RepoTitle.tsx`.
+
+| Name | Kind |
+|---|---|
+| Repository sheet | view |
+| Repository title › Repository | control |
+| Repository title › Repository choice | control |
 
 ## Onboarding
 
@@ -183,7 +193,6 @@ Component `Board` in `client/Screen.tsx`.
 
 | Name | Kind |
 |---|---|
-| Columns › Collapse or expand repository | control |
 | Columns › Column | control |
 | Columns › Open repository | control |
 
@@ -369,16 +378,6 @@ Component `EngineChip` in `client/Apm.tsx`.
 |---|---|
 | Engine chip › APM status | control |
 | Engine chip › APM engine | control |
-
-## APM
-
-Component `ApmView` in `client/Apm.tsx`.
-
-| Name | Kind |
-|---|---|
-| APM repository sheet | view |
-| APM › Repository | control |
-| APM › Repository choice | control |
 
 ## APM row
 
@@ -730,10 +729,7 @@ Component `SettingsView` in `client/Screen.tsx`.
 
 | Name | Kind |
 |---|---|
-| Settings repository sheet | view |
 | Settings › Pane tabs | control |
-| Settings › Repository | control |
-| Settings › Repository choice | control |
 
 ## Board settings
 
@@ -811,13 +807,10 @@ Component `StatsView` in `client/Stats.tsx`.
 
 | Name | Kind |
 |---|---|
-| Stats repository sheet | view |
 | Stats › Open settings | control |
 | Stats › Window | control |
 | Stats › Window toggle | control |
 | Stats › Show 30 days | control |
-| Stats › Repository | control |
-| Stats › Repository choice | control |
 
 ## Stats settings
 

@@ -314,11 +314,11 @@ On native the animated view animates only `transform`; hover and focus are plain
 
 Below the host header there is one toolbar and then content. The toolbar has 16/12 horizontal padding and a 1px `border` bottom divider. It has two rows: the title row (56px tall on wide, 52 on compact) and the view tabs under it.
 
-- **Title row, left:** the brand tile, then the repository name in the `heading` role (20/600) when one repository is configured, or `N repos` (same role, the names in its accessible label) when there are several.
-- **Title row, right:** the three statuses, each with its name in words (9.2a): on wide, flat text `Live updates on`, the **quota burn rate** (9.2a) and the outlined **engine chip** (9.2) with its label `Engine` and a chevron, the last two for one repository only; on compact, one outlined **Status** button with a word and a chevron that opens the Status sheet (9.2a), the Requests indicator, **New request** (wide), **Refresh** (wide, `RefreshCw` 16, icon button 32/40; while its own refresh runs, from the press until that fetch settles, the icon becomes a small `ActivityIndicator` (a still `LoaderCircle` under reduce motion); polls, deliveries and other background refetches never show it) and **Settings** (`Settings` 16; when open it shows `surface2` fill with `foreground` color and `aria-pressed`, and no tab is selected). #299 moves the gear to the sub-bar.
-- **Engine chip placement:** with one repository the chip is here and not in the lane header, so the engine shows once; with several repositories each lane header keeps its chip. On compact the toolbar chip shrinks to its status dot and keeps its full accessible label.
+- **Title row, left:** the brand tile, then the name of the repository the board shows in the `heading` role (20/600). With several repositories the title is a button (`Repository: owner/name. Change`, `ChevronDown` 16 muted after the name) that opens a `Sheet` titled `Repository` with a `PickRow` per configured repository, in Settings order. Each row ends with the number of items that wait for you there (the Needs you cards, in `foregroundMuted`), when it is not 0. A dot (8, `statusDanger`) after the chevron says a repository other than the selected one has such items; nothing else from another repository shows. With one repository the title is plain text. The selection is the board's only repository state (7.1); the saved choice is read once when the board opens and later switches in another window do not move this one.
+- **Title row, right:** the three statuses, each with its name in words (9.2a): on wide, flat text `Live updates on`, the **quota burn rate** (9.2a) and the outlined **engine chip** (9.2) with its label `Engine` and a chevron, the last two for the selected repository; on compact, one outlined **Status** button with a word and a chevron that opens the Status sheet (9.2a), the Requests indicator, **New request** (wide), **Refresh** (wide, `RefreshCw` 16, icon button 32/40; while its own refresh runs, from the press until that fetch settles, the icon becomes a small `ActivityIndicator` (a still `LoaderCircle` under reduce motion); polls, deliveries and other background refetches never show it) and **Settings** (`Settings` 16; when open it shows `surface2` fill with `foreground` color and `aria-pressed`, and no tab is selected). #299 moves the gear to the sub-bar.
+- **Engine chip placement:** the burn-rate and engine chips are always here, for the selected repository; lane headers carry no chip. On compact the engine shows in the Status sheet (9.2a), not as a chip.
 - **View tabs** (`Tabs`, 1.7): `Reviews 3 | Tasks | Stats | APM`, 14/500, `foregroundMuted`, the chosen one `foreground`. Each tab is 36 tall (40 on compact) and as wide as its text plus 12 padding. A 2px `foreground` ink under the chosen tab slides to the next on `snap` (transforms only; the first placement and reduce motion land at once). The row is a `tablist`, each tab a `tab` with its selected state, and keyboard focus shows the `Press` ring. On web the chosen tab (the first when none is chosen) is the row's one Tab stop, and Left, Right, Home and End move focus and choose the tab (`tabStep`, wrapping at the ends).
-- **Reviews count:** the number of **Needs you** cards. It is a `CountBadge` (caption 11/600, `foreground` fill, `surface0` text, radius pill) that pops on `pop` only when the number changes while it is shown (not on mount, not when it appears from or drops to 0, never under reduce motion). Hidden at 0.
+- **Reviews count:** the number of **Needs you** cards of the selected repository. It is a `CountBadge` (caption 11/600, `foreground` fill, `surface0` text, radius pill) that pops on `pop` only when the number changes while it is shown (not on mount, not when it appears from or drops to 0, never under reduce motion). Hidden at 0.
 - **View switch:** the view state changes on press; the incoming view then enters with opacity and a 16px `translateX` on `flow` from the side of the chosen tab (`viewDirection`: from the right when the new tab is to the right of the old one). The settings page, which is not a tab, only fades in. Enter-only: the old view is gone at once, so a heavy board never renders twice. Under reduce motion the view lands at once.
 - **Why Settings is a button, not a tab:** Settings is visited once and the boards daily, so a peer tab would give a rare action the same weight as the boards.
 - **Not configured:** the toolbar is hidden and onboarding fills the screen (2.4.1).
@@ -843,7 +843,7 @@ Not used, and why: Paseo's own composer cannot be opened as a "new agent draft" 
 A host `Modal`: a bottom sheet on compact, a 560-wide dialog on wide.
 
 - **Header:** `New request`.
-- **Repository** (issue #56): a label `Repository` (12, semibold, muted) over a selector (radius 8, 1px `border`, 44 high on compact, 36 on wide, `ChevronDown`) that opens a `PickRow` list of the board's configured repositories. It is always shown, even with one configured repository, and a new form (toolbar, floating button, command center, `/request` without words) opens with **no repository selected**: the selector reads "Choose a repository" in `foregroundMuted`, then `owner/name` once one is picked. Nothing is preselected, not the repository the board shows, not the board's only repository and not the last one used, so a request cannot land in a repository the user did not choose. **Edit** on a failed request reopens it with the repository it was sent to, or with none if that repository is no longer configured; a repository removed from the settings while the form is open shows as not selected. On compact the text field is focused only once a repository is chosen, so the keyboard does not cover the list; on wide it is focused at once.
+- **Repository** (issue #56): a label `Repository` (12, semibold, muted) over a selector (radius 8, 1px `border`, 44 high on compact, 36 on wide, `ChevronDown`) that opens a `PickRow` list of the board's configured repositories. It is always shown, even with one configured repository. A new form (toolbar, floating button, command center, `/request` without words) opens with the repository the board shows selected (#926); the user can pick another one there, and the form still files to the one it shows. **Edit** on a failed request reopens it with the repository it was sent to, or with none if that repository is no longer configured; a repository removed from the settings while the form is open shows as not selected. On compact the text field is focused only once a repository is chosen, so the keyboard does not cover the list; on wide it is focused at once.
 - **Composer box** (radius 12, 1px `border`, `foregroundMuted` border when focused), styled like Paseo's chat input so it reads as "send a message", not "fill in a form":
   - Host `TextInput`, multiline, autofocused, min height 120 (compact) / 132 (wide), 16px on compact (no iOS zoom), grows with the text. Placeholder "Say what you need, in your own words."
   - **Images** (issue #57), web and Electron only: below the field, thumbnails (56, 64 on compact, radius 8) of the images added, each with an `X` remove button ("Remove image 2"). Images come from an `ImagePlus` icon button at the start of the bottom row (the browser's file picker, several at once), from pasting into the field (a paste that also holds text pastes the text only), or from dropping files on the composer box (a dashed outline while files are over it). Up to 5 images, PNG, JPEG, WebP or GIF, 3 MB each; a file over a limit, one already added, or one whose bytes are not one of these types is left out with a toast saying why, and the button is disabled at 5. A file still being read when the form is sent does not join the next draft. On iOS and Android nothing is shown: the plugin SDK has no image picker or clipboard images there. The images go only to the drafting agent, never to GitHub (decision of the maintainer on #57: 1D).
@@ -1030,44 +1030,41 @@ No Figma frames were added for this section (see 7.8). The prototype's lane chip
 
 ### 7.1 Lanes (wide)
 
-The Tasks board becomes a grid: columns across, one **lane** per repository down (every repository's state labels in order of first appearance). Reviews is a list without lanes since #293 (2.3, 7.4).
+Since #926 the board shows one repository, chosen in the title (2.1), so the grid below has one lane and the multi-repository parts of this section do not apply: no collapse control, no per-lane chip, no `N repos` title. The lane header keeps the repository name, its link and its total. The saved choice is `apmView` (7.5). The sections below describe the layout the single lane keeps.
+
+The Tasks board is a grid: columns across, one **lane** for the selected repository down (its own state labels, in order). Reviews is a list without lanes since #293 (2.3, 7.4).
 
 - **One scroll area** for the whole board, both directions. The column header row sticks to the top; it keeps today's header style (13/600 title, 12/500 muted count), and its count is the total across lanes. Each lane header sticks to the left edge, so the repository and its status stay in view while the board scrolls sideways. Columns keep their widths (272 Tasks, 304 Reviews) and 16 gap, so a column lines up through every lane.
-- **Lane order** is the order of `repos` in Settings. Lanes are separated by 24px of space and a 1px `border` rule above the lane header; the lane itself has no box or fill (1.5: no box in a box).
+- **Lanes** are separated by 24px of space and a 1px `border` rule above the lane header; the lane itself has no box or fill (1.5: no box in a box).
 - **Lane header** (40 high, gap 12):
-  1. Collapse control, `ChevronDown`/`ChevronRight` 14 in a 28 button (`aria-expanded`, label "Collapse acme/widgets"). Hidden with one repository.
-  2. Repository name 14/600 `foreground` with `ExternalLink` 12 muted, a link to the repository. With one repository, the toolbar's repository link (2.1) moves here; with several, the toolbar keeps its `N repos` text.
-  3. The lane total, 12/500 muted: `8 issues` / `3 PRs`.
+  1. Repository name 14/600 `foreground` with `ExternalLink` 12 muted, a link to the repository.
+  2. The lane total, 12/500 muted: `8 issues` / `3 PRs`.
   4. The **engine chip** (9.2).
 - **Cards** in a lane drop the repository name from their meta line (the lane names it); their accessible labels keep `owner/name#n` with several repositories.
 - **State colors** (issue #39): each cell takes its column's tone in every lane (the lane fill, its cards, the empty slot), and the column header keeps its dot. Lane headers and the engine chip keep the host's colors; on compact the section headers sit on the selected column's lane color.
 - **Cells.** A lane's cards for one column stack in its cell, 8 gap, as in a column today. A cell with no cards shows the dashed empty slot at 40 high (64 in a column today; lanes repeat it, so it is shorter). A state that is not in this repository's workflow shows `Not a state here` (12 muted) instead, and is not a drop target.
-- **Collapsed lane:** the header stays, and each cell shows only its count (12/500 muted), or `–` for a state the repository does not have, so a quiet repository takes one line. The collapsed set is a view choice, not a setting: it is kept per repository in a store of its own (7.5), never in the plugin settings that the Settings form edits, so collapsing a lane cannot conflict with an unsaved Settings form, and saving Settings cannot reset it.
-- **One repository:** the same layout with one lane and no collapse control, so the engine status is visible there too.
 - **Drag and drop** stays inside a lane: an issue can only move to a state of its own repository. The drop target is the cell (`surface2` fill, 1px `accent` outline, radius 12, the dashed accent slot at its top), not the whole column. Other lanes' cells never highlight. This also stops a drop into a column whose state the issue's repository does not have, which today fails on the server.
 - **Loading:** lane headers appear as soon as Settings are read (the repository list is known); cells show the skeleton blocks of 2.5; the chip is a placeholder of its size.
 - **A repository that failed to load:** its banner (2.5) sits in its own lane, under the lane header, instead of above the whole board. The lane's status chip still shows, since it does not depend on that read.
 
 ### 7.2 Compact
 
-- The column pill row stays, with counts summed across repositories.
-- The list of the selected column is split into one **section per repository**, in Settings order. The section header (min 44 high, sticky at the top of the list, `surface0`): collapse control (32, hitSlop to 44), repository name 13/600 (one line, ellipsized), then the engine chip without its profile (9.2). 16px between sections.
-- An empty section shows `No issues in Working` (13 muted, Tasks only; the Reviews list has no lanes), so every repository's status stays visible in every column. A state the repository does not have shows `Not a state in acme/docs-site`.
-- A collapsed section keeps its header and shows its count in that column after the name.
-- With one repository there is one section header, without the collapse control.
+- The column pill row stays, with the selected repository's counts.
+- The list of the selected column is one **section** for the selected repository. The section header (min 44 high, sticky at the top of the list, `surface0`): the repository name 13/600 (one line, ellipsized).
+- An empty section shows `No issues in Working` (13 muted, Tasks only; the Reviews list has no lanes). A state the repository does not have shows `Not a state in acme/docs-site`.
 
 ### 7.3 The lane chip
 
-The lane header carries the engine chip of its repository (9.2). The v1 supervisor chip and sheet are gone with v1.
+The engine chip of the selected repository sits in the toolbar (2.1, 9.2), not in the lane header.
 
 ### 7.4 Reviews
 
-The Reviews view is a list, not lanes (2.3): it has no lane headers, and with several repositories each row's reference names its repository (`owner/name#231`). The `Reviews` count in the toolbar stays the total across repositories. A PR's section follows `prColumn` as today.
+The Reviews view is a list, not lanes (2.3): it has no lane headers and lists the selected repository's pull requests only, with **Needs you** and the merge queue of that repository. The `Reviews` count in the toolbar is that repository's Needs you count. A PR's section follows `prColumn` as today.
 
 ### 7.5 Contract and server
 
-- The collapsed lanes are not part of `settingsSchema`: a second settings definition `apmView = defineSettings({ id: "apm-view", scope: "host", schema: { collapsed: string[] } })` holds them, so the Settings form never reads or writes them. If the host cannot read or save it, the toggle still works for the session.
-- The board RPCs do not change: lanes are grouped on the client from `repo`, which every card already carries; a column's cell in a lane is `Not a state here` when the repository's `repoStates` lack it.
+- The selected repository is not part of `settingsSchema`: a second settings definition `apmView = defineSettings({ id: "apm-view", scope: "host", schema: { repo: string } })` holds it, so the Settings form never reads or writes them. A stored document with the old `collapsed` key still loads (the key is dropped). The board reads the saved repository once when it opens and falls back to the first configured repository when it is empty or no longer configured (`pickRepo`, `client/repo-scope.ts`). If the host cannot read or save it, the choice still holds for the session.
+- The board RPCs do not change: the client cuts the lists down to the selected repository (`scopeIssues`, `scopePrs` in `client/repo-scope.ts`): its issues, pull requests, errors and supervisor, its own columns from `repoStates`, and its own blocked label. A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it; the Settings › Board pane is not remounted, so its unsaved draft stays. `RepoEnginesProvider` stays subscribed to every repository for the title's dot and counts.
 
 ### 7.6 Decisions (answered on #43)
 
@@ -1139,7 +1136,7 @@ The only charts are the tile trend lines: one muted line each, so they need no c
 
 Frames: `stats-compact-light.png`, `stats-compact-dark.png`.
 
-- The window `Segmented` fills the first line; the repository picker and `Updated …` follow. The tiles are a 2×2 grid, then the totals.
+- The window `Segmented` fills the first line; `Updated …` follows. The repository is the one the title selects (2.1); Stats has no picker. The tiles are a 2×2 grid, then the totals.
 - By agent becomes a list in the same `surface1` group: a two-line row, at least 56 high. Line 1: the profile, with the median time (14/600) on the right. Line 2, 12 muted: `5 PRs · 4 merged · 2 revise · $12.40 · 48.1M`. Pull to refresh, as on the boards.
 
 ### 8.4 The PR summary's Agents section
@@ -1228,8 +1225,8 @@ The engine's status panel, specified in [architecture-v2/06](architecture-v2/06-
 
 ### 9.1 Where it lives
 
-- A fourth toolbar tab, **APM**, after Stats. It opens the panel on the repository last shown (the first one at first), with a repository picker as in Stats (8.2).
-- The **engine chip** (9.2) sits in the toolbar with one repository, and in each lane header with several; pressing it opens the panel on that repository, Status tab.
+- A fourth toolbar tab, **APM**, after Stats. It opens the panel on the repository the title selects; it has no repository picker of its own (#926). A link that names a configured repository selects it first.
+- The **engine chip** (9.2) sits in the toolbar, for the selected repository; pressing it opens the panel, Status tab.
 - The APM view is the Status page; it has no tabs. The gear in the toolbar, labeled **Settings**, opens the one Settings view (2.4.2) with a Board | APM `Segmented` switch. The engine's **Profile** row and Capacity **Change** open the APM pane on that repository; Stats **Open Settings** opens the Board pane. With several repositories, the APM pane has a repository picker under the heading.
 - Wide: max width 1120; Status has a flexible main column (Merge queue, Runs, Promoted from Backlog, Relayed) and a 340 px side column (Engine, Capacity, Providers, Runtime, Supervisor, Recent activity), 20 px apart. The engine error and failed preflight checks are banners above both columns. Compact: one column, Engine first, then Merge queue and the rest; Runs as two-line rows; the confirm and override dialogs are bottom sheets.
 
@@ -1249,7 +1246,7 @@ The toolbar names its three statuses in words, so no state depends on a color or
 
 - **States in words.** Live updates: `On`, `Off, checks every minute`, `Unavailable` (the subscription failed). Quota: `On pace`, `High`, `Over limit`, `No estimate yet`. Engine: its state words (9.2), `Loading`, `Status unavailable`.
 - **Wide.** Live updates and the quota are flat text without a pill: `Live updates on`, `Quota claude 5h 84%` (`Quota no estimate yet` when no provider has a pace; nothing while the status loads). The engine chip is an outlined button: `Engine`, the state, the runs and waits, and a chevron.
-- **Compact, one repository.** One outlined button (32 high, 44 touch target) with a word, in the color of the condition, and `ChevronDown`. The word is `Status` while nothing needs attention; otherwise the worst condition (`Engine error`, `Quota high`, `Quota over limit`; danger beats warning, a tie keeps the order engine, quota, live). It opens a `Sheet` titled **Status** with one row each for Live updates, Quota burn rate and APM engine: name, state in words, one line of detail. Only the engine row is a button (with a chevron): it opens Needs you when cards wait, otherwise the APM panel. With several repositories the sheet has the Live updates row only, because each lane header keeps its engine chip.
+- **Compact.** One outlined button (32 high, 44 touch target) with a word, in the color of the condition, and `ChevronDown`. The word is `Status` while nothing needs attention; otherwise the worst condition (`Engine error`, `Quota high`, `Quota over limit`; danger beats warning, a tie keeps the order engine, quota, live). It opens a `Sheet` titled **Status** with one row each for Live updates, Quota burn rate and APM engine: name, state in words, one line of detail. Only the engine row is a button (with a chevron): it opens Needs you when cards wait, otherwise the APM panel. The statuses are those of the selected repository.
 - The accessible name of each new control contains its visible text.
 
 The burn-rate text below is what the wide toolbar and the sheet's quota row draw from. It has one segment per provider of the active profile: `claude 5h 84%`, the provider and its window at 12/500 muted, then the **projected percent of the window used at reset** at 12/600 tabular in the band's color. The projection is `usedPercent / elapsed`, with `elapsed` the share of the window already gone by (window length: 5 h for `5h`, `five_hour`, `session`; 7 days for `week`, `7d`; read from the window `id` the panel carries). The bands live in one constant, `BURN_BANDS` in `shared/burn-rate.ts`: under 70% `statusSuccess`, 70–100% `statusWarning`, over 100% `statusDanger`. A provider shows its window with the highest projection; a window with an unknown length, no usage, no reset time, or less than 10% of its length gone by has no pace and is left out.
@@ -1271,7 +1268,7 @@ The burn-rate text below is what the wide toolbar and the sheet's quota row draw
 
 ### 9.4 Settings, APM pane
 
-The pane is the repository's run settings on this host, in the row anatomy of 1.7 (`SettingGroup`, `SettingRow`, `Switch`). There is no helper text under a field.
+The pane is the repository's run settings on this host, in the row anatomy of 1.7 (`SettingGroup`, `SettingRow`, `Switch`). There is no helper text under a field. The pane shows the repository the board title selects (2.1) and has no repository picker; a switch in the title reloads it and drops its unsaved edits.
 
 - **Profile:** a group with an **Active** row (a picker button) and **Diff** and **New** in the group header. The picker sheet lists the local profiles (choosing one shows the diff, then the toast "Switched to X · takes effect within 30 s"), "Create from template" for each repository template, and Suggest as template (exports the profile and opens a New request with it; copies it when requests are unavailable).
 - **Overrides:** a group with one row per active override (the key, then `capacity.implementer = 1 · until 18:00 · by alice · land one at a time`) and a **Remove** button.

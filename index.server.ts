@@ -64,7 +64,7 @@ async function titleBatch(repo: string, numbers: number[]): Promise<Record<numbe
 export default function contribute(server: PluginServerContext) {
   const settingsStore = server.registerSettings(apmSettings);
   useStore(settingsStore);
-  // Board view choices (collapsed lanes), stored apart from the settings the Settings form edits.
+  // Board view choices (the selected repository), stored apart from the settings the Settings form edits.
   server.registerSettings(apmView);
   // Agent statistics (docs/design.md section 8).
   const stats = createStats({

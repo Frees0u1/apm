@@ -1,0 +1,45 @@
+// The Board shows one repository at a time (docs/design.md section 7). These pure helpers pick it and cut the lists the
+// server returns for every repository down to it. Node-importable (no react-native), so test/repo-scope.test.ts runs it.
+import type { Issue, Pr } from "../shared/contracts.ts";
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+// The repository to show: the saved choice when it is still in the list, else the first one ("" when there is none).
+export function pickRepo(repos: readonly string[], saved: string | null | undefined): string {
+  return repos.find((r) => !!saved && same(r, saved)) ?? repos[0] ?? "";
+}
+
+type IssueData = {
+  issues: Issue[]; errors: { repo: string; message: string }[]; states: string[]; repoStates: Record<string, string[]>;
+  blocked: string | null; blockedLabels: string[]; supervisors: { repo: string; agentId: string }[];
+};
+type PrData = { prs: Pr[]; errors: { repo: string; message: string }[]; supervisors: { repo: string; agentId: string }[] };
+
+// A repository's blocked label is the one of the server's labels that is one of its own states.
+const blockedOf = (d: Pick<IssueData, "blockedLabels">, own: readonly string[] | undefined) => d.blockedLabels.find((l) => own?.includes(l)) ?? null;
+
+// The issue list of one repository: its issues, errors and supervisor, its own columns and its own blocked label.
+// A repository whose workflow file could not be read has no states of its own: the union stands in, as it does for a card.
+export function scopeIssues<T extends IssueData>(data: T, repo: string): T {
+  const own = Object.entries(data.repoStates).find(([r]) => same(r, repo));
+  return {
+    ...data,
+    issues: data.issues.filter((i) => same(i.repo, repo)),
+    errors: data.errors.filter((e) => same(e.repo, repo)),
+    supervisors: data.supervisors.filter((s) => same(s.repo, repo)),
+    states: own ? own[1] : data.states,
+    repoStates: own ? { [own[0]]: own[1] } : {},
+    blocked: own ? blockedOf(data, own[1]) : data.blocked,
+    blockedLabels: own ? data.blockedLabels.filter((l) => own[1].includes(l)) : data.blockedLabels,
+  };
+}
+
+// The pull request list of one repository: its PRs, errors and supervisor.
+export function scopePrs<T extends PrData>(data: T, repo: string): T {
+  return {
+    ...data,
+    prs: data.prs.filter((p) => same(p.repo, repo)),
+    errors: data.errors.filter((e) => same(e.repo, repo)),
+    supervisors: data.supervisors.filter((s) => same(s.repo, repo)),
+  };
+}

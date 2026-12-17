@@ -69,6 +69,7 @@ function ModalImpl({ open, title, onOpenChange, children }: { open?: boolean; ti
   if (!mounted) return null;
   const colors = (window as unknown as { __shotColors?: { surface0: string; border: string; foreground: string } }).__shotColors;
   const dir = open ? "In" : "Out", ms = open ? SHEET_MS : SHEET_OUT_MS, still = reducedMotion();
+  // Drawn on the page body, as the host draws a sheet: inside a View it would sit under the later siblings of the View's stacking context.
   return createPortal(
     <View ref={backdrop as never} style={{ position: "fixed" as "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center", zIndex: 10, animationName: `shot${dir}`, animationDuration: `${ms}ms`, animationFillMode: "both" } as object}>
       <style>{SHEET_CSS}</style>
@@ -81,8 +82,9 @@ function ModalImpl({ open, title, onOpenChange, children }: { open?: boolean; ti
         <Text style={{ padding: 16, fontWeight: "600", color: colors?.foreground }}>{title}</Text>
         {children}
       </View>
-    </View>
-  , document.body);
+    </View>,
+    document.body,
+  );
 }
 // Content scrolls by default; with scrollable={false} it is a bounded body that holds its own ScrollView and footer.
 const ModalContent = ({ children, scrollable = true, contentContainerStyle }: { children?: ReactNode; scrollable?: boolean; contentContainerStyle?: object }) =>

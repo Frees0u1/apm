@@ -31,7 +31,7 @@ import { queuedRefusal, verifierRefusalText } from "./store.mjs";
 import { readReview, reviewHold } from "./reviews.mjs";
 import { engineStale, readHealth, readQueue } from "./tick.mjs";
 import { engineVersionCheck } from "../preflight.mjs";
-import { attentionRuns, normalizeQueued, recentPromotions } from "./cli.mjs";
+import { attentionRuns, queuedList, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
 import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 
@@ -317,7 +317,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     providers: providers(config, dir, runs, live.filter((e) => e.kind === "pause"), now),
     queue: queued.length,
     // Each job waiting in queue.json, with admission's refusal reasons: the board words them on the issue's card and the PR's row.
-    queued: normalizeQueued(queued),
+    queued: queuedList(dir),
     signals: pendingSignals(stateOf(dir)).length,
     promotions: recentPromotions(dir, now, RECENT_MS),
     relays: recentRelays(dir, now, RECENT_MS),

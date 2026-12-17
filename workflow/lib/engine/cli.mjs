@@ -1,5 +1,6 @@
 // What bin/apm-flow.mjs needs from the engine: the engine as the CLI runs it and the text the commands print.
 import { ignore } from "../../../shared/ignore.mjs";
+import { listBindings, refusedEntries } from "./implementers.mjs";
 import { repoSlug } from "../state.mjs";
 import { failures, runDoctor, skillsDrift } from "../doctor.mjs";
 import { engineVersionCheck } from "../preflight.mjs";
@@ -105,6 +106,10 @@ export function normalizeQueued(entries) {
   }));
 }
 
+// What waits to start: the queue.json jobs, then each bound implementer whose waiting events admission refused (its
+// `refusal`, implementers.mjs). Those events are never jobs in queue.json, so nothing is counted twice.
+export const queuedList = (dir) => [...normalizeQueued(readQueue(dir)), ...refusedEntries(listBindings(stateOf(dir)))];
+
 export function formatQueuedJob(entry) {
   const q = entry?.job ? normalizeQueued([entry])[0] : entry;
   const role = q?.role ?? "job";
@@ -146,7 +151,7 @@ export function formatEngineStatus(dir, runs, now = Date.now(), { currentVersion
       : null;
   const versionCheck = engineVersionCheck(h, currentVersion);
   const versionLine = versionCheck && !versionCheck.ok ? `Version      ${versionCheck.detail} · fix: ${versionCheck.fix}` : null;
-  const queued = normalizeQueued(readQueue(dir));
+  const queued = queuedList(dir);
   const lines = [
     h ? `Engine       last tick ${age(h.lastTick, now)} ago on ${h.host} (${h.durationMs} ms)${engineStale(h, now) ? " · stale: no tick for three intervals" : ""}${h.error ? ` · error: ${h.error}` : ""}` : "Engine       no tick yet (apm-flow engine tick)",
     ...(versionLine ? [versionLine] : []),
