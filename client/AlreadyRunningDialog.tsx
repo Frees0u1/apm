@@ -5,6 +5,7 @@ import { activeImplementerRun, runGet } from "../shared/contracts";
 import { Btn, Sheet, useUi } from "./kit";
 import { OpenApmContext, RepoEnginesContext } from "./RepoEngines";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
+import { space, type } from "./tokens";
 
 // Shown when "Start now" finds an implementer run is already active for the issue.
 // Offers to jump directly to its Paseo conversation, waiting briefly if the run is still queued or starting.
@@ -106,22 +107,22 @@ export function AlreadyRunningDialog({ target, openAgent, onClose }: {
   };
 
   return (
-    <Sheet title="Implementer already running" open={!!target} onOpenChange={(o) => { if (!o) cancel(); }} contentContainerStyle={{ gap: 16 }}>
+    <Sheet title="Implementer already running" open={!!target} onOpenChange={(o) => { if (!o) cancel(); }} contentContainerStyle={{ gap: space[4] }}>
       {target ? (
         <>
-          <Text style={{ fontSize: 14, lineHeight: 20, color: c.foreground }}>
+          <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, color: c.foreground }}>
             {alreadyRunningDescription(target.issue, resolvedState, resolvedRun)}
           </Text>
           {waiting ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <ActivityIndicator size="small" color={c.foregroundMuted} />
-              <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Waiting for agent conversation…</Text>
+              <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Waiting for agent conversation…</Text>
             </View>
           ) : null}
           {fallbackNote ? (
-            <Text style={{ fontSize: 13, lineHeight: 18, color: c.foregroundMuted }}>{fallbackNote}</Text>
+            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{fallbackNote}</Text>
           ) : null}
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
             <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={cancel} />
             {fallbackNote ? (
               <Btn kind="primary" label="Open in APM" a11y={`Open run ${resolvedRun ?? ""} in APM panel`} onPress={openInApm} />

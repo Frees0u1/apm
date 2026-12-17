@@ -4,7 +4,8 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { runWorkControls, workClose, workPause, workResume, type RuntimeEntry } from "../shared/contracts";
 import type { Act } from "./Apm";
-import { Btn, InlineError, msg, Sheet, useUi } from "./kit";
+import { Btn, INPUT_FONT_COMPACT, InlineError, msg, Sheet, useUi } from "./kit";
+import { radius, space, type } from "./tokens";
 
 // The run sheet's controls for the run's issue: Resume when its work is paused, Pause while the run is live, and Close with a reason.
 export function RunWorkButtons({ repo, issue, state, runtime, a, toast, onClose }: {
@@ -54,14 +55,14 @@ export function CloseWorkDialog({ target, onClose, onDone }: {
     );
   };
   return (
-    <Sheet title={target ? `Close #${target.issue}` : "Close"} open={!!target} onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: 16 }}>
-      <View style={{ gap: 6, alignSelf: "stretch" }}>
-        <Text style={{ fontSize: 13, fontWeight: "500", color: c.foreground }}>Reason</Text>
+    <Sheet title={target ? `Close #${target.issue}` : "Close"} open={!!target} onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
+      <View style={{ gap: space[1], alignSelf: "stretch" }}>
+        <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>Reason</Text>
         <TextInput key={resets} multiline onChangeText={setReason} scrollEnabled accessibilityLabel="Reason" textAlignVertical="top" autoFocus
-          style={{ minHeight: 88, padding: 12, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? 16 : 14 }} />
+          style={{ minHeight: 88, padding: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
       </View>
       {error ? <InlineError text={error} /> : null}
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
         <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={onClose} />
         <Btn kind="danger" label={busy ? "Closing…" : target ? `Close #${target.issue} for good` : "Close"} a11y={target ? `Close #${target.issue} for good` : "Close"} disabled={!ready || busy} onPress={go} />
       </View>

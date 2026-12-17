@@ -6,10 +6,10 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Animated, Text, View } from "react-native";
 import { actorText, ago, decideRpc, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
 import { Group, Meta, Row, Title, useAct } from "./Apm";
-import { Btn, InlineError, MONO, Skeleton, useUi } from "./kit";
+import { Btn, INPUT_FONT_COMPACT, InlineError, MONO, Skeleton, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue } from "./motion";
 import { bubbleColors, recAttribution, recKey, recOptionLabel, type Rec } from "./recommendation";
-import { radius, space, type } from "./tokens";
+import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
@@ -35,7 +35,7 @@ function RecommendationBubble({ rec, options }: { rec: Rec; options: readonly { 
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
         <Icon name="Sparkles" size={14} color={col.icon} />
         <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: col.muted }}>{recAttribution(rec.by)}</Text>
-        <View style={{ flexShrink: 1, paddingHorizontal: space[2], paddingVertical: 2, borderRadius: radius.panel, backgroundColor: col.chipBg }}>
+        <View style={{ flexShrink: 1, paddingHorizontal: space[2], paddingVertical: optical, borderRadius: radius.panel, backgroundColor: col.chipBg }}>
           <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: col.chipText }}>{recOptionLabel(options, rec.option)}</Text>
         </View>
       </View>
@@ -151,7 +151,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
                           })}
                         </View>
                         {item.options.some((o) => o.description) ? (
-                          <View style={{ gap: 2 }}>
+                          <View style={{ gap: optical }}>
                             {item.options.filter((o) => o.description).map((o) => (
                               <Meta key={o.label} text={`${o.label}: ${o.description}`} />
                             ))}
@@ -166,7 +166,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
                         onChangeText={(v: string) => setCustom(item.question, v, item.multiSelect)}
                         accessibilityLabel={`Custom answer for ${item.question}`}
                         placeholder={item.multiSelect ? "Add a custom answer (optional)" : "Or type a custom answer"}
-                        style={{ paddingHorizontal: 10, paddingVertical: 8, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? 16 : 14 }}
+                        style={{ paddingHorizontal: space[2], paddingVertical: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }}
                       />
                     ) : null}
                   </View>
@@ -189,7 +189,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       const always = confirm === key;
       return (
         <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
-          title={<>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 4 }}>{q.subject}</Text> : null}</>}
+          title={<>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
           meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}>
           {actions(<>
             <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void a.act(key, () => respond({ repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
@@ -240,7 +240,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
         <Row key={key} first={i === 0} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
           title={strong(who)}
           meta={tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
-          <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
+          <View style={{ paddingLeft: space[7] - space[1], gap: optical }}>
             <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
             {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
             {rec ? <RecommendationBubble rec={rec} options={d.options} /> : null}
@@ -254,7 +254,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
             {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
           </>)}
           {detailsOpen ? (
-            <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
+            <View style={{ paddingLeft: space[7] - space[1], gap: optical }}>
               <Meta text={idLine} />
               {facts ? <Meta text={facts} /> : null}
               {failureLine ? <Meta text={failureLine} /> : null}
@@ -272,7 +272,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           {noting ? (
             <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
               <TextInput key={`${key}:${noting.id}`} multiline autoFocus onChangeText={setNote} accessibilityLabel={`Note for ${d.id}: ${noting.label}`} placeholder={`${noting.label}: your answer`} textAlignVertical="top"
-                style={{ minHeight: 64, padding: 10, borderRadius: 6, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? 16 : 14 }} />
+                style={{ minHeight: 64, padding: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
               {actions(<>
                 <Btn kind="accent" label="Send" a11y={`Send ${noting.label} for ${d.id}`} disabled={!!busy || !note.trim()}
                   onPress={() => void a.act(key, () => decide({ repo, id: d.id, option: noting.id, note: note.trim() }), `${d.id}: ${noting.label}`).then((ok) => { if (ok) { setNoteFor(null); setNote(""); } })} />

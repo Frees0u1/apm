@@ -4,15 +4,15 @@ import { Text, View } from "react-native";
 import { EngineChip } from "./Apm";
 import { BurnRateChip } from "./BurnRate";
 import { useUi } from "./kit";
-import { type } from "./tokens";
+import { radius, space, type } from "./tokens";
 
 export function ToolbarStatus({ live, one, onOpenApm, onOpenNeeds }: { live: boolean; one: string | null; onOpenApm(repo: string): void; onOpenNeeds?(): void }) {
   const { c, compact } = useUi();
   return (
     <>
       {live ? (
-        <View accessible accessibilityLabel="Live updates on" style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.statusSuccess }} />
+        <View accessible accessibilityLabel="Live updates on" style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          <View style={{ width: 8, height: 8, borderRadius: radius.control, backgroundColor: c.statusSuccess }} />
           {compact ? null : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Live</Text>}
         </View>
       ) : null}

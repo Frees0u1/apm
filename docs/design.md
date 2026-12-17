@@ -192,7 +192,16 @@ The prototype (`docs/design/prototype.html`) applies the same math to its tokens
 
 `lift(surface0)` returns the one shadow as a React Native `boxShadow` (0.81), the prototype's `--lift` verbatim, so web, iOS and Android draw the same two layers: light `0 1px 2px rgba(16,18,20,.06), 0 6px 16px rgba(16,18,20,.08)`, dark `0 1px 2px rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.35)`. It is the dark one when `surface0` is dark (`isDarkSurface`) and also when `surface0` cannot be read (`hsl()`, `rgba()`, 8-digit hex), because the dark lift still shows on a light canvas and the light one vanishes on a dark canvas.
 
-The kit components use these tokens at the values they rendered before. Values off the scale stay literal where a control's own size is the spec (`Btn` height 32/44, `IconButton` 32/40, the 20 px `Chip`), and the surfaces' own paddings (10, gap 6) move to the scale in their surface issues of #285. The states every control shares (press, hover, focus, disabled) are in section 1.7.
+The kit components use these tokens at the values they rendered before. Values off the scale stay literal where a control's own size is the spec (`Btn` height 32/44, `IconButton` 32/40, the 20 px `Chip`).
+
+**No style literals.** In `client/`, every `borderRadius` (and its corner variants), `fontSize`, `lineHeight`, `gap`, `rowGap`, `columnGap`, `padding*` and `margin*` comes from `client/tokens.ts`. The lint rule `apm/no-style-literal` fails on any other number than 0, also inside a branch of a conditional or added to a token (`space[2] + 2`). A ratio such as `size / 2` passes. `client/tokens.ts` is the one exempt file. A value that is off the scale for a reason keeps its literal with `// eslint-disable-line apm/no-style-literal -- <reason>` (or a disable and enable pair around a drawn part). A value off the scale was moved to the nearest token, the smaller one on a tie (6 and 10 became 4 and 8). The one extra token is `optical` (2 px), a separate export so that `space` keeps its seven steps. The kinds of exception:
+
+- A size the platform fixes: the 16 px input font on compact (`INPUT_FONT_COMPACT` in `client/kit.tsx`; a smaller one makes iOS Safari zoom on focus).
+- An offset that lines up with another element: the 36 px mark in an APM row and the form's offset below the fixed header.
+- The drawn scene of the Agents tab (`client/AgentsLine.tsx`): floor, lanes, crates and robots. Its booth, log and replay bar use tokens.
+- Shapes cut from a ratio, such as the avatar corners and a circle (`radius.pill`).
+
+The states every control shares (press, hover, focus, disabled) are in section 1.7.
 
 ### 1.3 Host components to reuse (`@getpaseo/plugin/client/ui` and `/client`)
 

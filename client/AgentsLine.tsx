@@ -17,7 +17,7 @@ import {
 } from "./agents-line";
 import { Banner, Btn, IconButton, MONO, Press, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
 import { exitTo, reduced, spring, springTo, useAnimatedValue, useCountPop, useEnter, useMeter } from "./motion";
-import { radius, space, type } from "./tokens";
+import { optical, radius, space, type } from "./tokens";
 
 export type ReplayProps = {
   range: string; events: ReplayEvent[]; now: number; at: number; playing: boolean; speed: number;
@@ -103,11 +103,12 @@ function ModeTag({ lamp, label, onNow }: { lamp: string; label: string; onNow?()
       {onNow ? <Icon name="X" size={12} color={F.muted} /> : null}
     </>
   );
-  const look = { height: touch ? 32 : 24, flexDirection: "row" as const, alignItems: "center" as const, gap: 6, paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: F.edge, backgroundColor: F.panel };
+  const look = { height: touch ? 32 : 24, flexDirection: "row" as const, alignItems: "center" as const, gap: space[1], paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: F.edge, backgroundColor: F.panel };
   if (!onNow) return <View style={look}>{body}</View>;
   return <Press accessibilityRole="button" accessibilityLabel={`${label}. Back to now`} onPress={onNow} hitSlop={6} style={look}>{body}</Press>;
 }
 
+/* eslint-disable apm/no-style-literal -- the drawn factory scene (lamps and rivets): shapes sized to the drawing, not to the UI scale */
 // An indicator lamp. `glow` lights it (a soft halo); unlit lamps are flat.
 function Lamp({ color, size, glow = false }: { color: string; size: number; glow?: boolean }) {
   return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color, boxShadow: glow ? `0 0 ${size}px ${color}` : undefined }} />;
@@ -125,6 +126,8 @@ function Rivets() {
   );
 }
 
+/* eslint-enable apm/no-style-literal */
+
 // The control booth: the engine's lamp and word, its facts, and the robots that work for the whole repository (setup).
 function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: CardAgent[]; loading: boolean; error: boolean }) {
   const { compact } = useUi();
@@ -136,8 +139,8 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
     <View style={{ marginHorizontal: space[4], marginBottom: space[2], paddingVertical: space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
       flexDirection: "row", alignItems: "center", gap: space[3] }}>
       <Rivets />
-      <View style={{ flex: 1, minWidth: 0, gap: 2, flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", columnGap: space[3] }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <View style={{ flex: 1, minWidth: 0, gap: optical, flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", columnGap: space[3] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
           <Lamp color={toneColor(tone)} size={10} glow={tone !== "muted"} />
           <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>ENGINE</Text>
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "700", color: toneColor(tone) }}>{word}</Text>
@@ -145,7 +148,7 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
         {facts ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted, fontFamily: MONO }}>{facts}</Text> : null}
       </View>
       {repo.length ? (
-        <View style={{ flexDirection: "row", gap: 6 }}>
+        <View style={{ flexDirection: "row", gap: space[1] }}>
           {repo.map((a) => (
             <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => setOpen(a)} hover={false} hitSlop={8}>
               <Robot agent={a} size={22} />
@@ -162,6 +165,7 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
 
 type Open = { kind: "profile"; agent: CardAgent; ref: string } | { kind: "list"; crate: Crate } | null;
 
+/* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
 function Floor({ g, data, loading, tread, fresh }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals }) {
   const [open, setOpen] = useState<Open>(null);
   const [expanded, setExpanded] = useState(false);
@@ -509,6 +513,8 @@ function Robot({ agent: a, size: s }: { agent: CardAgent; size: number }) {
   );
 }
 
+/* eslint-enable apm/no-style-literal */
+
 /* ---------- The log (wide) and the replay console ---------- */
 
 // Wide only, beside the line: the last events up to the shown time, newest first, the current one marked; the phone
@@ -517,9 +523,9 @@ function Log({ events, at }: { events: ReplayEvent[]; at: number }) {
   const i = eventAt(events, at);
   const rows = events.slice(Math.max(0, i - 11), i + 1).reverse();
   return (
-    <View style={{ width: LOG_W, alignSelf: "flex-start", borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge, paddingVertical: space[2], paddingHorizontal: space[3], gap: 4 }}>
+    <View style={{ width: LOG_W, alignSelf: "flex-start", borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge, paddingVertical: space[2], paddingHorizontal: space[3], gap: space[1] }}>
       <Rivets />
-      <Text style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1, marginBottom: 2 }}>LOG</Text>
+      <Text style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1, marginBottom: optical }}>LOG</Text>
       {rows.length ? rows.map((e, n) => (
         <View key={`${e.at}-${n}`} style={{ flexDirection: "row", gap: space[2], paddingLeft: space[2], borderLeftWidth: 2, borderColor: n === 0 ? F.hazard : "transparent" }}>
           <Text style={{ fontSize: type.meta.fontSize, color: F.muted, fontFamily: MONO }}>{e.clock}</Text>
@@ -551,7 +557,7 @@ function ReplayBar(p: ReplayProps) {
           </Text>
         </View>
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? 2 : space[2] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? optical : space[2] }}>
         <IconButton icon={p.playing ? "Pause" : "Play"} label={p.playing ? "Pause" : "Play"} onPress={p.onPlay} pressed={p.playing} />
         <View style={{ flex: 1, height: 32, justifyContent: "center", marginHorizontal: space[2] }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
           accessibilityRole="adjustable" accessibilityLabel="History" aria-valuetext={live ? "Now" : event?.clock ?? "Start"}>
@@ -563,11 +569,11 @@ function ReplayBar(p: ReplayProps) {
           {p.events.map((e, n) => (
             <Press key={n} accessibilityRole="button" accessibilityLabel={`${e.clock} · ${e.what}`} title={`${e.clock} · ${e.what}`} hover={false} hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
               onPress={() => p.onScrub(e.at)} style={{ position: "absolute", left: x[n] * width - 4, width: 8, height: 16, alignItems: "center", justifyContent: "center" }}>
-              <View style={{ width: 2, height: 10, borderRadius: 1, backgroundColor: n <= i || live ? F.text : F.steel }} />
+              <View style={{ width: 2, height: 10, borderRadius: radius.control, backgroundColor: n <= i || live ? F.text : F.steel }} />
             </Press>
           ))}
-          <View style={{ position: "absolute", right: -4, width: 8, height: 8, borderRadius: 4, backgroundColor: F.ok }} />
-          <Animated.View pointerEvents="none" style={{ position: "absolute", left: -8, width: 16, height: 16, borderRadius: 4, borderWidth: 2, borderColor: F.panel, backgroundColor: F.hazard,
+          <View style={{ position: "absolute", right: -4, width: 8, height: 8, borderRadius: radius.control, backgroundColor: F.ok }} />
+          <Animated.View pointerEvents="none" style={{ position: "absolute", left: -8, width: 16, height: 16, borderRadius: radius.control, borderWidth: 2, borderColor: F.panel, backgroundColor: F.hazard,
             transform: [{ translateX: k.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(1, width)] }) }] }} />
         </View>
         <IconButton icon="SkipForward" label="Next event" onPress={p.onNext} />

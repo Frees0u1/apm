@@ -11,7 +11,7 @@ import {
   type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
 import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
-import { radius, space, type } from "./tokens";
+import { optical, radius, space, type } from "./tokens";
 import { useRequests } from "./Requests";
 import { useEngineStatus } from "./Apm";
 import { SUPERVISOR_MODE_INFO, SupervisorModeSwitch } from "./SupervisorMode";
@@ -199,19 +199,19 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
           <Btn kind="secondary" label={view.profile ?? "None"} iconRight="ChevronDown" a11y={`Profile: ${view.profile ?? "none"}. Switch`} onPress={() => setPicking(true)} />
         </SettingRow>
       </SettingGroup>
-      <Sheet title="Profile" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: 8 }}>
+      <Sheet title="Profile" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
         {locals.map((p) => <PickRow key={p.name} label={p.name} current={p.active} onPress={() => { setPicking(false); ask(p.name); }} />)}
         {templates.map((p) => <PickRow key={p.name} label={`Create from template ${p.name.replace(/^repo:/, "")}`} current={false} onPress={() => { setPicking(false); setCreating(p.name); }} />)}
         <PickRow label="Suggest the active profile as a template" current={false} disabled={!view.profile} onPress={() => { setPicking(false); void suggest(); }} />
       </Sheet>
-      <Sheet title={switching ? `Switch to ${switching}?` : "Switch profile"} open={!!switching} onOpenChange={(o) => { if (!o) setSwitching(null); }} contentContainerStyle={{ gap: 12 }}>
-        <Text style={{ fontSize: 13, color: c.foregroundMuted }}>Takes effect within 30 s. Providers {switching ?? "it"} drops stop{drain ? " taking new work" : ""}.</Text>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <Text style={{ fontSize: 13, color: c.foreground }}>Let them finish current work</Text>
+      <Sheet title={switching ? `Switch to ${switching}?` : "Switch profile"} open={!!switching} onOpenChange={(o) => { if (!o) setSwitching(null); }} contentContainerStyle={{ gap: space[3] }}>
+        <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Takes effect within 30 s. Providers {switching ?? "it"} drops stop{drain ? " taking new work" : ""}.</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[2] }}>
+          <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>Let them finish current work</Text>
           <Switch label="Let dropped providers finish current work" value={drain} onValueChange={setDrain} />
         </View>
         {!preview ? <Skeleton h={56} /> : "error" in preview ? <InlineError text={`Couldn't compare: ${preview.error}`} /> : <DiffList diff={preview.diff} a={view.profile ?? "now"} b={switching ?? ""} />}
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
           <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={() => setSwitching(null)} />
           <Btn kind="accent" label={`Switch to ${switching ?? ""}`} a11y={`Switch to ${switching}`} disabled={busy} onPress={() => void doSwitch()} />
         </View>
@@ -224,12 +224,12 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
 
 function DiffList({ diff, a, b }: { diff: { key: string; a?: unknown; b?: unknown }[]; a: string; b: string }) {
   const { c } = useUi();
-  if (!diff.length) return <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{a} and {b} set the same values.</Text>;
+  if (!diff.length) return <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{a} and {b} set the same values.</Text>;
   return (
-    <View style={{ borderRadius: 12, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
+    <View style={{ borderRadius: radius.panel, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
       {diff.map((d, i) => (
-        <View key={d.key} style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 4, borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
-          <Text style={{ fontSize: 13, fontWeight: "600", color: c.foreground }}>{d.key}</Text>
+        <View key={d.key} style={{ paddingHorizontal: space[3], paddingVertical: space[2], gap: space[1], borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
+          <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{d.key}</Text>
           <OldNew a={d.a} b={d.b} />
         </View>
       ))}
@@ -239,9 +239,9 @@ function DiffList({ diff, a, b }: { diff: { key: string; a?: unknown; b?: unknow
 function OldNew({ a, b }: { a?: unknown; b?: unknown }) {
   const { c } = useUi();
   const cell = (v: unknown, strong: boolean) => (
-    <Text selectable style={{ fontFamily: MONO, fontSize: 12, color: strong ? c.foreground : c.foregroundMuted, backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 4 }}>{v === undefined ? "(unset)" : showValue(v)}</Text>
+    <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: strong ? c.foreground : c.foregroundMuted, backgroundColor: c.surface2, borderRadius: radius.control, paddingHorizontal: space[1] }}>{v === undefined ? "(unset)" : showValue(v)}</Text>
   );
-  return <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>{cell(a, false)}<Icon name="ArrowRight" size={12} color={c.foregroundMuted} />{cell(b, true)}</View>;
+  return <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexWrap: "wrap" }}>{cell(a, false)}<Icon name="ArrowRight" size={12} color={c.foregroundMuted} />{cell(b, true)}</View>;
 }
 
 function DiffSheet({ open, view, onClose }: { open: boolean; view: ConfigView; onClose(): void }) {
@@ -251,14 +251,14 @@ function DiffSheet({ open, view, onClose }: { open: boolean; view: ConfigView; o
   const q = useQuery({ queryKey: ["apm", "config", view.repo, "diff", view.profile, b], queryFn: () => diff({ repo: view.repo, a: view.profile!, ...(b ? { b } : {}) }), enabled: open && !!view.profile });
   const others = view.profiles.filter((p) => !p.active);
   return (
-    <Sheet title={`Diff ${view.profile ?? ""}`} open={open} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: 12 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+    <Sheet title={`Diff ${view.profile ?? ""}`} open={open} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[3] }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
         {[{ name: null as string | null, label: "with what is in effect" }, ...others.map((p) => ({ name: p.name, label: p.name }))].map((o) => {
           const on = o.name === b;
           return (
             <Pressable key={o.name ?? "now"} accessibilityRole="radio" aria-checked={on} onPress={() => setB(o.name)}
-              style={{ height: 32, paddingHorizontal: 10, borderRadius: 6, borderWidth: 1, justifyContent: "center", borderColor: on ? c.foreground : c.border, backgroundColor: on ? c.surface2 : c.surface0 }}>
-              <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
+              style={{ height: 32, paddingHorizontal: space[2], borderRadius: radius.control, borderWidth: 1, justifyContent: "center", borderColor: on ? c.foreground : c.border, backgroundColor: on ? c.surface2 : c.surface0 }}>
+              <Text style={{ fontSize: type.body.fontSize, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
             </Pressable>
           );
         })}
@@ -291,16 +291,16 @@ function NewProfile({ open, from, view, toast, onClose, onDone }: { open: boolea
     }
   };
   return (
-    <Sheet title="New profile" open={open} onOpenChange={(o) => { if (!o) { setSrc(null); onClose(); } }} contentContainerStyle={{ gap: 12 }}>
-      <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted }}>Name</Text>
+    <Sheet title="New profile" open={open} onOpenChange={(o) => { if (!o) { setSrc(null); onClose(); } }} contentContainerStyle={{ gap: space[3] }}>
+      <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Name</Text>
       <TextInput key={`${open}`} defaultValue="" onChangeText={setName} placeholder="claude-only" autoCapitalize="none" accessibilityLabel="Profile name" />
-      <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted }}>Start from</Text>
+      <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Start from</Text>
       <View style={{ gap: 0 }}>
         <PickRow label="Empty" current={!base} onPress={() => setSrc(null)} />
         {view.profiles.map((p) => <PickRow key={p.name} label={p.kind === "template" ? `${p.name.replace(/^repo:/, "")} (template)` : p.name} current={base === p.name} onPress={() => setSrc(p.name)} />)}
       </View>
       {error ? <InlineError text={error} /> : null}
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
         <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={onClose} />
         <Btn kind="accent" label="Create" a11y="Create the profile" disabled={busy || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name.trim())} onPress={() => void submit()} />
       </View>
@@ -403,7 +403,7 @@ function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; v
   ) : null;
   if (!compact) return <AnchoredMenu anchor={r ? p.anchor : null} onClose={p.onClose} label={r ? `Actions for ${r.key}` : "Actions"}>{items}</AnchoredMenu>;
   return (
-    <Sheet title={r?.key ?? "Value"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 8 }}>{items}</Sheet>
+    <Sheet title={r?.key ?? "Value"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[2] }}>{items}</Sheet>
   );
 }
 
@@ -413,19 +413,19 @@ function ExplainSheet({ repo, k, onClose }: { repo: string; k: string | null; on
   const q = useQuery({ queryKey: ["apm", "config", repo, "explain", k], queryFn: () => explain({ repo, key: k! }), enabled: !!k });
   const chain = q.data?.chain ?? [];
   return (
-    <Sheet title={k ? `Explain ${k}` : "Explain"} open={!!k} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: 8 }}>
+    <Sheet title={k ? `Explain ${k}` : "Explain"} open={!!k} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[2] }}>
       {q.error ? <InlineError text={msg(q.error)} /> : !q.data ? <Skeleton h={56} /> : !chain.length
-        ? <Text style={{ fontSize: 13, color: c.foregroundMuted }}>No layer sets it.</Text>
+        ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No layer sets it.</Text>
         : chain.map((s, i) => (
-          <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
             <Icon name={i === chain.length - 1 ? "Check" : "Minus"} size={14} color={i === chain.length - 1 ? c.foreground : c.foregroundMuted} />
             <SourceBadge source={s} />
-            <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: 12, color: s.replaced ? c.foregroundMuted : c.foreground, textDecorationLine: i < chain.length - 1 ? "line-through" : "none" }}>
+            <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: s.replaced ? c.foregroundMuted : c.foreground, textDecorationLine: i < chain.length - 1 ? "line-through" : "none" }}>
               {s.replaced ? `(replaced by ${s.replaced})` : showValue(s.value)}
             </Text>
           </View>
         ))}
-      <Text style={{ fontSize: 12, color: c.foregroundMuted }}>Layers: kit → repo → profile → override; the last one wins.</Text>
+      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>Layers: kit → repo → profile → override; the last one wins.</Text>
     </Sheet>
   );
 }
@@ -488,13 +488,13 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
   };
   const close = () => { setDone(null); setError(null); p.onClose(); };
   return (
-    <Sheet title={done ? `Saved to ${name}` : `Save ${keys.length} change${keys.length === 1 ? "" : "s"} to ${name}?`} open={p.open} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: 12 }}>
-      <Text style={{ fontSize: 13, color: c.foregroundMuted }}>They take effect at the engine's next tick (within 30 s). Running agents keep their current settings.</Text>
+    <Sheet title={done ? `Saved to ${name}` : `Save ${keys.length} change${keys.length === 1 ? "" : "s"} to ${name}?`} open={p.open} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }}>
+      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>They take effect at the engine's next tick (within 30 s). Running agents keep their current settings.</Text>
       <View style={{ borderRadius: radius.panel, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
         {rows.map((r, i) => (
-          <View key={r.k} style={{ paddingHorizontal: 12, paddingVertical: 8, gap: 4, borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Text style={{ flex: 1, fontSize: 13, fontWeight: "600", color: c.foreground }}>{r.k}</Text>
+          <View key={r.k} style={{ paddingHorizontal: space[3], paddingVertical: space[2], gap: space[1], borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+              <Text style={{ flex: 1, fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{r.k}</Text>
               {done ? <Icon name="Check" size={14} color={c.statusSuccess} /> : <SourceBadge source={{ layer: "profile", profile: name }} />}
             </View>
             <OldNew a={r.a} b={r.b} />
@@ -502,9 +502,9 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
           </View>
         ))}
       </View>
-      {p.view.file ? <Text selectable style={{ fontSize: 12, color: c.foregroundMuted }}>Saved to {p.view.file} · recorded with your GitHub login in events.jsonl</Text> : null}
+      {p.view.file ? <Text selectable style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>Saved to {p.view.file} · recorded with your GitHub login in events.jsonl</Text> : null}
       {error ? <InlineError text={`Not saved: ${error}`} onRetry={() => void submit()} /> : null}
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
         {done ? <Btn kind="accent" label="Done" icon="Check" a11y="Close" onPress={close} /> : (
           <>
             <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={close} />
@@ -551,34 +551,34 @@ function OverrideDialog(p: { row: ConfigRow | null; repo: string; toast: ToastAp
     }
   };
   return (
-    <Sheet title="Override for a while" open={!!r} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: 12 }}>
+    <Sheet title="Override for a while" open={!!r} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }}>
       {r ? (
         <>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <Text style={{ fontFamily: MONO, fontSize: 12, color: c.foreground }}>{r.key}</Text>
-            <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{showValue(r.value)}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexWrap: "wrap" }}>
+            <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{r.key}</Text>
+            <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{showValue(r.value)}</Text>
             <Icon name="ArrowRight" size={12} color={c.foregroundMuted} />
           </View>
           <TextInput defaultValue={showValue(r.value)} onChangeText={setText} accessibilityLabel="New value" autoCapitalize="none" />
           {errors.length ? <InlineError text={errors.join("; ")} /> : null}
-          <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted }}>For</Text>
-          <View accessibilityRole="radiogroup" style={{ flexDirection: "row", alignSelf: "flex-start", backgroundColor: c.surface2, borderRadius: 8, padding: 2 }}>
+          <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>For</Text>
+          <View accessibilityRole="radiogroup" style={{ flexDirection: "row", alignSelf: "flex-start", backgroundColor: c.surface2, borderRadius: radius.card, padding: optical }}>
             {OVERRIDE_FOR.map((f) => {
               const on = f === choice;
               return (
                 <Pressable key={f} accessibilityRole="radio" aria-checked={on} onPress={() => setChoice(f)}
-                  style={{ height: 28, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, justifyContent: "center", borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent" }}>
-                  <Text style={{ fontSize: 13, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{FOR_TEXT[f]}</Text>
+                  style={{ height: 28, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, justifyContent: "center", borderColor: on ? c.border : "transparent", backgroundColor: on ? c.surface0 : "transparent" }}>
+                  <Text style={{ fontSize: type.body.fontSize, fontWeight: on ? "600" : "500", color: on ? c.foreground : c.foregroundMuted }}>{FOR_TEXT[f]}</Text>
                 </Pressable>
               );
             })}
           </View>
           {choice === "custom" ? <TextInput defaultValue={custom} onChangeText={setCustom} placeholder="45m, 3h, 1d or 2026-12-07T18:00" autoCapitalize="none" accessibilityLabel="Custom duration" /> : null}
-          <Text style={{ fontSize: 13, fontWeight: "500", color: c.foregroundMuted }}>Reason</Text>
+          <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Reason</Text>
           <TextInput defaultValue="" onChangeText={setReason} placeholder="land one at a time" accessibilityLabel="Reason" />
-          <Text style={{ fontSize: 12, color: c.foregroundMuted }}>Writes a runtime entry, not the profile. When it expires, the profile value ({showValue(r.value)}) comes back.</Text>
+          <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>Writes a runtime entry, not the profile. When it expires, the profile value ({showValue(r.value)}) comes back.</Text>
           {error ? <InlineError text={`Not overridden: ${error}`} onRetry={() => void submit()} /> : null}
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
             <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={close} />
             <Btn kind="accent" label={label} a11y={label} disabled={busy || !!errors.length || !reason.trim() || !until} onPress={() => void submit()} />
           </View>

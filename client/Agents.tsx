@@ -16,7 +16,7 @@ import { age } from "./format";
 import { Btn, PickRow, Sheet, TABULAR, useUi, Press } from "./kit";
 import { useAnimatedValue } from "./motion";
 import { isDarkSurface } from "./tint";
-import { avatar } from "./tokens";
+import { avatar, space, type } from "./tokens";
 import { vendorIcon, type Vendor } from "./vendor-icons";
 
 type AgentsCtx = { snapshots: Map<string, PaseoAgentInfo>; supervisors: Map<string, string>; openAgent?: (agentId: string) => void };
@@ -246,7 +246,7 @@ export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: numb
         : agent.status === "attention" ? (
           // A dashed border renders only with a single radius on native, so the attention ring takes the largest corner.
           <View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2,
-            borderRadius: Math.max(...Object.values(radius).map(Number)) + 4, borderStyle: "dashed", borderColor: c.statusWarning }} />
+            borderRadius: Math.max(...Object.values(radius).map(Number)) + space[1], borderStyle: "dashed", borderColor: c.statusWarning }} />
         ) : <RunningRing size={size} radius={radius} color={fill} />}
       <View style={{ width: size, height: size, overflow: "hidden", backgroundColor: fill, borderWidth: hasMark ? 1 : 0, borderColor: c.border, ...radius }}>
         {hasMark ? <MarkTile provider={agent.provider} size={size} /> : <Face provider={agent.provider} size={size} fill={fill} />}
@@ -272,11 +272,11 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
   const { shown, hidden } = visibleAgents(list);
   const size = touch ? avatar.md : avatar.sm;
   const more = hidden.length ? (
-    <View style={{ height: size, minWidth: size, paddingHorizontal: 6, borderRadius: size / 2, backgroundColor: c.surface2, alignItems: "center", justifyContent: "center" }}>
+    <View style={{ height: size, minWidth: size, paddingHorizontal: space[1], borderRadius: size / 2, backgroundColor: c.surface2, alignItems: "center", justifyContent: "center" }}>
       {hidden.some((a) => a.status === "attention") ? (
-        <View style={{ position: "absolute", left: -4, top: -4, right: -4, bottom: -4, borderRadius: size / 2 + 4, borderWidth: 2, borderStyle: "dashed", borderColor: c.statusWarning }} />
+        <View style={{ position: "absolute", left: -4, top: -4, right: -4, bottom: -4, borderRadius: size / 2 + space[1], borderWidth: 2, borderStyle: "dashed", borderColor: c.statusWarning }} />
       ) : null}
-      <Text style={{ fontSize: 12, fontWeight: "500", color: c.foreground, fontVariant: TABULAR }}>+{hidden.length}</Text>
+      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foreground, fontVariant: TABULAR }}>+{hidden.length}</Text>
     </View>
   ) : null;
   // Mounted only while open: every PR card would otherwise hold a closed host Modal.
@@ -290,7 +290,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
     return (
       <>
         <Press accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
-          style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 6 }}>
+          style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[1] }}>
           {shown.map((a) => <AgentAvatar key={a.id} agent={a} size={size} cut={c.surface1} />)}
           {more}
         </Press>
@@ -300,7 +300,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
     );
   }
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 4, paddingRight: 6, paddingVertical: 4, flexShrink: 0 }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], paddingLeft: space[1], paddingRight: space[1], paddingVertical: space[1], flexShrink: 0 }}>
       {shown.map((a) => {
         const label = profileLabel(a, refText);
         return (
@@ -339,29 +339,29 @@ export function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (()
     ["Working on", p.refText],
   ];
   return (
-    <Sheet title="Agent profile" open onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: 16, gap: 16 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-        <View style={{ padding: 8 }}><AgentAvatar agent={a} size={avatar.lg} cut={c.surface0} /></View>
+    <Sheet title="Agent profile" open onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[4], gap: space[4] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+        <View style={{ padding: space[2] }}><AgentAvatar agent={a} size={avatar.lg} cut={c.surface0} /></View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: "600", color: c.foreground }}>{a.name}</Text>
-          <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{ROLE_LABEL[a.role]}</Text>
+          <Text numberOfLines={1} style={{ fontSize: type.section.fontSize, fontWeight: "600", color: c.foreground }}>{a.name}</Text>
+          <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{ROLE_LABEL[a.role]}</Text>
         </View>
       </View>
-      <View style={{ gap: 6 }}>
+      <View style={{ gap: space[1] }}>
         {facts.map(([k, v]) => (
-          <View key={k} style={{ flexDirection: "row", gap: 12 }}>
-            <Text style={{ width: 84, fontSize: 13, color: c.foregroundMuted }}>{k}</Text>
-            <Text style={{ flex: 1, fontSize: 13, fontWeight: "500", color: c.foreground }}>{v}</Text>
+          <View key={k} style={{ flexDirection: "row", gap: space[3] }}>
+            <Text style={{ width: 84, fontSize: type.body.fontSize, color: c.foregroundMuted }}>{k}</Text>
+            <Text style={{ flex: 1, fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>{v}</Text>
           </View>
         ))}
       </View>
       {action.kind === "open" ? (
-        <View style={{ gap: 8 }}>
+        <View style={{ gap: space[2] }}>
           <Btn kind="primary" full icon="MessageSquare" label={action.label} a11y={agentLabel(a, p.refText, true)}
             onPress={() => { const go = p.onOpen; p.onClose(); go?.(); }} />
-          {action.note ? <Text style={{ fontSize: 12, lineHeight: 16, color: c.foregroundMuted }}>{action.note}</Text> : null}
+          {action.note ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{action.note}</Text> : null}
         </View>
-      ) : <Text style={{ fontSize: 13, lineHeight: 18, color: c.foregroundMuted }}>{action.note}</Text>}
+      ) : <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{action.note}</Text>}
     </Sheet>
   );
 }
@@ -372,7 +372,7 @@ export function AgentsSheet(p: { title: string; list: CardAgent[]; refText: stri
   // Lifecycle order in the list (active before past within a role); the card's order (rings first) is for truncation.
   const rows = [...p.list].sort((x, y) => lifecycle(x) - lifecycle(y) || statusRank(x) - statusRank(y) || time(y.since) - time(x.since));
   return (
-    <Sheet title={p.title} open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ paddingVertical: 8, gap: 0 }}>
+    <Sheet title={p.title} open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ paddingVertical: space[2], gap: 0 }}>
       {rows.map((a) => <AgentListRow key={a.id} agent={a} refText={p.refText} onPress={() => p.onProfile(a)} />)}
     </Sheet>
   );
@@ -392,7 +392,7 @@ function AgentListRow({ agent: a, refText, onPress }: { agent: CardAgent; refTex
     <PickRow label={a.name} current={false} onPress={onPress} a11y={profileLabel(a, refText)} sub={detail}
       leading={<AgentAvatar agent={a} size={avatar.md} cut={c.surface0} />}
       detail={<>
-        <Text style={{ fontSize: 14, color: c.foregroundMuted }}>· {ROLE_LABEL[a.role]}</Text>
+        <Text style={{ fontSize: type.title.fontSize, color: c.foregroundMuted }}>· {ROLE_LABEL[a.role]}</Text>
         <Icon name="ChevronRight" size={16} color={c.foregroundMuted} />
       </>} />
   );
