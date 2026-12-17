@@ -52,6 +52,11 @@ function statsFixture() {
     })(),
     permissions: {
       from: "2026-12-04T00:00:00Z", total: rate(120, 18, 29, 9),
+      // 101 whitelist + 1 blacklist + 18 escalated; every end node of the chart has requests.
+      flow: {
+        requests: 120, whitelist: 101, blacklist: 1, escalated: 18, autopilot: 4,
+        human: { once: 5, always: 2, denied: 1, answered: 1, advance: 1 }, later: { allowed: 1, denied: 0 }, unrecorded: { closed: 2, open: 1 },
+      },
       byDay: [{ day: "2026-12-10", ...rate(70, 8, 15, 4) }, { day: "2026-12-11", ...rate(50, 10, 14, 5) }],
       byRole: [{ role: "implementer", ...rate(80, 12, 14, 6) }, { role: "verifier", ...rate(40, 6, 9, 3) }],
       top: [{ command: "git push", count: 6, example: "git push origin agent/issue-203" }, { command: "gh api", count: 4, example: "gh api repos/acme/widgets/pulls" }],
