@@ -4,7 +4,7 @@ import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { Icon, Markdown, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import {
   canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, reviseRequest, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
@@ -18,7 +18,7 @@ import { useEnter } from "./motion";
 import { cachedTone, stateFamily } from "./tint";
 
 // The words typed and the images added (web only), kept until they are sent, so closing the sheet by accident or changing
-// the repository loses nothing. The repository is not kept: every new form starts with none selected (6.3).
+// the repository loses nothing. The repository is not kept: every new form starts with the one the Board shows (6.3).
 // `sends` counts Sends, so an image still being read when its form is sent does not come back into the next draft.
 const draft: { text: string; images: RequestImage[]; sends: number } = { text: "", images: [], sends: 0 };
 // A Send whose answer was lost keeps its request id, so sending the same words and images again starts no second agent.
@@ -41,7 +41,7 @@ type Toast =
 
 type Ctl = {
   rows: RequestRow[];
-  // A new form has no repository selected; Edit on a failed request passes the repository it was sent to.
+  // A new form starts with the repository the Board shows; Edit on a failed request passes the repository it was sent to.
   compose(repo?: string, text?: string, images?: RequestImage[]): void;
   openList(): void;
   openPreview(requestId: string): void;
@@ -51,7 +51,8 @@ export const useRequests = () => useContext(RequestsContext);
 
 // Owns the feed, the sheet, the list and the toasts; the toolbar and the FAB reach them through useRequests().
 export function RequestsProvider(p: {
-  repos: string[]; signedIn: boolean; openAgent?(agentId: string): void; onFiled(row: RequestRow): void; children: ReactNode;
+  // repos: every configured repository (the form can file to any); repo: the one the Board shows, which scopes the chip and list and starts the form.
+  repos: string[]; repo: string; signedIn: boolean; openAgent?(agentId: string): void; onFiled(row: RequestRow): void; children: ReactNode;
 }) {
   const { compact } = useUi();
   const toastApi = useToast();
@@ -65,7 +66,8 @@ export function RequestsProvider(p: {
   const reopen = useRpc(reopenRequest);
   const refresh = useRpc(refreshRequests);
   const listProviders = useRpc(requestProviders);
-  const [rows, setRows] = useState<RequestRow[]>([]);
+  const [allRows, setRows] = useState<RequestRow[]>([]);
+  const rows = useMemo(() => allRows.filter((r) => r.repo.toLowerCase() === p.repo.toLowerCase()), [allRows, p.repo]);
   // `opened` counts compose() calls, so the form reloads the draft even when it is already open (Edit on a failed request).
   const [sheet, setSheet] = useState<{ open: boolean; repo: string | null; opened: number }>({ open: false, repo: null, opened: 0 });
   const sheetOpen = useRef(false);
@@ -139,7 +141,7 @@ export function RequestsProvider(p: {
     if (images?.length) draft.images = withEditedImages(draft.images, images);
     setListOpen(false);
     setPreviewId(null);
-    setSheet((s) => ({ open: true, repo: repo ?? null, opened: s.opened + 1 }));
+    setSheet((s) => ({ open: true, repo: repo ?? (p.repo || null), opened: s.opened + 1 }));
   };
 
   const openPreview = (id: string) => {
@@ -249,7 +251,7 @@ export function RequestsProvider(p: {
     }
   };
 
-  const previewRow = previewId ? rows.find((r) => r.id === previewId) ?? null : null;
+  const previewRow = previewId ? allRows.find((r) => r.id === previewId) ?? null : null;
 
   const runRefresh = async (silent: boolean) => {
     const seq = ++refreshSeq.current;

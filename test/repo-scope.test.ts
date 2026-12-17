@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { pickRepo, scopeIssues, scopePrs } from "../client/repo-scope.ts";
+import { viewSchema, type Issue, type Pr } from "../shared/contracts.ts";
+
+const issue = (repo: string, number: number) => ({ repo, number }) as Issue;
+const pr = (repo: string, number: number) => ({ repo, number }) as Pr;
+
+const issues = {
+  issues: [issue("a/one", 1), issue("b/two", 2), issue("a/one", 3)],
+  errors: [{ repo: "a/one", message: "boom" }, { repo: "b/two", message: "bang" }],
+  states: ["Backlog", "Working", "Blocked", "Waiting"],
+  repoStates: { "a/one": ["Backlog", "Working", "Blocked"], "b/two": ["Working", "Waiting"] },
+  blocked: "Blocked",
+  blockedLabels: ["Blocked"],
+  supervisors: [{ repo: "a/one", agentId: "s1" }, { repo: "b/two", agentId: "s2" }],
+};
+
+test("pickRepo: the saved repository when listed, else the first, '' when none", () => {
+  assert.equal(pickRepo(["a/one", "b/two"], "b/two"), "b/two");
+  assert.equal(pickRepo(["a/one", "b/two"], "B/Two"), "b/two");
+  assert.equal(pickRepo(["a/one", "b/two"], "gone/repo"), "a/one");
+  assert.equal(pickRepo(["a/one", "b/two"], ""), "a/one");
+  assert.equal(pickRepo(["a/one", "b/two"], null), "a/one");
+  assert.equal(pickRepo([], "a/one"), "");
+});
+
+test("scopeIssues: issues, errors, supervisor and columns come only from the selected repository", () => {
+  const one = scopeIssues(issues, "a/one");
+  assert.deepEqual(one.issues.map((i) => i.number), [1, 3]);
+  assert.deepEqual(one.errors, [{ repo: "a/one", message: "boom" }]);
+  assert.deepEqual(one.supervisors, [{ repo: "a/one", agentId: "s1" }]);
+  assert.deepEqual(one.states, ["Backlog", "Working", "Blocked"]);
+  assert.deepEqual(Object.keys(one.repoStates), ["a/one"]);
+  const two = scopeIssues(issues, "b/two");
+  assert.deepEqual(two.issues.map((i) => i.number), [2]);
+  assert.deepEqual(two.states, ["Working", "Waiting"]);
+  assert.deepEqual(Object.keys(two.repoStates), ["b/two"]);
+});
+
+test("scopeIssues: the blocked label is the repository's own", () => {
+  assert.equal(scopeIssues(issues, "a/one").blocked, "Blocked");
+  assert.deepEqual(scopeIssues(issues, "a/one").blockedLabels, ["Blocked"]);
+  assert.equal(scopeIssues(issues, "b/two").blocked, null);
+  assert.deepEqual(scopeIssues(issues, "b/two").blockedLabels, []);
+});
+
+test("scopeIssues: a repository whose workflow could not be read keeps the union of states", () => {
+  const broken = scopeIssues({ ...issues, repoStates: { "b/two": ["Working"] } }, "a/one");
+  assert.deepEqual(broken.states, issues.states);
+  assert.equal(broken.blocked, "Blocked");
+  assert.deepEqual(broken.issues.map((i) => i.number), [1, 3]);
+});
+
+test("scopePrs: pull requests, errors and supervisor come only from the selected repository", () => {
+  const prs = {
+    prs: [pr("a/one", 10), pr("b/two", 11), pr("b/two", 12)],
+    errors: [{ repo: "a/one", message: "boom" }],
+    supervisors: [{ repo: "b/two", agentId: "s2" }],
+  };
+  const two = scopePrs(prs, "b/two");
+  assert.deepEqual(two.prs.map((p) => p.number), [11, 12]);
+  assert.deepEqual(two.errors, []);
+  assert.deepEqual(two.supervisors, [{ repo: "b/two", agentId: "s2" }]);
+  assert.deepEqual(scopePrs(prs, "a/one").errors, [{ repo: "a/one", message: "boom" }]);
+});
+
+test("viewSchema: the saved repository loads; a document from before (collapsed lanes) still loads with none chosen", () => {
+  assert.deepEqual(viewSchema.parse({ repo: "a/one" }), { repo: "a/one" });
+  assert.deepEqual(viewSchema.parse({ collapsed: ["a/one"] }), { repo: "" });
+  assert.deepEqual(viewSchema.parse({}), { repo: "" });
+});
