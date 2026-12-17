@@ -88,7 +88,7 @@ export function claimSession(dir, { force = false, mine = null, now = Date.now()
       return undefined;
     }
     // The engine's own supervisor agent stays recorded: a claim takes over the conversation, not the agent.
-    const lock = { id, host, since: at, seen: at, ...(paseoAgentId ? { paseoAgentId } : {}), ...(current?.agent ? { agent: current.agent } : {}) };
+    const lock = { id, host, since: at, seen: at, ...(paseoAgentId ? { paseoAgentId } : {}), ...(current?.agent ? { agent: current.agent } : {}), ...(current?.previousAgent ? { previousAgent: current.previousAgent } : {}) };
     result = { ok: true, lock, ...(other ? { other } : {}) };
     return lock;
   }, now);
@@ -108,7 +108,7 @@ export function releaseSession(dir, id, now = Date.now()) {
       err = `the claim belongs to supervisor ${lock.id}, not ${id}`;
       return undefined;
     }
-    return lock.agent ? { agent: lock.agent } : {};
+    return { ...(lock.agent ? { agent: lock.agent } : {}), ...(lock.previousAgent ? { previousAgent: lock.previousAgent } : {}) };
   }, now);
   return r.busy ? "another supervisor is claiming right now; try again" : err;
 }
