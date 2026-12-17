@@ -96,7 +96,7 @@ Setup
                                             implement policy (--example)
   permissions path <agy|claude|codex|muse>   locate this repository's local permission profile
   permissions policy [<role>] [--provider <name>] [--cwd <dir>] [--json]
-                                            a role's permission policy (read, review, implement, overseer)
+                                            a role's permission policy (read, review, implement, supervisor)
                                             compiled for a provider: its capabilities, mode and the settings or
                                             sandbox arguments; without <role>, one line per role. Exit 1 on a problem
   permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]
@@ -117,7 +117,7 @@ Setup
   schedule install|uninstall <job...>       ${SCHEDULE_JOBS.join(", ")} (launchd on macOS, systemd on Linux)
   schedule print <job> [--format launchd|systemd|cron]
   hooks install|uninstall|status --provider claude [--scope user|project]
-                                            the optional overseer guard (providers with PreToolUse hooks)
+                                            the optional supervisor guard (providers with PreToolUse hooks)
   identity guide [--name <app>] [--org <org>]
                                             what is left to give agents a bot identity (a GitHub App), with
                                             a link that creates the App with every field filled in
@@ -158,15 +158,14 @@ Work
                                             stop every run on an issue and its PR at the engine's next tick (workspace and
                                             branch kept, nothing restarts it); the issue is Blocked with an apm:paused comment.
                                             With --wait-for, the engine resumes it once every named issue is closed as completed
-  work resume <issue>                       continue it in the same workspace and branch (maintainer only; the overseer never)
+  work resume <issue>                       continue it in the same workspace and branch (maintainer only; the supervisor never)
   work close <issue> --reason <text>        close it for good (maintainer only): stop its runs, close the PR and delete its
                                             branch, remove the worktree and workspace, close the issue as not planned
   supervisor mode [idle|copilot|autopilot]  show or switch the supervisor's mode, in force at once (no restart, no tick wait):
                                             idle: no agent, no event, no cost; copilot: it recommends, on the decision card,
                                             in the report language, and acts on nothing; autopilot: it acts unattended,
-                                            approves qualified PRs, pauses itself when quota runs out. overseer is the
-                                            old name of every supervisor command
-  supervisor start [--force]                one command to start a supervisor session: claim (only overseer.json changes;
+                                            approves qualified PRs, pauses itself when quota runs out
+  supervisor start [--force]                one command to start a supervisor session: claim (only supervisor-session.json changes;
                                             refused while another supervisor is online unless --force; the same Paseo
                                             session resumes its claim), then print the
                                             effective profile, active rules, open decisions, live runs, preflight and a
@@ -186,7 +185,7 @@ Work
                                             --paseo the issue's agents are archived too; without it the engine
                                             host archives them once the issue is closed). Exit 3 when not ready
   say <issue|pr> <text> [--by <label>]      relay a maintainer instruction to the issue's implementer through the
-                                            engine (overseer or maintainer only; not "overseer say", the status)
+                                            engine (supervisor or maintainer only; not "supervisor say", the status)
   start <role> <n> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
         [--force] [--json]
                                             ask the engine to start a run: queues the job, which the engine admits
@@ -200,10 +199,10 @@ Work
                                             plan gate for a new implementer, provider policy), in one place, and the provider, model, thinking and permission
                                             it would get; starts nothing. Exit 0 admitted, 3 refused
   decide <id> <option> [--note <text>] [--by <login>]
-                                            answer an engine decision request (stalled: the overseer or the
+                                            answer an engine decision request (stalled: the supervisor or the
                                             maintainer; implementer-handoff: the maintainer only)
   decide recommend <id> <option> --why <text>
-                                            store the overseer's recommendation on an open decision (shown in the
+                                            store the supervisor's recommendation on an open decision (shown in the
                                             brief and on the board; it answers nothing)
   decide list [--all] [--json] [--range]    open decision requests (--all: answered ones too; --range with --all --json: { range, decisions })
   decide show <id> [--json]                 one decision, open or answered, with its options and answer
@@ -223,9 +222,9 @@ Work
                                             run; --range with --all --json: { range, runs }; --state: only runs in
                                             those states; --rows [--since <ISO|24h>] [--before <run>] [--limit <n>]:
                                             one page of the runs the panel leaves out; ignores --all and --state)
-  engine asks [--json]                      pending permission requests of every run and of the overseer
+  engine asks [--json]                      pending permission requests of every run and of the supervisor
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
-  engine panel                              the board's status panel as JSON: health, overseer, preflight, profile,
+  engine panel                              the board's status panel as JSON: health, supervisor, preflight, profile,
                                             runtime, what waits on the maintainer, runs, capacity, providers
   engine run <id> [--json]                  one run and its events
   engine cancel <run> | retry <run> [--by <login>]

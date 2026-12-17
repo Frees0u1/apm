@@ -7,7 +7,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
-  sidebarSummary, configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, overseerStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
+  sidebarSummary, configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
@@ -212,7 +212,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(workPause, ({ repo, issue, reason }) => apm.pauseWork(repo, issue, reason));
   server.handle(workResume, ({ repo, issue }) => apm.resumeWork(repo, issue));
   server.handle(workClose, ({ repo, issue, reason }) => apm.closeWork(repo, issue, reason));
-  server.handle(overseerStart, ({ repo }) => apm.startOverseer(repo));
+  server.handle(supervisorStart, ({ repo }) => apm.startSupervisor(repo));
   server.handle(supervisorMode, ({ repo, mode }) => apm.setSupervisorMode(repo, mode));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
   server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));
@@ -305,8 +305,8 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(listRepos, async () => ({ repos: await board.listRepos() }));
   server.handle(boardIssues, async () => {
-    const { items, errors, states, repoStates, blocked, blockedLabels, overseers } = await board.listIssues();
-    return { issues: items, errors, states, repoStates, blocked, blockedLabels, overseers };
+    const { items, errors, states, repoStates, blocked, blockedLabels, supervisors } = await board.listIssues();
+    return { issues: items, errors, states, repoStates, blocked, blockedLabels, supervisors };
   });
   server.handle(moveIssue, ({ repo, number, to, reason, needed }) => board.moveIssue(repo, number, to, { reason, needed }));
   server.handle(commentIssue, async ({ repo, number, body, unblock }) => ({
@@ -318,8 +318,8 @@ export default function contribute(server: PluginServerContext) {
     return res;
   });
   server.handle(boardPrs, async () => {
-    const { items, errors, overseers } = await board.listPrs();
-    return { prs: items, errors, overseers };
+    const { items, errors, supervisors } = await board.listPrs();
+    return { prs: items, errors, supervisors };
   });
   server.handle(approvePr, async ({ repo, number, headSha }) => {
     await board.approvePr(repo, number, headSha);

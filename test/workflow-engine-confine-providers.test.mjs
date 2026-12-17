@@ -94,7 +94,7 @@ test("codex: the primary checkout gets no rules file", (t) => {
   const root = tmp(t);
   git(root, "init", "-q");
   const { engine } = setup(t, "codex");
-  assert.equal(confineWorktree(engine.config, { role: "overseer", provider: "codex" }, root).file, null);
+  assert.equal(confineWorktree(engine.config, { role: "supervisor", provider: "codex" }, root).file, null);
   assert.equal(fs.existsSync(path.join(root, ".codex")), false);
 });
 

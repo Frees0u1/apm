@@ -15,7 +15,7 @@ import YAML from "yaml";
 import { atLeast, defaultProbe, failures, formatDoctor, identityChecks, parseVersion, runDoctor, setupDependencies, skillsDrift } from "../workflow/lib/doctor.mjs";
 import * as policy from "../workflow/lib/policy.mjs";
 import * as feedback from "../workflow/lib/feedback.mjs";
-import * as overseer from "../workflow/lib/supervisor-session.mjs";
+import * as sessionLock from "../workflow/lib/supervisor-session.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { makeGh } from "../workflow/lib/github.mjs";
 import { hooks } from "../workflow/lib/hooks.mjs";
@@ -55,7 +55,7 @@ import { formatMergeQueue, readMergeQueue, recentMerges } from "../workflow/lib/
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
-import { answerOverseerPermission, overseerChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { answerSupervisorPermission, supervisorChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import * as webhook from "../workflow/lib/webhook.mjs";
@@ -841,7 +841,7 @@ async function main() {
         } catch {
           fail("--input must be JSON");
         }
-        const e = permExplain.explain({ config, grants: store.grants(), role, provider: parseTarget(option("--provider", role === "supervisor" ? config.supervisor?.provider || overseerChoice(config).provider : config.dispatch.provider)).provider, command, tool, input, cwd: path.resolve(option("--cwd", root)), state: dir });
+        const e = permExplain.explain({ config, grants: store.grants(), role, provider: parseTarget(option("--provider", role === "supervisor" ? config.supervisor?.provider || supervisorChoice(config).provider : config.dispatch.provider)).provider, command, tool, input, cwd: path.resolve(option("--cwd", root)), state: dir });
         return console.log(flag("--json") ? JSON.stringify(e, null, 2) : permExplain.formatExplain(e));
       }
       if (["ls", "list", "grant", "revoke"].includes(sub)) {
@@ -1212,7 +1212,7 @@ async function main() {
       const words = positional(2);
       if (!/^#?\d+$/.test(sub || "") || !words.length) fail("say <issue|pr> <text> [--by <label>]");
       const loginOf = () => ident.resolveGhLogin({ cwd: repoRoot() });
-      const r = await sayCommand(filesState(dir), { config, target: Number(sub.replace("#", "")), text: words.join(" "), label, claim: overseer.readOverseer(dir), snapshot: readSnapshot(dir), loginOf, botGh });
+      const r = await sayCommand(filesState(dir), { config, target: Number(sub.replace("#", "")), text: words.join(" "), label, claim: sessionLock.readSession(dir), snapshot: readSnapshot(dir), loginOf, botGh });
       if (!r.ok) fail(r.message);
       return console.log(r.message);
     }
@@ -1226,7 +1226,7 @@ async function main() {
       const runs = listEngineRuns(dir);
       const rawQueued = readQueue(dir);
       const queued = normalizeQueued(rawQueued);
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), runs, queued: rawQueued, bindings: listBindings(filesState(dir)), reviews: (pr) => readReview(filesState(dir), pr) ?? null, paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config, dir)), waits: listWaits(dir), overseerMode: engineDecisions.overseerModeOf(config, dir) });
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), runs, queued: rawQueued, bindings: listBindings(filesState(dir)), reviews: (pr) => readReview(filesState(dir), pr) ?? null, paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.configuredSupervisorMode(() => config, dir)), waits: listWaits(dir), supervisorMode: engineDecisions.configuredSupervisorMode(() => config, dir) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const live = runs.filter((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended");
@@ -1235,7 +1235,7 @@ async function main() {
       const gates = runtimeGates(store);
       const { off, dispatchLine } = dispatchStatus(store, gates, live);
       const pauses = [...(dispatchLine ? [dispatchLine] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
-      const openDecisions = engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.overseerModeOf(config, dir));
+      const openDecisions = engineDecisions.showDecisions(engineDecisions.openDecisions(dir), sum.supervisorMode);
       const promotions = recentPromotions(dir);
       const { driftText, liveText, runsText, queuedText, pausedText, stoppedText, heldText, promotedText } = formatStatusSections({ dir, live, attention, queued, pauses, stoppedRuns: off.stopped || [], held: gates.held, promotions });
       const queue = readMergeQueue(filesState(dir));
@@ -1325,10 +1325,10 @@ async function main() {
         const why = option("--why", null);
         if (!id || !choice || !why) fail("decide recommend <id> <option> --why <text>");
         try {
-          const d = engineDecisions.recommend(dir, id, choice, { why, by, overseerMode: fromAgent ? engineDecisions.configuredOverseerMode(() => ctx().config, dir) : "on" });
+          const d = engineDecisions.recommend(dir, id, choice, { why, by, supervisorMode: fromAgent ? engineDecisions.configuredSupervisorMode(() => ctx().config, dir) : "autopilot" });
           return console.log(`${d.id}: recommended ${d.recommendation.option}; ${d.maintainerOnly ? "the maintainer confirms it" : "answer it with apm-flow decide"}`);
         } catch (e) {
-          if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "NO_WHY", "OVERSEER_OFF"].includes(e.code)) fail(e.message);
+          if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "NO_WHY", "SUPERVISOR_MODE"].includes(e.code)) fail(e.message);
           throw e;
         }
       }
@@ -1342,15 +1342,15 @@ async function main() {
         ignore("no readable config: no one is a maintainer, so maintainer-only answers are refused", e);
       }
       try {
-        const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null), overseerMode: engineDecisions.configuredOverseerMode(() => ctx().config, dir), maintainers });
+        const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null), supervisorMode: engineDecisions.configuredSupervisorMode(() => ctx().config, dir), maintainers });
         return console.log(`${d.id}: ${d.answer.option}${d.answer.on ? ` until ${d.answer.on.signal}${d.answer.on.target ? ` #${d.answer.on.target}` : ""}` : ""}${d.answer.note ? ` (${d.answer.note})` : ""}; the engine applies it on its next tick`);
       } catch (e) {
-        if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "NOTE_REQUIRED", "BAD_ON", "OVERSEER_OFF"].includes(e.code)) fail(e.message);
+        if (["NO_DECISION", "ANSWERED", "BAD_OPTION", "MAINTAINER_ONLY", "NOTE_REQUIRED", "BAD_ON", "SUPERVISOR_MODE"].includes(e.code)) fail(e.message);
         throw e;
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|overseer> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
@@ -1437,7 +1437,7 @@ async function main() {
           const paseo = await paseoOrFail();
           try {
             const engine = { dir, config: loadConfig(root), store: configStore(root), now: () => Date.now() };
-            const res = await answerOverseerPermission(engine, request, answer, { by, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }), answers: parseAnswersOption(answer, option("--answers", "")) });
+            const res = await answerSupervisorPermission(engine, request, answer, { by, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }), answers: parseAnswersOption(answer, option("--answers", "")) });
             return console.log(formatPermissionAnswer(res, "the supervisor"));
           } catch (e) {
             if (["NOT_PENDING", "INVALID_ANSWER"].includes(e.code)) fail(e.message);

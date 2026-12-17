@@ -17,10 +17,8 @@ export const DEFAULT_SUPERVISOR_MODE = "copilot";
 export const MODE_FILE = "supervisor-mode.json";
 
 const FROM_LEGACY = { on: "autopilot", recommend: "copilot", off: "idle" };
-const TO_LEGACY = { autopilot: "on", copilot: "recommend", idle: "off" };
 
 export const isSupervisorMode = (m) => SUPERVISOR_MODES.includes(m);
-export const legacyOf = (mode) => TO_LEGACY[mode] ?? "recommend";
 export const normalizeLegacyMode = (m) => (isSupervisorMode(m) ? m : FROM_LEGACY[m] ?? null);
 
 // The runtime record as written, or null (a missing or damaged file, or an unknown mode, reads as unset).

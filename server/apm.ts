@@ -10,7 +10,7 @@
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
 import type { SidebarSummary } from "../shared/contracts.ts";
-import { changeErrors, configViewSchema, inboxItems, panelSchema, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
+import { changeErrors, configViewSchema, inboxItems, panelSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -79,10 +79,10 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
-    panel: p ? { health: p.health, stale: p.stale, overseerMode: p.overseerMode, supervisorMode: p.supervisorMode, overseer: p.overseer, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], relays: p.relays ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
+    panel: p ? { health: p.health, stale: p.stale, supervisorMode: panelSupervisorMode(p), supervisor: p.supervisor ?? p.overseer ?? null, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], relays: p.relays ?? [], narrative: p.narrative ?? null, watch: p.watch, models: p.models ?? [] } : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
-    openDecisions: p?.decisions.filter((d) => d.notifyOverseer !== false).length ?? 0,
+    openDecisions: p?.decisions.filter((d) => (d.notifySupervisor ?? d.notifyOverseer) !== false).length ?? 0,
     counts: { runs: (p?.runs ?? []).filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length, waits: p ? inboxCount(p) : 0 },
   };
   return status;
@@ -360,10 +360,10 @@ export function createApm(deps: ApmDeps) {
     },
     // "Start supervisor": in autopilot mode re-authorizes and creates a fresh Autopilot agent bound to the maintainer;
     // otherwise nudges the engine to start the supervisor at its next tick.
-    async startOverseer(repo: string) {
+    async startSupervisor(repo: string) {
       await deps.checkRepo(repo);
       const snap = await read(repo);
-      const waitingQuota = snap.panel?.overseer?.waiting === "quota";
+      const waitingQuota = snap.panel?.supervisor?.waiting === "quota";
       if (snap.panel?.supervisorMode === "autopilot") {
         const res = await write(repo, ["supervisor", "mode", "autopilot", "--authorize"]);
         return waitingQuota

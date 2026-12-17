@@ -33,12 +33,12 @@ const read = (file: string) => {
 
 // The engine's supervisor agent (supervisor-session.json agent, written by workflow/lib/engine/supervisor-agent.mjs when it creates one to
 // answer its decisions); null when it has none.
-export function overseerAgent(lock: unknown): string | null {
+export function supervisorAgent(lock: unknown): string | null {
   const id = (lock as { agent?: { agentId?: unknown } } | null)?.agent?.agentId;
   return typeof id === "string" && id ? id : null;
 }
 
-export type RepoAgents = { ledger: LedgerAgent[]; overseer: string | null };
+export type RepoAgents = { ledger: LedgerAgent[]; supervisor: string | null };
 
 const json = (file: string): unknown => {
   try {
@@ -50,8 +50,8 @@ const json = (file: string): unknown => {
 
 export function repoAgents(repo: string, base = stateBase()): RepoAgents {
   const dir = stateDirOf(repo, base);
-  if (!dir) return { ledger: [], overseer: null };
-  return { ledger: runsLedger(runRecords(dir)), overseer: overseerAgent(json(path.join(dir, "supervisor-session.json")) ?? json(path.join(dir, "overseer.json"))) };
+  if (!dir) return { ledger: [], supervisor: null };
+  return { ledger: runsLedger(runRecords(dir)), supervisor: supervisorAgent(json(path.join(dir, "supervisor-session.json")) ?? json(path.join(dir, "overseer.json"))) };
 }
 
 // The run records the board needs: runs/active.json (the live and unrouted runs, id -> day), the last two UTC day folders

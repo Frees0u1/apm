@@ -13,7 +13,7 @@ const mkPr = (number: number, over: Partial<Pr> = {}): Pr => ({
 const mkIssue = (number: number, over: Partial<Issue> = {}): Issue => ({
   repo: "o/r", number, title: "t", url: "", state: null, manual: false, ...over,
 }) as Issue;
-const list = (...prs: Pr[]): PrList => ({ prs, errors: [], overseers: [] });
+const list = (...prs: Pr[]): PrList => ({ prs, errors: [], supervisors: [] });
 const issues = (...i: Issue[]) => ({ issues: i });
 const col = (l: PrList, n: number) => l.prs.find((p) => p.number === n)!.column;
 const st = (l: { issues: Issue[] }, n: number) => l.issues.find((i) => i.number === n)!.state;

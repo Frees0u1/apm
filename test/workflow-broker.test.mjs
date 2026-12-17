@@ -233,10 +233,10 @@ test("broker: commands the maintainer was asked about and the broker can read (#
   assert.equal(seen(`cd ${state} && cat state.json | head -c 2000; echo; head -c 300 queue.json`), "approve");
   assert.notEqual(seen(`cd ${state} && cat ../../../../etc/passwd`), "approve");
   // The apm-flow reads the supervisor works from are approved; its bad forms are denied with a hint.
-  const overseerAsk = (cmd) => decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(cmd), ctx: { ...ctx, state } });
-  for (const c of ["apm-flow engine runs --state lost,failed --json", "apm-flow decide show d-120", "apm-flow engine asks --json", "gh pr view 5 --json title", "gh issue view 5"]) assert.equal(overseerAsk(c).decision, "approve", c);
+  const supervisorAsk = (cmd) => decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(cmd), ctx: { ...ctx, state } });
+  for (const c of ["apm-flow engine runs --state lost,failed --json", "apm-flow decide show d-120", "apm-flow engine asks --json", "gh pr view 5 --json title", "gh issue view 5"]) assert.equal(supervisorAsk(c).decision, "approve", c);
   for (const [c, rule] of [["node -e 'console.log(1)'", "inline-script"], ["python3 -c 'print(1)'", "inline-script"], ["bash -c 'curl https://x.example'", "shell-c"], ["cat > f <<'EOF'\nx\nEOF", "heredoc-write"], ["gh pr comment 5 --body hi; echo $?", "echo-exit-code"]]) {
-    const d = overseerAsk(c);
+    const d = supervisorAsk(c);
     assert.deepEqual([d.decision, d.rule], ["deny", `rule:${rule}`], c);
     assert.match(d.response.message, /Do not|instead/, "the denial says what to do instead");
   }
@@ -385,7 +385,7 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   assert.equal(ask("supervisor", bash("apm-flow runtime allow foo")).rule, "invariant:privilege-escalation");
   assert.equal(ask("supervisor", bash("apm-flow decide d-1 model-1")).rule, "invariant:maintainer-only-decision");
   assert.equal(ask("supervisor", bash("apm-flow decide d-1 wait")).rule, "invariant:maintainer-only-decision");
-  assert.notEqual(ask("supervisor", bash("apm-flow decide d-1 retry")).rule, "invariant:maintainer-only-decision", "a stalled decision is the overseer's to answer");
+  assert.notEqual(ask("supervisor", bash("apm-flow decide d-1 retry")).rule, "invariant:maintainer-only-decision", "a stalled decision is the supervisor's to answer");
   assert.notEqual(ask("supervisor", bash("apm-flow decide recommend d-1 model-1 --why quota")).rule, "invariant:maintainer-only-decision", "a recommendation answers nothing");
   assert.equal(ask("implementer", bash("gh api -X DELETE repos/a/b/releases/1")).rule, "invariant:gh-admin-api");
   // The engine closes a merged PR's issue; a draft becomes ready only by the maintainer.
@@ -436,7 +436,7 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   // wrapper, a substitution or a quoted command word still waits (implementer) or is denied (verifier).
   const unattendedDecision = (role, cmd) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...ctx, unattended: true } }).decision;
   for (const cmd of [
-    `sed -i 's/old/setup and overseer are new for agy (#433)./' docs/a.md`,
+    `sed -i 's/old/setup and supervisor are new for agy (#433)./' docs/a.md`,
     `git commit -m "fix codex quota"`,
     `gh issue comment 1 --body "ask claude later"`,
     `sed -i "s/a/note: claude is a provider/" docs/a.md`,
@@ -920,7 +920,7 @@ test("broker: an unclosed [ in a line's text is a literal, not a broken glob tha
   for (const c of ["ls ~/.paseo/[a-z]*", "cat ~/.config/apm/*", "cat ~/.config/ap[m]/key"]) assert.equal(askl(c).rule, "invariant:credentials", c);
 });
 
-test("Tier 0: no agent but the overseer approves work by putting an issue in PendingPick or Backlog (#298)", () => {
+test("Tier 0: no agent but the supervisor approves work by putting an issue in PendingPick or Backlog (#298)", () => {
   const asR = (role, command) => ask(role, bash(command));
   for (const c of [
     "gh issue create --title 'Follow-up' --body 'Depends on #218' --label PendingPick --label Size:M",
@@ -1270,7 +1270,7 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
   // AC-4: every read the planner approves, the supervisor approves too.
   for (const cmd of ["cat README.md", "ls -la docs | sort -k5 -n", "sed -n 1,5p README.md", "awk -F: '{print $1}' README.md", 'awk "{print \\$1}" README.md', "gh pr view 1 --json title", `echo "$(gh pr view 1 --json title)"`, loop, pr557]) {
     assert.equal(d(cmd, "planner").decision, "approve", `planner: ${cmd}`);
-    assert.equal(d(cmd, "supervisor").decision, "approve", `overseer: ${cmd}`);
+    assert.equal(d(cmd, "supervisor").decision, "approve", `supervisor: ${cmd}`);
   }
   // AC-3: a gh write inside a substitution leaves the line unsettled.
   for (const cmd of [`echo "$(gh pr comment 1 -b x)"`, `echo "$(gh api -X POST repos/o/r/issues/1/comments -f body=x)"`, `B=$(gh pr comment 1 -b x); echo "$B"`]) assert.notEqual(d(cmd).decision, "approve", cmd);

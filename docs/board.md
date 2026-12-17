@@ -39,6 +39,8 @@ Both Tasks and Reviews show one collapsible lane per repository (in Board settin
 - Engine state on this host: **Running**, **No new work**, **Draining (N left)**, **Paused**, **Paused (quota)**, **Off**, **Error**, **Supervisor missing** (in copilot mode only when an open decision is routed to the supervisor; maintainer-only quota prompts do not count), or **Not set up**.
 - Active profile, live run count, and how many items wait on you.
 
+With one repository selected, the toolbar also shows a **burn-rate chip** before the engine chip: for each provider of the active profile, its quota window and the percent of that window projected to be used at reset (green under 70%, amber 70–100%, red over 100%). On a phone it is one dot in the worst color. It shows nothing when no provider has a usable pace (unknown window length, no reset time, or under 10% of the window gone by).
+
 Press the engine chip or the toolbar's **APM** segment to open the APM panel ([design.md section 9](design.md#9-the-apm-panel-architecture-v2)). It shows one repository at a time with:
 
 - **Engine:** State, last tick, host, GitHub rate limit, active profile, **Supervisor** mode switch (`idle`, `copilot`, `autopilot`), on/off menu (**Finish in-flight (no new work)**, **Drain**, **Stop now** with live-agent confirmation, **Resume**), plus **Retry now**, **Start supervisor**, and **Open supervisor**. Engine errors and failed preflight checks appear as banners above the columns.

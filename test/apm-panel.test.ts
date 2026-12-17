@@ -20,7 +20,7 @@ const run = (over: Partial<RunRow> = {}): RunRow => ({
 
 const panel = (over: Partial<Panel> = {}): Panel => ({
   at: iso(0), health: { host: "mira", lastTick: iso(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
-  overseer: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
+  supervisor: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
   decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], runsTotal: 1, runsMore: 0, runsCursor: null, day: { runs: [], merged: [] }, attention: 0,
   capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, queued: [], signals: 0, promotions: [], relays: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
@@ -174,14 +174,14 @@ test("apm server: an unreadable panel is an error the header shows; no checkout 
 
 test("apm server: Start supervisor nudges in copilot mode and re-authorizes in autopilot mode (even on cold cache)", async () => {
   const f = fakes();
-  const r = await createApm(f.deps).startOverseer("acme/widgets");
+  const r = await createApm(f.deps).startSupervisor("acme/widgets");
   assert.deepEqual([r.ok, f.nudges()], [true, 1]);
   assert.equal(f.calls.some((c) => c.args[0] === "supervisor"), false);
-  await assert.rejects(createApm(f.deps).startOverseer("evil/repo"), /not one of the configured repositories/);
+  await assert.rejects(createApm(f.deps).startSupervisor("evil/repo"), /not one of the configured repositories/);
 
   const fAuto = fakes();
-  fAuto.outputs["engine panel --json"] = panel({ supervisorMode: "autopilot", overseerMode: "on", overseer: null });
-  const rAuto = await createApm(fAuto.deps).startOverseer("acme/widgets");
+  fAuto.outputs["engine panel --json"] = panel({ supervisorMode: "autopilot", supervisor: null });
+  const rAuto = await createApm(fAuto.deps).startSupervisor("acme/widgets");
   assert.equal(rAuto.ok, true);
   assert.deepEqual(fAuto.calls.at(-1), { checkout: "/src/widgets", args: ["supervisor", "mode", "autopilot", "--authorize", "--by", "alice"] });
   assert.equal(fAuto.nudges(), 1);
@@ -195,10 +195,10 @@ test("apm server: setSupervisorMode writes the runtime switch via CLI with --by 
   assert.equal(f.nudges(), 1);
   await createApm(f.deps).setSupervisorMode("acme/widgets", "autopilot");
   assert.deepEqual(f.calls.at(-1), { checkout: "/src/widgets", args: ["supervisor", "mode", "autopilot", "--authorize", "--by", "alice"] });
-  // Status feed must forward supervisorMode and supervisorMode in status.panel so the UI switch reflects live state.
+  // Status feed must forward supervisorMode in status.panel so the UI switch reflects live state.
   const apm = createApm({
     ...f.deps,
-    cli: async () => JSON.stringify({ ...panel(), overseerMode: "off", supervisorMode: "idle" }),
+    cli: async () => JSON.stringify({ ...panel(), supervisorMode: "idle" }),
   });
   const got = await apm.read("acme/widgets", true);
   assert.equal(got.panel?.supervisorMode, "idle");
@@ -212,7 +212,7 @@ test("apm server: setSupervisorMode writes the runtime switch via CLI with --by 
 const status = (p: Partial<Panel> = {}): EngineStatus =>
   partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: panel(p), error: null }, { checkout: "/src/widgets", running: false, lastTick: NOW, error: null }, NOW) as EngineStatus;
 
-test("panel view: the header's states (running, draining, paused, off, error, overseer-missing), first match wins", () => {
+test("panel view: the header's states (running, draining, paused, off, error, supervisor-missing), first match wins", () => {
   assert.deepEqual(engineHeader(status(), NOW), { state: "running", line: "tick 12 s ago · supervisor copilot · 0 need attention" });
   assert.equal(engineHeader({ ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } }, NOW).state, "error");
   assert.equal(engineHeader(status({ stale: true }), NOW).state, "error");
@@ -232,20 +232,20 @@ test("panel view: the header's states (running, draining, paused, off, error, ov
   assert.equal(engineHeader(status({ runs: [], runtime: [{ ...pause, until: iso(-3600_000) }] }), NOW).state, "paused");
   const quota = status({ providers: [{ name: "claude", allowed: true, running: [], pause: { ...pause, provider: "claude", until: iso(-60_000), reason: "5h 92%" }, quota: null }] });
   assert.equal(engineHeader(quota, NOW).state, "paused");
-  const missing = status({ overseer: null, decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }, { id: "d-2", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
-  assert.deepEqual(engineHeader(missing, NOW), { state: "overseer-missing", line: "no supervisor agent · 2 decisions wait" });
+  const missing = status({ supervisor: null, decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }, { id: "d-2", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
+  assert.deepEqual(engineHeader(missing, NOW), { state: "supervisor-missing", line: "no supervisor agent · 2 decisions wait" });
   // A decision the supervisor never receives (notifySupervisor false) does not count; a field-less one (older engine) does.
-  const quotaOnly = status({ overseer: null, decisions: [{ id: "d-q", kind: "quota", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: true, notifyOverseer: false, recommendation: null }] });
-  assert.notEqual(engineHeader(quotaOnly, NOW).state, "overseer-missing");
-  const oneRouted = status({ overseer: null, decisions: [{ id: "d-q", kind: "quota", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: true, notifyOverseer: false, recommendation: null }, { id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
-  assert.deepEqual(engineHeader(oneRouted, NOW), { state: "overseer-missing", line: "no supervisor agent · 1 decision wait" });
-  // Offline Autopilot agent surfaces overseer-missing even with 0 open decisions so Start supervisor is always reachable.
-  const autoMissing = status({ overseer: null, supervisorMode: "autopilot", overseerMode: "on", decisions: [] });
-  assert.deepEqual(engineHeader(autoMissing, NOW), { state: "overseer-missing", line: "no supervisor agent · re-authorize to start" });
-  const autoPending = status({ overseer: { id: "o1", host: "mira", since: iso(-1000), seen: iso(-1000), agentId: null, online: false, authorizePending: true }, supervisorMode: "autopilot", overseerMode: "on", decisions: [] });
-  assert.deepEqual(engineHeader(autoPending, NOW), { state: "overseer-missing", line: "no supervisor agent · starting · authorization pending" });
-  const autoQuota = status({ overseer: { id: "o1", host: "mira", since: iso(-1000), seen: iso(-1000), agentId: null, online: false, authorizePending: true, waiting: "quota" }, supervisorMode: "autopilot", overseerMode: "on", decisions: [] });
-  assert.deepEqual(engineHeader(autoQuota, NOW), { state: "overseer-missing", line: "no supervisor agent · authorized · waiting for provider quota" });
+  const quotaOnly = status({ supervisor: null, decisions: [{ id: "d-q", kind: "quota", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: true, notifySupervisor: false, recommendation: null }] });
+  assert.notEqual(engineHeader(quotaOnly, NOW).state, "supervisor-missing");
+  const oneRouted = status({ supervisor: null, decisions: [{ id: "d-q", kind: "quota", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: true, notifySupervisor: false, recommendation: null }, { id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
+  assert.deepEqual(engineHeader(oneRouted, NOW), { state: "supervisor-missing", line: "no supervisor agent · 1 decision wait" });
+  // Offline Autopilot agent surfaces supervisor-missing even with 0 open decisions so Start supervisor is always reachable.
+  const autoMissing = status({ supervisor: null, supervisorMode: "autopilot", decisions: [] });
+  assert.deepEqual(engineHeader(autoMissing, NOW), { state: "supervisor-missing", line: "no supervisor agent · re-authorize to start" });
+  const autoPending = status({ supervisor: { id: "o1", host: "mira", since: iso(-1000), seen: iso(-1000), agentId: null, online: false, authorizePending: true }, supervisorMode: "autopilot", decisions: [] });
+  assert.deepEqual(engineHeader(autoPending, NOW), { state: "supervisor-missing", line: "no supervisor agent · starting · authorization pending" });
+  const autoQuota = status({ supervisor: { id: "o1", host: "mira", since: iso(-1000), seen: iso(-1000), agentId: null, online: false, authorizePending: true, waiting: "quota" }, supervisorMode: "autopilot", decisions: [] });
+  assert.deepEqual(engineHeader(autoQuota, NOW), { state: "supervisor-missing", line: "no supervisor agent · authorized · waiting for provider quota" });
 });
 
 test("apm server: pause supports drain, stop now (--now), and resume with restart/drop options", async () => {
@@ -775,4 +775,15 @@ test("watchSidebar: shares the panel read with the board, pushes only a changed 
   await new Promise((res) => setTimeout(res, 10));
   assert.equal((pushed.at(-1) as { decisions: number }).decisions, 1, "a write to the repository pushes at once");
   ctl.abort();
+});
+
+test("panel from an older engine: only overseer and overseerMode still read as the supervisor and its mode", () => {
+  const { supervisor, ...rest } = panel();
+  const old = panelSchema.parse({ ...rest, overseer: supervisor, overseerMode: "on" });
+  const s = partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: old, error: null }, null, NOW) as EngineStatus;
+  assert.equal(s.panel?.supervisor?.agentId, "agent-o");
+  assert.equal(s.panel?.supervisorMode, "autopilot");
+  const decision = { ...panel().decisions[0], notifySupervisor: undefined, notifyOverseer: false };
+  const quiet = partOf("acme/widgets", "status", { checkout: "/src/widgets", panel: { ...old, decisions: [decision] } as never, error: null }, null, NOW) as EngineStatus;
+  assert.equal(quiet.openDecisions, 0, "a stored notifyOverseer: false is not counted");
 });

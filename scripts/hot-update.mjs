@@ -185,5 +185,5 @@ if (!dry) {
 
 // 7. main must still be clean (nothing above writes to it).
 if (!dry && git("status", "--porcelain")) fail("main is no longer clean");
-console.log(`\nhot-update: updated${dry ? " (dry run)" : ""}${doctorOk ? "" : ", but doctor reported failures above"}. Restart running agent sessions (the overseer) to load the new skills.`);
+console.log(`\nhot-update: updated${dry ? " (dry run)" : ""}${doctorOk ? "" : ", but doctor reported failures above"}. Restart running agent sessions (the supervisor) to load the new skills.`);
 process.exitCode = doctorOk ? 0 : 1;

@@ -24,7 +24,7 @@ import {
 } from "../workflow/lib/engine/supervisor.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { isAuthorizedAgent, readMode, setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
-import { readOverseer } from "../workflow/lib/supervisor-session.mjs";
+import { readSession } from "../workflow/lib/supervisor-session.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { upgradeProfiles } from "../workflow/lib/config/upgrade.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
@@ -49,10 +49,8 @@ test("supervisor-mode: runtime switch is the single source of truth, takes effec
 
   setMode(dir, "autopilot", { by: "alice", now: T0 + 1000 });
   assert.equal(supervisorModeOf(base, dir), "autopilot");
-  assert.equal(decisions.overseerModeOf(base, dir), "on");
-
+  
   setMode(dir, "copilot", { by: "alice", now: T0 + 2000 });
-  assert.equal(decisions.overseerModeOf(base, dir), "recommend");
 
   assert.deepEqual(validateValue({ supervisor: { provider: "claude", model: "sonnet", effort: "medium" } }).errors, []);
   assert.equal(validateValue({ supervisor: { mode: "idle" } }).warnings.length, 1, "mode is runtime-only, not profile config");
@@ -89,9 +87,9 @@ test("supervisor migration: upgradeProfiles migrates overseer config/mode/rules/
   assert.ok(!profileText.includes("mode: on"), "mode removed from profile");
   assert.ok(fs.readFileSync(store.permissionsFile, "utf8").includes("role: supervisor"), "grant role migrated");
 
-  // Legacy supervisor-session.json migrates automatically to supervisor-session.json on first read.
+  // Legacy overseer.json migrates automatically to supervisor-session.json on first read.
   fs.writeFileSync(path.join(stateDir, "overseer.json"), JSON.stringify({ id: "old1", host: "h", since: "2026-12-15T00:00:00Z", seen: "2026-12-15T00:00:00Z" }));
-  assert.equal(readOverseer(stateDir)?.id, "old1");
+  assert.equal(readSession(stateDir)?.id, "old1");
   assert.ok(fs.existsSync(path.join(stateDir, "supervisor-session.json")));
   assert.ok(!fs.existsSync(path.join(stateDir, "overseer.json")));
 });
@@ -118,8 +116,8 @@ test("supervisor live switch: idle stops all events and archives agent; copilot 
   const copilotRun = await briefSupervisor(engine);
   assert.equal(copilotRun.created, true);
   assert.match(mem.agents.get(copilotRun.agentId).spec.prompt, /in zh-CN \(report\.language\)/);
-  assert.throws(() => decisions.decide(dir, d.id, "retry", { fromAgent: true, overseerMode: decisions.overseerModeOf(config, dir) }), { code: "OVERSEER_OFF" });
-  const rec = decisions.recommend(dir, d.id, "retry", { why: "建议重试", by: "supervisor:1", overseerMode: decisions.overseerModeOf(config, dir) });
+  assert.throws(() => decisions.decide(dir, d.id, "retry", { fromAgent: true, supervisorMode: supervisorModeOf(config, dir) }), { code: "SUPERVISOR_MODE" });
+  const rec = decisions.recommend(dir, d.id, "retry", { why: "建议重试", by: "supervisor:1", supervisorMode: supervisorModeOf(config, dir) });
   assert.equal(rec.recommendation.why, "建议重试");
 
   // Switch live back to idle: archives engine agent immediately.
@@ -128,7 +126,7 @@ test("supervisor live switch: idle stops all events and archives agent; copilot 
   assert.equal(offRes.archived, copilotRun.agentId);
 
   // Brief text in autopilot mentions unattended gates and report.language.
-  assert.match(supervisorBrief({ repo: "a/b", mode: "on", language: "zh-CN" }), /autopilot.*unattended.*zh-CN/s);
+  assert.match(supervisorBrief({ repo: "a/b", mode: "autopilot", language: "zh-CN" }), /autopilot.*unattended.*zh-CN/s);
 });
 
 test("supervisor event selection: idle returns empty; copilot skips review/idle/quota; autopilot selects all", () => {

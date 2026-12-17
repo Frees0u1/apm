@@ -77,7 +77,7 @@ export const decisionSchema = z.object({
     count: z.number().nullable().optional(),
     rule: z.string().nullable().optional(),
   }).nullable().optional(),
-  maintainerOnly: z.boolean(), notifyOverseer: z.boolean().optional(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
+  maintainerOnly: z.boolean(), notifySupervisor: z.boolean().optional(), notifyOverseer: z.boolean().optional(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
 });
 export const askQuestionOptionSchema = z.object({
   label: z.string(),
@@ -108,7 +108,7 @@ export const askSchema = z.object({
 export type Ask = z.infer<typeof askSchema>;
 export type Decision = z.infer<typeof decisionSchema>;
 
-const windowSchema = z.object({ name: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable() });
+const windowSchema = z.object({ id: z.string().nullish(), name: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable() });
 export const providerSchema = z.object({
   name: z.string(), allowed: z.boolean(), running: z.array(z.object({ run: z.string(), role: z.string(), ref })),
   pause: runtimeEntrySchema.nullable(), quota: z.object({ error: z.string().nullable(), windows: z.array(windowSchema) }).nullable(),
@@ -181,6 +181,18 @@ export const queuedJobSchema = z.object({
 export type QueuedJob = z.infer<typeof queuedJobSchema>;
 
 // `engine panel --json` (workflow/lib/engine/panel.mjs).
+const supervisorSchema = z.object({
+  id: z.string().nullable(),
+  host: z.string().nullable(),
+  since: z.string().nullable(),
+  seen: z.string().nullable(),
+  agentId: z.string().nullable(),
+  online: z.boolean(),
+  authorizePending: z.boolean().optional(),
+  waiting: z.string().nullable().optional(),
+  previousAgentId: z.string().nullable().optional(),
+});
+
 export const panelSchema = z.object({
   at: z.string(),
   health: z.object({
@@ -189,19 +201,10 @@ export const panelSchema = z.object({
     rateLimitBackoff: z.object({ attempts: z.number(), until: z.string(), at: z.string().optional() }).nullable().optional(),
   }).passthrough().nullable(),
   stale: z.boolean().nullable(),
-  overseerMode: z.enum(["on", "recommend", "off"]).optional(),
+  overseerMode: z.enum(["on", "recommend", "off"]).optional(), // legacy: a panel from an older engine
   supervisorMode: z.enum(["idle", "copilot", "autopilot"]).optional(),
-  overseer: z.object({
-    id: z.string().nullable(),
-    host: z.string().nullable(),
-    since: z.string().nullable(),
-    seen: z.string().nullable(),
-    agentId: z.string().nullable(),
-    online: z.boolean(),
-    authorizePending: z.boolean().optional(),
-    waiting: z.string().nullable().optional(),
-    previousAgentId: z.string().nullable().optional(),
-  }).nullable(),
+  overseer: supervisorSchema.nullable().optional(), // legacy: a panel from an older engine
+  supervisor: supervisorSchema.nullable().optional(),
   preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable(), command: z.string().nullable().optional() })) }).nullable(),
   profile: z.object({ name: z.string().nullable(), overrides: z.number() }),
   runtime: z.array(runtimeEntrySchema),
@@ -241,10 +244,10 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, overseerMode: true, supervisorMode: true, overseer: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, watch: true, models: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, supervisorMode: true, supervisor: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
-  openDecisions: z.number(), // only the decisions routed to the supervisor (notifyOverseer is not false)
+  openDecisions: z.number(), // only the decisions routed to the supervisor (notifySupervisor is not false)
   counts: z.object({ runs: z.number(), waits: z.number() }),
 });
 export type EngineStatus = z.infer<typeof engineStatusSchema>;
@@ -277,7 +280,7 @@ export type ConfigView = z.infer<typeof configViewSchema>;
 
 /* ---------- The engine header ---------- */
 
-export const ENGINE_STATES = ["running", "no-new", "draining", "paused", "quota", "stopped", "error", "overseer-missing", "unset"] as const;
+export const ENGINE_STATES = ["running", "no-new", "draining", "paused", "quota", "stopped", "error", "supervisor-missing", "unset"] as const;
 export type EngineState = (typeof ENGINE_STATES)[number];
 export const ENGINE: Record<EngineState, { icon: string; word: string; color: "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted" }> = {
   running: { icon: "Activity", word: "Running", color: "statusSuccess" },
@@ -287,7 +290,7 @@ export const ENGINE: Record<EngineState, { icon: string; word: string; color: "s
   quota: { icon: "CirclePause", word: "Paused (quota)", color: "statusWarning" },
   stopped: { icon: "CircleStop", word: "Off", color: "foregroundMuted" },
   error: { icon: "AlertCircle", word: "Engine error", color: "statusDanger" },
-  "overseer-missing": { icon: "UserX", word: "Supervisor missing", color: "statusWarning" },
+  "supervisor-missing": { icon: "UserX", word: "Supervisor missing", color: "statusWarning" },
   unset: { icon: "CircleHelp", word: "Not set up", color: "foregroundMuted" },
 };
 
@@ -319,7 +322,8 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
   const p = s.panel;
   const tick = p?.health?.lastTick ? `tick ${ago(p.health.lastTick, now)}` : null;
   const mode = panelSupervisorMode(p);
-  const overseer = mode === "idle" ? "supervisor idle" : p?.overseer ? (p.overseer.online ? `supervisor ${mode}` : `supervisor seen ${ago(p.overseer.seen, now)}`) : "no supervisor";
+  const sup = p?.supervisor;
+  const supervisor = mode === "idle" ? "supervisor idle" : sup ? (sup.online ? `supervisor ${mode}` : `supervisor seen ${ago(sup.seen, now)}`) : "no supervisor";
   if (!s.host?.checkout && !p?.health) return { state: "unset", line: s.error ?? "no APM engine for this repository on this host" };
   const failed = s.host?.error || p?.health?.error || s.error;
   if (!p?.health && !failed) return { state: "unset", line: "the engine has not ticked in this repository yet" };
@@ -356,9 +360,9 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
     const resumes = out.map((x) => (x.pause && typeof x.pause.until === "string" ? x.pause.until : x.status?.resetsAt)).filter((t): t is string => !!t).sort()[0];
     return { state: "quota", line: `quota: ${out.map(quotaText).join(", ")}${resumes ? ` · resumes ${clock(resumes, now)}` : ""}` };
   }
-  if (mode !== "idle" && !p?.overseer?.online && (s.openDecisions > 0 || mode === "autopilot")) {
-    const waiting = p?.overseer?.waiting === "quota";
-    const pending = Boolean(p?.overseer?.authorizePending);
+  if (mode !== "idle" && !sup?.online && (s.openDecisions > 0 || mode === "autopilot")) {
+    const waiting = sup?.waiting === "quota";
+    const pending = Boolean(sup?.authorizePending);
     const detail = waiting
       ? (pending ? "authorized · waiting for provider quota" : "waiting for provider quota")
       : pending
@@ -366,9 +370,9 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
         : s.openDecisions > 0
           ? `${s.openDecisions} decision${s.openDecisions === 1 ? "" : "s"} wait`
           : "re-authorize to start";
-    return { state: "overseer-missing", line: `no supervisor agent · ${detail}` };
+    return { state: "supervisor-missing", line: `no supervisor agent · ${detail}` };
   }
-  return { state: "running", line: [tick, overseer, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
+  return { state: "running", line: [tick, supervisor, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
 }
 
 // The provider pause the engine writes and clears from Paseo's usage (workflow/lib/engine/quota.mjs): by engine,

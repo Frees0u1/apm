@@ -1,10 +1,10 @@
 // CLI handler for `apm-flow supervisor ...` (and its legacy alias `apm-flow supervisor ...`).
 import { ignore } from "../../shared/ignore.mjs";
 import { isAgentSession } from "./identity.mjs";
-import * as overseer from "./supervisor-session.mjs";
+import * as sessionLock from "./supervisor-session.mjs";
 import * as supervisorMode from "./supervisor-mode.mjs";
 import { allowWorkerGated, approvePrGated } from "./supervisor-gates.mjs";
-import { checkpoint, overseerStart } from "./engine/session.mjs";
+import { checkpoint, supervisorStart } from "./engine/session.mjs";
 import { readNarrative, readWatch, writeNarrative } from "./engine/watch.mjs";
 
 function readConfigSafe(ctx) {
@@ -49,12 +49,12 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
   }
   const refused = (r) => {
     if (r.busy) fail("another supervisor is claiming right now; run apm-flow supervisor status");
-    errPrint(`another supervisor is online: ${overseer.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
+    errPrint(`another supervisor is online: ${sessionLock.describe(r.other)}. Stop, or take over with --force if the maintainer says so.`);
     process.exit(1);
   };
   if (sub === "start") {
     const { config, gh } = ctx();
-    const r = overseer.claimOverseer(dir, { force: flag("--force"), paseoAgentId });
+    const r = sessionLock.claimSession(dir, { force: flag("--force"), paseoAgentId });
     if (!r.ok) refused(r);
     let pre = null;
     try {
@@ -62,7 +62,7 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     } catch (e) {
       ignore("preflight could not run: the supervisor starts without a preflight section", e);
     }
-    return print(overseerStart({ config, dir, store: configStore(root), claim: r, gh, preflight: pre }));
+    return print(supervisorStart({ config, dir, store: configStore(root), claim: r, gh, preflight: pre }));
   }
   if (sub === "checkpoint") {
     const c = checkpoint(dir);
@@ -70,23 +70,23 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     return process.exit(c.ok ? 0 : 1);
   }
   if (sub === "claim") {
-    const r = overseer.claimOverseer(dir, { force: flag("--force"), mine: option("--id", null), paseoAgentId });
+    const r = sessionLock.claimSession(dir, { force: flag("--force"), mine: option("--id", null), paseoAgentId });
     if (!r.ok) refused(r);
     if (r.resumed) return print(`supervisor ${r.lock.id} online (claim refreshed)`);
-    if (r.other) print(`took over from ${overseer.describe(r.other)}`);
+    if (r.other) print(`took over from ${sessionLock.describe(r.other)}`);
     return print(`supervisor ${r.lock.id} online; release it with: apm-flow supervisor release ${r.lock.id}`);
   }
   if (sub === "release") {
     if (!rest[0]) fail("supervisor release <id>");
-    const err = overseer.releaseOverseer(dir, rest[0]);
+    const err = sessionLock.releaseSession(dir, rest[0]);
     if (err) fail(err);
     return print(`supervisor ${rest[0]} offline`);
   }
   if (sub === "status" || !sub) {
-    const lock = overseer.activeOverseer(dir);
-    const agent = overseer.readOverseer(dir)?.agent;
+    const lock = sessionLock.activeSession(dir);
+    const agent = sessionLock.readSession(dir)?.agent;
     const mode = supervisorMode.supervisorModeOf(readConfigSafe(ctx), dir);
-    return print(`${lock ? overseer.describe(lock) : "no supervisor session online"}${agent ? `; the engine's supervisor agent is ${agent.agentId}` : ""}; mode: ${mode}`);
+    return print(`${lock ? sessionLock.describe(lock) : "no supervisor session online"}${agent ? `; the engine's supervisor agent is ${agent.agentId}` : ""}; mode: ${mode}`);
   }
   if (sub === "say") {
     try {

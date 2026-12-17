@@ -149,7 +149,7 @@ test("report comment: marker first, message after", () => {
   assert.ok(reportComment(msg(base)).startsWith("<!-- apm:report -->\nDetails"));
 });
 
-test("overseer guard: denies edits, diffs and transcripts only for the overseer's own calls", () => {
+test("supervisor guard: denies edits, diffs and transcripts only for the supervisor's own calls", () => {
   const env = { APM_ROLE: "supervisor" };
   const call = (tool_name, tool_input, extra = {}) => decide({ tool_name, tool_input, ...extra }, env);
   assert.match(call("Edit", { file_path: "src/a.js" }), /supervise only/);
@@ -167,7 +167,7 @@ test("overseer guard: denies edits, diffs and transcripts only for the overseer'
   assert.equal(decide({ tool_name: "Edit", tool_input: {} }, {}), null);
 });
 
-test("overseer guard: settings merge keeps other hooks and is idempotent", () => {
+test("supervisor guard: settings merge keeps other hooks and is idempotent", () => {
   const other = { matcher: "Bash", hooks: [{ type: "command", command: "my-hook" }] };
   const start = { model: "x", hooks: { PreToolUse: [other], Stop: [] } };
   const once = withGuard(start, "node guard/supervisor-guard.mjs");
