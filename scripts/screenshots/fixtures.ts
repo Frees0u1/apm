@@ -181,7 +181,7 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
       { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
       { id: "drop", label: "Give up", effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
     ],
-    recommendation: { option: "alias", why: "the two outside callers keep working", by: "implementer", at: ago(6 * minute) },
+    recommendation: { option: "alias", why: "the two outside callers keep working", by: "supervisor", at: ago(5 * minute) },
   }, {
     id: "d-8", kind: "stalled", title: "Fix flaky startup test", question: "The implementer stopped: ended without a report.",
     facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1", denials: [{ shape: "git fetch", rule: "policy:read-only/no-git" }] } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
