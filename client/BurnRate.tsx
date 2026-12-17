@@ -1,4 +1,4 @@
-// The burn-rate chip (docs/design.md 9.1a): per provider of the active profile, how fast its quota window fills
+// The burn-rate chip (docs/design.md 9.2a): per provider of the active profile, how fast its quota window fills
 // against the time left to reset. Renders nothing while loading, on error, or when no provider has a pace.
 import { Text, View } from "react-native";
 import { useEngineStatus } from "./Apm";

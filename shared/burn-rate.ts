@@ -1,4 +1,4 @@
-// Quota pace: how fast a provider's usage window fills compared with the time left until it resets (docs/design.md 9.1a).
+// Quota pace: how fast a provider's usage window fills compared with the time left until it resets (docs/design.md 9.2a).
 // Pure steps over the panel's provider blocks; the board's burn-rate chip draws from them.
 import type { ProviderBlock } from "./panel.ts";
 
@@ -30,9 +30,11 @@ export function windowPace(w: { id?: string | null; name: string; usedPercent: n
   if (length == null || w.usedPercent == null || w.resetsAt == null) return null;
   const reset = Date.parse(w.resetsAt);
   if (!Number.isFinite(reset)) return null;
+  // A window past its reset has reset already (usageFor drops it too): no pace until the next report.
+  if (reset <= now) return null;
   const elapsed = 1 - (reset - now) / length;
   if (elapsed < MIN_ELAPSED) return null;
-  const projectedPercent = w.usedPercent / Math.min(elapsed, 1);
+  const projectedPercent = w.usedPercent / elapsed;
   return { projectedPercent, band: bandOf(projectedPercent) };
 }
 

@@ -46,6 +46,9 @@ test("pace is null for missing use, missing reset, unknown length and a window b
   assert.equal(windowPace(win("5h", "5h", 10, null), NOW), null);
   assert.equal(windowPace(win("5h", "5h", 10, "not a date"), NOW), null);
   assert.equal(windowPace(win("month", "Month", 10, at(2 * H)), NOW), null);
+  // Past its reset (a stuck feed): the window has reset, no pace.
+  assert.equal(windowPace(win("5h", "5h", 95, at(-5 * 60_000)), NOW), null);
+  assert.equal(windowPace(win("5h", "5h", 95, at(0)), NOW), null);
   // 9% of the window gone: too early; 11% gone: a pace.
   assert.equal(windowPace(win("5h", "5h", 10, at(5 * H * 0.91)), NOW), null);
   assert.notEqual(windowPace(win("5h", "5h", 10, at(5 * H * 0.89)), NOW), null);
