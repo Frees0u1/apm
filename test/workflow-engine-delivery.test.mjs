@@ -868,6 +868,46 @@ test("publisher: a plan published for a Blocked issue moves it to PendingPick, e
   }
 });
 
+test("publisher: a Size label that is still the planner's start label is replaced by the plan's size, before the comment (#906)", async () => {
+  const { PLAN } = await import("./plan-helper.mjs");
+  const planRun = (id, extra = {}) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText({ ...PLAN, size: "M" }) }, ...extra });
+  const setup = ({ label, failWrite = false }) => {
+    const issue = { state: "open", labels: names(["PendingPick", label]) };
+    const gh = fakeGh();
+    const events = [];
+    const items = [];
+    gh.json = (...a) => (a[0] === "api" && /issues\/325$/.test(a[1]) ? issue : null);
+    gh.issueItems = () => items;
+    gh.comment = (n, body) => { events.push("comment"); items.push({ body }); return ""; };
+    gh.setState = (n, group, state) => {
+      if (!group.includes(state)) return;
+      if (failWrite) throw new Error("boom");
+      events.push(`label ${state}`);
+      issue.labels = names(["PendingPick", state]);
+    };
+    return { issue, gh, events, items };
+  };
+  // AC-1: replaced first, then the comment; the plan is valid for the issue.
+  const a = setup({ label: "Size:L" });
+  const out = await makePublisher({ config, gh: a.gh })(planRun("p1", { sizeAtStart: "Size:L" }));
+  assert.deepEqual(a.events, ["label Size:M", "comment"]);
+  assert.equal(out.size, "Size:M");
+  assert.deepEqual(a.issue.labels, names(["PendingPick", "Size:M"]));
+  // AC-2: changed during planning, or no start label recorded: left alone, plan still posted.
+  for (const extra of [{ sizeAtStart: "Size:S" }, {}, { sizeAtStart: null }]) {
+    const b = setup({ label: "Size:L" });
+    await makePublisher({ config, gh: b.gh })(planRun("p2", extra));
+    assert.deepEqual(b.events, ["comment"]);
+  }
+  // AC-3: a failed write leaves publish with nothing posted; the retry sets the label and posts once.
+  const c = setup({ label: "Size:L", failWrite: true });
+  await assert.rejects(makePublisher({ config, gh: c.gh })(planRun("p3", { sizeAtStart: "Size:L" })), /boom/);
+  assert.deepEqual(c.events, []);
+  const retry = setup({ label: "Size:L" });
+  await makePublisher({ config, gh: retry.gh })(planRun("p3", { sizeAtStart: "Size:L" }));
+  assert.deepEqual(retry.events, ["label Size:M", "comment"]);
+});
+
 test("dependencies: GitHub's native blocked-by comes first, the body's Depends on lines only without it (#298)", async () => {
   const { issueDependencies, queueOrder } = await import("../workflow/lib/protocol.mjs");
   const { normalizeIssue } = await import("../workflow/lib/engine/snapshot.mjs");
