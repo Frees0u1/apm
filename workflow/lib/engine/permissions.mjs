@@ -109,6 +109,16 @@ export function isQuestionAsk(ask) {
   return ask?.kind === "question" || ask?.rule === "question" || Boolean(ask?.question);
 }
 
+// The text a maintainer Deny sends the agent. A request no rule matched (`needs:<capability>`) also names the capability
+// and the grant pattern, and tells the agent to report it instead of sending a similar request.
+export function denialMessage(by, ask, tail) {
+  const base = `The maintainer (${by}) denied this. ${tail}`;
+  const m = /^needs:([\w./+-]{1,120})$/.exec(String(ask?.rule ?? ""));
+  if (!m) return base;
+  const pattern = typeof ask?.pattern === "string" && ask.pattern ? ` A grant for it would use the pattern \`${ask.pattern}\`.` : "";
+  return `${base} It needed the capability \`${m[1]}\`.${pattern} Name this capability in your report and do not send a similar request.`;
+}
+
 export function buildAskRecord(q, d, provider, now, existing = null) {
   const at = existing?.at ?? new Date(now).toISOString();
   const base = {
@@ -573,7 +583,7 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
     }
     // A script-like command has no pattern (patternFor returns null): "always" is answered once and no grant is written.
     const grant = answer === "always" && ask?.pattern !== null ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
-    const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so in your report instead of working around it.` } : { behavior: "allow" };
+    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.") } : { behavior: "allow" };
     await backend.respondToPermission(r.backend, requestId, response);
     // Merged inside the run's mutex: a broker tick writing other requests meanwhile keeps them, and this answer.
     updateRun(engineState(engine), run, (cur) => {
@@ -624,7 +634,7 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
       const pattern = ask?.pattern || patternFor({ id: requestId }, b.provider ?? b.agent?.provider ?? null);
       grant = engine.store.addGrant({ role: "implementer", pattern, by, reason: `always allowed from bound issue #${b.issue}` });
     }
-    const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so in your report instead of working around it.` } : { behavior: "allow" };
+    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.") } : { behavior: "allow" };
     await backend.respondToPermission(handle, requestId, response);
     editBinding(engineState(engine), b.issue, (cur, raw) => {
       if (!raw) return null;

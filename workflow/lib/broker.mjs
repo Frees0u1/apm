@@ -21,6 +21,7 @@ import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { OPTION_ROLES } from "./report.mjs";
 import { NPM_ROOT, NPM_VIEW, PASEO_READ, isQuery } from "./read-queries.mjs";
 import { providerFor, toolsFor } from "./providers/index.mjs";
+import { needsRule } from "./needs-rule.mjs";
 import { DENY_HINTS, HARMLESS_EDITOR, KIT_RULES, PROGRAM_ENV, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
 
 // Whether a grant or "Always allow" may use a glob for this line: only a plain one-command line, never one that
@@ -943,7 +944,7 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
     // A kit default never allows more than the role's policy (pinning the PR head is the one step a read-only role takes beyond it): a profile that narrows `permissions.policies` still narrows.
     if (r?.tier === 2 && r.decision === "allow" && (u.cap || figma) && !u.pin && !r.beyondPolicy && !policy.caps.includes(figma ? "write" : u.cap)) r = null;
     if (r) return { decision: r.decision === "ask" ? "pending" : r.decision === "allow" ? "approve" : "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
-    return { ...judge(u.c, run, policy), tier: 3 };
+    return { ...judge(u, run, policy), tier: 3 };
   });
   // The strictest part decides: a deny beats a wait, a wait beats an approval.
   const worst = ds.find((d) => d.decision === "deny") || ds.find((d) => d.decision === "pending");
@@ -962,11 +963,11 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
 }
 
 // Tier 3: one classified unit against the manifest and the role's capabilities: { decision, rule, cap }.
-function judge(c, run, policy) {
-  const out = (decision, rule, cap = null) => ({ decision, rule, cap });
-  if (!c) return out("pending", "unknown");
+function judge(u, run, policy) {
+  const { c } = u, out = (decision, rule, cap = null) => ({ decision, rule, cap });
+  if (!c) return out("pending", needsRule(u));
   if ("apm" in c) {
-    if (!c.apm) return out("pending", "unknown");
+    if (!c.apm) return out("pending", "needs:command/apm-flow");
     if (allows(c.apm, run.role)) return out("approve", `manifest:${c.apm.key}`);
     return out("deny", `manifest:${c.apm.key}`);
   }
@@ -985,8 +986,7 @@ function judge(c, run, policy) {
 export const MAX_GRANT_PATTERN = 160;
 export const tooSpecific = (command) => /\n/.test(command) || command.length > MAX_GRANT_PATTERN;
 // A literal command line longer than two words (`grep -n "x" a.ts`, `git push origin agent/issue-1`, `a && b`) never comes
-// back verbatim, so its grant would never match again: it has no pattern either,
-// and "Always allow" is answered once.
+// back verbatim, so its grant would never match again: it has no pattern either, and "Always allow" is answered once.
 export function patternFor(request, provider = null) {
   if (isNativeQuestion(request)) return null;
   const req = normalize(request, provider);

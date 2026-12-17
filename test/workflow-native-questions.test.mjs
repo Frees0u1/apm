@@ -263,6 +263,17 @@ test("supervisor: native question metadata, grant exemption, and structured deli
   assert.deepEqual(backend.sent.at(-1).response, { behavior: "allow", updatedInput: { ...q.input, answers } });
 });
 
+test("supervisor: a maintainer Deny of a request no rule matched names the capability", async (t) => {
+  const { dir, engine, backend } = setup(t);
+  const handle = backend.create({ labels: { "apm.role": "supervisor" }, idempotencyKey: "sup-2" });
+  editSession(dir, () => ({ agent: { agentId: handle.agentId, provider: "claude" } }), T0);
+  const q = { id: "req-yarn", kind: "tool", name: "Bash", input: { command: "yarn add react" } };
+  assert.equal(await brokerSupervisor(engine, { handle, view: { labels: { "apm.role": "supervisor" }, requests: [q] } }, backend), 1);
+  assert.equal(readSession(dir).permissions.asks["req-yarn"].rule, "needs:command/yarn");
+  await answerSupervisorPermission(engine, "req-yarn", "deny", { by: "alice", backend });
+  assert.match(backend.sent.at(-1).response.message, /capability `command\/yarn`.*pattern `yarn add \*`.*do not send a similar request/);
+});
+
 test("permissions: ordinary tool permissions still support deny/once/always and reject answer", async (t) => {
   const { dir, store, engine, backend, start } = setup(t);
   const r = start({ issue: 775 });
