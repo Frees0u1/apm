@@ -135,6 +135,10 @@ A PR on a branch outside `branchPrefix` that merges with `Refs #n` (not a closin
 
 An answer is applied only while the issue is still open in `PendingReview` and still a candidate (no PR, job or run appeared since the card opened); otherwise the decision comment says nothing changed and no marker is posted. Each step is recorded, so a retry repeats none. The card is dismissed when the issue closes, leaves `PendingReview`, or gets an open PR, a queued job or a live run. A plain maintainer comment does not dismiss it. The engine does not read acceptance from chat or from a comment's text.
 
+### 1.4 A handed-back PR with no implementer agent
+
+A PR can reach a turn with no implementer agent that APM started (a maintainer wrote it in Manual mode and handed it back). The engine starts no agent for it by itself. It opens a maintainer-only card with `new` (a new agent takes the waiting events) and `manual` (adds `Manual` to the issue and drops the events). The issue keeps its state label while the card is open. A maintainer's `apm-flow start implementer` and the retry of an orphan stall count as consent and open no card. See [engine.md](engine.md#starting-work-by-hand).
+
 ## 2. Markers
 
 Agent comments begin with one or more **leading marker lines** of the form `<!-- <tool>:<word> -->` (for example, `<!-- apm:report -->` followed by `<!-- apm:design-review -->`). Markers are invisible in rendered Markdown and drive the state protocol. Code: `PHASES`, `leadingMarkers`, `phaseOf` in [`shared/markers.mjs`](../../shared/markers.mjs).
