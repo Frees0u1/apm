@@ -141,7 +141,8 @@ export function applyReady(plan, { store, stateDir, gh, by, now = () => Date.now
         }
       }
     }
-    for (const s of plan.state) {
+    // The targets are listed again under the lease: a record may have appeared since the plan was made.
+    for (const s of stateDirExists(stateDir) ? stateTargets(stateDir) : []) {
       // Read again under the lease: a document may have changed since the plan.
       const doc = readJson(s.file, null);
       if (doc === null) continue;
