@@ -321,3 +321,17 @@ test("permissionStats flow: an answer whose run differs from the request's still
   ]);
   assert.equal(s.flow.human.always, 1);
 });
+
+test("permissionStats flow: only a resolution in Paseo is closed; an archived or vanished session leaves the request open", () => {
+  const s = permStats([
+    perm("2026-12-05T10:00:00Z", "a", "1", "pending", "no-rule", "x"),
+    ev("permission.resolved", "2026-12-05T10:01:00Z", { run: "a", request: "1", resolution: "archived" }),
+    perm("2026-12-05T10:00:00Z", "b", "1", "pending", "no-rule", "y"),
+    ev("permission.resolved", "2026-12-05T10:01:00Z", { run: "b", request: "1", resolution: "paseo" }),
+    perm("2026-12-05T10:00:00Z", "c", "1", "pending", "no-rule", "z"),
+    ev("permission.resolved", "2026-12-05T10:01:00Z", { run: "c", request: "1", resolution: "vanished" }),
+    ev("permission.answer", "2026-12-05T10:02:00Z", { run: "c", request: "1", answer: "once", by: "m" }),
+  ]);
+  assert.deepEqual(s.flow.unrecorded, { closed: 1, open: 1 });
+  assert.equal(s.flow.human.once, 1);
+});

@@ -453,7 +453,9 @@ export function permissionStats(events, { top = 10 } = {}) {
   const byId = new Map();
   for (const r of all) if (r.request != null) byId.set(r.request, [...(byId.get(r.request) || []), r]);
   for (const e of settling) {
-    if (e.request == null) continue;
+    // Only a resolution in Paseo (or one that names none) is "closed in Paseo"; an archived or vanished session, or a run
+    // that covered it, ended the request without anyone answering, so it stays open or ended.
+    if (e.request == null || (e.kind === "permission.resolved" && e.resolution != null && e.resolution !== "paseo")) continue;
     const only = byId.get(e.request)?.length === 1 ? byId.get(e.request)[0] : null;
     const r = (e.run != null && reqs.get(`${e.run}\u0000${e.request}`)) || only;
     if (!r || r.settled && r.settled.at <= at(e) || at(e) < r.start) continue;
