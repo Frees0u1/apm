@@ -25,7 +25,7 @@ The live mode (`idle`, `copilot`, `autopilot`) is stored in runtime state rather
 Use `apm-flow supervisor <subcommand>` to inspect and operate the supervisor:
 
 - `apm-flow supervisor status` (default when no subcommand is given): show the current mode, active claim, and supervisor state.
-- `apm-flow supervisor mode <idle|copilot|autopilot> [--authorize]`: switch the live mode (pass `--authorize` when enabling `autopilot` from the CLI so the engine can create a bound Autopilot agent).
+- `apm-flow supervisor mode <idle|copilot|autopilot> [--authorize]`: switch the live mode (pass `--authorize` when enabling `autopilot` from the CLI so the engine can create a bound Autopilot agent). Without a mode, `apm-flow supervisor mode [--json]` only reads the current mode; an agent session may run it, but cannot switch the mode.
 - `apm-flow supervisor start`: start and claim the supervisor session for the repository, printing health, preflight issues, quota, active rules, open decisions, and live runs.
 - `apm-flow supervisor claim` / `apm-flow supervisor release`: claim or release the repository's supervisor session.
 - `apm-flow supervisor checkpoint`: verify no open decision remains unanswered before ending a supervisor turn.
