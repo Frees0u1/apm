@@ -48,6 +48,7 @@ stateDiagram-v2
   PendingPick --> Triage: dropped
   PendingDesign --> Triage: dropped
   PendingReview --> Triage: dropped, or /reject
+  PendingReview --> PendingPick: a merged stage accepted, plan the next one (section 1.3)
   Blocked --> Triage: dropped
   PendingReview --> [*]: approved, merged, verified, closed
   Triage --> [*]: recovered, closed
@@ -69,6 +70,7 @@ stateDiagram-v2
 | `Working` → `PendingDesign` | Design agent | Update the draft PR description per [design-review.md](design-review.md), post `<!-- apm:design-review -->`, then move issue and PR to `PendingDesign`. |
 | `Working` → `PendingReview` | Implementer | Push the PR head, post `<!-- apm:awaiting-approval -->`, then move issue and PR to `PendingReview` (a revised design draft posts `<!-- apm:design-review -->` and returns to `PendingDesign`). GitHub CI judges on the PR; the engine does not merge a red head. Until handover, the PR stays `Working` and is not listed for review (the board lists it once it carries `Verdict:Pass` on its current head). If the agent dies before handover, the issue stays `Working` and the engine's run timeout recovers it. |
 | Any → `Blocked` | Engine, maintainer | A worker's `needs-user` or `failed` report keeps the issue's current phase label while its `ask` or `stalled` decision card is open ([engine.md](engine.md#decision-requests)). `Blocked` is set only when the maintainer parks the issue (`work pause`, the `Block (park)` option on an `ask` card, or manually). When blocking manually, post the blocker comment **first** (section 4), swap the issue label, and label any open PR `Blocked`. An unexplained `Blocked` label (no blocker comment, open decision, stall, run, pause, quota cause, or `Manual` label) receives an `ask` card (Unblock to `board.unblockTo`, Reply, or Drop) and is flagged by `apm-flow doctor`. |
+| `PendingReview` → `PendingPick` / closed | Engine | A maintainer answers a stage card (`accept`, `close`; section 1.3). |
 | `Blocked` → prior state | Engine | After a maintainer answers an unexplained-`Blocked` card, a stand-alone PR merge-refusal card, or a legacy `engineBlocked` `ask` card, `Blocked` returns to the prior state (hand-set `Blocked` or paused work stays) and the worker wakes once. |
 | `Blocked` → resume | Engine | A maintainer reply after the newest `<!-- apm:blocked -->` or `<!-- apm:needs-user -->` sends the bound implementer its next turn (implement without a PR, revise with one) and lifts any stall. Revise moves the open PR off `Blocked` to `Working` first. |
 | `/reject` on a PR | Maintainer, supervisor | Close the PR, delete the branch, and move the issue to `Triage`. |
@@ -118,6 +120,18 @@ No implementer starts without a current plan ([docs/architecture-v3](../../docs/
 - **Current, stale, frozen.** A plan becomes stale if a maintainer comments after the plan, the issue body is edited after the plan (by a maintainer, unknown editor, or the bot on a non-split issue; engine tracker updates on split issues do not invalidate the split), or the issue's `Size:` label differs from the plan's `size`. An issue with no `Size:` label stays valid so the engine can repair it. Once an implementer binds to the issue, the plan freezes: later comments become implementer turns, and departures are recorded in **Deviations from the plan** in the PR body. Plans must include repository-required deliverables (such as docs and spec updates for user-visible changes) rather than excluding them in `nonGoals`, unless a maintainer comment explicitly waives them; when a plan non-goal conflicts with a repository rule, the repository rule wins and the implementer records the departure in **Deviations from the plan**. A maintainer reply on a `Blocked` issue with no bound implementer triggers re-planning.
 - **The plan gate.** `admit()` refuses a new implementer on any issue without a valid, current plan and on any tracker (largest-size split). Follow-up turns of a bound implementer are not gated.
 - **Self-review.** The implementer runs `ponytail-review` before every handover (`apm-work-issue`) and quotes its verdict in the PR body (naming a deterministic check or `none: <reason>` per Must fix). The plan controls only optional independent reviewers.
+
+### 1.3 A merged stage outside the closing path
+
+A PR on a branch outside `branchPrefix` that merges with `Refs #n` (not a closing keyword) leaves #n open in `PendingReview`, with no PR and nothing running. The engine's `stage-decisions` step finds such an issue when it meets all of these in two ticks in a row: it is open and in `PendingReview`, not `Manual`, held or paused, and not a split parent; no open PR links to it (by branch, by a closing reference, or by `Refs`, `References`, `Part of`, `Follow-up to` before `#n`, or `(#n)` in the title); nothing runs, is queued, stalled or asked on it. It then reads the issue's cross-references from GitHub (one GraphQL call, at most once per 10 minutes per issue, never while rate limited) and uses the newest merged PR of this repository that refers to it. It opens one maintainer-only `ask` card per issue and merged PR (key `ask:stage:issue-<n>:pr-<m>`, `context.role` `stage`):
+
+| Option | Effect |
+|---|---|
+| `accept` | Posts the decision comment, which also carries `<!-- apm:stage-accepted -->`, retires the issue's idle implementer binding (a bound session would resume the old plan on "continue it"; the answer waits and retries while it cannot be retired), and moves the issue to `PendingPick`. A trusted `apm:stage-accepted` comment counts as new input to the plan like a maintainer comment (section 1.2), so the old plan is stale and a planner plans the next stage; no implementer starts on the old plan. |
+| `wait` | Posts the decision comment only. The same PR gets no new card for 7 days. |
+| `close` | Closes the issue as completed, clears its state label and finishes a tracker whose children are closed. |
+
+An answer is applied only while the issue is still open in `PendingReview` and still a candidate (no PR, job or run appeared since the card opened); otherwise the decision comment says nothing changed and no marker is posted. Each step is recorded, so a retry repeats none. The card is dismissed when the issue closes, leaves `PendingReview`, or gets an open PR, a queued job or a live run. A plain maintainer comment does not dismiss it. The engine does not read acceptance from chat or from a comment's text.
 
 ## 2. Markers
 

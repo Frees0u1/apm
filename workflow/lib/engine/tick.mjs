@@ -56,7 +56,8 @@ import { briefSupervisor, brokerSupervisor, findSupervisor } from "./supervisor-
 import { updateWatch } from "./watch.mjs";
 import { INCOMPATIBLE_STATE_VERSION, STATE_VERSION, upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
-import { askStep, authorizedMaintainer, settleAsks } from "./asks.mjs";
+import { askStep, authorizedMaintainer, settleAsks, stageAcceptStep } from "./asks.mjs";
+import { quotaWaitStep } from "./quota-waits.mjs";
 import { workStep } from "./work.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests, noteBypass, reconcileBoundSessions } from "./permissions.mjs";
@@ -65,7 +66,7 @@ import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
 import { alignMode, dispatchContinuation, doctorRetryJob, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
-import { activeBindings, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, prepareImplementerTurn, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
+import { activeBindings, turnOver, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, prepareImplementerTurn, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue } from "./signals.mjs";
 import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
@@ -797,9 +798,6 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
   return out;
 }
 
-// A turn is over once its run was routed (or ended without anything left to route).
-const turnOver = (r) => !r || Boolean(r.routed) || ["recorded", "cancelled"].includes(r.state);
-
 // The next turn of every bound implementer with events waiting (implementers.mjs): one turn at a time; events that
 // arrived meanwhile are merged into it; events about an older head are dropped; a turn past a budget stalls the binding.
 // The binding's pinned provider and model go with the job; admit() still applies capacity, pauses, holds and quota.
@@ -1107,6 +1105,8 @@ async function tickOnce(engine) {
   result.givenUp = rateLimited ? [] : await step("drop", () => dropStep(engine, snap), []);
   // A maintainer's answer to a worker's question (asks.mjs): the decision comment, the Blocked lifted, the worker woken.
   const answered = rateLimited ? [] : await step("asks", () => askStep(engine, snap), []);
+  // A run waiting 2 hours for quota while another provider has quota: one card, and the maintainer's answer (quota-waits.mjs).
+  result.quotaWaits = await step("quota-waits", () => quotaWaitStep(engine, snap), []);
   // Maintainer signals: revise on feedback, resume a Blocked issue.
   const signalled = await step("maintainer-signals", () => maintainerJobs(engine, snap, listRuns(engineState(engine))), []);
   result.signalJobs = signalled.map((j) => ({ role: j.role, phase: j.phase ?? null, issue: j.issue ?? null, pr: j.pr ?? null }));
@@ -1135,9 +1135,9 @@ async function tickOnce(engine) {
   result.dropped = filled.dropped ?? [];
   // 4b. Backlog promotion: promote eligible Backlog issues when PendingPick leaves free implementer capacity and quota.
   result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled), []);
-  // Every stall gets its decision (stalled.mjs), and a Blocked issue nobody recorded gets its card (blocked.mjs); a lifted stall's decision is dismissed.
+  // Every stall gets its decision (stalled.mjs), and a Blocked issue nobody recorded gets its card (blocked.mjs); a merged stage whose issue still waits gets its card (stage-accept.mjs); a lifted stall's decision is dismissed.
   if (!rateLimited) await step("reconcile-closed-stalls", () => reconcileClosedSyncMainStalls(engine), null);
-  result.stallDecisions = await step("stall-decisions", () => openStallDecisions(engine, snap), []);
+  result.stallDecisions = await step("stall-decisions", async () => [...openStallDecisions(engine, snap), ...(await stageAcceptStep(engine, snap, { rateLimited }))], []);
   result.ruleGapDecisions = await step("rule-gap-decisions", () => openRuleGapDecisions(engine), []);
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), dispatch pause notice, GitHub signals.
   const pauseSignals = pauseSignalsFor(activeDispatchPause(engine.store), listRuns(engineState(engine)).filter((r) => ACTIVE_STATES.includes(r.state)).length);

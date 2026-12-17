@@ -200,6 +200,14 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
       { id: "ignore", label: "Ignore", effect: "Close and suppress reopening for 24h" },
     ],
     recommendation: null,
+  }, {
+    id: "d-10", kind: "quota-handoff", title: "Fix flaky startup test", question: "The implementer run r2 has waited for agy:gemini quota for 2 hours; claude has quota now.",
+    facts: { original: "agy:gemini", proposed: "claude", quota: "agy:gemini unavailable (quota exhausted); claude available", failure: null }, ref: { issue: 71, pr: null }, run: "r2", agentId: null, at: ago(3 * minute), maintainerOnly: true,
+    options: [
+      { id: "model-1", label: "Move to claude", effect: "cancels the waiting implementer run r2 and continues the work on claude" },
+      { id: "wait", label: "Wait for agy:gemini", effect: "keeps run r2 waiting until its quota returns; this card is not asked again" },
+    ],
+    recommendation: null,
   }],
   noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
   // The base client still reads this field when the screenshot runner uses --ref.

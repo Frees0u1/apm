@@ -25,6 +25,7 @@ const SINGLE_FILES = {
   preflight: "preflight.json",
   seen: "blocked-seen.json",
   "hand-blocked-seen": "hand-blocked-seen.json",
+  "stage-seen": "stage-seen.json",
   cleanup: "cleanup.json",
   "merge-lock": "merge-lock.json",
   "merge-queue": "merge-queue.json",

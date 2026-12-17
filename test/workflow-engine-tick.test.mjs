@@ -1188,30 +1188,87 @@ test("quota rejection on AGY suspends without publishing, releases capacity, and
   assert.equal(published, 1);
 });
 
-test("a quota-suspended implementer stays suspended while the profile drops its provider, and resumes on its pinned model once the profile uses it again", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
-  const agy = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
-  engine.config = agy;
-  const originalRun = (await tick(engine)).started[0].run;
-  mem.fail(originalRun, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+// A suspended implementer on agy with its quota exhausted for 5 hours; the profile is then switched to claude.
+async function droppedImplementer(t) {
+  const ctx = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine } = ctx;
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  const run = (await tick(engine)).started[0].run;
+  mem.fail(run, LONG);
   await tick(engine);
-  assert.equal(runs.readRun(dir, originalRun).state, "suspended");
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+  const useStore = () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+    return engine.store;
+  };
+  toClaude(engine);
+  return { ...ctx, run, useStore };
+}
 
-  // The profile no longer uses agy: the quota resets, but the run waits in place.
-  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude"], roles: {} } };
+test("a suspended implementer on a provider the profile dropped gives way while its quota is exhausted: its turn goes back to the inbox and the handoff card opens", async (t) => {
+  const { dir, mem, engine, advance, run } = await droppedImplementer(t);
   advance(61_000);
-  const held = await tick(engine);
-  assert.deepEqual(held.resumed, []);
-  assert.equal(runs.readRun(dir, originalRun).state, "suspended");
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.resumed.map((r) => [r.run, r.to]), [[run, "cancelled"]]);
+  assert.equal(runs.readRun(dir, run).state, "cancelled");
+  const b = implementers.readBinding(filesState(dir), 12);
+  assert.equal(b.turn, null);
+  assert.equal(b.counts.recoveries, 0, "no session was lost: the recoveries budget is untouched");
+  assert.equal(b.provider, "agy:gemini", "still pinned to its provider");
+  assert.deepEqual(stalledDecisions(dir).map(([k]) => k), ["implementer-handoff"]);
+  assert.match(decisions.openDecisions(dir)[0].question, /pinned provider agy:gemini is not in the active profile/);
+  const implementerAgents = () => [...mem.agents.values()].filter((x) => /^Implementer/.test(x.spec?.title ?? "")).length;
+  assert.equal(implementerAgents(), 1);
 
-  // The profile uses agy again (for any role): the run resumes on the model it started with, with no decision.
-  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude", "agy:gemini"], roles: {} } };
-  advance(61_000);
-  const resumed = await tick(engine);
-  assert.deepEqual(resumed.resumed, [{ run: originalRun, to: "running" }]);
+  // Switching back lifts the stall: the same agent session takes the turn once its quota returns.
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
+  advance(5 * 3600_000);
+  const started = [];
+  for (let n = 0; n < 3; n++) started.push(...(await tick(engine)).started);
+  const after = implementers.readBinding(filesState(dir), 12);
+  assert.equal(after.stall, null, "the pin stall lifted itself");
+  assert.equal(after.counts.recoveries, 0);
+  assert.ok(started.some((x) => x.job.role === "implementer"), "the turn started again");
+  assert.equal(implementerAgents(), 1, "the same agent session, no replacement");
   assert.deepEqual(decisions.openDecisions(dir), []);
-  assert.equal(mem.agents.size, 1);
-  assert.equal(implementers.readBinding(filesState(dir), 12).provider, "agy:gemini");
+});
+
+test("a drain entry present before the tick keeps a suspended implementer waiting for its quota instead of giving way", async (t) => {
+  const { dir, engine, advance, run, useStore } = await droppedImplementer(t);
+  useStore().addRuntime({ kind: "drain", provider: "agy", reason: "finish", by: "alice" });
+  advance(61_000);
+  assert.deepEqual((await tick(engine)).resumed, []);
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+  assert.deepEqual(decisions.openDecisions(dir), []);
+  advance(5 * 3600_000);
+  assert.deepEqual((await tick(engine)).resumed, [{ run, to: "running" }]);
+});
+
+test("no suspended run gives way while a dispatch-wide pause is in force or the runtime entries are unreadable", async (t) => {
+  const { dir, engine, advance, run, useStore } = await droppedImplementer(t);
+  const store = useStore();
+  store.addRuntime({ kind: "pause", reason: "maintenance", by: "alice", until: new Date(engine.now() + 24 * 3600_000).toISOString() });
+  advance(61_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended", "a dispatch-wide pause");
+  engine.store = Object.assign(Object.create(store), { runtime: () => { throw new Error("corrupt"); } });
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended", "unreadable entries hide drain entries");
+});
+
+test("a suspended run whose resume message may have been delivered gives way only when the backend confirms it was not", async (t) => {
+  const { dir, engine, advance, run } = await droppedImplementer(t);
+  runs.updateRun(dir, run, (r) => ({ suspension: { ...r.suspension, intent: { id: "msg-1", at: new Date(engine.now()).toISOString() } } }), engine.now());
+  advance(61_000);
+  const backend = engine.backends.memory;
+  backend.hasMessage = async () => undefined;
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended", "an unknown answer waits");
+  backend.hasMessage = async () => false;
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "cancelled", "confirmed not delivered");
 });
 
 test("a quota-suspended implementer whose agent is gone hands its turn back and stalls; the maintainer's retry forks the conversation into a replacement", async (t) => {
@@ -1286,13 +1343,24 @@ async function suspendedVerifier(t, banner = "⚠ Individual quota reached. Plea
 const toClaude = (engine) => (engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude"], roles: {} } });
 const LONG = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h0m0s.";
 
-test("a suspended verifier on a provider the profile dropped waits; a drain entry lets it resume on its own session, with no decision", async (t) => {
+test("a suspended verifier on a provider the profile dropped is lost, its agent archived, and a stalled card names the provider", async (t) => {
+  const { dir, mem, engine, advance, verifier } = await suspendedVerifier(t, LONG);
+  toClaude(engine);
+  advance(61_000);
+  await tick(engine);
+  const lost = runs.readRun(dir, verifier);
+  assert.equal(lost.state, "lost", "it gives way even though its quota is still exhausted");
+  assert.equal(mem.byRun(verifier).archived, true);
+  const open = decisions.openDecisions(dir).filter((d) => d.kind === "stalled");
+  assert.equal(open.length, 1);
+  assert.match(open[0].question, /provider agy is not in the active profile/);
+  assert.equal(open[0].run, verifier, "the card is about this run");
+});
+
+test("a suspended verifier on a provider the profile dropped resumes on its own session when a drain entry names it, with no decision", async (t) => {
   const { dir, mem, engine, advance, verifier } = await suspendedVerifier(t);
   const agents = mem.agents.size;
   toClaude(engine);
-  advance(61_000);
-  assert.deepEqual((await tick(engine)).resumed, [], "the profile no longer uses agy: the run waits in place");
-  assert.equal(runs.readRun(dir, verifier).state, "suspended");
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
@@ -1347,7 +1415,7 @@ test("Hand off moves an implementer waiting for quota to the chosen provider; th
   advance(4 * 3600_000);
   await tick(engine);
   assert.equal(runs.readRun(dir, run).state, "suspended");
-  assert.deepEqual(decisions.openDecisions(dir), [], "no decision: the turn waits in place");
+  assert.deepEqual(decisions.openDecisions(dir).map((d) => [d.kind, d.run]), [["quota-handoff", run]], "after 2 hours with claude available: one card, the turn still waits in place");
   await assert.rejects(handOffRun(engine, run, { to: "codex", by: "alice" }), (e) => e.code === "NO_TARGET");
   await handOffRun(engine, run, { to: "claude", by: "alice" });
   assert.equal(runs.readRun(dir, run).state, "cancelled", "the waiting turn gives way");
@@ -3774,6 +3842,187 @@ test("#703: open implementer ask decision blocks merge refusal, snapshot conflic
   advance(5_000);
   const t6 = await tick(engine);
   assert.equal(t6.started.some((s) => s.job.role === "implementer" && s.job.turn?.kind === "sync-main"), true, "new conflict routes after settlement");
+});
+
+// A suspended implementer on agy:gemini (quota out for 5 hours) in a profile that also has claude.
+async function mixedSuspended(t) {
+  const ctx = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine } = ctx;
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
+  const run = (await tick(engine)).started[0].run;
+  mem.fail(run, LONG);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+  return { ...ctx, run };
+}
+const handoffCards = (dir) => decisions.allDecisions(dir).filter((d) => d.kind === "quota-handoff");
+
+test("moveImplementer cancels a detached suspended implementer run too, and the next turn starts on the new provider (#296)", async (t) => {
+  const { dir, engine, run } = await mixedSuspended(t);
+  // The run no longer is the binding's current turn (a revived or older run).
+  implementers.editBinding(filesState(dir), 12, (b) => Object.assign(b, { turn: null }), engine.now());
+  implementers.moveImplementer({ ...engine, state: filesState(dir) }, 12, "claude", { by: "alice", why: "test" }, engine.now());
+  assert.equal(runs.readRun(dir, run).state, "cancelled");
+  const next = (await tick(engine)).started.find((s) => s.job.role === "implementer");
+  assert.ok(next, "the target is free: the next turn starts");
+  assert.equal(runs.readRun(dir, next.run).provider, "claude");
+});
+
+test("a suspended implementer run on a binding pinned to another provider is cancelled and the waiting turn starts; a revived run on the binding's own provider still resumes", async (t) => {
+  const { dir, engine, advance, run } = await mixedSuspended(t);
+  implementers.repinBinding(filesState(dir), 12, { provider: "claude" }, "alice", engine.now());
+  implementers.approveReplacement(filesState(dir), 12, "alice", engine.now());
+  advance(61_000);
+  const t2 = await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "cancelled", "pinned elsewhere: it gives way while its quota is out");
+  assert.equal(implementers.readBinding(filesState(dir), 12).counts.recoveries, 0);
+  assert.equal(runs.readRun(dir, t2.started.find((s) => s.job.role === "implementer").run).provider, "claude");
+
+  const own = await mixedSuspended(t);
+  implementers.editBinding(filesState(own.dir), 12, (b) => Object.assign(b, { turn: null }), own.engine.now());
+  own.advance(5 * 3600_000);
+  assert.deepEqual((await tick(own.engine)).resumed, [{ run: own.run, to: "running" }], "same provider as the binding: it resumes");
+});
+
+test("a run suspended for 2 hours while another provider has quota opens one maintainer-only card; wait or a second suspension opens no second one", async (t) => {
+  const { dir, engine, advance, run } = await mixedSuspended(t);
+  advance(110 * 60_000);
+  await tick(engine);
+  assert.deepEqual(handoffCards(dir), [], "before 2 hours");
+  advance(11 * 60_000);
+  await tick(engine);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  assert.equal(handoffCards(dir).length, 1);
+  assert.equal(card.maintainerOnly, true);
+  assert.equal(card.run, run);
+  assert.deepEqual(card.options.map((o) => o.label), ["Move to claude", "Wait for agy:gemini"]);
+  assert.match(card.question, new RegExp(`${run}.*agy:gemini`));
+  assert.throws(() => decisions.decide(dir, card.id, "model-1", { by: "bot", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  decisions.decide(dir, card.id, "wait", { by: "alice", maintainers: ["alice"] });
+  await tick(engine);
+  assert.equal(decisions.readDecision(dir, card.id).status, "applied");
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+  advance(3600_000);
+  await tick(engine);
+  assert.equal(handoffCards(dir).length, 1, "a wait answer opens no second card");
+});
+
+test("a Move answer on the card hands the run off like the CLI; the card is dismissed when the run leaves suspended", async (t) => {
+  const { dir, engine, advance, run } = await mixedSuspended(t);
+  advance(121 * 60_000);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  decisions.decide(dir, card.id, "model-1", { by: "alice", maintainers: ["alice"] });
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "cancelled");
+  assert.equal(implementers.readBinding(filesState(dir), 12).provider, "claude");
+  assert.equal(decisions.readDecision(dir, card.id).answer.applied.what, "handoff:claude");
+
+  const other = await mixedSuspended(t);
+  other.advance(121 * 60_000);
+  await tick(other.engine);
+  const [open] = handoffCards(other.dir);
+  runs.transition(other.dir, other.run, "cancelled", { note: "stopped" }, other.engine.now());
+  await tick(other.engine);
+  assert.equal(decisions.readDecision(other.dir, open.id).status, "dismissed");
+});
+
+test("a dropped provider hands back the turn of a suspended run that is no longer the binding's current turn, and clears a binding stall whose record is gone", async (t) => {
+  const { dir, engine, advance, run } = await droppedImplementer(t);
+  // An ended turn revived as suspended: the binding has no current turn, an empty inbox and a stall with no record.
+  implementers.editBinding(filesState(dir), 12, (b) => Object.assign(b, { turn: null, inbox: [], stall: { reason: "no report", at: new Date(engine.now()).toISOString() } }), engine.now());
+  advance(61_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "cancelled");
+  const b = implementers.readBinding(filesState(dir), 12);
+  assert.equal(b.counts.recoveries, 0);
+  assert.deepEqual(stalledDecisions(dir).map(([k]) => k), ["implementer-handoff"], "the work is not dropped silently: the handoff card opens");
+});
+
+test("a confirmed delivery of the resume message puts the run back to running even though its provider was dropped", async (t) => {
+  const { dir, engine, advance, run } = await droppedImplementer(t);
+  runs.updateRun(dir, run, (r) => ({ suspension: { ...r.suspension, intent: { id: "msg-1", at: new Date(engine.now()).toISOString() } } }), engine.now());
+  engine.backends.memory.hasMessage = async () => true;
+  advance(61_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(t2.resumed, [{ run, to: "running" }]);
+  assert.equal(runs.readRun(dir, run).state, "running");
+});
+
+test("a card answer waits while the resume message may have arrived; no card opens for a confirmed delivery", async (t) => {
+  const { dir, engine, advance, run } = await mixedSuspended(t);
+  advance(121 * 60_000);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  runs.updateRun(dir, run, (r) => ({ suspension: { ...r.suspension, intent: { id: "msg-1", at: new Date(engine.now()).toISOString() } } }), engine.now());
+  engine.backends.memory.hasMessage = async () => undefined;
+  decisions.decide(dir, card.id, "model-1", { by: "alice", maintainers: ["alice"] });
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "suspended", "unknown delivery: the answer waits");
+  assert.equal(decisions.readDecision(dir, card.id).status, "answered");
+  engine.backends.memory.hasMessage = async () => false;
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "cancelled", "not delivered: the answer is applied");
+
+  const other = await mixedSuspended(t);
+  runs.updateRun(other.dir, other.run, (r) => ({ suspension: { ...r.suspension, intent: { id: "msg-2", at: new Date(other.engine.now()).toISOString() } } }), other.engine.now());
+  other.engine.backends.memory.hasMessage = async () => true;
+  other.advance(121 * 60_000);
+  await tick(other.engine);
+  assert.deepEqual(handoffCards(other.dir), [], "delivery confirmed: no card");
+});
+
+test("a Move answer for a suspended verifier archives its old agent, like the CLI", async (t) => {
+  const { dir, mem, engine, advance, verifier } = await suspendedVerifier(t, LONG);
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["agy:gemini", "claude"] } };
+  advance(121 * 60_000);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  assert.ok(card, "the card opens");
+  decisions.decide(dir, card.id, "model-1", { by: "alice", maintainers: ["alice"] });
+  await tick(engine);
+  assert.equal(runs.readRun(dir, verifier).state, "cancelled");
+  assert.equal(mem.byRun(verifier).archived, true);
+});
+
+test("two suspended runs of one issue each get their own card", async (t) => {
+  const { dir, engine, advance, run } = await mixedSuspended(t);
+  const r = runs.readRun(dir, run);
+  runs.createRun(dir, { ...r, run: "planner-x", role: "planner", phase: "plan" }, engine.now());
+  advance(121 * 60_000);
+  await tick(engine);
+  const cards = handoffCards(dir).filter((d) => d.status === "open");
+  assert.deepEqual(cards.map((d) => d.run).sort(), [run, "planner-x"].sort());
+  assert.equal(new Set(cards.map((d) => d.target)).size, 2);
+});
+
+test("a failed quota probe neither restarts the 2-hour clock nor dismisses the open card", async (t) => {
+  const { dir, mem, engine, advance, run } = await mixedSuspended(t);
+  const since = runs.readRun(dir, run).suspension.since;
+  advance(121 * 60_000);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  assert.ok(card);
+  advance(4 * 3600_000);
+  await tick(engine); // the quota is back: the probe resumes the run, in this tick
+  assert.equal(runs.readRun(dir, run).state, "running");
+  assert.equal(decisions.readDecision(dir, card.id).status, "open", "the card waits for the probe's outcome");
+  mem.fail(run, LONG);
+  await tick(engine);
+  const again = runs.readRun(dir, run);
+  assert.equal(again.state, "suspended");
+  assert.equal(again.suspension.since, since, "the wait began at the first suspension");
+  assert.equal(decisions.readDecision(dir, card.id).status, "open");
+  assert.equal(handoffCards(dir).length, 1);
+});
+
+test("no card opens when no other provider of the role has quota", async (t) => {
+  const { dir, engine, advance } = await mixedSuspended(t);
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["agy:gemini"] } };
+  advance(121 * 60_000);
+  await tick(engine);
+  assert.deepEqual(handoffCards(dir), []);
 });
 
 test("run.created carries why for a balancer pick and none for a plain first choice (#838 AC-5)", async (t) => {
