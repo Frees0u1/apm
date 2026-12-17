@@ -712,7 +712,7 @@ function renderApm() {
     </div>
     <div style="display:flex;flex-direction:column;gap:20px">
       <div class="panel"><div class="panel-h"><h3>Engine</h3><span class="pill ok"><span class="live" style="width:6px;height:6px;border-radius:50%;background:var(--ok)"></span>Running</span></div>
-        <div class="kv"><div><span>Next tick</span>in 6 min</div><div><span>Profile</span>claude-only</div><div><span>Overseer</span>Watching</div></div></div>
+        <div class="kv"><div><span>Next tick</span>in 6 min</div><div><span>Profile</span>claude-only</div><div><span>Supervisor</span>Watching</div></div></div>
       <div class="panel"><div class="panel-h"><h3>Capacity</h3></div>
         ${[['Implementers', 2, 2], ['Reviewers', 1, 3], ['Claude quota', 62, 100]].map(([l, a, b]) => `<div class="cap"><div class="row">${l}<span>${l.includes('quota') ? a + '% left' : a + ' of ' + b}</span></div><div class="meter"><i style="transform:scaleX(${a / b})"></i></div></div>`).join('')}
       </div>

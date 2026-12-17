@@ -31,7 +31,7 @@ Work from `apm-flow` commands and the board snapshot. Do not run ad-hoc scripts 
 
 ## 1. Start
 
-Run `apm-flow supervisor start`. It claims the repository (one supervisor session at a time; only `overseer.json` changes), then prints the active profile, engine health, preflight, quota, rules in force, open decisions, live runs, and a one-screen summary.
+Run `apm-flow supervisor start`. It claims the repository (one supervisor session at a time; only `supervisor-session.json` changes), then prints the active profile, engine health, preflight, quota, rules in force, open decisions, live runs, and a one-screen summary.
 
 If another session holds the claim, tell the maintainer who owns it and since when. Use `--force` only when the maintainer says so. Refresh with `apm-flow supervisor claim --id <id>`; release with `apm-flow supervisor release <id>`.
 

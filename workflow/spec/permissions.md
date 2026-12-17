@@ -171,7 +171,7 @@ When the broker denies a request (`decision === "deny"`), `workflow/lib/denial-s
 - Non-command tools emit their normalized tool form only (`Read`, `Edit`, `Fetch`, `sub_agent`, `mcp <server>/<tool>`, `question`, `other`) without paths, URLs, or payloads.
 - Unparseable, over-long (past `MAX_DENIAL_COMMAND_LENGTH`), or unknown commands normalize to `unrecognized command (<capability>)` (or `unrecognized command (unknown)` when unclassified).
 - Rendered denial text passes through `server/github-privacy.mjs` (`privateContent`) as a second line of defense so private content never reaches event logs, failure reasons, cards, or GitHub comments.
-- Denied `permission` events (`engine/permissions.mjs`, `engine/overseer.mjs`) store the normalized shape in `subject` and never raw command text; `pending` and `unattended` events keep their existing fields so `explain.mjs` and `stats.mjs` stay compatible.
+- Denied `permission` events (`engine/permissions.mjs`, `engine/supervisor-agent.mjs`) store the normalized shape in `subject` and never raw command text; `pending` and `unattended` events keep their existing fields so `explain.mjs` and `stats.mjs` stay compatible.
 - A run records its deduplicated normalized `{ shape, rule }` denials (`run.denials`), which are included in `failed` and `no_report` failure/stall reasons (`evidence.mjs`, `tick.mjs`, `reviews.mjs`), `facts.failure.denials` (`stalled.mjs`), `slimRun` (`panel.mjs` / `shared/panel.ts`), the board's `RunSheet`, and stall/failure cards (`NeedsYou`).
 
 ## Repeated-denial rule-gap decisions
