@@ -164,8 +164,7 @@ Work
   supervisor mode [idle|copilot|autopilot]  show or switch the supervisor's mode, in force at once (no restart, no tick wait):
                                             idle: no agent, no event, no cost; copilot: it recommends, on the decision card,
                                             in the report language, and acts on nothing; autopilot: it acts unattended,
-                                            approves qualified PRs, pauses itself when quota runs out. supervisor is the
-                                            old name of every supervisor command
+                                            approves qualified PRs, pauses itself when quota runs out
   supervisor start [--force]                one command to start a supervisor session: claim (only supervisor-session.json changes;
                                             refused while another supervisor is online unless --force; the same Paseo
                                             session resumes its claim), then print the
