@@ -561,6 +561,18 @@ Three things identify an agent, each with its own cue: the **provider** by the a
 | `muse` | Softened top, round bottom: top corners 36%, bottom corners fully round | Two dot eyes and a diamond spark | Amber |
 | anything else, or unknown | Circle | Two dot eyes, no mouth | Neutral gray |
 
+**Official vendor marks.** Where a vendor publishes a mark, the avatar shows it instead of the face: the official mark in full color, inset to 64% of the size on a neutral tile (white in light themes, `#2A2F2E` in dark themes) with a 1px `border` outline, inside the provider's shape. The shade, ring and badge stay as above. The marks are inline SVGs in `client/vendor-icons.ts` (`vendorIcon(vendor, dark)`), never fetched at run time; a mark that is black on light (OpenAI, OpenCode, GitHub) has a white variant for dark tiles. The same marks replace the initials in `RunAvatar`, the `Cpu` icon in the Providers rows, the `Face` in an Agents-tab robot's visor and the `Github` icon in the Engine rate-limit row. A vendor without a mark (`agy`, `muse`, `other`) keeps the face and shade of the table. Each mark is the vendor's own, unchanged; the vendor owns its trademark.
+
+| Vendor | Source of the path data |
+| --- | --- |
+| `claude` | Claude mark, `simple-icons` `claude.svg` (brand color `#D97757`) |
+| `codex` | OpenAI mark, `simple-icons` `openai.svg` |
+| `codebuddy` | CodeBuddy mark, `simple-icons` `codebuddy.svg` (`#6C4DFF`) |
+| `opencode` | OpenCode mark, `simple-icons` `opencode.svg` |
+| GitHub | Invertocat, `simple-icons` `github.svg` |
+| `agy` | No public SVG of Antigravity; the face above |
+| `muse` | No public SVG of Muse Code; the face above |
+
 The provider comes from the Paseo snapshot (`provider`) or the ledger's `provider:` field (2.6.1). A pool name is cut at the colon, so `agy:gemini` and `agy:claude-gpt` are both `agy`: the model is in the list's second line, not in the avatar. A ledger line without a provider (lines written before the kit change, checklist item 25) draws the neutral avatar.
 
 **Names, like Docker's.** Every agent gets a name `<adjective>_<surname>`, such as `brave_turing` or `quirky_hopper`, picked from two fixed word lists in `shared/agents.ts`: 64 friendly adjectives (Docker's list without its negative words: no `angry`, `sad`, `boring`) and 64 surnames of notable scientists and engineers (from Docker's list). That gives 4,096 names. The name is computed, not stored: `ADJECTIVES[h % 64] + "_" + SURNAMES[(h >>> 8) % 64]`, where `h` is 32-bit FNV-1a over the agent id's UTF-16 code units (`charCodeAt(i)`; ids are ASCII today). So the same agent has the same name on every device and in every refetch, and nothing needs a new file. If two agents on one card get the same name, the later one in the order below gets `_2` (Docker does the same on a clash). The name shows in the accessible label, the tooltip and the agents list (2.6.4); the card itself has no room for it.
@@ -1277,7 +1289,7 @@ The roles are rows and the items are lanes because the maintainer reads two thin
 - **One lane and one crate per work item** (an issue and its PRs); the crate sits in its station's row. Lanes run left to right: items that need you first (a robot asking, or `You`), then the furthest along, so the crates step up from left to right; then the longest waiting, then the issue number (`laneOrder`).
 - **Stamps are the hand-offs.** Every station the item passed keeps an inspection stamp in its lane: a green ring with a check when the role handed it on, a red ring with a cross when it failed it (a verifier's or reviewer's fail), with the PR it handled under it and `×2` when the item came through that station twice. The crate's own `×2` chip says it is on its second visit to its current station. The lit belt above the crate is the way it has come.
 - **Hand-backs.** A failed stamp sends the item back to an earlier station: a red loop on the lane's left from the failed stamp up to the station it went back to, with a chevron up. The verifier failing PR 230 draws a loop from Verify up to Implement; the next pass stamps Implement `236 ×2`.
-- **A robot per agent**, standing on the crate it works on: an antenna whose lamp says its state (green and lit while running, amber with a ring when it needs input, dark when idle); a head in its provider's shape and color (the avatar shapes of 2.6, `providerRadius`) with a dark visor and the provider's face lit in it (`Face`); steel bolts for ears; a body in the same color with its role's icon. Up to two robots on a crate; from three, two and a `+N` chip.
+- **A robot per agent**, standing on the crate it works on: an antenna whose lamp says its state (green and lit while running, amber with a ring when it needs input, dark when idle); a head in its provider's shape and color (the avatar shapes of 2.6, `providerRadius`) with a dark visor and the provider's official mark (white variant, 2.6.2) in it, or its face (`Face`) when the vendor has no mark; steel bolts for ears; a body in the same color with its role's icon. Up to two robots on a crate; from three, two and a `+N` chip.
 - **Waits on you:** a hazard-yellow `✋ You` tag on the crate (an approval or a decision is the maintainer's).
 - **Quota wait:** the robot dims to 55 % and an amber hourglass sits on the crate's corner.
 - **Repository agents** (setup) stand in the control booth, not on a crate.

@@ -12,7 +12,8 @@ import {
   eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
-import { RunningRing } from "./Agents";
+import { RunningRing, VendorMark } from "./Agents";
+import { vendorOf, type Vendor } from "./vendor-icons";
 import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
 import { EngineBanners } from "./EngineBanners";
 import { SupervisorModeSwitch } from "./SupervisorMode";
@@ -273,16 +274,16 @@ export function Group({ children, outline }: { children: ReactNode; outline?: st
 }
 // The one row anatomy of every panel: icon, then title (with a tag) and meta on the left, actions on the right (under the text
 // on compact). `children` is extra content under the line (a meter, a body); a row without icon or title is just a padded box.
-export function Row({ children, first, onPress, label, role = "button", checked, icon, iconColor, title, strike, tag, tagColor, meta, metaColor, right }: {
+export function Row({ children, first, onPress, label, role = "button", checked, icon, vendor, iconColor, title, strike, tag, tagColor, meta, metaColor, right }: {
   children?: ReactNode; first?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean;
-  icon?: string; iconColor?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
+  icon?: string; vendor?: Vendor | null; iconColor?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
 }) {
   const { c, compact } = useUi();
   const style = { paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, minHeight: compact ? 48 : 44 } as const;
   const line = icon || title !== undefined || right ? (
     <View style={{ flexDirection: compact && right ? "column" : "row", alignItems: compact && right ? "stretch" : "center", gap: space[2] }}>
       <View style={{ flex: compact && right ? undefined : 1, flexDirection: "row", gap: space[3], minWidth: 0 }}>
-        {icon ? <View style={{ paddingTop: 2 }}><Icon name={icon} size={16} color={iconColor ?? c.foregroundMuted} /></View> : null}
+        {icon ? <View style={{ paddingTop: 2 }}>{vendor ? <VendorMark vendor={vendor} size={16} /> : <Icon name={icon} size={16} color={iconColor ?? c.foregroundMuted} />}</View> : null}
         <View style={{ flex: 1, gap: space[1], minWidth: 0 }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
             {typeof title === "string"
@@ -396,7 +397,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
       <Group>
         <Row first icon="Info" title={<Text selectable style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{h.line}</Text>} />
         {host ? <Row icon="Server" title="Host" meta={host} /> : null}
-        {rlText ? <Row icon="Github" iconColor={rlLimited ? c.statusDanger : undefined} title="GitHub" meta={rlText.replace(/^GitHub /, "")} metaColor={rlLimited ? c.statusDanger : undefined} /> : null}
+        {rlText ? <Row icon="Github" vendor="github" iconColor={rlLimited ? c.statusDanger : undefined} title="GitHub" meta={rlText.replace(/^GitHub /, "")} metaColor={rlLimited ? c.statusDanger : undefined} /> : null}
         {prof ? (
           <Row onPress={p.onSettings} label={`Profile ${prof.name ?? "none"}, ${plural(prof.overrides, "override")}. Open Settings`} icon="SlidersHorizontal" title="Profile"
             meta={`${prof.name ?? "no profile"}${prof.overrides ? ` · ${plural(prof.overrides, "override")}` : ""}`} metaColor={prof.overrides ? c.statusWarning : undefined} />
@@ -617,13 +618,14 @@ function RunAvatar({ r }: { r: RunRow }) {
   const { c } = useUi();
   const name = (r.provider ?? "?").split(":")[0];
   const initials = name === "codebuddy" ? "CB" : name === "claude" ? "CL" : name === "agy" ? "AG" : name === "codex" ? "CX" : name === "opencode" ? "OC" : name === "muse" ? "MU" : name.slice(0, 2).toUpperCase();
+  const vendor = vendorOf(name);
   const pill = runPill(r.state);
   const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
   return (
     <View style={{ width: 28, height: 28, margin: space[1] }}>
       {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: 14, borderTopRightRadius: 14, borderBottomLeftRadius: 14, borderBottomRightRadius: 14 }} color={color} /> : null}
       <View style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
-        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{initials}</Text>
+        {vendor ? <VendorMark vendor={vendor} size={16} /> : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{initials}</Text>}
       </View>
     </View>
   );
@@ -821,7 +823,7 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
               detail || null,
             ].filter(Boolean).join(" · ");
             return (
-              <Row key={x.name} first={i === 0} icon="Cpu" title={x.name} tag={w.t} tagColor={w.col} meta={meta}
+              <Row key={x.name} first={i === 0} icon="Cpu" vendor={vendorOf(x.name)} title={x.name} tag={w.t} tagColor={w.col} meta={meta}
                 right={<Btn kind="quiet" label={x.pause ? "Resume" : "Pause"} a11y={`${x.pause ? "Resume" : "Pause"} ${x.name}`} disabled={!!a.busy}
                   onPress={() => void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }))} />}>
                 {(x.quota?.windows ?? []).map((q) => (
