@@ -3,7 +3,7 @@
 // opens one maintainer-only ask card per issue: "start a new agent" or "I do it myself" (Manual again). asks.mjs carries
 // the answer out; tick.mjs dispatchTurns holds the events while the card is open (spec: workflow/spec/engine.md).
 import { hasManualLabel, marker } from "../protocol.mjs";
-import { dismissDecisions, markApplied, markStep, openDecisions, readDecision, requestDecision } from "./decisions.mjs";
+import { allDecisions, dismissDecisions, markApplied, markStep, readDecision, requestDecision } from "./decisions.mjs";
 import { approveReplacement, dropStale, eventFromJob, planTurn, postEvent, readBinding, sourceOf } from "./implementers.mjs";
 import { hasHandle, listRuns } from "./runs.mjs";
 import { engineState } from "./state/index.mjs";
@@ -30,7 +30,8 @@ export function needsHandbackConsent(b, runs = []) {
 // Opens the card for the waiting events (once per issue while one is open). Returns the decision.
 export function holdForHandback(engine, b, prObj, events, now = engine.now()) {
   const st = engineState(engine);
-  const open = openDecisions(st).find((d) => isHandbackCard(d) && d.ref?.issue === b.issue);
+  // An answered card not yet applied still stands: a failed apply is retried next tick, and no second card opens.
+  const open = allDecisions(st).find((d) => isHandbackCard(d) && d.ref?.issue === b.issue && ["open", "answered"].includes(d.status));
   if (open) return open;
   const list = events.map((e) => `- ${e.kind} (${e.source}): ${firstLine(e.text) || "no text"}`).join("\n");
   const pr = prObj?.number ?? b.pr ?? null;
@@ -49,7 +50,10 @@ export function holdForHandback(engine, b, prObj, events, now = engine.now()) {
 // dispatchTurns: whether the waiting events of binding b are held for the maintainer. Opens the card (a dry run only says
 // so in out.refused). Not for a PR or issue that is Manual (admit refuses those itself), nor without an open PR.
 export function handbackHold(engine, snap, out, b, prObj, plan, now) {
-  if (!prObj || hasManualLabel(prObj) || hasManualLabel(snap.issues.find((i) => i.number === b.issue)) || !needsHandbackConsent(b, listRuns(engineState(engine)))) return false;
+  if (!needsHandbackConsent(b, listRuns(engineState(engine)))) return false;
+  // No snapshot: fail closed for a PR-bound binding (no card, no agent); the card opens once the snapshot shows the open PR.
+  if (!snap) return Boolean(b.pr);
+  if (!prObj || hasManualLabel(prObj) || hasManualLabel(snap.issues.find((i) => i.number === b.issue))) return false;
   if (engine.dryRun) out.refused.push({ job: { role: "implementer", issue: b.issue, pr: prObj.number, phase: plan.kind }, reasons: ["handback: no implementer agent from APM; a new one needs the maintainer"] });
   else holdForHandback(engine, b, prObj, plan.events, now);
   return true;
@@ -59,12 +63,16 @@ export function handbackHold(engine, snap, out, b, prObj, plan, now) {
 // new agent (an agent's start is not).
 export function postQueuedEvent(engine, job, now) {
   postEvent(engine.state, job.issue, eventFromJob(job), now);
-  if (!engine.dryRun && job.role === "implementer" && String(job.cause ?? "").startsWith("start") && sourceOf(job) === "maintainer") approveReplacement(engine.state, job.issue, "maintainer", now);
+  if (engine.dryRun || job.role !== "implementer" || !String(job.cause ?? "").startsWith("start") || sourceOf(job) !== "maintainer") return;
+  approveReplacement(engine.state, job.issue, "maintainer", now);
+  // The consent answers the open card now, so the same tick sends the turn.
+  dismissDecisions(engineState(engine), (d) => isHandbackCard(d) && d.ref?.issue === job.issue, "a maintainer started an agent", now);
 }
 
 // Dismisses the open cards whose situation is gone: its events no longer wait, the issue or PR is Manual, or either closed.
 export function dismissHandbackCards(engine, snap, now = engine.now()) {
   if (!snap) return [];
+  const runs = listRuns(engineState(engine));
   return dismissDecisions(engineState(engine), (d) => {
     if (!isHandbackCard(d)) return false;
     const issue = snap.issues.find((i) => i.number === d.ref?.issue);
@@ -72,9 +80,10 @@ export function dismissHandbackCards(engine, snap, now = engine.now()) {
     const pr = d.ref?.pr ? snap.prs.find((p) => p.number === d.ref.pr) : null;
     if (d.ref?.pr && (!pr || hasManualLabel(pr))) return true;
     const b = readBinding(engine.state, d.ref.issue);
+    if (!needsHandbackConsent(b, runs)) return true; // consent stands (a start, a retry, a bound agent)
     const waiting = new Set((b ? planTurn(b, pr?.headRefOid ?? null).events : []).map((e) => e.key));
     return !(d.context?.events ?? []).some((k) => waiting.has(k));
-  }, "the handed-back events no longer wait, or the work is Manual or closed", now);
+  }, "the handed-back events no longer wait, consent stands, or the work is Manual or closed", now);
 }
 
 // Carries out an answered card, each step recorded so a retry repeats none: comment, then (manual) the label and the drop,

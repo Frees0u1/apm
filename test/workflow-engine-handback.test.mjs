@@ -12,7 +12,7 @@ import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { enqueueJobs, tick } from "../workflow/lib/engine/tick.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { retryStall } from "../workflow/lib/engine/stalled.mjs";
-import { needsHandbackConsent } from "../workflow/lib/engine/handback.mjs";
+import { handbackHold, holdForHandback, needsHandbackConsent } from "../workflow/lib/engine/handback.mjs";
 import { applyHandbackAnswer, isHandbackCard } from "../workflow/lib/engine/handback.mjs";
 import { planItem } from "./plan-helper.mjs";
 
@@ -195,4 +195,37 @@ test("handback: a dry run says the events are held and writes no card", async (t
   const dry = await tick({ ...engine, dryRun: true });
   assert.match(dry.refused.find((r) => r.job.issue === 12).reasons.join(), /handback/);
   assert.deepEqual(cards(dir), []);
+});
+
+test("handback: a maintainer's start while the card is open is consent: the card is dismissed and the agent starts", async (t) => {
+  const { dir, engine, state, advance } = setup(t, { issues: [issue(12)], prs: [pr(30, 12, H1)] });
+  post(state, "v1", "revise", "verifier");
+  await tick(engine);
+  assert.equal(cards(dir).length, 1);
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 30, phase: "revise", cause: "start:alice@2026-12-06T10:01:00Z" }], T0);
+  advance(30_000);
+  const t2 = await tick(engine);
+  assert.deepEqual(cards(dir), []);
+  assert.ok(t2.started.some((s) => s.job.role === "implementer"));
+});
+
+test("handback: an answered card whose apply failed still stands; no second card opens", async (t) => {
+  const { dir, engine, state } = setup(t, { issues: [issue(12)], prs: [pr(30, 12, H1)] });
+  post(state, "v1", "revise", "verifier");
+  await tick(engine);
+  const [d] = cards(dir);
+  decisions.decide(dir, d.id, "new", { by: "alice" });
+  const b = impl.readBinding(state, 12);
+  const got = holdForHandback(engine, b, pr(30, 12, H1), b.inbox, T0);
+  assert.equal(got.id, d.id);
+  assert.equal(decisions.allDecisions(dir).filter(isHandbackCard).length, 1);
+});
+
+test("handback: without a snapshot a PR-bound binding with no consent is held, not started", () => {
+  const b = { issue: 12, pr: 30, agent: null, history: [], inbox: [] };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-handback-"));
+  const e = { dir, state: filesState(dir) };
+  assert.equal(handbackHold(e, null, { refused: [] }, b, undefined, { events: [] }, T0), true);
+  assert.equal(handbackHold(e, null, { refused: [] }, { ...b, pr: null }, undefined, { events: [] }, T0), false, "no PR: nothing to hold");
+  fs.rmSync(dir, { recursive: true, force: true });
 });
