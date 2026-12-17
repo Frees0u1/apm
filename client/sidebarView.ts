@@ -13,7 +13,7 @@ export function sidebarView(s: SidebarSummary | null, failed = false): SidebarVi
   const value = (n: number | undefined) => (n === undefined ? (failed ? "–" : "…") : String(n));
   const tile = (id: SidebarTile["id"], label: string, n: number | undefined): SidebarTile => ({ id, label, value: value(n), live: !!n });
   return {
-    status: known?.repos ? [engineOf(known), supervisorOf(known)]
+    status: known ? [engineOf(known), supervisorOf(known)]
       : [{ part: "Engine", text: failed ? "Unavailable" : value(undefined), tone: failed ? "error" : "unknown" }],
     tiles: [tile("decisions", "Decide", known?.decisions), tile("approve", "Approve", known?.toApprove), tile("running", "Running", known?.running)],
     today: [
@@ -25,6 +25,7 @@ export function sidebarView(s: SidebarSummary | null, failed = false): SidebarVi
 
 function engineOf({ repos, engine: { running, stopped, error } }: SidebarSummary): SidebarStatus {
   const part = "Engine";
+  if (!repos) return { part, text: "–", tone: "unknown" };
   if (error) return { part, text: `${error} error${error === 1 ? "" : "s"}`, tone: "error" };
   if (!stopped) return { part, text: "On", tone: "on" };
   return { part, text: running ? `${running}/${repos} on` : "Off", tone: "off" };

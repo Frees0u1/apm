@@ -135,13 +135,13 @@ export function markHeadsSeen(snap, prev) {
 }
 
 // True when an error from gh / GitHub API indicates a GraphQL or REST rate limit.
-// When each recent issue was opened: { <number>: epoch ms } of the last OPENED_MS. The query reads open issues only, so the
+// When each recent issue was opened: { <number>: epoch ms } of the last LOCAL_DAY_MS. The query reads open issues only, so the
 // times are carried over from the previous snapshot: an issue opened and closed the same day still counts.
-export const OPENED_MS = 26 * 3600_000; // a local day is 25 h long when daylight saving ends
+export const LOCAL_DAY_MS = 26 * 3600_000; // covers any local day: one is 25 h long when daylight saving ends
 export function markOpened(snap, prev) {
   const now = Date.parse(snap.at);
   const seen = { ...(prev?.repo === snap.repo ? prev.opened : null), ...Object.fromEntries(snap.issues.map((i) => [i.number, Date.parse(i.created_at)])) };
-  snap.opened = Object.fromEntries(Object.entries(seen).filter(([, t]) => t >= now - OPENED_MS));
+  snap.opened = Object.fromEntries(Object.entries(seen).filter(([, t]) => t >= now - LOCAL_DAY_MS));
   return snap;
 }
 

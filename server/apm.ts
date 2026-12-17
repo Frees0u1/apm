@@ -119,7 +119,10 @@ export function sidebarOf(items: { repo: string; read: Read; host: HostState | n
 // this one stays pending until the subscriber leaves. A failure rejects it: the client then hears the error.
 export function sidebarHandler(repos: () => Promise<string[]>, watch: ReturnType<typeof createApm>["watchSidebar"]) {
   return async ({ dayStart }: { dayStart: number }, { push, signal }: { push(event: SidebarSummary): Promise<void>; signal: AbortSignal }): Promise<void> => {
-    await watch(await repos(), dayStart, push, signal);
+    const list = await repos();
+    // An aborted signal fires no more event: a watch started now would never be cleaned up.
+    if (signal.aborted) return;
+    await watch(list, dayStart, push, signal);
     if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
   };
 }

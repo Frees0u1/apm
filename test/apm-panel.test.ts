@@ -772,6 +772,7 @@ test("sidebarView: the header names the engine's and the supervisor's state", ()
   assert.deepEqual(status({ engine: { running: 1, stopped: 1, error: 0 }, supervisor: { ...sup, idle: 2 } }), [["Engine", "1/2 on", "off"], ["Supervisor", "Idle", "off"]]);
   assert.deepEqual(status({ engine: { running: 0, stopped: 2, error: 0 }, supervisor: { ...sup, idle: 1, copilot: 1 } }), [["Engine", "Off", "off"], ["Supervisor", "1/2 copilot", "on"]]);
   assert.deepEqual(status({ engine: { running: 1, stopped: 0, error: 1 }, supervisor: { ...sup, autopilot: 1, offline: 1 } }), [["Engine", "1 error", "error"], ["Supervisor", "1/2 offline", "error"]]);
+  assert.deepEqual(status({ repos: 0, engine: { running: 0, stopped: 0, error: 0 }, supervisor: sup }), [["Engine", "–", "unknown"], ["Supervisor", "–", "unknown"]], "no repository is not loading");
   assert.deepEqual(status({ engine: { running: 0, stopped: 0, error: 2 }, supervisor: sup })[1], ["Supervisor", "–", "unknown"], "no panel could be read");
 });
 
@@ -801,18 +802,31 @@ function subscribeSidebar(handler: ReturnType<typeof sidebarHandler>) {
 test("sidebarHandler: the subscription stays open past a slow panel read and ends when the subscriber leaves", async () => {
   const f = fakes();
   const cli = f.deps.cli;
-  const apm = createApm({ ...f.deps, cli: async (...a) => { await new Promise((res) => setTimeout(res, 20)); return cli(...a); } });
+  let finishRead = () => {};
+  const slow = new Promise<void>((res) => { finishRead = res; });
+  const turn = () => new Promise((res) => setImmediate(res)); // every pending promise step runs first
+  const apm = createApm({ ...f.deps, cli: async (...a) => { await slow; return cli(...a); } });
   const s = subscribeSidebar(sidebarHandler(async () => ["acme/widgets"], apm.watchSidebar));
-  await new Promise((res) => setTimeout(res, 60));
-  assert.equal(s.got.closed, null, "still open after the first push");
+  await turn();
+  assert.equal(s.got.closed, null, "still open while the panel is read");
+  finishRead();
+  await turn();
   assert.equal(s.got.events.length, 1);
+  assert.equal(s.got.closed, null, "still open after the first push");
   f.outputs["engine panel --json"] = panel({ decisions: [decision("d-9")] });
   await apm.retry("acme/widgets", "r1");
-  await new Promise((res) => setTimeout(res, 60));
+  await turn();
   assert.equal((s.got.events.at(-1) as { decisions: number }).decisions, 1, "later changes still arrive");
   s.release();
   await s.ended;
   assert.equal(s.got.closed, "done");
+});
+
+test("sidebarHandler: a subscriber that left while the settings were read starts no watch", async () => {
+  let watched = 0;
+  const s = subscribeSidebar(sidebarHandler(async () => { await null; s.release(); return ["acme/widgets"]; }, async () => { watched++; }));
+  await s.ended;
+  assert.equal(watched, 0);
 });
 
 test("sidebarHandler: unreadable settings close the subscription with the error", async () => {
