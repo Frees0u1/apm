@@ -2,7 +2,7 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, inboxCount, partOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
+import { createApm, inboxCount, LAST_READ_MAX_MS, partOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
@@ -892,4 +892,166 @@ test("the supervisor schema accepts the provider and its reason, and an older pa
   const parse = (extra: object) => panelSchema.shape.supervisor.unwrap().unwrap().safeParse({ ...sup, ...extra });
   assert.equal(parse({ provider: "codex", providerReason: "balancer: codex: 90% headroom, load 0" }).success, true);
   assert.equal(parse({}).success, true);
+});
+
+// A new subscription gets the last good panel read at once, then the fresh one.
+function held() {
+  const f = fakes();
+  const clockAt = { now: NOW };
+  const cli = f.deps.cli;
+  let gate: Promise<void> | null = null;
+  let fail = false;
+  const hold = () => { let open = () => {}; gate = new Promise<void>((res) => { open = res; }); return () => { gate = null; open(); }; };
+  const deps: ApmDeps = {
+    ...f.deps, now: () => clockAt.now,
+    cli: async (...a) => { if (gate) await gate; if (fail) throw new Error("boom"); return cli(...a); },
+  };
+  return { f, deps, clockAt, hold, failing: (v: boolean) => { fail = v; } };
+}
+const settle = () => new Promise((res) => setTimeout(res, 10));
+
+test("apm server: a new subscription gets the last good read while the fresh read is held, then the fresh one; an equal event is not pushed twice (#950)", async () => {
+  const h = held();
+  const apm = createApm(h.deps);
+  const first = new AbortController();
+  await apm.watch("acme/widgets", "status", () => {}, first.signal);
+  first.abort();
+  h.clockAt.now += 4_000;
+  const release = h.hold();
+  h.f.outputs["engine panel --json"] = panel({ queue: 4 });
+  const got: EngineStatus[] = [];
+  const ctl = new AbortController();
+  const done = apm.watch("acme/widgets", "status", (e) => void got.push(e as EngineStatus), ctl.signal);
+  await settle();
+  assert.equal(got.length, 1, "the last read is pushed while the fresh read is held");
+  assert.equal(got[0].panel?.queue, 0);
+  release();
+  await done;
+  assert.equal(got.length, 2);
+  assert.equal(got[1].panel?.queue, 4, "the fresh read follows");
+  ctl.abort();
+  // An unchanged fresh read adds no second event.
+  const again: EngineStatus[] = [];
+  const ctl2 = new AbortController();
+  await apm.watch("acme/widgets", "status", (e) => void again.push(e as EngineStatus), ctl2.signal);
+  assert.equal(again.length, 1);
+  ctl2.abort();
+});
+
+test("apm server: a last read older than 10 minutes, and a failed read, are not pushed first (#950)", async () => {
+  const h = held();
+  const apm = createApm(h.deps);
+  await apm.read("acme/widgets", true);
+  h.clockAt.now += LAST_READ_MAX_MS + 1;
+  let release = h.hold();
+  const got: unknown[] = [];
+  const ctl = new AbortController();
+  void apm.watch("acme/widgets", "status", (e) => void got.push(e), ctl.signal);
+  await settle();
+  assert.equal(got.length, 0, "too old");
+  release();
+  await settle();
+  assert.equal(got.length, 1);
+  ctl.abort();
+
+  const h2 = held();
+  h2.failing(true);
+  const apm2 = createApm(h2.deps);
+  assert.ok((await apm2.read("acme/widgets", true)).error);
+  h2.failing(false);
+  h2.clockAt.now += 4_000;
+  release = h2.hold();
+  const got2: unknown[] = [];
+  const ctl2 = new AbortController();
+  void apm2.watch("acme/widgets", "status", (e) => void got2.push(e), ctl2.signal);
+  await settle();
+  assert.equal(got2.length, 0, "a failed read is no last read");
+  release();
+  ctl2.abort();
+});
+
+test("apm server: a failed read does not replace the last good read (#950)", async () => {
+  const h = held();
+  const apm = createApm(h.deps);
+  await apm.read("acme/widgets", true);
+  h.failing(true);
+  assert.ok((await apm.read("acme/widgets", true)).error);
+  h.failing(false);
+  h.clockAt.now += 4_000;
+  const release = h.hold();
+  const got: EngineStatus[] = [];
+  const ctl = new AbortController();
+  void apm.watch("acme/widgets", "status", (e) => void got.push(e as EngineStatus), ctl.signal);
+  await settle();
+  assert.equal(got.length, 1);
+  assert.equal(got[0].error, null);
+  release();
+  ctl.abort();
+});
+
+test("apm server: after a write no last read from before it is pushed, including a read that was running during it (#950)", async () => {
+  const h = held();
+  const apm = createApm(h.deps);
+  await apm.read("acme/widgets", true);
+  await apm.decide("acme/widgets", "d-0", "retry");
+  h.clockAt.now += 4_000;
+  let release = h.hold();
+  const got: unknown[] = [];
+  const ctl = new AbortController();
+  void apm.watch("acme/widgets", "status", (e) => void got.push(e), ctl.signal);
+  await settle();
+  assert.equal(got.length, 0, "the write dropped the last read");
+  release();
+  await settle();
+  ctl.abort();
+
+  // A read that starts before a write and ends after it.
+  const h2 = held();
+  const apm2 = createApm(h2.deps);
+  release = h2.hold();
+  const running = apm2.read("acme/widgets", true);
+  await settle();
+  const write = apm2.retry("acme/widgets", "r1");
+  release();
+  await running;
+  await write;
+  h2.clockAt.now += 4_000;
+  const release2 = h2.hold();
+  const got2: unknown[] = [];
+  const ctl2 = new AbortController();
+  void apm2.watch("acme/widgets", "status", (e) => void got2.push(e), ctl2.signal);
+  await settle();
+  assert.equal(got2.length, 0, "a read from before the write is not the last read");
+  release2();
+  ctl2.abort();
+});
+
+test("watchSidebar: pushes the last reads at once when every repository has one, and waits for the fresh reads when one has none (#950)", async () => {
+  const h = held();
+  const apm = createApm({ ...h.deps, checkoutOf: async (repo) => `/src/${repo.split("/")[1]}` });
+  await apm.read("acme/widgets", true);
+  await apm.read("acme/gadgets", true);
+  h.clockAt.now += 4_000;
+  let release = h.hold();
+  const got: unknown[] = [];
+  const ctl = new AbortController();
+  void apm.watchSidebar(["acme/widgets", "acme/gadgets"], DAY, (e) => void got.push(e), ctl.signal);
+  await settle();
+  assert.equal(got.length, 1, "both have a last read");
+  release();
+  await settle();
+  assert.equal(got.length, 1, "the equal fresh summary is not pushed again");
+  ctl.abort();
+
+  h.clockAt.now += 4_000;
+  release = h.hold();
+  const got2: unknown[] = [];
+  const ctl2 = new AbortController();
+  void apm.watchSidebar(["acme/widgets", "acme/other"], DAY, (e) => void got2.push(e), ctl2.signal);
+  await settle();
+  assert.equal(got2.length, 0, "acme/other has no last read");
+  release();
+  await settle();
+  assert.equal(got2.length, 1);
+  ctl2.abort();
 });

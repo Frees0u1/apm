@@ -35,6 +35,8 @@ export type Part = "status" | "inbox" | "runs" | "runtime";
 
 // A panel read is shared by the four subscriptions for this long; they push again every PUSH_MS while open.
 export const READ_TTL_MS = 3_000;
+// A new subscription gets the last good read first only when it ended at most this long ago.
+export const LAST_READ_MAX_MS = 600_000;
 export const PUSH_MS = 10_000;
 
 import { ZodError } from "zod";
@@ -131,12 +133,31 @@ export function createApm(deps: ApmDeps) {
   const reads = new Map<string, { at: number; value: Promise<Read>; done: boolean }>();
   const listeners = new Map<string, Set<() => void>>();
 
+  // The last good read per repository (no error), with the time it ended. A new subscription gets it at once while the fresh
+  // read runs. A write drops it and bumps the repository's write count, so a read that started before the write never
+  // becomes the last read when it ends after it.
+  const lastGood = new Map<string, { at: number; value: Read }>();
+  const writes = new Map<string, number>();
+  const drop = (repo: string) => {
+    writes.set(repo, (writes.get(repo) ?? 0) + 1);
+    lastGood.delete(repo);
+  };
+  const usable = (repo: string): { at: number; value: Read } | null => {
+    const hit = lastGood.get(repo);
+    return hit && deps.now() - hit.at <= LAST_READ_MAX_MS ? hit : null;
+  };
+
   function read(repo: string, fresh = false): Promise<Read> {
     const hit = reads.get(repo);
     if (hit && (!hit.done || (!fresh && deps.now() - hit.at < READ_TTL_MS))) return hit.value;
     const entry = { at: deps.now(), done: false, value: load(repo) };
+    const before = writes.get(repo) ?? 0;
     reads.set(repo, entry);
-    void entry.value.finally(() => { entry.done = true; entry.at = deps.now(); });
+    void entry.value.then((r) => {
+      entry.done = true;
+      entry.at = deps.now();
+      if (!r.error && (writes.get(repo) ?? 0) === before) lastGood.set(repo, { at: entry.at, value: r });
+    });
     return entry.value;
   }
   // The last panel output per repository: byte-equal output is not parsed again.
@@ -160,6 +181,7 @@ export function createApm(deps: ApmDeps) {
   }
   const changed = (repo: string) => {
     reads.delete(repo);
+    drop(repo);
     for (const fn of listeners.get(repo) ?? []) fn();
   };
 
@@ -168,14 +190,16 @@ export function createApm(deps: ApmDeps) {
     await deps.checkRepo(repo);
     let timer: unknown = null;
     let last = "";
-    const send = async (fresh = false) => {
-      if (signal.aborted) return;
-      const r = await read(repo, fresh);
-      const event = partOf(repo, part, r, deps.host(repo), deps.now());
+    const emit = async (r: Read, now: number) => {
+      const event = partOf(repo, part, r, deps.host(repo), now);
       const key = JSON.stringify({ ...event, at: undefined });
       if (key === last || signal.aborted) return;
       last = key;
       await Promise.resolve(push(event)).catch(() => {});
+    };
+    const send = async (fresh = false) => {
+      if (signal.aborted) return;
+      await emit(await read(repo, fresh), deps.now());
     };
     const loop = () => {
       timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), PUSH_MS);
@@ -188,6 +212,9 @@ export function createApm(deps: ApmDeps) {
       set.delete(onChange);
       if (timer) deps.clearTimer(timer);
     });
+    // The last good read first, with its own time; the fresh read follows.
+    const prior = usable(repo);
+    if (prior) await emit(prior.value, prior.at);
     await send();
     loop();
   }
@@ -197,14 +224,16 @@ export function createApm(deps: ApmDeps) {
   async function watchSidebar(repos: string[], dayStart: number, push: (event: SidebarSummary) => Promise<void> | void, signal: AbortSignal) {
     let timer: unknown = null;
     let last = "";
-    const send = async (fresh = false) => {
-      if (signal.aborted) return;
-      const items = await Promise.all(repos.map(async (repo) => ({ repo, read: await read(repo, fresh), host: deps.host(repo) })));
+    const emit = async (items: { repo: string; read: Read; host: HostState | null }[]) => {
       const event = sidebarOf(items, dayStart);
       const key = JSON.stringify(event);
       if (key === last || signal.aborted) return;
       last = key;
       await Promise.resolve(push(event)).catch(() => {});
+    };
+    const send = async (fresh = false) => {
+      if (signal.aborted) return;
+      await emit(await Promise.all(repos.map(async (repo) => ({ repo, read: await read(repo, fresh), host: deps.host(repo) }))));
     };
     const loop = () => {
       timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), PUSH_MS);
@@ -221,12 +250,16 @@ export function createApm(deps: ApmDeps) {
       for (const set of sets) set.delete(onChange);
       if (timer) deps.clearTimer(timer);
     });
+    // The last good reads first, only when every repository has a usable one; otherwise wait for the fresh reads.
+    const priors = repos.map((repo) => ({ repo, prior: usable(repo) }));
+    if (priors.every((p) => p.prior)) await emit(priors.map((p) => ({ repo: p.repo, read: p.prior!.value, host: deps.host(p.repo) })));
     await send();
     loop();
   }
 
   // A write: the repository is selected, the checkout exists, and the CLI runs with the maintainer's login.
   async function writeIn(repo: string, checkout: string, args: string[]): Promise<{ ok: true; message: string }> {
+    drop(repo);
     const by = await deps.login();
     try {
       const out = await deps.cli(checkout, [...args, "--by", by]);
