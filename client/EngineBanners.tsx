@@ -3,7 +3,7 @@ import { Text, View } from "react-native";
 import { engineHeader, type EngineStatus } from "../shared/contracts";
 import { Banner, Btn, IconButton, MONO, useUi } from "./kit";
 import { useNow } from "./useNow";
-import { radius, space, type } from "./tokens";
+import { optical, radius, space, type } from "./tokens";
 
 export interface BannerAct {
   act(key: string, fn: () => Promise<unknown>, ok?: string): void;
@@ -34,7 +34,7 @@ export function EngineBanners({ data, a, repo, onCreateSupervisor }: { data: Eng
         return (
           <View key={f.id} accessibilityRole="alert" style={{ borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.card, paddingHorizontal: space[3], paddingVertical: space[2], gap: space[2], flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center" }}>
             <View style={{ flexDirection: "row", gap: space[2], alignItems: "flex-start", flex: compact ? undefined : 1 }}>
-              <View style={{ paddingTop: 2 }}>
+              <View style={{ paddingTop: optical }}>
                 <Icon name="TriangleAlert" size={16} color={c.statusWarning} />
               </View>
               <View style={{ flex: 1, gap: space[1] }}>

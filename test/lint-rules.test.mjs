@@ -379,3 +379,53 @@ test("apm/no-state-fs is silent on worktree, outbox and .git paths and inside th
 test("eslint-suppressions.json holds no apm/no-state-fs entry", () => {
   assert.doesNotMatch(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"), /no-state-fs/);
 });
+
+test("eslint-suppressions.json holds no apm/no-style-literal entry", () => {
+  assert.doesNotMatch(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"), /no-style-literal/);
+});
+
+// apm/no-style-literal: client/ takes radius, font size, line height, gap, padding and margin from client/tokens.ts.
+const styleLiteral = async (code, file = "client/Agents.tsx") =>
+  (await messages(code, file)).filter((m) => m.ruleId === "apm/no-style-literal");
+
+test("no-style-literal reports a plain, negative, conditional, added and JSX-prop literal", async () => {
+  assert.equal((await styleLiteral("export const a = { borderRadius: 6 };\n")).length, 1, "plain");
+  assert.equal((await styleLiteral("export const a = { marginTop: -4 };\n")).length, 1, "negative");
+  assert.equal((await styleLiteral("export const a = (c: boolean) => ({ gap: c ? 12 : 8 });\n")).length, 2, "both branches");
+  assert.equal((await styleLiteral("export const a = (c: boolean) => ({ padding: c && 8 });\n")).length, 1, "logical");
+  assert.equal((await styleLiteral("export const a = (s: number[]) => ({ paddingLeft: s[2] + 2 });\n")).length, 1, "added to a token");
+  assert.equal((await styleLiteral("export const a = <Row gap={8} fontSize={13} />;\n", "client/Agents.tsx")).length, 2, "JSX props");
+  assert.equal((await styleLiteral("export const a = { paddingHorizontal: 10, rowGap: 4, lineHeight: 18 };\n")).length, 3, "variants");
+});
+
+test("no-style-literal lets 0, tokens, ratios, other keys and the exempt file pass", async () => {
+  assert.deepEqual(await styleLiteral("export const a = { padding: 0, gap: space[2], borderRadius: size / 2 };\n"), []);
+  assert.deepEqual(await styleLiteral("export const a = { width: 36, height: 44, borderWidth: 1, fontWeight: 600 };\n"), []);
+  assert.deepEqual(await styleLiteral("export const a = (c: boolean) => ({ gap: space[c ? 2 : 3] });\n"), []);
+  assert.deepEqual(await styleLiteral("export const a = { borderRadius: 6 };\n", "client/tokens.ts"), []);
+  assert.deepEqual(await styleLiteral("export const a = { borderRadius: 6 };\n", "server/x.mjs"), []);
+});
+
+test("no-style-literal accepts a disable comment with a reason", async () => {
+  const ok = "export const a = { fontSize: 16 }; // eslint-disable-line apm/no-style-literal -- stops iOS zoom on focus\n";
+  assert.deepEqual(await styleLiteral(ok), []);
+  const bare = "export const a = { fontSize: 16 }; // eslint-disable-line apm/no-style-literal\n";
+  assert.ok((await messages(bare, "client/Agents.tsx")).some((m) => m.ruleId === "apm/disable-needs-reason"), "a disable with no reason fails");
+});
+
+test("no-style-literal reports a number times a token and two numbers, and lets a ratio of a variable pass", async () => {
+  assert.equal((await styleLiteral("export const a = { padding: space[2] * 1.25 };\n")).length, 1, "token times number");
+  assert.equal((await styleLiteral("export const a = { gap: 2 * space[2] };\n")).length, 1, "number times token");
+  assert.equal((await styleLiteral("export const a = { gap: 5 * 2 };\n")).length, 2, "two numbers");
+  assert.deepEqual(await styleLiteral("export const a = (size: number) => ({ borderRadius: size * 0.5, gap: size / 2 });\n"), []);
+});
+
+test("no-style-literal covers the logical corners and the block and inline variants", async () => {
+  for (const key of ["borderStartStartRadius", "borderStartEndRadius", "borderEndStartRadius", "borderEndEndRadius"]) {
+    assert.equal((await styleLiteral(`export const a = { ${key}: 5 };\n`)).length, 1, key);
+  }
+  for (const key of ["paddingBlock", "paddingInline", "paddingBlockStart", "paddingInlineEnd", "marginBlock", "marginInlineStart"]) {
+    assert.equal((await styleLiteral(`export const a = { ${key}: 10 };\n`)).length, 1, key);
+  }
+  assert.deepEqual(await styleLiteral("export const a = { width: 10, paddingInline: 0 };\n"), []);
+});

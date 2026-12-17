@@ -54,7 +54,7 @@ export function BreakdownLine({ breakdown }: { breakdown: NonNullable<Issue["bre
   return (
     <View accessible accessibilityLabel={`Task breakdown: ${breakdown.done} of ${breakdown.total} child issues closed`} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
       <Chip label="Task breakdown" />
-      <Text style={{ fontSize: type.caption.fontSize, lineHeight: 15, color: c.foregroundMuted }}>{breakdown.done}/{breakdown.total}</Text>
+      <Text style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, color: c.foregroundMuted }}>{breakdown.done}/{breakdown.total}</Text>
     </View>
   );
 }

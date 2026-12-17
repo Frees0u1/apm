@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { lift, radius, space, tabStep, type } from "../client/tokens.ts";
+import { lift, optical, radius, space, tabStep, type } from "../client/tokens.ts";
 
 // docs/design.md "Design direction" and 1.2.
 test("tokens: spacing is a 4-point scale", () => {
   assert.deepEqual(Object.values(space), [4, 8, 12, 16, 20, 24, 32]);
+});
+
+test("tokens: the one off-scale gap is the 2 px optical gap, outside the scale", () => {
+  assert.equal(optical, 2);
+  assert.ok(!Object.values(space).includes(optical as never));
 });
 
 test("tokens: four radii and the compact sheet top", () => {

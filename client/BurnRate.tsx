@@ -3,7 +3,7 @@
 import { Text, View } from "react-native";
 import { useEngineStatus } from "./Apm";
 import { TABULAR, useUi } from "./kit";
-import { radius, type } from "./tokens";
+import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 import { burnRate, worstBand, type BurnTone, type ProviderBurn } from "../shared/burn-rate.ts";
 import { clock } from "../shared/panel.ts";
@@ -23,12 +23,12 @@ export function BurnRateChip({ repo, dotOnly }: { repo: string; dotOnly?: boolea
   const tone = (t: BurnTone) => c[TONE[t]];
   return (
     <View accessible accessibilityLabel={`Quota burn rate: ${rows.map((r) => label(r, now)).join("; ")}`}
-      style={{ height, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: c.surface0 }}>
+      style={{ height, paddingHorizontal: space[2] + optical, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[2], backgroundColor: c.surface0 }}>
       {dotOnly ? (
-        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tone(worstBand(rows)) }} />
+        <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: tone(worstBand(rows)) }} />
       ) : rows.map((r) => (
-        <View key={r.provider} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: tone(r.band) }} />
+        <View key={r.provider} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: tone(r.band) }} />
           <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{r.provider} {r.window}</Text>
           <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: tone(r.band), fontVariant: TABULAR }}>{Math.round(r.projectedPercent)}%</Text>
         </View>
