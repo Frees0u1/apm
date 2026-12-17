@@ -20,6 +20,7 @@ import { enqueueJobs, readQueue } from "./tick.mjs";
 import { agentProject } from "./agent-projects.mjs";
 import { ensureCheckout } from "./checkouts.mjs";
 import { filesState } from "./state/index.mjs";
+import { defaultGit, findIssueWorktree, reuseText, worktreeLeftovers } from "./worktrees.mjs";
 
 // The roles `apm-flow start` can ask for, and what its <n> names for each. Only roles with a report envelope (ROUTES):
 // the engine could not collect any other role's report.
@@ -71,8 +72,14 @@ export function queueStart(dir, job, now = Date.now()) {
 //   a PR:                     { mode: "checkout-pr", prNumber }
 //   the issue branch exists:  { mode: "checkout-branch", branch }
 //   otherwise:                { mode: "branch-off", newBranch }   (a new implementation)
-export function worktreeFor(job, config, { branchExists = () => false } = {}) {
+//   a worktree already holds the issue branch: { mode: "existing", path, branch }: the session starts in that folder and
+//     no checkout is requested (first, whatever the PR). The primary checkout holding it returns { key, blocked }: no agent
+//     starts there.
+export function worktreeFor(job, config, { branchExists = () => false, findWorktree = () => null } = {}) {
   const key = job.issue ? `issue-${job.issue}` : `pr-${job.pr}`;
+  const held = job.role === "implementer" && job.issue ? findWorktree(job.issue) : null;
+  if (held?.kind === "linked") return { key, spec: { mode: "existing", path: held.path, branch: held.branch } };
+  if (held?.kind === "primary") return { key, spec: null, blocked: `branch ${held.branch} is checked out in the primary checkout, so no agent starts there. Switch the primary checkout to another branch (for example the default branch), then answer Retry.` };
   if (job.pr) return { key, spec: { mode: "checkout-pr", prNumber: job.pr } };
   const branch = branchFor(config.branchPrefix, job.issue);
   return { key, spec: branchExists(branch) ? { mode: "checkout-branch", branch } : { mode: "branch-off", newBranch: branch } };
@@ -118,6 +125,7 @@ function taskLines(job, config) {
         `Use the apm-work-issue skill and run its "${(job.phase ?? "implement") === "implement" ? "implement" : "revise"}" phase for ${target(job)}.`,
         `You are in this issue's worktree${branch ? ` on branch ${branch}` : ""}. Do not switch the branch of the primary checkout.`,
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
+        ...(job.reused ? ["", ...reuseText(job.reused)] : []),
         ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? [
           "",
           "Before reporting `awaiting-approval`, run this advisory preflight on the PR you are handing over:",
@@ -256,7 +264,7 @@ export function rolePrompt(job, run, config) {
 
 // The launcher the engine host plugs into the engine: { backend, build(job, decision, run) }. deps: branchExists
 // (default: git in config.root), snapshot() (default: the engine's cached snapshot, for the title).
-export function createLauncher(config, dir, { state = filesState(dir), backend = "paseo", branchExists = gitBranchExists(config.root), snapshot = () => readSnapshot(dir), checkout = ensureCheckout } = {}) {
+export function createLauncher(config, dir, { state = filesState(dir), backend = "paseo", branchExists = gitBranchExists(config.root), findWorktree = (issue) => findIssueWorktree(defaultGit, config.root, config.branchPrefix, issue), readLeftovers = (folder) => worktreeLeftovers(defaultGit, folder), snapshot = () => readSnapshot(dir), checkout = ensureCheckout } = {}) {
   return {
     backend,
     build(job, decision, run) {
@@ -269,10 +277,20 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         // Prepare the detached checkout before building the prompt so a failed checkout never builds or starts a run.
         cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head: expectedHead, base: snap?.defaultBranch || "main" } : { branch: snap?.defaultBranch || "main" });
       }
+      // The implementer's worktree: the one stored on the create intent when this is a retried create (the same source as
+      // the first attempt, whatever git lists now), else the lookup. A reused folder's leftovers are read before any file is
+      // written there.
+      let wt = null;
+      let reused = null;
+      if (job.role === "implementer") {
+        const stored = run?.startIntent?.worktree;
+        wt = stored ? { key: stored.key, spec: stored.spec } : worktreeFor(job, config, { branchExists, findWorktree });
+        if (wt.spec?.mode === "existing") reused = { path: wt.spec.path, branch: wt.spec.branch, ...readLeftovers(wt.spec.path) };
+      }
       const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)) } : null;
       const common = {
         prompt: rolePrompt({
-          ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}),
+          ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(reused ? { reused } : {}),
           handoverPreflight: run?.handoverExperiment?.arm === "preflight",
           stablePromptPrefix: run?.promptLayoutExperiment?.arm === "stable-prefix",
         }, run.run, config),
@@ -287,8 +305,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         common.workspaceTitle += ` · ${job.role}${job.role === "reviewer" && job.review ? ` ${job.review.slot + 1}` : ""}`;
         return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo) };
       }
-      const wt = worktreeFor(job, config, { branchExists });
-      return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key };
+      return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, ...(wt.blocked ? { blocked: wt.blocked } : {}), ...(reused ? { reused } : {}) };
     },
   };
 }
