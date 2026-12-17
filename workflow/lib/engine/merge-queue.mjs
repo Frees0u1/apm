@@ -6,7 +6,7 @@ import { verifierMismatchStallKey } from "./delivery.mjs";
 import { readStalls } from "./stalls.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { readBinding } from "./implementers.mjs";
-import { duplicateOf, prLink } from "./link.mjs";
+import { duplicateOf, manualWaiver, prLink } from "./link.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { CHECKS_GRACE_MS, ciState } from "./snapshot.mjs";
 import { openDecisions } from "./decisions.mjs";
@@ -138,6 +138,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const outside = !n;
     const link = outside ? prLink(pr, snap, config) : null;
     const linkedBy = link?.via === "closes" ? "closes" : null;
+    const manual = outside && manualWaiver(pr, snap);
     const rec = records[String(pr.number)];
     const sync = syncOf(rec, pr);
     // A head that appeared after the sync request, before the merge step confirmed it as GitHub's own: still the sync, so
@@ -232,7 +233,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const entry = {
       pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
       verdictAt: vInfo?.at ?? null, verdictRun: vInfo?.run ?? null,
-      outside, linkedBy, linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
+      outside, linkedBy, ...(manual ? { manual: true } : {}), linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
       decision: (["verifier-needs-user", "refused"].includes(code) || stuck
         ? openDecisions(engineState(engine)).find((d) => d.kind === "ask" && d.target === `pr-${pr.number}`)?.id
         : code === "implementer-needs-user" && n
@@ -346,7 +347,7 @@ export function formatMergeQueue(q, now = Date.now()) {
   for (const e of q.prs || []) {
     const approved = e.approvedHead ? ` approved ${short(e.approvedHead)}${e.approvedBy ? ` by ${e.approvedBy}` : ""}` : "";
     const retry = e.attempts ? ` attempt ${e.attempts}/${MERGE_ATTEMPTS}${e.until ? ` until ${e.until}` : ""}` : "";
-    const outside = e.outside ? ` [outside APM: ${e.linkedBy === "closes" ? `verifier via #${e.linkedIssue}` : "no implementer, no verifier"}]` : "";
+    const outside = e.outside ? ` [outside APM: ${e.linkedBy === "closes" && !e.manual ? `verifier via #${e.linkedIssue}` : "no implementer, no verifier"}]` : "";
     const dup = e.duplicateOf?.length ? ` [duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}]` : "";
     const step = e.step ? ` [step ${e.step.n}/${e.step.of}: ${e.step.doing}]` : "";
     lines.push(`  ${e.position ? `${e.position}. ` : ""}PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}${step}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}${outside}${dup}`);

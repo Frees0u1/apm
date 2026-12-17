@@ -104,6 +104,18 @@ test("maintainerJobs: skips Manual issues and PRs for approve, feedback, design-
   assert.deepEqual(jobs, []);
 });
 
+test("pendingReviewJobs (#587): no verifier for a Manual PR outside the branch scheme or one closing a Manual issue", () => {
+  const SHA = "b".repeat(40);
+  const snap = {
+    issues: [{ number: 1, labels: [{ name: "Manual" }] }, { number: 2, labels: [] }],
+    prs: [
+      { number: 30, isDraft: false, headRefName: "fix/a", headRefOid: SHA, labels: [{ name: "PendingReview" }], closes: [1], comments: [], complete: true },
+      { number: 31, isDraft: false, headRefName: "fix/b", headRefOid: SHA, labels: [{ name: "PendingReview" }, { name: "Manual" }], closes: [2], comments: [], complete: true },
+    ],
+  };
+  assert.deepEqual(pendingReviewJobs({ config }, snap, []), []);
+});
+
 test("pendingReviewJobs: skips PRs carrying Manual or linked to a Manual issue", () => {
   const SHA = "b".repeat(40);
   const snap = {

@@ -133,7 +133,8 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   const verdict = verifiedFor(items, pr.headRefOid, config) ?? sync?.verdict ?? null;
   if (verdict === "fail") return no("verifier-fail", `the verifier failed head ${short(pr.headRefOid)}`);
   if (verdict === "needs-user") return no("verifier-needs-user", "the verifier asked the maintainer");
-  // A PR linked only by a closing reference (link.mjs) never merges on an approval alone: it needs a verdict on its head.
+  // A PR linked only by a closing reference (link.mjs) never merges on an approval alone: it needs a verdict on its head,
+  // unless it is Manual or closes only Manual issues (no verifier runs for those; a fail above still holds).
   if (!verdict && snap && closesOpenIssue(pr, snap, config)) return no("no-verdict", `no verifier verdict on head ${short(pr.headRefOid)} yet (outside APM, closes an open issue)`, true);
   const ci = ciState(pr);
   if (ci === "red") return no("checks-red", `checks failed on head ${short(pr.headRefOid)}`);
