@@ -7,6 +7,7 @@
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
 import path from "node:path";
 import { awkRead as awkReadOf } from "./broker-awk.mjs";
+import { bareAssignment, fileUrlInTree, followPlain, isUrlWord, looseSafe, setsEnvironment } from "./broker-vars.mjs";
 import { figmaUpload } from "./broker-figma.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
 import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
@@ -344,7 +345,7 @@ function subValue(inner, ctx) {
 
 // A part with its substitutions and known variables resolved. extras collects the inner commands; scope the variables
 // holding a worktree path.
-function resolve(part, ctx, scope, extras, depth, vars, free) {
+function resolve(part, ctx, scope, extras, depth, vars, free, plainOk) {
   let p = part;
   if (part.subs.length) {
     const values = part.subs.map(({ text, proc }) => {
@@ -373,18 +374,21 @@ function resolve(part, ctx, scope, extras, depth, vars, free) {
       p = { ...part, hasSubstitution: false, words: part.words.map(fill), env: part.env.map((e) => ({ ...e, value: fill(e.value) })) };
     } else p ={ ...part, words: part.words.map(text), env: part.env.map((e) => ({ ...e, value: text(e.value) })) };
   }
-  if (!p.hasSubstitution && !part.subs.length && !scope.size) return p;
+  const bare = vars && plainOk && bareAssignment(part);
+  if (!p.hasSubstitution && !part.subs.length && !scope.size && !bare) return p;
   if (vars && scope.size) {
     // A variable stands for its path in an assignment value, and in a word only when the program takes paths and every
-    // reference to it in the part is inside double quotes (unquoted, the value is split into words and globbed).
+    // reference is in double quotes (unquoted: split, globbed) or its value is a plain one without such characters.
     const seen = {};
     for (const w of p.words.slice(1)) for (const m of w.matchAll(REF)) seen[m[1] ?? m[2]] = (seen[m[1] ?? m[2]] ?? 0) + 1;
-    const inWord = (m, a, b) => ((takesPaths(p) && seen[a ?? b] === (part.qrefs[a ?? b] ?? 0)) ? scope.get(a ?? b) ?? m : m);
+    const inWord = (m, a, b) => ((takesPaths(p) && (seen[a ?? b] === (part.qrefs[a ?? b] ?? 0) || (scope.has(`plain:${a ?? b}`) && looseSafe(scope.get(a ?? b) ?? "")))) ? scope.get(a ?? b) ?? m : m);
     p = { ...p, words: p.words.map((w, i) => (i ? w.replace(REF, inWord) : w)), env: p.env.map((e) => ({ ...e, value: e.value.replace(REF, (m, a, b) => scope.get(a ?? b) ?? m) })) };
   }
   if (!p.words.length && p.env.length && part.subs.length && !p.hasSubstitution && !p.redirects.length && p.env.every((e) => !expands(e.value.replace(MARK, "")))) p = { ...p, assignOnly: true };
+  if (bare) return followPlain(part, p, ctx, scope, free, (n) => LOADER_ENV.test(n) || PROGRAM_ENV.test(n));
   if (vars) {
     for (const e of p.env) {
+      scope.delete(`plain:${e.name}`);
       if (p.assignOnly && part.subs.length && !/[\s"'`$]/.test(e.value) && e.value && free(e.name)) scope.set(e.name, e.value);
       else scope.delete(e.name);
     }
@@ -468,7 +472,7 @@ function prepare(command, ctx, scope = new Map(), depth = 0) {
   if (!vars) own.clear();
   // No part may name the variable other than as `$B` or `${B}`: `read B`, `mapfile B`, `B+=x`, `$((B=5))` assign it too.
   const free = (name) => !top.some((p) => [...p.words, ...p.env.map((e) => e.value)].some((w) => new RegExp(`\\b${name}\\b`).test(w.replace(REF, (m, a, b) => ((a ?? b) === name ? "" : m)))));
-  const parts = top.map((p) => resolve(p, ctx, own, extras, depth, vars, free));
+  const parts = top.map((p) => resolve(p, ctx, own, extras, depth, vars, free, !setsEnvironment(top)));
   // A pipeline into `xargs sh -c` whose script is all reads: its commands are judged as units, and the xargs stage is marked.
   const script = tree.kind === "pipeline" && tree.ops.length === 1 && tree.ops[0] === "|" ? xargsScript(top, ctx, depth) : null;
   if (script) {
@@ -694,6 +698,7 @@ function isLocal(part, all, ctx) {
     if (i === 0) continue;
     if (inlineCode(words, i)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it
     if (i === script && kitScript(w, ctx)) continue;
+    if (script && kitScript(words[script], ctx) && isUrlWord(w)) { if (fileUrlInTree(w, ctx.worktree)) continue; return false; }
     if (w.includes("~") || (!literal[i] && expands(w))) return false;
     if ((w.includes("/") || w.startsWith(".")) && !w.startsWith("-") && !tree(w, literal[i])) return false;
     // The value of `key=value` or `--opt=value` is a path too (`of=/etc/hosts`, `DESTDIR=/`).

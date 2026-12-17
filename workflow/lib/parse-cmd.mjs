@@ -230,7 +230,7 @@ function simple(tokens) {
     subs.push(...t.subs);
     if (!words.length && ASSIGN.test(t.word)) {
       const eq = t.word.indexOf("=");
-      env.push({ name: t.word.slice(0, eq), value: t.word.slice(eq + 1) });
+      env.push({ name: t.word.slice(0, eq), value: t.word.slice(eq + 1), quoted: t.quoted });
       continue;
     }
     for (const [k, v] of Object.entries(t.qrefs)) qrefs[k] = (qrefs[k] ?? 0) + v;
