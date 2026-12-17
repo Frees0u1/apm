@@ -376,7 +376,7 @@ export function Card({ children, outlined, board }: { children: ReactNode; outli
   const border = outlined ? 2 : 1;
   const box: ViewStyle = board
     ? { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, paddingVertical: space[3] + optical - border, paddingHorizontal: space[4] - border, gap: space[2] }
-    : { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, padding: outlined ? space[3] : space[3], gap: space[2] };
+    : { backgroundColor: c.surface1, borderRadius: radius.card, borderWidth: border, borderColor: outlined ? c.accent : c.border, padding: space[3], gap: space[2] };
   if (!board) return <View style={box}>{children}</View>;
   // Native has no hover: a plain View. On web the Pressable only reports hover; "inherit" keeps the drag cursor of the Draggable around it.
   if (Platform.OS !== "web") return <View style={box}>{children}</View>;

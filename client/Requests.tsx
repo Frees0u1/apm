@@ -421,7 +421,7 @@ function ComposeBody(p: {
             const k = e.nativeEvent as unknown as { key: string; metaKey?: boolean; ctrlKey?: boolean };
             if (!compact && k.key === "Enter" && (k.metaKey || k.ctrlKey)) p.onSendNow();
           }}
-          style={{ minHeight: compact ? 120 : 132, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize, lineHeight: compact ? type.title.lineHeight : type.title.lineHeight, color: c.foreground, padding: 0,
+          style={{ minHeight: compact ? 120 : 132, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize, lineHeight: type.title.lineHeight, color: c.foreground, padding: 0,
             ...(Platform.OS === "web" ? { outlineStyle: "none" } as object : {}) }} />
         <Thumbnails images={p.images} onRemove={p.onRemoveImage} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
