@@ -62,16 +62,20 @@ function lex(src) {
   // single: the word is exactly one single-quoted segment, with nothing unquoted or double-quoted next to it.
   // plain: the word is exactly one double-quoted segment in which nothing expands (no unescaped `$`, no backtick), so
   // the shell passes its text unchanged; an escaped `\$`, `\"`, `\\` or `` \` `` is fine.
-  const flags = { sub: false, brace: false, quoted: false, single: false, plain: false };
+  // qpre: a quote or escape came before the first `=` (`"X=1"` is a command name, not an assignment); eq: an unquoted `=` was read.
+  const flags = { sub: false, brace: false, quoted: false, single: false, plain: false, qpre: false, eq: false };
   let subs = [];
   let qrefs = {}; // variables referenced inside double quotes: name -> count
+  let urefs = {}; // the same for unquoted references
+  const quote = () => { flags.quoted = true; if (!flags.eq) flags.qpre = true; };
   let count = 0;
   const push = () => {
-    if (word !== null) tokens.push({ word, ...flags, subs, qrefs });
+    if (word !== null) tokens.push({ word, ...flags, subs, qrefs, urefs });
     word = null;
     subs = [];
     qrefs = {};
-    flags.sub = flags.brace = flags.quoted = flags.single = flags.plain = false;
+    urefs = {};
+    flags.sub = flags.brace = flags.quoted = flags.single = flags.plain = flags.qpre = flags.eq = false;
   };
   const addSub = (i, quoted = false, proc = false) => {
     const e = subEnd(src, i);
@@ -87,14 +91,14 @@ function lex(src) {
       const end = src.indexOf("'", i + 1);
       if (end < 0) return null;
       const first = word === null;
-      flags.quoted = true;
+      quote();
       add(src.slice(i + 1, end));
       flags.single = first;
       i = end;
     } else if (c === '"') {
       const first = word === null;
       let expands = false;
-      flags.quoted = true;
+      quote();
       add("");
       for (i++; i < src.length && src[i] !== '"'; i++) {
         if (src[i] === "$" || src[i] === "`") expands = true;
@@ -113,7 +117,7 @@ function lex(src) {
       flags.plain = first && !expands;
     } else if (c === "\\") {
       if (i + 1 >= src.length) return null;
-      flags.quoted = true;
+      quote();
       if (src[i + 1] !== "\n") add(src[i + 1]);
       i++;
     } else if (c === "$" && arithEnd(src, i) > 0) {
@@ -141,6 +145,10 @@ function lex(src) {
       if (/^\d+$/.test(word ?? "") || word === "&") { op = word + op; word = null; } else push();
       while (/\d/.test(src[i + 1] || "") && op.endsWith("&")) op += src[++i];
       tokens.push({ op });
+    } else if (c === "$" && /^\$(?:\{\w+\}|\w)/.test(src.slice(i, i + 67))) {
+      const m = /^\$(?:\{(\w+)\}|(\w+))/.exec(src.slice(i));
+      urefs[m[1] ?? m[2]] = (urefs[m[1] ?? m[2]] ?? 0) + 1;
+      add("$");
     } else if (c === "&" && src[i + 1] === ">") {
       push();
       word = "&"; // the `>` branch joins it: `&>file` and `&>>file` write a file
@@ -153,6 +161,7 @@ function lex(src) {
       } else {
         // A comma group or a `{x..y}` sequence: the shell turns either into several words.
         if (c === "{") flags.brace ||= /^\{[^}]*(?:,|\.\.)[^}]*\}/.test(src.slice(i));
+        if (c === "=") flags.eq = true;
         add(c);
       }
     }
@@ -208,6 +217,7 @@ function simple(tokens) {
   // (an unreadable one, a heredoc body, a redirect target).
   const subs = [];
   const qrefs = {};
+  const urefs = {};
   let subsReadable = true;
   const quoted = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -228,12 +238,13 @@ function simple(tokens) {
     hasSubstitution ||= t.sub || t.subs.length > 0;
     if (t.sub) subsReadable = false;
     subs.push(...t.subs);
-    if (!words.length && ASSIGN.test(t.word)) {
+    if (!words.length && ASSIGN.test(t.word) && !t.qpre) {
       const eq = t.word.indexOf("=");
-      env.push({ name: t.word.slice(0, eq), value: t.word.slice(eq + 1), quoted: t.quoted });
+      env.push({ name: t.word.slice(0, eq), value: t.word.slice(eq + 1), quoted: t.quoted, real: [...Object.values(t.qrefs), ...Object.values(t.urefs)].reduce((x, y) => x + y, 0) });
       continue;
     }
     for (const [k, v] of Object.entries(t.qrefs)) qrefs[k] = (qrefs[k] ?? 0) + v;
+    for (const [k, v] of Object.entries(t.urefs)) urefs[k] = (urefs[k] ?? 0) + v;
     // Brace expansion matters only for a word the shell would expand: it was flagged as unquoted by the lexer.
     const expanded = t.brace && !t.quoted && !t.sub ? expandBraces(t.word) : null;
     if (expanded) { words.push(...expanded); single.push(...expanded.map(() => false)); plain.push(...expanded.map(() => false)); quoted.push(...expanded.map(() => false)); braced = true; }
@@ -245,14 +256,14 @@ function simple(tokens) {
       quoted.push(t.quoted);
     }
   }
-  if (!words.length) return env.length ? { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, subs, subsReadable, qrefs } : null;
+  if (!words.length) return env.length ? { kind: "simple", words, env, redirects, hasSubstitution, hasBrace, subs, subsReadable, qrefs, urefs } : null;
   if (!quoted[0] && SHELL_KEYWORDS.has(words[0])) return null;
   if (!quoted[0] && words[0] === "time") {
     let j = 1;
     while (j < words.length && (words[j] === "-p" || words[j] === "--")) j++;
     if (j < words.length && !quoted[j] && SHELL_KEYWORDS.has(words[j])) return null;
   }
-  return { kind: "simple", words, single, plain, env, redirects, hasSubstitution, hasBrace, braceTarget, braced, subs, subsReadable, qrefs };
+  return { kind: "simple", words, single, plain, env, redirects, hasSubstitution, hasBrace, braceTarget, braced, subs, subsReadable, qrefs, urefs };
 }
 
 // Heredoc bodies are stdin text: cut them out before lexing, noting whether the delimiter was quoted (literal body).

@@ -57,3 +57,24 @@ test("broker: an assignment is followed only when it is safe", () => {
   assert.equal(d("X=.apm/tmp/x; gh pr merge 5").decision, "deny");
   assert.equal(d("K=~/.config/apm/key; cat $K").rule, "invariant:credentials");
 });
+
+test("broker: a followed assignment never hides what the shell really runs", () => {
+  const s = `~/.claude/skills/${SKILL}`;
+  const notApproved = (list, role = "implementer") => { for (const cmd of list) assert.notEqual(d(cmd, role).decision, "approve", cmd); };
+  // A variable that is not written in (gh and git take no paths) keeps the line waiting; Tier 0 and the deny rules never see a hidden word.
+  notApproved(["A=-XPUT; B=repos/o/r/pulls/5/merge; gh api $A $B", "B=main; git push origin \"HEAD:$B\"", "C=\"fetch('https://example.com/')\"; node -e $C"]);
+  notApproved(["A=-XPUT; B=repos/o/r/pulls/5/merge; gh api $A $B"], "verifier");
+  // A variable assigned in a branch that may not run, twice, in the same part, in a comment, with a quoted name, or a special name.
+  notApproved(["X=/out/x; test -f nope && X=.apm/tmp/x; rm -rf \"$X\"", "X=/out/x; X=.apm/tmp/x; rm -rf \"$X\"", "A=.apm/tmp/x; A=/out B=$A/x; rm -rf \"$B\"",
+    "X=/out/x; \"X=.apm/tmp/x\"; rm -rf \"$X\"", "X=/out/x; ls # ; X=.apm/tmp/x\nrm -rf \"$X\"", "PWD=/out/x; X=\"$PWD/y\"; rm -rf \"$X\"", "_=.apm/tmp/x; rm -rf \"$_\"",
+    "NODE_PATH=/out/x; node .apm/tmp/a.cjs", "TMPDIR=/out/x; node .apm/tmp/a.cjs",
+    "X=1; case $X in 2) Y=/out/x;; *) Y=.apm/tmp/y;; esac; rm -rf \"$Y\"", "X=.apm/tmp/x; printf -vX '\\057out\\057x'; rm -rf \"$X\""]);
+  // A `$name` the shell does not expand, and a zsh modifier or subscript.
+  notApproved(["w=1,; sed -n '$w/out/p' README.md", "w=1,; sed -n \"\\$w/out/p\" README.md", "X=$PWD/.apm; rm -rf \"$X:h:h\"", "X=$PWD/.apm; rm -rf \"$X[1,5]\"", "X='$PWD/y'; rm -rf \"$X\""]);
+  // A URL after an option that ends in c or e, with a leading space or a tab inside the scheme.
+  notApproved([`node ${s} -e https://example.com/`, `node ${s} -c https://example.com/`, `node ${s} --command https://example.com/`, `node ${s} " https://example.com/"`,
+    `node ${s} "ht\ttps://example.com/"`, `node ${s} --url=" https://example.com/"`]);
+  assert.equal(d(`node ${s} -e "file://$PWD/.apm/tmp/x/index.html"`).decision, "approve");
+  // The safe forms still work.
+  assert.equal(d('A=.apm/tmp/x; B="$A/y"; rm -rf "$B"').decision, "approve");
+});
