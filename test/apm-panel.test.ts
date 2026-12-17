@@ -2,7 +2,7 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, inboxCount, partOf, sidebarOf, type ApmDeps } from "../server/apm.ts";
+import { createApm, inboxCount, partOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
 import { localDayStart, sidebarRows } from "../client/sidebarRows.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
@@ -755,6 +755,48 @@ test("sidebarRows: terse rows from the summary; the local day starts at midnight
   const d = new Date(localDayStart(NOW));
   assert.deepEqual([d.getHours(), d.getMinutes(), d.getSeconds()], [0, 0, 0]);
   assert.ok(localDayStart(NOW) <= NOW && NOW - localDayStart(NOW) <= 25 * 3600_000);
+});
+
+test("sidebarRows: a placeholder before the first summary; a failed subscription shows it and no old number", () => {
+  const s = { repos: 1, engine: { running: 1, stopped: 0, error: 0 }, decisions: 3, toApprove: 0, running: 2, todayRuns: 5, todayMerged: 1, errors: [] };
+  const ids = sidebarRows(s).map((r) => [r.id, r.label]);
+  for (const rows of [sidebarRows(null), sidebarRows(null, true)]) assert.deepEqual(rows.map((r) => [r.id, r.label]), ids);
+  assert.deepEqual(sidebarRows(null).map((r) => r.value), ["…", "…", "…", "…", "…"]);
+  assert.deepEqual(sidebarRows(s, true).map((r) => r.value), ["unavailable", "–", "–", "–", "–"]);
+});
+
+// Paseo's contract: when the handler's promise settles, the subscription closes and its signal aborts; later pushes drop.
+function subscribeSidebar(handler: ReturnType<typeof sidebarHandler>) {
+  const ctl = new AbortController();
+  const got: { events: unknown[]; closed: string | null } = { events: [], closed: null };
+  const close = (why: string) => { got.closed = why; ctl.abort(); };
+  const push = async (e: unknown) => { if (!ctl.signal.aborted) got.events.push(e); };
+  const ended = handler({ dayStart: DAY }, { push, signal: ctl.signal }).then(() => close("done"), (e: Error) => close(e.message));
+  return { got, ended, release: () => ctl.abort() };
+}
+
+test("sidebarHandler: the subscription stays open past a slow panel read and ends when the subscriber leaves", async () => {
+  const f = fakes();
+  const cli = f.deps.cli;
+  const apm = createApm({ ...f.deps, cli: async (...a) => { await new Promise((res) => setTimeout(res, 20)); return cli(...a); } });
+  const s = subscribeSidebar(sidebarHandler(async () => ["acme/widgets"], apm.watchSidebar));
+  await new Promise((res) => setTimeout(res, 60));
+  assert.equal(s.got.closed, null, "still open after the first push");
+  assert.equal(s.got.events.length, 1);
+  f.outputs["engine panel --json"] = panel({ decisions: [decision("d-9")] });
+  await apm.retry("acme/widgets", "r1");
+  await new Promise((res) => setTimeout(res, 60));
+  assert.equal((s.got.events.at(-1) as { decisions: number }).decisions, 1, "later changes still arrive");
+  s.release();
+  await s.ended;
+  assert.equal(s.got.closed, "done");
+});
+
+test("sidebarHandler: unreadable settings close the subscription with the error", async () => {
+  const apm = createApm(fakes().deps);
+  const s = subscribeSidebar(sidebarHandler(async () => { throw new Error("APM settings are invalid"); }, apm.watchSidebar));
+  await s.ended;
+  assert.equal(s.got.closed, "APM settings are invalid");
 });
 
 test("watchSidebar: a write to one repository reads only that repository again", async () => {

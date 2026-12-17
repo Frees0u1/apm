@@ -111,6 +111,15 @@ export function sidebarOf(items: { repo: string; read: Read; host: HostState | n
   return out;
 }
 
+// The rich sidebar's subscription handler. Paseo closes a subscription when the promise its handler returned settles, so
+// this one stays pending until the subscriber leaves. A failure rejects it: the client then hears the error.
+export function sidebarHandler(repos: () => Promise<string[]>, watch: ReturnType<typeof createApm>["watchSidebar"]) {
+  return async ({ dayStart }: { dayStart: number }, { push, signal }: { push(event: SidebarSummary): Promise<void>; signal: AbortSignal }): Promise<void> => {
+    await watch(await repos(), dayStart, push, signal);
+    if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+  };
+}
+
 export function createApm(deps: ApmDeps) {
   const reads = new Map<string, { at: number; value: Promise<Read>; done: boolean }>();
   const listeners = new Map<string, Set<() => void>>();
@@ -178,7 +187,7 @@ export function createApm(deps: ApmDeps) {
 
   // The rich sidebar's subscription: the summary of the given repositories, now, every PUSH_MS and right after a write to
   // any of them. It reads through the shared panel cache and pushes only a changed summary.
-  async function watchSidebar(repos: string[], dayStart: number, push: (event: unknown) => Promise<void> | void, signal: AbortSignal) {
+  async function watchSidebar(repos: string[], dayStart: number, push: (event: SidebarSummary) => Promise<void> | void, signal: AbortSignal) {
     let timer: unknown = null;
     let last = "";
     const send = async (fresh = false) => {

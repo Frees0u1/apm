@@ -15,11 +15,10 @@ const ID = "apm";
 export function SidebarRows({ theme, openScreen }: Pick<PluginSidebarItemProps, "theme" | "openScreen">) {
   const dayStart = localDayStart(useNow(60_000));
   const [summary, setSummary] = useState<SidebarSummary | null>(null);
-  useSubscription(sidebarSummary as never, { dayStart }, (e) => setSummary(e as SidebarSummary));
-  if (!summary) return null;
+  const { status } = useSubscription(sidebarSummary as never, { dayStart }, (e) => setSummary(e as SidebarSummary));
   return (
     <>
-      {sidebarRows(summary).map((r) => (
+      {sidebarRows(summary, status === "error" || status === "closed").map((r) => (
         <SidebarRow
           key={r.id}
           id={`apm-${r.id}`}

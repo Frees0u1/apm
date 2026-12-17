@@ -68,6 +68,8 @@ The board adds one entry to the Paseo sidebar. Settings → Board → **Sidebar*
   - **Runs today:** Live runs `/` runs started today.
   - **Merged today:** PRs merged today.
 
+  The rows show `…` until the first read arrives. When the read fails or its connection closes, **Engine** shows `unavailable` and the other rows show `–`.
+
 "Today" starts at midnight on the device that shows the sidebar. The engine sends the raw times of the last 26 h (`day` in `apm-flow engine panel`), and the client counts from its own midnight.
 
 Cost: the entry stays mounted, so rich mode reads `engine panel` for every board repository every 10 s, also while the board is closed. The read is the one the open board shares (cached for 3 s). It makes no GitHub request. Lite never reads.
