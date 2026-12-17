@@ -72,6 +72,9 @@ test("a changed, added or removed .npmrc is not the same (#671)", (t) => {
   const none = setup(t, { "package.json": pkg({ trace: "node a" }) });
   fs.writeFileSync(path.join(none.worktree, ".npmrc"), "x=1\n");
   assert.equal(ask(none).npmrcSame, false);
+  // `npm view` reads the same .npmrc fact: the registry may come from it.
+  assert.equal(ask(none, "npm view react version").npmrcSame, false);
+  assert.equal(ask(s, "npm view react version").npmrcSame, false);
 });
 
 test("a package.json or .npmrc below the root that the base lacks or differs from makes it null (#671)", (t) => {

@@ -214,9 +214,25 @@ test("broker: read-only paseo and npm queries and a web search are approved for 
   ];
   // The global npm root is a readable directory of the run (ctx.readOnly), as the engine builds it.
   const root = "/h/.npm-global/lib/node_modules";
-  const gctx = { ...ctx, home: "/h", readOnly: [root], realpath: (p) => p };
-  const askg = (role, cmd) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: gctx });
+  // `npmScripts.npmrcSame`: the worktree's .npmrc equals the default branch's, which `npm view` needs.
+  const gctx = { ...ctx, home: "/h", readOnly: [root], realpath: (p) => p, npmScripts: { tree: {}, base: {}, npmrcSame: true } };
+  const askg = (role, cmd, c = gctx) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: c });
   for (const role of ROLES) for (const cmd of [...ok, `ls ${root} && paseo --version && npm root -g`]) assert.equal(askg(role, cmd).decision, "approve", `${role}: ${cmd}`);
+  // `npm view` asks the registry of the worktree's .npmrc: a changed or unknown one keeps it a question; `npm root` asks no registry.
+  for (const npmScripts of [{ tree: {}, base: {}, npmrcSame: false }, null]) {
+    for (const role of ROLES) {
+      assert.equal(askg(role, "npm view react version", { ...gctx, npmScripts }).decision, "pending", `${role}: .npmrc ${npmScripts ? "changed" : "unknown"}`);
+      assert.equal(askg(role, "npm root -g", { ...gctx, npmScripts }).decision, "approve", role);
+    }
+  }
+  // An option before the package name, a wrapper that adds one, and a first word that is a directory, not a command.
+  for (const role of ROLES) {
+    for (const cmd of ["npm view --userconfig f x", "npm view --globalconfig f x", "npm view --cache d x", "npm view @--x/y z",
+      "env npm_config_registry=https://registry.example npm view react", "env PASEO_HOME=other paseo ls", "echo --host ssh://h | xargs paseo ls", "echo --registry=https://registry.example | xargs npm view react",
+      "env npm root -g", "paseo docs --help", "paseo test --help", "paseo server -h"]) {
+      assert.equal(askg(role, cmd).decision, "pending", `${role}: ${cmd}`);
+    }
+  }
   // A web search: a query and no URL (Claude WebSearch, agy search_web).
   for (const role of ROLES) {
     for (const [provider, r] of [["claude", search("WebSearch", { query: "paseo plugin docs" })], ["agy", { id: "s2", provider: "agy", name: "search_web", kind: "tool", input: { query: "npm view" } }]]) {
