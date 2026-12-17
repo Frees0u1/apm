@@ -181,3 +181,41 @@ Use this checklist when deploying a tagged formal release (`v<version>`).
      ```
 
    - Restart running agent and supervisor sessions so they load the new CLI, skills, and hooks.
+
+## 3. One-time rollout: the state `PendingPick` is `Ready` (#408)
+
+Use this checklist once, for the PR that renames the state. The new engine refuses the old state directory, and the new config check refuses the old label list, so the order matters. Run one command per shell call.
+
+1. **Pause dispatch before you approve.** The old engine reads the new `main` after the merge and rejects the new label list. Pause new work, and let running work end if you can:
+
+   ```sh
+   apm-flow pause --reason "state rename"
+   ```
+
+2. **Approve and merge the PR.** Deploy at once (section 1 for the Paseo plugin, section 2 for the npm package), including the user-scope skills for every provider (`apm-flow skills update --provider <p> --scope user --force`). The new engine stops with `STATE_NEEDS_MIGRATION` until step 4 is done. This is expected.
+
+3. **Dry run.** In each repository, or once for all with `--all`, list what would change. Open branches still have the old `.github/apm.example.yml`: each needs the default branch merged in.
+
+   ```sh
+   apm-flow migrate --all
+   ```
+
+4. **Apply.** The command needs the pause from step 1 and refuses while a tick holds the engine lease:
+
+   ```sh
+   apm-flow migrate --all --apply
+   ```
+
+   If it reports a failure, fix the cause and run it again: each step is safe to repeat, and the state directory is stamped version 5 only at the end. Merge the changed `.github/apm.example.yml` of each other repository by PR, because the engine reads the config from the default branch.
+
+5. **Check.** Run `apm-flow doctor` and `apm-flow engine status`. Do not run `apm-flow labels sync --prune`: it can delete the old label that closed issues and PRs keep as history.
+
+6. **Restart sessions.** Running agent and supervisor sessions hold the old skills and compiled deny rules. Restart them.
+
+7. **Resume dispatch:**
+
+   ```sh
+   apm-flow resume
+   ```
+
+**Rollback.** An older engine refuses state version 5. To go back, restore the state directory from a copy made before step 4 and the old config files from the backups under the repository's config directory (`backup/`), then deploy the old version.

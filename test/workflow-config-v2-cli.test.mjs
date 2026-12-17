@@ -17,7 +17,10 @@ const { runtimeGates } = await import("../workflow/lib/engine/admit.mjs");
 const { storeFor } = await import("../workflow/lib/config/runtime.mjs");
 
 const example = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
-const cli = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, ...HOMES } });
+// migrate asks GitHub about the label; a stub gh answers an empty list, so no test reaches the network.
+const stubBin = tmp("apm-cli-gh-");
+fs.writeFileSync(path.join(stubBin, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+const cli = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, ...HOMES, PATH: `${stubBin}${path.delimiter}${process.env.PATH}` } });
 function repo(name) {
   const root = tmp(`apm-cli-${name}-`);
   execFileSync("git", ["init", "-q"], { cwd: root });

@@ -21,7 +21,7 @@ import { normalizeIssue, snapshotQuery } from "../workflow/lib/engine/snapshot.m
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: ["claude"], roles: {}, maxImplementers: 2 } };
-const issue = (number, labels = ["PendingPick"], extra = {}) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), created_at: "2025-12-01T00:00:00Z", updated_at: "2025-12-01T00:00:00Z", items: [], complete: true, ...extra });
+const issue = (number, labels = ["Ready"], extra = {}) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), created_at: "2025-12-01T00:00:00Z", updated_at: "2025-12-01T00:00:00Z", items: [], complete: true, ...extra });
 
 test("plan: a valid block parses; every rule of the block is checked at once", () => {
   assert.deepEqual(validatePlan(PLAN), []);
@@ -49,15 +49,15 @@ test("plan: touching review.criticalPaths needs at least one reviewer; at most r
 
 test("plan: state is missing, invalid, stale after a maintainer comment or body edit, else valid; only trusted comments count", () => {
   assert.equal(planState(issue(5), config).state, "missing");
-  assert.equal(planState(issue(5, ["PendingPick"], { items: [planItem({ login: "mallory" })] }), config).state, "missing", "a stranger's plan does not count");
-  const invalid = issue(5, ["PendingPick"], { items: [{ ...planItem(), body: "<!-- apm:report -->\n<!-- apm:plan -->\n```apm-plan\n{}\n```" }] });
+  assert.equal(planState(issue(5, ["Ready"], { items: [planItem({ login: "mallory" })] }), config).state, "missing", "a stranger's plan does not count");
+  const invalid = issue(5, ["Ready"], { items: [{ ...planItem(), body: "<!-- apm:report -->\n<!-- apm:plan -->\n```apm-plan\n{}\n```" }] });
   assert.equal(planState(invalid, config).state, "invalid");
   const valid = planState(planned(issue(5)), config);
   assert.equal(valid.ok, true);
   assert.equal(valid.size, "Size:S");
-  const commented = issue(5, ["PendingPick"], { items: [planItem(), { body: "Also handle the empty case.", at: "2026-02-01T00:00:00Z", login: "alice", bot: false }] });
+  const commented = issue(5, ["Ready"], { items: [planItem(), { body: "Also handle the empty case.", at: "2026-02-01T00:00:00Z", login: "alice", bot: false }] });
   assert.equal(planState(commented, config).state, "stale");
-  const stranger = issue(5, ["PendingPick"], { items: [planItem(), { body: "+1", at: "2026-02-01T00:00:00Z", login: "mallory", bot: false }] });
+  const stranger = issue(5, ["Ready"], { items: [planItem(), { body: "+1", at: "2026-02-01T00:00:00Z", login: "mallory", bot: false }] });
   assert.equal(planState(stranger, config).ok, true, "a stranger's comment does not make the plan stale");
   assert.equal(planState({ ...planned(issue(5)), lastEditedAt: "2026-02-01T00:00:00Z", editor: "alice" }, config).state, "stale");
   assert.equal(isSplit({ ...PLAN, size: "L" }, config), true);
@@ -80,10 +80,10 @@ function engineFor(t, issues) {
 
 test("planning: unplanned and stale issues get a planner, valid and bound ones do not; at most the free planner slots", (t) => {
   const fresh = issue(1);
-  const stale = issue(2, ["PendingPick"], { items: [planItem(), { body: "Change of plan.", at: "2026-02-01T00:00:00Z", login: "alice", bot: false }] });
+  const stale = issue(2, ["Ready"], { items: [planItem(), { body: "Change of plan.", at: "2026-02-01T00:00:00Z", login: "alice", bot: false }] });
   const ok = planned(issue(3));
   const bound = issue(4);
-  const manual = issue(5, ["PendingPick", "Manual"]);
+  const manual = issue(5, ["Ready", "Manual"]);
   const { dir, engine, snap } = engineFor(t, [fresh, stale, ok, bound, manual]);
   bindAgent(filesState(dir), 4, { agent: { kind: "memory", agentId: "a4" }, provider: "claude", model: "opus" }, "new", Date.parse("2026-02-01T00:00:00Z"));
   const jobs = planJobs(engine, snap, []);
@@ -133,12 +133,12 @@ test("readySplit: one rule with planJobs, reasons from the run's state; readySki
   const { engine } = engineFor(t, []);
   const split = readySplit([issue(1), issue(2), issue(3)], config, [waitingRun, failedRun], { queued: new Set([3]) });
   assert.deepEqual(split.skipped.map((s) => s.reason), ["planner running", "planner run failed, stalled", "planner queued"]);
-  const snap = { issues: [issue(5, ["PendingPick", "Manual"]), issue(6, ["PendingPick"], { body: "Depends on #5" })], prs: [] };
+  const snap = { issues: [issue(5, ["Ready", "Manual"]), issue(6, ["Ready"], { body: "Depends on #5" })], prs: [] };
   assert.deepEqual(readySkipped(engine, snap, [], []).map((s) => [s.issue, s.reason]), [[5, "Manual"], [6, "waiting on #5"]]);
 });
 
 test("planning: an issue with an open dependency gets no planner until the dependency closes", (t) => {
-  const dependent = issue(2, ["PendingPick"], { body: "Depends on #1" });
+  const dependent = issue(2, ["Ready"], { body: "Depends on #1" });
   const { engine } = engineFor(t, []);
   assert.deepEqual(planJobs(engine, { issues: [issue(1, ["Working"]), dependent], prs: [] }, []).map((j) => j.issue), []);
   assert.deepEqual(planJobs(engine, { issues: [dependent], prs: [] }, []).map((j) => j.issue), [2]);
@@ -188,12 +188,12 @@ test("plan check: required for a Bug plan when it arrives, optional for others, 
   for (const issueType of ["Task", "Feature", null]) assert.deepEqual(validatePlan(PLAN, { issueType }), []);
   assert.deepEqual(extractPlan(planBlock(PLAN), planOptions(config)).errors, [], "planOptions without a type asks nothing");
   assert.match(extractPlan(planBlock(PLAN), planOptions(config, { issueType: "Bug" })).errors.join(), /a Bug plan names the check/);
-  const posted = planState(planned(issue(5, ["PendingPick"], { type: { name: "Bug" } })), config);
+  const posted = planState(planned(issue(5, ["Ready"], { type: { name: "Bug" } })), config);
   assert.equal(posted.ok, true, "planState passes no type, so a posted Bug plan without check stays valid");
 });
 
 test("plan check: the planner job carries the issue's type; delivery asks a Bug plan again without check", (t) => {
-  const { engine, snap } = engineFor(t, [issue(7, ["PendingPick"], { type: { name: "Bug" } }), issue(8)]);
+  const { engine, snap } = engineFor(t, [issue(7, ["Ready"], { type: { name: "Bug" } }), issue(8)]);
   const jobs = planJobs(engine, snap, []);
   assert.equal(jobs.find((j) => j.issue === 7).issueType, "Bug");
   assert.equal(jobs.find((j) => j.issue === 8).issueType, null);
@@ -205,7 +205,7 @@ test("plan check: the planner job carries the issue's type; delivery asks a Bug 
 });
 
 test("plan check: launch() records the issue type on a planner run, also for a job built without one", async (t) => {
-  const { dir, snap } = engineFor(t, [issue(7, ["PendingPick"], { type: { name: "Bug" } }), issue(8)]);
+  const { dir, snap } = engineFor(t, [issue(7, ["Ready"], { type: { name: "Bug" } }), issue(8)]);
   const built = [];
   const engine = {
     dir, state: filesState(dir), config, repo: "o/r", now: () => Date.parse("2026-03-01T00:00:00Z"), store: null, backends: { fake: { kind: "fake" } },
@@ -222,7 +222,7 @@ test("plan check: launch() records the issue type on a planner run, also for a j
 test("planState + planJobs: size-label mismatch marks plan stale and queues a new planner (#481)", (t) => {
   const planAt = "2026-01-02T00:00:00Z";
   const updatedAt = "2026-01-03T00:00:00Z";
-  const mismatched = planned(issue(48, ["PendingPick", "Size:L"], { updated_at: updatedAt }), { at: planAt, plan: { ...PLAN, size: "M" } });
+  const mismatched = planned(issue(48, ["Ready", "Size:L"], { updated_at: updatedAt }), { at: planAt, plan: { ...PLAN, size: "M" } });
   const st = planState(mismatched, config);
   assert.equal(st.ok, false);
   assert.equal(st.state, "stale");
@@ -231,8 +231,8 @@ test("planState + planJobs: size-label mismatch marks plan stale and queues a ne
   assert.equal(st.since, updatedAt);
 
   // Missing Size label or matching Size label stays valid.
-  assert.equal(planState(planned(issue(49, ["PendingPick"]), { at: planAt, plan: { ...PLAN, size: "M" } }), config).ok, true);
-  assert.equal(planState(planned(issue(50, ["PendingPick", "Size:M"]), { at: planAt, plan: { ...PLAN, size: "M" } }), config).ok, true);
+  assert.equal(planState(planned(issue(49, ["Ready"]), { at: planAt, plan: { ...PLAN, size: "M" } }), config).ok, true);
+  assert.equal(planState(planned(issue(50, ["Ready", "Size:M"]), { at: planAt, plan: { ...PLAN, size: "M" } }), config).ok, true);
 
   // An earlier planner run (admitted before updated_at) does not cover the size-label change; a newer one does.
   const { engine, snap } = engineFor(t, [mismatched]);
@@ -256,18 +256,18 @@ test("planState + snapshot: trusted-bot body edit invalidates non-split plan but
   assert.equal(normBot.editorBot, true);
 
   // Non-split issue edited by trusted bot -> stale.
-  const botEdited = planned(issue(10, ["PendingPick", "Size:M"], { lastEditedAt: editAt, editor: "apm-bot[bot]", editorBot: true }), { at: planAt, plan: { ...PLAN, size: "M" } });
+  const botEdited = planned(issue(10, ["Ready", "Size:M"], { lastEditedAt: editAt, editor: "apm-bot[bot]", editorBot: true }), { at: planAt, plan: { ...PLAN, size: "M" } });
   const stBot = planState(botEdited, appConfig);
   assert.equal(stBot.ok, false);
   assert.equal(stBot.state, "stale");
   assert.equal(stBot.since, editAt);
 
   // Non-split issue edited by unknown editor -> stale.
-  const unkEdited = planned(issue(11, ["PendingPick", "Size:M"], { lastEditedAt: editAt, editor: null }), { at: planAt, plan: { ...PLAN, size: "M" } });
+  const unkEdited = planned(issue(11, ["Ready", "Size:M"], { lastEditedAt: editAt, editor: null }), { at: planAt, plan: { ...PLAN, size: "M" } });
   assert.equal(planState(unkEdited, appConfig).state, "stale");
 
   // Non-split issue edited by stranger -> still valid.
-  const strangerEdited = planned(issue(12, ["PendingPick", "Size:M"], { lastEditedAt: editAt, editor: "stranger", editorBot: false }), { at: planAt, plan: { ...PLAN, size: "M" } });
+  const strangerEdited = planned(issue(12, ["Ready", "Size:M"], { lastEditedAt: editAt, editor: "stranger", editorBot: false }), { at: planAt, plan: { ...PLAN, size: "M" } });
   assert.equal(planState(strangerEdited, appConfig).ok, true);
 
   // Size:L split tracker edited by trusted bot (e.g. fileChildren/finishTracker) -> stays valid.
@@ -278,22 +278,22 @@ test("planState + snapshot: trusted-bot body edit invalidates non-split plan but
       { key: "B", title: "Part B", body: "Goal B", size: "S", dependsOn: ["A"] },
     ],
   };
-  const trackerEdited = planned(issue(13, ["PendingPick", "Size:L"], { lastEditedAt: editAt, editor: "apm-bot[bot]", editorBot: true }), { at: planAt, plan: splitPlan });
+  const trackerEdited = planned(issue(13, ["Ready", "Size:L"], { lastEditedAt: editAt, editor: "apm-bot[bot]", editorBot: true }), { at: planAt, plan: splitPlan });
   assert.equal(planState(trackerEdited, appConfig).ok, true);
 });
 
 test("planState: a trusted apm:stage-accepted comment makes a valid plan stale, or counts as input to a missing plan; an untrusted one is ignored", () => {
   const appConfig = { ...config, identity: "app", appSlug: "apm-bot" };
   const accepted = (login, bot, at = "2026-02-01T00:00:00Z") => ({ body: "<!-- apm:decision -->\n<!-- apm:stage-accepted -->\nMaintainer decision d-1 (by alice): Accept.", at, login, bot });
-  const withItem = (item) => issue(5, ["PendingPick"], { items: [planItem(), item] });
+  const withItem = (item) => issue(5, ["Ready"], { items: [planItem(), item] });
   const stale = planState(withItem(accepted("apm-bot[bot]", true)), appConfig);
   assert.equal(stale.state, "stale");
   assert.equal(stale.since, "2026-02-01T00:00:00Z");
   assert.equal(planState(withItem(accepted("mallory", false)), appConfig).ok, true, "a stranger's marker does not count");
   // A plan posted after the acceptance is valid again.
-  const replanned = issue(5, ["PendingPick"], { items: [accepted("apm-bot[bot]", true), planItem({ at: "2026-02-02T00:00:00Z" })] });
+  const replanned = issue(5, ["Ready"], { items: [accepted("apm-bot[bot]", true), planItem({ at: "2026-02-02T00:00:00Z" })] });
   assert.equal(planState(replanned, appConfig).ok, true);
-  const missing = planState(issue(5, ["PendingPick"], { items: [accepted("apm-bot[bot]", true, "2026-03-01T00:00:00Z")] }), appConfig);
+  const missing = planState(issue(5, ["Ready"], { items: [accepted("apm-bot[bot]", true, "2026-03-01T00:00:00Z")] }), appConfig);
   assert.equal(missing.state, "missing");
   assert.equal(missing.since, "2026-03-01T00:00:00Z");
 });

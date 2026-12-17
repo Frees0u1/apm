@@ -114,7 +114,7 @@ function known(config, i, prs) {
 // is dismissed. Returns the ids opened.
 export function blockedStep(engine, snap, now = engine.now()) {
   if (engine.dryRun || !snap) return [];
-  const unblockTo = engine.config?.board?.unblockTo ?? "PendingPick";
+  const unblockTo = engine.config?.board?.unblockTo ?? "Ready";
   const unexplained = unexplainedBlocked({ config: engine.config, issues: snap.issues || [], prs: snap.prs || [], dir: engine.dir, state: engine.state, store: engine.store ?? null, now, since: Date.parse(snap.at ?? "") });
   const live = new Set(unexplained.map((i) => KEY(i.number)));
   dismissDecisions(engineState(engine), (d) => OWN(d) && !live.has(d.key), "the Blocked issue is no longer unexplained", now);

@@ -72,9 +72,9 @@
 ## 3. 生产线
 
 ```
-Backlog / PendingPick
+Backlog / Ready
   └─[Planner]→ apm:plan（AC、Size、评审要求）──（L → 拆成子 issue，父 issue 变成 tracker）
-PendingPick + 有计划
+Ready + 有计划
   └─ 绑定 Implementer → 实现 → 本地测试 → 推送，开 PR（初次提交 H0）
 初次提交 H0（整个 PR 生命周期只有这一次）：
   └─ 计划里有 reviewer 时：引擎并行启动 N 个 reviewer → 等全部交回 → 汇总意见 → 一次性发给 Implementer
@@ -103,7 +103,7 @@ Approve H（commit_id == head）
 
 ## 4. Planner：计划、验收条件、Size、评审要求
 
-**触发条件**：PendingPick 或 Backlog 中的 issue，缺少可信的 `apm:plan`，或者没有 Size 标签。
+**触发条件**：Ready 或 Backlog 中的 issue，缺少可信的 `apm:plan`，或者没有 Size 标签。
 
 **冻结规则**：
 

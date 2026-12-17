@@ -166,7 +166,7 @@ export function selectSupervisorEvents(panel, snap, prior = {}, now = Date.now()
     const pool = (snap?.issues ?? []).filter((i) => {
       const labels = labelNames(i);
       return !held.has(i.number)
-        && labels.some((l) => l === "PendingPick" || l === "Backlog")
+        && labels.some((l) => l === "Ready" || l === "Backlog")
         && !labels.some((l) => ["Manual", "Blocked", "Working"].includes(l));
     }).map((i) => i.number).sort((a, b) => a - b);
 

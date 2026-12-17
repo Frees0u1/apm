@@ -61,6 +61,18 @@ The profile layer is required: without an active profile, loading the config fai
 
 With `--apply` it backs the old file up under `…/repos/<owner>/<repo>/backup/`, writes the profile, makes it active, records the entries and creates the runs. It never deletes or edits the old files, nothing reads them after the import, and running it again changes nothing; a different profile of the same name needs `--force`. Before writing anything it checks that the config would be valid with the new profile active. A repository whose facts (`maintainers`, `labels`, ...) live only in `.github/apm.yml` fails that check: the dry run lists it as `blocked:` and `--apply` refuses, until the facts are moved into `.github/apm.example.yml` by PR.
 
+### Migration of the state name
+
+The state `PendingPick` is `Ready` (#408), with no compatibility. `apm-flow migrate` does the change once, in the same command as the v1 import above. It does not load the config, because a config that still lists the old state is an error that names this command. It is a dry run unless `--apply`, and a second run changes nothing. It makes these changes, in this order:
+
+1. The label `Ready` is created with the color and description of the old label.
+2. Each open issue and PR with the old label gets `Ready`, and then loses the old label. For an issue with an implementer binding, the migration first records the engine's own key for the new `updated_at`, so the bound session gets no extra "continue it" turn. The old label stays in the repository for closed items; do not run `labels sync --prune`.
+3. The live engine state is rewritten: runs that are live or not yet routed, implementer bindings, open decisions, open signals, and the queue, works, stalls, snapshot, drops and merge-queue documents. Finished runs, answered decisions, acknowledged signals and the event log are history and stay as written (the migration only appends one event).
+4. Config: every local profile (a backup is kept under `backup/`), `.github/apm.example.yml` and a legacy `.github/apm.yml` of this checkout. The engine reads the example file from the default branch, so merge that change by PR; the dry run prints this step.
+5. `state.json` goes from version 4 to 5. This is the last write: a failure earlier leaves version 4, the engine refuses it (see [engine.md](engine.md#upgrade-on-restart)), and a second run finishes the work.
+
+`--apply` refuses unless a dispatch-wide pause is active and no other process holds the engine lease. `--all` migrates each registered repository that has a GitHub origin; it reports each failure and goes on. Without `--all`, only the current repository changes. An active local profile stays active: the v1 import is skipped when a profile is active and no `.github/apm.yml` exists. The order for a rollout is in [`.github/apm/post-merge.md`](../../.github/apm/post-merge.md).
+
 ### Machine repository registry
 
 `apm-flow` keeps a machine-level registry of configured APM repositories at `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json` (mode `0600`, beside the per-repository permission profiles). Each entry records only the repository `slug`, its canonical primary checkout `path` (linked worktrees normalize to their primary checkout) and `lastSeen` timestamp — never secrets. `apm-flow init` and `apm-flow setup` register the current repository, and repo-scoped CLI commands refresh its entry on use (best-effort, so read-only environments are never blocked).
@@ -80,7 +92,7 @@ Every key is optional except `maintainers` and `labels`.
 | `report.language` | `en` | Language of the supervisor's reports and decision-card recommendations ([report.md](report.md), [supervisor.md](supervisor.md)). |
 | `approveCommand` | `/approve` | On a PR a maintainer opened (GitHub forbids approving your own PR), this exact comment after the newest commit approves it ([states.md](states.md) §3). |
 | `verifierMemory` | `.github/apm/verifier-memory.md` | The verifier's repository memory, git-ignored by `init` so it stays local to the primary checkout; see [memory.md](memory.md). |
-| `board.unblockTo` | `PendingPick` | The APM board: where "Reply & unblock" moves a blocked card. |
+| `board.unblockTo` | `Ready` | The APM board: where "Reply & unblock" moves a blocked card. |
 | `board.verdictPattern` | `verdict\|review` | The APM board shows the newest verifier `apm:report` (pass or fail) on the PR's current head, from a maintainer, the signed-in user or, with `identity: app`, the App, whose status agrees with the `Verdict:*` label; a later verifier `needs-user` wins over it. Only when the head has no such report is the newest comment that is not an `apm:report` and whose whole body matches this regex (case-insensitive) shown instead. |
 | `board.blockedTemplate` | the `<!-- apm:blocked -->` template | The APM board: the comment posted when a card is blocked; must contain `{reason}` and `{needed}`. |
 | `branchPrefix` | `agent/issue-` | Agent branches are `<branchPrefix><issue>`. This is how PRs map to issues. |
@@ -88,7 +100,7 @@ Every key is optional except `maintainers` and `labels`.
 | `worktreeSeeds` | `[]` | Opt-in list of repo-relative directories to copy-on-write clone from the primary checkout into new implementer worktrees (`path` string or `{path, lockfiles}`). Paths and lockfiles must stay inside the repository (no absolute paths, `..`, or `.git`). Empty by default; the kit assumes no stack. |
 | `dependsPattern` | `Depends on #(\d+)` | Regex with one group capturing an issue number. Read only when GitHub's native "blocked by" relation names no issue (that relation comes first). Ready issues with an open dependency wait. |
 | `issueTypes` | `[]` | Native issue types every issue must have; `[]` turns the check off. |
-| `intake.state` | `Triage` | The APM board's **New request**: the state a filed issue starts in, `Triage` or `Backlog` (the states an issue may be opened in, [states.md](states.md) §1), and a state label of the repository. `Backlog` lets agents pick unreviewed requests on their own once `PendingPick` is empty (§1.1). Shared: set it in `.github/apm.example.yml`, since the board reads only that file; a value in a local profile has no effect on the board. |
+| `intake.state` | `Triage` | The APM board's **New request**: the state a filed issue starts in, `Triage` or `Backlog` (the states an issue may be opened in, [states.md](states.md) §1), and a state label of the repository. `Backlog` lets agents pick unreviewed requests on their own once `Ready` is empty (§1.1). Shared: set it in `.github/apm.example.yml`, since the board reads only that file; a value in a local profile has no effect on the board. |
 | `intake.language` | `""` | The language of filed issues, a BCP 47 tag such as `en` or `zh-CN`; empty means the language of the request. |
 | `intake.guidance` | `""` | Extra instructions for the drafting agent, e.g. "Name the screen or command affected." |
 | `nativeStatus` | `false` | `apm-flow audit` mirrors states into GitHub's native issue Status (Backlog, Todo, In progress, In review). |
@@ -110,7 +122,7 @@ Every key is optional except `maintainers` and `labels`.
 | `dispatch.maxImplementers` | `5` | The engine's cap on implementers running a turn in parallel (a bound implementer on standby takes no slot), and the default `dispatch.backlog.maxPerRun`. |
 | `dispatch.capacity` | none | Map of role (`implementer`, `planner`, `verifier`, `reviewer`, `setup`) to an integer of 0 or more: the running agents allowed for that role. |
 | `dispatch.maxOpenIssues` | `null` | At most this many issues hold a bound implementer in the active queue (running, or standing by after a handover) at once; a new issue starts only below it. An issue waiting on the maintainer, stalled, failed or waiting for quota takes no slot. `null` means twice the implementer cap. |
-| `dispatch.backlog.enabled` | `true` | Let the supervisor promote `Backlog` issues when `PendingPick` has nothing ready ([states.md](states.md) section 1.1). |
+| `dispatch.backlog.enabled` | `true` | Let the supervisor promote `Backlog` issues when `Ready` has nothing ready ([states.md](states.md) section 1.1). |
 | `dispatch.backlog.quotaPercent` | `70` | Promote only while every quota window is below this (1–100); keep it under `quota.pausePercent` so work in flight keeps headroom. With `quota.enabled: false` or an unreadable quota, only the cap applies. |
 | `dispatch.backlog.maxPerRun` | `null` | At most this many promotions per `apm-flow pool` round; `null` means `dispatch.maxImplementers`. |
 | `dispatch.backlog.exclude` | `[]` | Label names (from `labels`) whose issues are never auto-picked, e.g. `[Area:Design]`. |

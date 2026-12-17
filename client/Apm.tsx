@@ -445,7 +445,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
         {menu === "no-new" ? (
           <View style={{ gap: space[3] }}>
             <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>
-              No new issues will be picked from PendingPick or Backlog. In-flight issues and open PRs continue through revise, verify and land.
+              No new issues will be picked from Ready or Backlog. In-flight issues and open PRs continue through revise, verify and land.
             </Text>
             <TextInput defaultValue={reason} onChangeText={setReason} placeholder="Reason (optional, e.g. winding down for release)" accessibilityLabel="Finish in-flight reason" />
             <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: autoResumeOnQuota }} onPress={() => setAutoResumeOnQuota((v) => !v)}

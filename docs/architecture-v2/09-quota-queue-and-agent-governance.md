@@ -74,10 +74,10 @@ A run waiting on quota (`state === "suspended"`) and a job in `queue.json` refus
 }
 ```
 
-- **GitHub state:** Unchanged (`Working`, `PendingReview`, `PendingDesign`, `PendingPick`).
+- **GitHub state:** Unchanged (`Working`, `PendingReview`, `PendingDesign`, `Ready`).
 - **Board & CLI presentation:**
   - `apm-flow status` and `apm-flow engine runs` display `queued: quota (agy:gemini, resets 14:42)` alongside active/queued items instead of listing the run under errors or `Blocked`.
-  - Tasks cards, Reviews cards, and APM Panel run rows render a `queued: quota` pill (`family: "pendingpick"`, `Clock` icon) with `queueReason.detail` in the subtitle/tooltip and keep **Open agent** active so the maintainer can inspect the preserved conversation in Paseo.
+  - Tasks cards, Reviews cards, and APM Panel run rows render a `queued: quota` pill (`family: "ready"`, `Clock` icon) with `queueReason.detail` in the subtitle/tooltip and keep **Open agent** active so the maintainer can inspect the preserved conversation in Paseo.
 
 ### Automatic recovery and single-run pool probing
 
@@ -97,7 +97,7 @@ Routine quota suspensions no longer require `manualRequested` in `resumeSuspende
 
 | Work state | Multi-provider quota behavior | Session / model rule |
 |---|---|---|
-| **New unstarted work** (`PendingPick` or `queue.json` job with no existing conversation) | Admitted as soon as **at least one** candidate provider in `dispatch.roles.<role>` is unpaused and has quota (`admit.mjs` fallback). Engine quota pauses lift per pool as soon as that pool recovers. | Picks first healthy candidate provider and its configured role/size model. |
+| **New unstarted work** (`Ready` or `queue.json` job with no existing conversation) | Admitted as soon as **at least one** candidate provider in `dispatch.roles.<role>` is unpaused and has quota (`admit.mjs` fallback). Engine quota pauses lift per pool as soon as that pool recovers. | Picks first healthy candidate provider and its configured role/size model. |
 | **In-flight `suspended` run** (owns a Paseo agent & conversation) | Waits for **its own pool** (`hold.pool` / `run.provider`) to recover. Healthy quota on another provider **never** replaces a suspended conversation or switches its model. | Continues the exact `run`, `backend.agentId`, `providerSessionKey`, `cwd`/`worktree`, `model`, `thinking`, and `permission.mode`. |
 
 **Persistence across restarts and profile changes:**
@@ -151,7 +151,7 @@ Every code path that creates a new agent — `backend.create()` in the engine an
 
 | # | Path | Code location | Classification | Auto-create allowed? | New behavior |
 |---|---|---|---|---|---|
-| 1 | First `implementer` or `planner` on a ready `PendingPick` issue (no prior run with an agent for `{repo, issue, role}`) | `tick.mjs` `fill` -> `launch` | **New task dispatch** | **Yes** | Proceeds through `admit()` and pre-confined `createAgent()`. |
+| 1 | First `implementer` or `planner` on a `Ready` issue (no prior run with an agent for `{repo, issue, role}`) | `tick.mjs` `fill` -> `launch` | **New task dispatch** | **Yes** | Proceeds through `admit()` and pre-confined `createAgent()`. |
 | 2 | First `verifier` for an unverified `{pr, headRefOid}`, or first `lander` for a maintainer-approved `{pr, approvalSha}` | `delivery.mjs` `pendingReviewJobs`, `tick.mjs` `maintainerJobs` / `route` | **New stage task dispatch** | **Yes** | One agent per distinct `{pr, headRefOid}` verification or `{pr, approvalSha}` landing. Retrying the *same* head after failure/timeout is **not** a new task (row 6). |
 | 3 | Maintainer **New request** draft or maintainer manual `Start now` / `apm-flow start --by <maintainer>` on unstarted work | `server/intake.ts`, `server/apm.ts` | **Maintainer-initiated task** | **Yes** | Direct authenticated maintainer action. |
 | 4 | Follow-up `implementer` phase (`revise`, `design-ok`, `Blocked` reply) when `reusableImplementer()` succeeds | `tick.mjs` `launch` -> `dispatchContinuation` | **Existing session reuse** (0 new agents) | **Yes** (`send`) | Continues in the retained Paseo agent with a new `run` ID and outbox. |
@@ -253,9 +253,9 @@ Every slice ships with unit and integration coverage under `test/`:
   - Structured `turn_failed`, `lastError` on idle turn, `create()`/`send()` quota errors, and quota-induced `failed` report (#196) never write `Blocked`; works with `quota.enabled: false` and unknown `usage.json`.
   - Stale turns (`turn.at < dispatchedAt`), Markdown blockquotes, fenced code blocks, and prose mentioning quota phrases never trigger false quota suspension.
 - **Session preservation, auto-resume & multi-provider isolation (`test/workflow-engine-tick.test.mjs`):**
-  - Single-pool and multi-pool (`agy:gemini` vs `agy:claude-gpt` vs `claude`) recovery: one probe run resumes on its original `agentId` + `providerSessionKey` + `model`; healthy alternative provider admits new `PendingPick` work but **never** replaces or model-switches a `suspended` conversation.
+  - Single-pool and multi-pool (`agy:gemini` vs `agy:claude-gpt` vs `claude`) recovery: one probe run resumes on its original `agentId` + `providerSessionKey` + `model`; healthy alternative provider admits new `Ready` work but **never** replaces or model-switches a `suspended` conversation.
   - Persist across engine/daemon restart and profile switch: incompatible profile holds in `suspended` (`paused: profile-mismatch`) instead of spawning a replacement; missing/archived/mutated `sessionKey` or moved PR head halts and opens a Maintainer-Only `agent-create` decision.
   - Manual `apm-flow pause` (default `--auto-resume`) arms on quota exhaustion and lifts with `--restart-stopped` when stopped providers recover; `--no-auto-resume` and non-quota pauses stay manual; historical quota `no_report` runs and quota-only `Blocked` issues reconcile idempotently without duplicate jobs or decision replay.
 - **Agent-creation approval gate & new-agent permission confinement (`test/workflow-broker.test.mjs`, `test/workflow-manifest.test.mjs`, `test/workflow-engine-overseer.test.mjs`):**
-  - Initial `PendingPick` dispatch creates 1 pre-confined agent; `lost`/`no_report`/`failed` runs, non-reusable `revise` phases, lander `escalate`, and missing-overseer ticks create **0** agents until an authenticated maintainer (`!PASEO_AGENT_ID`, login in `config.maintainers`) answers the `agent-create` decision; Overseer attempts to run `apm-flow decide <id> restart` or `engine retry` are denied at Tier 0, CLI, and `route()`.
+  - Initial `Ready` dispatch creates 1 pre-confined agent; `lost`/`no_report`/`failed` runs, non-reusable `revise` phases, lander `escalate`, and missing-overseer ticks create **0** agents until an authenticated maintainer (`!PASEO_AGENT_ID`, login in `config.maintainers`) answers the `agent-create` decision; Overseer attempts to run `apm-flow decide <id> restart` or `engine retry` are denied at Tier 0, CLI, and `route()`.
   - `confineWorktree` writes `.claude/settings.local.json` / `.codebuddy/settings.local.json` *before* `agents.create` first turn; `BYPASS_MODES` default is refused; `mcp_paseo_create_agent`, `paseo agent *`, and `~/.paseo/**` are Tier 0 `deny` for **all** roles including `overseer`; `sub_agent` and nested provider CLIs require maintainer `ask` even when `unattended-allow` is active; mutating `gh api` calls hit the broker; `override add/rm` and `resume` are denied to agents.

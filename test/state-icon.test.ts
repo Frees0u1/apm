@@ -12,7 +12,7 @@ const DARK = { surface0: "#181B1A", surface1: "#1E2120", surface2: "#272A29", bo
 const rgb = (s: string) => parse(s)!;
 
 test("every kit state has its own icon shape, and the plain column names are Ready, In progress, In review", () => {
-  const kit = ["Triage", "PendingPick", "Working", "PendingReview", "Blocked", "Backlog"];
+  const kit = ["Triage", "Ready", "Working", "PendingReview", "Blocked", "Backlog"];
   const shapes = kit.map((s) => stateShape(s));
   assert.equal(new Set(shapes).size, kit.length, shapes.join());
   assert.deepEqual(shapes, ["dashed", "ring", "half", "threeQuarter", "blocked", "dotted"] satisfies StateShape[]);
@@ -20,7 +20,7 @@ test("every kit state has its own icon shape, and the plain column names are Rea
   assert.equal(stateShape("NeedsUser", ["NeedsUser"]), "blocked"); // a repository's own blocked label
   assert.equal(stateShape("Shipping"), "ring");
   assert.equal(stateShape(null), "ring");
-  assert.deepEqual(["PendingPick", "Working", "PendingReview"].map(columnTitle), ["Ready", "In progress", "In review"]);
+  assert.deepEqual(["Ready", "Working", "PendingReview"].map(columnTitle), ["Ready", "In progress", "In review"]);
   assert.deepEqual(["Triage", "Blocked", "Backlog", "PendingDesign", "Shipping"].map(columnTitle), ["Triage", "Blocked", "Backlog", "PendingDesign", "Shipping"]);
 });
 

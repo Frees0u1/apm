@@ -725,11 +725,11 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
   const ready = [];
   const fillRuns = listRuns(engineState(engine));
   for (const i of readyFromSnapshot(snap, engine.config, fillRuns, { waiting: waitingIssues(engine, fillRuns) })) {
-    // A bound issue back in PendingPick: a turn for its own implementer. Who changed the issue is not known here, so the
+    // A bound issue back in Ready: a turn for its own implementer. Who changed the issue is not known here, so the
     // event is the engine's: it never lifts a stall (a stalled binding gets none; the maintainer's reply lifts it).
     const bound = readBinding(engine.state, i.number);
     if (bound) {
-      if (!engine.dryRun && !bound.stall) postEvent(engine.state, i.number, { key: `ready:${i.number}@${i.updated_at ?? ""}`, kind: "implement", source: "engine", text: `Issue #${i.number} is PendingPick again: continue it.` }, now);
+      if (!engine.dryRun && !bound.stall) postEvent(engine.state, i.number, { key: `ready:${i.number}@${i.updated_at ?? ""}`, kind: "implement", source: "engine", text: `Issue #${i.number} is Ready again: continue it.` }, now);
     } else if (planState(i, engine.config).ok) ready.push({ role: "implementer", issue: i.number, phase: "implement", ready: true });
     // Without a valid plan the issue waits for its planner (planning.mjs); the plan gate would refuse it anyway.
   }
@@ -853,7 +853,7 @@ async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = eng
   }
 }
 
-// 4b. Backlog promotion: after fill has started ready PendingPick work, promote eligible Backlog issues to PendingPick
+// 4b. Backlog promotion: after fill has started Ready work, promote eligible Backlog issues to Ready
 // (with the existing one-line apm:promoted comment) when free implementer capacity and Backlog quota remain. The next
 // tick starts them through the normal admission gates.
 export async function promoteBacklog(engine, snap, filled = null) {
@@ -892,7 +892,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const waiting = waitingIssues(engine, runs);
   const skip = new Set([...held, ...deferred, ...justPromoted, ...waiting.keys()]);
 
-  // Ready PendingPick work still waiting for a slot keeps Backlog out; dependent, deferred or held issues do not.
+  // Ready work still waiting for a slot keeps Backlog out; dependent, deferred or held issues do not.
   const admittedIssues = new Set((filled?.admitted || []).filter((a) => a.job?.role === "implementer" && a.job.issue).map((a) => a.job.issue));
   const remainingReady = readySplit(readyFromSnapshot(snap, engine.config, runs, { waiting }), engine.config, runs, { held, deferred, waiting, answered: (n) => answeredAt(engine, n) }).actionable.filter((i) => !skip.has(i.number) && !admittedIssues.has(i.number));
   const maxPerRun = engine.config.dispatch.backlog.maxPerRun ?? cap;
@@ -924,7 +924,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const prefix = engine.config.agentPrefix ? "[apm] " : "";
   const out = [];
   for (const c of candidates) {
-    writer.setState(c.issue.number, STATES, "PendingPick"); // lifecycle: tick-promote
+    writer.setState(c.issue.number, STATES, "Ready"); // lifecycle: tick-promote
     const why = `rank ${c.rank} of ${eligible.length}: ${c.why}`;
     writer.comment(c.issue.number, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; ${why}.`);
     engineState(engine).events.append({ kind: "backlog.promote", issue: c.issue.number, title: c.issue.title ?? null, why, quota: budget.note, by: "engine" }, now);
@@ -1118,7 +1118,7 @@ async function tickOnce(engine) {
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
   const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs]), []);
   result.reviewJobs = review.map((j) => j.pr);
-  // Planning: PendingPick and Backlog issues without a current plan get a planner (planning.mjs); a valid plan gives
+  // Planning: Ready and Backlog issues without a current plan get a planner (planning.mjs); a valid plan gives
   // its issue the Size label it lacks.
   const planned = await step("planning", () => planJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled]), []);
   Object.assign(result, { planJobs: planned.map((j) => j.issue), readySkipped: readySkipped(engine, snap, readyFromSnapshot(snap, engine.config, listRuns(engineState(engine))), planned) });
@@ -1133,7 +1133,7 @@ async function tickOnce(engine) {
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;
   result.dropped = filled.dropped ?? [];
-  // 4b. Backlog promotion: promote eligible Backlog issues when PendingPick leaves free implementer capacity and quota.
+  // 4b. Backlog promotion: promote eligible Backlog issues when Ready leaves free implementer capacity and quota.
   result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled), []);
   // Every stall gets its decision (stalled.mjs), and a Blocked issue nobody recorded gets its card (blocked.mjs); a merged stage whose issue still waits gets its card (stage-accept.mjs); a lifted stall's decision is dismissed.
   if (!rateLimited) await step("reconcile-closed-stalls", () => reconcileClosedSyncMainStalls(engine), null);

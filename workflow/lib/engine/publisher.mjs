@@ -8,16 +8,16 @@
 //   3. for a verifier report on a PR, syncs the verdict label for the PR's head (verdict.mjs);
 //   2b. for a planner's `planned` report, posts it as the issue's plan comment (both the report and the plan marker
 //      lead; plan.mjs) and gives the issue the plan's Size label when it has none; an issue the planner had blocked on
-//      a question goes back to PendingPick (the maintainer answered it, and the plan is the answer's result);
+//      a question goes back to Ready (the maintainer answered it, and the plan is the answer's result);
 //   2c. for a planner's split (a plan of the largest size), files the children the plan names (fileChildren): in the
-//      parent's state (PendingPick or Backlog: the maintainer approved the parent, so its split is approved too), with
+//      parent's state (Ready or Backlog: the maintainer approved the parent, so its split is approved too), with
 //      their Size, the parent's Priority/Area labels, `Depends on #<n>` lines and GitHub's native sub-issue and
 //      "blocked by" relations (admission reads the native ones first and keeps the order), and
 //      writes the parent's tracker checklist, then moves the parent to Blocked (task breakdown, blockBreakdown). A
 //      failure while filing leaves the parent in its state. Re-publishing files no child twice;
 //   3b. for an implementer or planner report of `needs-user` or `failed`, moves its open issue to Blocked
 //      (states.md section 5) unless it is there already: a worker that stopped before claiming the issue left it in
-//      PendingPick, where the engine would start it again and again;
+//      Ready, where the engine would start it again and again;
 //   4. archives the agent when the role's policy says so (ARCHIVE), and then removes its outbox folder.
 // The engine then records `published`. Every GitHub write goes through the injected gh layer (github.mjs shape:
 // issueItems, comment, json, gh, list); tests pass a fake.
@@ -38,7 +38,7 @@ import { COMMENT_MAX, commentBody } from "./comment-body.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 
 // The states that approve an issue as work: a split's children are filed in the parent's.
-const APPROVED = ["PendingPick", "Backlog"];
+const APPROVED = ["Ready", "Backlog"];
 const labelsOf = (i) => (i?.labels || []).map((l) => l.name ?? l);
 const CHILD_LINE = /^\s*[-*] \[[ xX]\] #(\d+)\b.*<!-- apm:child (\S+) -->/gm;
 // The children already filed for a parent, from its tracker checklist: { key: number }.
@@ -195,13 +195,13 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
             // A paused issue stays Blocked until `work resume` (work.mjs). A split parent stays as it is until its
             // children are filed: a failure part way leaves it in its prior state.
             if (!split && i?.state === "open" && wasBlocked && !pausedWork(store).some((p) => p.issue === issue)) {
-              g.setState(issue, STATES, "PendingPick"); // lifecycle: planner-unblock
-              out.state = "PendingPick";
+              g.setState(issue, STATES, "Ready"); // lifecycle: planner-unblock
+              out.state = "Ready";
             }
             if (split) {
               splitting = true;
               const paused = pausedWork(store).some((p) => p.issue === issue);
-              const state = APPROVED.find((s) => labelsOf(i).includes(s)) ?? (wasBlocked && !paused ? "PendingPick" : "Triage");
+              const state = APPROVED.find((s) => labelsOf(i).includes(s)) ?? (wasBlocked && !paused ? "Ready" : "Triage");
               out.children = fileChildren(g, config, i, issue, planned.plan.children, state);
               // The parent now only tracks its children: Blocked (task breakdown), so nothing starts it again.
               if (out.children.length || Object.keys(filedChildren(i.body)).length) {

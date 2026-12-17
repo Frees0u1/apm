@@ -1,9 +1,15 @@
 // State-format version compatibility check: fail closed when a state directory was written by a newer engine/CLI
 // layout than this binary supports. Reads state.json directly without creating directories, taking locks, or writing.
+import fs from "node:fs";
 import path from "node:path";
 import { readJson } from "../store.mjs";
+import { NEW_STATE, OLD_STATE } from "../../../../shared/state-rename.mjs";
 
-export const STATE_VERSION = 4;
+// Version 5: a state was renamed. A directory at version 4 holds the old name in live records, so
+// the engine refuses it until `apm-flow migrate --apply` rewrote them and stamped version 5.
+export const STATE_VERSION = 5;
+export const MIGRATED_FROM_VERSION = 4;
+export const STATE_NEEDS_MIGRATION = "STATE_NEEDS_MIGRATION";
 export const INCOMPATIBLE_STATE_VERSION = "INCOMPATIBLE_STATE_VERSION";
 
 export function readStateVersion(dir) {
@@ -29,3 +35,17 @@ export function assertStateVersion(dir, { maxVersion = STATE_VERSION } = {}) {
   }
   return recorded;
 }
+
+export function assertStateMigrated(dir) {
+  const recorded = readStateVersion(dir);
+  if (recorded === MIGRATED_FROM_VERSION) {
+    const err = new Error(`APM state ${dir} is at version ${recorded}: the state ${OLD_STATE} was renamed to ${NEW_STATE}. Pause dispatch, then run apm-flow migrate (dry run) and apm-flow migrate --apply; the engine starts no work until then.`);
+    err.code = STATE_NEEDS_MIGRATION;
+    err.recorded = recorded;
+    err.dir = dir;
+    throw err;
+  }
+  return recorded;
+}
+
+export const stateDirExists = (dir) => typeof dir === "string" && fs.existsSync(dir);

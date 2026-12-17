@@ -46,33 +46,33 @@ test("optimisticPr: approve and own go to Pending merge, accept readies the draf
 
 test("a move is shown at once, other cards untouched", () => {
   const a = createApplied();
-  a.state(ref, null, "PendingPick", T);
+  a.state(ref, null, "Ready", T);
   const out = a.overlayIssues(issues(mkIssue(1), mkIssue(2)), T + 10);
-  assert.deepEqual([st(out, 1), st(out, 2)], ["PendingPick", null]);
+  assert.deepEqual([st(out, 1), st(out, 2)], ["Ready", null]);
 });
 
 test("a refetch that is still behind (the old label) does not move the card back", () => {
   const a = createApplied();
-  a.state(ref, null, "PendingPick", T);
+  a.state(ref, null, "Ready", T);
   const behind = issues(mkIssue(1), mkIssue(2));
   a.settleIssues(behind, T + 5_000);
-  assert.equal(st(a.overlayIssues(behind, T + 5_000), 1), "PendingPick");
-  assert.equal(st(a.overlayIssues(behind, T + 9 * 60_000), 1), "PendingPick");
+  assert.equal(st(a.overlayIssues(behind, T + 5_000), 1), "Ready");
+  assert.equal(st(a.overlayIssues(behind, T + 9 * 60_000), 1), "Ready");
 });
 
 test("a move is forgotten when the server shows the new label, so a later change shows as it is", () => {
   const a = createApplied();
-  a.state(ref, null, "PendingPick", T);
-  a.settleIssues(issues(mkIssue(1, { state: "PendingPick" })), T + 1_000);
+  a.state(ref, null, "Ready", T);
+  a.settleIssues(issues(mkIssue(1, { state: "Ready" })), T + 1_000);
   assert.equal(st(a.overlayIssues(issues(mkIssue(1, { state: "Working" })), T + 2_000), 1), "Working");
 });
 
 test("a refused move, an old move or a gone issue stop the overlay", () => {
   const a = createApplied();
-  const id = a.state(ref, null, "PendingPick", T);
+  const id = a.state(ref, null, "Ready", T);
   assert.equal(a.drop(id), true);
   assert.equal(st(a.overlayIssues(issues(mkIssue(1)), T + 10), 1), null);
-  a.state(ref, null, "PendingPick", T);
+  a.state(ref, null, "Ready", T);
   assert.equal(st(a.overlayIssues(issues(mkIssue(1)), T + APPLIED_TTL_MS), 1), null);
   a.settleIssues(issues(mkIssue(2)), T + 10); // issue 1 closed
   assert.equal(st(a.overlayIssues(issues(mkIssue(1)), T + 20), 1), null);
@@ -80,19 +80,19 @@ test("a refused move, an old move or a gone issue stop the overlay", () => {
 
 test("the server showing some other state than the start or the result ends the overlay (Start, then Blocked)", () => {
   const a = createApplied();
-  a.state(ref, "PendingPick", "Working", T);
-  assert.equal(st(a.overlayIssues(issues(mkIssue(1, { state: "PendingPick" })), T + 10), 1), "Working");
+  a.state(ref, "Ready", "Working", T);
+  assert.equal(st(a.overlayIssues(issues(mkIssue(1, { state: "Ready" })), T + 10), 1), "Working");
   const moved = issues(mkIssue(1, { state: "Blocked" }));
   assert.equal(st(a.overlayIssues(moved, T + 20), 1), "Blocked");
   a.settleIssues(moved, T + 20);
-  assert.equal(st(a.overlayIssues(issues(mkIssue(1, { state: "PendingPick" })), T + 30), 1), "PendingPick");
+  assert.equal(st(a.overlayIssues(issues(mkIssue(1, { state: "Ready" })), T + 30), 1), "Ready");
 });
 
 test("a Manual toggle does not replace a pending move, and an approve does not replace a pending PR toggle", () => {
   const a = createApplied();
-  a.state(ref, "PendingPick", "Working", T);
+  a.state(ref, "Ready", "Working", T);
   a.issueManual(ref, true, T + 1);
-  const i = a.overlayIssues(issues(mkIssue(1, { state: "PendingPick" })), T + 10).issues[0];
+  const i = a.overlayIssues(issues(mkIssue(1, { state: "Ready" })), T + 10).issues[0];
   assert.deepEqual([i.state, i.manual], ["Working", true]);
   a.prManual(ref, true, T);
   a.prAct(mkPr(1), approve, T + 1);
@@ -132,11 +132,11 @@ test("moves A->B then B->C: A->B refused leaves the card in C, and C is still sh
 
 test("a reply that unblocks and a Manual toggle use the same store", () => {
   const a = createApplied();
-  a.state(ref, "Blocked", "PendingPick", T);
+  a.state(ref, "Blocked", "Ready", T);
   a.issueManual({ repo: "o/r", number: 3 }, true, T);
   const out = a.overlayIssues(issues(mkIssue(1, { state: "Blocked" }), mkIssue(3)), T + 10);
-  assert.deepEqual([st(out, 1), out.issues[1].manual], ["PendingPick", true]);
-  a.settleIssues(issues(mkIssue(1, { state: "PendingPick" }), mkIssue(3, { manual: true })), T + 20);
+  assert.deepEqual([st(out, 1), out.issues[1].manual], ["Ready", true]);
+  a.settleIssues(issues(mkIssue(1, { state: "Ready" }), mkIssue(3, { manual: true })), T + 20);
   assert.equal(st(a.overlayIssues(issues(mkIssue(1, { state: "Blocked" })), T + 30), 1), "Blocked");
 });
 

@@ -860,7 +860,7 @@
           "deny": [
             "command(gh pr merge)",
             "command(node bin/apm-flow.mjs merge)",
-            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(Ready|Backlog)(['\",].*| .*)?)"
           ]
         }
       }
@@ -899,7 +899,7 @@
           "deny": [
             "command(gh pr merge)",
             "command(node bin/apm-flow.mjs merge)",
-            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(Ready|Backlog)(['\",].*| .*)?)"
           ]
         }
       }
@@ -938,7 +938,7 @@
           "deny": [
             "command(gh pr merge)",
             "command(node bin/apm-flow.mjs merge)",
-            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(Ready|Backlog)(['\",].*| .*)?)"
           ]
         }
       }
@@ -1018,7 +1018,7 @@
           "deny": [
             "command(gh pr merge)",
             "command(node bin/apm-flow.mjs merge)",
-            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(Ready|Backlog)(['\",].*| .*)?)"
           ]
         }
       }
@@ -1091,7 +1091,7 @@
           "deny": [
             "command(gh pr merge)",
             "command(node bin/apm-flow.mjs merge)",
-            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(Ready|Backlog)(['\",].*| .*)?)"
           ]
         }
       }
@@ -2125,7 +2125,7 @@
         "deny": [
           "command(gh pr merge)",
           "command(node bin/apm-flow.mjs merge)",
-          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(Ready|Backlog)(['\",].*| .*)?)"
         ]
       },
       "apm-reviewer": {
@@ -2134,7 +2134,7 @@
         "deny": [
           "command(gh pr merge)",
           "command(node bin/apm-flow.mjs merge)",
-          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(Ready|Backlog)(['\",].*| .*)?)"
         ]
       },
       "apm-verifier": {
@@ -2143,7 +2143,7 @@
         "deny": [
           "command(gh pr merge)",
           "command(node bin/apm-flow.mjs merge)",
-          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(Ready|Backlog)(['\",].*| .*)?)"
         ]
       },
       "apm-implementer": {
@@ -2152,7 +2152,7 @@
         "deny": [
           "command(gh pr merge)",
           "command(node bin/apm-flow.mjs merge)",
-          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(Ready|Backlog)(['\",].*| .*)?)"
         ]
       },
       "apm-setup": {
@@ -2161,7 +2161,7 @@
         "deny": [
           "command(gh pr merge)",
           "command(node bin/apm-flow.mjs merge)",
-          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(PendingPick|Backlog)(['\",].*| .*)?)"
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?(Ready|Backlog)(['\",].*| .*)?)"
         ]
       },
       "apm-supervisor": {

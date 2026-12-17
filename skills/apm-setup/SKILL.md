@@ -75,7 +75,7 @@ Leave the entries if the file already has entries. `apm-flow memory collect` add
 
 ## 5. Labels
 
-`apm-flow labels sync --dry-run` shows the plan. Old labels with the same meaning become `aliases` on the new label. Issues keep the old labels through a rename in this way. Apply with `apm-flow labels sync`. `setup` or `labels check` may report unlisted GitHub labels. Examples are the default labels `bug`, `enhancement`, and `wontfix`. Show the list to the maintainer. Offer removal of unused labels with `apm-flow labels sync --prune`. Never prune without agreement from the maintainer. Then run `apm-flow labels check`. Repair or report each issue that the command lists. An existing open issue may have no state. Ask the maintainer for the state of that issue. Do not assume `PendingPick`.
+`apm-flow labels sync --dry-run` shows the plan. Old labels with the same meaning become `aliases` on the new label. Issues keep the old labels through a rename in this way. Apply with `apm-flow labels sync`. `setup` or `labels check` may report unlisted GitHub labels. Examples are the default labels `bug`, `enhancement`, and `wontfix`. Show the list to the maintainer. Offer removal of unused labels with `apm-flow labels sync --prune`. Never prune without agreement from the maintainer. Then run `apm-flow labels check`. Repair or report each issue that the command lists. An existing open issue may have no state. Ask the maintainer for the state of that issue. Do not assume `Ready`.
 
 ## 6. Skills for each provider in use
 

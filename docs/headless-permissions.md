@@ -13,7 +13,7 @@ Routine workflow commands run without asking you. Hard invariants stay locked fo
 - No pushing to the default branch.
 - No merging.
 - No reading credentials.
-- No moving an issue to `PendingPick` or `Backlog` (agents file new issues in `Triage` for you to approve).
+- No moving an issue to `Ready` or `Backlog` (agents file new issues in `Triage` for you to approve).
 
 Anything outside a role's policy waits for you. You can allow it once, add a rule, or grant temporary unattended access.
 

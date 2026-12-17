@@ -1,11 +1,11 @@
 // Planning (docs/architecture-v3 section 4, spec: workflow/spec/engine.md "Planning"). Every tick the engine looks at
-// the PendingPick and Backlog issues no implementer is bound to: one without a trusted, valid, current plan
+// the Ready and Backlog issues no implementer is bound to: one without a trusted, valid, current plan
 // (plan.mjs planState) gets a planner job, which admit() then gates like any job (planner capacity, pauses, holds).
 // A plan goes stale when the maintainer comments on the issue or edits its body after it, until an implementer is
 // bound to the issue: from then on the plan is frozen and the engine stops looking at it. An issue with a valid plan but
 // no Size label gets the plan's size.
 //
-// PendingPick issues come first (in pick order), then Backlog issues in Backlog rank order, only those that a
+// Ready issues come first (in pick order), then Backlog issues in Backlog rank order, only those that a
 // maintainer or the trusted bot opened (an untrusted one is planned once it is promoted). At most as many planner
 // jobs as there are free planner slots are added per tick, so the queue never fills with the whole Backlog. A planner
 // run admitted after the issue's last relevant change covers it: its report (or its failure, which routing turns into
@@ -58,7 +58,7 @@ export const coveringPlanner = (runsList, issue, since) => runsList.find((r) => 
 const sinceOf = (st, answered) => Math.max(st.since ? Date.parse(st.since) : -Infinity, answered);
 const whyCovered = (r) => (isActive(r) ? "planner running" : r.wait ? `planner waiting on ${r.wait.signal}` : ["failed", "lost", "no_report"].includes(r.state) ? "planner run failed, stalled" : "planner asked, waiting for the maintainer");
 
-// Ready implementer work from the snapshot: PendingPick issues without a PR, in pick order (scan()'s rule). An issue
+// Ready implementer work from the snapshot: Ready issues without a PR, in pick order (scan()'s rule). An issue
 // with an implementer run admitted since the issue last changed is not ready again: that run (or its retry, which
 // routing owns) is its work, even while the snapshot still shows the old label. A tracker (a valid plan of the largest
 // size) is never ready: its child issues are the work. An issue still waiting for its plan stays in the list (it is
@@ -72,7 +72,7 @@ export function readyFromSnapshot(snap, config, runsList = [], { waiting = new S
     const st = planState(i, config);
     return st.ok && isSplit(st.plan, config);
   };
-  const pending = snap.issues.filter((i) => names(i).includes("PendingPick") && !hasManualLabel(i) && !linked.has(i.number) && !taken(i) && !tracker(i) && !waiting.has(i.number));
+  const pending = snap.issues.filter((i) => names(i).includes("Ready") && !hasManualLabel(i) && !linked.has(i.number) && !taken(i) && !tracker(i) && !waiting.has(i.number));
   return queueOrder(pending, { open, dependsPattern: config.dependsPattern, catalog: config.labels || [] }).ready.map((r) => r.issue);
 }
 
@@ -93,7 +93,7 @@ export function readySplit(ready, config, runsList = [], { held = new Set(), def
   return { actionable, skipped };
 }
 
-// The tick result's list of PendingPick issues that cannot start, [{ issue, reason }]: the Ready ones (readySplit) and
+// The tick result's list of Ready issues that cannot start, [{ issue, reason }]: the Ready ones (readySplit) and
 // those Ready leaves out (Manual, a PR already open, a split tracker, an open dependency).
 export const readySkipped = (engine, snap, ready, queuedJobs = []) => {
   if (!snap) return [];
@@ -105,7 +105,7 @@ export const readySkipped = (engine, snap, ready, queuedJobs = []) => {
   const open = new Set(snap.issues.map((i) => i.number));
   const linked = new Set(snap.prs.map((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName)).filter(Boolean));
   const inReady = new Set(ready.map((i) => i.number));
-  for (const i of snap.issues.filter((x) => names(x).includes("PendingPick") && !inReady.has(x.number))) {
+  for (const i of snap.issues.filter((x) => names(x).includes("Ready") && !inReady.has(x.number))) {
     const st = planState(i, engine.config);
     const dep = dependenciesOf(i, engine.config.dependsPattern, i.number).find((n) => open.has(n));
     const reason = hasManualLabel(i) ? "Manual" : linked.has(i.number) ? "a PR is open" : st.ok && isSplit(st.plan, engine.config) ? "split tracker" : dep ? `waiting on #${dep}` : null;
@@ -139,7 +139,7 @@ export function planJobs(engine, snap, runsList = listRuns(engineState(engine)),
   const skip = (i) => hasManualLabel(i) || held.has(i.number) || deferred.has(i.number) || bound.has(i.number) || linked.has(i.number) || waiting.has(i.number) || parked.has(i.number) ||
     dependenciesOf(i, config.dependsPattern, i.number).some((n) => open.has(n));
 
-  const order = queueOrder(snap.issues.filter((i) => names(i).includes("PendingPick") && !skip(i)), { open, dependsPattern: config.dependsPattern, catalog: config.labels || [] }).ready.map((r) => r.issue);
+  const order = queueOrder(snap.issues.filter((i) => names(i).includes("Ready") && !skip(i)), { open, dependsPattern: config.dependsPattern, catalog: config.labels || [] }).ready.map((r) => r.issue);
   order.push(...backlogCandidates(snap.issues, {
     open, skip: new Set(snap.issues.filter(skip).map((i) => i.number)), linked, dependsPattern: config.dependsPattern, catalog: config.labels || [],
     issueTypes: config.issueTypes, exclude: config.dispatch?.backlog?.exclude ?? [], trust: config, labeler: () => null,

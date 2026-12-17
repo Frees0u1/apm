@@ -415,7 +415,7 @@ test("Your review with no usable entry: only a PR that really waits on the maint
 
 test("native Status from labels and agent PRs", () => {
   assert.equal(nativeStatusFor(["Triage"], []), "Backlog");
-  assert.equal(nativeStatusFor(["PendingPick"], []), "Todo");
+  assert.equal(nativeStatusFor(["Ready"], []), "Todo");
   assert.equal(nativeStatusFor(["Blocked"], ["MERGED"]), "In progress");
   assert.equal(nativeStatusFor(["PendingReview"], ["MERGED"]), "In review");
   assert.equal(nativeStatusFor(["PendingReview"], ["MERGED", "OPEN"]), "In progress");

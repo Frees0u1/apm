@@ -3,11 +3,15 @@
 import os from "node:os";
 import { pidAlive } from "../report.mjs";
 import { stateOf } from "./state/index.mjs";
+import { assertStateMigrated } from "./state/version.mjs";
 
 export const LEASE = "engine.lease";
 export const LEASE_MS = 10 * 60_000;
 
-export function acquireLease(where, { now = Date.now(), host = os.hostname(), pid = process.pid, alive = pidAlive } = {}) {
+// A state directory from before the state rename is refused here, so no tick (also one in hard off or a dry run) writes to it:
+// apm-flow migrate takes the lease with `unmigrated`.
+export function acquireLease(where, { now = Date.now(), host = os.hostname(), pid = process.pid, alive = pidAlive, unmigrated = false } = {}) {
+  if (!unmigrated && typeof (where?.dir ?? where) === "string") assertStateMigrated(where?.dir ?? where);
   let out = null;
   // The decision runs inside the document's lock (`engine.lease`, the file engine.lease.lock): returning undefined writes nothing.
   stateOf(where).doc(LEASE).update((cur) => {

@@ -62,13 +62,13 @@ test("tick backs off exponentially on rate-limit errors, skips refresh while bac
   let t = Date.parse("2026-12-08T00:00:00Z");
   let refreshCalls = 0;
   let launchCalls = 0;
-  // Seed an existing snapshot with a PendingPick issue so fill() would normally start a run.
+  // Seed an existing snapshot with a Ready issue so fill() would normally start a run.
   writeSnapshot(dir, {
     v: 1,
     repo: "acme/widgets",
     at: new Date(t - 30_000).toISOString(),
     defaultBranch: "main",
-    issues: [{ number: 42, title: "Test", body: "", labels: [{ name: "PendingPick" }], user: { login: "alice", type: "User" }, type: null, created_at: new Date(t).toISOString(), updated_at: new Date(t).toISOString(), items: [], complete: true }],
+    issues: [{ number: 42, title: "Test", body: "", labels: [{ name: "Ready" }], user: { login: "alice", type: "User" }, type: null, created_at: new Date(t).toISOString(), updated_at: new Date(t).toISOString(), items: [], complete: true }],
     prs: [],
   });
   const engine = {

@@ -102,7 +102,7 @@ export const SCHEMA = obj({
   approveCommand: str({ scope: "repo", default: "/approve", pattern: "^\\S+$" }),
   report: obj({ language: str({ default: "en", pattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$" }) }, { scope: "policy" }),
   verifierMemory: str({ scope: "repo", default: ".github/apm/verifier-memory.md" }),
-  board: obj({ unblockTo: str({ default: "PendingPick" }), verdictPattern: str({ default: "verdict|review" }), blockedTemplate: str({ default: "" }) }, { scope: "repo" }),
+  board: obj({ unblockTo: str({ default: "Ready" }), verdictPattern: str({ default: "verdict|review" }), blockedTemplate: str({ default: "" }) }, { scope: "repo" }),
   dispatch: obj(
     {
       provider: str({ default: "claude", min: 1 }),

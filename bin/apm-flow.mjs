@@ -148,7 +148,7 @@ const FLAGS = {
   "permissions replay": { "--since": true, "--cwd": true, "--json": false },
   "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--for": true, "--until": true, "--provider": true, "--by": true },
   "permissions revoke": { "--by": true },
-  migrate: { "--apply": false, "--force": false, "--name": true, "--json": false, "--by": true },
+  migrate: { "--apply": false, "--force": false, "--all": false, "--name": true, "--json": false, "--by": true },
   repos: { "--json": false, "--scan": true },
   "repos list": { "--json": false, "--scan": true },
   mcp: { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false, "--expired-only": false, "--dry-run": false },
@@ -1016,7 +1016,7 @@ async function main() {
       const json = flag("--json");
       const name = option("--name", "default");
       const by = byLogin(root);
-      return emit(cmd, () => v2.migrate(store, { apply, force, json, name, by, primary, stateDir: stateDir(primary || root) }));
+      return emit(cmd, () => v2.migrate(store, { apply, force, json, name, by, primary, stateDir: stateDir(primary || root), all: flag("--all") }));
     }
 
     case "model": {
@@ -1256,7 +1256,7 @@ async function main() {
       if (!/^\d+$/.test(sub || "")) fail("promote <issue> [--provider <name>]");
       const prefix = config.agentPrefix ? `${resolveProvider(config, option("--provider", config.dispatch.provider)).prefix} ` : "";
       const c = promote(config, gh, Number(sub), prefix);
-      return console.log(`#${sub} Backlog -> PendingPick (${c.why})`);
+      return console.log(`#${sub} Backlog -> Ready (${c.why})`);
     }
     case "hold": {
       // A runtime hold entry (workflow/spec/config.md): the engine's admission refuses work on that issue or PR.

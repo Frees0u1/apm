@@ -56,10 +56,10 @@ test("summarize excludes open reviewer gate and needsYou holds while rework is a
 test("scan and summarize: the Ready queue shows rank and priority, waiting issues name their open dependencies", () => {
   const label = (n) => ({ name: n });
   const issues = [
-    { number: 30, title: "newest", labels: [label("PendingPick")], body: "" },
-    { number: 20, title: "waits", labels: [label("PendingPick"), label("Priority:P0")], body: "Depends on #10" },
-    { number: 10, title: "prereq", labels: [label("PendingPick"), label("Priority:P2")], body: "" },
-    { number: 15, title: "urgent", labels: [label("PendingPick"), label("Priority:P0")], body: "" },
+    { number: 30, title: "newest", labels: [label("Ready")], body: "" },
+    { number: 20, title: "waits", labels: [label("Ready"), label("Priority:P0")], body: "Depends on #10" },
+    { number: 10, title: "prereq", labels: [label("Ready"), label("Priority:P2")], body: "" },
+    { number: 15, title: "urgent", labels: [label("Ready"), label("Priority:P0")], body: "" },
   ];
   const config = {
     maintainers: ["m"], branchPrefix: "agent/issue-", dependsPattern: "Depends on #(\\d+)",

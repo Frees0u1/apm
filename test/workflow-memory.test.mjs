@@ -42,7 +42,7 @@ test("config: memory path, approve command and board keys are validated", () => 
   const { config } = parseConfig(base);
   assert.equal(config.verifierMemory, ".github/apm/verifier-memory.md");
   assert.equal(config.approveCommand, "/approve");
-  assert.equal(config.board.unblockTo, "PendingPick");
+  assert.equal(config.board.unblockTo, "Ready");
   const { errors } = parseConfig(`${base}verifierMemory: /etc/x.md\napproveCommand: "lgtm please"\nboard: {verdictPattern: "(", blockedTemplate: "no marker"}\n`);
   for (const key of ["verifierMemory", "approveCommand", "board.verdictPattern", "board.blockedTemplate"]) assert.ok(errors.some((e) => e.startsWith(key)), key);
 });
