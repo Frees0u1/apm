@@ -86,6 +86,10 @@ export function RichSidebar(props: PluginSidebarItemProps) {
             </View>
           ))}
         </Press>
+        <Press accessibilityRole="button" accessibilityLabel="New request" onPress={() => openScreen({ screenId: ID, params: { compose: String(Date.now()) } })} style={{ ...line, gap: space[1] + optical }}>
+          <Icon name="Plus" size={12} color={muted} />
+          <Text numberOfLines={1} style={{ ...type.meta, color: muted }}>New request</Text>
+        </Press>
       </View>
     </UiContext.Provider>
   );
