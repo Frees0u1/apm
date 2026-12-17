@@ -468,6 +468,14 @@ export function queueOrder(q: Pick<MergeQueue, "prs"> | null | undefined): Merge
   return (q?.prs ?? []).filter((e) => (MERGE_STAGES as readonly string[]).includes(e.stage)).sort((a, b) =>
     (a.position ?? Infinity) - (b.position ?? Infinity) || (Number.isFinite(at(a)) && Number.isFinite(at(b)) ? at(a) - at(b) : 0) || a.pr - b.pr);
 }
+// The APM tab's Merge queue reads as one sequence: the queued PRs tail first with the head (the next to merge) last,
+// then the merges newest first. `head` is the PR number of the queue head, or null with no queued PR.
+export function mergePanelRows(q: Pick<MergeQueue, "prs" | "merged"> | null | undefined): { queued: MergeEntry[]; head: number | null; merged: MergeQueue["merged"] } {
+  const order = queueOrder(q);
+  const time = (m: { at: string | number }) => (typeof m.at === "number" ? m.at : Date.parse(m.at));
+  const merged = [...(q?.merged ?? [])].sort((a, b) => (Number.isFinite(time(b)) ? time(b) : -Infinity) - (Number.isFinite(time(a)) ? time(a) : -Infinity));
+  return { queued: [...order].reverse(), head: order[0]?.pr ?? null, merged };
+}
 // The Merging header: the PR being merged (merging or syncing), and how many others wait to merge (a `held` PR does not).
 export function queueSummary(q: Pick<MergeQueue, "prs"> | null | undefined): { merging: number | null; waiting: number } {
   const live = queueOrder(q).filter((e) => e.stage !== "held");
