@@ -3,7 +3,7 @@
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
@@ -12,6 +12,7 @@ import {
   eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
+import { answered } from "./answered";
 import { RunningRing, VendorMark } from "./Agents";
 import { vendorOf, type Vendor } from "./vendor-icons";
 import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
@@ -56,13 +57,15 @@ export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
 // Runs a write, shows what it said as a toast (or the error), and tracks which one is busy.
 export function useAct(toast: ToastApi) {
   const [busy, setBusy] = useState<string | null>(null);
-  const act = async (key: string, fn: () => Promise<{ message?: string }>, done?: string) => {
+  // `onError` hears the refusal's message too: an optimistic write uses it to roll back and show the error where it was pressed.
+  const act = async (key: string, fn: () => Promise<{ message?: string }>, done?: string, onError?: (message: string) => void) => {
     setBusy(key);
     try {
       const r = await fn();
       toast.show(done ?? r.message ?? "Done", { variant: "success" });
       return true;
     } catch (e) {
+      onError?.(msg(e));
       toast.error(msg(e));
       return false;
     } finally {
@@ -801,8 +804,12 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
   const { c } = useUi();
   const pause = useRpc(providerPause);
   const now = useNow();
+  // A Pause / Resume shows at once and stays until the engine snapshot agrees (client/answered.ts).
+  useSyncExternalStore(answered.subscribe, answered.version);
+  const live = data?.panel?.providers;
+  useEffect(() => { if (live) answered.settlePauses(repo, live.map((x) => ({ name: x.name, paused: !!x.pause }))); }, [repo, live]);
   if (!data?.panel) return data ? null : <View style={{ gap: space[2] }}><Title text="Providers" /><Skeleton h={96} r={radius.panel} /></View>;
-  const list = data.panel.providers;
+  const list = data.panel.providers.map((x) => answered.overlayProvider(repo, x));
   const word = (x: ProviderBlock) => {
     const w = providerWord(x);
     return { t: w.text, col: w.tone === "warning" ? c.statusWarning : w.tone === "success" ? c.statusSuccess : c.foregroundMuted };
@@ -826,7 +833,7 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
             return (
               <Row key={x.name} first={i === 0} icon="Cpu" vendor={vendorOf(x.name)} title={x.name} tag={w.t} tagColor={w.col} meta={meta}
                 right={<Btn kind="quiet" label={x.pause ? "Resume" : "Pause"} a11y={`${x.pause ? "Resume" : "Pause"} ${x.name}`} disabled={!!a.busy}
-                  onPress={() => void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }))} />}>
+                  onPress={() => { const id = answered.pause(repo, x.name, !x.pause); void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }), undefined, () => answered.drop(id)); }} />}>
                 {(x.quota?.windows ?? []).map((q) => (
                   <View key={q.name} style={{ gap: space[1] }}>
                     <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>
@@ -885,12 +892,16 @@ function Meter({ fraction, label, color }: { fraction: number; label: string; co
 
 // Runtime (9.3.6): pauses, holds, deferrals, rules and overrides, with reason, author and expiry. Expired entries stay
 // ten minutes, struck through, without actions.
-function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEntry[] | null; error: string | null; a: Act }) {
+function Runtime({ repo, entries: serverEntries, error, a }: { repo: string; entries: RuntimeEntry[] | null; error: string | null; a: Act }) {
   const { c } = useUi();
   const release = useRpc(runtimeRelease);
   const extend = useRpc(runtimeExtend);
   const now = useNow();
-  if (!entries) return <View style={{ gap: space[2] }}><Title text="Runtime" /><Skeleton h={88} r={radius.panel} /></View>;
+  // Release hides the entry and +1 h moves its expiry at once, until the engine snapshot agrees (client/answered.ts).
+  useSyncExternalStore(answered.subscribe, answered.version);
+  useEffect(() => { if (serverEntries) answered.settleRuntime(repo, serverEntries); }, [repo, serverEntries]);
+  if (!serverEntries) return <View style={{ gap: space[2] }}><Title text="Runtime" /><Skeleton h={88} r={radius.panel} /></View>;
+  const entries = answered.overlayRuntime(repo, serverEntries);
   return (
     <View style={{ gap: space[2] }}>
       <Title text="Runtime" count={entries.filter((e) => !e.expired).length} />
@@ -903,9 +914,9 @@ function Runtime({ repo, entries, error, a }: { repo: string; entries: RuntimeEn
               meta={[e.reason, e.expired ? "expired" : untilText(e.until, now), `by ${e.by}`].filter(Boolean).join(" · ")}
               right={e.expired ? undefined : (
                 <>
-                  {typeof e.until === "string" ? <Btn kind="quiet" label="+1 h" a11y={`Extend ${runtimeWhat(e)} by an hour`} disabled={!!a.busy} onPress={() => void a.act(e.id, () => extend({ repo, id: e.id, for: new Date(Date.parse(e.until as string) + 3600_000).toISOString() }))} /> : null}
+                  {typeof e.until === "string" ? <Btn kind="quiet" label="+1 h" a11y={`Extend ${runtimeWhat(e)} by an hour`} disabled={!!a.busy} onPress={() => { const to = new Date(Date.parse(e.until as string) + 3600_000).toISOString(); const id = answered.extend(repo, e.id, to); void a.act(e.id, () => extend({ repo, id: e.id, for: to }), undefined, () => answered.drop(id)); }} /> : null}
                   <Btn kind="quiet" label={runtimeAction(e)} a11y={`${runtimeAction(e)}: ${runtimeWhat(e)}`} disabled={!!a.busy}
-                    onPress={() => void a.act(e.id, () => release({ repo, id: e.id }))} />
+                    onPress={() => { const id = answered.release(repo, e.id); void a.act(e.id, () => release({ repo, id: e.id }), undefined, () => answered.drop(id)); }} />
                 </>
               )} />
           ))}
