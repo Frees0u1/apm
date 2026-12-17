@@ -1211,10 +1211,7 @@ async function main() {
       const label = option("--by", null);
       const words = positional(2);
       if (!/^#?\d+$/.test(sub || "") || !words.length) fail("say <issue|pr> <text> [--by <label>]");
-      const loginOf = () => {
-        const who = spawnSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8" });
-        return who.status === 0 ? who.stdout.trim() : null;
-      };
+      const loginOf = () => ident.resolveGhLogin({ cwd: repoRoot() });
       const r = await sayCommand(filesState(dir), { config, target: Number(sub.replace("#", "")), text: words.join(" "), label, claim: overseer.readOverseer(dir), snapshot: readSnapshot(dir), loginOf, botGh });
       if (!r.ok) fail(r.message);
       return console.log(r.message);
@@ -1317,9 +1314,12 @@ async function main() {
         return console.log(formatDecisions(dir, { all }));
       }
       if (sub === "show") return emit("decide show", () => showDecision(dir, positional(2)[0], flag("--json")));
-      const fromAgent = Boolean(process.env.PASEO_AGENT_ID);
-      // Who answered: the supervisor agent inside Paseo, else the person at the shell.
-      const by = option("--by", fromAgent ? `supervisor:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
+      const fromAgent = ident.hasAgentMarkers(process.env);
+      // Who answered: an agent session (the supervisor), else the login gh is signed in as. --by is accepted for
+      // old callers (the board) but never says who answered: only gh does.
+      const role = process.env.APM_ROLE;
+      if (fromAgent && role && role !== "supervisor") fail(`decisions are answered by the supervisor or a maintainer, not by a session with role ${role}`);
+      const by = fromAgent ? `${role || process.env.PASEO_AGENT_ID ? "supervisor" : "agent"}:${(process.env.PASEO_AGENT_ID || "session").slice(0, 8)}` : ident.resolveGhLogin({ cwd: repoRoot() });
       if (sub === "recommend") {
         const [id, choice] = positional(2);
         const why = option("--why", null);
@@ -1339,7 +1339,7 @@ async function main() {
       try {
         maintainers = ctx().config?.maintainers ?? [];
       } catch (e) {
-        ignore("no config: the maintainer check is skipped", e);
+        ignore("no readable config: no one is a maintainer, so maintainer-only answers are refused", e);
       }
       try {
         const d = engineDecisions.decide(dir, id, choice, { note, by, fromAgent, on: option("--on", null), overseerMode: engineDecisions.configuredOverseerMode(() => ctx().config, dir), maintainers });

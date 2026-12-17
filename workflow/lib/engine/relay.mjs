@@ -2,7 +2,7 @@
 // state (the binding's inbox). No GitHub comment is ever read as a relay: only a caller that is the supervisor, or the
 // maintainer at their own terminal, can write the event, and the record comment it posts is never a signal.
 import { stateOf } from "./state/index.mjs";
-import { isAgentSession } from "../identity.mjs";
+import { hasAgentMarkers } from "../identity.mjs";
 import { STALE_MS } from "../supervisor-session.mjs";
 import { isMaintainer } from "../protocol.mjs";
 import { issueOfPr } from "./launcher.mjs";
@@ -16,7 +16,7 @@ const MAX_TEXT = 4000;
 // verifiers included); claim: supervisor-session.json as written; ghLogin: the local gh login (read only outside agent sessions).
 // A Paseo session must be exactly the engine's supervisor agent, or the claim's session while the claim is fresh (the
 // engine treats it as the supervisor only then). Any other agent session, with or without a Paseo id (Claude Code, Codex,
-// APM_ROLE: isAgentSession), is refused and never gets the maintainer's own gh login. Only a human terminal falls through
+// APM_ROLE: hasAgentMarkers), is refused and never gets the maintainer's own gh login. Only a human terminal falls through
 // to the gh login, which must be a configured maintainer. `--by`, $USER and any comment text carry no authority.
 // -> { ok: true, by, origin } | { ok: false, reason }
 export function authorizeRelay({ env = process.env, claim = null, ghLogin = null, maintainers = [], now = Date.now() }) {
@@ -27,7 +27,7 @@ export function authorizeRelay({ env = process.env, claim = null, ghLogin = null
     const overseers = [fresh ? claim.paseoAgentId : null, claim?.agent?.agentId].filter(Boolean);
     return overseers.includes(session) ? { ok: true, by: `overseer:${session.slice(0, 8)}`, origin: "overseer" } : refused;
   }
-  if (isAgentSession(env)) return refused;
+  if (hasAgentMarkers(env)) return refused;
   if (isMaintainer(ghLogin, maintainers)) return { ok: true, by: `maintainer:${ghLogin}`, origin: "maintainer" };
   return { ok: false, reason: ghLogin ? `gh is signed in as ${ghLogin}, who is not a configured maintainer` : "no gh login to check: only the overseer or a maintainer may use say" };
 }
@@ -63,7 +63,7 @@ export function relay(state, { target, text, by, origin, snapshot, branchPrefix,
 // relay already stands in the engine's state). loginOf() reads the gh login, and only when no agent session is set.
 // -> { ok, message }
 export async function sayCommand(state, { config, target, text, label = null, claim, snapshot, loginOf, botGh, env = process.env, now = Date.now() }) {
-  const auth = authorizeRelay({ env, claim, ghLogin: isAgentSession(env) ? null : loginOf(), maintainers: config.maintainers, now });
+  const auth = authorizeRelay({ env, claim, ghLogin: hasAgentMarkers(env) ? null : loginOf(), maintainers: config.maintainers, now });
   if (!auth.ok) return { ok: false, message: `say refused: ${auth.reason}` };
   const origin = label || auth.origin;
   const r = relay(state, { target, text, by: auth.by, origin, snapshot, branchPrefix: config.branchPrefix, now });

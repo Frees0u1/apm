@@ -6,6 +6,10 @@ import { parseArgs } from "node:util";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { statePath, writeJson } from "../workflow/lib/state.mjs";
+import { handoverReport } from "../workflow/lib/handover-experiment.mjs";
+import { listRuns } from "../workflow/lib/engine/runs.mjs";
+import { readEvents } from "../workflow/lib/engine/store.mjs";
+import { parseSince } from "../workflow/lib/stats.mjs";
 
 const model = "claude-sonnet-5-5";
 const total = (rows, key) => rows.reduce((n, r) => n + r[key], 0);
@@ -33,7 +37,7 @@ export function usage(u) {
   return { input, output, write, hit, hour, usd: (2*input + 10*output + 4*hour + 2.5*short + 0.1*hit)/1e6 };
 }
 
-async function scan(file, turns, seen, errors) {
+async function scan(file, turns, seen, errors, allowIncompleteUsage) {
   let current, previous;
   const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
   for await (const line of lines) {
@@ -44,7 +48,9 @@ async function scan(file, turns, seen, errors) {
       const c = r.message?.content;
       const text = typeof c === "string" ? c : (c ?? []).filter(x => x.type === "text").map(x => x.text).join("\n");
       if (text.includes("## This turn:")) {
-        current = turns.get(text.match(/"run":\s*"([a-f0-9]{12})"/)?.[1]);
+        const id = text.match(/Set "run":\s*"([a-f0-9]{12})", "role": "implementer"/)?.[1] ??
+          text.match(/"run":\s*"([a-f0-9]{12})"/)?.[1];
+        current = turns.get(id);
         if (current && current.cwd !== r.cwd) current = undefined;
       }
     }
@@ -59,7 +65,14 @@ async function scan(file, turns, seen, errors) {
     }
     if (seen.has(r.requestId)) continue;
     seen.add(r.requestId);
-    const counts = usage(r.message.usage);
+    let counts;
+    try {
+      counts = usage(r.message.usage);
+    } catch (error) {
+      if (!allowIncompleteUsage) throw error;
+      current.excluded = "incomplete usage";
+      continue;
+    }
     if (!current.requests) {
       current.gapSeconds = gap;
       current.firstWrite = counts.write;
@@ -76,6 +89,10 @@ export async function collect(dir, projects, profile, from, to) {
     .filter(r => r.profile === profile && r.provider && r.times?.admitted &&
       Date.parse(r.times.admitted) >= Date.parse(from) && Date.parse(r.times.admitted) < Date.parse(to))
     .sort((a,b) => a.times.admitted.localeCompare(b.times.admitted));
+  return { profile, from, to, ...await collectRunSample(runs, projects, to) };
+}
+
+async function collectRunSample(runs, projects, to, { allowIncompleteUsage = false } = {}) {
   const turns = new Map(), files = new Set(), checks = [];
   for (const r of runs) {
     const base = { run: r.run, issue: r.ref.issue, pr: r.ref.pr, phase: r.phase, at: r.times.admitted,
@@ -100,7 +117,7 @@ export async function collect(dir, projects, profile, from, to) {
     }
   }
   const seen = new Set(), errors = { invalidLines: 0 };
-  for (const file of files) await scan(file, turns, seen, errors);
+  for (const file of files) await scan(file, turns, seen, errors, allowIncompleteUsage);
   const rows = [...turns.values()].map(turn => {
     const row = { ...turn };
     delete row.cwd;
@@ -109,7 +126,7 @@ export async function collect(dir, projects, profile, from, to) {
     if (!row.requests) row.excluded ??= "no matching usage";
     return row;
   });
-  return { profile, from, to, rows, checks, errors };
+  return { rows, checks, errors };
 }
 
 function countBy(rows, key) {
@@ -192,13 +209,68 @@ export function experimentFolder(root, name) {
 }
 
 async function main(args) {
-  const { positionals, values } = parseArgs({ args, allowPositionals: true, options: { name: { type: "string" }, "allow-excluded": { type: "boolean" } } });
+  const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
+    name: { type: "string" }, "allow-excluded": { type: "boolean" }, since: { type: "string" }, json: { type: "boolean" },
+  } });
   const [action, profile, from, to, since] = positionals;
+  const root = process.cwd(), state = statePath(root);
+  const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects");
+  if (action === "handover") {
+    if (positionals.length !== 1 || values.name !== undefined || values["allow-excluded"]) {
+      throw Error("Use handover [--since DATE] [--json]");
+    }
+    const now = Date.now(), start = parseSince(values.since ?? "all", now);
+    const runs = listRuns(state);
+    const costRuns = runs.filter((r) => r.role === "implementer" && (r.handoverExperiment || r.promptLayoutExperiment) &&
+      Date.parse(r.times?.started) >= start);
+    const sample = await collectRunSample(costRuns, projects, new Date(now).toISOString(), { allowIncompleteUsage: true });
+    const report = handoverReport(runs, readEvents(state, { kind: "merged", since: start }), sample.rows, { since: start, now });
+    report.usage = { excludedTurns: sample.rows.filter((r) => r.excluded).length, invalidLines: sample.errors.invalidLines };
+    if (values.json) return console.log(JSON.stringify(report, null, 2));
+    console.log(`Handover and prompt layout experiments · ${report.asOf} · ${report.followUpDays}-day follow-up per issue`);
+    const displayArms = (arms) => console.table(Object.fromEntries(Object.entries(arms).map(([arm, row]) => [arm, {
+      enrolled: row.enrolled, pending: row.pending, mature: row.mature, mixed: row.mixed, merged: row.merged,
+      revisePerIssue: row.revisePerIssue?.toFixed(2) ?? "—",
+      handoverRevisesPerIssue: row.handoverRevisesPerIssue?.toFixed(2) ?? "—",
+      firstVerifier: `${row.firstPass}/${row.firstVerdicts}`,
+      meanMergeHours: row.hoursToMerge?.toFixed(1) ?? "—",
+      usdPerMergedPr: row.implementerUsdPerMergedPr?.toFixed(2) ?? "—",
+      costCoverage: `${row.completeCostPrs}/${row.merged}`,
+      initialCacheTurns: row.measuredCacheTurns,
+      meanFirstWrite: row.meanFirstWriteTokens?.toFixed(0) ?? "—",
+      meanFirstRead: row.meanFirstReadTokens?.toFixed(0) ?? "—",
+      followupCacheTurns: row.measuredFollowupCacheTurns,
+      meanFollowupWrite: row.meanFollowupWriteTokens?.toFixed(0) ?? "—",
+      meanFollowupRead: row.meanFollowupReadTokens?.toFixed(0) ?? "—",
+    }])));
+    console.log("Handover assignment");
+    displayArms(report.arms);
+    console.log("Prompt layout assignment");
+    displayArms(report.layoutArms);
+    const showCells = ({ cells, effects }) => {
+      if (!Object.values(cells).some((row) => row.enrolled)) return false;
+      console.log("Handover / layout");
+      displayArms(cells);
+      if (Object.values(effects).some((row) => row.preflight != null)) {
+        console.log("Effects with equal weight per cell (treatment minus control)");
+        console.table(Object.fromEntries(Object.entries(effects).map(([key, row]) =>
+          [key, Object.fromEntries(Object.entries(row).map(([name, value]) => [name, value?.toFixed(3) ?? "—"]))])));
+      }
+      return true;
+    };
+    showCells(report);
+    for (const { configuration, ...group } of report.strata) {
+      console.log(configuration.map((v) => v ?? "default").join(" / "));
+      if (!showCells(group)) displayArms(Object.values(group.arms).some((row) => row.enrolled) ? group.arms : group.layoutArms);
+    }
+    console.log(`Cost sample: ${report.usage.excludedTurns} excluded turns, ${report.usage.invalidLines} malformed transcript lines`);
+    return;
+  }
+  if (values.since !== undefined || values.json) throw Error("--since and --json are for handover reports");
   if (positionals.length !== (action === "init" ? 5 : 1)) throw Error("Expected init PROFILE FROM TO SINCE or report, optionally with --name NAME");
-  const root = process.cwd(), folder = experimentFolder(root, values.name);
+  const folder = experimentFolder(root, values.name);
   const baseline = path.join(folder, "baseline.json");
-  const get = (p, a, b) => collect(path.join(statePath(root), "runs"),
-    path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects"), p, a, b);
+  const get = (p, a, b) => collect(path.join(state, "runs"), projects, p, a, b);
   if (action === "init") {
     if (!profile || !(Date.parse(to) <= Date.parse(since))) throw Error("Expected profile, baseline start, end and next start");
     const sample = await get(profile, from, to);
