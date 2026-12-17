@@ -251,3 +251,10 @@ test("maintainerJobs: one maintainer comment starts one implementer turn, whethe
   // A run admitted before the comment did not see it.
   assert.equal(maintainerJobs({ config, gh: {} }, snap, [run({ issue: 2, pr: null }, "2026-12-06T09:05:00Z")]).length, 1);
 });
+
+test("readyFromSnapshot: newest-first input is dispatched by priority, then lowest number; a dependent waits", () => {
+  const at = "2026-12-06T10:00:00Z";
+  const pick = (number, extra = [], body = "") => ({ number, labels: [{ name: "PendingPick" }, ...extra.map((name) => ({ name }))], body, updated_at: at });
+  const snap = { issues: [pick(14, [], "Depends on #11"), pick(13), pick(12, ["Priority:P0"]), pick(11, ["Priority:P2"])], prs: [] };
+  assert.deepEqual(readyFromSnapshot(snap, config).map((i) => i.number), [12, 11, 13]);
+});

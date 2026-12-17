@@ -33,10 +33,10 @@ test("backlog: eligibility is labels, body and lists only", () => {
   ];
   const got = backlogCandidates(issues, opts(issues, { skip: new Set([3]), linked: new Set([4]) }));
   assert.deepEqual(got.map((c) => [c.issue.number, c.plan]), [[1, false], [8, true]]);
-  assert.equal(got[0].why, "Priority:P1, Bug, Size:S");
-  // The dependency is closed: issue 5 qualifies. Without issueTypes the untyped issue 6 does too. No size sorts after Size:L.
+  assert.equal(got[0].why, "Priority:P1, then lowest issue number");
+  // The dependency is closed: issue 5 qualifies. Without issueTypes the untyped issue 6 does too. Size does not rank.
   const closed = backlogCandidates(issues, opts(issues, { open: new Set([5, 6]), skip: new Set([3]), linked: new Set([4]), issueTypes: [] }));
-  assert.deepEqual(closed.map((c) => c.issue.number), [1, 8, 5, 6]);
+  assert.deepEqual(closed.map((c) => c.issue.number), [1, 5, 6, 8]);
   assert.throws(() => backlogCandidates(issues, { ...opts(issues), catalog: undefined }), /label catalog/);
 });
 
@@ -64,7 +64,7 @@ test("backlog: only trusted work, by author or by who last added Backlog", () =>
   assert.throws(() => backlogCandidates(issues, { ...opts(issues), trust: undefined }), /trust/);
 });
 
-test("backlog: priority, then type order, then smaller size, then oldest", () => {
+test("backlog: priority, then lowest issue number; type and size do not change the rank", () => {
   const issues = [
     issue(10, ["Backlog", "Priority:P1", "Size:S"], "Task"),
     issue(11, ["Backlog", "Priority:P1", "Size:M"]),
@@ -74,7 +74,9 @@ test("backlog: priority, then type order, then smaller size, then oldest", () =>
     issue(9, ["Backlog", "Priority:P1", "Size:S"]),
     issue(15, ["Backlog", "Priority:P1"], "Feature"),
   ];
-  assert.deepEqual(backlogCandidates(issues, opts(issues)).map((c) => c.issue.number), [14, 9, 12, 11, 15, 10, 13]);
+  assert.deepEqual(backlogCandidates(issues, opts(issues)).map((c) => c.issue.number), [14, 9, 10, 11, 12, 15, 13]);
+  assert.deepEqual(backlogCandidates(issues, opts(issues)).map((c) => c.rank), [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(backlogCandidates(issues, opts(issues))[0].why, "Priority:P0, then lowest issue number");
 });
 
 const quotaOn = { ...config, quota: { enabled: true, pausePercent: 90 } };
@@ -128,7 +130,7 @@ test("pool: PendingPick, then ranked Backlog up to the capacity left, with the r
   const small = { ...config, dispatch: { ...config.dispatch, maxImplementers: 4 } };
   const out = pool(small, gh, { ok: true, note: "quota guard off, cap only" });
   // An issue without a Size label is marked: its model would come from models.default.
-  assert.deepEqual(out.items, ["#1 t1 [no Size label]", "#4 (from Backlog, plan and split first: Priority:P0, Bug, Size:L) t4", "#3 (from Backlog: Bug, Size:S) t3"]);
+  assert.deepEqual(out.items, ["#1 t1 [no Size label]", "#4 (from Backlog, plan and split first, rank 1: Priority:P0, then lowest issue number) t4", "#3 (from Backlog, rank 2: no priority, then lowest issue number) t3"]);
   assert.deepEqual(out.notes, ["capacity: 3 of 4 free (1 Working)", "Backlog: up to 2, quota guard off, cap only"]);
   assert.deepEqual(pool(small, gh, { ok: false, note: "quota 5h 80%, at or above 70%" }).items, ["#1 t1 [no Size label]"]);
   assert.match(pool({ ...config, dispatch: { ...config.dispatch, maxImplementers: 2 } }, gh, { ok: true, note: "x" }).notes[1], /no capacity left after PendingPick/);
@@ -136,13 +138,13 @@ test("pool: PendingPick, then ranked Backlog up to the capacity left, with the r
   assert.deepEqual(pool(small, fakeGh([issue(1, ["PendingPick", "Design"])]), { ok: true, note: "x" }).items, ["#1 t1"]);
   // A PendingPick issue waiting on an open one holds no capacity.
   const waiting = fakeGh([issue(1, ["PendingPick"], "Bug", "Depends on #2"), issue(2, ["Working"]), issue(3, ["Backlog"])]);
-  assert.deepEqual(pool({ ...config, dispatch: { ...config.dispatch, maxImplementers: 2 } }, waiting, { ok: true, note: "x" }).items, ["#1 t1 [no Size label]", "#3 (from Backlog: Bug) t3 [no Size label]"]);
+  assert.deepEqual(pool({ ...config, dispatch: { ...config.dispatch, maxImplementers: 2 } }, waiting, { ok: true, note: "x" }).items, ["#1 t1 (waiting on #2) [no Size label]", "#3 (from Backlog, rank 1: no priority, then lowest issue number) t3 [no Size label]"]);
 });
 
 test("promote: label move plus one apm:promoted line, candidates only", () => {
   const gh = fakeGh([issue(3, ["Backlog", "Priority:P1", "Size:S"]), issue(4, ["Backlog", "Size:L"]), issue(5, ["Triage"])]);
   promote(config, gh, 3, "[claude] ");
-  assert.deepEqual(gh.calls, [["state", 3, "PendingPick"], ["comment", 3, "<!-- apm:promoted -->\n[claude] Picked from Backlog with capacity free; rank inputs: Priority:P1, Bug, Size:S."]]);
+  assert.deepEqual(gh.calls, [["state", 3, "PendingPick"], ["comment", 3, "<!-- apm:promoted -->\n[claude] Picked from Backlog with capacity free; rank 1 of 2: Priority:P1, then lowest issue number."]]);
   assert.throws(() => promote(config, gh, 4), /planner/);
   assert.throws(() => promote(config, gh, 5), /not a Backlog candidate/);
 });
@@ -176,4 +178,11 @@ test("gh.labeler reads every page of events, newest labeled wins, once per run",
   } finally {
     process.env.PATH = oldPath;
   }
+});
+
+test("pool: PendingPick in queue order from newest-first input, waiting issues last and marked", () => {
+  const issues = [issue(9, ["PendingPick"]), issue(8, ["PendingPick", "Priority:P0"], "Bug", "Depends on #7"), issue(7, ["PendingPick", "Priority:P1"]), issue(6, ["PendingPick", "Priority:P0"])];
+  const out = pool(config, fakeGh(issues), { ok: false, note: "off" });
+  assert.deepEqual(out.items.map((x) => x.slice(0, 2)), ["#6", "#7", "#9", "#8"]);
+  assert.match(out.items[3], /^#8 t8 \(waiting on #7\)/);
 });

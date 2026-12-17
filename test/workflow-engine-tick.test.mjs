@@ -931,12 +931,12 @@ test("tick: Backlog promotion promotes best eligible issue when PendingPick is e
   assert.deepEqual(t1.promoted.map((p) => p.issue), [152]);
   assert.deepEqual(calls, [
     ["state", 152, "PendingPick"],
-    ["comment", 152, "<!-- apm:promoted -->\n[apm] Picked from Backlog with capacity free; rank inputs: Priority:P1, Bug, Size:S."],
+    ["comment", 152, "<!-- apm:promoted -->\n[apm] Picked from Backlog with capacity free; rank 2 of 3: Priority:P1, then lowest issue number."],
   ]);
   const ev = readEvents(dir, { kind: "backlog.promote" });
   assert.equal(ev.length, 1);
   assert.equal(ev[0].issue, 152);
-  assert.equal(ev[0].why, "Priority:P1, Bug, Size:S");
+  assert.equal(ev[0].why, "rank 2 of 3: Priority:P1, then lowest issue number"); // rank 1 is the Size:L issue waiting for a planner
   assert.match(ev[0].quota, /below 70%/);
 
   // Tick 2: issue 152 is now PendingPick -> fill starts issue 152; 1 slot still free, so issue 156 is promoted (issue 154 still waits on issue 152).

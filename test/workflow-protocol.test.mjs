@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, isBlockerNote, pickIssue, phaseOf, resumeSignal, stateAfter, tickChecklist, userSignal,
+  agyEffortProblem, blockedReply, branchFor, commandPassesEffort, defaultDepthProblem, describeSize, effortForIssue, effortFromModel, modelChoice, sizeChoice, tierDepth, isAgentItem, issueFromBranch, marker, MODEL_ROLES, modelFor, modelForRole, resolveTier, isBlockerNote, queueOrder, compareQueue, phaseOf, resumeSignal, stateAfter, tickChecklist, userSignal,
 } from "../workflow/lib/protocol.mjs";
 
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
@@ -92,23 +92,57 @@ const catalog = [
   { name: "Size:S", group: "size" }, { name: "Size:M", group: "size" }, { name: "Explore", group: "mode" },
 ];
 
-test("pickIssue: priority by catalog order, then number; open dependencies wait; pattern is configurable", () => {
+const numbers = (xs) => xs.map((x) => x.issue.number);
+const D = "Depends on #(\\d+)";
+
+test("queueOrder: priority by catalog order (unlabeled last), then lowest number, newest-first input; open dependencies wait", () => {
   const issues = [
-    { number: 5, labels: [{ name: "Priority:P2" }] },
     { number: 9, labels: [{ name: "Priority:P0" }], body: "Depends on #3" },
     { number: 7, labels: [{ name: "Priority:P1" }] },
+    { number: 5, labels: [{ name: "Priority:P2" }] },
+    { number: 4, labels: [] },
     { number: 2, labels: [] },
+    { number: 6, labels: [{ name: "Priority:P1" }] },
   ];
-  assert.equal(pickIssue(issues, new Set([3]), "Depends on #(\\d+)", catalog).number, 7);
-  assert.equal(pickIssue(issues, new Set(), "Depends on #(\\d+)", catalog).number, 9);
-  assert.equal(pickIssue([{ number: 1, body: "needs #4 first", labels: [] }], new Set([4]), "needs #(\\d+)", catalog), null);
+  const q = queueOrder(issues, { open: new Set([3]), dependsPattern: D, catalog });
+  assert.deepEqual(numbers(q.ready), [6, 7, 5, 2, 4]);
+  assert.deepEqual(q.ready.map((r) => r.rank), [1, 2, 3, 4, 5]);
+  assert.equal(q.ready[0].why, "Priority:P1, then lowest issue number");
+  assert.equal(q.ready[3].why, "no priority, then lowest issue number");
+  assert.deepEqual(q.waiting.map((w) => [w.issue.number, w.on]), [[9, [3]]]);
+  // The dependency closes: the issue takes its ranked place. Any input order gives the same result.
+  const after = queueOrder([...issues].reverse(), { open: new Set(), dependsPattern: D, catalog });
+  assert.deepEqual(numbers(after.ready), [9, 6, 7, 5, 2, 4]);
+  assert.equal(queueOrder([{ number: 1, body: "needs #4 first", labels: [] }], { open: new Set([4]), dependsPattern: "needs #(\\d+)", catalog }).ready.length, 0);
+  // A changed priority changes the next call's order.
+  const bumped = issues.map((i) => (i.number === 4 ? { ...i, labels: [{ name: "Priority:P0" }] } : i));
+  assert.equal(queueOrder(bumped, { open: new Set([3]), dependsPattern: D, catalog }).ready[0].issue.number, 4);
+  assert.deepEqual([{ number: 3, labels: [] }, { number: 1, labels: [] }].sort(compareQueue(catalog)).map((i) => i.number), [1, 3]);
+});
+
+test("queueOrder: waiting issues list prerequisites before dependents; a dependency cycle ends with both waiting", () => {
+  const issues = [
+    { number: 10, labels: [{ name: "Priority:P0" }], body: "Depends on #20" },
+    { number: 20, labels: [{ name: "Priority:P2" }], body: "Depends on #30" },
+    { number: 30, labels: [], body: "Depends on #99" },
+  ];
+  const q = queueOrder(issues, { open: new Set([10, 20, 30, 99]), dependsPattern: D, catalog });
+  assert.deepEqual(q.ready, []);
+  assert.deepEqual(q.waiting.map((w) => w.issue.number), [30, 20, 10]);
+  assert.deepEqual(q.waiting.map((w) => w.on), [[99], [30], [20]]);
+  const cycle = [{ number: 2, labels: [], body: "Depends on #1" }, { number: 1, labels: [], body: "Depends on #2" }];
+  const c = queueOrder(cycle, { open: new Set([1, 2]), dependsPattern: D, catalog });
+  assert.deepEqual([c.ready.length, c.waiting.map((w) => w.issue.number)], [0, [1, 2]]);
+  // A lower-numbered dependent outside the cycle comes after its prerequisite (10 is on the cycle, 5 follows it; 11 is the cycle's other member).
+  const outside = [{ number: 5, labels: [], body: "Depends on #10" }, { number: 10, labels: [], body: "Depends on #11" }, { number: 11, labels: [], body: "Depends on #10" }];
+  assert.deepEqual(queueOrder(outside, { open: new Set([5, 10, 11]), dependsPattern: D, catalog }).waiting.map((w) => w.issue.number), [10, 5, 11]);
 });
 
 test("labels by group, not name: a repository's own priority and size names work", () => {
   const own = [{ name: "Urgent", group: "priority" }, { name: "Soon", group: "priority" }, { name: "Tiny", group: "size" }, { name: "Spike", group: "mode" }];
   const issues = [{ number: 1, labels: ["Soon"] }, { number: 3, labels: ["Urgent"] }, { number: 2, labels: ["Priority:P0"] }];
   // "Priority:P0" is not in this repository's priority group, so it means nothing here.
-  assert.equal(pickIssue(issues, new Set(), "#(\\d+)", own).number, 3);
+  assert.equal(queueOrder(issues, { open: new Set(), dependsPattern: "#(\\d+)", catalog: own }).ready[0].issue.number, 3);
   assert.equal(modelFor({ labels: ["Tiny"] }, { Tiny: "small", default: "big" }, own), "small");
   assert.equal(modelFor({ labels: ["Tiny", "Spike"] }, { Spike: "deep", Tiny: "small" }, own), "deep");
   assert.equal(modelFor({ labels: ["Size:S"] }, { S: "small", default: "big" }, own), "big");
@@ -123,7 +157,7 @@ test("modelFor: a mode label decides alone (its model or default); else size by 
   assert.equal(modelFor({ labels: ["Size:M"] }, models, catalog), "big");
   assert.equal(modelFor({ labels: [] }, {}, catalog), "");
   assert.throws(() => modelFor({ labels: [] }, models), /label catalog/);
-  assert.throws(() => pickIssue([], new Set(), "#(\\d+)"), /label catalog/);
+  assert.throws(() => queueOrder([], { open: new Set(), dependsPattern: "#(\\d+)" }), /label catalog/);
 });
 
 test("results and branches", () => {
