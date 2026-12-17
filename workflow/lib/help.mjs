@@ -161,7 +161,7 @@ Work
   work resume <issue>                       continue it in the same workspace and branch (maintainer only; the supervisor never)
   work close <issue> --reason <text>        close it for good (maintainer only): stop its runs, close the PR and delete its
                                             branch, remove the worktree and workspace, close the issue as not planned
-  supervisor mode [idle|copilot|autopilot]  show or switch the supervisor's mode, in force at once (no restart, no tick wait):
+  supervisor mode [idle|copilot|autopilot] [--json]  show (no mode given; an agent session may) or switch the supervisor's mode, in force at once (no restart, no tick wait):
                                             idle: no agent, no event, no cost; copilot: it recommends, on the decision card,
                                             in the report language, and acts on nothing; autopilot: it acts unattended,
                                             approves qualified PRs, pauses itself when quota runs out
