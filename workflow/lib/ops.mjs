@@ -1,6 +1,6 @@
 // Repository operations behind the CLI: label sync/check, audit, native Status, pool, PR state.
 import { checkIssues, describeStep, labelDrift, planSync } from "./labels.mjs";
-import { branchFor, issueFromBranch, marker, pickIssue, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
+import { branchFor, issueFromBranch, marker, queueOrder, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
 import { backlogOf } from "./status.mjs";
 import { syncVerdict } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
@@ -208,10 +208,13 @@ export function pool(config, gh, budget) {
   // Deferrals are runtime entries (apm-flow defer); a deferral whose label condition is met no longer counts.
   const skip = new Set(deferredIssues(config.root, { issues }));
   const pending = issues.filter((i) => names(i).includes("PendingPick") && !skip.has(i.number));
-  const picks = pending.map((i) => `#${i.number} ${i.title}${sizeMark(i, config.labels)}`);
+  // Queue order (priority, then lowest number); issues waiting on an open issue come last, marked.
   // Only dispatchable PendingPick issues hold capacity; one waiting on an open issue does not keep Backlog out.
   const open = new Set(issues.map((i) => i.number));
-  const ready = pending.filter((i) => pickIssue([i], open, config.dependsPattern, config.labels)).length;
+  const queue = queueOrder(pending, { open, dependsPattern: config.dependsPattern, catalog: config.labels });
+  const line = (i, extra = "") => `#${i.number} ${i.title}${extra}${sizeMark(i, config.labels)}`;
+  const picks = [...queue.ready.map((r) => line(r.issue)), ...queue.waiting.map((w) => line(w.issue, ` (waiting on ${w.on.map((n) => `#${n}`).join(", ")})`))];
+  const ready = queue.ready.length;
   const cap = config.dispatch.maxImplementers;
   const working = issues.filter((i) => names(i).includes("Working")).length;
   const free = Math.max(0, cap - working);
@@ -223,7 +226,7 @@ export function pool(config, gh, budget) {
     const linked = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
     const found = backlogOf(config, gh, issues, linked).slice(0, room);
     notes.push(`Backlog: up to ${room}, ${budget.note}${found.length ? "" : "; no eligible issue"}`);
-    for (const c of found) picks.push(`#${c.issue.number} (from Backlog${c.plan ? ", plan and split first" : ""}: ${c.why}) ${c.issue.title}${sizeMark(c.issue, config.labels)}`);
+    for (const c of found) picks.push(`#${c.issue.number} (from Backlog${c.plan ? ", plan and split first" : ""}, rank ${c.rank}: ${c.why}) ${c.issue.title}${sizeMark(c.issue, config.labels)}`);
   }
   return { items: picks, notes };
 }
@@ -231,11 +234,12 @@ export function pool(config, gh, budget) {
 // Backlog to PendingPick, for an issue that is a Backlog candidate now, with a one-line apm:promoted comment.
 export function promote(config, gh, n, prefix = "") {
   const linked = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
-  const c = backlogOf(config, gh, gh.openIssues(), linked).find((x) => x.issue.number === n);
+  const all = backlogOf(config, gh, gh.openIssues(), linked);
+  const c = all.find((x) => x.issue.number === n);
   if (!c) throw new Error(`#${n} is not a Backlog candidate (apm-flow pool lists them; it must be open in Backlog, not deferred, handled, excluded, waiting on an open issue or linked to a PR, typed when issueTypes is set, and opened or put in Backlog by a maintainer or the trusted bot)`);
   if (c.plan) throw new Error(`#${n} is the largest size: have a planner split it instead of promoting it`);
   gh.setState(n, STATES, "PendingPick"); // lifecycle: cli-promote
-  gh.comment(n, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; rank inputs: ${c.why}.`);
+  gh.comment(n, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; rank ${c.rank} of ${all.length}: ${c.why}.`);
   return c;
 }
 

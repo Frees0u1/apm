@@ -84,7 +84,7 @@ test("denied permission events record normalized shape, run.denials flows to fai
   }
 
   // Also record a pending permission to verify explain.mjs and stats.mjs compatibility.
-  const pendingReq = { id: "req-pending", name: "Bash", kind: "tool", input: { command: "npm view lodash" } };
+  const pendingReq = { id: "req-pending", name: "Bash", kind: "tool", input: { command: "npm pack lodash" } };
   const pd = onPermission(engine, { run: run.run }, pendingReq, { worktree: dir, repo: dir });
   assert.equal(pd.decision, "pending");
 
@@ -100,11 +100,11 @@ test("denied permission events record normalized shape, run.denials flows to fai
   ]);
   const pendingEvents = permEvents.filter((e) => e.decision === "pending");
   assert.equal(pendingEvents.length, 1);
-  assert.equal(pendingEvents[0].subject, "npm view lodash");
+  assert.equal(pendingEvents[0].subject, "npm pack lodash");
 
   // explain.mjs and stats.mjs remain compatible.
   const replayed = replayRequests(dir);
-  assert.ok(replayed.requests.some((r) => r.ev.decision === "pending" && r.request.input.command === "npm view lodash"));
+  assert.ok(replayed.requests.some((r) => r.ev.decision === "pending" && r.request.input.command === "npm pack lodash"));
   const pStats = permissionStats(permEvents);
   assert.equal(pStats.total.denied, adversarialCommands.length);
   assert.equal(pStats.total.pending, 1);

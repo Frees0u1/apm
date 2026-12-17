@@ -104,6 +104,29 @@ test("maintainerJobs: skips Manual issues and PRs for approve, feedback, design-
   assert.deepEqual(jobs, []);
 });
 
+test("pendingReviewJobs (#587): no verifier for a Manual PR outside the branch scheme or one closing a Manual issue", () => {
+  const SHA = "b".repeat(40);
+  const snap = {
+    issues: [{ number: 1, labels: [{ name: "Manual" }] }, { number: 2, labels: [] }],
+    prs: [
+      { number: 30, isDraft: false, headRefName: "fix/a", headRefOid: SHA, labels: [{ name: "PendingReview" }], closes: [1], comments: [], complete: true },
+      { number: 31, isDraft: false, headRefName: "fix/b", headRefOid: SHA, labels: [{ name: "PendingReview" }, { name: "Manual" }], closes: [2], comments: [], complete: true },
+    ],
+  };
+  assert.deepEqual(pendingReviewJobs({ config }, snap, []), []);
+});
+
+test("pendingReviewJobs (#587): a synced head with a waived verdict gets a verifier once Manual is gone", () => {
+  const SHA = "b".repeat(40);
+  const snap = {
+    issues: [{ number: 2, labels: [] }],
+    prs: [{ number: 31, isDraft: false, headRefName: "fix/b", headRefOid: SHA, labels: [{ name: "PendingReview" }], closes: [2], comments: [], complete: true }],
+  };
+  const merges = (verdict) => ({ 31: { approval: { by: "a", sha: SHA }, syncedHead: SHA, verdict } });
+  assert.deepEqual(pendingReviewJobs({ config, merges: merges("approved without a verdict") }, snap, []).map((j) => j.pr), [31]);
+  assert.deepEqual(pendingReviewJobs({ config, merges: merges("pass") }, snap, []), []);
+});
+
 test("pendingReviewJobs: skips PRs carrying Manual or linked to a Manual issue", () => {
   const SHA = "b".repeat(40);
   const snap = {
@@ -250,4 +273,11 @@ test("maintainerJobs: one maintainer comment starts one implementer turn, whethe
   assert.deepEqual(maintainerJobs({ config, gh: {} }, snap, [run({ issue: 2, pr: 11 }, "2026-12-06T09:11:00Z")]), []);
   // A run admitted before the comment did not see it.
   assert.equal(maintainerJobs({ config, gh: {} }, snap, [run({ issue: 2, pr: null }, "2026-12-06T09:05:00Z")]).length, 1);
+});
+
+test("readyFromSnapshot: newest-first input is dispatched by priority, then lowest number; a dependent waits", () => {
+  const at = "2026-12-06T10:00:00Z";
+  const pick = (number, extra = [], body = "") => ({ number, labels: [{ name: "PendingPick" }, ...extra.map((name) => ({ name }))], body, updated_at: at });
+  const snap = { issues: [pick(14, [], "Depends on #11"), pick(13), pick(12, ["Priority:P0"]), pick(11, ["Priority:P2"])], prs: [] };
+  assert.deepEqual(readyFromSnapshot(snap, config).map((i) => i.number), [12, 11, 13]);
 });

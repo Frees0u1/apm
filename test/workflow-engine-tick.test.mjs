@@ -205,7 +205,7 @@ test("tick: the broker answers an agent's permission requests; a pending one wai
   assert.deepEqual(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]), [["p1", "allow"], ["p2", "deny"]]);
   assert.equal(runs.readRun(dir, run).state, "running");
   // Anything else stays for the maintainer: the run waits, a permission signal is queued, nothing is answered.
-  mem.ask(run, bash("p3", "npm view left-pad version"));
+  mem.ask(run, bash("p3", "npm pack left-pad version"));
   advance(30_000);
   await tick(engine);
   assert.equal(runs.readRun(dir, run).state, "waiting");
@@ -931,12 +931,12 @@ test("tick: Backlog promotion promotes best eligible issue when PendingPick is e
   assert.deepEqual(t1.promoted.map((p) => p.issue), [152]);
   assert.deepEqual(calls, [
     ["state", 152, "PendingPick"],
-    ["comment", 152, "<!-- apm:promoted -->\n[apm] Picked from Backlog with capacity free; rank inputs: Priority:P1, Bug, Size:S."],
+    ["comment", 152, "<!-- apm:promoted -->\n[apm] Picked from Backlog with capacity free; rank 2 of 3: Priority:P1, then lowest issue number."],
   ]);
   const ev = readEvents(dir, { kind: "backlog.promote" });
   assert.equal(ev.length, 1);
   assert.equal(ev[0].issue, 152);
-  assert.equal(ev[0].why, "Priority:P1, Bug, Size:S");
+  assert.equal(ev[0].why, "rank 2 of 3: Priority:P1, then lowest issue number"); // rank 1 is the Size:L issue waiting for a planner
   assert.match(ev[0].quota, /below 70%/);
 
   // Tick 2: issue 152 is now PendingPick -> fill starts issue 152; 1 slot still free, so issue 156 is promoted (issue 154 still waits on issue 152).
@@ -1067,7 +1067,7 @@ test("broker pass: requests are answered from local state with no GitHub call, a
   const run = (await tick(engine)).started[0].run;
   const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
   mem.ask(run, bash("p1", "gh pr merge 12 --squash"));
-  mem.ask(run, bash("p2", "npm view left-pad version"));
+  mem.ask(run, bash("p2", "npm pack left-pad version"));
   let refreshed = 0;
   const local = { ...engine, github: { refresh: () => (refreshed++, null) } };
   const r = await brokerPass(local);
@@ -1091,12 +1091,12 @@ test("unattended-allow settles what would wait, never a deny; a hand-switched fu
   const run = (await tick(engine)).started[0].run;
   const eng = { ...engine, store };
   const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
-  mem.ask(run, bash("p1", "npm view react version"));
+  mem.ask(run, bash("p1", "npm pack react version"));
   await brokerPass(eng);
   assert.equal(mem.sent.filter((s) => s.permission).length, 0, "pending without the entry");
   store.addRuntime({ kind: "unattended-allow", run, until: new Date(Date.parse("2026-12-06T11:00:00Z")).toISOString(), reason: "overnight", by: "alice" });
   mem.ask(run, bash("p2", "git push origin main"));
-  mem.ask(run, bash("p3", "npm view left-pad version"));
+  mem.ask(run, bash("p3", "npm pack left-pad version"));
   advance(1000);
   await brokerPass(eng);
   const answers = Object.fromEntries(mem.sent.filter((s) => s.permission).map((s) => [s.permission, s.response.behavior]));
@@ -1124,7 +1124,7 @@ test("measured asking: waitMs on every resolution, a notification at askTimeout,
   const eng = { ...engine, config: { ...config, notify: ["notify-send", "{title}", "{message}"], permissions: { askTimeout: "5m", askTimeoutFatal: "60m" } } };
   const run = (await tick(eng)).started[0].run;
   const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
-  mem.ask(run, bash("p1", "npm view left-pad version"));
+  mem.ask(run, bash("p1", "npm pack left-pad version"));
   await brokerPass(eng);
   assert.deepEqual(await askTimeouts(eng), { notified: [], escalated: [] });
   advance(6 * 60_000);
@@ -1137,7 +1137,7 @@ test("measured asking: waitMs on every resolution, a notification at askTimeout,
   await brokerPass(eng);
   assert.deepEqual(readEvents(dir, { kind: "permission.resolved" }).map((e) => [e.resolution, e.waitMs]), [["paseo", 6 * 60_000]]);
   // A request nobody answers for an hour reminds the maintainer once more; the run keeps waiting, its agent untouched.
-  mem.ask(run, bash("p2", "npm view react version"));
+  mem.ask(run, bash("p2", "npm pack react version"));
   await brokerPass(eng);
   advance(61 * 60_000);
   const hard = await askTimeouts(eng);
@@ -3108,8 +3108,8 @@ test("capacity: permission wait reserves implementer slot under cap=1 + no-new a
 
   // First binding hits two pending permission requests -> moves to waiting with waitReason: "permission".
   const ask = (cmd, id) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command: cmd } });
-  mem.ask(seed1.run, ask("npm view a version", "req-1"));
-  mem.ask(seed1.run, ask("npm view b version", "req-2"));
+  mem.ask(seed1.run, ask("npm pack a version", "req-1"));
+  mem.ask(seed1.run, ask("npm pack b version", "req-2"));
   advance(10_000);
   await tick(engine);
   assert.equal(runs.readRun(dir, r1.run).state, "waiting");
@@ -3169,7 +3169,7 @@ test("capacity: cap > 1 allows other runs up to cap and unrelated roles while on
   await tick(engine);
   const r10 = runs.listRuns(dir, { role: "implementer", issue: 10 }).at(-1);
   assert.equal(r10.state, "running");
-  mem.ask(r10.run, { id: "req-10", provider: "claude", name: "Bash", kind: "tool", input: { command: "npm view x version" } });
+  mem.ask(r10.run, { id: "req-10", provider: "claude", name: "Bash", kind: "tool", input: { command: "npm pack x version" } });
   advance(10_000);
   await tick(engine);
   assert.equal(runs.readRun(dir, r10.run).state, "waiting");

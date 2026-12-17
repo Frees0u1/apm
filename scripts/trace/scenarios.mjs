@@ -58,7 +58,7 @@ const SCENARIOS = [
       { label: "a request inside the policy, one clearly forbidden and one for the maintainer", act: (c) => {
         c.mem.ask(c.run("implementer"), bash("p1", "git status"));
         c.mem.ask(c.run("implementer"), bash("p2", "gh pr merge 5 --squash"));
-        c.mem.ask(c.run("implementer"), bash("p3", "npm view left-pad version"));
+        c.mem.ask(c.run("implementer"), bash("p3", "npm pack left-pad version"));
       } },
       { label: "the maintainer answers the escalated request", act: (c) => c.mem.answer(c.run("implementer"), "p3") },
     ],
