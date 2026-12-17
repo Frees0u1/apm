@@ -18,7 +18,7 @@
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, isNativeQuestion, normalize } from "../broker.mjs";
 import { normalizeDenialShape } from "../denial-shape.mjs";
-import { brokerContext, buildAskRecord, buildQuestionResponse, isQuestionAsk, permissionSignalText, unattendedFor, validateQuestionAnswers } from "./permissions.mjs";
+import { brokerContext, buildAskRecord, denialMessage, buildQuestionResponse, isQuestionAsk, permissionSignalText, unattendedFor, validateQuestionAnswers } from "./permissions.mjs";
 import { activeSession, editSession, readSession } from "../supervisor-session.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { modelForRole } from "../protocol.mjs";
@@ -325,7 +325,7 @@ export async function answerSupervisorPermission(engine, requestId, answer, { by
   if (answer === "answer") {
     throw Object.assign(new Error("ordinary permission requests only accept deny, once, or always"), { code: "INVALID_ANSWER" });
   }
-  const response = answer === "deny" ? { behavior: "deny", message: `The maintainer (${by}) denied this. Say so instead of working around it.` } : { behavior: "allow" };
+  const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so instead of working around it.") } : { behavior: "allow" };
   await backend.respondToPermission({ kind: backend.kind, agentId: perms.agentId }, requestId, response);
   const grant = answer === "always" && ask?.pattern !== null && engine.store ? engine.store.addGrant({ role: "supervisor", pattern: ask?.pattern || requestId, by, reason: "always allowed from the supervisor's request" }) : null;
   editSession(engine.dir, (cur) => {

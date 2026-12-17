@@ -48,7 +48,11 @@ export const deliveryStatsSchema = z.object({
   ...deliveryFigures.shape,
   change: z.object({ merged: z.number().nullable(), cycleMedianMs: z.number().nullable(), firstPassRate: z.number().nullable(), findingsPerPr: z.number().nullable() }),
   series: z.array(z.object({ day: z.string(), merged: z.number(), cycleMedianMs: z.number().nullable(), firstPassRate: z.number().nullable(), findingsPerPr: z.number().nullable() })),
-  byAgent: z.array(z.object({ agent: z.string(), prs: z.number(), merged: z.number(), reviseRounds: z.number(), medianMs: z.number().nullable() })),
+  // costUsd, tokens (all five kinds) and unpriced are null for an agent with no transcript run, and absent from an older CLI.
+  byAgent: z.array(z.object({
+    agent: z.string(), prs: z.number(), merged: z.number(), reviseRounds: z.number(), medianMs: z.number().nullable(),
+    costUsd: z.number().nullable().optional(), tokens: z.number().nullable().optional(), unpriced: z.boolean().nullable().optional(),
+  })),
 });
 export type DeliveryStats = z.infer<typeof deliveryStatsSchema>;
 

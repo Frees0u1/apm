@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
-  MERGE_STAGE, queueOrder, mergeMeta, mergeStepText, mergeTitle, shortSha, supervisorStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
+  MERGE_STAGE, mergePanelRows, mergeMeta, mergeStepText, mergeTitle, shortSha, supervisorStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
   eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
@@ -275,12 +275,12 @@ export function Group({ children, outline }: { children: ReactNode; outline?: st
 }
 // The one row anatomy of every panel: icon, then title (with a tag) and meta on the left, actions on the right (under the text
 // on compact). `children` is extra content under the line (a meter, a body); a row without icon or title is just a padded box.
-export function Row({ children, first, onPress, label, role = "button", checked, icon, vendor, iconColor, title, strike, tag, tagColor, meta, metaColor, right }: {
-  children?: ReactNode; first?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean;
+export function Row({ children, first, highlight, onPress, label, role = "button", checked, icon, vendor, iconColor, title, strike, tag, tagColor, meta, metaColor, right }: {
+  children?: ReactNode; first?: boolean; highlight?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean;
   icon?: string; vendor?: Vendor | null; iconColor?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
 }) {
   const { c, compact } = useUi();
-  const style = { paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, minHeight: compact ? 48 : 44 } as const;
+  const style = { paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, minHeight: compact ? 48 : 44, ...(highlight ? { backgroundColor: c.surface2 } : null) } as const;
   const line = icon || title !== undefined || right ? (
     <View style={{ flexDirection: compact && right ? "column" : "row", alignItems: compact && right ? "stretch" : "center", gap: space[2] }}>
       <View style={{ flex: compact && right ? undefined : 1, flexDirection: "row", gap: space[3], minWidth: 0 }}>
@@ -928,23 +928,23 @@ function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | nu
   if (!queue) return box.error ? <View style={{ gap: space[2] }}><Title text="Merge queue" /><InlineError text={`Couldn't read the merge queue: ${box.error}`} /></View> : null;
   // Live updates is on when the listener is up; with no delivery for this repository yet the engine keeps its normal snapshot.
   const hook = q.data?.listening ? (q.data.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase())?.lastDelivery ? "Live updates on" : "Live updates on · no delivery yet") : q.data ? "Live updates off" : null;
-  const rows = queueOrder(queue), header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
+  const { queued: rows, head, merged } = mergePanelRows(queue), header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
   return (
     <View style={{ gap: space[2] }}>
       <Title text="Merge queue" count={rows.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
-      {!rows.length && !queue.merged.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : (
+      {!rows.length && !merged.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : (
         <Group>
           {rows.map((e, i) => {
             const s = MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held;
             const stale = !!e.approvedHead && e.approvedHead !== e.head;
             return (
-              <Row key={e.pr} first={i === 0} icon={s.icon} iconColor={c[s.color]} onPress={() => open(gh(repo, e.pr, true))} label={`Open PR #${e.pr} on GitHub, ${s.word}`}
+              <Row key={e.pr} first={i === 0} highlight={e.pr === head} icon={s.icon} iconColor={c[s.color]} onPress={() => open(gh(repo, e.pr, true))} label={`Open PR #${e.pr} on GitHub, ${s.word}`}
                 title={name(e)}
                 tag={e.needsYou ? "needs you" : e.outside ? "outside APM" : undefined} tagColor={c.statusWarning}
                 meta={[e.position ? `#${e.position}` : null, e.enqueuedAt ? `queued ${ago(e.enqueuedAt, now)}` : null, mergeStepText(e, now), e.clears ? `clears when ${e.clears}` : null, e.duplicateOf?.length ? `duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}` : null, mergeMeta(e, now)].filter(Boolean).join(" · ")} metaColor={stale ? c.statusWarning : undefined} />
             );
           })}
-          {queue.merged.map((m, i) => (
+          {merged.map((m, i) => (
             <Row key={`m${m.pr}-${m.sha ?? i}`} first={!rows.length && i === 0} icon="Check" iconColor={c.statusSuccess} title={name(m)} meta={`merged ${shortSha(m.sha)} · ${ago(m.at, now)}`} />
           ))}
         </Group>

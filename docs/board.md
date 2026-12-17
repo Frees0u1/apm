@@ -45,7 +45,7 @@ Press the engine chip or the toolbar's **APM** segment to open the APM panel ([d
 
 - **Engine:** State, last tick, host, GitHub rate limit, active profile, **Supervisor** mode switch (`idle`, `copilot`, `autopilot`), on/off menu (**Finish in-flight (no new work)**, **Drain**, **Stop now** with live-agent confirmation, **Resume**), plus **Retry now**, **Start supervisor**, and **Open supervisor**. Engine errors and failed preflight checks appear as banners above the columns.
 - **Outside-APM PRs handed back but blocked:** A PR on a non-agent branch in `PendingReview` with a merge conflict or red checks appears under **Needs you** with who acts (nobody syncs or fixes it for you) and a decision card: "I'll update the branch" or "Close the PR".
-- **Merge queue:** One row per PR that can merge now in queue order (stage icon, queue position, `queued <age>`, current step, head vs approved head, backoff attempts, `outside APM` or `duplicate of PR #n` tags), followed by merges from the last 15 minutes.
+- **Merge queue:** One row per PR that can merge now, from the last waiting PR to the queue head (highlighted, last) (stage icon, queue position, `queued <age>`, current step, head vs approved head, backoff attempts, `outside APM` or `duplicate of PR #n` tags), followed by merges from the last 15 minutes, newest first.
 - **Runs:** Filtered by **Active**, **Needs attention**, and **All 24 h** (50 at a time with **Show N more**). Opening a run shows its timeline, report source, **Retry**, **Cancel**, **Hand off** (when waiting for quota), and **Open conversation**.
 - **Providers, Runtime, Capacity:** Paseo usage (`usage.json`) with Pause/Resume; active pauses, holds, deferrals, and rules; per-role capacity meters with overrides marked.
 - **Supervisor, Relayed, Recent activity:** The supervisor's plain-language status (**Now**, **Stuck**, **Needs you**, from `apm-flow supervisor say`) and watch facts; recent `apm-flow say` relays; and newest webhook deliveries when Live updates is on.
@@ -143,12 +143,12 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
 
 ### Agent statistics
 
-The **Stats** segment shows spend for one repository over `24h`, `7d` (default), `30d`, or `All`: estimated cost, active time, runs, tokens, **By role**, and **By issue** (5 first, **Show more** adds 25). Expanded PR summaries end with an **Agents** section for that PR and its linked issue.
+The **Stats** segment shows delivery for one repository over **7 days** (default), **30 days** or **All time**: four KPI tiles (**Merged PRs**, **Median cycle time**, **First-pass verifier**, **Reviewer findings**) with a trend line and the change against the window before, one estimated cost and one token figure, and a **By agent** table (PRs, merged, revise rounds, median time, cost, tokens per agent profile). Delivery figures need a time window, so **All time** shows only cost and tokens. Expanded PR summaries end with an **Agents** section for that PR and its linked issue.
 
 The board server runs bundled `bin/apm-flow.mjs stats --json` ([running-agents.md](running-agents.md)) in a local checkout (from Settings → **Agent statistics**, else `apm-flow repos`, else a Paseo workspace), caches results for 2 minutes, and reads that checkout's `.github/apm.example.yml` and your active local profile (`worktreeDir`, `stats.prices`). Costs are API list-price estimates, not a bill, and Antigravity (`agy`) runs are not counted.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="design/stats-wide-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="design/stats-wide-light.png">
-  <img alt="APM Stats view showing agent runs, active time, tokens and estimated cost by role and by issue" src="design/stats-wide-light.png">
+  <img alt="APM Stats view showing four delivery KPI tiles with trend lines, estimated cost and tokens, and the By agent table" src="design/stats-wide-light.png">
 </picture>
