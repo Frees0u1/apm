@@ -32,6 +32,18 @@
       "x-apm-scope": "repo",
       "default": true
     },
+    "handoverPreflight": {
+      "type": "boolean",
+      "x-apm-scope": "repo",
+      "description": "Run the advisory handover preflight experiment",
+      "default": false
+    },
+    "promptLayoutExperiment": {
+      "type": "boolean",
+      "x-apm-scope": "repo",
+      "description": "Run the stable prompt prefix experiment",
+      "default": false
+    },
     "branchPrefix": {
       "type": "string",
       "minLength": 1,

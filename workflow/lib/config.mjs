@@ -39,6 +39,8 @@ const DEFAULTS = {
   identity: "human",
   appSlug: "",
   agentPrefix: true,
+  handoverPreflight: false,
+  promptLayoutExperiment: false,
   branchPrefix: "agent/issue-",
   worktreeDir: ".worktrees",
   worktreeSeeds: [],
@@ -111,6 +113,8 @@ export function validateConfig(raw) {
   c.quota.providers = isObj(raw.quota?.providers) ? { ...raw.quota.providers } : {};
   const errors = [];
   if (!strList(c.maintainers) || !c.maintainers.length) errors.push("maintainers: list at least one GitHub login");
+  if (typeof c.handoverPreflight !== "boolean") errors.push("handoverPreflight: use true or false");
+  if (typeof c.promptLayoutExperiment !== "boolean") errors.push("promptLayoutExperiment: use true or false");
   if (!["human", "app"].includes(c.identity)) errors.push("identity: use human or app");
   if (c.identity === "app" && (typeof c.appSlug !== "string" || !/^[a-z0-9][a-z0-9-]*$/i.test(c.appSlug))) errors.push("appSlug: the GitHub App's slug (its bot login is <appSlug>[bot]), required with identity: app");
   if (typeof c.branchPrefix !== "string" || !c.branchPrefix) errors.push("branchPrefix: required");

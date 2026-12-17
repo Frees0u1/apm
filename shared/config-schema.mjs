@@ -69,6 +69,8 @@ export const SCHEMA = obj({
   identity: oneOf(["human", "app"], { scope: "policy", default: "human" }),
   appSlug: str({ scope: "policy", default: "" }),
   agentPrefix: bool({ scope: "repo", default: true }),
+  handoverPreflight: bool({ scope: "repo", default: false, doc: "Run the advisory handover preflight experiment" }),
+  promptLayoutExperiment: bool({ scope: "repo", default: false, doc: "Run the stable prompt prefix experiment" }),
   branchPrefix: str({ scope: "repo", default: "agent/issue-", min: 1 }),
   worktreeDir: str({ scope: "repo", default: ".worktrees" }),
   worktreeSeeds: list(
