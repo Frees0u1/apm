@@ -534,6 +534,8 @@ export const discardRequest = defineRpc({
 });
 // After an agent failure: a new agent (next attempt) with the same words. After a GitHub failure: the stored draft again.
 export const retryRequest = defineRpc({ name: "apm.request.retry", input: z.object({ requestId }), output: z.object({ ok: z.literal(true) }) });
+// Clear: removes one failed request from the list for good. Nothing is filed, and no issue or label changes.
+export const clearRequest = defineRpc({ name: "apm.request.clear", input: z.object({ requestId }), output: z.object({ ok: z.literal(true) }) });
 // Undo / Close: closes the issue as not planned, removes its state label, archives the agent.
 export const undoRequest = defineRpc({ name: "apm.request.undo", input: z.object({ requestId }), output: z.object({ number: z.number() }) });
 // Reopen after Undo: puts intake.state back; the agent stays archived.

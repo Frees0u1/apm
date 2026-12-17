@@ -3,17 +3,17 @@
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
   MERGE_STAGE, mergePanelRows, mergeMeta, mergeStepText, mergeTitle, shortSha, supervisorStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
-  eventText, inboxItems, type RunDetail,
+  eventText, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { answered } from "./answered";
-import { RepoEnginesContext } from "./RepoEngines";
+import { useEngineWaits } from "./RepoEngines";
 import { RunningRing, VendorMark } from "./Agents";
 import { vendorOf, type Vendor } from "./vendor-icons";
 import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
@@ -91,32 +91,31 @@ function useMe(): string | null {
 
 /* ---------- Lane chip (9.1) ---------- */
 
-// [icon] State · profile | N runs · M wait. Compact drops the profile; the panel has it.
+// Engine [state] · profile | N runs · M wait [chevron]. Compact drops the profile; the panel has it.
 // With cards waiting, the chip opens them (Reviews, at Needs you); otherwise the APM panel.
-export function EngineChip({ repo, onOpen, onOpenNeeds, dotOnly }: { repo: string; onOpen(): void; onOpenNeeds?(): void; dotOnly?: boolean }) {
+export function EngineChip({ repo, onOpen, onOpenNeeds }: { repo: string; onOpen(): void; onOpenNeeds?(): void }) {
   const { c, compact, touch } = useUi();
   const { data, state } = useEngineStatus(repo);
   const height = compact ? 32 : 28;
   const now = useNow();
-  const inboxNow = useContext(RepoEnginesContext).get(repo.toLowerCase())?.inbox;
+  const waits = useEngineWaits(repo, data);
   if (!data) {
     if (state.status === "error") {
       return (
         <Press accessibilityRole="button" accessibilityLabel={`APM status of ${repo} unavailable. Open the APM panel`} onPress={onOpen} hitSlop={touch ? 8 : 2}
           style={{ height, paddingHorizontal: compact ? space[2] + optical : space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: compact ? space[1] + optical : space[2] }}>
           <Icon name="AlertCircle" size={14} color={c.foregroundMuted} />
-          {dotOnly ? null : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Status unavailable</Text>}
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Status unavailable</Text>
+          <Icon name="ChevronRight" size={14} color={c.foregroundMuted} />
         </Press>
       );
     }
-    return <View accessibilityLabel={`Loading the APM status of ${repo}`} aria-busy style={{ width: dotOnly ? height : 120, height, borderRadius: radius.pill, backgroundColor: c.surface2 }} />;
+    return <View accessibilityLabel={`Loading the APM status of ${repo}`} aria-busy style={{ width: 120, height, borderRadius: radius.pill, backgroundColor: c.surface2 }} />;
   }
   const h = engineHeader(data, now);
   const s = ENGINE[h.state];
   const word = h.state === "draining" ? `Draining (${data.counts.runs} left)` : s.word;
   const profile = compact ? null : data.panel?.profile.name;
-  // The cards shown in Needs you: the overlaid inbox once it is loaded, so an answered card leaves the chip at once too.
-  const waits = inboxNow && !inboxNow.error ? inboxItems(inboxNow).length : data.counts.waits;
   const needs = waits > 0 && !!onOpenNeeds;
   return (
     <Press accessibilityRole="button" onPress={needs ? onOpenNeeds : onOpen} hitSlop={touch ? 8 : 2}
@@ -126,21 +125,19 @@ export function EngineChip({ repo, onOpen, onOpenNeeds, dotOnly }: { repo: strin
         backgroundColor: st.hovered || st.pressed ? c.surface2 : c.surface0,
       })}>
       <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: c[s.color] }} />
-      {dotOnly ? null : (
+      {compact ? null : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Engine</Text>}
+      <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c[s.color] }}>{word}</Text>
+      {profile ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>· {profile}</Text> : null}
+      <View style={{ width: 1, height: 14, backgroundColor: c.border }} />
+      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{data.counts.runs}</Text>
+      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, marginLeft: -optical }}>{data.counts.runs === 1 ? "run" : "runs"}</Text>
+      {waits ? (
         <>
-          <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c[s.color] }}>{word}</Text>
-          {profile ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>· {profile}</Text> : null}
-          <View style={{ width: 1, height: 14, backgroundColor: c.border }} />
-          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{data.counts.runs}</Text>
-          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, marginLeft: -optical }}>{data.counts.runs === 1 ? "run" : "runs"}</Text>
-          {waits ? (
-            <>
-              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusDanger, fontVariant: TABULAR }}>· {waits}</Text>
-              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, marginLeft: -optical }}>wait</Text>
-            </>
-          ) : null}
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusDanger, fontVariant: TABULAR }}>· {waits}</Text>
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, marginLeft: -optical }}>wait</Text>
         </>
-      )}
+      ) : null}
+      <Icon name="ChevronRight" size={14} color={c.foregroundMuted} />
     </Press>
   );
 }

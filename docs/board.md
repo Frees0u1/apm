@@ -39,7 +39,9 @@ The title names the repository the board shows. With several repositories it is 
 - Engine state on this host: **Running**, **No new work**, **Draining (N left)**, **Paused**, **Paused (quota)**, **Off**, **Error**, **Supervisor missing** (in copilot mode only when an open decision is routed to the supervisor; maintainer-only quota prompts do not count), or **Not set up**.
 - Active profile, live run count, and how many items wait on you.
 
-With one repository selected, the toolbar also shows a **burn-rate chip** before the engine chip: for each provider of the active profile, its quota window and the percent of that window projected to be used at reset (green under 70%, amber 70–100%, red over 100%). On a phone it is one dot in the worst color. It shows nothing when no provider has a usable pace (unknown window length, no reset time, or under 10% of the window gone by).
+The toolbar names live updates, the quota burn rate and the APM engine in words. On a wide screen they are `Live updates on`, then the quota text and the engine button. The quota text shows, for each provider of the active profile, its quota window and the percent of that window projected to be used at reset (amber 70–100%, red over 100%); it reads `Quota no estimate yet` when no provider has a usable pace (unknown window length, no reset time, or under 10% of the window gone by). On a phone one **Status** button shows `Status`, or the worst condition in words (for example `Engine error` or `Quota high`), and opens a Status sheet with a row for each of the three statuses and its state in words. The engine row opens Needs you or the APM panel.
+
+In **Requests**, a failed request has **Clear**, **Edit** and **Retry**. **Clear** removes that one failed request from the list for good. It files nothing on GitHub and changes no issue. On a phone the Requests button shows `1 failed` in words when a request failed.
 
 Press the engine chip or the toolbar's **APM** segment to open the APM panel ([design.md section 9](design.md#9-the-apm-panel-architecture-v2)). It shows one repository at a time with:
 
