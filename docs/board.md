@@ -61,14 +61,14 @@ Press the engine chip or the toolbar's **APM** segment to open the APM panel ([d
 The board adds one entry to the Paseo sidebar. Settings → Board → **Sidebar** sets its mode:
 
 - **Lite (default):** One icon row that opens the board. It reads no data.
-- **Rich:** The icon row plus five rows. Each row shows one value, totalled over every repository in the Board settings, and opens the board:
-  - **Engine:** `on` when every repository's engine takes work. `n/m on` when some engines are off (an all-provider pause). `n errors` when a panel read or an engine fails.
-  - **Decisions:** Open decision cards.
-  - **To approve:** PRs that wait only for your approval.
-  - **Runs today:** Live runs `/` runs started today.
-  - **Merged today:** PRs merged today.
+- **Rich:** The icon row and one panel below it, totalled over every repository in the Board settings. Each part opens its view.
+  - **Engine** (chip icon) and **supervisor** (robot icon); open the APM page. The icon is green, gray or red. The engine is `On` when every repository's engine takes work, `n/m on` or `Off` when an all-provider pause is set, and `n errors` when a panel read or an engine fails. The supervisor shows its mode (`Idle`, `Copilot`, `Autopilot`), or `Offline` when the mode needs its agent now and none is online. When repositories differ, `n/m` counts those in the state shown.
+  - **Decide:** Open decision cards; opens Needs you.
+  - **Approve:** PRs that wait only for your approval; opens Reviews.
+  - **Running:** Live runs; opens the APM page.
+  - **Today:** Runs started (play icon) and PRs merged (merge icon) today; opens Stats.
 
-  The rows show `…` until the first read arrives. When the read fails or its connection closes, **Engine** shows `unavailable` and the other rows show `–`.
+  A count of zero is gray. The panel shows `…` until the first read arrives. When the read fails or its connection closes, the engine shows `Unavailable` and the counts show `–`. On the desktop, the tooltip of an icon line names its parts.
 
 "Today" starts at midnight on the device that shows the sidebar. The engine sends the raw times of the last 26 h (`day` in `apm-flow engine panel`), and the client counts from its own midnight.
 

@@ -91,7 +91,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
 // The rich sidebar's summary: the repositories' reads totalled. "Today" counts the 24 h panel's times at or after dayStart.
 // A repository whose panel could not be read counts as an engine error and adds nothing else; the others still count.
 export function sidebarOf(items: { repo: string; read: Read; host: HostState | null }[], dayStart: number): SidebarSummary {
-  const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, decisions: 0, toApprove: 0, running: 0, todayRuns: 0, todayMerged: 0, errors: [] };
+  const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 0, offline: 0 }, decisions: 0, toApprove: 0, running: 0, todayRuns: 0, todayMerged: 0, errors: [] };
   for (const { repo, read: r, host } of items) {
     const p = r.panel;
     // On unless the panel shows an all-provider pause (the board's "off"); host.running is only true during a tick.
@@ -102,6 +102,10 @@ export function sidebarOf(items: { repo: string; read: Read; host: HostState | n
     } else if (p && !p.runtime.some((e) => e.kind === "pause" && !e.provider && !e.expired)) out.engine.running++;
     else out.engine.stopped++;
     if (!p) continue;
+    const mode = panelSupervisorMode(p);
+    // As the engine header says it: copilot needs its agent only when a decision waits for it.
+    const needed = mode === "autopilot" || (mode === "copilot" && p.decisions.some((d) => (d.notifySupervisor ?? d.notifyOverseer) !== false));
+    out.supervisor[needed && !(p.supervisor ?? p.overseer)?.online ? "offline" : mode]++;
     out.decisions += p.decisions.length;
     out.toApprove += p.toApprove.length;
     out.running += p.runs.filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length;
