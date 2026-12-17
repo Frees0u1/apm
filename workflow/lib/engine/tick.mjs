@@ -45,7 +45,7 @@ import { mergeStep, retireBinding, trackerSweep } from "./merge.mjs";
 import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues } from "./cleanup.mjs";
 import { closedSyncMainRuns, discardClosedSyncMainTurn, reconcileClosedSyncMainStalls, targetClosed } from "./post-merge.mjs";
-import { answeredAt, planJobs, readyFromSnapshot, readySkipped, readySplit, sizeFromPlans, waitingIssues } from "./planning.mjs";
+import { answeredAt, plannerStartFields, planJobs, readyFromSnapshot, readySkipped, readySplit, sizeFromPlans, waitingIssues } from "./planning.mjs";
 export { readyFromSnapshot };
 import { jobKey, reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
@@ -67,7 +67,7 @@ import { alignMode, dispatchContinuation, doctorRetryJob, expireQuotaProbes, liv
 import { pruneCheckouts } from "./checkouts.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { pinWorktree, recordReused } from "./worktree-start.mjs";
-import { activeBindings, boundHandle, lastTurnRun, UNKNOWN, turnOver, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, prepareImplementerTurn, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
+import { activeBindings, boundHandle, clearRefusal, lastTurnRun, setRefusal, UNKNOWN, turnOver, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, prepareImplementerTurn, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
 import { enqueue } from "./signals.mjs";
 import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
@@ -472,12 +472,12 @@ export async function launch(engine, job, decision, snap = null, { rateLimited =
   createRun(engineState(engine), record, now);
   transition(engineState(engine), record.run, "starting", {}, now);
   const targetPr = job.pr ? snap?.prs.find((pr) => pr.number === job.pr) : null;
-  // A planner's issue type comes from the snapshot, whichever path built the job (a re-plan after a question, a retry,
-  // a hand-off, `apm-flow start`), so the Bug rule on `check` applies to every planner run.
+  // A planner's issue type comes from the snapshot, whichever path built the job, so the Bug rule on `check` always applies.
   if (job.role === "planner" && job.issue) {
     const issueType = job.issueType ?? typeOf(snap?.issues.find((i) => i.number === job.issue) ?? {}) ?? null;
     job = { ...job, issueType };
-    if (issueType) record = updateRun(engineState(engine), record.run, { issueType }, now);
+    const patch = plannerStartFields(snap, job.issue, issueType, engine.config);
+    if (patch) record = updateRun(engineState(engine), record.run, patch, now);
   }
   if (targetPr) record = updateRun(engineState(engine), record.run, { targetHead: targetPr.headRefOid ?? null }, now);
   const staleLaunch = cancelStaleVerifierLaunch(engine, record, targetPr, now, { rateLimited });
@@ -833,16 +833,15 @@ async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = eng
     const d = admit(job, ctx);
     if (!d.ok) {
       out.refused.push({ job, reasons: d.reasons });
-      // A refused bound turn that only a model change can end stalls for a handoff decision; waits stay quiet.
-      const pinStall = pinnedStallReason(engine.config, ctx, b.provider, d.reasons);
-      if (pinStall && !engine.dryRun) stallBinding(engine.state, b.issue, pinStall, now, { ask: "implementer-handoff" });
+      const pinStall = pinnedStallReason(engine.config, ctx, b.provider, d.reasons); // only a model change ends it: a handoff decision; else the binding keeps the refusal's reasons
+      if (!engine.dryRun) pinStall ? stallBinding(engine.state, b.issue, pinStall, now, { ask: "implementer-handoff" }) : setRefusal(engine.state, b.issue, { kind: plan.kind, reasons: d.reasons, selfClearing: d.selfClearing }, now);
       continue;
     }
     if (engine.launcher && !engine.dryRun) {
       const run = await launch(engine, job, d, snap);
       out.started.push({ job, run: run.run, state: run.state });
     } else {
-      extra.implementer = (extra.implementer || 0) + 1;
+      extra.implementer = (extra.implementer || 0) + 1; if (!engine.dryRun) clearRefusal(engine.state, b.issue, now);
       out.admitted.push({ job, decision: d });
     }
   }

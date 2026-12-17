@@ -70,9 +70,41 @@ export const newBinding = (issue, now = Date.now()) => ({
 // Edits a binding under its mutex: fn(binding) returns the next binding, or null to write nothing. A missing binding is
 // created only when fn returns one. Returns the binding as stored.
 export function editBinding(state, issue, fn, now = Date.now()) {
-  // The interface writes nothing for `undefined`; this function's `null` means the same.
-  return state.bindings.update(issue, (cur) => fn(structuredClone(cur ?? newBinding(issue, now)), cur) ?? undefined);
+  // The interface writes nothing for `undefined`; this function's `null` means the same. An empty inbox, a stall, a pause or a wait ends a refusal:
+  // lifting one later must not bring the old reason back.
+  return state.bindings.update(issue, (cur) => {
+    const next = fn(structuredClone(cur ?? newBinding(issue, now)), cur);
+    if (next && (!next.inbox?.length || next.stall || next.paused || next.wait)) delete next.refusal;
+    return next ?? undefined;
+  });
 }
+
+// Why admission did not send the binding's waiting events: `refusal` { kind, reasons, selfClearing, at }, written by
+// dispatchTurns only when the reasons change, removed when a turn begins or the inbox empties (editBinding).
+export function setRefusal(state, issue, { kind, reasons, selfClearing }, now = Date.now()) {
+  return editBinding(state, issue, (b, cur) => {
+    const next = { kind, reasons, selfClearing: Boolean(selfClearing) };
+    const old = cur?.refusal;
+    if (!cur || (old && old.kind === kind && old.selfClearing === next.selfClearing && JSON.stringify(old.reasons) === JSON.stringify(reasons))) return null;
+    b.refusal = { ...next, at: new Date(now).toISOString() };
+    return b;
+  }, now);
+}
+export function clearRefusal(state, issue, now = Date.now()) {
+  return editBinding(state, issue, (b, cur) => { if (!cur?.refusal) return null; delete b.refusal; return b; }, now);
+}
+// The refusal that explains a binding's waiting events now, or null: not while a turn runs or the binding is stalled,
+// paused or waiting, where another cause comes first and an old reason would mislead.
+export const refusalOf = (b) => (b?.inbox?.length && !b.turn && !b.stall && !b.paused && !b.wait && b.refusal?.reasons?.length ? b.refusal : null);
+// `not sent: <reasons>[; resumes by itself]`, or null.
+export function refusalText(b) {
+  const r = refusalOf(b);
+  return r ? `not sent: ${r.reasons.join("; ")}${r.selfClearing ? "; resumes by itself" : ""}` : null;
+}
+// One queued-list entry for each binding whose events wait refused (shape of normalizeQueued in cli.mjs).
+export const refusedEntries = (bindings) => bindings.filter((b) => refusalOf(b)).map((b) => ({
+  role: "implementer", phase: b.refusal.kind ?? null, issue: b.issue, pr: b.pr ?? null, attempt: 1, at: b.refusal.at ?? null, reasons: b.refusal.reasons, selfClearing: b.refusal.selfClearing,
+}));
 
 const remember = (b, what, now, extra = {}) => {
   b.history = [...(b.history || []), { at: new Date(now).toISOString(), what, ...extra }].slice(-HISTORY_MAX);
@@ -235,6 +267,7 @@ export function beginTurn(state, issue, { run, kind, head = null, events = [], p
     if (pr && !b.pr) b.pr = pr;
     b.counts = countTurn(b.counts, events, head, 1);
     delete b.split;
+    delete b.refusal;
     b.turn = { run, kind, head, events, previousHandoverHead: b.lastHandoverHead ?? null, ...(b.handoverPending ? { handoverPending: true } : {}), at: new Date(now).toISOString() };
     remember(b, "turn", now, { run, kind, head });
     return b;

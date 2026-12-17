@@ -31,7 +31,7 @@ import { hasManualLabel, isMaintainer, isRejectText, isSignalItem, issueFromBran
 import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
-import { postEvent, readBinding, unbind } from "./implementers.mjs";
+import { postEvent, readBinding, refusalText, unbind } from "./implementers.mjs";
 import { closesOpenIssue } from "./link.mjs";
 
 // What the gate reports when no verdict was needed or given. Never carried over a sync as a real verdict.
@@ -623,7 +623,7 @@ export function implementerHoldOf(engine, pr) {
   if (ask) return { code: "implementer-needs-user", why: `waiting on maintainer decision ${ask.id} for issue #${issue}`, decision: ask.id };
   if (b?.paused) return { code: "implementer-paused", why: b.paused.why || "the implementer is paused" };
   if (b?.wait) return { code: "implementer-waiting", why: b.wait.why || `the implementer is parked (${b.wait.on || "waiting"})` };
-  if (b?.inbox?.length) return { code: "implementer-inbox", why: `the implementer has ${b.inbox.length} event(s) waiting (${[...new Set(b.inbox.map((e) => e.kind))].join(", ")})` };
+  if (b?.inbox?.length) return { code: "implementer-inbox", why: `the implementer has ${b.inbox.length} event(s) waiting (${[...new Set(b.inbox.map((e) => e.kind))].join(", ")})${refusalText(b) ? `; ${refusalText(b)}` : ""}` };
   return null;
 }
 const implementerHold = (engine, pr) => implementerHoldOf(engine, pr)?.why ?? null;
