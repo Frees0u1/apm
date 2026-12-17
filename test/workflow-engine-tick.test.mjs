@@ -144,7 +144,7 @@ test("quota: a fresh usage report clears a quota rejection early, before its ret
 test("quota: stale usage.at does not resume suspended runs early; fresh fetchedAt resumes one probe on the same session and backs off on repeat rejection", async (t) => {
   const { normalizeUsage, writeUsage } = await import("../workflow/lib/engine/quota.mjs");
   const { quotaRejection, resumeSuspended, suspendRun } = await import("../workflow/lib/engine/recovery.mjs");
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, maxImplementers: 2, capacity: { ...engine.config.dispatch.capacity, implementer: 2 } }, quota: { ...engine.config.quota, enabled: true, pausePercent: 90 } };
   const started = (await tick(engine)).started;
   assert.equal(started.length, 2);
@@ -194,7 +194,7 @@ test("quota: stale usage.at does not resume suspended runs early; fresh fetchedA
 });
 
 test("tick: the broker answers an agent's permission requests; a pending one waits for the maintainer (A6)", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const run = (await tick(engine)).started[0].run;
   const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
   // Inside the policy: approved on the backend; clearly forbidden: denied. Neither holds the run.
@@ -222,7 +222,7 @@ test("tick: the broker answers an agent's permission requests; a pending one wai
 });
 
 test("tick: ready work starts on a free slot, ends with a report, and routing starts the verifier (A2)", async (t) => {
-  const { dir, mem, engine, built, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["Backlog"])] });
+  const { dir, mem, engine, built, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Backlog"])] });
   const t1 = await tick(engine);
   assert.deepEqual(t1.errors, []);
   assert.equal(t1.started.length, 1);
@@ -268,7 +268,7 @@ test("tick: ready work starts on a free slot, ends with a report, and routing st
 });
 
 test("tick: capacity full means no ready signal; a freed slot announces the work once (A7, #138)", async (t) => {
-  const { dir, engine, advance } = setup(t, { launcher: false, issues: [issue(12, ["PendingPick"]), issue(14, ["Working"])] });
+  const { dir, engine, advance } = setup(t, { launcher: false, issues: [issue(12, ["Ready"]), issue(14, ["Working"])] });
   // A live implementer run on issue 14 takes the one implementer slot.
   const busy = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 14, role: "implementer", run: "i14" }, engine.now()), engine.now());
   runs.transition(dir, busy.run, "starting", {}, engine.now());
@@ -278,7 +278,7 @@ test("tick: capacity full means no ready signal; a freed slot announces the work
   assert.equal(signals.pendingSignals(dir).filter((s) => s.kind === "ready").length, 0);
   // The run ends (cancelled): the slot is free, one ready signal; a second tick does not repeat it.
   runs.transition(dir, busy.run, "cancelled", { routed: { at: new Date(engine.now()).toISOString(), next: "none" } }, engine.now());
-  engine.github = { refresh: () => ({ v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", issues: [issue(12, ["PendingPick"]), issue(14, ["PendingReview"])], prs: [] }) };
+  engine.github = { refresh: () => ({ v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", issues: [issue(12, ["Ready"]), issue(14, ["PendingReview"])], prs: [] }) };
   advance(30_000);
   const t2 = await tick(engine);
   assert.deepEqual(t2.signals, ["ready:implementer:issue-12"]);
@@ -288,7 +288,7 @@ test("tick: capacity full means no ready signal; a freed slot announces the work
 });
 
 test("tick: a dead implementer session stalls the issue; the maintainer's retry replaces it on the same model (A4, v3 section 5)", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   assert.equal(implementers.readBinding(filesState(dir), 12).agent.agentId, mem.byRun(first).handle.agentId);
   mem.remove(first);
@@ -321,7 +321,7 @@ test("tick: a dead implementer session stalls the issue; the maintainer's retry 
 });
 
 test("tick: a worker that ends without a report is re-asked twice, then no_report (A5)", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const run = (await tick(engine)).started[0].run;
   for (let i = 1; i <= 2; i++) {
     mem.finish(run, "I am done, no block here.");
@@ -381,7 +381,7 @@ test("tick: a job refused for capacity waits in the queue and starts when a slot
 });
 
 test("tick: health goes to engine.json; a failing step is recorded and the others still run", async (t) => {
-  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.github = { refresh: () => { throw new Error("GitHub is down"); } };
   const r = await tick(engine);
   assert.deepEqual(r.errors.map((e) => e.step), ["snapshot"]);
@@ -430,7 +430,7 @@ test("tick: without a launcher, a queued job admitted after a refusal keeps no s
 });
 
 test("tick: a runtime pause, hold or deferral keeps ready work from starting; lifting it starts the work", async (t) => {
-  const { dir, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
@@ -452,7 +452,7 @@ test("tick: a runtime pause, hold or deferral keeps ready work from starting; li
 });
 
 test("tick: an implementer launch whose create() throws is retried on the same turn, then stalls (never silent)", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   mem.create = () => {
     throw new Error("boom");
   };
@@ -475,7 +475,7 @@ test("tick: an implementer launch whose create() throws is retried on the same t
 });
 
 test("collect: a report naming another run, issue or PR does not mark this run reported", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const run = (await tick(engine)).started[0].run;
   mem.finish(run, report({ role: "implementer", issue: 12, pr: 30, run: "someone-else", status: "awaiting-approval", next: "verify" }));
   advance(30_000);
@@ -590,7 +590,7 @@ test("tick: a v1 ledger line for closed work rebuilds a lost run through lostRun
 
 test("tick: work the supervisor queues with apm-flow start goes before other ready work (A11, a rule such as Size:S first)", async (t) => {
   // Issue 20 (Size:M) comes first in pick order; the supervisor applies "Size:S first" by queueing issue 21 (Size:S).
-  const { dir, engine } = setup(t, { issues: [issue(20, ["PendingPick", "Size:M"]), issue(21, ["PendingPick", "Size:S"])] });
+  const { dir, engine } = setup(t, { issues: [issue(20, ["Ready", "Size:M"]), issue(21, ["Ready", "Size:S"])] });
   enqueueJobs(dir, [{ role: "implementer", issue: 21, phase: "implement", cause: "rule" }], engine.now());
   const t1 = await tick(engine);
   assert.deepEqual(t1.started.map((s) => s.job.issue), [21]);
@@ -598,7 +598,7 @@ test("tick: work the supervisor queues with apm-flow start goes before other rea
 });
 
 test("tick: a Working issue without a run takes no slot; it is adopted as a lost run that stalls, never retried by itself (A12)", async (t) => {
-  const { dir, engine, advance } = setup(t, { launcher: false, issues: [issue(12, ["PendingPick"]), issue(88, ["Working"])], prs: [] });
+  const { dir, engine, advance } = setup(t, { launcher: false, issues: [issue(12, ["Ready"]), issue(88, ["Working"])], prs: [] });
   const t1 = await tick(engine);
   assert.deepEqual(t1.orphans.map((o) => o.issue), [88]);
   assert.deepEqual(t1.signals.filter((s) => s.startsWith("ready:")), ["ready:implementer:issue-12"]);
@@ -715,7 +715,7 @@ test("fill: a job queued before the snapshot whose PR has merged waits, then is 
 
 test("tick: drain (graceful off) lets live implementer and verifier finish and report, but starts nothing routed (#199)", async (t) => {
   const openPr = { number: 50, title: "PR 50", isDraft: false, author: { login: "bot" }, headRefName: "agent/issue-11", baseRefName: "main", isCrossRepository: false, headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], reviewItems: [], complete: true };
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(10, ["PendingPick"]), issue(11, ["PendingReview"]), issue(12, ["PendingPick"])], prs: [openPr] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(10, ["Ready"]), issue(11, ["PendingReview"]), issue(12, ["Ready"])], prs: [openPr] });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-drain-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
@@ -803,7 +803,7 @@ test("tick: a verifier fail on a PR outside the branch scheme is never turned in
 
 test("tick: hard off stops and archives live implementer and verifier within one tick, and resume continues both (#199)", async (t) => {
   const openPr = { number: 50, title: "PR 50", isDraft: false, author: { login: "bot" }, headRefName: "agent/issue-11", baseRefName: "main", isCrossRepository: false, headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], reviewItems: [], complete: true };
-  const { dir, mem, engine, built, advance } = setup(t, { issues: [issue(10, ["PendingPick"]), issue(11, ["PendingReview"])], prs: [openPr] });
+  const { dir, mem, engine, built, advance } = setup(t, { issues: [issue(10, ["Ready"]), issue(11, ["PendingReview"])], prs: [openPr] });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-hardoff-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
@@ -863,7 +863,7 @@ test("tick: hard off stops and archives live implementer and verifier within one
 });
 
 test("tick: hard-off stopped snapshots survive plain pause, expiry, and preserve hand-queued provider jobs (#199)", async (t) => {
-  const { dir, engine, advance } = setup(t, { issues: [issue(10, ["PendingPick"])] });
+  const { dir, engine, advance } = setup(t, { issues: [issue(10, ["Ready"])] });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-hardoff-edge-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
@@ -901,7 +901,7 @@ test("tick: hard-off stopped snapshots survive plain pause, expiry, and preserve
   assert.equal(store.runtime({ kind: "pause" }).length, 0);
 });
 
-test("tick: Backlog promotion promotes best eligible issue when PendingPick is empty, records event, and starts it next tick", async (t) => {
+test("tick: Backlog promotion promotes best eligible issue when Ready is empty, records event, and starts it next tick", async (t) => {
   const bIssue = (number, labels, { type = "Bug", body = "", login = "alice" } = {}) => ({
     number, title: `Issue ${number}`, body, labels: labels.map((name) => ({ name })),
     type: type ? { name: type } : null, user: { login, type: "User" }, items: [planItem()], complete: true,
@@ -926,11 +926,11 @@ test("tick: Backlog promotion promotes best eligible issue when PendingPick is e
     labeler: () => null,
   };
 
-  // Tick 1: PendingPick empty, maxPerRun: 1 -> promotes issue 152 only (issue 154 depends on issue 152, issue 155 is Size:L).
+  // Tick 1: Ready empty, maxPerRun: 1 -> promotes issue 152 only (issue 154 depends on issue 152, issue 155 is Size:L).
   const t1 = await tick(engine);
   assert.deepEqual(t1.promoted.map((p) => p.issue), [152]);
   assert.deepEqual(calls, [
-    ["state", 152, "PendingPick"],
+    ["state", 152, "Ready"],
     ["comment", 152, "<!-- apm:promoted -->\n[apm] Picked from Backlog with capacity free; rank 2 of 3: Priority:P1, then lowest issue number."],
   ]);
   const ev = readEvents(dir, { kind: "backlog.promote" });
@@ -939,7 +939,7 @@ test("tick: Backlog promotion promotes best eligible issue when PendingPick is e
   assert.equal(ev[0].why, "rank 2 of 3: Priority:P1, then lowest issue number"); // rank 1 is the Size:L issue waiting for a planner
   assert.match(ev[0].quota, /below 70%/);
 
-  // Tick 2: issue 152 is now PendingPick -> fill starts issue 152; 1 slot still free, so issue 156 is promoted (issue 154 still waits on issue 152).
+  // Tick 2: issue 152 is now Ready -> fill starts issue 152; 1 slot still free, so issue 156 is promoted (issue 154 still waits on issue 152).
   advance(30_000);
   const t2 = await tick(engine);
   assert.deepEqual(t2.started.map((s) => s.job.issue), [152]);
@@ -955,7 +955,7 @@ test("tick: Backlog promotion promotes best eligible issue when PendingPick is e
   assert.deepEqual(t3.promoted.map((p) => p.issue), [154]);
 });
 
-test("tick: Backlog promotion respects PendingPick capacity, quota, pause/drain, hold, defer, disabled, and stale snapshot", async (t) => {
+test("tick: Backlog promotion respects Ready capacity, quota, pause/drain, hold, defer, disabled, and stale snapshot", async (t) => {
   const bIssue = (number, labels, { type = "Bug", body = "", login = "alice" } = {}) => ({
     number, title: `Issue ${number}`, body, labels: labels.map((name) => ({ name })),
     type: type ? { name: type } : null, user: { login, type: "User" }, items: [planItem()], complete: true,
@@ -981,18 +981,18 @@ test("tick: Backlog promotion respects PendingPick capacity, quota, pause/drain,
     return { dir, mem, engine, advance, snapshot, calls };
   };
 
-  // 1. Ready PendingPick takes the capacity -> Backlog not promoted.
+  // 1. Ready work takes the capacity -> Backlog not promoted.
   {
-    const { engine, calls } = makeCase(t, { issues: [bIssue(1, ["PendingPick"]), bIssue(2, ["Backlog", "Size:S"])] });
+    const { engine, calls } = makeCase(t, { issues: [bIssue(1, ["Ready"]), bIssue(2, ["Backlog", "Size:S"])] });
     const res = await tick(engine);
     assert.deepEqual(res.started.map((s) => s.job.issue), [1]);
     assert.deepEqual(res.promoted, []);
     assert.deepEqual(calls, []);
   }
 
-  // 2. Dependent PendingPick does NOT block Backlog promotion.
+  // 2. Dependent Ready does NOT block Backlog promotion.
   {
-    const { engine } = makeCase(t, { issues: [bIssue(1, ["PendingPick"], { body: "Depends on #9" }), bIssue(9, ["Working"]), bIssue(2, ["Backlog", "Size:S"])] });
+    const { engine } = makeCase(t, { issues: [bIssue(1, ["Ready"], { body: "Depends on #9" }), bIssue(9, ["Working"]), bIssue(2, ["Backlog", "Size:S"])] });
     const res = await tick(engine);
     assert.deepEqual(res.promoted.map((p) => p.issue), [2]);
   }
@@ -1063,7 +1063,7 @@ test("tick: Backlog promotion respects PendingPick capacity, quota, pause/drain,
 });
 
 test("broker pass: requests are answered from local state with no GitHub call, and a tick brokers before its snapshot (design 7.3)", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const run = (await tick(engine)).started[0].run;
   const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
   mem.ask(run, bash("p1", "gh pr merge 12 --squash"));
@@ -1086,7 +1086,7 @@ test("broker pass: requests are answered from local state with no GitHub call, a
 });
 
 test("unattended-allow settles what would wait, never a deny; a hand-switched full-access mode is flagged (design 7.4)", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: dir, XDG_STATE_HOME: dir, HOME: "/nonexistent" }, now: engine.now });
   const run = (await tick(engine)).started[0].run;
   const eng = { ...engine, store };
@@ -1120,7 +1120,7 @@ test("unattended-allow settles what would wait, never a deny; a hand-switched fu
 test("measured asking: waitMs on every resolution, a notification at askTimeout, a second reminder at askTimeoutFatal that keeps the run alive, asks per merged PR (design 7.6)", async (t) => {
   const { askTimeouts, askStats } = await import("../workflow/lib/engine/asktimeout.mjs");
   const notified = [];
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const eng = { ...engine, config: { ...config, notify: ["notify-send", "{title}", "{message}"], permissions: { askTimeout: "5m", askTimeoutFatal: "60m" } } };
   const run = (await tick(eng)).started[0].run;
   const bash = (id, command) => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
@@ -1151,7 +1151,7 @@ test("measured asking: waitMs on every resolution, a notification at askTimeout,
 });
 
 test("quota rejection on AGY suspends without publishing, releases capacity, and auto-resumes on the original conversation", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
   let published = 0;
   engine.publisher = async () => { published++; return { published: true }; };
@@ -1190,7 +1190,7 @@ test("quota rejection on AGY suspends without publishing, releases capacity, and
 
 // A suspended implementer on agy with its quota exhausted for 5 hours; the profile is then switched to claude.
 async function droppedImplementer(t) {
-  const ctx = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const ctx = setup(t, { issues: [issue(12, ["Ready"])] });
   const { dir, mem, engine } = ctx;
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const run = (await tick(engine)).started[0].run;
@@ -1272,7 +1272,7 @@ test("a suspended run whose resume message may have been delivered gives way onl
 });
 
 test("a quota-suspended implementer whose agent is gone hands its turn back and stalls; the maintainer's retry forks the conversation into a replacement", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const run = (await tick(engine)).started[0].run;
   mem.finish(run, "Halfway through editing parser.mjs", new Date(engine.now()).toISOString());
@@ -1299,7 +1299,7 @@ test("a quota-suspended implementer whose agent is gone hands its turn back and 
 });
 
 test("a failed snapshot skips a suspended verifier for one tick instead of opening a maintainer decision", async (t) => {
-  const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "awaiting-approval", next: "verify" }), new Date(engine.now()).toISOString());
@@ -1327,7 +1327,7 @@ test("a failed snapshot skips a suspended verifier for one tick instead of openi
 
 // A verifier suspended on an agy quota wall (Resets in: hours, so it keeps waiting while the test advances).
 async function suspendedVerifier(t, banner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.") {
-  const ctx = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const ctx = setup(t, { issues: [issue(12, ["Ready"])] });
   const { dir, mem, engine, snapshot } = ctx;
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const first = (await tick(engine)).started[0].run;
@@ -1407,7 +1407,7 @@ test("a quota wait is never a stall, however long; the maintainer's Hand off rep
 });
 
 test("Hand off moves an implementer waiting for quota to the chosen provider; the next turn runs there", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
   const run = (await tick(engine)).started[0].run;
   mem.fail(run, LONG);
@@ -1427,7 +1427,7 @@ test("Hand off moves an implementer waiting for quota to the chosen provider; th
 });
 
 test("Hand off works through the CLI's stateless engine: a waiting implementer turn moves providers", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
   const run = (await tick(engine)).started[0].run;
   mem.fail(run, LONG);
@@ -1447,7 +1447,7 @@ test("Hand off works through the CLI's stateless engine: a waiting implementer t
 });
 
 test("a lost verifier stalls at once with what it left behind; the supervisor may hold, a fresh run is the maintainer's", async (t) => {
-  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
@@ -1493,7 +1493,7 @@ test("a suspended planner whose create was interrupted is recreated from its sta
 });
 
 test("idle report grace allows a late report without asking again", async (t) => {
-  const { mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.reportGraceMs = 30_000;
   const run = (await tick(engine)).started[0].run;
   mem.byRun(run).status = "idle";
@@ -1507,7 +1507,7 @@ test("idle report grace allows a late report without asking again", async (t) =>
 });
 
 test("a revision reuses its implementer, rejects the previous turn, and reconciles a lost send receipt", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])], prs: [bare(55, 12)] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])], prs: [bare(55, 12)] });
   const build = engine.launcher.build;
   engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
   enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
@@ -1535,7 +1535,7 @@ test("a revision reuses its implementer, rejects the previous turn, and reconcil
 });
 
 test("a revise falls back to an earlier reusable implementer when the latest attempt failed (#243)", async (t) => {
-  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])], prs: [bare(55, 12)] });
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])], prs: [bare(55, 12)] });
   const build = engine.launcher.build;
   engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
   enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
@@ -1552,7 +1552,7 @@ test("a revise falls back to an earlier reusable implementer when the latest att
 });
 
 test("a quota rejection while sending a reused continuation suspends and auto-resumes the same run", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])], prs: [bare(55, 12)] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])], prs: [bare(55, 12)] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const build = engine.launcher.build;
   engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
@@ -1580,7 +1580,7 @@ test("a quota rejection while sending a reused continuation suspends and auto-re
 });
 
 test("a quota rejection while re-asking for a report suspends the existing run", async (t) => {
-  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const run = (await tick(engine)).started[0].run;
   mem.finish(run, "No report yet", new Date(engine.now()).toISOString());
@@ -1598,7 +1598,7 @@ test("a quota rejection while re-asking for a report suspends the existing run",
 });
 
 test("a second quota rejection after an auto-resume re-suspends silently with backoff", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const run = (await tick(engine)).started[0].run;
   const agentId = runs.readRun(dir, run).backend.agentId;
@@ -1626,7 +1626,7 @@ test("a second quota rejection after an auto-resume re-suspends silently with ba
 });
 
 test("a quota rejection during Create suspends and auto-resumes the same run idempotently", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const start = mem.create;
   const keys = [];
@@ -1668,7 +1668,7 @@ test("pause --no-new blocks new issues and Backlog promotion while allowing revi
   const { pause } = await import("../workflow/lib/config/commands.mjs");
   const { dir, mem, engine, advance } = setup(t, {
     issues: [
-      issue(10, ["PendingPick", "Size:S"]),
+      issue(10, ["Ready", "Size:S"]),
       issue(11, ["Backlog", "Size:S"]),
       issue(12, ["Working", "Size:S"]),
     ],
@@ -1699,7 +1699,7 @@ test("pause --no-new blocks new issues and Backlog promotion while allowing revi
   assert.equal(admit({ role: "implementer", issue: 12, phase: "implement", continuation: true }, baseCtx).ok, true);
   assert.equal(admit({ role: "verifier", issue: 12, pr: 50 }, baseCtx).ok, true);
 
-  // Tick with store + a queued verifier: new PendingPick issue 10 and Backlog issue 11 do not start/promote, while the queued
+  // Tick with store + a queued verifier: new Ready issue 10 and Backlog issue 11 do not start/promote, while the queued
   // in-flight verifier starts normally.
   const promoted = [];
   const eng = {
@@ -1713,14 +1713,14 @@ test("pause --no-new blocks new issues and Backlog promotion while allowing revi
   advance(1000);
   const t1 = await tick(eng);
   assert.deepEqual(t1.started.map((s) => `${s.job.role}:${s.job.pr ?? s.job.issue}`).sort(), ["verifier:50"]);
-  assert.equal(t1.started.some((s) => s.job.issue === 10), false, "new PendingPick issue #10 must not start");
+  assert.equal(t1.started.some((s) => s.job.issue === 10), false, "new Ready issue #10 must not start");
   assert.deepEqual(t1.promoted, [], "Backlog promotion must be blocked under --no-new");
   assert.deepEqual(promoted, []);
   void mem;
 });
 
 test("Slice 4: single-run pool probing and multi-provider isolation", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingPick"]), issue(14, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Ready"]), issue(14, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: { implementer: ["agy:gemini", "claude"] }, maxImplementers: 3 } };
   const t1 = await tick(engine);
   assert.equal(t1.started.length, 3);
@@ -1732,7 +1732,7 @@ test("Slice 4: single-run pool probing and multi-provider isolation", async (t) 
   assert.equal(runs.readRun(dir, r2).state, "suspended");
 
   // New unstarted work (issue 15) admits on healthy claude without replacing r1/r2.
-  engine.github.refresh = () => ({ v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", issues: [issue(12, ["Working"]), issue(13, ["Working"]), issue(14, ["Working"]), issue(15, ["PendingPick"])], prs: [] });
+  engine.github.refresh = () => ({ v: 1, repo: "acme/widgets", at: new Date(engine.now()).toISOString(), defaultBranch: "main", issues: [issue(12, ["Working"]), issue(13, ["Working"]), issue(14, ["Working"]), issue(15, ["Ready"])], prs: [] });
   const t2 = await tick(engine);
   const r15 = t2.started.find((s) => s.job.issue === 15);
   assert.ok(r15);
@@ -1780,7 +1780,7 @@ test("quota recovery: a status without a session id is unknown, not a replaced c
 
 test("Slice 5: a historical run gets at most two quota probes, and is not probed a day after it ended", async (t) => {
   const { reconcileHistoricalQuotaRuns } = await import("../workflow/lib/engine/recovery.mjs");
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const snap = { v: 1, repo: "acme/widgets", defaultBranch: "main", issues: [issue(12, ["Working"])], prs: [] };
   const mk = (id, at) => {
     const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", run: id }, at), at);
@@ -1807,7 +1807,7 @@ test("Slice 5: a historical run gets at most two quota probes, and is not probed
 test("Slice 5: manual pause auto-resumes on quota recovery and respects --no-auto-resume / non-quota pauses", async (t) => {
   const { pause } = await import("../workflow/lib/config/commands.mjs");
   const { normalizeUsage, syncManualQuotaPauses } = await import("../workflow/lib/engine/quota.mjs");
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-s5-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
@@ -1855,7 +1855,7 @@ test("Slice 5: manual pause auto-resumes on quota recovery and respects --no-aut
 });
 
 test("Slice 6: a quota probe that resumes restores the Blocked label the engine set, once", async (t) => {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {}, maxImplementers: 1 } };
   const run = (await tick(engine)).started[0].run;
   mem.fail(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1m0s.");
@@ -1899,7 +1899,7 @@ test("memory backend: create() invokes preConfine with the worktree dir before t
 });
 
 test("createAgent: a fresh-worktree build is confined before the agent starts", async (t) => {
-  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   // A linked worktree (the primary checkout gets only the deny rules every role shares).
@@ -1925,7 +1925,7 @@ test("createAgent: a fresh-worktree build is confined before the agent starts", 
 });
 
 test("createAgent: a confinement failure after create archives the agent, and a failed archive is named in the note", async (t) => {
-  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
   t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
   // A directory that looks like a worktree, with local settings that are not valid JSON: confinement reports a problem.
@@ -2036,7 +2036,7 @@ test("Slice 5: reconcileHistoricalQuotaRuns and reconcileQuotaBlockedIssues rest
 test("reconcile: a failed snapshot reconciles nothing, so dead runs on closed issues stay dead", async (t) => {
   // Quota-detection accuracy case: a failed GitHub snapshot must not resurrect dead runs.
   const { reconcileHistoricalQuotaRuns } = await import("../workflow/lib/engine/recovery.mjs");
-  const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", provider: "agy:gemini", run: "old-q" }, engine.now()), engine.now());
   const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, prompt: "work" });
@@ -2053,7 +2053,7 @@ test("reconcile: a failed snapshot reconciles nothing, so dead runs on closed is
 
 test("reconcile: agent prose that only mentions quota is not revived as a quota wall (#255, #17)", async (t) => {
   const { reconcileHistoricalQuotaRuns } = await import("../workflow/lib/engine/recovery.mjs");
-  const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", provider: "agy:gemini", run: "prose" }, engine.now()), engine.now());
   const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, prompt: "work" });
@@ -2070,7 +2070,7 @@ test("reconcile: an already-published quota-failed report is cancelled and reque
   // Quota-detection accuracy case: a published quota-failed report resumes the work instead of
   // only getting its label fixed, while a published non-quota failure is left alone.
   const { reconcileHistoricalQuotaRuns } = await import("../workflow/lib/engine/recovery.mjs");
-  const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
   const banner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.";
   const publishedRun = (id, issueNo, { status = "failed", summary = banner } = {}) => {
@@ -2098,7 +2098,7 @@ test("resume: one run's backend error does not stall its siblings, and a failed 
   // Quota-detection accuracy case: a flaky backend call must not stall every resumption, and a
   // probe that was never delivered must not starve its siblings on the pool.
   const { resumeSuspended } = await import("../workflow/lib/engine/recovery.mjs");
-  const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["PendingPick"]), issue(13, ["PendingPick"]), issue(14, ["PendingPick"]), issue(15, ["PendingPick"]), issue(16, ["PendingPick"])] });
+  const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Ready"]), issue(14, ["Ready"]), issue(15, ["Ready"]), issue(16, ["Ready"])] });
   // Two pools: the probe gate allows only one resumed run per pool per probe window, so the send-failure half
   // runs on codex, where no claude probe blocks it.
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {}, maxImplementers: 5 } };
@@ -2316,7 +2316,7 @@ test("start hold: a held reviewer's create intent stays starting, and a suspende
 });
 
 test("run.confine names the role whose profile the implementer's turn replaced (#521)", async (t) => {
-  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])], prs: [bare(55, 12)] });
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])], prs: [bare(55, 12)] });
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd });
@@ -2385,7 +2385,7 @@ test("stallReplies: a wait set by a decision answer ends only on a comment made 
 });
 
 test("a subscribe answer retried after a crash between setWait and its mark registers nothing again (#639)", async (t) => {
-  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const gh = askGh();
   engine.mergeGh = gh;
   const first = (await tick(engine)).started[0].run;
@@ -2427,7 +2427,7 @@ test("stallReplies: no event for an earlier comment, a bot or agent comment, a p
 });
 
 test("tick: a reply on a Blocked issue after a needs-user turn starts exactly one implementer turn (#569)", async (t) => {
-  const blocked = issue(12, ["PendingPick"]);
+  const blocked = issue(12, ["Ready"]);
   const { dir, mem, engine, advance } = setup(t, { issues: [blocked], prs: [bare(55, 12)] });
   const build = engine.launcher.build;
   engine.launcher.build = (...args) => ({ ...build(...args), worktreeKey: "issue-12" });
@@ -2543,7 +2543,7 @@ const askEvents = (dir, id) => readEvents(dir).filter((e) => e.kind === "impleme
 const ask = async (engine, role, run, extra = {}, published = { engineBlocked: true }) => (await import("../workflow/lib/engine/asks.mjs")).openAsk(engine, { run, ref: { issue: 12 }, delivery: { published } }, { role, status: "needs-user", needs: "Which?", options: OPTS, issue: 12, ...extra }, engine.now());
 
 test("an implementer's needs-user opens one maintainer-only ask with its options and recommendation (AC-1)", async (t) => {
-  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, askReport(first, { options: OPTS, recommend: "B" }), new Date(engine.now()).toISOString());
   await tick(engine);
@@ -2555,7 +2555,7 @@ test("an implementer's needs-user opens one maintainer-only ask with its options
 });
 
 test("a planner's needs-user opens an ask on the issue; a verifier's opens one on its PR with the report's options (#571 AC-1)", async (t) => {
-  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const planner = await ask(engine, "planner", "p1");
   assert.deepEqual([planner.kind, planner.target, planner.context.role, planner.options.length], ["ask", "issue-12", "planner", 3]);
   const { openAsk } = await import("../workflow/lib/engine/asks.mjs");
@@ -2645,7 +2645,7 @@ test("a Blocked a person set on a PR stays when its merge card is answered (#571
 });
 
 test("a needs-user report without options offers Reply (needs a note) and Give up (AC-1)", async (t) => {
-  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, askReport(first), new Date(engine.now()).toISOString());
   await tick(engine);
@@ -2668,8 +2668,8 @@ test("a needs-user report without options offers Reply (needs a note) and Give u
 test("answering block on an issue ask card posts the decision, queues work pause, and does not wake or re-plan on the same tick (#771 AC-2, AC-3)", async (t) => {
   const { readWorks } = await import("../workflow/lib/engine/work.mjs");
   const { answeredAt, planJobs } = await import("../workflow/lib/engine/planning.mjs");
-  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
-  const gh = askGh({ blockedNotes: [], labels: ["PendingPick"] });
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const gh = askGh({ blockedNotes: [], labels: ["Ready"] });
   engine.mergeGh = gh;
   const d = await ask(engine, "planner", "p1", {}, {});
   decisions.decide(dir, d.id, "block", { by: "alice", note: "wait for Q2" });
@@ -2680,20 +2680,20 @@ test("answering block on an issue ask card posts the decision, queues work pause
   assert.deepEqual(readWorks(dir).map((w) => [w.action, w.issue, w.reason]), [["pause", 12, "wait for Q2"]]);
   assert.equal(askEvents(dir, d.id), 0, "block does not wake the worker");
   assert.equal(answeredAt(engine, 12), -Infinity, "block does not count as an answer that triggers re-planning");
-  assert.deepEqual(planJobs(engine, { issues: [issue(12, ["PendingPick"])], prs: [] }), [], "pending pause prevents same-tick re-planning");
+  assert.deepEqual(planJobs(engine, { issues: [issue(12, ["Ready"])], prs: [] }), [], "pending pause prevents same-tick re-planning");
   assert.equal(res.started.length, 0, "same tick starts no worker");
 });
 
-test("non-Blocked PendingPick issue with open ask or waiting binding is not re-picked or woken; GitHub reply dismisses and re-plans (#771 AC-3)", async (t) => {
+test("non-Blocked Ready issue with open ask or waiting binding is not re-picked or woken; GitHub reply dismisses and re-plans (#771 AC-3)", async (t) => {
   const { planState } = await import("../workflow/lib/plan.mjs");
-  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, askReport(first, { options: OPTS }), new Date(engine.now()).toISOString());
   await tick(engine);
   assert.equal(decisions.openDecisions(dir).length, 1);
-  // Issue stays PendingPick with a newer updated_at (e.g. from publishing the report): next tick must not re-pick or post ready:.
+  // Issue stays Ready with a newer updated_at (e.g. from publishing the report): next tick must not re-pick or post ready:.
   const later = new Date(engine.now() + 60_000).toISOString();
-  engine.github = { refresh: async () => ({ at: later, issues: [{ ...issue(12, ["PendingPick"]), updated_at: later }], prs: [] }) };
+  engine.github = { refresh: async () => ({ at: later, issues: [{ ...issue(12, ["Ready"]), updated_at: later }], prs: [] }) };
   const second = await tick(engine);
   assert.equal(second.started.length, 0);
   assert.equal(readEvents(dir).filter((e) => e.kind === "implementer.event" && String(e.key).startsWith("ready:")).length, 0);
@@ -2704,7 +2704,7 @@ test("non-Blocked PendingPick issue with open ask or waiting binding is not re-p
 });
 
 test("an answer posts once, wakes the worker once and restores the engine's Blocked to the prior state (AC-2)", async (t) => {
-  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const gh = askGh();
   engine.mergeGh = gh;
   const first = (await tick(engine)).started[0].run;
@@ -2728,7 +2728,7 @@ test("an answer posts once, wakes the worker once and restores the engine's Bloc
 
 test("an implementer option with subscribe keeps it on the card; answering it registers the wait and wakes nothing (#639)", async (t) => {
   const { waitStep } = await import("../workflow/lib/engine/waits.mjs");
-  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const gh = askGh();
   engine.mergeGh = gh;
   const first = (await tick(engine)).started[0].run;
@@ -2767,12 +2767,12 @@ test("a planner's answered ask queues exactly one planner job (AC-2)", async (t)
   const d = await ask(engine, "planner", "p1");
   decisions.decide(dir, d.id, "A", { by: "alice" });
   assert.deepEqual(await askStep(engine, snap), [{ role: "planner", issue: 12, phase: "plan", cause: `decision:${d.id}` }]);
-  assert.deepEqual(gh.wrote.states, [[12, "PendingPick"]], "no prior state recorded: board.unblockTo");
+  assert.deepEqual(gh.wrote.states, [[12, "Ready"]], "no prior state recorded: board.unblockTo");
   assert.deepEqual(await askStep(engine, snap), [], "once");
 });
 
 test("an answer that fails halfway is retried without repeating the steps already done (AC-2)", async (t) => {
-  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const gh = askGh();
   engine.mergeGh = gh;
   const first = (await tick(engine)).started[0].run;
@@ -2790,7 +2790,7 @@ test("an answer that fails halfway is retried without repeating the steps alread
   gh.setState = setState;
   await tick(engine);
   assert.equal(gh.wrote.comments.length, 1, "the comment is not posted again");
-  assert.deepEqual(gh.wrote.states, [[12, "PendingPick"]]);
+  assert.deepEqual(gh.wrote.states, [[12, "Ready"]]);
   assert.equal(decisions.readDecision(dir, d.id).status, "applied");
 });
 
@@ -2889,7 +2889,7 @@ test("askStep carries out no answer a maintainer did not give, even when route d
 });
 
 test("a Codex decision resumes the same session despite an old bare approval of its native question", async (t) => {
-  const { dir, mem, engine, built } = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const { dir, mem, engine, built } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...config, dispatch: { ...config.dispatch, provider: "codex" } };
   engine.mergeGh = askGh();
   const first = (await tick(engine)).started[0].run;
@@ -2921,7 +2921,7 @@ test("a Codex decision resumes the same session despite an old bare approval of 
 });
 
 test("tick: the daily prune runs once per UTC day; a failing prune is recorded, retried next tick, and the tick goes on", async (t) => {
-  const { dir, engine } = setup(t, { issues: [issue(13, ["PendingPick"])] });
+  const { dir, engine } = setup(t, { issues: [issue(13, ["Ready"])] });
   const real = stateOf(dir);
   let fail = true;
   let calls = 0;
@@ -3125,8 +3125,8 @@ test("capacity: permission wait reserves implementer slot under cap=1 + no-new a
   const { answerPermission } = await import("../workflow/lib/engine/permissions.mjs");
   const { dir, mem, engine, advance, snapshot } = setup(t, {
     issues: [
-      issue(665, ["PendingPick"]),
-      issue(678, ["PendingPick"]),
+      issue(665, ["Ready"]),
+      issue(678, ["Ready"]),
     ],
     prs: [bare(693, 665), bare(689, 678)],
   });
@@ -3159,13 +3159,13 @@ test("capacity: permission wait reserves implementer slot under cap=1 + no-new a
   await tick(engine);
   assert.deepEqual(implCap(), { role: "implementer", active: 0, max: 1 });
 
-  // Enable no-new and add a new PendingPick issue that must stay blocked.
+  // Enable no-new and add a new Ready issue that must stay blocked.
   implementers.settleHandover(engine.state, 665, "a".repeat(40), engine.now());
   implementers.settleHandover(engine.state, 678, "b".repeat(40), engine.now());
   pauseCmd(store, { noNew: true, by: "alice", reason: "drain" });
-  snapshot.issues = [issue(665, ["Working"]), issue(678, ["Working"]), issue(701, ["PendingPick"])];
+  snapshot.issues = [issue(665, ["Working"]), issue(678, ["Working"]), issue(701, ["Ready"])];
 
-  // First binding starts ci-fix; the new PendingPick issue is blocked by no-new.
+  // First binding starts ci-fix; the new Ready issue is blocked by no-new.
   implementers.postEvent(engine.state, 665, { key: "ci-fix:693:1", kind: "ci-fix", head: "f".repeat(40), pr: 693, source: "ci", text: "Fix CI" }, engine.now());
   advance(10_000);
   await tick(engine);
@@ -3222,9 +3222,9 @@ test("capacity: permission wait reserves implementer slot under cap=1 + no-new a
 test("capacity: cap > 1 allows other runs up to cap and unrelated roles while one waits on permission (#700)", async (t) => {
   const { dir, mem, engine, advance } = setup(t, {
     issues: [
-      issue(10, ["PendingPick"]),
-      issue(11, ["PendingPick"]),
-      issue(12, ["PendingPick"]),
+      issue(10, ["Ready"]),
+      issue(11, ["Ready"]),
+      issue(12, ["Ready"]),
     ],
     prs: [bare(20, 99)],
   });
@@ -3424,7 +3424,7 @@ const liveGh = (repo, answers) => ({
 
 test("post-merge sync-main: stale snapshot discards queued sync-main turn without launching or stalling (#711 AC-1)", async (t) => {
   const { dir, mem, engine, advance } = setup(t, {
-    issues: [issue(612, ["PendingPick"])],
+    issues: [issue(612, ["Ready"])],
     prs: [bare(709, 612)],
   });
   // Seed an existing implementer binding.
@@ -3454,7 +3454,7 @@ test("post-merge sync-main: stale snapshot discards queued sync-main turn withou
 
 test("post-merge sync-main: late failed report and no_report settle without stalling or re-creating binding (#711 AC-2)", async (t) => {
   const { dir, mem, engine, advance } = setup(t, {
-    issues: [issue(612, ["PendingPick"])],
+    issues: [issue(612, ["Ready"])],
     prs: [bare(709, 612)],
   });
   enqueueJobs(dir, [{ role: "implementer", issue: 612, phase: "implement" }], engine.now());
@@ -3502,7 +3502,7 @@ test("post-merge sync-main: late failed report and no_report settle without stal
 
 test("post-merge sync-main: existing implementer stall decision is dismissed on live merge confirmation and closed snapshot, but kept when only PR closed unmerged (#711 AC-3)", async (t) => {
   const { dir, mem, engine, snapshot, advance } = setup(t, {
-    issues: [issue(612, ["PendingPick"]), issue(613, ["PendingPick"])],
+    issues: [issue(612, ["Ready"]), issue(613, ["Ready"])],
     prs: [bare(709, 612), bare(710, 613)],
   });
   // Create a sync-main implementer stall + open decision.
@@ -3556,7 +3556,7 @@ test("post-merge sync-main: existing implementer stall decision is dismissed on 
 
 test("post-merge sync-main: open PR or unmerged PR preserves sync-main retry and stall behavior (#711 AC-4)", async (t) => {
   const { dir, mem, engine, advance } = setup(t, {
-    issues: [issue(614, ["PendingPick"])],
+    issues: [issue(614, ["Ready"])],
     prs: [bare(711, 614)],
   });
   enqueueJobs(dir, [{ role: "implementer", issue: 614, phase: "implement" }], engine.now());
@@ -3591,7 +3591,7 @@ test("post-merge sync-main: open PR or unmerged PR preserves sync-main retry and
 test("skillsDrift gate holds new starts and bound implementer turns without stalling, then resumes once cleared (#369)", async (t) => {
   let drift = [];
   const { dir, mem, engine, advance } = setup(t, {
-    issues: [issue(3692, ["PendingPick"]), issue(3690, ["Backlog"])],
+    issues: [issue(3692, ["Ready"]), issue(3690, ["Backlog"])],
     prs: [bare(4691, 3692), bare(4690, 3690)],
     cfg: { dispatch: { maxImplementers: 2 } },
   });
@@ -3735,7 +3735,7 @@ test("#703: open implementer ask decision blocks merge refusal, snapshot conflic
     comments: [],
   });
   let phase = "pick";
-  const currentIssue = () => issue(703, [phase === "pick" ? "PendingPick" : "PendingReview"]);
+  const currentIssue = () => issue(703, [phase === "pick" ? "Ready" : "PendingReview"]);
   const currentPrs = () => (phase === "pick" ? [] : [prObj()]);
   const { dir, mem, engine, advance } = setup(t, {
     issues: [currentIssue()],
@@ -3846,7 +3846,7 @@ test("#703: open implementer ask decision blocks merge refusal, snapshot conflic
 
 // A suspended implementer on agy:gemini (quota out for 5 hours) in a profile that also has claude.
 async function mixedSuspended(t) {
-  const ctx = setup(t, { issues: [issue(12, ["PendingPick"])] });
+  const ctx = setup(t, { issues: [issue(12, ["Ready"])] });
   const { dir, mem, engine } = ctx;
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
   const run = (await tick(engine)).started[0].run;

@@ -235,7 +235,7 @@ test("cli: engine status, runs, signals and ack read the registry; engine tick w
 
 test("cli: status reads a fresh snapshot instead of listing GitHub, and lists runs and decisions needing attention", (t) => {
   const { dir, run, slug } = scratch(t);
-  writeSnapshot(dir, { v: 1, repo: slug, at: new Date().toISOString(), defaultBranch: "main", issues: [{ number: 4, title: "Ready one", body: "", labels: [{ name: "PendingPick" }], items: [], complete: true }], prs: [] });
+  writeSnapshot(dir, { v: 1, repo: slug, at: new Date().toISOString(), defaultBranch: "main", issues: [{ number: 4, title: "Ready one", body: "", labels: [{ name: "Ready" }], items: [], complete: true }], prs: [] });
   runs.createRun(dir, runs.newRun({ issue: 8, role: "implementer", run: "i8" }));
   runs.transition(dir, "i8", "starting");
   runs.transition(dir, "i8", "running", { backend: { kind: "paseo", agentId: "a8" } });

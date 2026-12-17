@@ -7,6 +7,7 @@ import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, V
 import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
 import { DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS } from "../../shared/config-schema.mjs";
+import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { resolveConfig } from "./config/resolve.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { upgradeProfiles } from "./config/upgrade.mjs";
@@ -59,7 +60,7 @@ const DEFAULTS = {
   approveCommand: "/approve",
   report: { language: "en" },
   verifierMemory: ".github/apm/verifier-memory.md",
-  board: { unblockTo: "PendingPick", verdictPattern: "verdict|review", blockedTemplate: "" },
+  board: { unblockTo: "Ready", verdictPattern: "verdict|review", blockedTemplate: "" },
   dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, maxOpenIssues: null, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
   balancer: { enabled: false, loadWeight: 10, unknownHeadroom: 50 },
   quota: { enabled: false, pausePercent: 90, startWorkPercent: null, weeklyAskPercent: 98, providers: {} },
@@ -242,6 +243,8 @@ export function validateConfig(raw) {
     }
   // The board applies the same rules to approveCommand and board.* (server/workflow.ts); a test keeps them aligned.
   const states = Array.isArray(c.labels) ? c.labels.filter((l) => isObj(l) && l.group === "state").map((l) => l.name) : [];
+  // A config that still names the renamed state is an error that names the migration, never a silent fallback.
+  errors.push(...staleStateErrors({ labels: c.labels, unblockTo: c.board.unblockTo }));
   if (typeof c.board.unblockTo !== "string" || (states.length && !states.includes(c.board.unblockTo)) || c.board.unblockTo === "Blocked") errors.push("board.unblockTo: a state label other than Blocked");
   try {
     new RegExp(c.board.verdictPattern);

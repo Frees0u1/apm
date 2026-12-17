@@ -88,7 +88,7 @@ test("an unexplained Blocked issue gets exactly one ask card; Unblock moves it t
   // The same tick's step still sees the snapshot from before the unblock: no second card.
   assert.deepEqual(blockedStep(engine, s), []);
   assert.equal(cards(dir).length, 0);
-  assert.deepEqual(blockedStep(engine, snap(["PendingPick"])), []);
+  assert.deepEqual(blockedStep(engine, snap(["Ready"])), []);
   assert.equal(decisions.allDecisions(dir).filter((x) => x.key === "blocked:12").length, 1);
 });
 
@@ -196,7 +196,7 @@ test("no card for a Blocked issue that is Manual, paused, stalled, running, quot
   assert.deepEqual(ask(), []);
   assert.equal(cards(dir).length, 1);
   assert.equal(unexplainedBlocked({ config, issues: snap().issues, prs: [], dir, now: NOW }).length, 1);
-  blockedStep(engine, snap(["PendingPick"]));
+  blockedStep(engine, snap(["Ready"]));
   assert.equal(cards(dir).length, 0);
   assert.equal(decisions.allDecisions(dir).find((d) => d.key === "blocked:12").status, "dismissed");
 });

@@ -23,7 +23,7 @@ const opts = (issues, over = {}) => ({ open: new Set(issues.map((i) => i.number)
 test("backlog: eligibility is labels, body and lists only", () => {
   const issues = [
     issue(1, ["Backlog", "Priority:P1", "Size:S"]),
-    issue(2, ["PendingPick", "Size:S"]),
+    issue(2, ["Ready", "Size:S"]),
     issue(3, ["Backlog"]),
     issue(4, ["Backlog"]),
     issue(5, ["Backlog"], "Bug", "Depends on #1"),
@@ -124,8 +124,8 @@ const fakeGh = (issues, prs = []) => {
   };
 };
 
-test("pool: PendingPick, then ranked Backlog up to the capacity left, with the reason", () => {
-  const issues = [issue(1, ["PendingPick"]), issue(2, ["Working"]), issue(3, ["Backlog", "Size:S"]), issue(4, ["Backlog", "Priority:P0", "Size:L"]), issue(5, ["Backlog"]), issue(6, ["Backlog"])];
+test("pool: Ready, then ranked Backlog up to the capacity left, with the reason", () => {
+  const issues = [issue(1, ["Ready"]), issue(2, ["Working"]), issue(3, ["Backlog", "Size:S"]), issue(4, ["Backlog", "Priority:P0", "Size:L"]), issue(5, ["Backlog"]), issue(6, ["Backlog"])];
   const gh = fakeGh(issues, [{ headRefName: `${config.branchPrefix}6` }]);
   const small = { ...config, dispatch: { ...config.dispatch, maxImplementers: 4 } };
   const out = pool(small, gh, { ok: true, note: "quota guard off, cap only" });
@@ -133,18 +133,18 @@ test("pool: PendingPick, then ranked Backlog up to the capacity left, with the r
   assert.deepEqual(out.items, ["#1 t1 [no Size label]", "#4 (from Backlog, plan and split first, rank 1: Priority:P0, then lowest issue number) t4", "#3 (from Backlog, rank 2: no priority, then lowest issue number) t3"]);
   assert.deepEqual(out.notes, ["capacity: 3 of 4 free (1 Working)", "Backlog: up to 2, quota guard off, cap only"]);
   assert.deepEqual(pool(small, gh, { ok: false, note: "quota 5h 80%, at or above 70%" }).items, ["#1 t1 [no Size label]"]);
-  assert.match(pool({ ...config, dispatch: { ...config.dispatch, maxImplementers: 2 } }, gh, { ok: true, note: "x" }).notes[1], /no capacity left after PendingPick/);
+  assert.match(pool({ ...config, dispatch: { ...config.dispatch, maxImplementers: 2 } }, gh, { ok: true, note: "x" }).notes[1], /no capacity left after Ready/);
   // A mode label picks the model alone, so it is not marked.
-  assert.deepEqual(pool(small, fakeGh([issue(1, ["PendingPick", "Design"])]), { ok: true, note: "x" }).items, ["#1 t1"]);
-  // A PendingPick issue waiting on an open one holds no capacity.
-  const waiting = fakeGh([issue(1, ["PendingPick"], "Bug", "Depends on #2"), issue(2, ["Working"]), issue(3, ["Backlog"])]);
+  assert.deepEqual(pool(small, fakeGh([issue(1, ["Ready", "Design"])]), { ok: true, note: "x" }).items, ["#1 t1"]);
+  // A Ready issue waiting on an open one holds no capacity.
+  const waiting = fakeGh([issue(1, ["Ready"], "Bug", "Depends on #2"), issue(2, ["Working"]), issue(3, ["Backlog"])]);
   assert.deepEqual(pool({ ...config, dispatch: { ...config.dispatch, maxImplementers: 2 } }, waiting, { ok: true, note: "x" }).items, ["#1 t1 (waiting on #2) [no Size label]", "#3 (from Backlog, rank 1: no priority, then lowest issue number) t3 [no Size label]"]);
 });
 
 test("promote: label move plus one apm:promoted line, candidates only", () => {
   const gh = fakeGh([issue(3, ["Backlog", "Priority:P1", "Size:S"]), issue(4, ["Backlog", "Size:L"]), issue(5, ["Triage"])]);
   promote(config, gh, 3, "[claude] ");
-  assert.deepEqual(gh.calls, [["state", 3, "PendingPick"], ["comment", 3, "<!-- apm:promoted -->\n[claude] Picked from Backlog with capacity free; rank 1 of 2: Priority:P1, then lowest issue number."]]);
+  assert.deepEqual(gh.calls, [["state", 3, "Ready"], ["comment", 3, "<!-- apm:promoted -->\n[claude] Picked from Backlog with capacity free; rank 1 of 2: Priority:P1, then lowest issue number."]]);
   assert.throws(() => promote(config, gh, 4), /planner/);
   assert.throws(() => promote(config, gh, 5), /not a Backlog candidate/);
 });
@@ -180,8 +180,8 @@ test("gh.labeler reads every page of events, newest labeled wins, once per run",
   }
 });
 
-test("pool: PendingPick in queue order from newest-first input, waiting issues last and marked", () => {
-  const issues = [issue(9, ["PendingPick"]), issue(8, ["PendingPick", "Priority:P0"], "Bug", "Depends on #7"), issue(7, ["PendingPick", "Priority:P1"]), issue(6, ["PendingPick", "Priority:P0"])];
+test("pool: Ready in queue order from newest-first input, waiting issues last and marked", () => {
+  const issues = [issue(9, ["Ready"]), issue(8, ["Ready", "Priority:P0"], "Bug", "Depends on #7"), issue(7, ["Ready", "Priority:P1"]), issue(6, ["Ready", "Priority:P0"])];
   const out = pool(config, fakeGh(issues), { ok: false, note: "off" });
   assert.deepEqual(out.items.map((x) => x.slice(0, 2)), ["#6", "#7", "#9", "#8"]);
   assert.match(out.items[3], /^#8 t8 \(waiting on #7\)/);

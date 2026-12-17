@@ -43,7 +43,7 @@ test("config: the CLI and the board accept and reject the same intake, issueType
     ["intake: {state: Triage}", false],
     ["intake: {state: Backlog, language: zh-CN, guidance: \"Name the screen.\"}", false],
     ["intake: {language: \"\"}", false],
-    ["intake: {state: PendingPick}", true],
+    ["intake: {state: Ready}", true],
     ["intake: {state: Working}", true],
     ["intake: {language: English}", true],
     ["intake: {guidance: 42}", true],

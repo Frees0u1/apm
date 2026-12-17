@@ -27,15 +27,15 @@ test("issueState Working refuses held work and a person's Blocked, and leaves th
   const person = { ...fake(["Blocked", "Size:M"]), issueItems: () => [{ body: "<!-- apm:blocked -->\nwait" }] };
   assert.throws(() => issueState(person, 70, "Working"), /Blocked by a person/);
   assert.equal(person.json().labels.map((l) => l.name).join(), "Blocked,Size:M");
-  const held = fake(["PendingPick"]);
+  const held = fake(["Ready"]);
   assert.throws(() => issueState(held, 70, "Working", { held: "paused: stop" }), /held \(paused: stop\)/);
-  assert.equal(held.json().labels.map((l) => l.name).join(), "PendingPick");
+  assert.equal(held.json().labels.map((l) => l.name).join(), "Ready");
 });
 
 test("issueState Working still works for an engine's Blocked and an unblocked issue", () => {
   const engine = { ...fake(["Blocked"]), issueItems: () => [{ body: "<!-- apm:blocked -->\n<!-- apm:engine-blocked -->\nx" }] };
   assert.equal(issueState(engine, 70, "Working"), "Working");
-  assert.equal(issueState(fake(["PendingPick"]), 70, "Working"), "Working");
+  assert.equal(issueState(fake(["Ready"]), 70, "Working"), "Working");
 });
 
 test("a PR can be labeled Blocked", () => {
@@ -43,7 +43,7 @@ test("a PR can be labeled Blocked", () => {
 });
 
 test("labelsCheck and audit report an open PR still Blocked while its issue is not", () => {
-  const labels = ["PendingPick", "Working", "PendingReview", "Blocked"].map((name) => ({ name, group: "state", color: "ededed", description: "" }));
+  const labels = ["Ready", "Working", "PendingReview", "Blocked"].map((name) => ({ name, group: "state", color: "ededed", description: "" }));
   const config = { branchPrefix: "agent/issue-", issueTypes: [], nativeStatus: false, labels };
   const makeGh = (issueLabels) => {
     const all = [
@@ -62,12 +62,12 @@ test("labelsCheck and audit report an open PR still Blocked while its issue is n
     };
   };
 
-  const stale = makeGh(["PendingPick"]);
+  const stale = makeGh(["Ready"]);
   assert.deepEqual(labelsCheck(config, stale).problems, [
-    "PR #87: Blocked while issue #70 is PendingPick (run apm-flow pr-label 87 <state>)",
+    "PR #87: Blocked while issue #70 is Ready (run apm-flow pr-label 87 <state>)",
   ]);
   assert.deepEqual(audit(config, stale, { dryRun: true }), [
-    "labels: PR #87: Blocked while issue #70 is PendingPick (run apm-flow pr-label 87 <state>)",
+    "labels: PR #87: Blocked while issue #70 is Ready (run apm-flow pr-label 87 <state>)",
   ]);
 
   const synced = makeGh(["Blocked"]);
@@ -76,11 +76,11 @@ test("labelsCheck and audit report an open PR still Blocked while its issue is n
 });
 
 test("audit: checklist ticks and native Status sync need --fix; without it they only report", () => {
-  const labels = ["PendingPick", "Working", "PendingReview", "Blocked"].map((name) => ({ name, group: "state", color: "ededed", description: "" }));
+  const labels = ["Ready", "Working", "PendingReview", "Blocked"].map((name) => ({ name, group: "state", color: "ededed", description: "" }));
   const patches = [];
   const makeGh = () => ({
-    list: (url) => (url.includes("/labels") ? labels : [{ number: 70, state: "open", labels: [{ name: "PendingPick" }], body: "- [ ] #71", title: "Parent" }]),
-    openIssues: () => [{ number: 70, state: "open", labels: [{ name: "PendingPick" }], body: "- [ ] #71", title: "Parent" }],
+    list: (url) => (url.includes("/labels") ? labels : [{ number: 70, state: "open", labels: [{ name: "Ready" }], body: "- [ ] #71", title: "Parent" }]),
+    openIssues: () => [{ number: 70, state: "open", labels: [{ name: "Ready" }], body: "- [ ] #71", title: "Parent" }],
     openPrs: () => [],
     issueItems: () => [],
     json: () => ({ state: "closed" }),
@@ -112,7 +112,7 @@ test("audit: a quota-only Blocked issue reports the restore without --fix and ap
   runs.transition(dir, rr.run, "ended", { result: { status: "failed", summary: banner } }, T0);
   runs.transition(dir, rr.run, "reported", {}, T0);
   runs.transition(dir, rr.run, "published", { delivery: { published: { published: true, state: "Blocked" } } }, T0);
-  const labels = ["PendingPick", "Working", "PendingReview", "Blocked"].map((name) => ({ name, group: "state", color: "ededed", description: "" }));
+  const labels = ["Ready", "Working", "PendingReview", "Blocked"].map((name) => ({ name, group: "state", color: "ededed", description: "" }));
   const config = { branchPrefix: "agent/issue-", issueTypes: [], nativeStatus: false, labels };
   const makeGh = () => {
     const have = new Set(["Blocked"]);

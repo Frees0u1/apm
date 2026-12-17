@@ -163,7 +163,7 @@ test("while a verifier run carries a wait no verifier starts on its PR; a subscr
   failedRun(dir, "verifier", { signal: "pr-ci-finished", target: 30 });
   route(engine, listRuns(dir));
   assert.deepEqual(pendingReviewJobs(engine, snap, listRuns(dir), []), []);
-  const unplanned = { ...snapOf(T0), issues: [{ ...issue(12), labels: [{ name: "PendingPick" }], updated_at: "2026-12-12T11:00:00Z" }], prs: [] };
+  const unplanned = { ...snapOf(T0), issues: [{ ...issue(12), labels: [{ name: "Ready" }], updated_at: "2026-12-12T11:00:00Z" }], prs: [] };
   assert.equal(planJobs(engine, unplanned, listRuns(dir), []).length, 1, "control: a planner would start");
   failedRun(dir, "planner", { signal: "main-green" });
   route(engine, listRuns(dir));
@@ -242,7 +242,7 @@ test("a planner's wait does not stop a re-plan after a later maintainer comment"
   const { dir, engine } = setup(t);
   failedRun(dir, "planner", { signal: "pr-merged", target: 627 });
   route(engine, listRuns(dir));
-  const of = (items) => ({ ...snapOf(T0), issues: [{ ...issue(12), labels: [{ name: "PendingPick" }], created_at: "2026-12-12T09:00:00Z", updated_at: "2026-12-12T12:00:00Z", items }], prs: [] });
+  const of = (items) => ({ ...snapOf(T0), issues: [{ ...issue(12), labels: [{ name: "Ready" }], created_at: "2026-12-12T09:00:00Z", updated_at: "2026-12-12T12:00:00Z", items }], prs: [] });
   assert.deepEqual(planJobs(engine, of([]), listRuns(dir), []), [], "parked: no plan, nothing changed since the planner run");
   const plan = planItem({ at: "2026-12-12T09:30:00Z" });
   const comment = { body: "plan without #627", at: "2026-12-12T12:00:00Z", login: "alice", bot: false };

@@ -5,10 +5,14 @@ import fs from "node:fs";
 import YAML from "yaml";
 import { joinKey, nodeAt, splitKey, toJsonSchema } from "../../../shared/config-schema.mjs";
 import { applyMigration, formatMigration, planMigration } from "./migrate.mjs";
+import { makeGh } from "../github.mjs";
+import { readRegistry } from "../repos.mjs";
+import { repoSlug } from "../state.mjs";
+import { applyReady, formatReady, planReady } from "./migrate-ready.mjs";
 import { badge, checkAll, explain, getIn, resolveConfig, setIn } from "./resolve.mjs";
 import { allParticipatingProviders } from "../providers.mjs";
 import { describeEntry } from "./runtime.mjs";
-import { parseUntil } from "./store.mjs";
+import { ConfigStore, parseUntil } from "./store.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const usage = (text) => Object.assign(new Error(text), { usage: true });
@@ -420,9 +424,67 @@ export function grantRevoke(store, id, { by } = {}) {
 }
 
 // --- migrate
-export function migrate(store, { apply = false, force = false, name = "default", json = false, by, primary, stateDir } = {}) {
-  const plan = planMigration(store, { name, primary, stateDir });
-  if (!apply) return json ? { json: { applied: false, ...plan } } : { out: formatMigration(plan) };
-  const done = applyMigration(store, plan, { by, force, stateDir });
-  return json ? { json: { applied: true, ...plan, done } } : { out: `${formatMigration(plan, { applied: true })}${done.backup ? `\nbackup: ${done.backup}` : ""}` };
+const githubFor = (dir) => (repoSlug(dir).startsWith("local/") ? null : makeGh(dir));
+const storeOf = (r) => new ConfigStore({ root: r.path, slug: r.slug });
+// Two independent parts. The v1 import (profile, runtime, runs) runs unless a profile is active and no v1 file exists:
+// it would otherwise replace the maintainer's active profile with an empty one. The state rename (see migrate-ready.mjs)
+// runs for this repository, or for every registered one with all. It never loads the config, which is an error until
+// the rename is done. `ghFor(root)` and `repos` come from the caller (the CLI or a test).
+export function migrate(store, { apply = false, force = false, name = "default", json = false, by, primary, stateDir, all = false, explicit = false, ghFor = githubFor, repos = null, storeFor = storeOf } = {}) {
+  // The v1 import runs when no profile is active, or when asked for with --name or --force: with a profile active it
+  // would change the active run policy.
+  const wantV1 = !store.active() || explicit;
+  const targets = all ? (repos ?? readRegistry().repos.filter((r) => githubFor(r.path))).map((r) => ({ store: storeFor(r), root: r.path })) : [{ store, root: store.root }];
+  const ready = targets.map((t) => {
+    const ctx = { store: t.store, stateDir: t.store.stateDir, gh: ghFor(t.root) };
+    try {
+      return { ctx, plan: planReady(ctx) };
+    } catch (e) {
+      return { ctx, plan: { repo: t.store.slug, label: null, items: [], markers: [], state: [], config: [], version: null, notes: [], blockers: [String(e.message).split("\n")[0]] } };
+    }
+  });
+  if (!apply) {
+    const v1 = wantV1 ? planMigration(store, { name, primary, stateDir }) : null;
+    // The config of this checkout still names the old state until the rename ran, so the v1 check cannot pass yet.
+    if (v1 && ready.some((r) => r.plan.config.some((c) => c.kind === "example"))) {
+      v1.blockers = [];
+      v1.notes.push("the v1 import checks the config after the state rename");
+    }
+    const out = [v1 ? formatMigration(v1) : null, ...ready.map((r) => formatReady(r.plan))].filter(Boolean).join("\n");
+    return json ? { json: { applied: false, ...(v1 ?? {}), ready: ready.map((r) => r.plan) } } : { out };
+  }
+  // The state rename first: the v1 import checks the config, which is invalid until the rename ran, and one failure
+  // never stops the other.
+  const lines = [];
+  const failed = [];
+  const results = [];
+  for (const r of ready) {
+    if (r.plan.blockers.length) {
+      failed.push(`${r.plan.repo}: ${r.plan.blockers.join("; ")}`);
+      continue;
+    }
+    try {
+      results.push({ repo: r.plan.repo, ...applyReady(r.plan, { ...r.ctx, by }) });
+      lines.push(formatReady(r.plan, { applied: true }));
+    } catch (e) {
+      failed.push(String(e.message));
+    }
+  }
+  let done = null;
+  let v1 = null;
+  if (wantV1) {
+    try {
+      v1 = planMigration(store, { name, primary, stateDir });
+      done = applyMigration(store, v1, { by, force, stateDir });
+      lines.push(`${formatMigration(v1, { applied: true })}${done.backup ? `\nbackup: ${done.backup}` : ""}`);
+    } catch (e) {
+      failed.push(`v1 import: ${e.message}`);
+    }
+  }
+  if (failed.length && !all) throw new Error(failed.join("\n"));
+  for (const x of failed) lines.push(`failed: ${x}`);
+  if (!failed.length) lines.push("Next: apm-flow doctor, restart the agent sessions (they hold the old skills), then apm-flow resume (in each repository you paused).");
+  else lines.push(`${failed.length} repository step(s) failed: fix the cause and run again; do not resume dispatch yet.`);
+  const exit = failed.length ? 1 : 0;
+  return json ? { json: { applied: true, ...(v1 ?? {}), done, ready: results, failed }, exit } : { out: lines.join("\n"), exit };
 }

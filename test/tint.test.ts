@@ -97,9 +97,9 @@ test("a tone is computed once per theme and family, so a column's cards share it
 });
 
 test("a repository's own state labels get the spare families, so every Tasks column still has its own", () => {
-  const cols = ["PendingPick", "Working", "Shipping", "NeedsUser", "Backlog", "Verify", "QA"];
+  const cols = ["Ready", "Working", "Shipping", "NeedsUser", "Backlog", "Verify", "QA"];
   const fams = boardFamilies(cols, ["Blocked", "NeedsUser"]);
-  assert.equal(fams.get("PendingPick"), stateFamily("PendingPick"));
+  assert.equal(fams.get("Ready"), stateFamily("Ready"));
   assert.equal(fams.get("NeedsUser"), stateFamily("Blocked")); // a second repository's blocked label
   const used = cols.map((c) => fams.get(c)!);
   assert.equal(new Set(used).size, cols.length);

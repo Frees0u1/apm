@@ -45,7 +45,7 @@ export async function dropStep(engine, snap) {
         }
         if (issueOpen) {
           gh.setState(d.issue, STATES, "Triage"); // lifecycle: drop
-          gh.comment(d.issue, `${marker("dropped")}\n${why(d)} The issue is back in Triage${d.pr ? `; PR #${d.pr} is closed and its branch kept` : ""}. Move it to PendingPick to start over.`);
+          gh.comment(d.issue, `${marker("dropped")}\n${why(d)} The issue is back in Triage${d.pr ? `; PR #${d.pr} is closed and its branch kept` : ""}. Move it to Ready to start over.`);
         }
       }
       for (const s of readStalls(engine.state).filter((x) => (d.issue && x.issue === d.issue) || (d.pr && x.pr === d.pr))) clearStall(engine.state, s.key, now, `given up by ${d.by}`);

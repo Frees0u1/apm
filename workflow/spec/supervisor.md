@@ -55,7 +55,7 @@ The engine module `workflow/lib/engine/supervisor.mjs` keeps its state in `super
 | Event | Mode | Condition |
 |---|---|---|
 | `quota` | `autopilot` | A provider session quota is exhausted (`pause`) or recovered (`resume`). |
-| `idle` | `autopilot` | Candidate issues exist in `PendingPick` or `Backlog`, 0 runs are queued or live, implementer capacity is free, quota is available and nothing blocks, for 180 s (`IDLE_DELAY_MS`). |
+| `idle` | `autopilot` | Candidate issues exist in `Ready` or `Backlog`, 0 runs are queued or live, implementer capacity is free, quota is available and nothing blocks, for 180 s (`IDLE_DELAY_MS`). |
 | `permission` | all but `idle` | A permission request on non-paused work older than 4 s (`PERMISSION_DELAY_MS`). The event holds only the facts `{ run, request, issue, pr }`. |
 | `decision` | all but `idle` | An open decision on non-paused work. |
 | `stall` | all but `idle` | An active stall on non-paused work. |
