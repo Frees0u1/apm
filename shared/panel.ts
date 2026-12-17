@@ -516,13 +516,13 @@ export function filterRuns(runs: RunRow[], f: RunFilter): RunRow[] {
 }
 // The state pill: word plus icon. family: a client/tint.ts state family name; outline: a status token
 // drawn as a 1px outline and text; neither: muted.
-export type Pill = { word: string; icon: string; family?: "working" | "blocked" | "pendingpick"; outline?: "statusDanger" };
+export type Pill = { word: string; icon: string; family?: "working" | "blocked" | "ready"; outline?: "statusDanger" };
 export function runPill(state: string, _run?: Pick<RunRow, "queueReason"> | null): Pill {
   switch (state) {
-    case "queued": case "starting": return { word: state, icon: "Clock", family: "pendingpick" };
+    case "queued": case "starting": return { word: state, icon: "Clock", family: "ready" };
     case "running": return { word: "running", icon: "Activity", family: "working" };
     case "waiting": return { word: "waiting on you", icon: "Hand", family: "blocked" };
-    case "suspended": return { word: "queued: quota", icon: "Clock", family: "pendingpick" };
+    case "suspended": return { word: "queued: quota", icon: "Clock", family: "ready" };
     case "lost": return { word: "lost", icon: "CircleDashed", outline: "statusDanger" };
     case "no_report": return { word: "no report", icon: "FileX", outline: "statusDanger" };
     case "failed": return { word: "failed", icon: "CircleX", outline: "statusDanger" };

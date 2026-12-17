@@ -153,7 +153,7 @@ test("AC-4 & AC-6 (#658 scenario): redirect onto #661, release once across resta
   assert.equal(rel1.released.length, 1);
   assert.equal(pausedEntry(restartedStore, 658), null, "conditional hold removed after release");
   assert.equal(impl.readBinding(filesState(s.dir), 658).paused, undefined, "binding unpaused");
-  assert.ok(s.calls.some(([k, n, st]) => k === "state" && n === 658 && st === "PendingPick"));
+  assert.ok(s.calls.some(([k, n, st]) => k === "state" && n === 658 && st === "Ready"));
   assert.ok(s.calls.some(([k, n, body]) => k === "comment" && n === 658 && body.includes("<!-- apm:resumed -->") && body.includes("#661 completed")));
 
   // Re-running holdReleaseStep is a no-op (released once).

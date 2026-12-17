@@ -33,7 +33,7 @@ verification:                     # paths that need an artifact in the PR body: 
     artifact: "labeled Before and After screenshots"
     command: npm run screenshots
 labels:                           # apm-flow init writes the full default list
-  - {name: PendingPick, group: state, color: "0E8A16", description: Ready for an agent}
+  - {name: Ready, group: state, color: "0E8A16", description: Ready for an agent}
   # ...
 ```
 
@@ -70,6 +70,17 @@ Run `apm-flow migrate` to import v1 state once:
 - It refuses to run if repository facts (`maintainers`, `labels`, and similar) exist only in `.github/apm.yml`; move them to `.github/apm.example.yml` by PR first. Invalid values are named so you can fix them before rerunning.
 - Retired keys are dropped with a note: `preMerge`, `postMerge`, `dispatch.timeoutMinutes`, `dispatch.cooldownMinutes`, and `dispatch` in `schedule.jobs`. If you have a v1 `dispatch` launchd or systemd unit, the note prints its name and removal commands.
 
+### Migrating the state name
+
+The state `PendingPick` is called `Ready` now. `apm-flow migrate` changes the repository once and does not need a valid config:
+
+- It creates the label `Ready` and moves the open issues and PRs from `PendingPick` to `Ready`. The old label stays for closed items.
+- It rewrites the live engine state, every local profile (with a backup) and `.github/apm.example.yml`. Finished runs, answered decisions and the event log stay as written.
+- It runs as a dry run until you pass `--apply`. `--apply` needs a dispatch-wide pause (`apm-flow pause`) and refuses while the engine holds its lease. `--all` does every registered repository.
+- Until you run it, the engine refuses the old state directory and every config that lists `PendingPick` fails with a message that names the command. Merge the default branch into open branches after the config change lands.
+
+The steps and the reasons are in [the config spec](../workflow/spec/config.md#migration-of-the-state-name). The rollout order is in `.github/apm/post-merge.md`.
+
 ## Profiles, overrides and the runtime layer
 
 Exactly one local profile is active at a time, and each profile is complete on its own (no `extends`). The kit ships six built-in **templates** (`agy-only`, `balanced`, `claude-only`, `codebuddy-only`, `frugal`, `muse-only`) available in every repository without copying. A repository may override or add templates under `.github/apm/profiles/`. Templates are starting points you copy, never runtime layers.
@@ -85,7 +96,7 @@ apm-flow profile diff claude-only repo:frugal
 apm-flow override add dispatch.maxImplementers 1 --for 2h --reason "one issue at a time"
 apm-flow config explain dispatch.maxImplementers   # kit -> repo -> profile -> runtime, the winner marked
 apm-flow config --sources                   # every value with the layer it came from
-apm-flow pause --no-new --reason "wind down" # no new issues from PendingPick/Backlog; in-flight PRs finish revise and verify, and approved ones merge
+apm-flow pause --no-new --reason "wind down" # no new issues from Ready/Backlog; in-flight PRs finish revise and verify, and approved ones merge
 apm-flow pause --reason "away" --for 3h     # graceful off (drain): live runs finish and report; nothing new starts
 apm-flow pause --now --reason "release"     # hard off: cancel and archive live runs now, keeping worktrees and queue
 apm-flow resume                             # turn back on; add --drop-stopped or --drop <run,...> to skip stopped runs
@@ -126,7 +137,7 @@ Under the built-in Claude tiers, `S` runs on Sonnet with low effort, and `M` and
 
 How `startWorkPercent` works:
 
-- At 75% in any session quota window, that provider stops taking new implementations, including `PendingPick` work. Existing work continues under normal quota rules.
+- At 75% in any session quota window, that provider stops taking new implementations, including `Ready` work. Existing work continues under normal quota rules.
 - Weekly windows do not stop new work on their own: at `quota.weeklyAskPercent` (default `98`), the board shows a **Weekly quota** decision to pause until weekly reset or keep running.
 - Check whether new work can start with `apm-flow admit --role implementer --issue <n>`. When resuming an implementation that stopped before opening a PR, `apm-flow admit --continue` shows that normal quota rules apply instead of `startWorkPercent`.
 - Automatic Backlog promotion must also meet its own quota threshold. It counts only Ready issues that can start: issues that are held, deferred, or waiting on a maintainer answer to a planner question reserve no slot. Each tick lists skipped Ready issues with the reason (`readySkipped`), and answering a planner question triggers one re-plan.

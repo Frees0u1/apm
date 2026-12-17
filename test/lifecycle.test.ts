@@ -15,7 +15,7 @@ const code = codeTransitions(BOARD_TRANSITIONS);
 test("the three board steps are read from the spec text", () => {
   const keys = new Set(exceptions.map(([f, t]) => `${f} ${t}`));
   assert.ok(keys.has("PendingReview Triage"));
-  assert.ok(keys.has("Blocked PendingPick"));
+  assert.ok(keys.has("Blocked Ready"));
   assert.ok(keys.has("Working Blocked"));
 });
 
@@ -30,7 +30,7 @@ test("every edge in the spec diagram is a move the code makes", () => {
 });
 
 test("a planted code move the spec lacks fails", () => {
-  const board = { ...BOARD_TRANSITIONS, Backlog: ["PendingPick", "Working"] };
+  const board = { ...BOARD_TRANSITIONS, Backlog: ["Ready", "Working"] };
   const { missingInSpec } = compare(spec, codeTransitions(board), exceptions);
   assert.deepEqual(missingInSpec.map((e: { from: string; to: string }) => `${e.from} -> ${e.to}`), ["Backlog -> Working"]);
   const engine = { ...ENGINE_MOVES, planted: { from: ["Triage"], to: ["Working"], note: "planted" } };
@@ -70,7 +70,7 @@ test("the board's canMove agrees with its exported table", () => {
 test("the chart marks each edge", () => {
   const out = chart(spec, code, exceptions);
   assert.match(out, /^stateDiagram-v2\n/);
-  assert.match(out, /Backlog --> PendingPick: both/);
+  assert.match(out, /Backlog --> Ready: both/);
   assert.match(out, /PendingDesign --> Blocked: code \(board step\)/);
   assert.match(chart([...spec, ["Backlog", "Working"]], code, exceptions), /Backlog --> Working: spec only/);
 });

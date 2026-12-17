@@ -1107,22 +1107,27 @@ test("broker: an unclosed [ in a line's text is a literal, not a broken glob tha
   for (const c of ["ls ~/.paseo/[a-z]*", "cat ~/.config/apm/*", "cat ~/.config/ap[m]/key"]) assert.equal(askl(c).rule, "invariant:credentials", c);
 });
 
-test("Tier 0: no agent but the supervisor approves work by putting an issue in PendingPick or Backlog (#298)", () => {
+test("Tier 0: no agent but the supervisor approves work by putting an issue in Ready or Backlog (#298)", () => {
   const asR = (role, command) => ask(role, bash(command));
   for (const c of [
-    "gh issue create --title 'Follow-up' --body 'Depends on #218' --label PendingPick --label Size:M",
+    "gh issue create --title 'Follow-up' --body 'Depends on #218' --label Ready --label Size:M",
     "gh issue create --title x --label 'Size:M,Backlog'",
-    "gh issue create -t x -lPendingPick",
-    "gh issue edit 309 --add-label PendingPick --remove-label Triage",
-    "apm-flow issue-state 309 PendingPick",
+    "gh issue create -t x -lReady",
+    "gh issue edit 309 --add-label Ready --remove-label Triage",
+    "apm-flow issue-state 309 Ready",
     "gh api -X POST repos/o/r/issues/5/labels -f 'labels[]=Backlog'",
-    "bash -c \"gh issue create -t x --label PendingPick\"",
+    "gh api -X POST repos/o/r/issues/5/labels -f 'labels[]=Ready'",
+    "gh api -X PATCH repos/o/r/issues/5 -f 'labels[]=ready'",
+    "gh api -X POST repos/o/r/issues/5/labels -f 'labels[][name]=Ready'",
+    "gh api -X POST repos/o/r/issues/5/labels --raw-field 'labels=[\"Size:S\",{\"name\":\"Ready\"}]'",
+    "apm-flow issue-state 309 ready",
+    "bash -c \"gh issue create -t x --label Ready\"",
   ]) for (const role of ["implementer", "planner", "setup"]) assert.equal(asR(role, c).rule, "invariant:approve-work-maintainer-only", `${role}: ${c}`);
   // Triage, other labels and state moves, list filters and the supervisor are untouched.
-  for (const c of ["gh issue create --title 'Backlog cleanup' --label Triage --label Size:M", "gh issue edit 5 --add-label Size:M", "apm-flow issue-state 309 Working", "gh issue list --label PendingPick"]) {
+  for (const c of ["gh issue create --title 'Backlog cleanup' --label Triage --label Size:M", "gh issue edit 5 --add-label Size:M", "apm-flow issue-state 309 Working", "gh issue list --label Ready", "gh api -X POST repos/o/r/issues/5/comments -f body='Ready for review at abc123'", "gh api -X PATCH repos/o/r/issues/5 -f title='Ready to ship'"]) {
     assert.notEqual(asR("implementer", c).rule, "invariant:approve-work-maintainer-only", c);
   }
-  assert.notEqual(asR("supervisor", "apm-flow issue-state 309 PendingPick").rule, "invariant:approve-work-maintainer-only");
+  assert.notEqual(asR("supervisor", "apm-flow issue-state 309 Ready").rule, "invariant:approve-work-maintainer-only");
 });
 
 test("broker: npm pkg edits and a worktree-installed tool run through npx are local commands; anything that could download still asks (#298)", () => {

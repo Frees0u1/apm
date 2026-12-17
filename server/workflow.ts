@@ -1,5 +1,6 @@
 import YAML from "yaml";
 import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, INTAKE_STATES, LABEL_GROUPS, LANGUAGE_TAG, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
+import { staleStateErrors } from "../shared/state-rename.mjs";
 import { gh } from "./gh.ts";
 
 // The workflow kit's shared file, read from each repository's default branch (workflow/spec/config.md). Each
@@ -45,6 +46,8 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     delete doc.branchPrefix;
   }
   const states = Array.isArray(doc.labels) ? doc.labels.map(obj).filter((l) => l?.group === "state").map((l) => l!.name) : [];
+  // The same error as the CLI's for a config that still names the renamed state (workflow/lib/config.mjs).
+  errors.push(...staleStateErrors({ labels: doc.labels, unblockTo: board.unblockTo }));
   // Labels: an entry without a name or with an unknown group is dropped with an error; the others still apply.
   const labels: Raw[] = [];
   if (doc.labels !== undefined && !Array.isArray(doc.labels)) errors.push("labels: a list");

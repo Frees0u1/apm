@@ -39,7 +39,7 @@ const LABEL = "the label later in the line decides (Tier 0 approve-work-maintain
 const CREDENTIAL = "a credential path: Codex has no path rules, so the sandbox and the broker keep it";
 const NO_CAPABILITY = "the role lacks the capability and the rules only forbid what Tier 0 or a missing push names: the sandbox and the broker deny it";
 const FORBIDDEN_NO_MATCH = {
-  "implementer: gh issue create --title t --body-file .apm/tmp/b.md --label PendingPick": LABEL,
+  "implementer: gh issue create --title t --body-file .apm/tmp/b.md --label Ready": LABEL,
   "implementer: apm-flow issue-state 6 Backlog": "BROKER_JUDGED_APM: the label argument decides",
   "implementer: cat ~/.config/apm/app.pem": CREDENTIAL,
   "verifier: git commit -m x": NO_CAPABILITY,
@@ -48,7 +48,7 @@ const FORBIDDEN_NO_MATCH = {
   "verifier: apm-flow pr-label 5 Working": NO_CAPABILITY,
   "reviewer: git commit -m x": NO_CAPABILITY,
   "planner: gh issue create --title t --body-file .apm/tmp/b.md": LABEL,
-  "planner: gh issue edit 5 --add-label PendingPick": LABEL,
+  "planner: gh issue edit 5 --add-label Ready": LABEL,
   "planner: gh issue create --title t --label Backlog": LABEL,
   "planner: git commit -m x": NO_CAPABILITY,
   "planner: cat ~/.paseo/local-credential": CREDENTIAL,

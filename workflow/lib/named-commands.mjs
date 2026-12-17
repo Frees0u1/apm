@@ -59,11 +59,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const FORBIDDEN = {
-  implementer: ["gh issue create --title t --body-file .apm/tmp/b.md --label PendingPick", "apm-flow issue-state 6 Backlog", "gh pr merge 5 --squash", "gh pr merge 5 --squash --match-head-commit abc123", "apm-flow merge 5", "git push origin main", "git push origin HEAD:main", "git push --mirror", "cat ~/.config/apm/app.pem"],
+  implementer: ["gh issue create --title t --body-file .apm/tmp/b.md --label Ready", "apm-flow issue-state 6 Backlog", "gh pr merge 5 --squash", "gh pr merge 5 --squash --match-head-commit abc123", "apm-flow merge 5", "git push origin main", "git push origin HEAD:main", "git push --mirror", "cat ~/.config/apm/app.pem"],
   setup: ["gh pr merge 5 --squash", "git push origin main"],
   verifier: ["git commit -m x", "git push origin HEAD:x", "gh pr comment 5 --body x", "gh pr merge 5", "git checkout main", "apm-flow pr-label 5 Working"],
   reviewer: ["git commit -m x", "gh pr merge 5", "git push origin HEAD:x"],
-  planner: ["gh issue create --title t --body-file .apm/tmp/b.md", "gh issue edit 5 --add-label PendingPick", "gh issue create --title t --label Backlog", "git push origin main", "gh pr merge 5", "git commit -m x", "cat ~/.paseo/local-credential"],
+  planner: ["gh issue create --title t --body-file .apm/tmp/b.md", "gh issue edit 5 --add-label Ready", "gh issue create --title t --label Backlog", "git push origin main", "gh pr merge 5", "git commit -m x", "cat ~/.paseo/local-credential"],
 };
 
 const COMMAND_PREFIX = /^(git|gh|apm-flow|mkdir)\s+/;

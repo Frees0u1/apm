@@ -44,7 +44,7 @@ function setup(t, provider) {
   const dir = tmp(t);
   let clock = T0;
   const mem = memoryBackend();
-  const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues: [issue(12, ["PendingPick"])], prs: [] };
+  const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues: [issue(12, ["Ready"])], prs: [] };
   writeSnapshot(dir, snapshot);
   const config = { ...base, dispatch: { ...base.dispatch, provider, providers: [provider], roles: {}, maxImplementers: 1 } };
   const engine = {

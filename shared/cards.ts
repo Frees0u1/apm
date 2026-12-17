@@ -5,14 +5,14 @@ import type { Issue, Pr } from "./contracts.ts";
 import { quotaText, type EngineStatus, type Inbox, type QueuedJob, type RunRow, type RuntimeEntry } from "./panel.ts";
 
 // The kit's seven workflow states (kept in sync with DEFAULT_STATES in contracts.ts).
-const KIT_STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"] as const;
+const KIT_STATES = ["Backlog", "Triage", "Ready", "Working", "PendingDesign", "PendingReview", "Blocked"] as const;
 export const LIVE_RUN_STATES = ["queued", "starting", "running", "waiting"] as const;
 
 // Left-to-right order of the right-hand controls on a Tasks card's action row.
 export const ISSUE_CARD_ACTIONS_ORDER = ["agents", "move", "primary"] as const;
 
 export type PrimaryAction =
-  | { kind: "ready"; label: "Ready"; to: "PendingPick" }
+  | { kind: "ready"; label: "Ready"; to: "Ready" }
   | { kind: "start"; label: "Start now"; disabledReason: string | null }
   | { kind: "open-agent"; label: "Open agent" }
   | { kind: "resume"; label: "Resume" }
@@ -148,8 +148,8 @@ export function issuePrimaryAction(
     case null:
     case "Triage":
     case "Backlog":
-      return { kind: "ready", label: "Ready", to: "PendingPick" };
-    case "PendingPick":
+      return { kind: "ready", label: "Ready", to: "Ready" };
+    case "Ready":
       if (activeImplementerRun(engine?.runs, issue.number)) {
         return { kind: "open-agent", label: "Open agent" };
       }
@@ -167,7 +167,7 @@ export function issuePrimaryAction(
       if (hasBlocker || hasEngineWait) {
         return { kind: "answer", label: "Answer", target: hasBlocker ? "blocked" : "apm" };
       }
-      return { kind: "ready", label: "Ready", to: "PendingPick" };
+      return { kind: "ready", label: "Ready", to: "Ready" };
     }
     default:
       return null;

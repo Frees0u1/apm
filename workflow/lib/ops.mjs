@@ -62,7 +62,7 @@ export function labelsCheck(config, gh) {
 // Native Status from the state label and the issue's agent PRs (by branch name).
 export function nativeStatusFor(labels, prStates) {
   if (labels.includes("Backlog") || labels.includes("Triage")) return "Backlog";
-  if (labels.includes("PendingPick")) return "Todo";
+  if (labels.includes("Ready")) return "Todo";
   if (labels.includes("Blocked")) return "In progress";
   if (["Working", "PendingDesign", "PendingReview"].some((s) => labels.includes(s))) {
     return !prStates.includes("OPEN") && prStates.includes("MERGED") ? "In review" : "In progress";
@@ -201,15 +201,15 @@ export const sizeMark = (issue, catalog) => {
   return sizes.size && !names(issue).some((n) => decided.has(n)) ? " [no Size label]" : "";
 };
 
-// What the supervisor may dispatch: PendingPick issues not yet dispatched or deferred, then, with capacity left over
+// What the supervisor may dispatch: Ready issues not yet dispatched or deferred, then, with capacity left over
 // and budget ({ ok, note } from backlogBudget), ranked Backlog candidates. Returns { items, notes }.
 export function pool(config, gh, budget) {
   const issues = gh.openIssues();
   // Deferrals are runtime entries (apm-flow defer); a deferral whose label condition is met no longer counts.
   const skip = new Set(deferredIssues(config.root, { issues }));
-  const pending = issues.filter((i) => names(i).includes("PendingPick") && !skip.has(i.number));
+  const pending = issues.filter((i) => names(i).includes("Ready") && !skip.has(i.number));
   // Queue order (priority, then lowest number); issues waiting on an open issue come last, marked.
-  // Only dispatchable PendingPick issues hold capacity; one waiting on an open issue does not keep Backlog out.
+  // Only dispatchable Ready issues hold capacity; one waiting on an open issue does not keep Backlog out.
   const open = new Set(issues.map((i) => i.number));
   const queue = queueOrder(pending, { open, dependsPattern: config.dependsPattern, catalog: config.labels });
   const line = (i, extra = "") => `#${i.number} ${i.title}${extra}${sizeMark(i, config.labels)}`;
@@ -221,7 +221,7 @@ export function pool(config, gh, budget) {
   const notes = [`capacity: ${free} of ${cap} free (${working} Working)`];
   const room = Math.min(config.dispatch.backlog.maxPerRun ?? cap, free - ready);
   if (!budget.ok) notes.push(`Backlog: not used, ${budget.note}`);
-  else if (room <= 0) notes.push(`Backlog: not used, no capacity left after PendingPick (${budget.note})`);
+  else if (room <= 0) notes.push(`Backlog: not used, no capacity left after Ready (${budget.note})`);
   else {
     const linked = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
     const found = backlogOf(config, gh, issues, linked).slice(0, room);
@@ -231,14 +231,14 @@ export function pool(config, gh, budget) {
   return { items: picks, notes };
 }
 
-// Backlog to PendingPick, for an issue that is a Backlog candidate now, with a one-line apm:promoted comment.
+// Backlog to Ready, for an issue that is a Backlog candidate now, with a one-line apm:promoted comment.
 export function promote(config, gh, n, prefix = "") {
   const linked = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
   const all = backlogOf(config, gh, gh.openIssues(), linked);
   const c = all.find((x) => x.issue.number === n);
   if (!c) throw new Error(`#${n} is not a Backlog candidate (apm-flow pool lists them; it must be open in Backlog, not deferred, handled, excluded, waiting on an open issue or linked to a PR, typed when issueTypes is set, and opened or put in Backlog by a maintainer or the trusted bot)`);
   if (c.plan) throw new Error(`#${n} is the largest size: have a planner split it instead of promoting it`);
-  gh.setState(n, STATES, "PendingPick"); // lifecycle: cli-promote
+  gh.setState(n, STATES, "Ready"); // lifecycle: cli-promote
   gh.comment(n, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; rank ${c.rank} of ${all.length}: ${c.why}.`);
   return c;
 }

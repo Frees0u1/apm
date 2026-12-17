@@ -46,7 +46,7 @@ Setup
   override ls [--json] | rm <id>            list or remove overrides
   pause [--no-new | --now] [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
                                             graceful off (drain: live runs finish and report, nothing new starts);
-                                            --no-new stops picking new issues from PendingPick/Backlog while letting
+                                            --no-new stops picking new issues from Ready/Backlog while letting
                                             in-flight issues and PRs finish revise, verify and merge; --now is hard off
                                             (cancel and archive live runs, keeping worktrees and queue); --provider
                                             pauses one provider (admit refuses it and falls back)
@@ -65,8 +65,11 @@ Setup
                                             deny rules still hold); always expires
   runtime rm <id> | extend <id> --for <dur>|--until <time>
                                             release any runtime entry, or move its expiry
-  migrate [--apply] [--force] [--name <profile>] [--json]
-                                            one-time import from v1: ${CONFIG_PATH} into a local profile (default
+  migrate [--apply] [--all] [--force] [--name <profile>] [--json]
+                                            one-time migrations, a dry run unless --apply. The state rename (docs/configuration.md):
+                                            the label, open issues and PRs, live engine state and config;
+                                            --apply needs a dispatch-wide pause; --all does every registered repository.
+                                            The v1 import (only without an active profile): ${CONFIG_PATH} into a local profile (default
                                             "default", made active), PAUSED*, deferred.txt, holds/ and override*.json
                                             into runtime entries, open agents.md lines into runs in state lost; dry
                                             run unless --apply; keeps a backup and never deletes the old files
@@ -146,9 +149,9 @@ Work
                                             GitHub snapshot while it is under 2 minutes old, the run registry (live
                                             runs, and runs lost, failed or ended without a report), runtime pauses
                                             and holds, and open decision requests
-  pool                                      PendingPick issues not deferred, then ranked Backlog candidates when
+  pool                                      Ready issues not deferred, then ranked Backlog candidates when
                                             capacity and quota (Paseo usage) allow
-  promote <issue> [--provider <name>]       move a Backlog candidate to PendingPick with an apm:promoted
+  promote <issue> [--provider <name>]       move a Backlog candidate to Ready with an apm:promoted
                                             comment (--provider picks the comment prefix)
   hold <issue|pr> --reason <text> [--for <dur>|--until <time>]
                                             keep the engine from starting work on an issue or PR (a runtime hold entry)

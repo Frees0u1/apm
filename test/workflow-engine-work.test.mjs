@@ -151,7 +151,7 @@ test("pause: while GitHub is rate limited the hold is up and the runs stop; Bloc
   assert.equal(s.calls[0][2], "Blocked");
 });
 
-test("resume: unpauses the binding, approves a replacement for the stopped turn, restores PendingPick, lifts the hold last", async (t) => {
+test("resume: unpauses the binding, approves a replacement for the stopped turn, restores Ready, lifts the hold last", async (t) => {
   const s = setup(t);
   requestWork(s.dir, { action: "pause", issue: 12, by: "alice", reason: "stop" }, T0);
   await workStep(s.engine, s.snap);
@@ -164,7 +164,7 @@ test("resume: unpauses the binding, approves a replacement for the stopped turn,
   assert.equal(b.inbox.length, 1, "the turn's events wait for the next turn");
   assert.equal(pausedEntry(s.store, 12), null);
   assert.deepEqual(s.store.runtime({ kind: "hold" }), []);
-  assert.deepEqual(s.calls.map((c) => [c[0], c[2]?.slice?.(0, 20)]), [["state", "PendingPick"], ["comment", "<!-- apm:resumed -->"]]);
+  assert.deepEqual(s.calls.map((c) => [c[0], c[2]?.slice?.(0, 20)]), [["state", "Ready"], ["comment", "<!-- apm:resumed -->"]]);
   assert.equal(impl.bindingWaits(b), false, "a binding with work in its inbox is active again");
 });
 
