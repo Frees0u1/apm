@@ -42,4 +42,10 @@ Skills and the verifier agent are installed into other people's agents. Users pi
 
 **CI prereleases**: Every passing merge to `main` publishes a GitHub prerelease. Tag and archive naming: [merge](workflow/spec/merge.md#6-ci-prereleases). Installation and local packing: [docs/development.md](docs/development.md#release).
 
-**Formal releases**: The policy (version choice, release PR, publish, retry) is in [merge](workflow/spec/merge.md#5-formal-releases). Never tag by hand. Ordinary PRs skip `CHANGELOG.md` and the version bump. Users install with `npm i -g github:<owner>/apm#v<version>` or `paseo plugin install git:<owner>/apm --ref v<version>`.
+**Formal releases**: The policy (version choice, release PR, publish, retry) is in [merge](workflow/spec/merge.md#5-formal-releases). Steps for the release PR:
+
+1. Run `npm version <x.y.z> --no-git-tag-version`. Never tag by hand: the Release workflow tags the merged version bump.
+2. Move the `Unreleased` notes, and add the notable changes since the last formal release, under `## [<version>] - <date>` in `CHANGELOG.md`. The Release workflow fails without a `## [<version>]` section.
+3. Review both READMEs for updates to capabilities, quick start or installation.
+
+Rerun the Release workflow from Actions to retry a failed publish. Ordinary PRs skip `CHANGELOG.md` and the version bump. Users install with `npm i -g github:<owner>/apm#v<version>` or `paseo plugin install git:<owner>/apm --ref v<version>`.

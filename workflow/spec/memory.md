@@ -26,7 +26,7 @@ Four sections, in this order. Each entry is one line: `- YYYY-MM-DD: <rule> (<so
 | `## Recurring pitfalls` | Mistakes that reached review more than once. |
 | `## Intentional (not bugs)` | Things that look wrong but are deliberate, so the verifier does not flag them. |
 
-Limits: at most 120 lines and 8000 bytes (`MAX_LINES` and `MAX_BYTES` in `workflow/lib/memory.mjs`). `apm-flow memory check` fails above them. `apm-flow doctor` gives a warning, not a failure, so an automatic `memory collect` that crosses a limit does not stop agent runs. A missing file or section is a doctor failure. `apm-flow memory add` warns when an entry crosses a limit.
+Limits: at most 120 lines and 8000 bytes (`MAX_LINES` and `MAX_BYTES` in `workflow/lib/memory.mjs`). `apm-flow memory check` fails above them. `apm-flow doctor` gives a warning, not a failure, so an automatic `memory collect` that crosses a limit does not stop agent runs. A missing file or section is a doctor failure. `apm-flow memory add` writes the entry, reports the problem and exits with status 1 when the file is then over a limit.
 
 ## Writing it
 
