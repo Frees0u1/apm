@@ -904,7 +904,7 @@ function held() {
   const hold = () => { let open = () => {}; gate = new Promise<void>((res) => { open = res; }); return () => { gate = null; open(); }; };
   const deps: ApmDeps = {
     ...f.deps, now: () => clockAt.now,
-    cli: async (...a) => { if (gate) await gate; if (fail) throw new Error("boom"); return cli(...a); },
+    cli: async (...a) => { if (gate && a[1][1] === "panel") await gate; if (fail) throw new Error("boom"); return cli(...a); },
   };
   return { f, deps, clockAt, hold, failing: (v: boolean) => { fail = v; } };
 }
@@ -1011,10 +1011,9 @@ test("apm server: after a write no last read from before it is pushed, including
   release = h2.hold();
   const running = apm2.read("acme/widgets", true);
   await settle();
-  const write = apm2.retry("acme/widgets", "r1");
+  await apm2.retry("acme/widgets", "r1"); // the write ends while the read is still held
   release();
   await running;
-  await write;
   h2.clockAt.now += 4_000;
   const release2 = h2.hold();
   const got2: unknown[] = [];
