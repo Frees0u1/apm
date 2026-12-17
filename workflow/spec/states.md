@@ -94,13 +94,13 @@ An issue qualifies when all of the following hold:
 
 Issues with the largest size label (the last `size` label in the catalog) are not auto-implemented; a planner splits them into child issues (section 1.2). Once the engine has filed every child, it moves the parent to `Blocked` with the reason `task breakdown` (an engine blocker comment carrying `<!-- apm:blocked -->` and `<!-- apm:engine-blocked -->`; the move is `planner-split-block` in [`workflow/lib/lifecycle.mjs`](../lib/lifecycle.mjs), along the existing edges into `Blocked`), so nothing starts it again. If filing fails part way, the parent keeps its state and the publish fails, so the engine publishes again until it succeeds (the report comment, the filed children and the blocker comment are never posted twice). A paused parent gets the blocker comment too, and `apm-flow work resume` leaves a parent with filed children `Blocked`. A `Blocked` issue whose body lists engine-filed children (`<!-- apm:child <key> -->`) is explained: it gets no unexplained-`Blocked` card, no `apm-flow doctor` warning, no `needsUser` entry and no push notification. The tracker sweep closes the parent and clears `Blocked` when every child is closed ([merge.md](merge.md)).
 
-Candidates rank by priority (catalog order, unlabeled last), then issue type (`issueTypes` order), then size (smaller first), then issue number (lowest first). Code: `backlogCandidates` in [`workflow/lib/protocol.mjs`](../lib/protocol.mjs).
+**One queue order.** Ready dispatch (`PendingPick`), planner order, Backlog promotion, `apm-flow status` and `apm-flow pool` all use the same order: priority (catalog order, unlabeled last), then lowest issue number. The issue number is the age; the engine records no ready time. Issue type and size do not rank: they only decide eligibility (a listed type when `issueTypes` is set; the largest size goes to a planner). An issue with an open dependency does not rank: it waits, and takes its ranked place once the dependency closes. Waiting issues are listed with prerequisites before dependents (a dependency cycle ends in queue order, all waiting). There is no priority inheritance: a prerequisite keeps its own priority. The rank is not a promise to start: a plan-less, held, deferred or refused issue can be passed by a lower rank, and a promoted issue can show rank 2 when rank 1 waits for a split. `status` shows the rank and priority of the next Ready issues and the open issues each waiting issue depends on; `pool` lists `PendingPick` in this order, waiting issues last. Code: `compareQueue`, `queueOrder` and `backlogCandidates` in [`workflow/lib/protocol.mjs`](../lib/protocol.mjs).
 
 Budget limits: at most `dispatch.capacity.implementer` (defaulting to `dispatch.maxImplementers`) running, at most `dispatch.backlog.maxPerRun` promoted per run (default: the cap), and only while at least one implementer provider's Paseo usage is below `dispatch.backlog.quotaPercent` (default 70, below `quota.pausePercent`). If the quota guard is off or usage is unknown, only the cap applies (`apm-flow pool` reports this). Set `dispatch.backlog.enabled: false` to disable automatic promotion.
 
 When `quota.startWorkPercent` is set, new implementations from `PendingPick` and automatic `Backlog` promotions also require a provider below its effective start threshold. Reserved work stays queued while the engine continues collecting reports and handling maintainer signals.
 
-`apm-flow promote <n>` moves the issue to `PendingPick` and posts `<!-- apm:promoted -->` with the reason and rank inputs.
+`apm-flow promote <n>` moves the issue to `PendingPick` and posts `<!-- apm:promoted -->` with the rank (`rank <n> of <m>`) and the priority.
 
 ### 1.2 Plans
 
@@ -134,7 +134,7 @@ Agent comments begin with one or more **leading marker lines** of the form `<!--
 | `<!-- apm:blocked -->` | People, supervisor, planner, board | no | Manual block before work started |
 | `<!-- apm:dropped -->` | Engine | no | Maintainer dropped the work (`drop` answer): PR closed with branch kept, issue moved to `Triage` |
 | `<!-- apm:closed -->` | Engine | no | Maintainer closed the work (`apm-flow work close`): `closed by <who>: <reason>`, issue closed as not planned with no state label ([engine.md](engine.md)) |
-| `<!-- apm:promoted -->` | Engine, supervisor (`apm-flow promote`) | no | Promoted from `Backlog` automatically; includes rank inputs |
+| `<!-- apm:promoted -->` | Engine, supervisor (`apm-flow promote`) | no | Promoted from `Backlog` automatically; includes the rank and priority |
 | `<!-- apm:report -->` | Engine publisher | no | Worker final report: details followed by the `apm-report` block ([report.md](report.md)) |
 | `<!-- apm:note -->` | Any agent | no | Any other agent comment |
 

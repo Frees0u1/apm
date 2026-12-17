@@ -916,21 +916,21 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const open = new Set(snap.issues.map((i) => i.number));
   const linked = new Set(snap.prs.map((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName)).filter(Boolean));
   const labeler = typeof engine.gh?.labeler === "function" ? (n) => engine.gh.labeler(n, "Backlog") : () => null;
-  const candidates = backlogCandidates(snap.issues, {
+  const eligible = backlogCandidates(snap.issues, {
     open, skip, linked, dependsPattern: engine.config.dependsPattern, catalog: engine.config.labels,
-    issueTypes: engine.config.issueTypes, exclude: engine.config.dispatch.backlog.exclude, trust: engine.config, labeler,
-  }).filter((c) => !c.plan).slice(0, room);
+    issueTypes: engine.config.issueTypes, exclude: engine.config.dispatch.backlog.exclude, trust: engine.config, labeler });
+  const candidates = eligible.filter((c) => !c.plan).slice(0, room);
   if (!candidates.length) return [];
-
   const writer = typeof engine.promoteGh === "function" ? await engine.promoteGh() : (engine.promoteGh ?? engine.gh);
   if (!writer) return [];
   const prefix = engine.config.agentPrefix ? "[apm] " : "";
   const out = [];
   for (const c of candidates) {
     writer.setState(c.issue.number, STATES, "PendingPick"); // lifecycle: tick-promote
-    writer.comment(c.issue.number, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; rank inputs: ${c.why}.`);
-    engineState(engine).events.append({ kind: "backlog.promote", issue: c.issue.number, title: c.issue.title ?? null, why: c.why, quota: budget.note, by: "engine" }, now);
-    out.push({ issue: c.issue.number, title: c.issue.title ?? null, why: c.why, quota: budget.note });
+    const why = `rank ${c.rank} of ${eligible.length}: ${c.why}`;
+    writer.comment(c.issue.number, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; ${why}.`);
+    engineState(engine).events.append({ kind: "backlog.promote", issue: c.issue.number, title: c.issue.title ?? null, why, quota: budget.note, by: "engine" }, now);
+    out.push({ issue: c.issue.number, title: c.issue.title ?? null, why, quota: budget.note });
   }
   return out;
 }

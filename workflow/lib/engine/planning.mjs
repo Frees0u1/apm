@@ -12,7 +12,7 @@
 // a decision) is awaited instead of starting another planner.
 import { engineState } from "./state/index.mjs";
 import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, hasManualLabel, issueFromBranch, pickIssue, STATES, typeOf } from "../protocol.mjs";
+import { backlogCandidates, hasManualLabel, issueFromBranch, queueOrder, STATES, typeOf } from "../protocol.mjs";
 import { isSplit, issueSize, planState, sizeLabel, sizesOf } from "../plan.mjs";
 import { capacityFor, dependenciesOf, runtimeGates } from "./admit.mjs";
 import { bindingWaits, listBindings } from "./implementers.mjs";
@@ -72,10 +72,8 @@ export function readyFromSnapshot(snap, config, runsList = [], { waiting = new S
     const st = planState(i, config);
     return st.ok && isSplit(st.plan, config);
   };
-  let rest = snap.issues.filter((i) => names(i).includes("PendingPick") && !hasManualLabel(i) && !linked.has(i.number) && !taken(i) && !tracker(i) && !waiting.has(i.number));
-  const out = [];
-  for (let next; (next = pickIssue(rest, open, config.dependsPattern, config.labels || [])); rest = rest.filter((i) => i !== next)) out.push(next);
-  return out;
+  const pending = snap.issues.filter((i) => names(i).includes("PendingPick") && !hasManualLabel(i) && !linked.has(i.number) && !taken(i) && !tracker(i) && !waiting.has(i.number));
+  return queueOrder(pending, { open, dependsPattern: config.dependsPattern, catalog: config.labels || [] }).ready.map((r) => r.issue);
 }
 
 // A Ready list (readyFromSnapshot) split into work that can start and work that cannot, each skipped issue with its
@@ -141,9 +139,7 @@ export function planJobs(engine, snap, runsList = listRuns(engineState(engine)),
   const skip = (i) => hasManualLabel(i) || held.has(i.number) || deferred.has(i.number) || bound.has(i.number) || linked.has(i.number) || waiting.has(i.number) || parked.has(i.number) ||
     dependenciesOf(i, config.dependsPattern, i.number).some((n) => open.has(n));
 
-  let rest = snap.issues.filter((i) => names(i).includes("PendingPick") && !skip(i));
-  const order = [];
-  for (let next; (next = pickIssue(rest, open, config.dependsPattern, config.labels || [])); rest = rest.filter((i) => i !== next)) order.push(next);
+  const order = queueOrder(snap.issues.filter((i) => names(i).includes("PendingPick") && !skip(i)), { open, dependsPattern: config.dependsPattern, catalog: config.labels || [] }).ready.map((r) => r.issue);
   order.push(...backlogCandidates(snap.issues, {
     open, skip: new Set(snap.issues.filter(skip).map((i) => i.number)), linked, dependsPattern: config.dependsPattern, catalog: config.labels || [],
     issueTypes: config.issueTypes, exclude: config.dispatch?.backlog?.exclude ?? [], trust: config, labeler: () => null,

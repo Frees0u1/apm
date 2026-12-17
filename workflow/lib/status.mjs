@@ -1,6 +1,6 @@
 // One scan of the repository's workflow state, shared by `status`, `pool`, the scheduled report and the engine's GitHub
 // signals. Zero LLM tokens.
-import { backlogCandidates, blockedReply, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, phaseOf, pickIssue, resumeSignal, userSignal } from "./protocol.mjs";
+import { backlogCandidates, blockedReply, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, phaseOf, queueOrder, resumeSignal, userSignal } from "./protocol.mjs";
 import { providerNames } from "./providers.mjs";
 import { ciState } from "./engine/snapshot.mjs";
 import { filedChildren } from "./engine/publisher.mjs";
@@ -92,9 +92,11 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       return { number: i.number, title: i.title, breakdown: Object.keys(filedChildren(i.body)).length > 0, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };
     });
   const pending = issues.filter((i) => names(i).includes("PendingPick") && !isManualIssue(i.number) && !prByIssue.has(i.number));
-  const ready = [];
-  for (let rest = pending, next; (next = pickIssue(rest, open, config.dependsPattern, config.labels)); rest = rest.filter((i) => i !== next)) ready.push(next);
-  const waiting = pending.filter((i) => !ready.includes(i)).map((i) => i.number);
+  const queue = queueOrder(pending, { open, dependsPattern: config.dependsPattern, catalog: config.labels });
+  const ready = queue.ready.map((r) => r.issue);
+  const ranks = new Map(queue.ready.map((r) => [r.issue.number, { rank: r.rank, why: r.why }]));
+  const waiting = queue.waiting.map((w) => w.issue.number);
+  const waitingOn = queue.waiting.map((w) => ({ number: w.issue.number, on: w.on }));
   const unanswered = withUnanswered
     ? issues
         .filter((i) => !isManualIssue(i.number))
@@ -102,7 +104,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
         .filter(({ items }) => isUnanswered(items, opts))
         .map(({ i, items }) => ({ number: i.number, title: i.title, at: byTime(items).at(-1).at }))
     : [];
-  return { prs, blocked, ready, waiting, open, unanswered };
+  return { prs, blocked, ready, ranks, waiting, waitingOn, open, unanswered };
 }
 
 // The supervisor's summary: what needs whom. queue: the merge queue record (engine/merge-queue.mjs); with it, a PR is under
@@ -166,8 +168,9 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
     decisions: cards,
     supervisorMode,
     readyQueue: s.ready.length,
-    nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: names(i) })),
+    nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: names(i), ...(s.ranks?.get(i.number) ?? {}) })),
     dependencyWait: s.waiting,
+    dependencyWaitOn: s.waitingOn ?? s.waiting.map((number) => ({ number, on: [] })),
   };
 }
 
@@ -189,7 +192,8 @@ export function formatSummary(sum) {
   if (sum.waitingOn?.length) lines.push(`Waiting on   ${list(sum.waitingOn, (w) => `${w.role && w.role !== "implementer" ? `${w.role} of ` : ""}${w.role === "implementer" || !w.pr ? `issue #${w.issue}` : `PR #${w.pr}`} (waiting on ${subscriptionText(w)})`)}`);
   if (sum.unanswered.length) lines.push(`Unanswered  ${list(sum.unanswered, (u) => `issue #${u.number} (${u.at.slice(0, 16)})`)}`);
   lines.push(`Ready        ${sum.readyQueue}${sum.nextUp[0] ? ` (next: issue #${sum.nextUp[0].number} ${sum.nextUp[0].title})` : ""}`);
-  if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${sum.dependencyWait.map((n) => `#${n}`).join(", ")}`);
+  for (const n of sum.nextUp) if (n.rank) lines.push(`  ${n.rank}. #${n.number} ${n.why}`);
+  if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${(sum.dependencyWaitOn ?? sum.dependencyWait.map((number) => ({ number, on: [] }))).map((w) => `#${w.number}${w.on.length ? ` (waiting on ${w.on.map((n) => `#${n}`).join(", ")})` : ""}`).join(", ")}`);
   return lines.join("\n");
 }
 
