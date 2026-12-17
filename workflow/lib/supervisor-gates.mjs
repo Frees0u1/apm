@@ -10,7 +10,7 @@ import { listRuns } from "./engine/runs.mjs";
 import { readSnapshot } from "./engine/snapshot.mjs";
 import { stateOf } from "./engine/state/index.mjs";
 import { prApprovalProof } from "./engine/supervisor.mjs";
-import { isAgentSession } from "./identity.mjs";
+import { humanGhEnv, isAgentSession, parseGhLogin } from "./identity.mjs";
 import { repoSlug } from "./state.mjs";
 import { isAuthorizedAgent } from "./supervisor-mode.mjs";
 
@@ -31,10 +31,8 @@ export function assertAutopilotAuthorized(dir, paseoAgentId, env = process.env) 
 }
 
 function defaultGhExec(root, args) {
-  // Explicitly bypass the APM bot identity wrapper (`APM_IDENTITY=human`) and strip bot tokens so PR approval
-  // always runs through the maintainer's own authenticated `gh` CLI.
-  const { GH_TOKEN: _bt, GITHUB_TOKEN: _gt, ...rest } = process.env;
-  return execFileSync("gh", args, { cwd: root, env: { ...rest, APM_IDENTITY: "human" }, encoding: "utf8", timeout: 15_000 }).trim();
+  // PR approval always runs through the maintainer's own authenticated `gh` CLI, not the bot wrapper.
+  return execFileSync("gh", args, { cwd: root, env: humanGhEnv(process.env), encoding: "utf8", timeout: 15_000 }).trim();
 }
 
 // Deterministically verifies every PR approval gate and submits an `automated review` APPROVE bound to `commit_id`.
@@ -50,9 +48,10 @@ export function approvePrGated({ dir, root, pr, head, reason = "", paseoAgentId 
     throw new Error(`PR #${prNum} at ${head.slice(0, 7)} failed verifier proof (recorded=${proof.recorded}, verdict=${proof.verdict}, live=${proof.live}, newer=${proof.newer})`);
   }
 
-  const login = String(ghExec(["api", "user", "--jq", ".login"]) || "").trim();
-  if (!login || login.endsWith("[bot]")) {
-    throw new Error(`PR approval requires an authenticated maintainer GitHub account, not ${JSON.stringify(login || "none")}`);
+  const rawLogin = String(ghExec(["api", "user", "--jq", ".login"]) || "").trim();
+  const login = parseGhLogin(rawLogin);
+  if (!login) {
+    throw new Error(`PR approval requires an authenticated maintainer GitHub account, not ${JSON.stringify(rawLogin || "none")}`);
   }
 
   const slug = repoSlug(root);

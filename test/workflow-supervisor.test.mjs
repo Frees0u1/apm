@@ -378,6 +378,7 @@ test("autopilot authorization: maintainer click archives copilot, binds authoriz
       ? JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: null })
       : fakeGh(args)),
   }), /author could not be verified/);
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, paseoAgentId: auto.agentId, ghExec: (args) => (args[0] === "api" ? "apm-bot[bot]" : fakeGh(args)) }), /authenticated maintainer GitHub account/);
   const approved = approvePrGated({ dir, root: dir, pr: 99, head, reason: "looks good", paseoAgentId: auto.agentId, ghExec: fakeGh, now: T0 + 3000 });
   assert.deepEqual(approved, { pr: 99, head, run: "ver-ok-1", by: "alice" });
   assert.ok(ghCalls.some((a) => a.includes("event=APPROVE") && a.includes(`commit_id=${head}`)));

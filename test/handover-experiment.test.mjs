@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { handoverAssignment, handoverReport, layoutAssignment } from "../workflow/lib/handover-experiment.mjs";
+
+const day = (n) => new Date(Date.UTC(2026, 11, n)).toISOString();
+const makeRun = (run, issue, n, phase, handoverExperiment, extra = {}) => ({
+  run, role: "implementer", phase, ref: { issue, pr: n === 1 ? null : issue + 100 },
+  times: { started: day(n), ended: day(n) },
+  profile: "claude-only", provider: "claude", model: "sonnet", thinking: "medium", handoverExperiment,
+  ...extra,
+});
+
+test("an issue keeps its arm while verifier trigger metadata follows each turn", () => {
+  const a = handoverAssignment("acme/project", 42);
+  const b = handoverAssignment("acme/project", 42, [
+    { key: "revise:abcdef123456", source: "verifier" },
+    { key: "revise:manual", source: "maintainer" },
+    { key: "not a run key", source: "verifier" },
+  ]);
+  assert.deepEqual(b, { ...a, verifierRuns: ["abcdef123456"] });
+  assert.deepEqual(new Set(Array.from({ length: 30 }, (_, i) => handoverAssignment("acme/project", i).arm)),
+    new Set(["control", "preflight"]));
+});
+
+test("the independently salted factors are stable and populate all four cells", () => {
+  const distribution = {};
+  for (let issue = 1; issue <= 10000; issue++) {
+    const a = handoverAssignment("acme/project", issue);
+    const b = layoutAssignment("acme/project", issue);
+    const cell = `${a.arm} / ${b.arm}`;
+    distribution[cell] = (distribution[cell] ?? 0) + 1;
+  }
+  assert.deepEqual(layoutAssignment("acme/project", 42), layoutAssignment("acme/project", 42));
+  assert.equal(Object.keys(distribution).length, 4);
+  for (const n of Object.values(distribution)) assert.ok(n > 2300 && n < 2700);
+});
+
+test("the report separates pending and mixed issues, and prices only fully observed merged work", () => {
+  const control = { ...handoverAssignment("acme/project", 1), arm: "control" };
+  const treatment = { ...control, arm: "preflight" };
+  const runs = [
+    makeRun("c-first", 1, 1, "implement", control),
+    makeRun("c-revise", 1, 3, "sync-main", { ...control, verifierRuns: ["c-verifier"] }),
+    makeRun("c-stale", 1, 2, "verify", null, {
+      role: "verifier", result: { status: "pass" }, reconciliation: { status: "mismatch" },
+    }),
+    makeRun("c-verifier", null, 2, "verify", null, {
+      role: "verifier", ref: { issue: null, pr: 101 }, result: { status: "fail", summary: "Self-review range is stale" },
+    }),
+    makeRun("t-first", 2, 1, "implement", treatment, { result: { pr: 102 } }),
+    makeRun("t-sync", 2, 2, "sync-main", treatment),
+    makeRun("t-verifier", 2, 3, "verify", null, { role: "verifier", result: { status: "pass" } }),
+    makeRun("t-after", 2, 6, "revise", treatment),
+    makeRun("mixed-first", 3, 1, "implement", treatment),
+    makeRun("mixed-next", 3, 2, "revise", null),
+    makeRun("old-first", 4, 1, "implement", null),
+    makeRun("old-next", 4, 2, "implement", control),
+    makeRun("pending", 5, 7, "implement", control),
+    makeRun("unmerged", 6, 1, "implement", control),
+  ];
+  const events = [
+    { issue: 1, pr: 101, at: day(4) }, { issue: 2, pr: 102, at: day(5) },
+    { issue: 6, pr: 106, at: day(9) },
+  ];
+  const usage = [{ run: "c-first", usd: 1 }, { run: "c-revise", usd: 0.5 }, { run: "t-first", usd: 1 }];
+  const report = handoverReport(runs, events, usage, { now: Date.parse(day(10)) });
+  const { control: a, preflight: b } = report.arms;
+  assert.equal(a.enrolled, 3);
+  assert.equal(a.pending, 1);
+  assert.equal(a.mature, 2);
+  assert.equal(a.mergeRate, 0.5);
+  assert.equal(a.handoverRevisesPerIssue, 0.5);
+  assert.equal(a.revise, 0);
+  assert.equal(a.firstPassRate, 0);
+  assert.equal(a.implementerUsdPerMergedPr, 1.5);
+  assert.equal(b.mixed, 1);
+  assert.equal(b.revise, 0);
+  assert.equal(b.firstPassRate, 1);
+  assert.equal(b.hoursToMerge, 96);
+  assert.equal(b.implementerUsdPerMergedPr, null);
+  assert.equal(report.strata.length, 1);
+  assert.doesNotMatch(JSON.stringify(report), /Self-review range/);
+});
+
+test("the report uses equal cell weights and withholds a contrast if any cell lacks measurements", () => {
+  const combos = [
+    ["control", "control", 10],
+    ["control", "stable-prefix", 6],
+    ["preflight", "control", 12],
+    ["preflight", "stable-prefix", 5],
+  ];
+  const runs = combos.map(([handover, layout], i) => makeRun(`r${i}`, i + 1, 1, "implement",
+    { ...handoverAssignment("acme/project", i), arm: handover },
+    { promptLayoutExperiment: { ...layoutAssignment("acme/project", i), arm: layout } }));
+  const usage = combos.map(([, , write], i) => ({ run: `r${i}`, usd: 1, firstWrite: write, firstRead: 100 - write }));
+  const now = Date.parse(day(10));
+  const followup = makeRun("warm", 1, 2, "revise", runs[0].handoverExperiment, {
+    promptLayoutExperiment: runs[0].promptLayoutExperiment,
+  });
+  const report = handoverReport([...runs, followup], [], [...usage, { run: "warm", usd: 1, firstWrite: 0, firstRead: 100 }], { now });
+  assert.equal(report.cells["preflight / stable-prefix"].meanFirstWriteTokens, 5);
+  assert.equal(report.cells["control / control"].meanFirstWriteTokens, 10);
+  assert.equal(report.cells["control / control"].meanFollowupWriteTokens, 0);
+  assert.equal(report.cells["control / control"].measuredFollowupCacheTurns, 1);
+  assert.equal(report.layoutArms["stable-prefix"].measuredCacheTurns, 2);
+  assert.deepEqual(report.effects.meanFirstWriteTokens, { preflight: 0.5, stablePrefix: -5.5, interaction: -3 });
+  const incomplete = handoverReport(runs, [], usage.slice(0, -1), { now });
+  assert.equal(incomplete.effects.meanFirstWriteTokens.stablePrefix, null);
+});

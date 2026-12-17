@@ -53,7 +53,9 @@ test("authorize: an agent session without a Paseo id never gets the maintainer's
   for (const env of [{ CLAUDECODE: "1" }, { CODEX_THREAD_ID: "t" }, { APM_ROLE: "supervisor" }, { APM_IDENTITY: "app" }]) {
     assert.equal(authorize({ env, claim, ghLogin: "alice", maintainers: ["alice"] }).ok, false, JSON.stringify(env));
   }
-  assert.equal(authorize({ env: { CLAUDECODE: "1", APM_IDENTITY: "human" }, claim, ghLogin: "alice", maintainers: ["alice"] }).ok, true, "a person's terminal that says so");
+  // APM_IDENTITY=human does not make a session a person: an agent can set it, and say now reads the maintainer's own gh login.
+  assert.equal(authorize({ env: { CLAUDECODE: "1", APM_IDENTITY: "human" }, claim, ghLogin: "alice", maintainers: ["alice"] }).ok, false);
+  assert.equal(authorize({ env: { APM_IDENTITY: "human" }, claim, ghLogin: "alice", maintainers: ["alice"] }).ok, true, "a person's terminal");
 });
 
 test("authorize: the claim's session counts only while the claim is fresh; the engine's overseer agent always", () => {

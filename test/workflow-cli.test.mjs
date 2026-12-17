@@ -12,7 +12,8 @@ import { useLocalProfile } from "./profile-helper.mjs";
 // A stub gh on PATH that records every call, so a test can prove nothing was sent to GitHub.
 const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-cli-"));
 const log = path.join(bin, "calls.txt");
-fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\necho '[]'\n`, { mode: 0o755 });
+// `gh api user` answers STUB_GH_LOGIN (fails when unset); anything else answers `[]`.
+fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\nif [ "$1 $2" = "api user" ]; then\n  [ -n "$STUB_GH_LOGIN" ] && echo "$STUB_GH_LOGIN" && exit 0\n  exit 1\nfi\necho '[]'\n`, { mode: 0o755 });
 const cliIn = (cwd, ...args) => {
   fs.rmSync(log, { force: true });
   const r = spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
@@ -111,7 +112,7 @@ test("cli: overseer start claims and prints the session's facts in one call; che
   }
 });
 
-test("cli: decide answers a maintainer-only decision as a listed maintainer, and refuses anyone else by name", async () => {
+test("cli: decide answers a maintainer-only decision as the gh login when it is a listed maintainer, and refuses anyone else", async () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
   try {
     spawnSync("git", ["init", "-q"], { cwd: repo });
@@ -120,17 +121,19 @@ test("cli: decide answers a maintainer-only decision as a listed maintainer, and
     fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
     useLocalProfile(repo);
     const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
-    delete env.PASEO_AGENT_ID;
+    for (const k of ["PASEO_AGENT_ID", "APM_ROLE", "ANTIGRAVITY_AGENT", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_CI", "APM_IDENTITY"]) delete env[k];
     const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
     const dir = run("state").stdout.trim();
     const { requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
     const ask = (issue) => requestDecision(dir, { kind: "implementer-handoff", key: `handoff:${issue}`, ref: { issue }, question: `Move #${issue}?`, options: [{ id: "model-1", label: `Move #${issue} to codex`, effect: "pinned to codex" }, { id: "wait", label: "Keep claude and wait", effect: "nothing changes" }], maintainerOnly: true });
     ask(12);
-    const ok = run("decide", "d-1", "model-1", "--by", "alice");
+    env.STUB_GH_LOGIN = "alice";
+    const ok = run("decide", "d-1", "model-1");
     assert.equal(ok.status, 0, ok.stderr);
     assert.match(ok.stdout, /d-1: model-1/);
     ask(13);
-    const refused = run("decide", "d-2", "model-1", "--by", "mallory");
+    env.STUB_GH_LOGIN = "mallory";
+    const refused = run("decide", "d-2", "model-1", "--by", "alice");
     assert.equal(refused.status, 2);
     assert.match(refused.stderr, /not in configured maintainers/);
   } finally {

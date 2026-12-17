@@ -110,13 +110,25 @@ function task(job, config) {
 function taskLines(job, config) {
   const branch = job.issue ? branchFor(config.branchPrefix, job.issue) : null;
   switch (job.role) {
-    case "implementer":
+    case "implementer": {
       // Every turn but the first implementation is the skill's revise phase; the turn section says what to handle.
+      const phase = job.turn?.kind ?? job.phase ?? "implement";
+      const reviewerFindings = phase === "review-fix" || job.turn?.events?.some((event) => event.kind === "review-fix");
       return [
         `Use the apm-work-issue skill and run its "${(job.phase ?? "implement") === "implement" ? "implement" : "revise"}" phase for ${target(job)}.`,
         `You are in this issue's worktree${branch ? ` on branch ${branch}` : ""}. Do not switch the branch of the primary checkout.`,
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
+        ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? [
+          "",
+          "Before reporting `awaiting-approval`, run this advisory preflight on the PR you are handing over:",
+          "- Run `apm-flow artifacts <pr>` and `apm-flow corrections <pr>` separately. Fix reported omissions in this turn.",
+          ...(reviewerFindings ? ["- Use the reviewer findings already read to check that each one has a row in the PR's Reviewer findings table. The corrections command can pass when the table is absent or empty."] : []),
+          "- Match the PR's full head SHA to your handover report. Check the latest Self-review entry covers the range from the previous handover, or the whole PR on the first handover, and quotes the actual Must fix, Should fix and Nit verdict.",
+          "- Check the required local check commands, results and tested commit SHAs in the PR body against the final handover head. Fix missing or stale evidence before handing over.",
+          "- If a preflight check cannot run, briefly describe the failure in your handover details and follow the usual handover rules. The verifier still makes the verdict.",
+        ] : []),
       ];
+    }
     case "verifier": {
       const expected = job.verify?.head ?? null;
       return [
@@ -168,25 +180,32 @@ function verifyFacts(v) {
 // The report contract: the schema in the prompt for every provider, the run id and the
 // outbox. The engine reads the last apm-report block of the final message, then the outbox file, and re-asks when
 // neither holds a valid report.
-export function reportContract(job, run) {
+export function reportContract(job, run, stablePrefix = false) {
   if (!ROUTES[job.role]) throw new Error(`the engine has no report envelope for the ${job.role} role`);
-  return [
+  const intro = [
     "## Your report",
     "",
     "Do not post your report on GitHub and do not set verdict labels: the engine collects your report and publishes it with the bot identity.",
     "Use repository-relative paths for files; never put a local home path, a token or a private machine detail in your report. The privacy guard refuses such text and the engine sends it back to you.",
+  ];
+  const envelope = [
     `Your final message ends with exactly one \`\`\`apm-report fenced JSON block, nothing after it (workflow/spec/report.md). Set "run": "${run}", "role": "${job.role}", "issue": ${job.issue ?? "null"}, "pr": ${job.pr ?? "null"}; status is one of ${Object.keys(ROUTES[job.role]).join(", ")}. Text above the block is the details for the GitHub trail.`,
     ...(OPTION_ROLES.includes(job.role) ? ["For a maintainer decision, end with a needs-user report containing the question and any options. Do not also open a native question widget. The engine delivers the answer in a later turn."] : []),
+  ];
+  const schema = [
     "The block follows this JSON Schema:",
     "",
     "```json",
     JSON.stringify(reportSchema()),
     "```",
     "",
+  ];
+  const outbox = [
     job.role === "verifier"
       ? "Return the complete report (details above the block, then the block) directly in your final message. Do not write any report file."
       : `If the details are too long for a message, or you have artifacts (screenshots, logs), write the whole report (details, then the block) to \`${outboxRel(run)}\` in your worktree and put the artifacts next to it. Do not commit that folder.`,
-  ].join("\n");
+  ];
+  return (stablePrefix ? [...intro, ...schema, ...envelope, ...outbox] : [...intro, ...envelope, ...schema, ...outbox]).join("\n");
 }
 
 // The role's envelope as Paseo's outputSchema. Codex is the only provider that enforces one (the backend
@@ -228,7 +247,11 @@ export function rolePrompt(job, run, config) {
   const identity = config?.agentPrefix && provider
     ? [`Your provider attribution prefix for this session is \`[${provider}]\` (use it wherever a skill writes \`[<agent>]\`).`]
     : [];
-  return [...task(job, config), ...identity, "", "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.", "", reportContract(job, run)].join("\n");
+  const commands = "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.";
+  if (job.role === "implementer" && job.stablePromptPrefix) {
+    return [commands, "", reportContract(job, run, true), "", ...identity, ...task(job, config)].join("\n");
+  }
+  return [...task(job, config), ...identity, "", commands, "", reportContract(job, run)].join("\n");
 }
 
 // The launcher the engine host plugs into the engine: { backend, build(job, decision, run) }. deps: branchExists
@@ -248,7 +271,11 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       }
       const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)) } : null;
       const common = {
-        prompt: rolePrompt({ ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}) }, run.run, config),
+        prompt: rolePrompt({
+          ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}),
+          handoverPreflight: run?.handoverExperiment?.arm === "preflight",
+          stablePromptPrefix: run?.promptLayoutExperiment?.arm === "stable-prefix",
+        }, run.run, config),
         title: item?.title ?? "",
         workspaceTitle: workspaceTitle({ issue: job.issue, pr: job.pr, title: item?.title ?? "" }),
         outputSchema: codexOutputSchema(job, run.run),
