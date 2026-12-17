@@ -4,7 +4,7 @@
 # `apm-flow config check` checks it. Repository facts (maintainers, labels, ...) are refused here.
 #
 # report:
-#   language: zh-CN                 # the overseer's reports to you
+#   language: zh-CN                 # the supervisor's reports to you
 # dispatch:
 #   provider: claude
 #   providers: [agy, claude]
@@ -50,7 +50,7 @@
 #     efforts: {S: low, M: medium}
 #     roles: {reviewer: standard, verifier: standard}
 #
-# Choose the interactive overseer's model separately in its launcher or Paseo session.
+# Choose the supervisor's model with the supervisor.provider, supervisor.model and supervisor.effort keys, or in its launcher or Paseo session.
 #
 # Create per-repository worker permissions with `apm-flow permissions init agy` (or claude or codex).
 # The permission profile lives outside the checkout and is shared by linked worktrees.
