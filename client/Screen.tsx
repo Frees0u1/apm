@@ -453,7 +453,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
   };
 
   return (
-    <AgentsProvider items={q.data?.issues ?? NO_ISSUES} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
+    <AgentsProvider items={q.data?.issues ?? NO_ISSUES} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
         empty={<Empty title="No open issues"><NewRequestButton /></Empty>}
@@ -502,7 +502,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
 }
 const NO_ISSUES: Issue[] = [];
 const NO_PRS: Pr[] = [];
-const NO_OVERSEERS: { repo: string; agentId: string }[] = [];
+const NO_SUPERVISORS: { repo: string; agentId: string }[] = [];
 
 // Moves and replies both change cards optimistically. Refetch only when the last of them settles; an earlier
 // refetch would overwrite cards still moving. Keys share the ["apm", "issue-write"] prefix for that count.
@@ -880,7 +880,7 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   }
   const errors = q.data?.errors ?? [];
   return (
-    <AgentsProvider items={prs} overseers={q.data?.overseers ?? NO_OVERSEERS} openAgent={openAgent}>
+    <AgentsProvider items={prs} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 24, gap: 4 }}
         refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
         {q.error ? <LoadError what="pull requests" error={q.error} onRetry={() => void q.refetch()} /> : null}

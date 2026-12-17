@@ -37,7 +37,7 @@ test("stats: classify reads the role, phase, issue and PR from a prompt", () => 
   assert.equal(classify("Implement issue #3; the verifier checks it after.").role, "implementer");
   assert.equal(issueFromDir("/repo/.worktrees/issue-9"), 9);
   assert.equal(issueFromDir("-repo--worktrees-issue-12"), 12);
-  assert.equal(classify("Run the apm-overseer for this repository"), null); // the overseer is found by what it ran
+  assert.equal(classify("Run the apm-supervisor for this repository"), null); // the supervisor is found by what it ran
 });
 
 test("stats: one Claude message counts once, and a call-back to land starts a lander run", () => {
@@ -125,7 +125,7 @@ test("stats: Codex sessions in this repository count once with their last cumula
   assert.deepEqual([codexRun(plain, root).role, codexRun(plain, root).issue], ["other", 9]);
 });
 
-test("stats: reads the primary checkout, its worktrees and their subagents, and finds the overseer", () => {
+test("stats: reads the primary checkout, its worktrees and their subagents, and finds the supervisor", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-"));
   const root = "/x/repo";
   const projects = path.join(tmp, "projects");
@@ -135,8 +135,8 @@ test("stats: reads the primary checkout, its worktrees and their subagents, and 
   };
   const main = claudeSlug(root);
   write(`${main}/s1.jsonl`, [
-    user("2026-12-04T10:00:00Z", "run the overseer"),
-    assistant("2026-12-04T10:00:05Z", "o1", "claude-opus-5-5", [{ type: "tool_use", name: "Bash", input: { command: "apm-flow overseer claim" } }]),
+    user("2026-12-04T10:00:00Z", "run the supervisor"),
+    assistant("2026-12-04T10:00:05Z", "o1", "claude-opus-5-5", [{ type: "tool_use", name: "Bash", input: { command: "apm-flow supervisor claim" } }]),
   ]);
   write(`${main}/s1/subagents/agent-impl.jsonl`, [user("2026-12-04T10:01:00Z", "Work issue #27 with apm-work-issue, phase implement."), assistant("2026-12-04T10:02:00Z", "i1")]);
   write(`${main}/s1/subagents/agent-impl.meta.json`, [{ agentType: "claude", description: "Implement issue #27", spawnDepth: 1 }]);
@@ -207,7 +207,7 @@ test("permissionStats: counts per day and role, re-decisions once, unattended as
   assert.deepEqual([verifier.requests, verifier.unattended, verifier.manualRate], [2, 1, 0.5]);
 });
 
-test("permissionStats: a run is manual when any of its requests is; overseer events count per agent", () => {
+test("permissionStats: a run is manual when any of its requests is; supervisor events count per agent", () => {
   const t = permStats(permEvents).total;
   // r1 (pending), r2 (unattended), r3 (unattended), supervisor a1 (pending), supervisor a2 (rule)
   assert.deepEqual([t.runs, t.manualRuns, t.runRate], [5, 4, 0.8]);

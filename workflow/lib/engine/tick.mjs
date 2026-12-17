@@ -52,7 +52,7 @@ import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
 import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
 import { planState } from "../plan.mjs";
-import { briefOverseer, brokerOverseer, findOverseer } from "./supervisor-agent.mjs";
+import { briefSupervisor, brokerSupervisor, findSupervisor } from "./supervisor-agent.mjs";
 import { updateWatch } from "./watch.mjs";
 import { INCOMPATIBLE_STATE_VERSION, STATE_VERSION, upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
@@ -206,8 +206,8 @@ export async function brokerPass(engine, { agent = null } = {}) {
     out.runs += bound.runs;
     out.pending += bound.pending;
     if (!agent || listed.some((a) => a.labels?.["apm.role"] === "supervisor" && a.handle?.agentId === agent)) {
-      const found = await findOverseer(engine, backend, now);
-      if (found && (!agent || found.handle.agentId === agent)) out.pending += await brokerOverseer(engine, found, backend);
+      const found = await findSupervisor(engine, backend, now);
+      if (found && (!agent || found.handle.agentId === agent)) out.pending += await brokerSupervisor(engine, found, backend);
     }
   }
   return out;
@@ -1153,7 +1153,7 @@ async function tickOnce(engine) {
   // What the standby supervisor watches (watch.mjs), then its brief: every open decision it has not seen, and the watch's
   // facts when they changed (supervisor-agent.mjs).
   result.watch = await step("watch", () => updateWatch(engine, snap).facts.length, null);
-  result.overseer = await step("overseer", () => briefOverseer(engine, { snap, enqueueJob: (job) => enqueueJobs(engineState(engine), [job], engine.now()) }), null);
+  result.supervisor = await step("supervisor", () => briefSupervisor(engine, { snap, enqueueJob: (job) => enqueueJobs(engineState(engine), [job], engine.now()) }), null);
   // 6. Health.
   const ended = engine.now();
   const counts = {};

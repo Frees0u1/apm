@@ -12,7 +12,7 @@ import type { Issue, Pr } from "../shared/contracts.ts";
 export type PrActKind = "accept" | "own" | "approve" | "revise";
 // `body` is the message of a revise (Request changes): Retry resends it.
 export type PrAct = { kind: PrActKind; headSha: string; body?: string };
-export type PrList = { prs: Pr[]; errors: { repo: string; message: string }[]; overseers: { repo: string; agentId: string }[] };
+export type PrList = { prs: Pr[]; errors: { repo: string; message: string }[]; supervisors: { repo: string; agentId: string }[] };
 export type IssueList = { issues: Issue[] };
 
 // One mutation key per PR, so the error outlives the card: a card that moves to Pending merge and back remounts.

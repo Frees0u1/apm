@@ -10,7 +10,7 @@ import { brokerContext } from "../workflow/lib/engine/permissions.mjs";
 import { createRun, newRun } from "../workflow/lib/engine/runs.mjs";
 import { rolePolicy } from "../workflow/lib/policy.mjs";
 
-const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "overseer-reads-")));
+const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "supervisor-reads-")));
 const real = path.join(base, "real-state");
 const state = path.join(base, "link-state");
 const root = path.join(base, "repo");
@@ -30,7 +30,7 @@ const bash = (command) => ({ id: "p", provider: "claude", name: "Bash", kind: "t
 const ctxFor = (role) => brokerContext(config, { role, provider: null, cwd: path.join(base, "wt"), state });
 const ask = (role, command) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: bash(command), ctx: ctxFor(role) });
 
-test("overseer reads: the real state path and the recorded run worktrees are approved with a named rule (AC-1)", () => {
+test("supervisor reads: the real state path and the recorded run worktrees are approved with a named rule (AC-1)", () => {
   for (const cmd of [`cat ${real}/runs/x.json`, `grep -oE '"state": ?"[a-z_]+"' ${real}/runs/x.json`, `ls -d ${wt}`, `git -C ${wt} status --short`, `cat ${wt}/x`]) {
     const d = ask("supervisor", cmd);
     assert.equal(d.decision, "approve", cmd);
@@ -39,25 +39,25 @@ test("overseer reads: the real state path and the recorded run worktrees are app
   assert.equal(ask("supervisor", `ls -d ${wt}; git -C ${wt} status --short`).decision, "approve");
 });
 
-test("overseer reads: writes and credentials stay refused (AC-2)", () => {
+test("supervisor reads: writes and credentials stay refused (AC-2)", () => {
   for (const cmd of [`rm ${state}/runs/x.json`, `rm ${real}/runs/x.json`, `echo x > ${state}/runs/x.json`, `echo x > ${real}/runs/x.json`, `echo x > ${wt}/x`, `rm ${wt}/x`, `git -C ${wt} reset --hard`, "cat ~/.config/apm/x"]) {
     assert.notEqual(ask("supervisor", cmd).decision, "approve", cmd);
   }
 });
 
-test("overseer reads: a symlink or a `..` out of a run worktree is not readable", () => {
+test("supervisor reads: a symlink or a `..` out of a run worktree is not readable", () => {
   for (const cmd of [`cat ${wt}/notes`, `cat ${wt}/../secret`]) assert.notEqual(ask("supervisor", cmd).decision, "approve", cmd);
   assert.equal(ask("supervisor", `cat ${wt}/x`).decision, "approve");
 });
 
-test("overseer reads: other roles gain nothing from the run worktrees (AC-3)", () => {
+test("supervisor reads: other roles gain nothing from the run worktrees (AC-3)", () => {
   for (const role of ["implementer", "verifier", "planner", "reviewer"]) {
     assert.equal(ctxFor(role).worktrees, undefined, role);
     assert.notEqual(ask(role, `cat ${wt}/x`).decision, "approve", role);
   }
 });
 
-test("overseer reads: explain and the engine build the same context (AC-4)", () => {
+test("supervisor reads: explain and the engine build the same context (AC-4)", () => {
   const ctx = ctxFor("supervisor");
   assert.deepEqual(ctx.worktrees, [wt]);
   assert.equal(ctx.worktree, null);

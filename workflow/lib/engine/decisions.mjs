@@ -12,7 +12,7 @@
 // the answer (tick.mjs route); it never guesses.
 import { ignore } from "../../../shared/ignore.mjs";
 import { isMaintainer } from "../protocol.mjs";
-import { legacyOf, supervisorModeOf } from "../supervisor-mode.mjs";
+import { supervisorModeOf } from "../supervisor-mode.mjs";
 import { checkedSubscription, parseOn } from "./subscription.mjs";
 import { stateOf } from "./state/index.mjs";
 
@@ -65,7 +65,7 @@ export function requestDecision(st, req, now = Date.now()) {
       ...(req.title ? { title: String(req.title).trim() } : {}),
       ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
       ...(req.context ? { context: req.context } : {}),
-      notifyOverseer: req.notifyOverseer !== false,
+      notifySupervisor: req.notifySupervisor !== false,
       status: "open", at, answer: null, recommendation: null,
     };
     state.decisions.put(decision);
@@ -124,7 +124,7 @@ const openOne = (state, id) => {
 const notMaintainer = (by, maintainers) =>
   !maintainers.length ? "the configured maintainers could not be read (fix the config)" : by ? `"${by}" is not in configured maintainers (${maintainers.join(", ")})` : `no GitHub login: sign in with gh as one of the configured maintainers (${maintainers.join(", ")})`;
 
-export function decide(st, id, option, { note = null, by = null, fromAgent = false, on = null, overseerMode = "on", maintainers = null, now = Date.now() } = {}) {
+export function decide(st, id, option, { note = null, by = null, fromAgent = false, on = null, supervisorMode = "autopilot", maintainers = null, now = Date.now() } = {}) {
   const state = stateOf(st);
   return state.lock("decisions", () => {
     const d = openOne(state, id);
@@ -135,7 +135,7 @@ export function decide(st, id, option, { note = null, by = null, fromAgent = fal
       if (fromAgent) throw err(`decision ${id} is maintainer-only and cannot be answered by an agent; recommend an option instead`, "MAINTAINER_ONLY");
       if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`decision ${id} is maintainer-only: ${notMaintainer(by, maintainers)}`, "MAINTAINER_ONLY");
     }
-    if (fromAgent && overseerMode !== "on") throw err(`the supervisor is ${overseerMode === "off" ? "idle" : "in copilot mode"}: only the maintainer answers decisions`, "OVERSEER_OFF");
+    if (fromAgent && supervisorMode !== "autopilot") throw err(`the supervisor is ${supervisorMode === "idle" ? "idle" : "in copilot mode"}: only the maintainer answers decisions`, "SUPERVISOR_MODE");
     const o = optionOf(d, option);
     if (o.maintainerOnly) {
       if (fromAgent) throw err(`option ${o.id} of decision ${id} is the maintainer's (it starts a new agent or gives the work up); recommend it instead`, "MAINTAINER_ONLY");
@@ -164,8 +164,8 @@ export function decide(st, id, option, { note = null, by = null, fromAgent = fal
 
 // Stores the supervisor's recommendation on an open decision (any kind; a later one replaces it). It answers nothing:
 // a maintainer-only decision still waits for the maintainer, who can confirm it with one click.
-export function recommend(st, id, option, { why, by = null, overseerMode = "on", now = Date.now() } = {}) {
-  if (overseerMode === "off") throw err("the supervisor is idle: it recommends nothing", "OVERSEER_OFF");
+export function recommend(st, id, option, { why, by = null, supervisorMode = "autopilot", now = Date.now() } = {}) {
+  if (supervisorMode === "idle") throw err("the supervisor is idle: it recommends nothing", "SUPERVISOR_MODE");
   if (!String(why || "").trim()) throw err("a recommendation needs --why", "NO_WHY");
   const state = stateOf(st);
   return state.lock("decisions", () => {
@@ -178,22 +178,18 @@ export function recommend(st, id, option, { why, by = null, overseerMode = "on",
   });
 }
 
-// The supervisor's switch in the engine's own words: "on" (autopilot), "recommend" (copilot) or "off" (idle). The
-// maintainer's runtime switch in the state directory (`dir`) wins over the config (workflow/lib/supervisor-mode.mjs).
-export const overseerModeOf = (config, dir = null) => legacyOf(supervisorModeOf(config, dir));
-
-// The mode from a config reader that may throw (no config in the checkout): the switch then reads as on.
-export function configuredOverseerMode(read, dir = null) {
+// The mode from a config reader that may throw (no config in the checkout): the switch then reads as the runtime mode.
+export function configuredSupervisorMode(read, dir = null) {
   try {
-    return overseerModeOf(read(), dir);
+    return supervisorModeOf(read(), dir);
   } catch (e) {
     ignore("no config: the switch reads as the runtime mode, else copilot", e);
-    return overseerModeOf(null, dir);
+    return supervisorModeOf(null, dir);
   }
 }
 
 // What status and the panel show: with the supervisor off every open decision is the maintainer's (display only, never stored).
-export const showDecisions = (decisions, mode) => (mode === "off" ? decisions.map((d) => ({ ...d, maintainerOnly: true })) : decisions);
+export const showDecisions = (decisions, mode) => (mode === "idle" ? decisions.map((d) => ({ ...d, maintainerOnly: true })) : decisions);
 
 // Puts an answered decision back to open and keeps the voided answer (an agent's answer the supervisor switch refuses).
 export function reopenDecision(st, id, reason, now = Date.now()) {

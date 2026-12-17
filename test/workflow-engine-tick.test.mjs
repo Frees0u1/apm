@@ -588,7 +588,7 @@ test("tick: a v1 ledger line for closed work rebuilds a lost run through lostRun
   assert.equal(runs.readRun(dir, "r64").state, "lost");
 });
 
-test("tick: work the overseer queues with apm-flow start goes before other ready work (A11, a rule such as Size:S first)", async (t) => {
+test("tick: work the supervisor queues with apm-flow start goes before other ready work (A11, a rule such as Size:S first)", async (t) => {
   // Issue 20 (Size:M) comes first in pick order; the supervisor applies "Size:S first" by queueing issue 21 (Size:S).
   const { dir, engine } = setup(t, { issues: [issue(20, ["PendingPick", "Size:M"]), issue(21, ["PendingPick", "Size:S"])] });
   enqueueJobs(dir, [{ role: "implementer", issue: 21, phase: "implement", cause: "rule" }], engine.now());
@@ -617,7 +617,7 @@ test("tick: a Working issue without a run takes no slot; it is adopted as a lost
   assert.equal(runs.listRuns(dir, { issue: 88 }).length, 1);
   assert.equal(decisions.openDecisions(dir).length, 1);
   // Starting the orphan's implementer creates an agent: the maintainer's answer, not the supervisor's.
-  assert.throws(() => decisions.decide(dir, open[0].id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  assert.throws(() => decisions.decide(dir, open[0].id, "retry", { by: "supervisor:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   decisions.decide(dir, open[0].id, "retry", { by: "alice" });
   advance(30_000);
   await tick(engine);
@@ -1378,7 +1378,7 @@ test("Hand off works through the CLI's stateless engine: a waiting implementer t
   assert.equal(runs.readRun(dir, next.run).provider, "claude");
 });
 
-test("a lost verifier stalls at once with what it left behind; the overseer may hold, a fresh run is the maintainer's", async (t) => {
+test("a lost verifier stalls at once with what it left behind; the supervisor may hold, a fresh run is the maintainer's", async (t) => {
   const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["PendingPick"])] });
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -1399,7 +1399,7 @@ test("a lost verifier stalls at once with what it left behind; the overseer may 
   assert.deepEqual(stalledDecisions(dir), [["stalled", "pr-55", "retry,hold,drop"]]);
   const [d] = decisions.openDecisions(dir);
   assert.match(d.question, /^The verifier stopped: the verifier run \(attempt 1\) was lost .*; it ran \d+ s/);
-  assert.throws(() => decisions.decide(dir, d.id, "retry", { by: "overseer:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  assert.throws(() => decisions.decide(dir, d.id, "retry", { by: "supervisor:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
   setMode(dir, "autopilot");
   decisions.decide(dir, d.id, "hold", { by: "supervisor:1", fromAgent: true });
   advance(30_000);
@@ -2584,8 +2584,8 @@ test("a needs-user report without options offers Reply (needs a note) and Give u
   const [d] = decisions.openDecisions(dir);
   assert.deepEqual(d.options.map((o) => [o.id, Boolean(o.needsNote)]), [["reply", true], ["block", false], ["drop", false]]);
   assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "alice" }), (e) => e.code === "NOTE_REQUIRED");
-  assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "overseer:1", fromAgent: true, note: "x" }), (e) => e.code === "MAINTAINER_ONLY");
-  decisions.recommend(dir, d.id, "reply", { why: "needs data", by: "overseer:1" });
+  assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "supervisor:1", fromAgent: true, note: "x" }), (e) => e.code === "MAINTAINER_ONLY");
+  decisions.recommend(dir, d.id, "reply", { why: "needs data", by: "supervisor:1" });
   assert.equal(decisions.readDecision(dir, d.id).status, "open");
   // An answer by a login outside the maintainers is rejected and reopens the decision.
   decisions.decide(dir, d.id, "reply", { by: "mallory", note: "do it" });
