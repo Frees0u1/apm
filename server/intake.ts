@@ -827,7 +827,10 @@ export function createIntake(deps: IntakeDeps) {
       const row = rowOf(id);
       if (row.status !== "failed") return;
       await hold(id, async () => {
-        const got = row.agentId ? await fresh(api, row.agentId) : null;
+        let got = row.agentId ? await fresh(api, row.agentId) : null;
+        // A row without an agent is a Retry that could not start one: its reason sits on the newest saved attempt, which sets the next number.
+        const newest = got ? undefined : newestAttempts(await agentsOf(api, row.repo), row.repo).get(id);
+        if (newest) got = await fresh(api, newest.agent.id);
         const meta = got?.meta ?? null;
         if (meta?.cleared) return;
         if (row.retry === "github" && got && meta?.draft) return guarded(got.h, meta, () => file(got.h, meta, meta.draft!, meta.draftTurnId ?? null))();
@@ -866,6 +869,11 @@ export function createIntake(deps: IntakeDeps) {
         if (newest) {
           const { meta } = newest;
           if (!meta.failed && !meta.fileError) { refused = "This request is no longer failed"; return; }
+          // A create that failed on the wire may have made the issue: Clear must not hide it. Retry records it.
+          if (!meta.failed) {
+            const filed = await findFiled(meta).catch((e: Error) => e);
+            if (filed) { refused = filed instanceof Error ? `Couldn't check GitHub before clearing: ${filed.message.split("\n")[0]}` : `This request was filed as #${filed.number}. Retry records it.`; return; }
+          }
           const h = api.agents.ref(newest.agent);
           meta.cleared = true;
           try {

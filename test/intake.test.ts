@@ -874,3 +874,53 @@ test("Clear: a GitHub filing failure clears without refiling, and a failed save 
   assert.equal(s.intake.rows().length, 0);
   assert.equal(posts(s.calls).length, 1, "only the failed create; Clear posts nothing");
 });
+
+test("Clear refuses a request whose failed create already made the issue, and says which", async () => {
+  let made = false;
+  const s: ReturnType<typeof setup> = setup({
+    script: (a) => { a.entries = [say("t1", answer())]; },
+    gh: (args, input) => {
+      if (!args.includes("POST") || made) return undefined;
+      made = true;
+      const b = JSON.parse(input!);
+      s.issues.set(300, { number: 300, state: "open", title: b.title, body: b.body, html_url: "u", labels: [], type: null });
+      throw new Error("HTTP 502: Bad Gateway");
+    },
+  });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  await assert.rejects(s.intake.confirm(s.paseo, ID), /502/);
+  await assert.rejects(s.intake.clear(s.paseo, ID), /filed as #300/);
+  assert.equal(s.intake.rows()[0].status, "failed");
+  assert.ok(!s.created[0].meta.cleared);
+  // Retry records the issue instead of making a second one.
+  await s.intake.retry(s.paseo, ID);
+  await s.drain();
+  assert.equal(s.intake.rows()[0].number, 300);
+});
+
+test("a Retry after one that could not start gets the next attempt number, so Clear and a restart see one newest attempt", async () => {
+  const modes = structuredClone(MODES_NO_AGENT);
+  const s = setup({ modes, script: (a) => { a.entries = [tool("t1", "Read")]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  await s.intake.retry(s.paseo, ID);
+  await s.drain();
+  assert.equal(s.created.length, 2, "attempt 2 started and failed");
+  modes.claude = [{ id: "auto", colorTier: "moderate" }];
+  await s.intake.retry(s.paseo, ID);
+  await s.drain();
+  assert.equal(s.created.length, 2, "attempt 3 could not start");
+  assert.equal(s.intake.rows()[0].agentId, null);
+  modes.claude = [{ id: "plan", colorTier: "planning" }];
+  await s.intake.retry(s.paseo, ID);
+  await s.drain();
+  assert.equal(s.created.length, 3);
+  assert.equal(s.created[2].meta.attempt, 3);
+  await s.intake.clear(s.paseo, ID);
+  assert.equal(s.created[2].meta.cleared, true);
+  const again = setup();
+  for (const a of s.agents.values()) again.agents.set(a.id, a);
+  await again.intake.reconcile(again.paseo);
+  assert.equal(again.intake.rows().length, 0);
+});
