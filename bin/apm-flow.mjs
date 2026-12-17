@@ -46,7 +46,7 @@ import { repoSlug, stateDir } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, exportState, filesState, stateOf, listWaits, dispatchStatus, formatDecisions, formatStatusSections, normalizeQueued, recentPromotions } from "../workflow/lib/engine/cli.mjs";
+import { attentionRuns, cliEngine, exportState, filesState, stateOf, listWaits, dispatchStatus, formatDecisions, formatStatusSections, queuedList, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { sayCommand } from "../workflow/lib/engine/relay.mjs";
@@ -1225,7 +1225,7 @@ async function main() {
       const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
       const runs = listEngineRuns(dir);
       const rawQueued = readQueue(dir);
-      const queued = normalizeQueued(rawQueued);
+      const queued = queuedList(dir);
       const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), runs, queued: rawQueued, bindings: listBindings(filesState(dir)), reviews: (pr) => readReview(filesState(dir), pr) ?? null, paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.configuredSupervisorMode(() => config, dir)), waits: listWaits(dir), supervisorMode: engineDecisions.configuredSupervisorMode(() => config, dir) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
