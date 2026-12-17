@@ -56,7 +56,7 @@ import { briefSupervisor, brokerSupervisor, findSupervisor } from "./supervisor-
 import { updateWatch } from "./watch.mjs";
 import { INCOMPATIBLE_STATE_VERSION, STATE_VERSION, upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
-import { askStep, authorizedMaintainer, settleAsks, stageAcceptStep } from "./asks.mjs";
+import { askStep, authorizedMaintainer, handbackHold, isHandbackCard, postQueuedEvent, settleAsks, stageAcceptStep } from "./asks.mjs";
 import { quotaWaitStep } from "./quota-waits.mjs";
 import { workStep } from "./work.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
@@ -710,7 +710,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
   // Queued implementer follow-ups (`apm-flow start`, a resumed hard off) go to their inbox too, unless their work closed.
   const queued = (engine.dryRun ? jobs.map((j) => ({ key: jobKey(j), job: j })) : readQueue(engineState(engine))).filter((entry) => {
     if (!toInbox(entry.job) || (snap && openTarget(entry.job, snap, engine.config).gone)) return true;
-    postEvent(engine.state, entry.job.issue, eventFromJob(entry.job), now);
+    postQueuedEvent(engine, entry.job, now);
     done.add(entry.key);
     return false;
   });
@@ -805,13 +805,13 @@ async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = eng
       if (!turnOver(r)) continue;
       b = endTurn(engine.state, b.issue, b.turn.run, r?.result?.status ?? r?.state ?? "missing", now) ?? b;
     }
-    if (b.stall || b.paused || b.wait || !b.inbox.length || (b.inbox.every((e) => e.source !== "maintainer") && openDecisions(engineState(engine)).some((d) => d.kind === "ask" && d.target === `issue-${b.issue}`))) continue;
+    if (b.stall || b.paused || b.wait || !b.inbox.length || openDecisions(engineState(engine)).some((d) => d.kind === "ask" && d.target === `issue-${b.issue}` && (isHandbackCard(d) || b.inbox.every((e) => e.source !== "maintainer")))) continue;
     if (snap && !snap.issues.some((i) => i.number === b.issue)) continue; // closed: stopClosedWork unbinds it
     const prObj = snap ? snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue)) ?? null : undefined;
     const head = prObj?.headRefOid ?? null;
     const plan = planTurn(b, head);
     if (plan.stale.length) b = dropStale(engine.state, b.issue, plan.stale.map((e) => e.key), now) ?? b;
-    if (!plan.events.length) continue;
+    if (!plan.events.length || handbackHold(engine, snap, out, b, prObj, plan, now)) continue;
     const dropped = await discardClosedSyncMainTurn(engine, b, plan, prObj, head, now);
     if (dropped) {
       out.dropped.push(dropped);
