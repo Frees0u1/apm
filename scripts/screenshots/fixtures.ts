@@ -65,9 +65,11 @@ function statsFixture() {
 }
 
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
-// quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out).
+// quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
+// repos (two repositories: the title is a picker; the engine feeds answer the same for both).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
-export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : [REPO] });
+export const REPO2 = "acme/docs-site";
+export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : scenario === "repos" ? [REPO, REPO2] : [REPO] });
 const out = {
   [whoami.name]: { user: "maintainer", error: null },
   [listRepos.name]: { repos: [] },
@@ -127,6 +129,15 @@ const out = {
   },
 } as Record<string, unknown>;
 const board = (method: string) => method === boardIssues.name || method === boardPrs.name;
+// The second repository's own cards, so the picker has something to switch to.
+if (scenario === "repos") {
+  const docs = (number: number, title: string, state: string) => ({ ...issue(number, title, state), repo: REPO2, url: `https://github.com/${REPO2}/issues/${number}` });
+  const issues = out[boardIssues.name] as { issues: object[]; repoStates: Record<string, string[]> };
+  issues.issues.push(docs(11, "Document the merge queue", "Working"), docs(12, "Fix the install guide links", "PendingReview"), docs(13, "Translate the quick start", "Backlog"));
+  issues.repoStates[REPO2] = DEFAULT_STATES;
+  const prs = out[boardPrs.name] as { prs: object[] };
+  prs.prs.push({ ...pr(21, "Docs: describe the merge queue", "review"), repo: REPO2, url: `https://github.com/${REPO2}/pull/21` });
+}
 
 // The APM view: what the four subscriptions push and what the webhook status says, relative to now so ages read
 // the same whenever the page is rendered. Parsed by the contracts the server and client share. Only contracts that

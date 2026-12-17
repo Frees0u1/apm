@@ -12,7 +12,7 @@ import {
 import { useUserRefresh } from "./refresh";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format";
-import { Banner, Btn, Empty, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Segmented, Sheet, Skeleton, TABULAR, useUi, Press } from "./kit";
+import { Banner, Btn, Empty, MONO, msg, SettingGroup, SettingInput, SettingRow, Segmented, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
 import { flowSummary, layoutFlow, ribbonPath } from "./permission-flow";
 import { kpiScaled, kpis, kpiText, statsState, trendPath, type Kpi } from "./stats-kpis";
@@ -46,11 +46,11 @@ const WINDOW_OPTIONS: { value: StatsWindow; label: string }[] = [
 
 /* ---------- The Stats view ---------- */
 
-export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w: StatsWindow): void; repo: string; onRepo(r: string): void; onOpenSettings(): void }) {
+// The repository comes from the Board title (docs/design.md 2.1): this view has no picker of its own.
+export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: StatsWindow): void; onOpenSettings(): void }) {
   const { c, compact } = useUi();
   const fetch = useRpc(agentStats);
-  const [picking, setPicking] = useState(false);
-  const repo = p.repos.includes(p.repo) ? p.repo : p.repos[0];
+  const repo = p.repo;
   const q = useQuery({
     queryKey: [...STATS_KEY, repo, p.window],
     // The view shows no issue rows, so it asks for none and the server reads no issue titles.
@@ -124,13 +124,6 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
             <View style={{ width: compact ? "100%" : 264 }}>
               <Segmented options={WINDOW_OPTIONS} value={p.window} onChange={p.onWindow} a11y="Window" />
             </View>
-            {p.repos.length > 1 ? (
-              <Press accessibilityRole="button" accessibilityLabel={`Repository: ${repo}. Change`} onPress={() => setPicking(true)}
-                style={{ minHeight: 32, paddingHorizontal: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
-                <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>{repo}</Text>
-                <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-              </Press>
-            ) : null}
             <View style={{ flex: 1 }} />
             {shown || updating ? (
               <Text aria-live="polite" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{updating ? "Updating…" : `Updated ${age(shown!.computedAt)} ago`}</Text>
@@ -139,9 +132,6 @@ export function StatsView(p: { repos: string[]; window: StatsWindow; onWindow(w:
           {content}
         </View>
       </ScrollView>
-      <Sheet title="Repository" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
-        {p.repos.map((r) => <PickRow key={r} label={r} current={r === repo} onPress={() => { setPicking(false); p.onRepo(r); }} />)}
-      </Sheet>
     </View>
   );
 }
