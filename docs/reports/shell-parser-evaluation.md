@@ -71,7 +71,7 @@ Each cell is what the parser returns. `null (ask)` means the broker asks today.
 3. A command whose program name is not a literal word: `ask`.
 4. Treat a here-document without its end marker as `ask`. The three packages accept it. The current parser refuses it.
 
-**Observation on the current parser.** It returns a tree for an unterminated backtick. A real shell reports an error. I did not check what the broker does with that tree. It may be handled by a later layer. File it as a separate check if the maintainer wants it.
+**Observation on the current parser.** It returns a tree for an unterminated backtick, where a real shell reports an error. I checked what the broker does with it: `apm-flow permissions explain implementer 'ls `gh pr merge 1'` gives `ask` (rule `needs:command/ls`), and the unit is marked as an unreadable substitution. The broker does not allow it, so this is not a fail-open.
 
 ## Deny cases
 
@@ -95,7 +95,7 @@ The test for each line: judge every unit on its own with `explain`, using the un
 | Cause | Lines | What stops them |
 |---|---|---|
 | Rule only (the parser reads the line) | 14 | `sed -i` (3 lines, one of them with a `cat >>` heredoc), `uniq` and `sleep` (supervisor), `ln -s` with `cd ..`, supervisor `jq`, `wc` and `apm-flow` calls on files in `/tmp` (5 lines), absolute-path `node` for a skill script with a `file://` URL (3 lines) |
-| Both (the parser fails and a unit asks) | 11 | `cd ..` or `cd ../..` (6 lines), `md5`, `cmp` and `[` (2 lines), `ffmpeg` with `$VAR` (4 lines), absolute-path `node` and `sed` with `$VAR` (1 line), `npm` with an unquoted `$m` or a `$([ ... ])` argument (2 lines), subshell with a background job and `npm test` (1 line), a `gh issue create` with a long body (1 line). Some lines count in two groups. |
+| Both (the parser fails and a unit asks) | 11 | One row per line, so the sum is checkable: (1) subshell with a background job and `npm test`; (2) absolute-path `node` and `sed` with `$VAR`; (3) `npm` with an unquoted `$m`; (4) `npm` with a `$([ ... ])` argument; (5) `cd ..`, `md5`, `cmp`; (6) `cd ..` and `[`; (7) to (10) four `ffmpeg` lines with `$VAR` and `cd ..`; (11) `gh issue create` with a long body. 14 + 11 + 1 = 26. |
 | Parser only | 1 | a nested `for` loop with `$(basename $f)` in the argument |
 
 **A perfect parser settles 1 line of 26.** Two more lines may depend only on variables that the loop unroller could resolve (a loop over `"" "--motion reduce"` with an unquoted `$m`, and an `npm run screenshots` call with a `$([ ... ] && echo ...)` argument). So the upper bound is 3 of 26, and 4 if the line with the background subshell is counted. Even then the new parser must be paired with a unit-level rule.
