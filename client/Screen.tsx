@@ -848,7 +848,7 @@ function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent
   useEffect(() => {
     if (needs.nonce) scroller.current?.scrollTo({ y: needsY.current, animated: !reduceMotion });
   }, [needs.nonce, reduceMotion]);
-  const pad = compact ? 12 : 16;
+  const pad = compact ? space[3] : space[4];
   let body: ReactNode;
   if (q.isLoading) body = <View style={{ padding: pad, gap: space[2] }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
   else if (!q.data) body = null;
@@ -1305,7 +1305,7 @@ function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
     mut.mutate(parsed.data);
   };
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: compact ? 96 : 48, paddingHorizontal: space[4], paddingBottom: space[6] }}> {/* eslint-disable-line apm/no-style-literal -- the form sits below the fixed header: its own offset, not a gap */}
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: compact ? space[7] * 3 : space[7] + space[4], paddingHorizontal: space[4], paddingBottom: space[6] }}>
       <Animated.View style={[enter.style, { width: "100%", maxWidth: 420, alignSelf: "center", gap: space[4] }]}>
         <ApmLockup width={168} />
         <Text accessibilityRole="header" style={{ fontSize: type.heading.fontSize, fontWeight: "600", color: c.foreground }}>Choose a repository</Text>

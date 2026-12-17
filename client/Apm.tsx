@@ -667,7 +667,7 @@ function Runs({ data, me, onOpen, more }: { data: RunRow[] | null; me: string | 
       {!rows.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{filter === "attention" ? "No run needs attention." : filter === "active" ? "No run is active." : "No runs in the last 24 hours."}</Text> : (
         <Group>
           {compact ? null : (
-            <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingVertical: space[2], paddingLeft: space[4] + 36 + space[3] }}> {/* eslint-disable-line apm/no-style-literal -- 36 is the width of the mark the text lines up with */}
+            <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingVertical: space[2], paddingLeft: space[4] + space[7] + space[1] + space[3] }}>
               {head("Run", 3)}{head("Provider", 2)}{head("State", 2)}{head("Age", 1)}{head("Started by", 1.4)}
             </View>
           )}

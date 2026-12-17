@@ -108,7 +108,6 @@ function ModeTag({ lamp, label, onNow }: { lamp: string; label: string; onNow?()
   return <Press accessibilityRole="button" accessibilityLabel={`${label}. Back to now`} onPress={onNow} hitSlop={6} style={look}>{body}</Press>;
 }
 
-/* eslint-disable apm/no-style-literal -- the drawn factory scene (lamps and rivets): shapes sized to the drawing, not to the UI scale */
 // An indicator lamp. `glow` lights it (a soft halo); unlit lamps are flat.
 function Lamp({ color, size, glow = false }: { color: string; size: number; glow?: boolean }) {
   return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color, boxShadow: glow ? `0 0 ${size}px ${color}` : undefined }} />;
@@ -119,14 +118,12 @@ function Rivets() {
   return (
     <>
       {[[4, 4], [4, null], [null, 4], [null, null]].map(([l, t], n) => (
-        <View key={n} pointerEvents="none" style={{ position: "absolute", width: 4, height: 4, borderRadius: 2, backgroundColor: F.edge,
+        <View key={n} pointerEvents="none" style={{ position: "absolute", width: 4, height: 4, borderRadius: radius.pill, backgroundColor: F.edge,
           ...(l === null ? { right: 4 } : { left: l }), ...(t === null ? { bottom: 4 } : { top: t }) }} />
       ))}
     </>
   );
 }
-
-/* eslint-enable apm/no-style-literal */
 
 // The control booth: the engine's lamp and word, its facts, and the robots that work for the whole repository (setup).
 function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: CardAgent[]; loading: boolean; error: boolean }) {

@@ -197,7 +197,6 @@ The kit components use these tokens at the values they rendered before. Values o
 **No style literals.** In `client/`, every `borderRadius` (and its corner variants), `fontSize`, `lineHeight`, `gap`, `rowGap`, `columnGap`, `padding*` and `margin*` comes from `client/tokens.ts`. The lint rule `apm/no-style-literal` fails on any other number than 0, also inside a branch of a conditional or added to a token (`space[2] + 2`). A ratio such as `size / 2` passes. `client/tokens.ts` is the one exempt file. A value that is off the scale for a reason keeps its literal with `// eslint-disable-line apm/no-style-literal -- <reason>` (or a disable and enable pair around a drawn part). A value off the scale was moved to the nearest token, the smaller one on a tie (6 and 10 became 4 and 8). The one extra token is `optical` (2 px), a separate export so that `space` keeps its seven steps. The kinds of exception:
 
 - A size the platform fixes: the 16 px input font on compact (`INPUT_FONT_COMPACT` in `client/kit.tsx`; a smaller one makes iOS Safari zoom on focus).
-- An offset that lines up with another element: the 36 px mark in an APM row and the form's offset below the fixed header.
 - The drawn scene of the Agents tab (`client/AgentsLine.tsx`): floor, lanes, crates and robots. Its booth, log and replay bar use tokens.
 - Shapes cut from a ratio, such as the avatar corners and a circle (`radius.pill`).
 
