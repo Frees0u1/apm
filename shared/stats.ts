@@ -26,9 +26,19 @@ const permissionRate = z.object({
   requests: z.number(), rule: z.number(), denied: z.number(), pending: z.number(), unattended: z.number(), manual: z.number(),
   manualRate: z.number().nullable(), runs: z.number(), manualRuns: z.number(), runRate: z.number().nullable(),
 });
+// Where each request ended (docs/design.md 8.3): whitelist + blacklist + escalated = requests, and the escalated figures
+// (autopilot, human, later, unrecorded) add up to escalated. Absent from an older CLI.
+export const permissionFlowSchema = z.object({
+  requests: z.number(), whitelist: z.number(), blacklist: z.number(), escalated: z.number(), autopilot: z.number(),
+  human: z.object({ once: z.number(), always: z.number(), denied: z.number(), answered: z.number(), advance: z.number() }),
+  later: z.object({ allowed: z.number(), denied: z.number() }),
+  unrecorded: z.object({ closed: z.number(), open: z.number() }),
+});
+export type PermissionFlow = z.infer<typeof permissionFlowSchema>;
 export const permissionStatsSchema = z.object({
   from: z.string().nullable(),
   total: permissionRate,
+  flow: permissionFlowSchema.nullable().optional(),
   byDay: z.array(permissionRate.extend({ day: z.string() })),
   byRole: z.array(permissionRate.extend({ role: z.string() })),
   top: z.array(z.object({ command: z.string(), count: z.number(), example: z.string() })),
