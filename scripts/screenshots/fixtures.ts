@@ -22,7 +22,7 @@ function statsFixture() {
     requests, rule: requests - manual - 1, denied: 1, pending: manual - 1, unattended: 1, manual,
     manualRate: requests ? manual / requests : null, runs, manualRuns, runRate: runs ? manualRuns / runs : null,
   });
-  const roles = [row("overseer", 6, 20), row("implementer", 14, 89.9), row("verifier", 9, 31.5)];
+  const roles = [row("supervisor", 6, 20), row("implementer", 14, 89.9), row("verifier", 9, 31.5)];
   return {
     status: "ok", checkout: "/work/widgets", computedAt: new Date().toISOString(), since: "2026-12-04T00:00:00Z",
     totals: row("total", 29, 141.4), byRole: roles,
@@ -168,6 +168,9 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
       }],
       input: { questions: [] },
     },
+  }, {
+    run: "supervisor", request: "q-sup", role: "supervisor", provider: "claude", model: null,
+    ref: null, agentId: "agent-o", subject: "git fetch origin", rule: "policy:default-deny", pattern: "git fetch *", at: ago(2 * minute),
   }],
   error: null,
   decisions: [{
@@ -178,17 +181,17 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
       { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
       { id: "drop", label: "Give up", effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
     ],
-    recommendation: { option: "alias", why: "the two outside callers keep working", by: "implementer", at: ago(6 * minute) },
+    recommendation: { option: "alias", why: "the two outside callers keep working", by: "supervisor", at: ago(5 * minute) },
   }, {
-    id: "d-8", kind: "stalled", title: "Fix flaky startup test", question: "The implementer working on #71 \"Fix flaky startup test\" stopped: ended without a report.",
+    id: "d-8", kind: "stalled", title: "Fix flaky startup test", question: "The implementer stopped: ended without a report.",
     facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1", denials: [{ shape: "git fetch", rule: "policy:read-only/no-git" }] } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
     options: [{ id: "retry", label: "Retry", effect: "resumes the current session on claude/sonnet for #71 to try again" }, { id: "hold", label: "Park it", effect: "pauses #71 so nothing runs on it until you release it (or until a chosen signal fires)" }], recommendation: null,
   }, {
-    id: "d-9", kind: "rule-gap", title: "implementer: git fetch", question: "implementer was denied `git fetch` 3 times in the last 24h (policy:default-deny). Allow `git fetch *` for implementer?",
+    id: "d-9", kind: "rule-gap", title: "implementer: git fetch", question: "Denied 3 times in the last 24h (policy:default-deny). Allow `git fetch *`?",
     facts: null, ref: null, run: null, agentId: null, at: ago(12 * minute), maintainerOnly: true,
     context: { role: "implementer", shape: "git fetch", pattern: "git fetch *", count: 3, rule: "policy:default-deny" },
     options: [
-      { id: "allow", label: "Allow", effect: "Add a permission grant for implementer: `git fetch *`" },
+      { id: "allow", label: "Allow", effect: "Add this permission grant" },
       { id: "ignore", label: "Ignore", effect: "Close and suppress reopening for 24h" },
     ],
     recommendation: null,

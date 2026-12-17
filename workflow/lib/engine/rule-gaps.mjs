@@ -84,9 +84,9 @@ export function openRuleGapDecisions(engine, now = engine.now()) {
       key,
       maintainerOnly: true,
       title: `${role}: ${shape}`,
-      question: `${role} was denied \`${shape}\` ${eligible.length} times in the last ${windowSpec} (${latestRule}). Allow \`${pattern}\` for ${role}?`,
+      question: `Denied ${eligible.length} times in the last ${windowSpec} (${latestRule}). Allow \`${pattern}\`?`,
       options: [
-        { id: "allow", label: "Allow", effect: `Add a permission grant for ${role}: \`${pattern}\`` },
+        { id: "allow", label: "Allow", effect: "Add this permission grant" },
         { id: "ignore", label: "Ignore", effect: `Close and suppress reopening for ${windowSpec}` },
       ],
       context: { role, shape, pattern, count: eligible.length, rule: latestRule, windowMs },

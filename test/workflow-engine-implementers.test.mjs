@@ -522,7 +522,7 @@ test("decisions: a stalled implementer gets a stalled decision; the overseer's r
   assert.equal(d.facts.proposed, d.facts.original, "retry stays on the pinned model");
   assert.match(d.facts.quota, /available/);
   assert.equal(d.title, "Issue 12");
-  assert.match(d.question, /The implementer working on #12 "Issue 12" stopped:/);
+  assert.match(d.question, /^The implementer stopped:/);
   assert.match(d.options[0].effect, /resumes the current session .* for #12 to try again/);
   assert.doesNotMatch(d.options[0].effect, /turn budgets start over/);
   setMode(dir, "autopilot");

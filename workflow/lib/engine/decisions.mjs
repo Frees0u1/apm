@@ -82,6 +82,9 @@ export const failureText = (f) => [
   f.report ? `report comment ${f.report}` : null,
 ].filter(Boolean).join("; ");
 
+// The decision's target as the brief and the history name it: the ref, then its quoted title.
+export const decisionTarget = (d) => (d.title ? `${where(d.ref)} "${d.title}"` : where(d.ref));
+
 // The brief the engine sends the supervisor (and `apm-flow decide list` prints): what happened, the facts, each option
 // with its effect, the supervisor's recommendation, and the command.
 export function describeDecision(d) {
@@ -96,7 +99,7 @@ export function describeDecision(d) {
   const rec = d.recommendation ? ` The supervisor recommends ${d.recommendation.option}: ${d.recommendation.why}.` : "";
   const who = d.maintainerOnly ? " Maintainer only; the supervisor may recommend with `apm-flow decide recommend " + d.id + " <option> --why <text>`."
     : d.options.some((o) => o.maintainerOnly) ? " Options marked maintainer only are the maintainer's; the supervisor may recommend one with `apm-flow decide recommend " + d.id + " <option> --why <text>`." : "";
-  const target = d.title ? `${where(d.ref)} "${d.title}"` : where(d.ref);
+  const target = decisionTarget(d);
   return `Decision ${d.id} (${d.kind}, ${target}): ${d.question}${facts}${failure} Options: ${options}.${rec}${who} Answer with \`apm-flow decide ${d.id} <${d.options.map((o) => o.id).join("|")}> [--note ...]\`.`;
 }
 
@@ -117,20 +120,26 @@ const openOne = (state, id) => {
 // `on` ({ signal, target }, subscription.mjs) makes a `subscribable` option wait for that signal: the engine carries the
 // option out when it holds. The release retries the work, so an agent may not set it while the decision's `retry`
 // option is the maintainer's.
+// What follows "<subject> is maintainer-only:" when `by` is no maintainer; no login at all means gh is not signed in.
+const notMaintainer = (by, maintainers) =>
+  !maintainers.length ? "the configured maintainers could not be read (fix the config)" : by ? `"${by}" is not in configured maintainers (${maintainers.join(", ")})` : `no GitHub login: sign in with gh as one of the configured maintainers (${maintainers.join(", ")})`;
+
 export function decide(st, id, option, { note = null, by = null, fromAgent = false, on = null, overseerMode = "on", maintainers = null, now = Date.now() } = {}) {
   const state = stateOf(st);
   return state.lock("decisions", () => {
     const d = openOne(state, id);
-    const checkMaintainer = Array.isArray(maintainers) && maintainers.length > 0;
+    // null skips the check (an engine-internal caller); a list, even an empty one the CLI passes when the config cannot
+    // be read, is enforced: nobody is a maintainer then.
+    const checkMaintainer = Array.isArray(maintainers);
     if (d.maintainerOnly) {
       if (fromAgent) throw err(`decision ${id} is maintainer-only and cannot be answered by an agent; recommend an option instead`, "MAINTAINER_ONLY");
-      if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`decision ${id} is maintainer-only: "${by ?? ""}" is not in configured maintainers (${maintainers.join(", ")})`, "MAINTAINER_ONLY");
+      if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`decision ${id} is maintainer-only: ${notMaintainer(by, maintainers)}`, "MAINTAINER_ONLY");
     }
     if (fromAgent && overseerMode !== "on") throw err(`the supervisor is ${overseerMode === "off" ? "idle" : "in copilot mode"}: only the maintainer answers decisions`, "OVERSEER_OFF");
     const o = optionOf(d, option);
     if (o.maintainerOnly) {
       if (fromAgent) throw err(`option ${o.id} of decision ${id} is the maintainer's (it starts a new agent or gives the work up); recommend it instead`, "MAINTAINER_ONLY");
-      if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`option ${o.id} of decision ${id} is maintainer-only: "${by ?? ""}" is not in configured maintainers (${maintainers.join(", ")})`, "MAINTAINER_ONLY");
+      if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`option ${o.id} of decision ${id} is maintainer-only: ${notMaintainer(by, maintainers)}`, "MAINTAINER_ONLY");
     }
     if (o.needsNote && !String(note || "").trim()) throw err(`option ${o.id} of decision ${id} needs the answer in --note`, "NOTE_REQUIRED");
     let sub = null;
@@ -143,7 +152,7 @@ export function decide(st, id, option, { note = null, by = null, fromAgent = fal
       }
       if (d.options.some((x) => x.id === "retry" && x.maintainerOnly)) {
         if (fromAgent) throw err(`decision ${id}: --on releases the hold into a retry that starts a new agent, which is the maintainer's; recommend instead`, "MAINTAINER_ONLY");
-        if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`decision ${id}: --on releases the hold into a maintainer-only retry: "${by ?? ""}" is not in configured maintainers (${maintainers.join(", ")})`, "MAINTAINER_ONLY");
+        if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`decision ${id}: --on releases the hold into a maintainer-only retry: ${notMaintainer(by, maintainers)}`, "MAINTAINER_ONLY");
       }
     }
     const next = { ...d, status: "answered", answer: { option: o.id, note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), ...(sub ? { on: { signal: sub.signal, target: sub.target } } : {}), at: new Date(now).toISOString(), applied: null } };

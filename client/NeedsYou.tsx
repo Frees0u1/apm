@@ -1,17 +1,48 @@
 // Needs you (docs/design.md 9.3.1): the cards at the top of the Reviews tab. It reads nothing itself: the Reviews tab hands it
 // one inbox and engine status per repository, and every action is an RPC that names the card's own repository.
 import { useRpc } from "@getpaseo/plugin/client";
-import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useState, type ReactNode } from "react";
-import { Text, View } from "react-native";
-import { ago, decideRpc, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
+import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Animated, Text, View } from "react-native";
+import { actorText, ago, decideRpc, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
 import { Group, Meta, Row, Title, useAct } from "./Apm";
 import { Btn, InlineError, MONO, Skeleton, useUi } from "./kit";
+import { reduced, springTo, useAnimatedValue } from "./motion";
+import { bubbleColors, recAttribution, recKey, recOptionLabel, type Rec } from "./recommendation";
 import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
 const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota", "rule-gap": "Rule gap" };
+
+// The recommendation of a decision card: a callout apart from the question and the option effects, with the recommended
+// option as a chip. It springs in when a recommendation appears or changes (never on an unchanged refresh); Reduce Motion keeps only the fade.
+function RecommendationBubble({ rec, options }: { rec: Rec; options: readonly { id: string; label: string }[] }) {
+  const { c, reduceMotion } = useUi();
+  const col = useMemo(() => bubbleColors(c), [c]);
+  const progress = useAnimatedValue(0);
+  const id = recKey(rec);
+  useEffect(() => {
+    progress.setValue(0);
+    springTo(progress, 1, "glide");
+    return () => progress.stopAnimation();
+  }, [id, progress]);
+  const dy = reduced("translate", reduceMotion) ? 0 : 6;
+  return (
+    <Animated.View accessible accessibilityLabel={`${recAttribution(rec.by)} ${recOptionLabel(options, rec.option)}${rec.why ? `: ${rec.why}` : ""}`}
+      style={{ opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) }],
+        marginVertical: space[1], padding: space[3], gap: space[2], borderRadius: radius.panel, borderWidth: 1, borderLeftWidth: 3, borderColor: col.border, backgroundColor: col.bg }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+        <Icon name="Sparkles" size={14} color={col.icon} />
+        <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: col.muted }}>{recAttribution(rec.by)}</Text>
+        <View style={{ flexShrink: 1, paddingHorizontal: space[2], paddingVertical: 2, borderRadius: radius.panel, backgroundColor: col.chipBg }}>
+          <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: col.chipText }}>{recOptionLabel(options, rec.option)}</Text>
+        </View>
+      </View>
+      {rec.why ? <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: col.text }}>{rec.why}</Text> : null}
+    </Animated.View>
+  );
+}
 
 export type NeedsSource = { repo: string; inbox: Inbox | null; error?: string | null };
 type NeedsCard = { src: NeedsSource; it: InboxItem };
@@ -51,7 +82,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
     const tagged = (meta: string) => (multi ? [repo, meta].filter(Boolean).join(" · ") : meta);
     if (it.kind === "permission") {
       const q = it.ask;
-      const who = `${refText(q.ref, q.role)} ${q.role}`;
+      const who = actorText(q.ref, q.role);
       if (q.kind === "question" || q.rule === "question" || Boolean(q.question?.questions?.length)) {
         const questions = q.question?.questions?.length
           ? q.question.questions
@@ -199,9 +230,9 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
         void a.act(key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`);
       };
       const role = d.context?.role ?? null;
-      const refLabel = [refText(d.ref, role ?? undefined), d.title ?? null].filter(Boolean).join(" ");
+      const refLabel = [d.ref?.pr || d.ref?.issue ? refText(d.ref, role ?? undefined) : null, d.title ?? null].filter(Boolean).join(" ");
       const who = d.kind === "ask"
-        ? (d.title ? `${refLabel} · ${role ?? "worker"} asks` : `${refText(d.ref, role ?? undefined)} ${role ?? "worker"} asks`)
+        ? (refLabel ? `${refLabel} · ${role ?? "worker"} asks` : `${actorText(undefined, role ?? "worker")} asks`)
         : [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
       const idLine = [`decision ${d.id}`, d.run ? `run ${d.run}` : null].filter(Boolean).join(" · ");
       const failureLine = f?.failure ? ["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ") : null;
@@ -211,9 +242,8 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           meta={tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
           <View style={{ paddingLeft: space[7] - space[1], gap: 2 }}>
             <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
-            {d.kind === "rule-gap" && d.context?.pattern ? <Meta text={`grant pattern: ${d.context.pattern}${d.context.count ? ` · denied ${d.context.count}×` : ""}${d.context.rule ? ` (${d.context.rule})` : ""}`} /> : null}
             {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
-            {rec ? <Meta text={`${rec.by ? `${rec.by.startsWith("overseer") || rec.by.startsWith("supervisor") ? "Supervisor" : rec.by[0].toUpperCase() + rec.by.slice(1)} recommends` : "Recommended"} ${rec.option}: ${rec.why}`} /> : null}
+            {rec ? <RecommendationBubble rec={rec} options={d.options} /> : null}
             {orderedOptions.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
           </View>
           {actions(<>

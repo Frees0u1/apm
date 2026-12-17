@@ -97,6 +97,9 @@ describe("openRuleGapDecisions & applyDecision", () => {
       assert.equal(card.maintainerOnly, true);
       assert.equal(card.context.pattern, "git fetch *");
       assert.equal(card.context.count, 2);
+      assert.equal(card.title, "implementer: git fetch");
+      assert.doesNotMatch(card.question, /implementer|git fetch(?! \*)/, "role and shape are in the title; the question does not repeat them");
+      assert.ok(!card.options.some((o) => o.effect.includes("git fetch")), "the pattern is stated once, in the question");
       assert.ok(!describeDecision(card).includes("Facts:"));
 
       // A third denial does not open a duplicate card.
