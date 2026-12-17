@@ -18,7 +18,8 @@ import { dotGlob, expandLoop, inDoubleQuotes, inside, unwrapShellC } from "./she
 
 export { expandLoop };
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
-import { OPTION_ROLES } from "./report.mjs"; import { NPM_ROOT, NPM_VIEW, PASEO_READ, isQuery } from "./read-queries.mjs";
+import { OPTION_ROLES } from "./report.mjs";
+import { NPM_ROOT, NPM_VIEW, PASEO_READ, isQuery } from "./read-queries.mjs";
 import { providerFor, toolsFor } from "./providers/index.mjs";
 import { DENY_HINTS, HARMLESS_EDITOR, KIT_RULES, PROGRAM_ENV, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
 
@@ -118,8 +119,7 @@ const CLASSIFIERS = [
   [/^(cat|head|tail|wc|ls|pwd|grep|rg|stat|file|diff|sort|cut|tr|echo|basename|dirname|which|true)\b/, "read"],
   [/^cd( |$)/, "read"], // to a readable directory (the paths check below); then npm's read-only questions
   [/^npm (ls|list|explain|why)\b/, "read"],
-  [NPM_ROOT, "read"],
-  [NPM_VIEW, "read"],
+  [NPM_ROOT, "read"], [NPM_VIEW, "read"],
 ];
 // A configured verification command (config `verification`): the command alone, or `--` and `--flag [plain words]`
 // (`--open Open details`), each word relative: none starts with `/` or `-` or holds `..`, so `--out /etc` and
@@ -548,7 +548,7 @@ function classifyPart(part, ctx) {
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
   // `npm run` and the paseo and npm queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
   if (git.words.length !== part.words.length && isQuery(git.words.join(" "))) return null;
-  const c =classifyWords(git.words.join(" "), git.words.length === part.words.length ? ctx : { ...ctx, npmScripts: null }, git.words, git.words.length === part.words.length ? part.single?.map((s, i) => s || !!part.plain?.[i]) ?? null : null);
+  const c = classifyWords(git.words.join(" "), git.words.length === part.words.length ? ctx : { ...ctx, npmScripts: null }, git.words, git.words.length === part.words.length ? part.single?.map((s, i) => s || !!part.plain?.[i]) ?? null : null);
   // git run on a repository outside the worktree (`-C <dir>`, or after a `cd` out of it) may only read there: a reset,
   // commit or push would change a directory the worktree's rules never covered (a `permissions.readable` entry).
   if (c && ["git", "push"].includes(c.cap) && (ctx.leaves || (git.dir && !(ctx.worktree && inTree(git.dir, ctx))))) return null;
@@ -601,7 +601,7 @@ function classifyWords(cmd, ctx, words = null, literal = null) {
   for (const [re, cap] of CLASSIFIERS) {
     if (!re.test(cmd)) continue;
     if (re === NPM_VIEW && ctx.npmScripts?.npmrcSame !== true) return null; // the registry may come from a changed .npmrc
-    const c =cap === "gh-api" ? ghApiCap(cmd) : cap;
+    const c = cap === "gh-api" ? ghApiCap(cmd) : cap;
     if (c === "gh-read" && (GH_WEB.test(cmd) || (GH_TEMPLATE.test(cmd) && GH_ENV.test(cmd)))) return null;
     if (c === "read" && (READ_UNSAFE.test(cmd) || SORT_WRITE.test(cmd) || !pathWords(cmd, words).every((w) => readable(w, ctx)))) return null;
     return GIT_PIN.test(cmd) ? { cap: c, pin: true } : { cap: c };
