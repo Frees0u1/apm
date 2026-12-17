@@ -78,3 +78,10 @@ test("permissionFlowSchema reads a flow; permissions parse with and without one"
   assert.deepEqual(permissionFlowSchema.parse(flow()), flow());
   assert.equal(permissionFlowSchema.safeParse({ requests: 1 }).success, false);
 });
+
+test("flowPercent rounds a share and marks one under 1%", async () => {
+  const { flowPercent } = await import("../client/permission-flow.ts");
+  assert.equal(flowPercent(4839, 5569), "87%");
+  assert.equal(flowPercent(5, 5569), "<1%");
+  assert.equal(flowPercent(0, 5569), "0%");
+});
