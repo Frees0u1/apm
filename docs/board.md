@@ -2,7 +2,7 @@
 
 The board is an optional visualization of the APM delivery pipeline running in [Paseo](https://paseo.sh). You can run APM from the terminal or on a schedule and review changes directly in GitHub. See [installation](../README.md#optional-visualization) and the [plugin overview](../OVERVIEW.md).
 
-The plugin shows one lane per repository with its engine status, issues grouped by state label, a PR review list (**Needs you**, **To review**, **Agents revising**, **Merging**) with a facts-only review sheet, commit-pinned approve and design accept, an agent **Stats** view, and **New request**—all using your own `gh` login.
+The plugin shows one repository at a time, chosen in the title, with its engine status, issues grouped by state label, a PR review list (**Needs you**, **To review**, **Agents revising**, **Merging**) with a facts-only review sheet, commit-pinned approve and design accept, an agent **Stats** view, and **New request**—all using your own `gh` login.
 
 ## Screenshots
 
@@ -34,7 +34,7 @@ To add a feature:
 
 ### Engine chip and APM panel
 
-Both Tasks and Reviews show one collapsible lane per repository (in Board settings order; one section per repository on a phone). Each lane header shows the **engine chip**:
+The title names the repository the board shows. With several repositories it is a button: press it to pick another from the list. Each row shows how many items wait for you in that repository, and a dot on the title says another repository has some. Tasks, Reviews (with **Needs you** and the merge queue), Stats, APM, the Requests chip and list, and the APM pane in Settings all show that one repository. Your choice is remembered, and each open board keeps its own. A link or notification that names a configured repository selects it first. The list of repositories stays in Settings › Board. The toolbar shows the **engine chip** for it:
 
 - Engine state on this host: **Running**, **No new work**, **Draining (N left)**, **Paused**, **Paused (quota)**, **Off**, **Error**, **Supervisor missing** (in copilot mode only when an open decision is routed to the supervisor; maintainer-only quota prompts do not count), or **Not set up**.
 - Active profile, live run count, and how many items wait on you.
@@ -115,7 +115,7 @@ In the review sheet, **Revise** (not shown on your own PRs) submits a GitHub **R
 
 ### New request
 
-Tap **New request** (`+` on phone, `+ New request` on wide screens, or `/request [words]` in an agent composer, or **New request** in the rich sidebar panel), pick a **Repository**, describe what you need, and tap **Draft**. On web and desktop you can attach up to 5 images (PNG, JPEG, WebP, or GIF, 3 MB each) for the drafting agent only (never uploaded to GitHub).
+Tap **New request** (`+` on phone, `+ New request` on wide screens, or `/request [words]` in an agent composer, or **New request** in the rich sidebar panel), check the **Repository** (it starts as the one the board shows; change it to file elsewhere), describe what you need, and tap **Draft**. On web and desktop you can attach up to 5 images (PNG, JPEG, WebP, or GIF, 3 MB each) for the drafting agent only (never uploaded to GitHub).
 
 - **Drafting agent:** The sheet never reads the repository profile for this; it lists every provider on the host, ranks them by Paseo usage (90%+ goes last; unknown counts as neutral), and suggests the best one with its configured `light` tier model and low thinking. Tap the row to switch provider for that request (Settings → Requests still pins a provider/model for all requests). If an unpinned provider fails to start, the board tries the next one in the ranking.
 - The drafting agent runs in plan mode in an empty folder using the repository's `.github/ISSUE_TEMPLATE` (or kit defaults) and `intake` settings in `.github/apm.example.yml`. Nothing is filed until you confirm.
@@ -153,7 +153,7 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
   - `Working` → **Open agent**; `PendingDesign` → **Review design**; `PendingReview` → **Review**; `Blocked` → **Answer** (or **Ready** if nothing waits).
   - A `Blocked` split parent (reason `task breakdown`, set by the engine after a planner's split) stays in the `Blocked` column with a **Task breakdown** chip and `done/total` child progress read from its tracker checklist, and has no primary button and no push notification. The engine closes it when the last child closes.
   - Paused work → **Resume** (ahead of other buttons). **Pause** and **Close** sit before the primary button and call `apm.work.pause|resume|close` (`apm-flow work pause|resume|close`, see [workflow.md](workflow.md#session-recovery)); closing shows `Closing, asked by …` with no action buttons.
-- **Progress and queued jobs:** Managed PRs show a muted pipeline line (`Plan ✓ · Reviewer 1/2 · Handover #2 (self-review ✓) · Ready to approve`) with hover details; CI and the verdict are the row's own chips. Why nothing runs on a card or row is one chip, never a prose line: `Waiting for CI`, `Waiting for capacity`, `Waiting for quota`, `Held`, `Paused`, `Closing`, `Conflict` (`Conflict · queued` with an engine job waiting), `Queued`. Each has an icon and the status color, and its tooltip and accessibility label carry the full reasons (`shared/waiting.ts`; a PR conflict beats a queued job, which beats CI, and a paused or closing issue beats a queued job, which beats the Start now refusal). The chip springs in and fades out on `glide`, replays when the reason changes, and keeps only the fade under reduce motion.
+- **Progress and queued jobs:** Managed PRs show a muted pipeline line (`Plan ✓ · Reviewer 1/2 · Handover #2 (self-review ✓) · Ready to approve`) with hover details; CI and the verdict are the row's own chips. Why nothing runs on a card or row is one chip, never a prose line: `Waiting for CI`, `Waiting for capacity`, `Waiting for quota`, `Held`, `Paused` (also for a bound implementer's waiting turn that admission refused), `Closing`, `Conflict` (`Conflict · queued` with an engine job waiting), `Queued`. Each has an icon and the status color, and its tooltip and accessibility label carry the full reasons (`shared/waiting.ts`; a PR conflict beats a queued job, which beats CI, and a paused or closing issue beats a queued job, which beats the Start now refusal). The chip springs in and fades out on `glide`, replays when the reason changes, and keeps only the fade under reduce motion.
 - **Agent avatars:** PR cards and active/Working Tasks cards show provider avatars (Claude, Codex, agy, or neutral) with role badges, Docker-style names, pulsing rings while running, and dashed rings when waiting for input. Tapping an avatar opens its profile and **Open conversation** (falling back to the supervisor if the conversation is gone).
 
 <picture>

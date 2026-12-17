@@ -70,9 +70,41 @@ export const newBinding = (issue, now = Date.now()) => ({
 // Edits a binding under its mutex: fn(binding) returns the next binding, or null to write nothing. A missing binding is
 // created only when fn returns one. Returns the binding as stored.
 export function editBinding(state, issue, fn, now = Date.now()) {
-  // The interface writes nothing for `undefined`; this function's `null` means the same.
-  return state.bindings.update(issue, (cur) => fn(structuredClone(cur ?? newBinding(issue, now)), cur) ?? undefined);
+  // The interface writes nothing for `undefined`; this function's `null` means the same. An empty inbox, a stall, a pause or a wait ends a refusal:
+  // lifting one later must not bring the old reason back.
+  return state.bindings.update(issue, (cur) => {
+    const next = fn(structuredClone(cur ?? newBinding(issue, now)), cur);
+    if (next && (!next.inbox?.length || next.stall || next.paused || next.wait)) delete next.refusal;
+    return next ?? undefined;
+  });
 }
+
+// Why admission did not send the binding's waiting events: `refusal` { kind, reasons, selfClearing, at }, written by
+// dispatchTurns only when the reasons change, removed when a turn begins or the inbox empties (editBinding).
+export function setRefusal(state, issue, { kind, reasons, selfClearing }, now = Date.now()) {
+  return editBinding(state, issue, (b, cur) => {
+    const next = { kind, reasons, selfClearing: Boolean(selfClearing) };
+    const old = cur?.refusal;
+    if (!cur || (old && old.kind === kind && old.selfClearing === next.selfClearing && JSON.stringify(old.reasons) === JSON.stringify(reasons))) return null;
+    b.refusal = { ...next, at: new Date(now).toISOString() };
+    return b;
+  }, now);
+}
+export function clearRefusal(state, issue, now = Date.now()) {
+  return editBinding(state, issue, (b, cur) => { if (!cur?.refusal) return null; delete b.refusal; return b; }, now);
+}
+// The refusal that explains a binding's waiting events now, or null: not while a turn runs or the binding is stalled,
+// paused or waiting, where another cause comes first and an old reason would mislead.
+export const refusalOf = (b) => (b?.inbox?.length && !b.turn && !b.stall && !b.paused && !b.wait && b.refusal?.reasons?.length ? b.refusal : null);
+// `not sent: <reasons>[; resumes by itself]`, or null.
+export function refusalText(b) {
+  const r = refusalOf(b);
+  return r ? `not sent: ${r.reasons.join("; ")}${r.selfClearing ? "; resumes by itself" : ""}` : null;
+}
+// One queued-list entry for each binding whose events wait refused (shape of normalizeQueued in cli.mjs).
+export const refusedEntries = (bindings) => bindings.filter((b) => refusalOf(b)).map((b) => ({
+  role: "implementer", phase: b.refusal.kind ?? null, issue: b.issue, pr: b.pr ?? null, attempt: 1, at: b.refusal.at ?? null, reasons: b.refusal.reasons, selfClearing: b.refusal.selfClearing,
+}));
 
 const remember = (b, what, now, extra = {}) => {
   b.history = [...(b.history || []), { at: new Date(now).toISOString(), what, ...extra }].slice(-HISTORY_MAX);
@@ -235,6 +267,7 @@ export function beginTurn(state, issue, { run, kind, head = null, events = [], p
     if (pr && !b.pr) b.pr = pr;
     b.counts = countTurn(b.counts, events, head, 1);
     delete b.split;
+    delete b.refusal;
     b.turn = { run, kind, head, events, previousHandoverHead: b.lastHandoverHead ?? null, ...(b.handoverPending ? { handoverPending: true } : {}), at: new Date(now).toISOString() };
     remember(b, "turn", now, { run, kind, head });
     return b;
@@ -300,6 +333,19 @@ export function requeueTurn(state, run, reason, now = Date.now(), { countRecover
   }, now);
   if (stalled) recordStall(state, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, provider: b.provider ?? null, model: b.model ?? null, reason: stalled }, now);
   return b;
+}
+
+// The backend could not say whether the bound session is alive (a disconnect): the turn waits.
+export const UNKNOWN = Symbol("unknown");
+// The run of the binding's last turn before `run`, or null.
+export const lastTurnRun = (b, run) => [...(b?.history ?? [])].reverse().find((h) => h.what === "turn" && h.run !== run)?.run ?? null;
+
+// The bound agent's backend handle on this backend, or null (the binding also notes the provider and model it runs on).
+export function boundHandle(b, backend) {
+  const handle = { ...(b?.agent ?? {}) };
+  delete handle.provider;
+  delete handle.model;
+  return handle.agentId && handle.kind === backend.kind ? handle : null;
 }
 
 // Binds a (new) session to the issue: the agent (with the provider and model it runs on), and on the first binding the
@@ -424,13 +470,13 @@ export function markSplit(state, issue, pr = null, now = Date.now()) {
 
 // Stalls the binding (no turn is sent until the maintainer's next event) and records the fact in stalls.json.
 // `ask: "implementer-handoff"`: only a model change ends this stall (stalled.mjs asks for one).
-export function stallBinding(state, issue, reason, now = Date.now(), { ask = null, sessionGone = false, run = null } = {}) {
+export function stallBinding(state, issue, reason, now = Date.now(), { ask = null, sessionGone = false, notStarted = false, run = null } = {}) {
   const b = editBinding(state, issue, (b) => {
     b.stall = { reason, at: new Date(now).toISOString() };
     remember(b, "stall", now, { reason });
     return b;
   }, now);
-  recordStall(state, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, run, provider: b.provider ?? null, model: b.model ?? null, reason, ask, ...(sessionGone ? { sessionGone: true } : {}) }, now);
+  recordStall(state, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, run, provider: b.provider ?? null, model: b.model ?? null, reason, ask, ...(sessionGone ? { sessionGone: true } : {}), ...(notStarted ? { notStarted: true } : {}) }, now);
   return b;
 }
 

@@ -15,6 +15,10 @@ export const GROUPS = [
   // ── Board shell ──────────────────────────────────────────────
   { view: "Board", file: "Screen.tsx", component: "ApmScreen", controls: [["Reset APM settings", "Reset APM settings"]] },
   { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", "Refresh"], ["Settings", "Settings"], ["View tabs", "Views"]] },
+  {
+    view: "Repository title", file: "RepoTitle.tsx", component: "RepoTitle", sheets: [["Repository sheet", "Repository"]],
+    controls: [["Repository", "Repository: "], ["Repository choice", "{n ? `${r}, ${n} waiting for you` : r}"]],
+  },
   { view: "Onboarding", file: "Screen.tsx", component: "Onboarding", controls: [["Connect repository", "Connect repository"]] },
 
   // ── Tasks ────────────────────────────────────────────────────
@@ -56,7 +60,7 @@ export const GROUPS = [
   { view: "Title link", file: "Screen.tsx", component: "TitleLink", controls: [["Open", "{label}"]] },
 
   // ── Board columns ────────────────────────────────────────────
-  { view: "Columns", file: "Screen.tsx", component: "Board", controls: [["Collapse or expand repository", "{`${shut ? \"Expand\" : \"Collapse\"} ${repo}`}"], ["Column", "{col.name && col.name !== col.title ? col.name : undefined}"], ["Open repository", "Open "]] },
+  { view: "Columns", file: "Screen.tsx", component: "Board", controls: [["Column", "{col.name && col.name !== col.title ? col.name : undefined}"], ["Open repository", "Open "]] },
   { view: "Column tabs", file: "Screen.tsx", component: "Pills", controls: [["Column tab", "(no label)"]] },
 
   // ── Needs you ────────────────────────────────────────────────
@@ -109,7 +113,6 @@ export const GROUPS = [
 
   // ── APM ──────────────────────────────────────────────────────
   { view: "Engine chip", file: "Apm.tsx", component: "EngineChip", controls: [["APM status", "APM status of "], ["APM engine", "APM engine of "]] },
-  { view: "APM", file: "Apm.tsx", component: "ApmView", sheets: [["APM repository sheet", "Repository"]], controls: [["Repository", "Repository: "], ["Repository choice", "{r}"]] },
   { view: "APM row", file: "Apm.tsx", component: "Row", controls: [["Row", "{label}"]] },
   { view: "Engine banners", file: "EngineBanners.tsx", component: "EngineBanners", controls: [["Copy the fix", "Copy the fix"], ["Create new supervisor", "Create a new supervisor with autopilot rights"]] },
   {
@@ -199,8 +202,8 @@ export const GROUPS = [
 
   // ── Settings ─────────────────────────────────────────────────
   {
-    view: "Settings", file: "Screen.tsx", component: "SettingsView", sheets: [["Settings repository sheet", "Repository"]],
-    controls: [["Pane tabs", "Settings pane"], ["Repository", "Repository: "], ["Repository choice", "{r}"]],
+    view: "Settings", file: "Screen.tsx", component: "SettingsView",
+    controls: [["Pane tabs", "Settings pane"]],
   },
   { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Account", "Account"], ["gh path", "gh path"], ["Rich sidebar", "Rich sidebar"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
   {
@@ -224,10 +227,9 @@ export const GROUPS = [
 
   // ── Stats ────────────────────────────────────────────────────
   {
-    view: "Stats", file: "Stats.tsx", component: "StatsView", sheets: [["Stats repository sheet", "Repository"]],
+    view: "Stats", file: "Stats.tsx", component: "StatsView",
     controls: [
       ["Open settings", "Open Settings"], ["Window", "Window"], ["Window toggle", "{WINDOW_TEXT[next].show}"], ["Show 30 days", "{WINDOW_TEXT[\"30d\"].show}"],
-      ["Repository", "Repository: "], ["Repository choice", "{r}"],
     ],
   },
   { view: "Stats settings", file: "Stats.tsx", component: "StatsSettings", controls: [["Checkout path", "Checkout path of "]] },

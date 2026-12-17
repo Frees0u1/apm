@@ -84,7 +84,7 @@ An entry whose hold is `verifier-needs-user` or `refused` and that has an open `
 | `no-head`, `draft`, `fork`, `base` | the PR has a head, is ready for review, targets the default branch (a fork's PR is merged by hand) | no |
 | `blocked` | the maintainer answers the blocker | yes |
 | `working` | the implementer hands over | no |
-| `conflicting` | the implementer merges the default branch in and pushes (stage `waiting`; `why` is `conflicting: sync-main sent` once the event went out) | no |
+| `conflicting` | the implementer merges the default branch in and pushes (stage `waiting`; `why` is `conflicting: sync-main sent` once the event went out; `conflicting: sync-main waiting; not sent: <admit's reasons>` while the event waits in the inbox because admission refused it) | no |
 | `no-approval` | a maintainer approves this head (shown as `awaiting-approval` / `stale-approval`, only when no other hold applies) | no |
 | `reviewers` | the reviewers report and the implementer addresses their findings; `why` is the reviewer gate's text, which names admit's refusal of a queued reviewer (`reviewer not started: …`, `; resumes by itself` for a quota or timed pause, no approval hint then) | no |
 | `no-verdict` | the verifier is started and reports on this head; `why` is `verifier not started: <admit's reasons>` (with `; resumes by itself` likewise) while its job waits refused in the queue | no |
@@ -94,7 +94,7 @@ An entry whose hold is `verifier-needs-user` or `refused` and that has an open `
 | `verifier-needs-user` | the maintainer answers the verifier | yes |
 | `checks-pending`, `no-checks` | the checks finish or register | no |
 | `runtime-hold`, `paused` | the hold is lifted, dispatch resumes | no |
-| `implementer-turn`, `implementer-inbox`, `implementer-waiting`, `verifier-running` | the turn ends, the events are handled, the wait condition clears, the verifier reports | no |
+| `implementer-turn`, `implementer-inbox` (`why`: `the implementer has n event(s) waiting (<kinds>)`, then `; not sent: <admit's reasons>` with `; resumes by itself` when every reason clears by itself, from the binding's `refusal` ([engine.md](engine.md)); no such ending before the first refusal), `implementer-waiting`, `verifier-running` | the turn ends, the events are handled, the wait condition clears, the verifier reports | no |
 | `implementer-needs-user`, `implementer-paused` | the maintainer answers the implementer's question or resumes the implementer | yes |
 | `backoff` | the back-off ends | no |
 | `refused` | the branch is updated and the new head approved | stand-alone PR only |

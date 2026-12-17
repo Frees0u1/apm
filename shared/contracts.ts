@@ -152,8 +152,9 @@ export const importLegacy = (current: Settings, found: Pick<Settings, "repos" | 
   ({ ...current, ...(found && !current.repos.length ? found : {}), legacyImported: true });
 export const apmSettings = defineSettings({ id: "apm", scope: "host", version: 1, schema: settingsSchema });
 // Board view choices, kept apart from the settings the Settings form edits (docs/design.md 7.1): saving one never
-// conflicts with or resets the other. collapsed: repositories whose lane is collapsed.
-export const viewSchema = z.object({ collapsed: z.array(z.string()).default([]) });
+// conflicts with or resets the other. repo: the repository the Board shows ("" until one is chosen). A document saved
+// with the old `collapsed` key still loads: the object drops the key it no longer knows.
+export const viewSchema = z.object({ repo: z.string().default("") });
 export const apmView = defineSettings({ id: "apm-view", scope: "host", version: 1, schema: viewSchema });
 
 /* ---------- The APM status panel (docs/design.md section 9) ---------- */
