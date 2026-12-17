@@ -3,16 +3,17 @@
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, apmView, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
   MERGE_STAGE, mergePanelRows, mergeMeta, mergeStepText, mergeTitle, shortSha, supervisorStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
-  eventText, type RunDetail,
+  eventText, inboxItems, type RunDetail,
   runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { answered } from "./answered";
+import { RepoEnginesContext } from "./RepoEngines";
 import { RunningRing, VendorMark } from "./Agents";
 import { vendorOf, type Vendor } from "./vendor-icons";
 import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
@@ -97,6 +98,7 @@ export function EngineChip({ repo, onOpen, onOpenNeeds, dotOnly }: { repo: strin
   const { data, state } = useEngineStatus(repo);
   const height = compact ? 32 : 28;
   const now = useNow();
+  const inboxNow = useContext(RepoEnginesContext).get(repo.toLowerCase())?.inbox;
   if (!data) {
     if (state.status === "error") {
       return (
@@ -113,10 +115,12 @@ export function EngineChip({ repo, onOpen, onOpenNeeds, dotOnly }: { repo: strin
   const s = ENGINE[h.state];
   const word = h.state === "draining" ? `Draining (${data.counts.runs} left)` : s.word;
   const profile = compact ? null : data.panel?.profile.name;
-  const needs = data.counts.waits > 0 && !!onOpenNeeds;
+  // The cards shown in Needs you: the overlaid inbox once it is loaded, so an answered card leaves the chip at once too.
+  const waits = inboxNow && !inboxNow.error ? inboxItems(inboxNow).length : data.counts.waits;
+  const needs = waits > 0 && !!onOpenNeeds;
   return (
     <Press accessibilityRole="button" onPress={needs ? onOpenNeeds : onOpen} hitSlop={touch ? 8 : 2}
-      accessibilityLabel={`APM engine of ${repo}: ${word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${data.counts.waits} waiting on you. ${needs ? "Open what waits on you in Reviews" : "Open the APM panel"}`}
+      accessibilityLabel={`APM engine of ${repo}: ${word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${waits} waiting on you. ${needs ? "Open what waits on you in Reviews" : "Open the APM panel"}`}
       style={(st) => ({
         height, paddingHorizontal: 10, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: 6,
         backgroundColor: st.hovered || st.pressed ? c.surface2 : c.surface0,
@@ -129,9 +133,9 @@ export function EngineChip({ repo, onOpen, onOpenNeeds, dotOnly }: { repo: strin
           <View style={{ width: 1, height: 14, backgroundColor: c.border }} />
           <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{data.counts.runs}</Text>
           <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, marginLeft: -2 }}>{data.counts.runs === 1 ? "run" : "runs"}</Text>
-          {data.counts.waits ? (
+          {waits ? (
             <>
-              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusDanger, fontVariant: TABULAR }}>· {data.counts.waits}</Text>
+              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusDanger, fontVariant: TABULAR }}>· {waits}</Text>
               <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, marginLeft: -2 }}>wait</Text>
             </>
           ) : null}
@@ -833,7 +837,7 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
             return (
               <Row key={x.name} first={i === 0} icon="Cpu" vendor={vendorOf(x.name)} title={x.name} tag={w.t} tagColor={w.col} meta={meta}
                 right={<Btn kind="quiet" label={x.pause ? "Resume" : "Pause"} a11y={`${x.pause ? "Resume" : "Pause"} ${x.name}`} disabled={!!a.busy}
-                  onPress={() => { const id = answered.pause(repo, x.name, !x.pause); void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }), undefined, () => answered.drop(id)); }} />}>
+                  onPress={() => { const id = !x.pause || x.pause.provider === x.name ? answered.pause(repo, x.name, !x.pause) : undefined; /* a pool-level pause (agy:gemini under agy) is not lifted by this Resume: wait for the snapshot */ void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }), undefined, () => answered.drop(id)); }} />}>
                 {(x.quota?.windows ?? []).map((q) => (
                   <View key={q.name} style={{ gap: space[1] }}>
                     <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>
@@ -899,7 +903,7 @@ function Runtime({ repo, entries: serverEntries, error, a }: { repo: string; ent
   const now = useNow();
   // Release hides the entry and +1 h moves its expiry at once, until the engine snapshot agrees (client/answered.ts).
   useSyncExternalStore(answered.subscribe, answered.version);
-  useEffect(() => { if (serverEntries) answered.settleRuntime(repo, serverEntries); }, [repo, serverEntries]);
+  useEffect(() => { if (serverEntries) answered.settleRuntime(repo, serverEntries, error); }, [repo, serverEntries, error]);
   if (!serverEntries) return <View style={{ gap: space[2] }}><Title text="Runtime" /><Skeleton h={88} r={radius.panel} /></View>;
   const entries = answered.overlayRuntime(repo, serverEntries);
   return (

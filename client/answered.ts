@@ -1,44 +1,63 @@
 // Button answers that change engine state (a decision, permission or question card; a provider Pause / Resume; a runtime
 // Release / +1 h) are recorded here when the button is pressed and laid over the engine snapshot until the snapshot shows
-// the result (or the write was refused, or it is older than the data can lag). A snapshot that still lists an answered card
-// cannot bring it back. Pure and node-importable (no react-native), so test/answered.test.ts runs it. The issue and PR
-// writes have their own store, client/applied.ts.
+// the result (or the write was refused, or it is older than the data can lag). Pure and node-importable (no react-native),
+// so test/answered.test.ts runs it. The issue and PR writes have their own store, client/applied.ts.
+//
+// A record that the engine data has caught up with is not forgotten at once: snapshots can arrive out of order (a read that
+// started before the write can finish after a newer one), so it keeps its overlay for SETTLED_GRACE_MS, then goes. When a
+// record settles, the older records of the same item go with it: their result was skipped or overtaken.
 import type { Inbox, RuntimeEntry } from "../shared/panel.ts";
 import { APPLIED_TTL_MS } from "./applied.ts";
 
+// Longer than the server's push interval (server/apm.ts), so one late push cannot undo a settled answer.
+export const SETTLED_GRACE_MS = 30_000;
+
 type Rec =
-  | { id: number; at: number; repo: string; kind: "inbox"; key: string }
-  | { id: number; at: number; repo: string; kind: "pause"; key: string; to: boolean }
-  | { id: number; at: number; repo: string; kind: "release"; key: string }
-  | { id: number; at: number; repo: string; kind: "extend"; key: string; to: string };
+  | { id: number; at: number; repo: string; kind: "inbox"; key: string; settledAt?: number }
+  | { id: number; at: number; repo: string; kind: "pause"; key: string; to: boolean; settledAt?: number }
+  | { id: number; at: number; repo: string; kind: "release"; key: string; settledAt?: number }
+  | { id: number; at: number; repo: string; kind: "extend"; key: string; to: string; settledAt?: number };
+type NewRec = Rec extends infer R ? (R extends Rec ? Omit<R, "id" | "at" | "settledAt"> : never) : never;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 // The keys `inboxItems` gives a card (shared/panel.ts).
 const decisionKey = (id: string) => `d:${id}`;
 const askKey = (a: { run: string; request: string }) => `p:${a.run}:${a.request}`;
+const cardId = (repo: string, key: string) => `${repo.toLowerCase()}\0${key}`;
 
-export function createAnswered() {
+// `timer` is injectable so a test can fire the expiry by hand.
+export function createAnswered(timer: (f: () => void, ms: number) => void = (f, ms) => { (setTimeout(f, ms) as { unref?: () => void }).unref?.(); }) {
   let recs: Rec[] = [];
+  const failures = new Map<string, string>();
   const listeners = new Set<() => void>();
   let version = 0;
   let nextId = 1;
   const changed = () => { version++; listeners.forEach((f) => f()); };
-  const live = (r: Rec, now: number) => now - r.at < APPLIED_TTL_MS;
-  const put = (r: Rec extends infer R ? (R extends Rec ? Omit<R, "id" | "at"> : never) : never, now: number) => {
+  const visible = (r: Rec, now: number) => now - r.at < APPLIED_TTL_MS && (r.settledAt === undefined || now - r.settledAt < SETTLED_GRACE_MS);
+  // Nothing re-renders when a record only ages out, so the store announces it.
+  const later = (ms: number) => timer(() => { recs = recs.filter((r) => visible(r, Date.now())); changed(); }, ms);
+  const put = (r: NewRec, now: number) => {
     const id = nextId++;
     recs = [...recs, { ...r, id, at: now } as Rec];
+    if (r.kind === "inbox") failures.delete(cardId(r.repo, r.key));
+    later(APPLIED_TTL_MS);
     changed();
     return id;
   };
-  const of = <K extends Rec["kind"]>(kind: K, repo: string, now: number) => recs.filter((r): r is Extract<Rec, { kind: K }> => r.kind === kind && same(r.repo, repo) && live(r, now));
+  const of = <K extends Rec["kind"]>(kind: K, repo: string, now: number) => recs.filter((r): r is Extract<Rec, { kind: K }> => r.kind === kind && same(r.repo, repo) && visible(r, now));
   const paused = (repo: string, provider: string, server: boolean, now = Date.now()): boolean => {
     const r = of("pause", repo, now).filter((x) => x.key === provider).at(-1);
     return r ? r.to : server;
   };
-  const sweep =(done: (r: Rec) => boolean, now: number) => {
-    const keep = recs.filter((r) => live(r, now) && !done(r));
-    if (keep.length === recs.length) return;
-    recs = keep;
+  // The open records the engine data has caught up with become settled, and the older records of the same item go.
+  const settle = (done: (r: Rec) => boolean, now: number) => {
+    const caught = recs.filter((r) => r.settledAt === undefined && visible(r, now) && done(r));
+    if (!caught.length) return;
+    const newest = new Map<string, number>();
+    for (const r of caught) newest.set(`${r.kind}\0${r.repo.toLowerCase()}\0${r.key}`, Math.max(r.id, newest.get(`${r.kind}\0${r.repo.toLowerCase()}\0${r.key}`) ?? 0));
+    recs = recs.filter((r) => visible(r, now) && r.id >= (newest.get(`${r.kind}\0${r.repo.toLowerCase()}\0${r.key}`) ?? 0));
+    for (const r of recs) if (caught.some((c) => c.id === r.id)) r.settledAt = now;
+    later(SETTLED_GRACE_MS);
     changed();
   };
   return {
@@ -56,6 +75,9 @@ export function createAnswered() {
       recs = recs.filter((r) => r.id !== id);
       changed();
     },
+    // What a refused card answer said. It lives here, not in a component, so it survives leaving the Reviews tab.
+    fail(repo: string, key: string, message: string) { failures.set(cardId(repo, key), message); changed(); },
+    failure: (repo: string, key: string): string | undefined => failures.get(cardId(repo, key)),
     // The inbox without the cards that have a pending answer. Merge holds are not answered by a button, so they stay.
     overlayInbox<T extends Pick<Inbox, "decisions" | "permissions">>(repo: string, inbox: T, now = Date.now()): T {
       const keys = new Set(of("inbox", repo, now).map((r) => r.key));
@@ -77,20 +99,21 @@ export function createAnswered() {
       if (!gone.size && !until.size) return entries;
       return entries.filter((e) => !gone.has(e.id)).map((e) => (until.has(e.id) ? { ...e, until: until.get(e.id)! } : e));
     },
-    // Forgets the records the server has caught up with: an answered card is gone from the inbox, the provider shows the
-    // asked pause state, the entry is gone or shows the new expiry. Called with each live snapshot, never with a stale one
-    // that still lists the card: only absence settles an answer, so an older snapshot cannot bring the card back.
-    settleInbox(repo: string, inbox: Pick<Inbox, "decisions" | "permissions">, now = Date.now()) {
+    // Each takes a successful read of the engine: an answered card is gone from the inbox, the provider shows the asked
+    // pause state, the entry is gone or shows the new expiry. Never call them with a failed read: it carries empty lists.
+    settleInbox(repo: string, inbox: Pick<Inbox, "decisions" | "permissions"> & { error?: string | null }, now = Date.now()) {
+      if (inbox.error) return;
       const have = new Set([...inbox.decisions.map((d) => decisionKey(d.id)), ...inbox.permissions.map(askKey)]);
-      sweep((r) => r.kind === "inbox" && same(r.repo, repo) && !have.has(r.key), now);
+      settle((r) => r.kind === "inbox" && same(r.repo, repo) && !have.has(r.key), now);
     },
     settlePauses(repo: string, providers: { name: string; paused: boolean }[], now = Date.now()) {
       const state = new Map(providers.map((p) => [p.name, p.paused]));
-      sweep((r) => r.kind === "pause" && same(r.repo, repo) && state.get(r.key) === r.to, now);
+      settle((r) => r.kind === "pause" && same(r.repo, repo) && state.get(r.key) === r.to, now);
     },
-    settleRuntime(repo: string, entries: RuntimeEntry[], now = Date.now()) {
+    settleRuntime(repo: string, entries: RuntimeEntry[], error: string | null = null, now = Date.now()) {
+      if (error) return;
       const byId = new Map(entries.map((e) => [e.id, e]));
-      sweep((r) => same(r.repo, repo) && ((r.kind === "release" && !byId.has(r.key)) || (r.kind === "extend" && (!byId.has(r.key) || byId.get(r.key)!.until === r.to))), now);
+      settle((r) => same(r.repo, repo) && ((r.kind === "release" && !byId.has(r.key)) || (r.kind === "extend" && (!byId.has(r.key) || byId.get(r.key)!.until === r.to))), now);
     },
   };
 }

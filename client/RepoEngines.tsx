@@ -33,7 +33,7 @@ export function RepoEnginesProvider({ repos, children }: { repos: string[]; chil
   }
   const onUpdate = useMemo(() => (repo: string, snap: RepoEngineSnapshot) => {
     const k = repo.toLowerCase();
-    if (snap.inbox) answered.settleInbox(repo, snap.inbox);
+    if (snap.inbox) answered.settleInbox(repo, snap.inbox); // ignores a failed read: its empty lists say nothing about the cards
     setMap((prev) => {
       const cur = prev.get(k);
       if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.inboxError === snap.inboxError && cur.runs === snap.runs && cur.queued === snap.queued && cur.runtime === snap.runtime) return prev;

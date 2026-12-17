@@ -3,7 +3,8 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { answered } from "./answered";
 import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useKept } from "./kept";
 import { Animated, Text, View } from "react-native";
 import { actorText, ago, decideRpc, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
 import { Group, Meta, Row, Title, useAct } from "./Apm";
@@ -60,12 +61,14 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
-  const [noteFor, setNoteFor] = useState<{ key: string; option: string } | null>(null);
-  const [note, setNote] = useState("");
-  const [failed, setFailed] = useState<Record<string, string>>({});
-  const [qSel, setQSel] = useState<Record<string, Record<string, string[]>>>({});
-  const [qText, setQText] = useState<Record<string, Record<string, string>>>({});
-  const [qReset, setQReset] = useState<Record<string, Record<string, number>>>({});
+  // What the user typed for an answer, and what a refused answer said, outlive this component: the Reviews tab unmounts
+  // on a tab switch while the answer is still on its way (client/kept.ts, client/answered.ts).
+  const [noteFor, setNoteFor] = useKept<{ key: string; option: string } | null>("needs:noteFor", null);
+  const [note, setNote] = useKept("needs:note", "");
+  useSyncExternalStore(answered.subscribe, answered.version);
+  const [qSel, setQSel] = useKept<Record<string, Record<string, string[]>>>("needs:qSel", {});
+  const [qText, setQText] = useKept<Record<string, Record<string, string>>>("needs:qText", {});
+  const [qReset, setQReset] = useKept<Record<string, Record<string, number>>>("needs:qReset", {});
   const now = useNow(1000);
   const multi = p.sources.length > 1;
   const items: NeedsCard[] = p.sources.flatMap((src) => (src.inbox ? inboxItems(src.inbox) : []).map((it) => ({ src, it })));
@@ -78,10 +81,10 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   // An answer takes its card out of Needs you at once (client/answered.ts); a refusal brings the card back with the server's message.
   const send = (repo: string, key: string, fn: () => Promise<{ message?: string }>, done: string) => {
     const id = answered.answer(repo, key.slice(repo.length + 1));
-    setFailed((prev) => { const next = { ...prev }; delete next[key]; return next; });
-    return a.act(key, fn, done, (m) => { answered.drop(id); setFailed((prev) => ({ ...prev, [key]: m })); });
+    const cardKey = key.slice(repo.length + 1);
+    return a.act(key, fn, done, (m) => { answered.drop(id); answered.fail(repo, cardKey, m); });
   };
-  const failure = (key: string) => (failed[key] ? <InlineError text={`Not sent: ${failed[key]}`} /> : null);
+  const failure = (repo: string, key: string) => { const m = answered.failure(repo, key.slice(repo.length + 1)); return m ? <InlineError text={`Not sent: ${m}`} /> : null; };
   const strong = (t: string) => <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{t}</Text>;
   const actions = (children: ReactNode) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], paddingLeft: space[7] - space[1] }}>{children}</View>;
   const row = ({ src, it }: NeedsCard, i: number) => {
@@ -182,7 +185,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
                 );
               })}
             </View>
-            {failure(key)}
+            {failure(repo, key)}
             {actions(<>
               <Btn kind="accent" label={q.deliveryError ? "Retry sending answer" : "Send answer"} a11y={`Send answer for ${who}`} disabled={!!busy || !ready}
                 onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), "Answer sent").then((ok) => {
@@ -201,7 +204,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
         <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
           title={<>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: 4, paddingHorizontal: 4 }}>{q.subject}</Text> : null}</>}
           meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}>
-          {failure(key)}
+          {failure(repo, key)}
           {actions(<>
             <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
             <Btn kind="secondary" label="Allow once" a11y={`Allow once: ${q.subject}`} disabled={!!busy} onPress={() => void send(repo, key,() => respond({ repo, run: q.run, request: q.request, answer: "once" }), "Allowed once")} />
@@ -257,7 +260,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
             {rec ? <RecommendationBubble rec={rec} options={d.options} /> : null}
             {orderedOptions.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
           </View>
-          {failure(key)}
+          {failure(repo, key)}
           {actions(<>
             {primary ?<Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
               onPress={() => answer(primary)} /> : null}
