@@ -3,7 +3,7 @@
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
-export const AGENT_STATES = ["live", "engine", "warnings", "crowded", "many", "empty", "loading", "error", "stale"] as const;
+export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale"] as const;
 export type AgentsState = (typeof AGENT_STATES)[number];
 
 // A fixed day, so every screenshot reads the same times.
@@ -56,8 +56,8 @@ export const EVENTS: ReplayEvent[] = [
 
 // The engine feeds behind the plates and the booth (apm.engine.status, apm.inbox, apm.runs, apm.runtime), relative to the
 // real clock because the tab reads it. `live`: Admitted, Quota wait, Running, Permission ask and Needs approval with the
-// engine running; `warnings`: Paused, Quota wait, Backing off, Permission ask and Needs approval; `engine`: the provider
-// out for quota, Next: PR at merge.
+// engine running; `warnings`: Paused, Quota wait, Running, Permission ask and Needs approval; `backoff`: Backing off
+// on every plate (the GitHub rate limit); `engine`: the provider out for quota, Next: PR at merge.
 const min = 60_000;
 export function engineFeeds(state: AgentsState, now: number = Date.now()): Record<string, unknown> {
   const iso = (ms: number) => new Date(ms).toISOString();
@@ -71,7 +71,7 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
   const status = {
     repo: "acme/widgets", at: iso(now), host: { checkout: "/repo", running: true, lastTick: now - 12_000, error: null }, error: null,
     panel: {
-      health: { lastTick: iso(now - 12_000), error: null }, stale: false, supervisorMode: "idle", supervisor: null, preflight: null, profile: { name: "default", overrides: 0 },
+      health: { lastTick: iso(now - 12_000), error: null, ...(state === "backoff" ? { rateLimitBackoff: { attempts: 2, until: iso(now + 2.5 * min) } } : {}) }, stale: false, supervisorMode: "idle", supervisor: null, preflight: null, profile: { name: "default", overrides: 0 },
       providers: [claude], attention: 0, queue: 0,
       capacity: [{ role: "planner", active: 1, max: 2 }, { role: "implementer", active: 2, max: 3 }, { role: "verifier", active: 1, max: 2 }, { role: "reviewer", active: 2, max: 2 }],
     },
@@ -84,7 +84,7 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
   const run = (role: string, runState: string, over: object = {}) => ({ run: `r-${role}-${runState}`, role, state: runState, attempt: 1, ref: { issue: 219 }, provider: "claude", model: null, startedBy: null, times: {}, note: null, agentId: null, result: null, delivery: null, routed: null, ...over });
   const quotaReason = { substate: "queued: quota", kind: "quota", pool: "claude", provider: "claude", retryAt: iso(now + 10 * min) };
   const runs = state === "live" ? [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "running")]
-    : [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "queued", { queueReason: { ...quotaReason, kind: "start", substate: "backing off", retryAt: iso(now + 2.5 * min) } }), run("planner", "running")];
+    : [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "running"), run("planner", "running")];
   // An empty line: nothing runs, waits or queues.
   if (state === "empty") {
     return {

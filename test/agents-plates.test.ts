@@ -42,10 +42,12 @@ test("plates: Running, Quota wait, Permission ask, Backing off", () => {
   assert.deepEqual([quota.word, quota.tone], ["Quota wait", "warn"]);
   const ask = word(snap({ inbox: inbox({ permissions: [{ run: "r", request: "q", role: "reviewer" }] }) }), "review");
   assert.deepEqual([ask.word, ask.tone], ["Permission ask", "warn"]);
-  const back = word(snap({ runs: [run("planner", "queued", { queueReason: { substate: "s", kind: "start", pool: "p", retryAt: at(2.5) } })] }), "plan");
-  assert.deepEqual([back.word, back.tone], ["Backing off 3m", "warn"]);
-  // A retry time in the past is no back-off.
-  assert.equal(word(snap({ runs: [run("planner", "queued", { queueReason: { substate: "s", kind: "start", pool: "p", retryAt: at(-1) } })] }), "plan").word, "Idle");
+  // The GitHub rate-limit back-off stops every start; one that ended is no back-off.
+  const limited = (min: number) => status({ panel: { health: { lastTick: at(0), error: null, rateLimitBackoff: { attempts: 1, until: at(min) } } } });
+  const backs = plates(snap({ status: limited(2.5) }), NOW);
+  assert.deepEqual(backs.map((p) => p.word), Array(5).fill("Backing off 3m"));
+  assert.ok(backs.every((p) => p.tone === "warn"));
+  assert.equal(word(snap({ status: limited(-1) }), "plan").word, "Idle");
 });
 
 test("plates: Admitted needs a free slot and no refusal, Queued otherwise", () => {
@@ -77,12 +79,14 @@ test("plates: precedence", () => {
   // Expired, provider and quota pauses are no station pause.
   const none = status({ pauses: [pause({ expired: true }), pause({ provider: "claude" }), pause({ by: "engine", reason: "quota: claude 5h 92%" }), pause({ until: at(-5) })] });
   assert.equal(word(snap({ status: none }), "plan").word, "Idle");
-  // A permission ask beats a running run; a back-off beats quota wait; quota wait beats Running.
-  assert.equal(word(snap({ runs: [run("reviewer", "running")], inbox: inbox({ permissions: [{ run: "r", request: "q", role: "reviewer" }] }) }), "review").word, "Permission ask");
+  // A permission ask beats a running run and a back-off; a back-off beats quota wait; quota wait beats Running.
+  const asks = inbox({ permissions: [{ run: "r", request: "q", role: "reviewer" }] });
+  const limited = status({ panel: { health: { lastTick: at(0), error: null, rateLimitBackoff: { attempts: 1, until: at(3) } } } });
+  assert.equal(word(snap({ runs: [run("reviewer", "running")], inbox: asks }), "review").word, "Permission ask");
+  assert.equal(word(snap({ status: limited, inbox: asks }), "review").word, "Permission ask");
   const both = [run("planner", "suspended"), run("planner", "running")];
   assert.equal(word(snap({ runs: both }), "plan").word, "Quota wait");
-  const backAndQuota = [run("planner", "suspended"), run("planner", "queued", { queueReason: { substate: "s", kind: "start", pool: "p", retryAt: at(3) } })];
-  assert.equal(word(snap({ runs: backAndQuota }), "plan").word, "Backing off 3m");
+  assert.equal(word(snap({ status: limited, runs: both }), "plan").word, "Backing off 3m");
   // Needs approval beats Next and Running at merge.
   assert.equal(word(snap({ inbox: queue(entry({ stage: "merging" }), entry({ pr: 2, needsYou: true })) }), "merge").word, "Needs approval");
 });

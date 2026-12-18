@@ -51,7 +51,7 @@ export function AgentsTab({ repo }: { repo: string }) {
   const data = line.data ?? null;
   if (data && data !== frames.cur) setFrames({ prev: frames.cur, cur: data });
   // The plates and the booth are the engine's words now (the history keeps its own until the status feed speaks).
-  const clockNow = useNow(1000);
+  const clockNow = useNow(5000);
   const webhook = useRpc(webhookStatus);
   const [live, setLive] = useState<boolean | null>(null);
   useEffect(() => {
@@ -59,7 +59,12 @@ export function AgentsTab({ repo }: { repo: string }) {
     webhook({}).then((w) => on && setLive(w.listening && w.repos.some((r) => r.repo.toLowerCase() === repo.toLowerCase()))).catch(() => {});
     return () => { on = false; };
   }, [repo]); // eslint-disable-line react-hooks/exhaustive-deps -- read once on mount; the rpc function is new every render
-  const shown = useMemo(() => (frames.cur ? liveLine(frames.cur, snap, live, clockNow) : null), [frames.cur, snap, live, clockNow]);
+  const { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime } = snap;
+  // The snapshot object is new on each render; its feeds change only on an event, so the line is rebuilt on those and on the clock.
+  const shown = useMemo(
+    () => (frames.cur ? liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, live, clockNow) : null),
+    [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow],
+  );
   const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA), [frames.prev, shown]);
 
   const list = useMemo(() => replayEvents(events.data?.events ?? []), [events.data]);

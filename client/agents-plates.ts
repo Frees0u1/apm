@@ -6,7 +6,7 @@
 //   1. Paused        an engine-wide or role pause (a runtime pause that is not a provider pause, not a quota pause, not expired)
 //   2. Permission ask a run of the role waits on a permission request
 //   3. Needs approval (merge) an entry of the merge queue needs the maintainer
-//   4. Backing off Nm a queued run of the role has a `queueReason.retryAt` ahead; (merge) an entry in stage `backing-off`
+//   4. Backing off Nm the engine's GitHub rate-limit back-off (`health.rateLimitBackoff.until`) is ahead; (merge) an entry in stage `backing-off`
 //   5. Quota wait    a run of the role is suspended for quota
 //   6. Running       a run of the role starts, runs or waits; (merge) an entry merges or syncs
 //   7. Next: PR n    (merge) the entry in stage `next`, or first in the queue
@@ -44,12 +44,14 @@ function plate(station: Station, snap: RepoEngineSnapshot, status: EngineStatus,
   const cap = role ? status.panel?.capacity.find((c) => c.role === role) : null;
   const slots = cap ? `${cap.active} of ${cap.max}` : null;
   const out = (word: string, tone: Tone): StationState => ({ station, word, tone, slots });
+  // The GitHub rate-limit back-off: the engine starts nothing until it ends (tick.mjs), the one back-off the panel reports.
+  const engineBack = future(status.panel?.health?.rateLimitBackoff?.until, now);
   if (pausedFor(status, role, now)) return out("Paused", "warn");
 
   if (station === "merge") {
     const entries = mergeEntries(snap);
     if (entries.some((e) => e.needsYou)) return out("Needs approval", "warn");
-    const back = entries.map((e) => (e.stage === "backing-off" ? future(e.until, now) : null)).find((t) => t !== null);
+    const back = engineBack ?? entries.map((e) => (e.stage === "backing-off" ? future(e.until, now) : null)).find((t) => t !== null);
     if (back) return out(`Backing off ${minutes(back, now)}m`, "warn");
     if (entries.some((e) => e.stage === "merging" || e.stage === "syncing")) return out("Running", "ok");
     const next = entries.find((e) => e.stage === "next") ?? entries.find((e) => e.position === 1);
@@ -60,8 +62,7 @@ function plate(station: Station, snap: RepoEngineSnapshot, status: EngineStatus,
   const runs: RunRow[] = (snap.runs ?? []).filter((r) => r.role === role);
   const asks = (snap.inbox?.permissions ?? []).filter((a) => a.role === role);
   if (asks.length) return out("Permission ask", "warn");
-  const back = runs.map((r) => (r.state === "queued" ? future(r.queueReason?.retryAt, now) : null)).find((t) => t !== null);
-  if (back) return out(`Backing off ${minutes(back, now)}m`, "warn");
+  if (engineBack) return out(`Backing off ${minutes(engineBack, now)}m`, "warn");
   if (runs.some((r) => r.state === "suspended")) return out("Quota wait", "warn");
   if (runs.some((r) => LIVE_RUN.has(r.state))) return out("Running", "ok");
   const queued = (snap.queued ?? []).filter((j) => j.role === role);

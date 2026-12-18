@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 // The Agents tab page (docs/design.md section 10): the real AgentsTab on a fake RPC and subscription that answer from
 // agents-fixtures.ts, outside ApmScreen. A separate entry from harness.tsx, so `--ref` (Before images of a commit without
-// the line) still builds. ?state=live|engine|warnings|crowded|many|empty|loading|error|stale &compact=1 &motion=reduce.
+// the line) still builds. ?state=live|engine|warnings|backoff|crowded|many|empty|loading|error|stale &compact=1 &motion=reduce.
 // `stale`: the first read works, the engine then pushes twice and the reads after it fail (the line stays under the banner).
 // One theme: the line draws its own (FACTORY), whatever the host's.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
