@@ -6,7 +6,7 @@ import { createApm, inboxCount, LAST_READ_MAX_MS, partOf, refusalOf, sidebarHand
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
-  canCancel, capacityOverride, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
+  canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
   decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergePanelRows, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -564,6 +564,23 @@ test("merge queue: the hold card says approved only when the approval covers the
   const none = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: null, approvedBy: null });
   assert.equal(holdTitle(none), "PR #7 held: blocked");
   assert.match(holdMeta(none), /not approved/);
+});
+
+test("panel view: Capacity quick controls come first, once each, and step within the schema bounds", () => {
+  assert.equal(groupOf("dispatch.maxOpenIssues"), "Capacity");
+  const src = { layer: "kit" } as const;
+  const sources = Object.fromEntries(["dispatch.backlog.enabled", "dispatch.maxOpenIssues", "dispatch.capacity.verifier", "dispatch.capacity.implementer", "dispatch.capacity.planner"].map((k) => [k, src]));
+  const rows = configRows({ config: { dispatch: { backlog: { enabled: true }, maxOpenIssues: null, capacity: { implementer: 5, planner: 1, verifier: 0 } } }, sources });
+  const { steppers, rest } = capacityRows(rows.get("Capacity")!);
+  assert.deepEqual(steppers.map((r) => r.key), ["dispatch.capacity.implementer", "dispatch.capacity.planner", "dispatch.capacity.verifier", "dispatch.maxOpenIssues"]);
+  assert.deepEqual(rest.map((r) => r.key), ["dispatch.backlog.enabled"]);
+  assert.equal(steppers.length + rest.length, rows.get("Capacity")!.length);
+  assert.deepEqual([stepMin("dispatch.capacity.implementer"), stepMin("dispatch.maxOpenIssues")], [0, 1]);
+  assert.deepEqual([stepValue("dispatch.capacity.implementer", 2, 1), stepValue("dispatch.capacity.implementer", 2, -1), stepValue("dispatch.capacity.implementer", 0, -1)], [3, 1, 0]);
+  assert.deepEqual([canStepDown("dispatch.capacity.verifier", 0), canStepDown("dispatch.capacity.verifier", 1), canStepDown("dispatch.maxOpenIssues", null), canStepDown("dispatch.maxOpenIssues", 1)], [false, true, false, true]);
+  assert.deepEqual([stepValue("dispatch.maxOpenIssues", null, 1), stepValue("dispatch.maxOpenIssues", 1, -1), stepValue("dispatch.maxOpenIssues", 4, -1), stepValue("dispatch.maxOpenIssues", null, -1)], [1, null, 3, null]);
+  assert.deepEqual([stepText(null), stepText(3)], ["auto", "3"]);
+  for (const [k, v] of [["dispatch.maxOpenIssues", stepValue("dispatch.maxOpenIssues", null, 1)], ["dispatch.capacity.planner", stepValue("dispatch.capacity.planner", 1, -1)]] as const) assert.deepEqual(changeErrors(k, v), []);
 });
 
 test("panel view: config rows are grouped, badges name their source, values parse and validate by the schema", () => {
