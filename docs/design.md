@@ -1324,6 +1324,44 @@ The speed is the main quota reading: **percent of the window per minute** (`%/mi
 - **Runtime:** pauses, deferrals and rules (and expired holds) with reason, author and expiry; Release, Extend (+1 h), Done (a rule; both remove the entry). Expired entries stay 10 minutes, struck through.
 - **Capacity:** one row per role with busy and allowed slots (`implementer 2 of 3`, with a 4 px meter under it), and a live override of `dispatch.capacity.<role>` marked in `statusWarning` (`override → 1 until 18:00`); Change opens the APM configuration page (9.4).
 
+#### 9.3.1 Runs with slots: direction (#1058), built by #1059
+
+This is a design direction, not shipped behaviour. The text above stays the current behaviour until #1059 lands. Sources: `oil-ui` (visual) and `oil-motion-effect` (motion). Mockup: [`capacity-slots.html`](design/capacity-slots.html) (`?size=wide|compact&theme=light|dark&motion=reduce&state=normal|over|override|attention|loading|empty|stale|many&filter=active|attention|all`).
+
+**Chosen: slot cells above the runs of each role.** One panel, **Runs**, replaces the separate **Runs** and **Capacity** panels. The side column loses Capacity; the main column keeps Merge queue first, then this panel.
+
+- **Anatomy.** The panel header is the title **Runs**, the `Segmented` filter (Active, Needs attention, All (24 h); "Attention" and "All" on compact) and the refresh age. Below it, one group per role in the order of the profile. A group has:
+  - a header: the role (`type.title`), `active of max` (`2 of 3`, the active count in 600, eased by `useAnimatedNumber`), the `capacityOverride` marker as before (`override → 1 until 18:00`, `statusWarning`, 1px outline) and **Change** at the right (opens the configuration page, 9.4);
+  - a slot row: one 28 px cell (`radius.card`) per allowed slot. A free cell is a 1px dashed `border` outline with no fill. A filled cell holds the run's `ProviderAvatar` at 20 px (2.6.2) in a `surface0` cell (`surface2` in dark themes);
+  - the run rows of that role, in the row anatomy of 9.3: a 24 px slot number chip (`surface2`, `type.caption`, the cell the run holds, counted left to right), then target and meta, provider and model, state pill, age and started by. Compact keeps two-line rows: the number chip, the target, the pill, and role, starter and age on line two. A run row still opens the run sheet.
+- **Run to slot.** The *n*th running run of a role holds cell *n*, ordered by start time. The number chip on the row and the cell carry the same number. A press on a filled cell opens the same run sheet.
+- **Filter.** **Active** shows every role with its cells and its running and waiting runs. **Needs attention** keeps the cells, so capacity stays visible, and lists only the runs that need attention. **All (24 h)** adds a tail, **Ended in the last 24 h**, with the runs that hold no slot (no number chip, a muted pill). A role with no run shows its free cells and no rows.
+- **Slot states.** Never colour alone: each has a shape or a word.
+
+| State | Cell | Token |
+| --- | --- | --- |
+| Free | dashed outline, empty | `border` (a lighter mix of `border` towards `foregroundMuted` in dark themes, where `border` is almost `surface2`, 1.1) |
+| Filled, running | avatar with its breathing ring (static under reduce motion) | `statusSuccess` ring |
+| Filled, needs attention (`waiting`, `lost`, `no report`) | avatar with the dashed attention ring; the row's pill names the state | `statusWarning` outline |
+| Over capacity (active > max, for example after an override lowers the cap) | the cells past `max` sit after a 1px divider, with a `statusDanger` outline; the header adds the tag `over capacity` | `statusDanger` |
+| Loading | three skeleton bars in place of the groups | `surface2` |
+| Empty (no run) | every cell free, and one line "Nothing is running. Every slot is free." | `foregroundMuted` |
+| Stale panel (the last tick failed) | the data stays; a `statusWarning` line at the foot says since when | `statusWarning` |
+
+- **Overflow.** A role with up to 12 allowed slots on wide (8 on compact) draws one cell each. Above that, the cells give way to a 4 px meter (`scaleX` from the left, `surface2` track, `statusSuccess` fill) and the count `9/12` in tabular figures; the run rows still carry the number chips. Active above max in that form turns the fill `statusDanger` and adds the `over capacity` tag.
+- **Kept (AC-3).** Per-role `active of max`, the override marker, **Change**, the `Segmented` filter, the state pills, the avatars and their rings, and the run sheet with Retry, Cancel and Open conversation all stay. Nothing the two panels show today is dropped.
+- **Motion.** Only existing feels and helpers of section 3. A cell gets its avatar when a run starts: the avatar enters with `glide` (6 px rise and opacity) and the count eases with `pop` (`useAnimatedNumber`, `useCountPop`). It leaves on the exit curve (65% of the entry time) when the run ends, with `usePresence` and `useRowMotion` as for the Runs rows today. The meter scales with `glide`. Nothing animates on mount, on a refresh with the same counts, on a filter switch or on a window change between wide and compact. A cell does not animate when only a run's state changes: the ring and the pill follow 9.3 Runs. Under reduce motion, translate and scale land at once and only opacity fades; the breathing ring is static. No new library, feel or token.
+- **Accessibility.** The group's label is `implementer: 2 of 3 slots busy`, then `, 1 over capacity` when it applies, `, 1 needs attention` and `, override set to 1 until 18:00`. The cells are hidden from assistive tech (the row list carries the information); each run row's label adds its slot, `Run #1058 …, running, slot 1`. Filled cells that open the run sheet are buttons with the run's label.
+- **Rejected.**
+  - *Segmented bar per role* (one bar split into allowed slots): it says "how many", not "which run", and runs and slots would stay two lists.
+  - *Run avatars as the slots, no empty cells*: a free slot would be invisible, and capacity is the point of the change.
+  - *A table with slot columns*: too wide for the 340 px column and for compact.
+  - *Keep Capacity as a panel and add a slot strip to Runs*: the same numbers twice, which the issue asks to remove.
+
+#### 9.3.2 Mockups
+
+[Status, wide, light, All filter](design/capacity/status-wide-light.png) · [wide, dark, over capacity](design/capacity/status-wide-dark-over.png) · [wide, override](design/capacity/status-wide-override.png) · [wide, needs attention](design/capacity/status-wide-attention.png) · [wide, many slots](design/capacity/status-wide-many.png) · [compact, light](design/capacity/status-compact-light.png) · [compact, dark, over capacity](design/capacity/status-compact-dark-over.png) · [compact, many slots](design/capacity/status-compact-many.png) · Configuration: [wide, override](design/capacity/config-wide-light.png) · [wide, dark, edited](design/capacity/config-wide-dark-edited.png) · [wide, override dialog](design/capacity/config-wide-override-dialog.png) · [compact, edited](design/capacity/config-compact-light.png) · [compact, dark, override](design/capacity/config-compact-dark.png).
+
 ### 9.4 The APM configuration page
 
 The page is the repository's run configuration on this host, in the row anatomy of 1.7 (`SettingGroup`, `SettingRow`, `Switch`). There is no helper text under a field. Its header is a quiet **Back** button (`ChevronLeft`, "APM"; accessible name "Back to the APM view") and the heading `APM configuration · acme/widgets`, max width 760, centred. The page shows the repository the board title selects (2.1) and has no repository picker; a switch in the title asks about unsaved edits (9.1) and then reloads the page. It has three states: loading (three bars), load-failed (a `Banner` with Retry) and no profile (the **Active** row reads `None` with its note; edits cannot be saved until a profile is active). The supervisor mode is not set here: the Engine header has the one switch (9.2). The repository's own values are not here either: they are read-only facts and show in About (2.4.2).
@@ -1334,6 +1372,26 @@ The page is the repository's run configuration on this host, in the row anatomy 
 - **Permissions** lists the grants as rows (`<role> may run`, the pattern, who and when) with the badge `grant · all profiles` and Revoke in two steps.
 - **Saving:** the footer is always shown. With edits it reads `3 changes to frugal`; **Discard** and **Review and save** are disabled until something is edited. The confirm dialog lists each change old → new with the layer it writes to and its errors; Save (`accent`) is disabled while any exists. It shows "Saving" while the write runs, then a confirmed state (a check per change, **Done**) and the toast "Saved to X"; failure: an inline error with Retry. Writes go to the local profile (`profile edit`), never to a committed file.
 - **Override dialog:** new value, For (1 h, 2 h, Until 09:00, Custom: `45m`, `3h`, `1d` or a time), a reason (required); it writes a runtime entry, and says the profile value comes back when it expires.
+
+#### 9.4.2 Capacity quick controls: direction (#1058), built by #1060
+
+This is a design direction, not shipped behaviour. The Capacity group above (generic rows) stays the current behaviour until #1060 lands. Sources: `oil-ui` and `oil-motion-effect`. Mockups: [wide](design/capacity/config-wide-light.png), [wide dark, edited](design/capacity/config-wide-dark-edited.png), [override dialog](design/capacity/config-wide-override-dialog.png), [compact](design/capacity/config-compact-light.png), [compact dark](design/capacity/config-compact-dark.png).
+
+**Chosen: a stepper and a direct override on the first rows of the group.**
+
+- **Order.** The Capacity group lists `dispatch.capacity.<role>` for each role, then `dispatch.maxOpenIssues`, then the other Capacity keys as generic `ValueRow`s with the ⋯ menu as today.
+- **Row.** The key (monospace, 13) on the left, the `edited` marker, the source badge (9.4.1), a number stepper and **Override for a while…** at the right. The stepper is `−`, the value (14/600, tabular) and `+` in a `surface0` control with a 1px `border` (`surface2` in dark themes), 36 high (44 on touch); `−` and `+` are 36 wide (44 on touch).
+- **Bounds.** They come from the config schema (`shared/config-schema.mjs`): `dispatch.capacity.<role>` is a whole number from 0 with no maximum, and `dispatch.maxOpenIssues` is a whole number from 1 or `null` (twice the implementer cap). At a minimum the `−` button is disabled and reads as such (`foregroundMuted`, 50% opacity); a key with no maximum never disables `+`. `maxOpenIssues` at `null` shows `auto`; `+` sets 1 and `−` on 1 sets `null` again. A press adds or removes 1. There is no hold-to-repeat: the ranges are small, and repeat would write many edits.
+- **Writes.** A press edits the draft only. The row shows `edited`, and the **Review and save** footer counts it (`1 change to frugal`); the confirm dialog lists old → new with its layer, as for any key (9.4). The stepper never writes a file by itself.
+- **Override.** **Override for a while…** opens the existing Override dialog (9.4) with the key set and the new value taken from the stepper when it was changed, else the current value. A live override of the key shows the badge `override · until 18:00` (`statusWarning`, outlined) in place of the layer badge, and the stepper shows the override value.
+- **Compact.** The key takes its own line, the badges the next, then the stepper (44 touch targets) and **Override for a while…** at full width on the line under it.
+- **Motion.** The press scale of `Press` (`snap`, 0.97, section 1.7); the value changes without animation (a draft edit is feedback in itself). Under reduce motion the scale is dropped. Nothing animates on mount.
+- **Accessibility.** The stepper is a group labelled `dispatch.capacity.implementer, min 0`; its buttons are `Decrease …` and `Increase …`, and the value is announced as a live number.
+- **Rejected.**
+  - *Slider*: a poor fit for small whole numbers on touch, and no precise reading.
+  - *Inline text field only*: it is what the generic row already gives; no quick change.
+  - *Stepper that writes at once*: it bypasses the one review step the page promises (Writes go to the local profile only after review).
+  - *Override only in the ⋯ menu*: that hides the most used action behind two presses.
 
 #### 9.4.1 The source badge
 

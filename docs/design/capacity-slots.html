@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APM Status: Runs with slots, and Capacity controls (direction of #1058)</title>
+<style>
+/* Direction mockup for #1058 (built by #1059 and #1060). Not shipped UI.
+   Query: size=wide|compact, theme=light|dark, motion=reduce, view=status|config,
+   state=normal|over|override|attention|loading|empty|stale|many, filter=active|attention|all */
+:root, [data-theme="light"] {
+  --s0:#ffffff; --s1:#fafafa; --s2:#f4f4f5; --bd:#e4e4e7; --fg:#1a1a1e; --mu:#71717a;
+  --ac:#20744A; --acf:#ffffff; --ok:#3e704a; --warn:#7b5d39; --dan:#9d433b;
+  --lift: 0 1px 2px rgba(16,18,20,.06), 0 6px 16px rgba(16,18,20,.08);
+}
+[data-theme="dark"] {
+  --s0:#181B1A; --s1:#1E2120; --s2:#272A29; --bd:#252B2A; --fg:#fafafa; --mu:#A1A5A4;
+  --ac:#20744A; --acf:#ffffff; --ok:#6cb17b; --warn:#c09664; --dan:#d8847b;
+  --lift: 0 1px 2px rgba(0,0,0,.4), 0 8px 20px rgba(0,0,0,.35);
+}
+:root {
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:24px;
+  --r-ctl:6px; --r-card:8px; --r-panel:12px; --r-pill:999px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --snap: linear(0, 0.0543, 0.1756, 0.3201, 0.4626, 0.59, 0.697, 0.7828, 0.8491, 0.8987, 0.9346, 0.9598, 0.977, 0.9883, 1);
+  --snap-ms: 229ms;
+  --glide: linear(0, 0.0246, 0.0841, 0.1626, 0.2493, 0.3371, 0.4216, 0.5002, 0.5716, 0.6352, 0.6912, 0.7399, 0.7819, 0.8178, 0.8483, 0.8741, 0.8958, 0.9139, 0.9291, 0.9417, 0.9521, 0.9608, 0.9679, 0.9738, 0.9786, 0.9826, 0.9858, 0.9885, 0.9906, 0.9924, 0.9939, 1);
+  --glide-ms: 497ms;
+  --pop: linear(0, 0.0424, 0.1461, 0.2814, 0.4268, 0.5671, 0.6931, 0.7997, 0.8852, 0.9501, 0.9965, 1.027, 1.0449, 1.0529, 1.054, 1.0504, 1.0441, 1.0365, 1.0286, 1.0212, 1.0147, 1.0092, 1);
+  --pop-ms: 351ms;
+  --exit: cubic-bezier(0.55, 0, 1, 0.45);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--s2); color: var(--fg); font: 400 13px/18px var(--font); -webkit-font-smoothing: antialiased; padding: 20px; }
+[data-theme="dark"] body { background: #101211; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+svg { display: block; flex: none; }
+.mono { font-family: ui-monospace, Menlo, monospace; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.page { margin: 0 auto; max-width: 1120px; }
+.compact .page { max-width: 390px; }
+.cols { display: grid; grid-template-columns: 1fr 340px; gap: 20px; align-items: start; }
+.compact .cols { grid-template-columns: 1fr; }
+.panel { background: var(--s1); border-radius: var(--r-panel); overflow: hidden; margin-bottom: 20px; }
+[data-theme="light"] .panel { border: 1px solid var(--bd); }
+.ph { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.ph h2 { margin: 0; font: 600 15px/20px var(--font); }
+.ph .meta { color: var(--mu); font: 400 12px/16px var(--font); margin-left: auto; }
+.seg { display: inline-flex; background: var(--s2); border-radius: var(--r-ctl); padding: 2px; }
+.seg button { padding: 4px 10px; border-radius: 4px; color: var(--mu); font: 500 12px/16px var(--font); }
+.seg button[aria-pressed="true"] { background: var(--s0); color: var(--fg); font-weight: 600; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--mu); }
+
+/* ---- Role group: header, slots, runs ---- */
+.role { padding: 12px 16px 4px; border-top: 1px solid var(--bd); }
+[data-theme="dark"] .role { border-top-color: var(--s2); }
+.rh { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rh .name { font: 600 14px/20px var(--font); }
+.rh .count { font: 500 12px/16px var(--font); color: var(--mu); }
+.rh .count b { color: var(--fg); font-weight: 600; }
+.rh .ov { font: 500 11px/14px var(--font); color: var(--warn); border: 1px solid var(--warn); border-radius: var(--r-pill); padding: 2px 8px; }
+.rh .over { font: 500 11px/14px var(--font); color: var(--dan); border: 1px solid var(--dan); border-radius: var(--r-pill); padding: 2px 8px; }
+.rh .sp { flex: 1; }
+.btn { height: 28px; padding: 0 10px; border-radius: var(--r-ctl); font: 600 12px/16px var(--font); background: var(--s2); }
+.btn:hover { background: var(--bd); }
+.slots { display: flex; gap: 6px; padding: 10px 0 8px; align-items: center; flex-wrap: nowrap; }
+.slot { width: 28px; height: 28px; border-radius: var(--r-card); border: 1px dashed var(--bd); background: transparent; display: grid; place-items: center; position: relative; flex: none; }
+[data-theme="dark"] .slot { border-color: #3a3f3d; }
+.slot.fill { border: 1px solid var(--s2); background: var(--s0); }
+[data-theme="dark"] .slot.fill { background: var(--s2); border-color: var(--s2); }
+.slot.attn { border: 1px dashed var(--warn); }
+.slot.extra { border: 1px solid var(--dan); background: var(--s0); }
+[data-theme="dark"] .slot.extra { background: var(--s2); }
+.cap-edge { width: 1px; height: 20px; background: var(--dan); margin: 0 2px; flex: none; }
+.slot .av { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font: 600 10px/10px var(--font); color: var(--fg); background: var(--s2); position: relative; }
+[data-theme="dark"] .slot .av { background: var(--bd); }
+.slot .av::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 1.5px solid transparent; }
+.slot.fill:not(.attn):not(.extra) .av::after { border-color: var(--ok); animation: breathe 2.4s ease-in-out infinite; }
+.slot.attn .av::after { border: 1.5px dashed var(--warn); }
+@keyframes breathe { 0%,100% { opacity: .35; } 50% { opacity: 1; } }
+.more { font: 500 12px/16px var(--font); color: var(--mu); margin-left: 2px; }
+.bar { display: none; height: 4px; flex: 1; background: var(--s2); border-radius: 2px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--ok); transform-origin: 0 50%; }
+.slots.dense .slot { display: none; }
+.slots.dense .bar { display: block; }
+/* Run rows */
+.run { display: grid; grid-template-columns: 24px 1fr auto auto auto; gap: 12px; align-items: center; padding: 8px 0; min-height: 44px; }
+.run .tgt { font: 500 14px/20px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.run .tgt span { color: var(--mu); font-weight: 400; font-size: 12px; margin-left: 6px; }
+.run .age { color: var(--mu); font: 400 12px/16px var(--font); min-width: 36px; text-align: right; }
+.run .who { color: var(--mu); font: 400 12px/16px var(--font); min-width: 70px; }
+.run .sn { width: 24px; height: 24px; border-radius: 6px; background: var(--s2); display: grid; place-items: center; font: 600 11px/14px var(--font); color: var(--mu); }
+.pill { font: 500 11px/14px var(--font); border-radius: var(--r-pill); padding: 2px 8px; background: var(--s2); color: var(--mu); display: inline-flex; gap: 4px; align-items: center; }
+.pill.working { color: var(--ok); }
+.pill.blocked { color: var(--dan); border: 1px solid var(--dan); background: transparent; }
+.compact .run { grid-template-columns: 24px 1fr auto; grid-template-areas: "sn tgt pill" "sn meta meta"; row-gap: 0; }
+.compact .run .tgt { grid-area: tgt; } .compact .run .sn { grid-area: sn; } .compact .run .pill { grid-area: pill; }
+.compact .run .age, .compact .run .who { display: none; }
+.compact .run .m { grid-area: meta; display: block; }
+.run .m { display: none; font: 400 12px/16px var(--font); color: var(--mu); }
+.tail { padding: 8px 16px 12px; border-top: 1px solid var(--bd); }
+[data-theme="dark"] .tail { border-top-color: var(--s2); }
+.tail h3 { margin: 0 0 4px; font: 600 12px/16px var(--font); color: var(--mu); }
+.skel { height: 14px; border-radius: 4px; background: var(--s2); margin: 12px 0; }
+.empty { padding: 16px; color: var(--mu); }
+.stale { padding: 6px 16px; font: 500 12px/16px var(--font); color: var(--warn); border-top: 1px solid var(--bd); }
+.note { font: 400 12px/16px var(--font); color: var(--mu); }
+
+/* ---- Config page ---- */
+.cfg { max-width: 760px; margin: 0 auto; }
+.grp { background: var(--s1); border-radius: var(--r-panel); overflow: hidden; margin-bottom: 16px; }
+[data-theme="light"] .grp { border: 1px solid var(--bd); }
+.grp > h2 { margin: 0; padding: 12px 16px; font: 600 15px/20px var(--font); display: flex; }
+.row { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--bd); min-height: 52px; flex-wrap: wrap; }
+[data-theme="dark"] .row { border-top-color: var(--s2); }
+.row .k { flex: 1; min-width: 150px; font: 500 14px/20px var(--font); }
+.row .k small { display: block; color: var(--mu); font: 400 12px/16px var(--font); }
+.badge { font: 500 11px/14px var(--font); height: 20px; padding: 0 8px; border-radius: 999px; background: var(--s2); color: var(--mu); display: inline-flex; align-items: center; }
+.badge.profile { color: var(--fg); }
+.badge.ov { color: var(--warn); border: 1px solid var(--warn); }
+.edited { font: 500 11px/14px var(--font); color: var(--fg); background: var(--s2); border-radius: 999px; padding: 2px 8px; }
+.stepper { display: inline-flex; align-items: center; background: var(--s0); border: 1px solid var(--bd); border-radius: var(--r-ctl); height: 36px; }
+[data-theme="dark"] .stepper { background: var(--s2); border-color: var(--s2); }
+.stepper button { width: 36px; height: 34px; display: grid; place-items: center; color: var(--fg); border-radius: 5px; transition: transform var(--snap-ms) var(--snap); }
+.stepper button:active { transform: scale(.97); }
+.stepper button[disabled] { color: var(--mu); opacity: .5; }
+.stepper output { min-width: 36px; text-align: center; font: 600 14px/20px var(--font); font-variant-numeric: tabular-nums; }
+.compact .stepper, .compact .stepper button { height: 44px; } .compact .stepper button { width: 44px; }
+.ovl { font: 600 12px/16px var(--font); height: 36px; padding: 0 10px; border-radius: var(--r-ctl); border: 1px solid var(--bd); color: var(--fg); }
+.compact .ovl { height: 44px; flex: 1 0 100%; white-space: nowrap; }
+.compact .row .k { flex-basis: 100%; }
+.compact .row .k + .edited, .compact .row .k + .badge { margin-top: -4px; }
+.foot { display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: var(--s1); border-radius: var(--r-panel); }
+[data-theme="light"] .foot { border: 1px solid var(--bd); }
+.foot .sp { flex: 1; }
+.btn.acc { background: var(--ac); color: var(--acf); height: 32px; padding: 0 14px; }
+.btn[disabled] { opacity: .5; pointer-events: none; }
+.dlg { position: relative; margin: 8px auto 0; max-width: 420px; background: var(--s0); border-radius: var(--r-panel); box-shadow: var(--lift); padding: 16px; }
+.dlg h3 { margin: 0 0 8px; font: 600 15px/20px var(--font); }
+.dlg .f { display: flex; justify-content: space-between; padding: 6px 0; border-top: 1px solid var(--bd); }
+.crumb { font: 500 12px/16px var(--font); color: var(--mu); margin: 0 0 8px; }
+
+/* ---- Motion demo ---- */
+.fx .slot .av { transition: opacity calc(var(--glide-ms) * .65) var(--exit), transform var(--glide-ms) var(--glide); }
+.rm .fx .slot .av { transform: none !important; }
+.slot .av.enter { animation: slotin var(--glide-ms) var(--glide); }
+@keyframes slotin { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.rm .slot .av.enter { animation: fadein var(--glide-ms) linear; }
+@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+.rm .slot.fill:not(.attn):not(.extra) .av::after { animation: none; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .slot.fill:not(.attn):not(.extra) .av::after { animation: none; opacity: 1; } }
+.count-pop { display: inline-block; }
+.count-pop.pop { animation: cpop var(--pop-ms) var(--pop); }
+.rm .count-pop.pop { animation: none; }
+@keyframes cpop { from { transform: scale(1.2); } to { transform: scale(1); } }
+.bar i { transition: transform var(--glide-ms) var(--glide); }
+.rm .bar i { transition: none; }
+.demo { display: flex; gap: 8px; margin: 0 0 12px; }
+.demo[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div class="page" id="root"></div>
+<script>
+const q = new URLSearchParams(location.search);
+const P = (k, d) => q.get(k) || d;
+const size = P('size', 'wide'), theme = P('theme', 'light'), view = P('view', 'status'), state = P('state', 'normal'), filter = P('filter', 'active');
+document.documentElement.dataset.theme = theme;
+document.body.classList.add(size === 'compact' ? 'compact' : 'wide');
+if (P('motion', '') === 'reduce') document.body.classList.add('rm');
+document.body.classList.add('fx');
+
+const I = {
+  minus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg>',
+  plus: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M12 5v14"/></svg>',
+  back: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
+};
+const pill = (s) => `<span class="pill ${s === 'running' ? 'working' : s === 'waiting' ? 'blocked' : ''}">${s}</span>`;
+
+/* Fixtures. cap = allowed slots; runs = live runs of the role. */
+const ROLES = {
+  normal: [
+    { role: 'implementer', max: 3, runs: [['#1058', 'Design direction for the Runs/Capacity component', 'running', '4 m', 'engine'], ['#1049', 'CI: job time limits', 'running', '12 m', 'engine']] },
+    { role: 'planner', max: 2, runs: [['#1061', 'Plan: stepper controls', 'running', '1 m', 'engine']] },
+    { role: 'verifier', max: 2, runs: [] },
+    { role: 'reviewer', max: 2, runs: [['#1052', 'Review: Skills recorder', 'running', '7 m', 'engine']] },
+  ],
+};
+ROLES.attention = JSON.parse(JSON.stringify(ROLES.normal));
+ROLES.attention[0].runs[1] = ['#1049', 'CI: job time limits', 'waiting', '31 m', 'engine'];
+ROLES.over = JSON.parse(JSON.stringify(ROLES.normal));
+ROLES.over[0].max = 1; ROLES.over[0].override = 'override → 1 until 18:00';
+ROLES.over[0].runs.push(['#1047', 'Skills recorder reads Claude Skill name', 'running', '22 m', 'engine']);
+ROLES.override = JSON.parse(JSON.stringify(ROLES.normal));
+ROLES.override[0].max = 2; ROLES.override[0].override = 'override → 2 until 18:00';
+ROLES.many = JSON.parse(JSON.stringify(ROLES.normal));
+ROLES.many[0].max = 12;
+ROLES.many[0].runs = Array.from({ length: 9 }, (_, i) => [`#${1100 + i}`, `Issue ${1100 + i}`, 'running', `${i + 2} m`, 'engine']);
+const roles = ROLES[state] || ROLES.normal;
+const OVER_AT = 6; /* more than this many slots: a bar replaces the cells above 12 */
+
+function avatar(letter) { return `<span class="av">${letter}</span>`; }
+function slotsFor(r) {
+  const act = r.runs.length, cells = [];
+  const dense = r.max > (size === 'compact' ? 8 : 12); /* overflow rule: a meter and `n/max` replace the cells */
+  const total = Math.max(r.max, act);
+  for (let i = 0; i < total; i++) {
+    const run = r.runs[i];
+    const isExtra = i >= r.max;
+    if (isExtra && i === r.max) cells.push('<span class="cap-edge" title="allowed slots end here"></span>');
+    const cls = ['slot', run ? 'fill' : '', run && run[2] === 'waiting' ? 'attn' : '', isExtra ? 'extra' : ''].join(' ');
+    cells.push(`<span class="${cls}">${run ? avatar(run[0].slice(1, 2)) : ''}</span>`);
+  }
+  const pct = Math.min(100, Math.round(act / Math.max(1, r.max) * 100));
+  return `<div class="slots ${dense ? 'dense' : ''}" aria-hidden="true">${cells.join('')}<div class="bar"><i style="transform:scaleX(${pct / 100})"></i></div>${dense ? `<span class="more num">${act}/${r.max}</span>` : ''}</div>`;
+}
+function label(r) {
+  const act = r.runs.length;
+  const attn = r.runs.filter((x) => x[2] === 'waiting').length;
+  return `${r.role}: ${act} of ${r.max} slots busy${act > r.max ? `, ${act - r.max} over capacity` : ''}${attn ? `, ${attn} needs attention` : ''}${r.override ? `, ${r.override.replace('→', 'set to')}` : ''}`;
+}
+function runRow(x, i, r) {
+  return `<div class="run" role="button" tabindex="0" aria-label="Run ${x[0]} ${x[1]}, ${x[2]}, slot ${i + 1}">
+    <span class="sn num" title="slot ${i + 1}">${i + 1}</span>
+    <div class="tgt">${x[0]}<span>${x[1]}</span></div><span class="m">${r.role} · ${x[4]} · ${x[3]}</span>
+    <span class="who">${x[4]}</span><span class="age num">${x[3]}</span>${pill(x[2])}</div>`;
+}
+function roleGroup(r) {
+  const act = r.runs.length;
+  const show = filter === 'attention' ? r.runs.filter((x) => x[2] === 'waiting') : r.runs;
+  return `<section class="role" aria-label="${label(r)}">
+    <div class="rh"><span class="name">${r.role}</span>
+      <span class="count num"><b><span class="count-pop">${act}</span></b> of ${r.max}</span>
+      ${act > r.max ? '<span class="over">over capacity</span>' : ''}
+      ${r.override ? `<span class="ov">${r.override}</span>` : ''}
+      <span class="sp"></span><button class="btn">Change</button></div>
+    ${slotsFor(r)}
+    ${show.map((x, i) => runRow(x, r.runs.indexOf(x), r)).join('')}
+  </section>`;
+}
+function statusPanel() {
+  let body;
+  if (state === 'loading') body = '<div class="role"><div class="skel" style="width:40%"></div><div class="skel" style="width:70%"></div><div class="skel" style="width:55%"></div></div>';
+  else if (state === 'empty') body = roles.map((r) => ({ ...r, runs: [] })).map(roleGroup).join('') + '<div class="empty">Nothing is running. Every slot is free.</div>';
+  else body = roles.map(roleGroup).join('');
+  const tail = (state === 'normal' || state === 'over' || state === 'override') && filter === 'all'
+    ? '<div class="tail"><h3>Ended in the last 24 h</h3><div class="run"><span class="sn">–</span><div class="tgt">#1045<span>Accept on a design draft is refused</span></div><span class="who">engine</span><span class="age num">2 h</span><span class="pill">delivered</span></div></div>' : '';
+  return `<div class="panel"><div class="ph"><h2>Runs</h2>
+    <div class="seg" role="group" aria-label="Filter">${['active', 'attention', 'all'].map((f) => `<button aria-pressed="${f === filter}">${size === 'compact' ? { active: 'Active', attention: 'Attention', all: 'All' }[f] : { active: 'Active', attention: 'Needs attention', all: 'All (24 h)' }[f]}</button>`).join('')}</div>
+    <span class="meta num">${state === 'stale' ? '' : 'updated 3 s ago'}</span></div>
+    ${body}${tail}${state === 'stale' ? '<div class="stale">Stale since 14:02. The last refresh failed; showing the previous data.</div>' : ''}</div>`;
+}
+const ENGINE = '<div class="panel"><div class="ph"><h2>Engine</h2><span class="pill working">running</span></div><div class="row"><span class="k">Profile<small>frugal · 2 overrides</small></span></div></div>';
+const PROVIDERS = '<div class="panel"><div class="ph"><h2>Providers</h2></div><div class="row"><span class="k">claude<small>allowed · 3 running</small></span></div><div class="row"><span class="k">agy:gemini<small>allowed · 2 running</small></span></div></div>';
+function renderStatus() {
+  const main = statusPanel();
+  return size === 'compact' ? ENGINE + main + PROVIDERS : `<div class="cols"><div>${main}</div><div>${ENGINE}${PROVIDERS}</div></div>`;
+}
+
+/* Configuration page: Capacity group */
+function renderConfig() {
+  /* bounds as in shared/config-schema.mjs: capacity min 0, no max; maxOpenIssues min 1 */
+  const rows = [['dispatch.capacity.implementer', 3, 0, Infinity, 'profile: frugal', 'profile'], ['dispatch.capacity.planner', 2, 0, Infinity, 'profile: frugal', 'profile'], ['dispatch.capacity.verifier', 2, 0, Infinity, 'kit', ''], ['dispatch.capacity.reviewer', 2, 0, Infinity, 'kit', ''], ['dispatch.capacity.setup', 0, 0, Infinity, 'kit', ''], ['dispatch.maxOpenIssues', 10, 1, Infinity, 'repo', '']];
+  const edited = state === 'edited' || state === 'override-dialog';
+  const ov = state === 'override' || state === 'over';
+  const row = ([k, v, mn, mx, src, cls], i) => {
+    const isEdited = edited && i === 0, val = isEdited ? 4 : (ov && i === 0 ? 1 : v);
+    const badge = ov && i === 0 ? '<span class="badge ov">override · until 18:00</span>' : `<span class="badge ${cls}">${src}</span>`;
+    return `<div class="row"><span class="k mono" style="font-size:13px">${k}</span>
+      ${isEdited ? '<span class="edited">edited</span>' : ''}${badge}
+      <span class="stepper" role="group" aria-label="${k}, min ${mn}"><button aria-label="Decrease ${k}" ${val <= mn ? 'disabled' : ''}>${I.minus}</button><output class="num">${val}</output><button aria-label="Increase ${k}" ${val >= mx ? 'disabled' : ''}>${I.plus}</button></span>
+      <button class="ovl">Override for a while…</button></div>`;
+  };
+  const other = ['dispatch.backlog.maxPerRun', 'dispatch.permissionMode'].map((k) => `<div class="row"><span class="k mono" style="font-size:13px">${k}</span><span class="badge">kit</span><span style="min-width:120px" class="muted">null</span><button class="muted" aria-label="Row menu">⋯</button></div>`).join('');
+  return `<div class="cfg"><p class="crumb">${I.back.replace('<svg', '<svg style="display:inline;vertical-align:-3px"')} Back to the APM view · APM configuration · acme/widgets</p>
+    <div class="grp"><h2>Capacity</h2>${rows.map(row).join('')}${other}</div>
+    ${state === 'override-dialog' ? `<div class="dlg"><h3>Override dispatch.capacity.implementer</h3><div class="f"><span class="muted">New value</span><b class="num">1</b></div><div class="f"><span class="muted">For</span><b>2 h</b></div><div class="f"><span class="muted">Reason</span><b>land one at a time</b></div></div>` : ''}
+    <div class="foot"><span>${edited ? '1 change to frugal' : 'No changes'}</span><span class="sp"></span><button class="btn" ${edited ? '' : 'disabled'}>Discard</button><button class="btn acc" ${edited ? '' : 'disabled'}>Review and save</button></div></div>`;
+}
+document.getElementById('root').innerHTML = view === 'config' ? renderConfig() : renderStatus();
+</script>
+</body>
+</html>
