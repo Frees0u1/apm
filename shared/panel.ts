@@ -657,7 +657,7 @@ export function holdRelease(e: RuntimeEntry, now: number): string {
   const does = `Releasing lets the engine start work on ${holdWork(e)} again.`;
   const when = e.release ? `Lifts itself when ${e.release.signal}${e.release.target ? ` #${e.release.target}` : ""}.`
     : typeof e.until === "string" ? `Lifts itself at ${clock(e.until, now)}.`
-    : e.waitFor?.length && !e.closing ?`Resumes when ${e.waitFor.map((n) => `#${n}`).join(", ")} completes.`
+    : e.waitFor?.length && !e.closing ? `Resumes when ${e.waitFor.map((n) => `#${n}`).join(", ")} completes.`
     : "No release condition recorded.";
   return `${does} ${when}`;
 }
