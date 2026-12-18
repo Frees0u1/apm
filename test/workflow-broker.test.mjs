@@ -1256,8 +1256,12 @@ test("broker: the run's own Claude background task output is read-only readable,
   }
   assert.equal(d(`cat ${task}`).decision, "approve");
   // AC-2: the real-path form of the directory (macOS /tmp is /private/tmp) is readable through ctx.realpath.
-  const real = (p) => p.replace(/^\/tmp\//, "/private/tmp/");
-  assert.equal(d(`grep fail /private/tmp/claude-501/-h--paseo-worktrees-x-agent-issue-1/s1/tasks/b1.output`, { tmp: ["/private/tmp"], realpath: real }).decision, "approve");
+  // Only the symlinked path is in tmp; the real-path root is derived from ctx.realpath.
+  const real = (p) => p.replace(/^\/tmp(?=\/|$)/, "/private/tmp");
+  for (const f of [task, task.replace("/tmp/", "/private/tmp/")]) assert.equal(d(`grep fail ${f}`, { realpath: real }).decision, "approve", f);
+  // A planted symlink at claude-<uid> or at the dashed directory (the directory itself resolves elsewhere) is refused.
+  const planted = (at) => (p) => (p === at || p.startsWith(`${at}/`) ? p.replace(at, "/h/secrets") : real(p));
+  for (const at of ["/tmp/claude-501", "/tmp/claude-501/-h--paseo-worktrees-x-agent-issue-1"]) assert.notEqual(d(`cat ${task}`, { realpath: planted(at) }).decision, "approve", at);
   // AC-3: another worktree, `..`, a symlink out of the directory, a write into it and a context without uid stay closed.
   const other = "/tmp/claude-501/-h--paseo-worktrees-x-agent-issue-2/s1/tasks/b1.output";
   for (const cmd of [`grep fail ${other}`, `grep fail ${task}/../../../../x`, `grep fail /tmp/claude-501/x`, `grep fail /tmp/claude-502/-h--paseo-worktrees-x-agent-issue-1/s1/tasks/b1.output`, `echo x > ${task}`, `rm ${task}`]) assert.notEqual(d(cmd).decision, "approve", cmd);
