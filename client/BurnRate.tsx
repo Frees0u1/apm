@@ -6,20 +6,11 @@ import { useEngineStatus } from "./Apm";
 import { TABULAR, useUi } from "./kit";
 import { space, type } from "./tokens";
 import { useNow } from "./useNow";
-import { providerSpeeds, speedText, type BurnTone, type CurrentSpeed, type ProviderSpeed } from "../shared/burn-rate.ts";
-import { clock } from "../shared/panel.ts";
+import { providerSpeeds, ratioText, speedLabel, speedText, type BurnTone, type ProviderSpeed } from "../shared/burn-rate.ts";
 
 const TONE = { success: "foregroundMuted", warning: "statusWarning", danger: "statusDanger" } as const;
 
 export const ARROW = { up: "▲", down: "▼", flat: "▬" } as const;
-// "0.7×" of the red line; "over" when the red line is 0; "" with no red line.
-export const ratioText = (s: CurrentSpeed) => (s.ratio == null ? "" : s.ratio === Infinity ? "over" : `${s.ratio.toFixed(1)}×`);
-
-// The accessible name keeps what the visible text leaves out: the used and projected percent.
-export const speedLabel = (r: ProviderSpeed, now: number) =>
-  r.speed
-    ? `${r.provider} ${r.window}: ${speedText(r.speed.perMin)} percent per minute${r.speed.redline == null ? "" : `, red line ${speedText(r.speed.redline)}`}; ${Math.round(r.usedPercent ?? 0)}% used${r.projectedPercent == null ? "" : `, ${Math.round(r.projectedPercent)}% projected at reset ${clock(r.resetsAt!, now)}`}`
-    : `${r.provider} ${r.window}: no speed yet`;
 
 // The current speed of the repository's engine; null while its status loads.
 export function useSpeedRows(repo: string): ProviderSpeed[] | null {

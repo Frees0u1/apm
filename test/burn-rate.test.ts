@@ -1,7 +1,7 @@
 // The quota pace the board's burn-rate chip draws from (shared/burn-rate.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BURN_BANDS, bandOf, currentSpeed, providerSpeeds, speedText, windowLengthMs, windowPace, windowSpeed, worstSpeedBand } from "../shared/burn-rate.ts";
+import { BURN_BANDS, bandOf, currentSpeed, providerSpeeds, ratioText, speedLabel, speedText, windowLengthMs, windowPace, windowSpeed, worstSpeedBand } from "../shared/burn-rate.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 const H = 3600_000;
@@ -164,4 +164,27 @@ test("windowSpeed: a speed without a projection counts; no window is null; a spe
   assert.equal(spent.speed!.band, "danger");
   assert.equal(worstSpeedBand([row, spent]), "danger");
   assert.equal(worstSpeedBand([{ ...row, speed: null }]), null);
+});
+
+test("speedLabel: the speed, the multiple of the red line, and the used and projected percent; unknown figures are left out, never made up", () => {
+  const w = (usedPercent: number | null, history: { at: number; usedPercent: number }[], resetsAt: string | null = at(2 * H)) => ({ id: "five_hour", name: "Session", usedPercent, resetsAt, history });
+  const busy = windowSpeed("claude", [w(40, hist([10, 10], [0, 40]))], NOW)!;
+  const label = speedLabel(busy, NOW);
+  assert.match(label, /^claude Session: 3\.0 percent per minute, red line 0\.50, 6\.0× the red line; 40% used, 67% projected at reset /);
+  assert.equal(ratioText(busy.speed!), "6.0×");
+  // No speed, but a projection: the percent stay in the label.
+  const none = windowSpeed("agy", [w(40, hist([0, 40]))], NOW)!;
+  assert.match(speedLabel(none, NOW), /^agy Session: no speed yet; 40% used, 67% projected at reset /);
+  // Unknown usage with a recent history: no "0% used".
+  const unknown = windowSpeed("claude", [w(null, hist([10, 10], [0, 40]))], NOW)!;
+  assert.match(speedLabel(unknown, NOW), /percent per minute; usage unknown$/);
+  assert.doesNotMatch(speedLabel(unknown, NOW), /0% used/);
+  // No red line (reset unknown): no multiple. A spent window: "over", as the toolbar shows.
+  const noLine = windowSpeed("claude", [w(40, hist([10, 10], [0, 40]), null)], NOW)!;
+  assert.doesNotMatch(speedLabel(noLine, NOW), /red line/);
+  assert.equal(ratioText(noLine.speed!), "");
+  const spent = windowSpeed("claude", [w(100, hist([10, 90], [0, 100]), at(H))], NOW)!;
+  assert.match(speedLabel(spent, NOW), /, over the red line; 100% used/);
+  assert.equal(ratioText(spent.speed!), "over");
+  for (const r of [busy, none, unknown, noLine, spent]) assert.doesNotMatch(speedLabel(r, NOW), /NaN|Infinity/);
 });

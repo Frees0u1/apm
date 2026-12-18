@@ -1,6 +1,6 @@
 // Quota pace: how fast a provider's usage window fills compared with the time left until it resets (docs/design.md 9.2a).
 // Pure steps over the panel's provider blocks; the board's burn-rate chip draws from them.
-import type { ProviderBlock } from "./panel.ts";
+import { clock, type ProviderBlock } from "./panel.ts";
 
 export type BurnTone = "success" | "warning" | "danger";
 // The only place the band limits live: projected percent of the window used at reset, below `below` is the tone.
@@ -101,6 +101,19 @@ export function windowSpeed(provider: string, windows: QuotaWindow[], now: numbe
 }
 // The speed in words: "0.82", "1.6", "12" (percent of the window per minute).
 export const speedText = (perMin: number): string => (perMin <= 0 ? "0" : perMin >= 10 ? `${Math.round(perMin)}` : perMin >= 1 ? perMin.toFixed(1) : perMin.toFixed(2));
+// "0.7×" of the red line; "over" when the red line is 0; "" with no red line.
+export const ratioText = (s: CurrentSpeed): string => (s.ratio == null ? "" : s.ratio === Infinity ? "over" : `${s.ratio.toFixed(1)}×`);
+// The accessible name of a provider's speed. It holds every visible word (the speed, the multiple of the red line) and keeps what
+// the visible text leaves out: the used and projected percent. A figure that is unknown is left out or said so, never made up.
+export function speedLabel(r: ProviderSpeed, now: number): string {
+  const used = r.usedPercent == null ? "usage unknown" : `${Math.round(r.usedPercent)}% used`;
+  const projected = r.projectedPercent == null || r.resetsAt == null ? "" : `, ${Math.round(r.projectedPercent)}% projected at reset ${clock(r.resetsAt, now)}`;
+  const s = r.speed;
+  if (!s) return `${r.provider} ${r.window}: no speed yet; ${used}${projected}`;
+  const redline = s.redline == null ? "" : `, red line ${speedText(s.redline)}`;
+  const multiple = s.ratio == null ? "" : s.ratio === Infinity ? ", over the red line" : `, ${ratioText(s)} the red line`;
+  return `${r.provider} ${r.window}: ${speedText(s.perMin)} percent per minute${redline}${multiple}; ${used}${projected}`;
+}
 // The worst band of the speeds that have a band; null when none has one.
 export function worstSpeedBand(rows: ProviderSpeed[]): BurnTone | null {
   const bands = rows.map((r) => r.speed?.band ?? null);

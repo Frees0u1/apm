@@ -3,10 +3,10 @@
 // (the pool's fastest window against its red line). Static: the figures only change with a new report, so nothing animates.
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
-import { ARROW, ratioText, speedLabel } from "./BurnRate";
+import { ARROW } from "./BurnRate";
 import { TABULAR, useUi } from "./kit";
 import { space, type } from "./tokens";
-import { speedText, windowSpeed } from "../shared/burn-rate.ts";
+import { ratioText, speedLabel, speedText, windowSpeed } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
 import { DIAL_SIZE, dialLabel, dialReset, dialSvg, lowestRemaining, quotaDials, resetIn, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
 
