@@ -98,15 +98,21 @@ function gate(config, usage, targets, now, recoveryStatus) {
   return { available: Boolean(open), kind: open ? null : "threshold", detail: s.detail ?? null, pausePercent: s.pausePercent ?? null, resetsAt: s.resetsAt ? new Date(s.resetsAt).toISOString() : null };
 }
 
-// One usage window for the board: its agy pool (null when none applies) and whether the quota gate treats it as
-// unusable (quotaCheck's rule: a weekly window at 100%, any other at the pause threshold of its pool or provider).
-function windowBlock(config, name, w) {
-  const label = { id: w.id ?? null, label: w.label ?? w.id };
-  const pool = poolOfWindow(config, name, label);
-  const s = quotaSettingsFor(config, pool ? `${name}:${pool}` : name);
-  const blocked = isLongWindow(label) ? w.usedPct >= 100 : s.enabled && w.usedPct >= s.pausePercent;
-  return { id: label.id, name: label.label, usedPercent: w.usedPct, resetsAt: w.resetsAt ?? null, pool, blocked };
+// The windows the quota gate refuses: for each participating target with the guard on, the windows that target sees
+// (usageFor) that quotaCheck's rule marks over (a weekly window at 100%, any other at the target's pause threshold).
+function blockedWindows(config, usage, targets, now) {
+  const blocked = new Set();
+  for (const t of targets) {
+    const s = quotaSettingsFor(config, t);
+    if (!s.enabled) continue;
+    for (const w of usageFor(config, usage, t, now)?.windows ?? []) if (isLongWindow(w) ? w.usedPct >= 100 : w.usedPct >= s.pausePercent) blocked.add(w);
+  }
+  return blocked;
 }
+
+// One usage window for the board: its agy pool (null when none applies) and whether the quota gate refuses it.
+const windowBlock = (config, name, w, blocked) =>
+  ({ id: w.id ?? null, name: w.label ?? w.id, usedPercent: w.usedPct, resetsAt: w.resetsAt ?? null, pool: poolOfWindow(config, name, w), blocked: blocked.has(w) });
 
 function providers(config, dir, runs, pauses, now) {
   const usage = readUsage(dir);
@@ -117,14 +123,16 @@ function providers(config, dir, runs, pauses, now) {
   const names = [...new Set([...allowed, ...live.map((r) => parseTarget(r.provider || "").provider).filter(Boolean)])];
   return names.map((name) => {
     const u = usageFor(config, usage, name, now);
-    const status = gate(config, usage, targets.filter((t) => parseTarget(t).provider === name), now, recoveryStatus);
+    const mine = targets.filter((t) => parseTarget(t).provider === name);
+    const status = gate(config, usage, mine, now, recoveryStatus);
+    const blocked = blockedWindows(config, usage, mine, now);
     const pause = pauses.find((e) => e.provider === name) ?? (status?.available ? null : pauses.find((e) => e.provider && parseTarget(e.provider).provider === name) ?? null);
     return {
       name,
       allowed: allowed.includes(name),
       running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref })),
       pause,
-      quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => windowBlock(config, name, w)) } : null,
+      quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => windowBlock(config, name, w, blocked)) } : null,
       status,
     };
   });

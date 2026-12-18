@@ -231,6 +231,21 @@ test("panel: each quota window carries its agy pool and whether the gate treats 
   assert.deepEqual(panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy")?.quota?.windows, [{ id: "5h", name: "5h", usedPercent: 40, resetsAt, pool: null, blocked: false }]);
 });
 
+test("panel: blocked follows the targets the gate checks: guard off blocks nothing, a window no target sees is not blocked (#956)", (t) => {
+  const { dir, store, config } = setup(t);
+  const base = { ...config, dispatch: { ...config.dispatch, providers: ["agy:gemini", "agy:claude-gpt"] } };
+  const at = new Date(T0).toISOString();
+  const w = (id, label, usedPct) => ({ id, label, usedPct, resetsAt: new Date(T0 + 3600_000).toISOString() });
+  const windows = [w("gw", "Gemini · Weekly", 100), w("o5", "Overall · Session", 92), w("g5", "Gemini · Session", 95)];
+  writeJson(path.join(dir, "usage.json"), { v: 1, at, providers: { antigravity: { status: "ok", fetchedAt: at, windows, error: null } } });
+  const blocked = (cfg) => panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "agy").quota.windows.map((x) => [x.name, x.blocked]);
+  // Guard off (the kit default): the gate lets everything through, so no ring is red, weekly included.
+  assert.deepEqual(blocked(base), [["Gemini · Weekly", false], ["Overall · Session", false], ["Gemini · Session", false]]);
+  // Guard on for one pool only: that pool's windows are checked; "Overall" belongs to no pool target the gate uses.
+  const on = { ...base, quota: { ...base.quota, enabled: false, providers: { "agy:gemini": { enabled: true, pausePercent: 90 } } } };
+  assert.deepEqual(blocked(on), [["Gemini · Weekly", true], ["Overall · Session", false], ["Gemini · Session", true]]);
+});
+
 test("panel: without a fresh claim, the supervisor is the agent the engine created (supervisor-session.json agent)", (t) => {
   const { dir, store, config } = setup(t);
   writeJson(path.join(dir, "supervisor-session.json"), { id: "abc", host: "mira", since: new Date(T0 - 3 * 3600_000).toISOString(), seen: new Date(T0 - 2 * 3600_000).toISOString(), paseoAgentId: "old-session", agent: { kind: "paseo", agentId: "engine-o", at: new Date(T0).toISOString() } });
