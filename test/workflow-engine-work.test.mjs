@@ -359,6 +359,15 @@ test("close: a live external session is only cancelled; its worktree and local b
   assert.equal(readEvents(s.dir, { kind: "work.kept" }).length, 1);
 });
 
+test("close: a live external session of an earlier run keeps the worktree after a replacement moved the binding", async (t) => {
+  const s = closeSetup(t);
+  transition(s.dir, s.impRun.run, "running", { backend: { ...s.impRun.handle, external: true } }, T0);
+  requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
+  assert.deepEqual(await workStep(s.engine, s.snap), [{ issue: 12, action: "close", done: true }]);
+  assert.ok(fs.existsSync(s.wt), "the binding names no external session, the run does");
+  assert.ok(s.git("branch", "--list", "agent/issue-12").trim());
+});
+
 test("close: a PR that will not close keeps the branch and the request; the next tick finishes without a second comment", async (t) => {
   const s = closeSetup(t, { failClose: true });
   requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);

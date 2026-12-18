@@ -297,9 +297,12 @@ async function close(engine, snap, req, { rateLimited }) {
   const spaces = listRuns(stateOf(dir)).filter((x) => x.role === "implementer" && x.ref?.issue === req.issue).map((x) => x.backend?.cwd ?? x.cwd);
   // A live external session (not created by APM) keeps its worktree and branch; the closed-work cleanup removes them
   // once it is archived or gone.
-  const kept = binding?.agent?.external === true && await externalLive(engine.backends?.[binding.agent.kind], binding.agent);
+  // The bound session and every session of the issue's runs count (a replacement moves the binding off an external one).
+  const externals = [binding?.agent, ...listRuns(stateOf(dir)).filter((x) => x.ref?.issue === req.issue).map((x) => x.backend)].filter((h) => h?.external === true && h.agentId);
+  let kept = false;
+  for (const h of externals) kept ||= await externalLive(engine.backends?.[h.kind], h);
   if (kept) {
-    engineState(engine).events.append({ kind: "work.kept", issue: req.issue, agentId: binding.agent.agentId, reason: "a live external session uses the worktree" }, engine.now());
+    engineState(engine).events.append({ kind: "work.kept", issue: req.issue, agentIds: externals.map((h) => h.agentId), reason: "a live external session uses the worktree" }, engine.now());
   } else {
     // The worktree goes before the binding that names it: a removal that fails leaves the path for the retry.
     removeWorktree(config.root, [binding?.worktree, ...spaces]);

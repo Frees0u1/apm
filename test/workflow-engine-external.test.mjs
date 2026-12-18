@@ -17,6 +17,7 @@ import { retireBinding } from "../workflow/lib/engine/merge.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { stopAgent } from "../workflow/lib/engine/stop.mjs";
+import { allSignals } from "../workflow/lib/engine/signals.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -95,7 +96,7 @@ test("retireBinding leaves a bound external session unarchived and unbinds it", 
   assert.equal(mem.agents.get(handle.agentId).archived, false);
 });
 
-function cleanupWorld(t, { external }) {
+function cleanupWorld(t, { external, withRun = true, workspaceId = "ws-1", listWorkspaces = null }) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-external-clean-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const remote = path.join(tmp, "remote.git");
@@ -122,9 +123,11 @@ function cleanupWorld(t, { external }) {
     config: { ...base, root, branchPrefix: PREFIX },
     gh: { json: (...args) => (args[0] === "api" ? { number: 1, state: "closed", labels: [], repository_url: "https://api.github.com/repos/acme/widgets" } : []) },
   };
+  if (listWorkspaces) backend.listWorkspaces = () => listWorkspaces(wt);
+  if (!withRun) return { engine, wt, log, live, backend };
   const r = runs.newRun({ repo: "acme/widgets", issue: 1, pr: null, role: "implementer", phase: runs.ROLE_PHASE.implementer, startedBy: { kind: "engine" } }, NOW);
   r.state = "cancelled";
-  r.backend = { kind: "memory", agentId: "i1", workspaceId: "ws-1", ...(external ? { external: true } : {}) };
+  r.backend = { kind: "memory", agentId: "i1", ...(workspaceId ? { workspaceId } : {}), cwd: wt, ...(external ? { external: true } : {}) };
   runs.createRun(dir, r, NOW);
   return { engine, wt, log, live, backend };
 }
@@ -159,4 +162,45 @@ test("cleanup without the mark archives the agent and removes the worktree as be
   assert.deepEqual(w.log.archived, ["i1"]);
   assert.deepEqual(w.log.spaces, ["ws-1"]);
   assert.equal(fs.existsSync(w.wt), false);
+});
+
+const SNAP = { at: new Date(NOW).toISOString(), issues: [], prs: [] };
+
+test("a suspended run of an external session is not cancelled: the maintainer's own work runs there", async () => {
+  const mem = memoryBackend();
+  const h = mem.create({ labels: {} });
+  await stopAgent(mem, { ...h, external: true }, { state: "suspended" });
+  assert.deepEqual(mem.calls, []);
+  await stopAgent(mem, { ...h, external: true }, { state: "running" });
+  assert.deepEqual(mem.calls, [["cancel", h.agentId]]);
+});
+
+test("cleanup lists a live external session once as kept, not as an agent that could not be archived", async (t) => {
+  const w = cleanupWorld(t, { external: true });
+  await cleanClosedIssues(w.engine, SNAP);
+  const text = allSignals(w.engine.dir).filter((s) => s.key.startsWith("cleanup:")).map((s) => s.text).join("\n");
+  assert.match(text, /live external session/);
+  assert.doesNotMatch(text, /could not be archived/);
+});
+
+test("cleanup keeps the Paseo workspace of a live external session whose handle has no workspace id", async (t) => {
+  const archivedSpaces = [];
+  const w = cleanupWorld(t, { external: true, workspaceId: null, listWorkspaces: (wt) => [{ id: "ws-live", directory: wt, projectId: null }] });
+  w.backend.archiveWorkspace = async (id) => archivedSpaces.push(id);
+  await cleanClosedIssues(w.engine, SNAP);
+  assert.deepEqual(archivedSpaces, []);
+  assert.ok(fs.existsSync(w.wt));
+});
+
+test("the cleanup remembers a live external session after its runs are gone, and cleans up once it is archived", async (t) => {
+  const w = cleanupWorld(t, { external: true, withRun: false });
+  w.engine.state.doc("cleanup").set({ externals: { 1: [{ kind: "memory", agentId: "i1", workspaceId: "ws-1", cwd: w.wt, external: true }] } });
+  await cleanClosedIssues(w.engine, SNAP);
+  assert.ok(fs.existsSync(w.wt), "kept: no run names the session any more, the record does");
+  assert.deepEqual(w.log, { archived: [], spaces: [] });
+  w.live.value = false;
+  await cleanClosedIssues(w.engine, SNAP);
+  assert.equal(fs.existsSync(w.wt), false);
+  assert.deepEqual(w.log, { archived: [], spaces: ["ws-1"] });
+  assert.equal(w.engine.state.doc("cleanup").get({}).externals?.[1], undefined);
 });

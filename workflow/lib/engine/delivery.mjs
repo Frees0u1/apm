@@ -267,7 +267,7 @@ export async function verifierTimeouts(engine, runs) {
     let note = `timed out after ${minutes} min`;
     const backend = engine.backends?.[r.backend?.kind];
     try {
-      if (backend && r.backend?.agentId) await stopAgent(backend, r.backend);
+      if (backend && r.backend?.agentId) await stopAgent(backend, r.backend, r);
     } catch (e) {
       note += ` (archive failed: ${String(e?.message || e).split("\n")[0]})`;
     }
@@ -505,7 +505,7 @@ export async function stopRedVerifiers(engine, snap, runs) {
     const backend = engine.backends?.[r.backend?.kind];
     if (backend && hasHandle(r.backend)) {
       try {
-        await stopAgent(backend, r.backend);
+        await stopAgent(backend, r.backend, r);
       } catch (e) {
         note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
       }

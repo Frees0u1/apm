@@ -2,8 +2,11 @@
 // (the maintainer's own): a stop only cancels its running turn and never archives it. Every other handle is archived.
 export const isExternal = (handle) => handle?.external === true;
 
-export async function stopAgent(backend, handle) {
+// `run` (when the caller has one): a suspended run has no turn of APM's in the session, so what runs there is the
+// maintainer's own work and an external session is left alone.
+export async function stopAgent(backend, handle, run = null) {
   if (!isExternal(handle)) return backend.archive(handle);
+  if (run?.state === "suspended") return;
   if (typeof backend.cancel === "function") await backend.cancel(handle);
 }
 

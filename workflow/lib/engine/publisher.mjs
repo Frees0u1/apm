@@ -246,7 +246,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
       removeOutbox(run);
     } else if (backend && run.backend?.agentId && archiveAfterPublish(run.role, report.status)) {
       try {
-        await stopAgent(backend, run.backend);
+        await stopAgent(backend, run.backend, run);
         out.archived = true;
         removeOutbox(run);
       } catch (e) {

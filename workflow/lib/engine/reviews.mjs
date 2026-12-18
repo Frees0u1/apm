@@ -260,7 +260,7 @@ async function cancelRun(engine, run, why) {
   const backend = engine.backends?.[run.backend?.kind];
   if (backend && hasHandle(run.backend)) {
     try {
-      await stopAgent(backend, run.backend);
+      await stopAgent(backend, run.backend, run);
     } catch (e) {
       ignore("a reviewer that cannot be archived is still marked cancelled below", e);
     }

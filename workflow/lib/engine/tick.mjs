@@ -275,7 +275,7 @@ export async function stopClosedWork(engine, snap, runsList) {
     const backend = engine.backends?.[r.backend?.kind];
     if (backend && hasHandle(r.backend)) {
       try {
-        await stopAgent(backend, r.backend);
+        await stopAgent(backend, r.backend, r);
       } catch (e) {
         note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
       }
@@ -339,7 +339,7 @@ export async function stopManualWork(engine, snap, runsList) {
     const backend = engine.backends?.[r.backend?.kind];
     if (backend && hasHandle(r.backend)) {
       try {
-        await stopAgent(backend, r.backend);
+        await stopAgent(backend, r.backend, r);
       } catch (e) {
         note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
       }

@@ -58,7 +58,7 @@ export async function cancelRun(engine, run, { by, backend = null, note: customN
   let note = customNote || `cancelled by ${by}`;
   if (backend && hasHandle(r.backend)) {
     try {
-      await stopAgent(backend, r.backend);
+      await stopAgent(backend, r.backend, r);
     } catch (e) {
       note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
     }
