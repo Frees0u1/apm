@@ -1368,7 +1368,7 @@ The board's server (`server/apm.ts`) cannot import the engine (the plugin bounda
 
 One screen for the whole agent production line: who works on what, who is idle, what the engine waits for, and how an item got from plan to merge. Today that answer is spread over Tasks (avatars on cards), Reviews and the APM tab (Runs, Merge queue).
 
-Status: **design draft** (issue #461), third direction: a factory floor seen from above, one conveyor lane per item running down through a row per role. The first draft (a roles-by-items matrix) showed each item's way down through the roles; the second (a zig-zag line) made it a factory but lost that way and the hand-offs between roles, so the lanes bring it back with the factory's materials. The prototype is the real client on fixtures: `client/AgentsLine.tsx` (the view and its theme), `client/agents-line.ts` (the floor's geometry, lane order and the queue, a crate's stamps and hand-backs, what is new, the scrubber's track; tested in `test/agents-line.test.ts`) and `scripts/screenshots/agents-fixtures.ts`. `npm run screenshots -- --views agents [--states live,engine,replay,crowded,many,empty,loading,error]` renders it through its own page (`scripts/screenshots/agents-harness.tsx`), one picture per state and size (`agents-<state>-<size>.png`); the board's tab bar does not show it until the implementation slices (10.10) land.
+Status: **design draft** (issue #461), third direction: a factory floor seen from above, one conveyor lane per item running down through a row per role. The first draft (a roles-by-items matrix) showed each item's way down through the roles; the second (a zig-zag line) made it a factory but lost that way and the hand-offs between roles, so the lanes bring it back with the factory's materials. The prototype is the real client on fixtures: `client/AgentsLine.tsx` (the view and its theme), `client/agents-line.ts` (the floor's geometry, lane order and the queue, a crate's stamps and hand-backs, what is new, the scrubber's track; tested in `test/agents-line.test.ts`) and `scripts/screenshots/agents-fixtures.ts`. `npm run screenshots -- --views agents [--states live,engine,crowded,many,empty,loading,error,stale]` renders it through its own page (`scripts/screenshots/agents-harness.tsx`), one picture per state and size (`agents-<state>-<size>.png`); the board's tab bar does not show it until the implementation slices (10.10) land.
 
 Direction, in the six lines of oil-ui:
 
@@ -1383,7 +1383,7 @@ Direction, in the six lines of oil-ui:
 
 ### 10.1 Where it lives
 
-- A sixth toolbar tab, **Agents**, after APM, with the repository picker of Stats and APM when several repositories are on the board. Read-only: it reads the engine's records on this host and changes nothing.
+- A toolbar tab, **Agents**, after APM. It shows the repository chosen in the title (9.1), like Stats and APM: the view has no picker of its own. Built in slice 2 (10.10): `client/AgentsTab.tsx` reads `apm.line.at` and `apm.line.events` and reads again on each `apm.engine.status` event. Read-only: it reads the engine's records on this host and changes nothing.
 - Live and replay are one view. The console at the bottom scrubs the line's run history, and its right end is now.
 - **One theme.** The tab draws the factory floor whatever the host's theme: `FACTORY` in `client/AgentsLine.tsx`, handed to the kit through `UiContext` (surface0 floor `#14161a`, surface1 panel `#1e2126`, surface2 plate `#2a2f36`, border `#3a4049`, foreground `#eceef1`, muted `#9aa1ab`, accent hazard `#f2b705`, success `#3ddc84`, warning `#ffb020`, danger `#ff5a4f`; and for the line only belt, tread, roller, steel, crate `#b8854e`, crate edge, crate ink, sticker and visor). It is the one place the board leaves the host's tokens (1.2): the maintainer asked for a single theme, and the line's materials (kraft, steel, a hazard stripe) do not survive a light remap. Sheets opened from it (a robot's profile) take the same theme.
 
@@ -1472,7 +1472,7 @@ Designed with oil-motion-effect: transform and opacity only, springs from the bo
 | Press a crate, a robot or a control | It | Feedback | The kit's press scale (0.97, `snap`) |
 | Reduce motion | All | | Crates, lanes and robots land at once and stamps appear without growing; fades stay (`reduced`) |
 
-Not built in the prototype: a robot leaving (it is removed at once; the implementation gives it the exit curve), and dragging the knob (the line swaps at once while dragging, so scrubbing stays readable).
+A robot that leaves a crate now stays on it while it fades out on the exit curve (`usePresence` and `useRowMotion`), and is then removed. Nothing leaves on the first render. With reduce motion, only the fade stays. Not built: dragging the knob (the line swaps at once while dragging, so scrubbing stays readable).
 
 Checked with the skill's `motion_check.mjs` on the prototype page, phone (390x844), replay state, Next event and Play with a 2.4–3.6 s real-time film: ✗ 0; ! long frames, which a blank HTML page shows as well in that headless Chrome (about 18 fps), and ! no press change on Play, because the kit's press scale runs on `Animated`, which the checker does not see. It counts CSS and Web Animations only and react-native-web runs `Animated` on the JS driver, so the motion was judged in the frame-by-frame images: #212 goes down from Implement to Verify with its lit belt, the lanes of #212 and #215 trade places as #212 overtakes, #212 then goes on to Review, and #214's lane fades in when the planner starts on it; an item shipping from the queue only pops the count.
 
@@ -1494,7 +1494,7 @@ Checked with the skill's `motion_check.mjs` on the prototype page, phone (390x84
 ### 10.10 Implementation slices (children of #460, filed once this design is accepted)
 
 1. **History read model:** a time-indexed record of the run lifecycle (runs with start and end, bindings, handovers and verdicts per station, which make the stamps, merges, holds, quota waits) from the engine's state directory, its retention, and an RPC that returns the line at t (`LineData` of `client/agents-line.ts`) and the events of a range.
-2. **Live line:** the Agents tab in the tab bar, `AgentsLine` on the live subscription, the robot exit of 10.7.
+2. **Live line (built, #914):** the Agents tab in the tab bar, `AgentsLine` on the live reads, the robot exit of 10.7. The console's controls show as disabled until slice 3. `npm run screenshots -- --views agents` renders the tab container on fake RPCs in the states live, engine, crowded, many, empty, loading, error and stale.
 3. **Replay console:** the range picker, the pan gesture, Play over fetched events.
 4. **Plates and booth:** the 10.4 words from `engine panel --json`.
 5. **Docs and screenshots:** README, the reference views, the motion pass on a device.

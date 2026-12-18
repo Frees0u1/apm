@@ -41,8 +41,9 @@ import { useHandBack } from "./HandBack";
 
 import { boardGate, loginState, type ConfigData } from "./login";
 import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS, SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
+import { AgentsTab } from "./AgentsTab";
 import { PrAgents, refreshStats, StatsView, usePrAgents } from "./Stats";
-import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
+import { NewRequestButton, OpenRequests, RequestFab, RequestsIndicator, RequestsProvider } from "./Requests";
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
 import { MergeSummaries, useMergeQueueView } from "./MergeQueueView";
@@ -54,9 +55,9 @@ import { columnTitle, stateShape, type StateShape } from "./state-icon";
 import { LiveUpdatesFlow, LiveUpdatesRow } from "./LiveUpdates";
 import { boardSurfaces, optical, radius, space, type } from "./tokens";
 
-type BoardView = "tasks" | "reviews" | "stats" | "apm";
+type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents";
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
-const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "stats", "apm"];
+const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "stats", "apm", "agents"];
 
 const LiveContext = createContext(false);
 const useRefreshMs = () => (useContext(LiveContext) ? LIVE_REFRESH_MS : REFRESH_MS);
@@ -145,7 +146,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     go?.();
   };
   // The compact column picked per board, kept across board switches.
-  const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined, stats: undefined, apm: undefined });
+  const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined, stats: undefined, apm: undefined, agents: undefined });
   // The Stats view's window, kept across view switches (docs/design.md 8.2).
   const [statsWindow, setStatsWindow] = useState<StatsWindow>(DEFAULT_WINDOW);
   // The optional run the APM panel opens (docs/design.md 9).
@@ -274,6 +275,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
             : view === "tasks" ? <TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
+            : view === "agents" ? <AgentsTab key={repo} repo={repo} />
             : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
             : <ReviewBoard key={repo} q={prs} openAgent={openAgent} />}
           </Animated.View>
@@ -295,15 +297,6 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   );
 }
 
-// Opens the sheet, preview, or Requests list when a screen param asks for it (inside the provider, which owns them).
-function OpenRequests({ signal }: { signal: { open: number; list: number; preview: { id: string; nonce: number } | null } }) {
-  const ctl = useRequests();
-  useEffect(() => { if (signal.open && ctl) ctl.compose(); }, [signal.open]); // eslint-disable-line react-hooks/exhaustive-deps -- fire only when the signal changes, not when ctl does
-  useEffect(() => { if (signal.list && ctl) ctl.openList(); }, [signal.list]); // eslint-disable-line react-hooks/exhaustive-deps -- fire only when the signal changes, not when ctl does
-  useEffect(() => { if (signal.preview && ctl) ctl.openPreview(signal.preview.id); }, [signal.preview?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps -- fire only when the nonce changes, not when ctl does
-  return null;
-}
-
 /* ---------- Toolbar: brand and repository, then the engine, requests and settings; the view tabs on a row under it ---------- */
 
 function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
@@ -312,7 +305,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
   // The Reviews count is the selected repository's; every other repository only shows as the title's dot (RepoTitle).
   const badge = reviewBadge([engines.get(p.repo.toLowerCase())?.inbox]);
   const qc = useQueryClient();
-  const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : "prs"];
+  const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : p.view === "agents" ? "line" : "prs"];
   // The button spins for its own press only, not for background refetches of the same lists.
   const press = useUserRefresh(() => {
     // Stats asks the server for a fresh read too, past its 2-minute cache.
@@ -334,7 +327,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
         <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
       </View>
       <Tabs a11y="Views" value={p.view} onChange={p.onView}
-        options={[{ value: "reviews", label: "Reviews", count: badge }, { value: "tasks", label: "Tasks" }, { value: "stats", label: "Stats" }, { value: "apm", label: "APM" }]} />
+        options={[{ value: "reviews", label: "Reviews", count: badge }, { value: "tasks", label: "Tasks" }, { value: "stats", label: "Stats" }, { value: "apm", label: "APM" }, { value: "agents", label: "Agents" }]} />
     </View>
   );
 }
