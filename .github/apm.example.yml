@@ -133,7 +133,8 @@ docSkills:
 
 dispatch:
   provider: claude
-  maxImplementers: 5
+  capacity:
+    implementer: 5
 
 # Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): report, audit.
 # Workers need no schedule: the engine in the APM board ticks every repository.

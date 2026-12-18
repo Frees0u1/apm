@@ -39,7 +39,7 @@ function setup(t, { quota = {}, issues = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ov-engine-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let clock = T0;
-  const config = { ...base, root: dir, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1 }, quota: { ...base.quota, ...quota } };
+  const config = { ...base, root: dir, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 1 } }, quota: { ...base.quota, ...quota } };
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: path.join(dir, ".config"), XDG_STATE_HOME: path.join(dir, ".state") }, now: () => clock });
   const mem = memoryBackend();
   const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues, prs: [] };

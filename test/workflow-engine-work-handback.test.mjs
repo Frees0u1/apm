@@ -21,7 +21,7 @@ import { planItem } from "./plan-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
-const config = { ...base, maintainers: ["alice"], dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1 } };
+const config = { ...base, maintainers: ["alice"], dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 1 } } };
 const H1 = "1".repeat(40);
 const T0 = Date.parse("2026-12-18T10:00:00Z");
 const issue = (number, labels) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), items: [planItem()], complete: true });

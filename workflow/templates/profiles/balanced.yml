@@ -9,7 +9,7 @@ dispatch:
     implementer: [claude, agy, codex]
     verifier: [claude, codex]
     reviewer: [claude, codex]
-  maxImplementers: 3
+  capacity: { implementer: 3 }
 quota:
   enabled: true
   pausePercent: 90

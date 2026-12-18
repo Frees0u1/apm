@@ -13,7 +13,8 @@ const repoConfig = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm.exa
 test("config: the template and this repository's own config are valid", () => {
   for (const text of [template, repoConfig]) assert.deepEqual(parseConfig(text).errors, []);
   const { config } = parseConfig(template);
-  assert.equal(config.dispatch.maxImplementers, 5);
+  assert.equal(config.dispatch.capacity.implementer, 5);
+  assert.equal(config.dispatch.maxImplementers, undefined);
   assert.equal(config.quota.enabled, false);
   assert.deepEqual(config.schedule.jobs, []);
 });

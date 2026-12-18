@@ -37,7 +37,7 @@ function makeEnv(t, { issue = 658, labels = ["Working"], maxImplementers = 1, gh
   t.after(() => [dir, home].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
   let clock = T0;
   const now = () => clock;
-  const config = { ...baseConfig, dispatch: { ...baseConfig.dispatch, maxImplementers, capacity: { ...baseConfig.dispatch?.capacity, implementer: maxImplementers } } };
+  const config = { ...baseConfig, dispatch: { ...baseConfig.dispatch, capacity: { ...baseConfig.dispatch?.capacity, implementer: maxImplementers } } };
   const makeStore = () => new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: home, HOME: "/nonexistent" }, now });
   const store = makeStore();
   const mem = memoryBackend();

@@ -35,7 +35,7 @@ import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
-const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1 } };
+const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 1 } } };
 const report = (r) => "Done.\n\n```apm-report\n" + JSON.stringify({ v: 1, needs: null, summary: "ok", ...r }) + "\n```\n";
 const issue = (number, labels) => {
   const sz = labels.find((l) => /^Size:[SM]$/.test(l))?.split(":")[1];
@@ -148,7 +148,7 @@ test("quota: stale usage.at does not resume suspended runs early; fresh fetchedA
   const { normalizeUsage, writeUsage } = await import("../workflow/lib/engine/quota.mjs");
   const { quotaRejection, resumeSuspended, suspendRun } = await import("../workflow/lib/engine/recovery.mjs");
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Ready"])] });
-  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, maxImplementers: 2, capacity: { ...engine.config.dispatch.capacity, implementer: 2 } }, quota: { ...engine.config.quota, enabled: true, pausePercent: 90 } };
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, capacity: { ...engine.config.dispatch.capacity, implementer: 2 } }, quota: { ...engine.config.quota, enabled: true, pausePercent: 90 } };
   const started = (await tick(engine)).started;
   assert.equal(started.length, 2);
   const [r1, r2] = started.map((s) => runs.readRun(dir, s.run));
@@ -360,7 +360,7 @@ test("tick: a worker that ends without a report is re-asked twice, then no_repor
 
 test("tick: a job refused for capacity waits in the queue and starts when a slot frees", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [], prs: [bare(109, 9)] });
-  engine.config = { ...config, dispatch: { ...config.dispatch, maxImplementers: 3 } };
+  engine.config = { ...config, dispatch: { ...config.dispatch, capacity: { ...config.dispatch.capacity, implementer: 3 } } };
   // Three verifiers' worth of PRs fill the verifier slots (default 3), then a fourth implementer report asks for one.
   const mk = (n) => {
     const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: n, pr: 100 + n, role: "verifier", run: `v${n}` }, engine.now()), engine.now());
@@ -530,7 +530,7 @@ test("tick: an approval starts no agent (the engine merges), feedback revises th
   ];
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["PendingReview"]), issue(13, ["PendingReview"]), blocked, issue(15, ["PendingReview"])], prs });
   engine.gh = { defaultBranch: () => "main", labeler: () => null };
-  engine.config = { ...config, dispatch: { ...config.dispatch, maxImplementers: 5 } };
+  engine.config = { ...config, dispatch: { ...config.dispatch, capacity: { ...config.dispatch.capacity, implementer: 5 } } };
   const t1 = await tick(engine);
   assert.deepEqual(t1.signalJobs, [
     { role: "implementer", phase: "revise", issue: 13, pr: 31 },
@@ -554,7 +554,7 @@ test("tick: an approval starts no agent (the engine merges), feedback revises th
 test("tick: queued jobs of closed work start nothing and are dropped; a PR role queued by issue finds its open PR (A12)", async (t) => {
   const openPr = { number: 70, title: "PR 70", isDraft: false, author: { login: "bot" }, headRefName: "agent/issue-7", baseRefName: "main", isCrossRepository: false, headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], reviewItems: [], complete: true };
   const { dir, engine, built, advance } = setup(t, { issues: [issue(7, ["Working"])], prs: [openPr] });
-  engine.config = { ...config, dispatch: { ...config.dispatch, maxImplementers: 3 } };
+  engine.config = { ...config, dispatch: { ...config.dispatch, capacity: { ...config.dispatch.capacity, implementer: 3 } } };
   enqueueJobs(dir, [
     { role: "implementer", issue: 64, phase: "implement", continuation: true },
     { role: "verifier", issue: 43, continuation: true },
@@ -921,7 +921,7 @@ test("tick: Backlog promotion promotes best eligible issue when Ready is empty, 
     bIssue(156, ["Backlog", "Priority:P2", "Size:S"]),
   ];
   const { dir, mem, engine, advance, snapshot } = setup(t, { issues });
-  engine.config = { ...config, dispatch: { ...config.dispatch, maxImplementers: 2, backlog: { ...config.dispatch.backlog, maxPerRun: 1 } } };
+  engine.config = { ...config, dispatch: { ...config.dispatch, capacity: { ...config.dispatch.capacity, implementer: 2 }, backlog: { ...config.dispatch.backlog, maxPerRun: 1 } } };
   const calls = [];
   engine.gh = {
     setState: (n, _states, to) => {
@@ -975,7 +975,7 @@ test("tick: Backlog promotion respects Ready capacity, quota, pause/drain, hold,
     engine.store = store;
     engine.config = {
       ...config,
-      dispatch: { ...config.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1, ...cfg.dispatch },
+      dispatch: { ...config.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 1 }, ...cfg.dispatch },
       quota: { ...config.quota, ...cfg.quota },
     };
     if (!refresh) engine.github = null;
@@ -1728,7 +1728,7 @@ test("pause --no-new blocks new issues and Backlog promotion while allowing revi
 
 test("Slice 4: single-run pool probing and multi-provider isolation", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Ready"]), issue(14, ["Ready"])] });
-  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: { implementer: ["agy:gemini", "claude"] }, maxImplementers: 3 } };
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: { implementer: ["agy:gemini", "claude"] }, capacity: { ...engine.config.dispatch.capacity, implementer: 3 } } };
   const t1 = await tick(engine);
   assert.equal(t1.started.length, 3);
   const [r1, r2] = t1.started.map((s) => s.run);
@@ -1863,7 +1863,7 @@ test("Slice 5: manual pause auto-resumes on quota recovery and respects --no-aut
 
 test("Slice 6: a quota probe that resumes restores the Blocked label the engine set, once", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
-  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {}, maxImplementers: 1 } };
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {}, capacity: { implementer: 1 } } };
   const run = (await tick(engine)).started[0].run;
   mem.fail(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1m0s.");
   advance(10_000);
@@ -2108,7 +2108,7 @@ test("resume: one run's backend error does not stall its siblings, and a failed 
   const { dir, mem, engine, snapshot } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Ready"]), issue(14, ["Ready"]), issue(15, ["Ready"]), issue(16, ["Ready"])] });
   // Two pools: the probe gate allows only one resumed run per pool per probe window, so the send-failure half
   // runs on codex, where no claude probe blocks it.
-  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {}, maxImplementers: 5 } };
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {}, capacity: { ...engine.config.dispatch.capacity, implementer: 5 } } };
   const suspendedRun = (id, issueNo, provider = "claude") => {
     const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: issueNo, role: "implementer", provider, run: id }, engine.now()), engine.now());
     const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, prompt: "work" });
@@ -3600,7 +3600,7 @@ test("skillsDrift gate holds new starts and bound implementer turns without stal
   const { dir, mem, engine, advance } = setup(t, {
     issues: [issue(3692, ["Ready"]), issue(3690, ["Backlog"])],
     prs: [bare(4691, 3692), bare(4690, 3690)],
-    cfg: { dispatch: { maxImplementers: 2 } },
+    cfg: { dispatch: { capacity: { implementer: 2 } } },
   });
   engine.skillsDrift = () => drift;
 
