@@ -923,7 +923,7 @@ function requestStates() {
     ${fig('Push notification when the app is in the background', inline(notif(`Filed #241 in ${LAND}`, 'Move sheet: the last state row is hidden behind the iPhone home indicator · acme/widgets')))}
     ${fig('Failure notification; tap opens the Requests list with Retry', inline(notif(`Couldn't file your request`, 'The agent stopped: usage limit reached. Your words are kept.')))}
     ${fig('Undo (8 s): closes the issue as not planned and archives the agent', inline(toast('cc', 'Closed #241 as not planned', '', ['Reopen'])))}
-    ${fig('No agent provider with a restricted mode: Send disabled', `<div class="banner" role="alert">${I('alert')}<span class="grow">No agent on this host can draft without tools. Choose one under Settings, Requests.</span></div>`)}
+    ${fig('No agent provider with a restricted mode: Send disabled', `<div class="banner" role="alert">${I('alert')}<span class="grow">No agent on this host can draft without tools. Choose one under Settings, Default drafting agent.</span></div>`)}
     ${fig('gh not signed in: the existing gh banner; Send disabled, the words are kept', `<div class="cmp"><div class="ta" style="min-height:64px">导出看板为 CSV，每周例会用</div><div class="row2"><span class="helper">Sign in to gh to file issues.</span><button class="send" disabled>${I('arrowup','i14')}Send</button></div></div>`)}
   </div>`);
 }
