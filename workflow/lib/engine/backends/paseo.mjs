@@ -115,7 +115,7 @@ export function finalTurn(entries = []) {
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // The skills a run loaded, from timeline entries ({ item, timestamp }): a `Skill` tool call (Claude, CodeBuddy; the name is
-// in the call's input, whose key differs by provider build) or a read of `<skillsDir>/<name>/SKILL.md` (agy). Entries
+// in `detail.label` for Claude, else in the call's input, whose key differs by provider build) or a read of `<skillsDir>/<name>/SKILL.md` (agy). Entries
 // before `since` are ignored. One result per name, the first load. [{ name, via, at }].
 export function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
   const from = since ? Date.parse(since) : NaN;
@@ -132,7 +132,9 @@ export function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
     let via = null;
     if (/^skill$/i.test(item.name ?? "")) {
       const input = item.detail?.input ?? item.input ?? {};
-      const value = input.skill ?? input.name ?? input.command;
+      // Claude stores the call as a plain_text detail with no input: the skill name is the label.
+      const label = item.detail?.type === "plain_text" ? item.detail.label : null;
+      const value = input.skill ?? input.name ?? input.command ?? label;
       if (typeof value === "string" && value.trim()) {
         name = value.trim().replace(/^\//, "");
         via = "skill-tool";

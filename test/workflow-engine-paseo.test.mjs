@@ -735,6 +735,27 @@ test("paseo skillsLoaded: a Skill call and an agy SKILL.md read are loads; older
   assert.equal(got.truncated, false);
 });
 
+test("paseo skillsLoaded: a Claude Skill call stores the name in detail.label (plain_text, no input) (#1047)", async () => {
+  const plain = (name, label, status, at) => ({
+    turnId: "t1",
+    item: { type: "tool_call", callId: "c", name, status, error: null, detail: { type: "plain_text", label, icon: "sparkles", text: `Launching skill: ${label}` } },
+    timestamp: at,
+  });
+  const api = fakeApi({ agents: [{ id: "a1", labels: {}, status: "idle", pendingPermissions: [] }] });
+  api.setTimeline("a1", [
+    plain("Skill", "apm-plan-issue", "completed", "2026-12-06T10:00:01Z"),
+    plain("Skill", "figma:figma-use", "completed", "2026-12-06T10:00:02Z"),
+    plain("Skill", "failed-skill", "failed", "2026-12-06T10:00:03Z"),
+    plain("Skill", "canceled-skill", "canceled", "2026-12-06T10:00:04Z"),
+    plain("Bash", "not-a-skill", "completed", "2026-12-06T10:00:05Z"),
+  ]);
+  const got = await paseoBackend(api).skillsLoaded({ agentId: "a1" }, { since: "2026-12-06T10:00:00Z" });
+  assert.deepEqual(got.skills, [
+    { name: "apm-plan-issue", via: "skill-tool", at: "2026-12-06T10:00:01Z" },
+    { name: "figma:figma-use", via: "skill-tool", at: "2026-12-06T10:00:02Z" },
+  ]);
+});
+
 test("paseo skillsLoaded: pages backward until an entry older than since, and marks a read that hits the page cap truncated (#1026)", async () => {
   const pages = [
     { entries: [{ item: { type: "tool_call", name: "Skill", detail: { input: { skill: "b" } } }, timestamp: "2026-12-06T10:05:00Z" }], hasOlder: true, startCursor: { seq: 2 } },
