@@ -41,7 +41,7 @@ export async function gh(args: string[], input?: string, settings?: Pick<Setting
     return (await child).stdout;
   } catch (e) {
     const err = e as { code?: string; stderr?: string; stdout?: string; message: string };
-    if (err.code === "ENOENT") throw new Error(`gh not found (${c.ghPath}). Install the GitHub CLI, or set its path under Board settings › GitHub › Advanced.`);
+    if (err.code === "ENOENT") throw new Error(`gh not found (${c.ghPath}). Install the GitHub CLI, or set its path under Settings › GitHub › Advanced.`);
     const text = err.stderr || err.stdout ? ghErrorText(err.stderr ?? "", err.stdout) : err.message.trim();
     throw new Error(signedOut(text) ? GH_SIGNED_OUT : text);
   }
