@@ -43,7 +43,7 @@ import { flowReport } from "../workflow/lib/flow-stats.mjs";
 import { deliveryFrom, formatDelivery } from "../workflow/lib/delivery-stats.mjs";
 import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
-import { repoSlug, stateDir } from "../workflow/lib/state.mjs";
+import { repoSlug, stateDir, statePath } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
@@ -1406,7 +1406,7 @@ async function main() {
         }
         return process.exit(r.errors.length ? 1 : 0);
       }
-      const dir = stateDir(primaryRoot(repoRoot()));
+      const dir = (sub === "line" ? statePath : stateDir)(primaryRoot(repoRoot())); // `engine line` only reads: no logs/ made
       if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
         // The board's APM status panel (docs/architecture-v2/06): files only, no GitHub call, no probe.

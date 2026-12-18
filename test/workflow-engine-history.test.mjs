@@ -1,5 +1,6 @@
 // The line history (engine/history.mjs): lineAt and lineEvents over memoryState and fixture files. No port, no socket.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,6 +11,8 @@ import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { readOnlyState } from "../workflow/lib/engine/state/files.mjs";
 import { memoryState } from "../workflow/lib/engine/state/index.mjs";
 import { engineRead } from "../workflow/lib/engine/reads.mjs";
+import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
 
 const T0 = Date.parse("2026-12-10T10:00:00Z");
 const min = (n) => T0 + n * 60_000;
@@ -89,6 +92,42 @@ test("lineAt: a merge moves the crate to shipped and counts it; a reviewer findi
   assert.equal(stationsOf(after, 8).station, "implement");
 });
 
+test("where a crate waits: reviewers before the verifier, a fail of any reviewer of the round wins, only hand-on reports stamp", () => {
+  const state = memoryState();
+  // Issue 9: two parallel reviewers; A starts first and reports a finding late, B starts second and reports clean early.
+  walk(state, finish("a9", "implementer", 9, 41, 0, { status: "awaiting-approval" }));
+  walk(state, { run: "ra", role: "reviewer", issue: 9, pr: 41, steps: [["queued", 10], ["starting", 10], ["running", 11], ["ended", 29], ["reported", 30, { result: { status: "reviewed", findings: [{ file: "a", scenario: "s", suggestion: "x" }] } }], ["recorded", 31]] });
+  walk(state, { run: "rb", role: "reviewer", issue: 9, pr: 41, steps: [["queued", 12], ["starting", 12], ["running", 13], ["ended", 19], ["reported", 20, { result: { status: "reviewed", findings: [] } }], ["recorded", 21]] });
+  const nine = (m) => stationsOf(lineAt(state, iso(min(m))), 9);
+  assert.equal(nine(25).station, "review", "reviewer A still works, though B reported clean");
+  assert.equal(nine(25).agents.length, 1);
+  // Issue 11: one clean reviewer. The verifier is next, so the crate waits at verify, not for the approval.
+  walk(state, finish("a11", "implementer", 11, 43, 0, { status: "awaiting-approval" }));
+  walk(state, finish("r11", "reviewer", 11, 43, 10, { status: "reviewed", findings: [] }));
+  const eleven = stationsOf(lineAt(state, iso(min(30))), 11);
+  assert.equal(eleven.station, "verify");
+  assert.equal(eleven.waitsOnYou, undefined);
+  assert.equal(nine(35).station, "implement", "the other reviewer's finding sends it back");
+  assert.deepEqual(nine(35).trail.map((s) => [s.station, s.outcome]), [["implement", "done"], ["review", "done"], ["review", "fail"]]);
+  // Issue 10: needs-user and failed reports hand nothing on: no stamp, the crate stays at its station.
+  walk(state, finish("a10", "implementer", 10, 42, 0, { status: "needs-user" }));
+  walk(state, finish("v10", "verifier", 10, 42, 10, { status: "failed" }));
+  const ten = stationsOf(lineAt(state, iso(min(40))), 10);
+  assert.deepEqual(ten.trail, []);
+  assert.equal(ten.station, "verify");
+  assert.equal(lineEvents(state, { issue: 10 }).events.some((e) => e.kind === "verdict"), false);
+});
+
+test("a run whose start is in the legacy event file and whose end is in a day file ends at its end", (t) => {
+  const dir = fixtureDir(t);
+  const ev = (m, e) => JSON.stringify({ at: iso(min(m)), ...e });
+  const ref = { issue: 7, pr: null };
+  fs.appendFileSync(path.join(dir, "events", "2026-12-10.jsonl"), `${ev(9, { kind: "run", run: "i1", from: "running", to: "ended", role: "implementer", ref })}\n`);
+  const live = lineAt(readOnlyState(dir), iso(min(20)));
+  assert.deepEqual(live.crates[0].agents, [], "the ended run is no robot");
+  assert.equal(live.engine.word, "Idle");
+});
+
 test("lineEvents: the events come back in time order, with each filter", () => {
   const state = history();
   const all = lineEvents(state, {});
@@ -132,9 +171,9 @@ function fixtureDir(t) {
   fs.mkdirSync(path.join(dir, "events"));
   fs.mkdirSync(path.join(dir, "runs", "2026-12-10"), { recursive: true });
   const ev = (m, e) => JSON.stringify({ at: iso(min(m)), ...e });
-  fs.writeFileSync(path.join(dir, "events", "2026-12-10.jsonl"), `${ev(1, { kind: "run", run: "i1", from: null, to: "queued", role: "implementer", ref: { issue: 7, pr: null } })}\n${ev(2, { kind: "run", run: "i1", from: "queued", to: "running", role: "implementer", ref: { issue: 7, pr: null } })}\n`);
-  // A pre-day event file: still unmigrated, and a read must leave it where it is.
-  fs.writeFileSync(path.join(dir, "events.jsonl"), `${ev(3, { kind: "merged", pr: 30, issue: 7, title: "Seven", sha: "abc" })}\n`);
+  fs.writeFileSync(path.join(dir, "events", "2026-12-10.jsonl"), `${ev(2.5, { kind: "run.update", run: "i1", fields: ["backend"] })}\n`);
+  // A pre-day event file: still unmigrated (the run's moves and a merge are in it), and a read must leave it where it is.
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${ev(1, { kind: "run", run: "i1", from: null, to: "queued", role: "implementer", ref: { issue: 7, pr: null } })}\n${ev(2, { kind: "run", run: "i1", from: "queued", to: "running", role: "implementer", ref: { issue: 7, pr: null } })}\n${ev(3, { kind: "merged", pr: 30, issue: 7, title: "Seven", sha: "abc" })}\n`);
   const run = newRun({ run: "i1", role: "implementer", issue: 7, provider: "claude", startedBy: { kind: "engine" } }, min(1));
   fs.writeFileSync(path.join(dir, "runs", "2026-12-10", "i1.json"), JSON.stringify({ ...run, state: "running" }));
   fs.writeFileSync(path.join(dir, "runs", "active.json"), JSON.stringify({ i1: "2026-12-10" }));
@@ -167,6 +206,28 @@ test("a read leaves the state directory as it was, with a legacy events.jsonl an
   assert.equal(out.shipped, 1);
   assert.equal(JSON.parse(cli(dir, "--events", "--issue", "7").out).events.length > 0, true);
   assert.deepEqual(tree(dir), before);
+});
+
+test("the real apm-flow engine line creates no folder in a state directory that has no logs/", (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-line-repo-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-line-home-"));
+  t.after(() => [repo, home].forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  const env = { ...process.env, XDG_STATE_HOME: home };
+  useLocalProfile(repo, { env });
+  const dir = path.join(home, "apm", `local-${path.basename(repo)}`);
+  fs.mkdirSync(path.join(dir, "events"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "events", "2026-12-10.jsonl"), `${JSON.stringify({ at: iso(min(1)), kind: "merged", pr: 30, issue: 7 })}\n`);
+  const before = tree(dir);
+  const bin = path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs");
+  const at = spawnSync(process.execPath, [bin, "engine", "line", "--at", iso(min(4))], { cwd: repo, encoding: "utf8", env });
+  assert.equal(at.status, 0, at.stderr);
+  assert.equal(JSON.parse(at.stdout).shipped, 1);
+  const events = spawnSync(process.execPath, [bin, "engine", "line", "--events"], { cwd: repo, encoding: "utf8", env });
+  assert.equal(events.status, 0, events.stderr);
+  assert.deepEqual(tree(dir), before);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["events"], "no logs folder, no other");
+  assert.equal(spawnSync(process.execPath, [bin, "engine", "line", "--at", "soon"], { cwd: repo, encoding: "utf8", env }).status, 2);
 });
 
 // `apm-flow engine line` with its arguments, as bin/apm-flow.mjs hands them to engineRead.

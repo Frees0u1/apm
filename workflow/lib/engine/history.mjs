@@ -12,7 +12,9 @@ import { providerFor } from "../providers/index.mjs";
 
 export const STATIONS = ["plan", "implement", "verify", "review", "merge"];
 const STATION_OF = { planner: "plan", implementer: "implement", verifier: "verify", reviewer: "review" };
-const LIVE = ["queued", "starting", "running", "waiting"];
+// The report statuses that hand the item on (workflow/spec/report.md); `needs-user` and `failed` leave the item where it is.
+const HANDS_ON = { planner: ["planned"], implementer: ["awaiting-approval", "design-review", "split"], verifier: ["pass", "fail"], reviewer: ["reviewed"] };
+const LIVE =["queued", "starting", "running", "waiting"];
 const ENDED = ["ended", "failed", "lost", "no_report", "cancelled"];
 const REPORTED = ["reported", "published", "recorded"];
 const ms = (t) => (typeof t === "number" ? t : Date.parse(t));
@@ -27,7 +29,8 @@ function sourceOf(state) {
 
 // A run's moves, oldest first: its `run` events, else (its events are past retention) what its record's times say.
 function timelineOf(run, events) {
-  const own = events.filter((e) => e.kind === "run" && e.run === run.run).map((e) => ({ at: ms(e.at), to: e.to })).filter((x) => Number.isFinite(x.at));
+  // Sorted here too, so a source that lists a legacy file after the day files cannot put an end before its start.
+  const own = events.filter((e) => e.kind === "run" && e.run === run.run).map((e) => ({ at: ms(e.at), to: e.to })).filter((x) => Number.isFinite(x.at)).sort((a, b) => a.at - b.at);
   if (own.length) return own;
   const t = run.times ?? {};
   const synth = [["admitted", "queued"], ["starting", "starting"], ["started", "running"], ["ended", ENDED.includes(run.state) ? run.state : "ended"], ["reported", "reported"], ["published", "published"], ["recorded", "recorded"]];
@@ -43,11 +46,13 @@ function factsOf(run, events) {
   const findings = Array.isArray(run.result?.findings) ? run.result.findings.length : 0;
   // A verdict that sends the work back is a fail stamp: a verifier `fail`, or a reviewer report with a finding (design 10.3).
   const failed = (run.role === "verifier" && status === "fail") || (run.role === "reviewer" && findings > 0);
+  // A stamp says the role handed the item on (design 10.3): only these reports leave one.
+  const stamps = HANDS_ON[run.role]?.includes(status);
   return {
     run, line, station, issue: run.ref?.issue ?? null, pr: run.ref?.pr ?? null,
     start: line[0]?.at ?? ms(run.times?.admitted ?? ""),
     end: first(ENDED),
-    reported: run.result ? first(REPORTED) ?? first(ENDED) : null,
+    reported: stamps ? first(REPORTED) ?? first(ENDED) : null,
     outcome: failed ? "fail" : "done",
     stateAt: (t) => line.filter((x) => x.at <= t).at(-1)?.to ?? null,
   };
@@ -129,6 +134,20 @@ const providerOf = (p) => {
 };
 const agentOf = (f, t) => ({ id: f.run.run, name: f.run.run, role: f.run.role, provider: providerOf(f.run.provider), model: f.run.model ?? null, status: f.stateAt(t) === "suspended" ? "idle" : "running", since: iso(f.start), open: null });
 
+// Where a crate with no live run waits, from its trail (stamps by report time). The stamps after the newest implement stamp
+// are the round of the current head: a fail in it (a verifier fail, or a reviewer with a finding, whichever reported
+// first) sends the crate back to implement; a verifier pass leaves only the approval, so it waits at merge; reviewers come
+// before the verifier (engine.md, The reviewer gate), so a clean review waits at verify. After implement it waits at
+// verify, after plan at implement.
+function restStation(trail) {
+  const from = trail.findLastIndex((s) => s.station === "implement") + 1;
+  const round = trail.slice(from).filter((s) => s.station === "review" || s.station === "verify");
+  if (round.some((s) => s.outcome === "fail")) return "implement";
+  if (round.some((s) => s.station === "verify")) return "merge";
+  if (round.length || from > 0) return "verify";
+  return "implement";
+}
+
 // The line at time `t` (ISO or ms): `LineData` of client/agents-line.ts plus `at`, `range` and `truncated`. One crate per
 // issue with work at or before `t`. Its station is where its live run works; with no live run, the next station after its
 // last stamp (a fail stamp sends it back to implement); a merged one is shipped. Its trail holds the stamps at or before
@@ -152,7 +171,6 @@ export function lineAt(state, t) {
     const trail = mine.filter((f) => f.reported !== null && f.reported <= at).sort((a, b) => a.reported - b.reported)
       .map((f) => ({ station: f.station, outcome: f.outcome, at: f.reported, pr: f.pr }));
     const running = mine.filter(live);
-    const last = mine.filter((f) => f.reported !== null && f.reported <= at).at(-1);
     const shipped = shippedIssue.has(issue);
     let station;
     let since;
@@ -164,8 +182,8 @@ export function lineAt(state, t) {
       station = newest.station;
       since = newest.start;
     } else {
-      station = last ? (last.outcome === "fail" ? "implement" : STATIONS[Math.min(STATIONS.indexOf(last.station) + 1, STATIONS.length - 1)]) : mine.at(-1).station;
-      since = last ? last.reported : mine.at(-1).start;
+      station = trail.length ? restStation(trail) : mine.at(-1).station;
+      since = trail.length ? trail.at(-1).at : mine.at(-1).start;
     }
     const agents = running.map((f) => agentOf(f, at));
     const prs = [...new Set([...mine.map((f) => f.pr), ...merged.filter((e) => e.issue === issue).map((e) => e.pr)].filter(Boolean))].sort((a, b) => a - b);
