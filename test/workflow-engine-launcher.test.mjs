@@ -8,7 +8,8 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
-import { codexOutputSchema, createLauncher, issueOfPr, queueStart, rolePrompt, startJob, verifierRules, worktreeFor } from "../workflow/lib/engine/launcher.mjs";
+import { recordVersion } from "../workflow/lib/engine/recovery.mjs";
+import { codexOutputSchema, createLauncher, issueOfPr, promptHashes, queueStart, rolePrompt, startJob, verifierRules, worktreeFor } from "../workflow/lib/engine/launcher.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { reask, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
@@ -187,6 +188,37 @@ test("stable-prefix layout moves the same instructions and report data behind a 
   assert.deepEqual(treatment.split("\n").filter(Boolean).sort(), original.split("\n").filter(Boolean).sort());
   assert.equal(treatment.split("Set \"run\":")[0], anotherIssue.split("Set \"run\":")[0]);
   assert.match(treatment, /Set "run": "abcabcabcabc", "role": "implementer", "issue": 12, "pr": 30/);
+});
+
+test("the prompt hashes ignore task content and differ between the arms (AC-2)", () => {
+  const base = promptHashes(config);
+  assert.match(base.template, /^[0-9a-f]{16}$/);
+  assert.deepEqual(promptHashes(config), base);
+  assert.notEqual(promptHashes(config, { stablePromptPrefix: true }).layout, base.layout);
+  const preflight = promptHashes(config, { handoverPreflight: true });
+  assert.notEqual(preflight.template, base.template);
+  assert.equal(preflight.layout, base.layout, "the layout hash leaves the preflight out");
+});
+
+test("a new implementer run records the engine and prompt version, and no prompt text (AC-1)", async (t) => {
+  const { dir, engine } = engineFor(t);
+  queueStart(dir, startJob({ role: "implementer", target: "12" }));
+  const started = (await tick(engine)).started[0].run;
+  const { experimentVersion } = runs.readRun(dir, started);
+  assert.deepEqual(Object.keys(experimentVersion).sort(), ["commit", "layout", "preflight", "template", "version"]);
+  for (const key of ["template", "layout", "preflight"]) assert.match(experimentVersion[key], /^[0-9a-f]{16}$/);
+  assert.doesNotMatch(JSON.stringify(experimentVersion), /apm-work-issue|issue #12|\//);
+});
+
+test("a prompt rebuilt later (a held or resumed run) records the version it was built from", async (t) => {
+  const { dir, engine } = engineFor(t);
+  queueStart(dir, startJob({ role: "implementer", target: "12" }));
+  const started = (await tick(engine)).started[0].run;
+  const run = runs.readRun(dir, started);
+  assert.equal(recordVersion(engine, run, { prompt: "x" }, 1), run, "a build without a version leaves the record alone");
+  const newer = { ...run.experimentVersion, commit: "newer00", template: "0123456789abcdef" };
+  recordVersion(engine, run, { experimentVersion: newer }, 2);
+  assert.deepEqual(runs.readRun(dir, started).experimentVersion, newer);
 });
 
 test("engine: a queued start is admitted and launched on the next tick, with labels, title and the run's prompt", async (t) => {

@@ -185,6 +185,40 @@ test("a turn with a negative or missing gap counts as unknown, an even count giv
   assert.equal(a.followupCacheBands.unknown.medianWrite, 6);
 });
 
+test("the report lists versions per arm, warns when the preflight text changes, and old records stay valid (AC-3, AC-4)", () => {
+  const treatment = { ...handoverAssignment("acme/project", 1), arm: "preflight" };
+  const layout = { ...layoutAssignment("acme/project", 1), arm: "control" };
+  const version = (preflight, commit = "abc1234") => ({ commit, version: "1.0.0", template: "t1", layout: "l1", preflight });
+  const same = [
+    makeRun("a", 1, 1, "implement", treatment, { promptLayoutExperiment: layout, experimentVersion: version("p1") }),
+    makeRun("b", 1, 2, "revise", treatment, { promptLayoutExperiment: layout }),
+  ];
+  const calm = handoverReport(same, [], [], { now: Date.parse(day(10)) });
+  assert.deepEqual(calm.warnings, []);
+  assert.deepEqual(calm.arms.preflight.versions, { commits: ["abc1234", "unknown"], templates: ["t1", "unknown"], layouts: ["l1", "unknown"], preflights: ["p1", "unknown"] });
+  const drifted = [...same, makeRun("c", 1, 3, "revise", treatment, { promptLayoutExperiment: layout, experimentVersion: version("p2", "def5678") })];
+  const report = handoverReport(drifted, [], [], { now: Date.parse(day(10)) });
+  assert.equal(report.warnings.length, 1);
+  assert.match(report.warnings[0], /preflight text.*2 preflight hashes \(p1, p2\)/);
+  assert.deepEqual(report.arms.preflight.versions.commits, ["abc1234", "def5678", "unknown"]);
+  assert.deepEqual(report.arms.control.versions.commits, []);
+});
+
+test("versions come from the issue's own window and arms: a turn after the window raises no warning", () => {
+  const treatment = { ...handoverAssignment("acme/project", 1), arm: "preflight" };
+  const layout = { ...layoutAssignment("acme/project", 1), arm: "control" };
+  const version = (preflight) => ({ commit: "abc1234", version: "1.0.0", template: "t1", layout: "l1", preflight });
+  const extra = { promptLayoutExperiment: layout };
+  const runs = [
+    makeRun("a", 1, 1, "implement", treatment, { ...extra, experimentVersion: version("p1") }),
+    makeRun("late", 1, 9, "revise", treatment, { ...extra, experimentVersion: version("p2") }),
+    makeRun("other-arm", 1, 2, "revise", { ...treatment, arm: "control" }, { ...extra, experimentVersion: version("p3") }),
+  ];
+  const report = handoverReport(runs, [], [], { now: Date.parse(day(20)) });
+  assert.deepEqual(report.warnings, []);
+  assert.deepEqual(report.arms.preflight.versions.preflights, ["p1"]);
+});
+
 test("the follow-up window is 48 hours: pending before, mature at the deadline, merged only inside it", () => {
   const control = { ...handoverAssignment("acme/project", 1), arm: "control" };
   const start = base;
