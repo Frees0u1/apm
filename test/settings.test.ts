@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boardSettingsDirty, draftingChoice, isAutomatic, settingsSchema, type BoardDraft } from "../shared/contracts.ts";
+import { boardSettingsDirty, checkoutPatch, checkoutSourceText, draftingChoice, isAutomatic, settingsSchema, type BoardDraft } from "../shared/contracts.ts";
 import { menuPlacement } from "../client/tokens.ts";
 
-const saved: BoardDraft = settingsSchema.parse({ repos: ["a/b"], ghUser: "me", statsCheckouts: { "a/b": "/x" } });
+const saved = settingsSchema.parse({ repos: ["a/b"], ghUser: "me", statsCheckouts: { "a/b": "/x" } });
 const draft = (patch: Partial<BoardDraft>): BoardDraft => ({ ...saved, ...patch });
 
 test("boardSettingsDirty: false for an untouched form", () => {
@@ -14,7 +14,7 @@ test("boardSettingsDirty: true when any field differs", () => {
   const patches: Partial<BoardDraft>[] = [
     { repos: ["a/b", "c/d"] }, { ghUser: "you" }, { ghPath: "/usr/bin/gh" },
     { requests: { provider: "claude", model: "" } }, { requests: { provider: "", model: "m" } },
-    { statsCheckouts: { "a/b": "/y" } }, { webhook: { ...saved.webhook, enabled: true } }, { webhook: { ...saved.webhook, notify: true } },
+    { webhook: { ...saved.webhook, enabled: true } }, { webhook: { ...saved.webhook, notify: true } },
     { sidebar: "rich" },
   ];
   for (const p of patches) assert.equal(boardSettingsDirty(saved, draft(p)), true, JSON.stringify(p));
@@ -27,16 +27,39 @@ test("settings: sidebar defaults to lite, also for stored settings without the k
   assert.equal(settingsSchema.safeParse({ sidebar: "huge" }).success, false);
 });
 
-test("boardSettingsDirty: checkout paths compare as Save stores them", () => {
-  assert.equal(boardSettingsDirty(saved, draft({ statsCheckouts: { "a/b": " /x ", "c/d": "  " } })), false);
-  assert.equal(boardSettingsDirty(saved, draft({ statsCheckouts: {} })), true);
+test("boardSettingsDirty: the Board form has no checkout paths, so a Stats save never makes it dirty (#936)", () => {
+  const moved = settingsSchema.parse({ ...saved, statsCheckouts: checkoutPatch(saved.statsCheckouts, "a/b", "/y") });
+  assert.equal(boardSettingsDirty(moved, draft({})), false);
 });
 
 test("boardSettingsDirty: the stored (normalized) values of a save are clean, so Save reads Saved", () => {
-  const typed = { ...saved, webhook: { ...saved.webhook, path: " /hook " }, statsCheckouts: { "a/b": "/x", "gone/repo": "/z" } };
+  const typed = { ...saved, webhook: { ...saved.webhook, path: " /hook " } };
   assert.equal(boardSettingsDirty(saved, typed), true);
-  const stored = settingsSchema.parse({ ...saved, webhook: typed.webhook, statsCheckouts: { "a/b": "/x" } });
+  const stored = settingsSchema.parse({ ...saved, webhook: typed.webhook });
   assert.equal(boardSettingsDirty(stored, stored), false);
+});
+
+test("checkoutPatch: sets, changes and clears one repository's path and leaves the others (#936)", () => {
+  const all = { "a/b": "/x", "c/d": "/z" };
+  assert.deepEqual(checkoutPatch(all, "a/b", " /y "), { "c/d": "/z", "a/b": "/y" });
+  assert.deepEqual(checkoutPatch(all, "e/f", "/w"), { "a/b": "/x", "c/d": "/z", "e/f": "/w" });
+  assert.deepEqual(checkoutPatch(all, "a/b", "  "), { "c/d": "/z" });
+  assert.deepEqual(checkoutPatch(all, "A/B", "/y"), { "c/d": "/z", "A/B": "/y" }, "the key matches case-insensitively, as the server lookup does");
+});
+
+test("a Board save writes back the latest checkouts: its settings come from the store, not the form (#936)", () => {
+  // The Board form spreads the live settings and overlays only its own fields, so a path Stats saved meanwhile survives.
+  const live = settingsSchema.parse({ ...saved, statsCheckouts: checkoutPatch(saved.statsCheckouts, "a/b", "/new") });
+  const next = settingsSchema.parse({ ...live, sidebar: "rich" });
+  assert.deepEqual(next.statsCheckouts, { "a/b": "/new" });
+});
+
+test("checkoutSourceText: says how the checkout was found", () => {
+  assert.equal(checkoutSourceText({ path: "/x", source: "settings" }), "Path you set");
+  assert.equal(checkoutSourceText({ path: "/x", source: "registry" }), "From this machine's repository list");
+  assert.equal(checkoutSourceText({ path: "/x", source: "workspace" }), "From the Paseo workspace");
+  assert.equal(checkoutSourceText({ path: null, source: null }), "No checkout found on this host");
+  assert.equal(checkoutSourceText(undefined), "No checkout found on this host");
 });
 
 const win = { width: 800, height: 600 };

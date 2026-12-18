@@ -1,5 +1,5 @@
 // The APM status panel (docs/design.md section 9): the engine chip in each lane header, the
-// APM view (the Status page). Its settings are the APM pane of Settings, in ApmSettings.tsx. Every read is a
+// APM view (the Status page). Its configuration page is in ApmSettings.tsx. Every read is a
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
@@ -353,7 +353,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
         {host ? <Row icon="Server" title="Host" meta={host} /> : null}
         {rlText ? <Row icon="Github" vendor="github" title="GitHub" meta={rlText.replace(/^GitHub /, "")} metaColor={rlLimited ? c.statusDanger : undefined} /> : null}
         {prof ? (
-          <Row onPress={p.onSettings} label={`Profile ${prof.name ?? "none"}, ${plural(prof.overrides, "override")}. Open Settings`} icon="SlidersHorizontal" title="Profile"
+          <Row onPress={p.onSettings} label={`Profile ${prof.name ?? "none"}, ${plural(prof.overrides, "override")}. Open the APM configuration`} icon="SlidersHorizontal" title="Profile"
             meta={`${prof.name ?? "no profile"}${prof.overrides ? ` · ${plural(prof.overrides, "override")}` : ""}`} metaColor={prof.overrides ? c.statusWarning : undefined} />
         ) : null}
         {h.state !== "unset" ? (
@@ -837,13 +837,13 @@ function DialFace({ svg, centre, color }: { svg: string; centre: string; color: 
   );
 }
 
-// Capacity (9.3.5): busy and allowed slots per role, with a live override marked; Change opens Settings.
+// Capacity (9.3.5): busy and allowed slots per role, with a live override marked; Change opens the APM configuration page.
 function Capacity({ data, onSettings }: { data: EngineStatus | null; onSettings(): void }) {
   const now = useNow();
   if (!data?.panel) return null;
   return (
     <View style={{ gap: space[2] }}>
-      <Title text="Capacity" right={<Btn kind="quiet" label="Change" a11y="Change capacity in Settings" onPress={onSettings} />} />
+      <Title text="Capacity" right={<Btn kind="quiet" label="Change" a11y="Change capacity" onPress={onSettings} />} />
       <Group>
         {data.panel.capacity.map((x, i) => <CapacityRow key={x.role} first={i === 0} role={x.role} active={x.active} max={x.max} over={capacityOverride(x.role, data.overrides, now)} />)}
       </Group>

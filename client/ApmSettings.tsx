@@ -1,31 +1,37 @@
-// The APM pane of Settings (docs/design.md 9.4): the profile, the overrides, the effective config grouped with a source badge per
+// The APM configuration page (docs/design.md 9.4): the profile, the overrides, the effective config grouped with a source badge per
 // value, the sticky save footer and its confirm dialog, and the override dialog. Writes go to a local profile or the runtime layer, never to a committed file.
 import { useRpc } from "@getpaseo/plugin/client";
-import { copyText, Icon, ScrollView, TextInput, type ToastApi } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, profileDiff, profileExport,
-  profileNew, profileSave, profileUse, panelSupervisorMode, runtimeRelease, runtimeWhat, showValue, sourceBadge, supervisorMode, untilText, valueAt,
+  profileNew, profileSave, profileUse, runtimeRelease, runtimeWhat, showValue, sourceBadge, untilText, valueAt,
   type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
 import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
 import { optical, radius, space, type } from "./tokens";
 import { useRequests } from "./Requests";
-import { useEngineStatus } from "./Apm";
-import { SUPERVISOR_MODE_INFO, SupervisorModeSwitch } from "./SupervisorMode";
 import { nowMs, useNow } from "./useNow";
 
 type Edits = Record<string, unknown>;
+// The group of repository facts: read-only here, shown in About.
+export const REPOSITORY_GROUP = "From the repository";
 const KEY = (repo: string) => ["apm", "config", repo];
 
-export function ApmSettingsTab({ repo, toast }: { repo: string; toast: ToastApi }) {
+// The configuration page of one repository (opened from the APM view). `onDirty` reports the number of unsaved edits, which
+// the screen checks before anything leaves the page; Back asks through `onBack`, which the screen guards the same way.
+export function ApmConfigPage({ repo, onBack, onDirty }: { repo: string; onBack(): void; onDirty(n: number): void }) {
   const { c, compact } = useUi();
+  const toast = useToast();
   const qc = useQueryClient();
   const get = useRpc(configGet);
   const q = useQuery({ queryKey: KEY(repo), queryFn: () => get({ repo }) });
   const [edits, setEdits] = useState<Edits>({});
+  const dirtyCount = Object.keys(edits).length;
+  useEffect(() => { onDirty(dirtyCount); }, [dirtyCount, onDirty]);
+  useEffect(() => () => onDirty(0), [onDirty]);
   // Bumped when the edits are discarded or saved, so the value fields show the saved values again.
   const [gen, setGen] = useState(0);
   const clear = () => { setEdits({}); setGen((g) => g + 1); };
@@ -40,17 +46,21 @@ export function ApmSettingsTab({ repo, toast }: { repo: string; toast: ToastApi 
   if (q.error && !v) return <View style={{ padding: pad }}><Banner text={`Couldn't read the run settings of ${repo}: ${msg(q.error)}`} onRetry={() => void q.refetch()} /></View>;
   if (!v || !rows) return <View style={{ padding: pad, gap: space[3] }}>{[0, 1, 2].map((i) => <Skeleton key={i} h={88} r={radius.panel} />)}</View>;
   const changed = Object.keys(edits);
-  const groups = CONFIG_GROUPS.filter((g) => (rows.get(g)?.length ?? 0) > 0 || g === "Permissions");
+  // The repository's own values show in About (docs/design.md 2.4.2); this page holds what the profile and overrides change.
+  const groups = CONFIG_GROUPS.filter((g) => g !== REPOSITORY_GROUP && ((rows.get(g)?.length ?? 0) > 0 || g === "Permissions"));
   return (
     <View style={{ flex: 1 }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
         <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+            <Btn kind="quiet" icon="ChevronLeft" label="APM" a11y="Back to the APM view" onPress={onBack} />
+            <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{`APM configuration · ${repo}`}</Text>
+          </View>
           {v.errors.map((e) => <Banner key={e} text={e} />)}
-          <Supervisor key={repo} repo={repo} toast={toast} />
           <Profiles view={v} toast={toast} onChanged={refresh} />
           <OverridesStrip repo={repo} view={v} toast={toast} onChanged={refresh} />
           {groups.map((g) => (
-            <SettingGroup key={g} title={g === "From the repository" ? "From the repository · change by PR" : g}>
+            <SettingGroup key={g} title={g}>
               {g === "Permissions" ? <Grants repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
               {(rows.get(g) ?? []).map((r) => (
                 <ValueRow key={r.key} row={r} gen={gen} edit={r.key in edits ? edits[r.key] : undefined}
@@ -90,6 +100,20 @@ export function ApmSettingsTab({ repo, toast }: { repo: string; toast: ToastApi 
   );
 }
 
+// Asked before unsaved profile edits are dropped by leaving the page.
+export function DiscardEditsDialog({ leaving, onKeep, onDiscard }: { leaving: { n: number } | null; onKeep(): void; onDiscard(): void }) {
+  const { c } = useUi();
+  return (
+    <Sheet title={`Discard ${leaving?.n ?? 0} change${leaving?.n === 1 ? "" : "s"}?`} open={!!leaving} onOpenChange={(o) => { if (!o) onKeep(); }} contentContainerStyle={{ gap: space[3] }}>
+      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>The profile edits on this page are not saved.</Text>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
+        <Btn kind="secondary" label="Keep editing" a11y="Keep editing" onPress={onKeep} />
+        <Btn kind="danger" label="Discard" a11y="Discard the changes and leave" onPress={onDiscard} />
+      </View>
+    </Sheet>
+  );
+}
+
 /* ---------- Badges ---------- */
 
 // The source badge (9.4.1): a pill on surface2 (caption type); an override has a statusWarning 1px outline.
@@ -100,41 +124,6 @@ export function SourceBadge({ source }: { source: Source | "grant" }) {
     <View accessibilityLabel={`Source: ${b.text}`} style={{ alignSelf: "center", height: 20, paddingHorizontal: space[2], borderRadius: radius.pill, justifyContent: "center", backgroundColor: c.surface2, borderWidth: 1, borderColor: b.kind === "override" ? c.statusWarning : "transparent" }}>
       <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: b.kind === "override" ? c.statusWarning : b.kind === "kit" || b.kind === "repo" ? c.foregroundMuted : c.foreground }}>{b.text}</Text>
     </View>
-  );
-}
-
-/* ---------- Supervisor mode ---------- */
-
-// The supervisor's mode (workflow/spec/supervisor.md). A press writes the runtime switch (`apm-flow supervisor mode`), so it is in
-// force at once: no profile save, no restart.
-function Supervisor({ repo, toast }: { repo: string; toast: ToastApi }) {
-  const status = useEngineStatus(repo);
-  const { c } = useUi();
-  const set = useRpc(supervisorMode);
-  const [busy, setBusy] = useState(false);
-  const [optimistic, setOptimistic] = useState<{ target: "idle" | "copilot" | "autopilot"; from: "idle" | "copilot" | "autopilot" } | null>(null);
-  const live = panelSupervisorMode(status.data?.panel);
-  const mode = optimistic && live === optimistic.from ? optimistic.target : live;
-  const choose = async (next: "idle" | "copilot" | "autopilot") => {
-    if (next === mode) return;
-    setBusy(true);
-    setOptimistic({ target: next, from: live });
-    try {
-      await set({ repo, mode: next });
-      toast.show(`Supervisor: ${next} · in force now`, { variant: "success" });
-    } catch (e) {
-      setOptimistic(null);
-      toast.show(msg(e), { variant: "error" });
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <SettingGroup title="Supervisor">
-      <SettingRow label="Mode" note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{SUPERVISOR_MODE_INFO[mode].text}</Text>}>
-        <SupervisorModeSwitch mode={mode} disabled={busy} onSelect={(m) => void choose(m)} />
-      </SettingRow>
-    </SettingGroup>
   );
 }
 

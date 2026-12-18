@@ -148,7 +148,7 @@ export const GROUPS = [
   { view: "Merge queue", file: "Apm.tsx", component: "MergeQueuePanel" },
   { view: "Runs", file: "RunsMore.tsx", component: "RunsMore", controls: [["Show more", "Show "]] },
   { view: "Providers", file: "Apm.tsx", component: "Providers", controls: [["Pause or resume provider", "{`${x.pause ? \"Resume\" : \"Pause\"} ${x.name}`}"]] },
-  { view: "Capacity", file: "Apm.tsx", component: "Capacity", controls: [["Change capacity", "Change capacity in Settings"]] },
+  { view: "Capacity", file: "Apm.tsx", component: "Capacity", controls: [["Change capacity", "Change capacity"]] },
   { view: "Runtime", file: "Apm.tsx", component: "Runtime", controls: [["Extend", "Extend "], ["Override action", "{`${runtimeAction(e)}: ${runtimeWhat(e)}`}"]] },
   { view: "Agent row", file: "Agents.tsx", component: "AgentRow", controls: [["Agent", "{label}", 2], ["Show all agents", "{`${list.length} agents on ${refText}, show all`}"]] },
   { view: "Agent profile", file: "Agents.tsx", component: "AgentProfile", sheets: [["Agent profile sheet", "Agent profile"]], controls: [["Open agent", "{agentLabel(a, p.refText, true)}"]] },
@@ -169,7 +169,11 @@ export const GROUPS = [
   },
 
   // ── APM settings ─────────────────────────────────────────────
-  { view: "APM settings", file: "ApmSettings.tsx", component: "ApmSettingsTab", controls: [["Discard", "Discard the changes"], ["Review and save", "Review and save the changes"]] },
+  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", controls: [["Back", "Back to the APM view"], ["Discard", "Discard the changes"], ["Review and save", "Review and save the changes"]] },
+  {
+    view: "Discard edits dialog", file: "ApmSettings.tsx", component: "DiscardEditsDialog", sheets: [["Discard edits dialog", "Discard "]],
+    controls: [["Keep editing", "Keep editing"], ["Discard", "Discard the changes and leave"]],
+  },
   {
     view: "Profiles", file: "ApmSettings.tsx", component: "Profiles",
     sheets: [["Profile sheet", "Profile"], ["Switch profile sheet", "{switching ? `Switch to ${switching}?` : \"Switch profile\"}"]],
@@ -213,7 +217,7 @@ export const GROUPS = [
   // ── Settings ─────────────────────────────────────────────────
   {
     view: "Settings", file: "Screen.tsx", component: "SettingsView",
-    controls: [["Pane tabs", "Settings pane"], ["Open About", "Open About"]],
+    controls: [["Open About", "Open About"]],
   },
   { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Account", "Account"], ["gh path", "gh path"], ["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
   { view: "Live updates row", file: "LiveUpdates.tsx", component: "LiveUpdatesRow", controls: [["Set up, repair or manage", "{`${action} live updates`}"]] },
@@ -243,10 +247,13 @@ export const GROUPS = [
   {
     view: "Stats", file: "Stats.tsx", component: "StatsView",
     controls: [
-      ["Open settings", "Open Settings"], ["Window", "Window"], ["Window toggle", "{WINDOW_TEXT[next].show}"], ["Show 30 days", "{WINDOW_TEXT[\"30d\"].show}"],
+      ["Choose checkout", "Choose checkout"], ["Window", "Window"], ["Window toggle", "{WINDOW_TEXT[next].show}"], ["Show 30 days", "{WINDOW_TEXT[\"30d\"].show}"],
     ],
   },
-  { view: "Stats settings", file: "Stats.tsx", component: "StatsSettings", controls: [["Checkout path", "Checkout path of "]] },
+  {
+    view: "Stats checkout", file: "Stats.tsx", component: "CheckoutRow",
+    controls: [["Choose checkout", "Choose checkout"], ["Checkout path", "Checkout path of "], ["Save", "Save the checkout path"], ["Use found", "Clear the path and use the checkout found"], ["Cancel", "Cancel"]],
+  },
 ];
 
 // The flat entries the test and the renderer use: { name, kind, view, file, component, match, count }.

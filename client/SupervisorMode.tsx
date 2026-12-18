@@ -1,4 +1,4 @@
-// The three-way supervisor mode switch (Idle / Copilot / Autopilot), shared by the Engine header and APM Settings.
+// The three-way supervisor mode switch (Idle / Copilot / Autopilot), used in the Engine header.
 import { View } from "react-native";
 import { SUPERVISOR_MODES, type SupervisorMode } from "../shared/contracts";
 import { Btn } from "./kit";
