@@ -32,12 +32,12 @@ const WORD = { success: "On pace", warning: "High", danger: "Over limit" } as co
 export function quotaStatus(rows: ProviderSpeed[] | null): StatusItem {
   const base = { key: "quota", name: "Quota burn rate" } as const;
   if (rows === null) return { ...base, state: "Loading", detail: "Reading the engine status.", level: "muted", short: "Quota loading" };
-  if (!rows.length) return { ...base, state: "No estimate yet", detail: "No provider reports a quota window.", level: "muted", short: "Quota unknown" };
-  const one = (r: ProviderSpeed) => (r.speed ? `${r.provider} ${r.window} ${speedText(r.speed.perMin)} %/min${r.speed.redline == null ? "" : ` (red line ${speedText(r.speed.redline)})`}` : `${r.provider} ${r.window} no speed yet`);
+  if (!rows.length) return { ...base, state: "No estimate yet", detail: "No provider reports a session quota window.", level: "muted", short: "Quota unknown" };
+  const one = (r: ProviderSpeed) => (r.speed ? `${r.provider} ${r.window} ${speedText(r.speed.perHour)} %/h${r.speed.redline == null ? "" : ` (red line ${speedText(r.speed.redline)})`}` : `${r.provider} ${r.window} no speed yet`);
   const detail = rows.map(one).join(" · ");
-  const fastest = rows.filter((r) => r.speed).sort((x, y) => (y.speed!.ratio ?? 0) - (x.speed!.ratio ?? 0) || y.speed!.perMin - x.speed!.perMin)[0];
+  const fastest = rows.filter((r) => r.speed).sort((x, y) => (y.speed!.ratio ?? 0) - (x.speed!.ratio ?? 0) || y.speed!.perHour - x.speed!.perHour)[0];
   if (!fastest) return { ...base, state: "No speed yet", detail, level: "muted", short: "Quota no speed" };
-  const speed = `${speedText(fastest.speed!.perMin)} %/min`;
+  const speed = `${speedText(fastest.speed!.perHour)} %/h`;
   const band = worstSpeedBand(rows);
   if (!band) return { ...base, state: speed, detail, level: "muted", short: `Quota ${speed}` };
   const word = WORD[band];

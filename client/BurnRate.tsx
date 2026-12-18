@@ -1,5 +1,5 @@
 // The quota speed on the wide toolbar (docs/design.md 9.2a): per provider of the active profile, how fast its quota window fills
-// now in percent per minute and as a multiple of the red line (the speed that just uses the window up at its reset), as flat
+// now in percent per hour (the session window's) and as a multiple of the red line (the speed that just uses the window up at its reset), as flat
 // labeled text. A provider with no speed shows a dash, never an estimate. Renders nothing while the status loads.
 import { Text, View } from "react-native";
 import { useEngineStatus } from "./Apm";
@@ -35,7 +35,7 @@ export function BurnRateText({ repo }: { repo: string }) {
         return (
           <View key={r.provider} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
             <Text numberOfLines={1} style={meta}>{r.provider}</Text>
-            <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: s?.band ? tone(s.band) : c.foregroundMuted, fontVariant: TABULAR }}>{s ? `${speedText(s.perMin)} %/min` : "–"}</Text>
+            <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: s?.band ? tone(s.band) : c.foregroundMuted, fontVariant: TABULAR }}>{s ? `${speedText(s.perHour)} %/h` : "–"}</Text>
             {s && s.ratio != null ? <Text style={meta}>{ratioText(s)}</Text> : null}
           </View>
         );

@@ -5,10 +5,10 @@ import { bandOf, type ProviderSpeed } from "../shared/burn-rate.ts";
 import { engineStatusItem, liveStatus, quotaStatus, worstStatus } from "../shared/toolbar-status.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
-// A provider filling at `perMin` against a red line of `redline` percent per minute (null: no reset known).
-const speed = (perMin: number, redline: number | null = 0.5, provider = "claude"): ProviderSpeed => {
-  const ratio = redline == null ? null : redline === 0 ? (perMin > 0 ? Infinity : 0) : perMin / redline;
-  return { provider, window: "Session", usedPercent: 40, resetsAt: "2026-12-06T12:00:00Z", projectedPercent: 50, speed: { perMin, redline, ratio, band: ratio == null ? null : bandOf(ratio * 100), trend: "flat" } };
+// A provider filling at `perHour` against a red line of `redline` percent per hour (null: no reset known).
+const speed = (perHour: number, redline: number | null = 0.5, provider = "claude"): ProviderSpeed => {
+  const ratio = redline == null ? null : redline === 0 ? (perHour > 0 ? Infinity : 0) : perHour / redline;
+  return { provider, window: "Session", usedPercent: 40, resetsAt: "2026-12-06T12:00:00Z", projectedPercent: 50, speed: { perHour, redline, ratio, band: ratio == null ? null : bandOf(ratio * 100), trend: "flat" } };
 };
 const idle = () => speed(0);
 const noSpeed = (provider = "codex"): ProviderSpeed => ({ ...speed(0), provider, speed: null });
@@ -23,10 +23,10 @@ test("live updates: on, off and unavailable each have words", () => {
 });
 
 test("quota: the state is the worst band's word and the fastest speed; loading, no window and no speed have words", () => {
-  assert.equal(quotaStatus([speed(0.2)]).state, "On pace · 0.20 %/min");
-  assert.equal(quotaStatus([speed(0.4)]).state, "High · 0.40 %/min");
-  assert.equal(quotaStatus([idle(), speed(1.2, 0.25, "codebuddy")]).state, "Over limit · 1.2 %/min");
-  assert.equal(quotaStatus([idle()]).state, "On pace · 0 %/min");
+  assert.equal(quotaStatus([speed(0.2)]).state, "On pace · 0.20 %/h");
+  assert.equal(quotaStatus([speed(0.4)]).state, "High · 0.40 %/h");
+  assert.equal(quotaStatus([idle(), speed(1.2, 0.25, "codebuddy")]).state, "Over limit · 1.2 %/h");
+  assert.equal(quotaStatus([idle()]).state, "On pace · 0 %/h");
   assert.equal(quotaStatus([]).state, "No estimate yet");
   assert.equal(quotaStatus(null).state, "Loading");
   assert.equal(quotaStatus([noSpeed()]).state, "No speed yet");
@@ -35,23 +35,23 @@ test("quota: the state is the worst band's word and the fastest speed; loading, 
 
 test("quota: the detail lists each provider's speed and red line, and says so for a provider with no speed", () => {
   const detail = quotaStatus([speed(0.33, 0.49), noSpeed()]).detail;
-  assert.match(detail, /claude Session 0\.33 %\/min \(red line 0\.49\)/);
+  assert.match(detail, /claude Session 0\.33 %\/h \(red line 0\.49\)/);
   assert.match(detail, /codex Session no speed yet/);
   assert.doesNotMatch(detail, /NaN|Infinity/);
 });
 
 test("quota: each pool of a provider is its own entry in the detail; the state uses the fastest speed and the worst band", () => {
   const item = quotaStatus([speed(1.2, 0.25, "agy:gemini"), speed(0.1, 0.5, "agy:claude-gpt"), speed(0.2)]);
-  assert.match(item.detail, /agy:gemini Session 1\.2 %\/min \(red line 0\.25\) · agy:claude-gpt Session 0\.10 %\/min \(red line 0\.50\) · claude Session/);
-  assert.equal(item.state, "Over limit · 1.2 %/min");
-  assert.equal(item.short, "Quota over limit 1.2 %/min");
+  assert.match(item.detail, /agy:gemini Session 1\.2 %\/h \(red line 0\.25\) · agy:claude-gpt Session 0\.10 %\/h \(red line 0\.50\) · claude Session/);
+  assert.equal(item.state, "Over limit · 1.2 %/h");
+  assert.equal(item.short, "Quota over limit 1.2 %/h");
 });
 
 test("quota: a spent window (red line 0) and an unknown red line never print NaN or Infinity", () => {
   const spent = quotaStatus([speed(0.5, 0)]);
   assert.equal(spent.level, "danger");
   const unknown = quotaStatus([speed(0.5, null)]);
-  assert.equal(unknown.state, "0.50 %/min");
+  assert.equal(unknown.state, "0.50 %/h");
   assert.equal(unknown.level, "muted");
   for (const s of [spent, unknown]) assert.doesNotMatch(`${s.state} ${s.detail} ${s.short}`, /NaN|Infinity/);
 });
@@ -70,13 +70,13 @@ test("the compact button says Status while all is well, and otherwise the worst 
   const ok = [engineStatusItem(null, false, NOW), quotaStatus([speed(0.2)]), liveStatus(false, false)];
   assert.deepEqual(worstStatus(ok), { word: "Status", level: "ok", item: null });
   const high = quotaStatus([speed(0.4)]);
-  assert.equal(worstStatus([...ok.slice(0, 1), high, ok[2]]).word, "Quota high 0.40 %/min");
+  assert.equal(worstStatus([...ok.slice(0, 1), high, ok[2]]).word, "Quota high 0.40 %/h");
   const over = quotaStatus([speed(1.2)]);
   const down = engineStatusItem(null, true, NOW);
   // Danger beats a warning, wherever it sits.
-  assert.equal(worstStatus([down, over]).word, "Quota over limit 1.2 %/min");
+  assert.equal(worstStatus([down, over]).word, "Quota over limit 1.2 %/h");
   // A tie keeps the order given: the engine is listed first.
   assert.equal(worstStatus([down, high]).word, "Status unavailable");
-  assert.equal(worstStatus([high, down]).word, "Quota high 0.40 %/min");
-  assert.equal(worstStatus([liveStatus(false, true), over]).word, "Quota over limit 1.2 %/min");
+  assert.equal(worstStatus([high, down]).word, "Quota high 0.40 %/h");
+  assert.equal(worstStatus([liveStatus(false, true), over]).word, "Quota over limit 1.2 %/h");
 });

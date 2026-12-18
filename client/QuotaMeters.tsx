@@ -1,6 +1,7 @@
 // A provider's quota and speed in the Providers block (docs/design.md 9.3.4): two rings of one size side by side without
-// frames, per agy pool: the fuel-gauge dial (rings session > weekly > other, each filled by what is left) and the speed gauge
-// (the pool's fastest window against its red line). Static: the figures only change with a new report, so nothing animates.
+// frames, per agy pool: the fuel-gauge dial (weekly ring outside, session ring inside, each filled by what is left; the Fable
+// row under it) and the speed gauge (the pool's session window against its red line). Static: the figures only change with a
+// new report, so nothing animates.
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { ARROW } from "./BurnRate";
@@ -8,15 +9,15 @@ import { TABULAR, useUi } from "./kit";
 import { space, type } from "./tokens";
 import { ratioText, speedLabel, speedText, windowSpeed } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
-import { DIAL_SIZE, dialLabel, dialReset, dialSvg, lowestRemaining, quotaDials, resetIn, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
+import { DIAL_SIZE, dialCentre, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
 
-const METER_WIDTH = 76; // wide enough for "↻ 2h 0m" and "1.2 %/min ▲" under a 64 px ring; two pairs fit a phone's width
+const METER_WIDTH = 76; // wide enough for "↻ 4d 23h", "fable: 100%" and "72 %/h ▲" under a 64 px ring; two pairs fit a phone's width
 
 export function QuotaMeters({ provider, now }: { provider: ProviderBlock; now: number }) {
   const { c } = useUi();
   const colors: DialColors = { track: c.surface2, success: c.statusSuccess, warning: c.statusWarning, danger: c.statusDanger, unknown: c.foregroundMuted };
   const dials = quotaDials(provider);
-  const face = (label: string, svg: string, centre: string, color: string, top: string, sub: string | null) => (
+  const face = (label: string, svg: string, centre: string, color: string, top: string, sub: string | null, extra: string | null = null) => (
     <View accessibilityLabel={label} style={{ width: METER_WIDTH, alignItems: "center" }}>
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: DIAL_SIZE, height: DIAL_SIZE, alignItems: "center", justifyContent: "center" }}>
         <Icon icon={{ svg }} size={DIAL_SIZE} />
@@ -24,22 +25,24 @@ export function QuotaMeters({ provider, now }: { provider: ProviderBlock; now: n
       </View>
       <Text numberOfLines={1} style={{ maxWidth: "100%", fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{top}</Text>
       <Text numberOfLines={1} style={{ maxWidth: "100%", fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted, fontVariant: TABULAR }}>{sub ?? " "}</Text>
+      {extra ? <Text numberOfLines={1} style={{ maxWidth: "100%", fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted, fontVariant: TABULAR }}>{extra}</Text> : null}
     </View>
   );
   if (!dials.length) return <View style={{ flexDirection: "row" }}>{face(`${provider.name}: usage unknown`, unknownDialSvg(colors), "–", c.foregroundMuted, "usage", "unknown")}</View>;
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space[3], rowGap: space[2] }}>
       {dials.map((d) => {
-        const low = lowestRemaining(d);
-        const worst = d.rings.some((r) => r.tone === "danger") ? c.statusDanger : low == null ? c.foregroundMuted : c.foreground;
+        const low = dialCentre(d);
+        const worst = d.spent || low == null ? c.foregroundMuted : dialRings(d).some((r) => r.tone === "danger") ? c.statusDanger : c.foreground;
         const reset = resetIn(dialReset(d), now);
+        const fable = fableRow(d);
         const row = windowSpeed(provider.name, (provider.quota?.windows ?? []).filter((w) => (w.pool ?? "") === d.key), now);
         const s = row?.speed ?? null;
         const hot = s?.band === "danger" ? c.statusDanger : s?.band === "warning" ? c.statusWarning : c.foreground;
         return (
           <View key={d.key} style={{ flexDirection: "row", gap: space[1] }}>
-            {face(dialLabel(provider.name, d, now), dialSvg(d, colors), low == null ? "–" : `${Math.round(low)}`, worst, d.label ?? "left", reset ? `↻ ${reset}` : null)}
-            {row ? face(speedLabel(row, now), speedGaugeSvg(s?.ratio ?? null, { ...colors, marker: c.foreground }), s ? speedText(s.perMin) : "–", s ? hot : c.foregroundMuted, s ? `%/min ${ARROW[s.trend]}` : "no speed", s?.ratio != null ? `${ratioText(s)} line` : null) : null}
+            {face(dialLabel(provider.name, d, now), dialSvg(d, colors), low == null ? "–" : `${Math.round(low)}%`, worst, d.label ?? "left", reset ? `↻ ${reset}` : null, fable)}
+            {row ? face(speedLabel(row, now), speedGaugeSvg(s?.ratio ?? null, { ...colors, marker: c.foreground }), s ? speedText(s.perHour) : "–", s ? hot : c.foregroundMuted, s ? `%/h ${ARROW[s.trend]}` : "no speed", s?.ratio != null ? `${ratioText(s)} line` : null) : null}
           </View>
         );
       })}

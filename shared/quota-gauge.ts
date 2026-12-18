@@ -1,21 +1,17 @@
-// Quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per provider, one per agy pool, nested rings (session
-// outside, weekly inside it, any other window innermost). Pure steps over the panel's provider block; the board draws them.
-import { BURN_BANDS, poolName, windowLengthMs } from "./burn-rate.ts";
+// Quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per provider, one per agy pool, at most two 270 degree rings
+// (weekly outside, session inside), the Fable window as a row beside them. Pure steps over the panel's provider block;
+// the board draws them.
+import { BURN_BANDS, isFableWindow, isSessionWindow, poolName, windowLengthMs } from "./burn-rate.ts";
 import type { BurnTone } from "./burn-rate.ts";
 import type { ProviderBlock } from "./panel.ts";
 
-export type RingKind = "session" | "weekly" | "other";
+export type RingKind = "session" | "weekly" | "fable";
 export type RingTone = BurnTone | "unknown";
 export type Ring = { kind: RingKind; name: string; usedPercent: number | null; remainingPercent: number | null; resetsAt: string | null; tone: RingTone };
-export type Dial = { key: string; label: string | null; rings: Ring[] };
+// weekly and session are the two rings, fable the row; any other window is dropped. spent: the weekly window is used up.
+export type Dial = { key: string; label: string | null; weekly: Ring | null; session: Ring | null; fable: Ring | null; spent: boolean };
 
-const KIND_ORDER: RingKind[] = ["session", "weekly", "other"];
-const DAY = 24 * 3600_000;
-
-function kindOf(w: { id?: string | null; name: string }): RingKind {
-  const length = windowLengthMs(w);
-  return length == null ? "other" : length >= 7 * DAY ? "weekly" : "session";
-}
+const isWeeklyWindow = (w: { id?: string | null; name: string }): boolean => !isFableWindow(w) && (windowLengthMs(w) ?? 0) >= 7 * 24 * 3600_000;
 
 // Green below the burn-rate warning limit (70% used), amber from it; a window the engine cannot use is red.
 function toneOf(usedPercent: number | null, blocked: boolean): RingTone {
@@ -26,36 +22,52 @@ function toneOf(usedPercent: number | null, blocked: boolean): RingTone {
 
 type Win = NonNullable<ProviderBlock["quota"]>["windows"][number];
 
-function ringOf(w: Win): Ring {
+function ringOf(w: Win, kind: RingKind): Ring {
   const used = w.usedPercent == null ? null : Math.min(100, Math.max(0, w.usedPercent));
-  return { kind: kindOf(w), name: w.name, usedPercent: used, remainingPercent: used == null ? null : 100 - used, resetsAt: w.resetsAt, tone: toneOf(used, !!w.blocked) };
+  return { kind, name: w.name, usedPercent: used, remainingPercent: used == null ? null : 100 - used, resetsAt: w.resetsAt, tone: toneOf(used, !!w.blocked) };
 }
 
-// The dials of one provider: a dial per distinct pool (none: one dial), each with its rings ordered session, weekly, other.
-// No quota report, or no window: no dial (the board shows "usage unknown").
+// The dials of one provider: a dial per distinct pool (none: one dial). Weekly is the first weekly window that is not Fable,
+// session the first session window, fable the window named Fable. No quota report, or no window: no dial (the board shows
+// "usage unknown"). A pool with only other windows (credits) keeps a dial with no ring.
 export function quotaDials(p: ProviderBlock): Dial[] {
   const byPool = new Map<string, Win[]>();
   for (const w of p.quota?.windows ?? []) byPool.set(w.pool ?? "", [...(byPool.get(w.pool ?? "") ?? []), w]);
-  return [...byPool].map(([pool, windows]) => ({
-    key: pool,
-    label: pool || null,
-    // sort is stable: windows of one kind keep the report's order
-    rings: windows.map(ringOf).sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)),
-  }));
+  return [...byPool].map(([pool, windows]) => {
+    const ring = (w: Win | undefined, kind: RingKind) => (w ? ringOf(w, kind) : null);
+    const weeklyWin = windows.find(isWeeklyWindow);
+    return {
+      key: pool,
+      label: pool || null,
+      weekly: ring(weeklyWin, "weekly"),
+      session: ring(windows.find(isSessionWindow), "session"),
+      fable: ring(windows.find(isFableWindow), "fable"),
+      // the same rule as the engine's long-window gate: a weekly window at 100% used
+      spent: weeklyWin?.usedPercent != null && weeklyWin.usedPercent >= 100,
+    };
+  });
 }
 
-// The lowest remaining percent over a dial's rings (its centre figure); null when no ring has a usage.
-export function lowestRemaining(d: Dial): number | null {
-  const left = d.rings.map((r) => r.remainingPercent).filter((x): x is number => x != null);
-  return left.length ? Math.min(...left) : null;
+// The rings a dial draws, outermost first.
+export const dialRings = (d: Dial): Ring[] => [d.weekly, d.session].filter((r): r is Ring => r != null);
+
+// The centre figure: the session's remaining percent, the weekly's when the dial has no session window; null when unknown.
+export function dialCentre(d: Dial): number | null {
+  return (d.session ?? d.weekly)?.remainingPercent ?? null;
 }
 
-const KIND_WORD: Record<RingKind, string> = { session: "Session", weekly: "Weekly", other: "" };
-// "Session 59% left", "Gemini · Weekly 12% left"; a blocked ring says so.
-export function ringText(r: Ring): string {
-  const word = KIND_WORD[r.kind] || r.name;
-  const left = r.remainingPercent == null ? "usage unknown" : r.tone === "danger" ? `${Math.round(r.remainingPercent)}% left, unusable` : `${Math.round(r.remainingPercent)}% left`;
-  return `${word} ${left}`;
+// "Session 59% left", "Weekly 0% left, used up", "Fable 62% left"; a blocked ring says so.
+export function ringText(r: Ring, spent = false): string {
+  const word = r.kind === "session" ? "Session" : r.kind === "weekly" ? "Weekly" : "Fable";
+  const left = r.remainingPercent == null ? "usage unknown" : `${Math.round(r.remainingPercent)}% left`;
+  return `${word} ${left}${r.remainingPercent != null && r.tone === "danger" ? ", unusable" : r.kind === "weekly" && spent ? ", used up" : ""}`;
+}
+
+// The row under the dial: "fable: 62%" (what is left, like the centre figure; the accessible label says "left"), "fable: –" when
+// its usage is unknown; null without a Fable window.
+export function fableRow(d: Dial): string | null {
+  if (!d.fable) return null;
+  return `fable: ${d.fable.remainingPercent == null ? "–" : `${Math.round(d.fable.remainingPercent)}%`}`;
 }
 
 // Time left to a reset in the shortest form: "2d 3h", "4h 20m", "35min". Rounded up to whole minutes, at least 1min.
@@ -72,36 +84,47 @@ export function resetIn(iso: string | null, now: number): string | null {
 // The tile title: the provider as the engine names it, with the pool when it has one ("agy:gemini", "claude").
 export const dialTitle = (provider: string, d: Dial): string => poolName(provider, d.label);
 
-// The ring whose reset the subtitle shows: a blocked ring first, else the lowest remaining percent (the centre figure's ring),
-// the first ring on a tie. Its reset time, or null when it has none.
+// The reset the tile shows: the session's; the weekly's while the weekly quota is used up, and when the dial has no session window.
 export function dialReset(d: Dial): string | null {
-  const blocked = d.rings.find((r) => r.tone === "danger");
-  if (blocked) return blocked.resetsAt;
-  let pick: Ring | undefined;
-  for (const r of d.rings) if (r.remainingPercent != null && (!pick || r.remainingPercent < pick.remainingPercent!)) pick = r;
-  return (pick ?? d.rings[0])?.resetsAt ?? null;
+  if (d.spent || !d.session) return d.weekly?.resetsAt ?? null;
+  return d.session.resetsAt;
 }
 
-// "agy gemini: Session 72% left, resets in 1h 30m; Weekly 65% left, resets in 4d 0h"; a blocked ring keeps "unusable".
-export const dialLabel = (provider: string, d: Dial, now: number): string =>
-  `${d.label ? `${provider} ${d.label}` : provider}: ${d.rings.map((r) => { const t = resetIn(r.resetsAt, now); return t ? `${ringText(r)}, resets in ${t}` : ringText(r); }).join("; ")}`;
+// "agy gemini: Session 72% left, resets in 1h 30m; Weekly 65% left, resets in 4d 0h; Fable 62% left". A used-up weekly quota
+// says "used up"; a blocked ring keeps "unusable".
+export const dialLabel = (provider: string, d: Dial, now: number): string => {
+  const parts = [d.session, d.weekly, d.fable].filter((r): r is Ring => r != null).map((r) => {
+    const t = r.kind === "fable" ? null : resetIn(r.resetsAt, now);
+    return t ? `${ringText(r, d.spent)}, resets in ${t}` : ringText(r, d.spent);
+  });
+  return `${d.label ? `${provider} ${d.label}` : provider}: ${parts.join("; ")}`;
+};
 
 export type DialColors = { track: string; success: string; warning: string; danger: string; unknown: string };
 export const DIAL_SIZE = 64;
 const STROKE = 5;
 const GAP = 2;
 
-// The dial as an SVG string: a track and a remaining-percent arc per ring, from twelve o'clock clockwise, outermost first.
+// Both the dial and the speed gauge are open rings of 270 degrees, the gap at the bottom.
+const RING_START = 135;
+const RING_SWEEP = 270;
+const polar = (c: number, radius: number, deg: number) => `${(c + radius * Math.cos((deg * Math.PI) / 180)).toFixed(2)} ${(c + radius * Math.sin((deg * Math.PI) / 180)).toFixed(2)}`;
+const arcPath = (c: number, radius: number, from: number, to: number, stroke: string, extra = "") =>
+  `<path d="M${polar(c, radius, from)} A${radius} ${radius} 0 ${to - from > 180 ? 1 : 0} 1 ${polar(c, radius, to)}" fill="none" stroke="${stroke}"${extra} stroke-width="${STROKE}" stroke-linecap="butt"/>`;
+
+// The dial as an SVG string: weekly outside, session inside; each ring a full 270 degree track with the remaining percent
+// drawn on it from the left end. A used-up weekly quota draws everything in the grey `unknown` colour.
 export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE): string {
   const c = size / 2;
-  const rings = d.rings.map((r, i) => {
+  const rings = [d.weekly, d.session].map((r, i) => {
+    if (!r) return "";
     const radius = c - STROKE / 2 - i * (STROKE + GAP);
-    if (radius <= STROKE) return "";
-    // a ring the engine cannot use shows a red track, so it reads red even with nothing left to fill
-    const track = `<circle cx="${c}" cy="${c}" r="${radius}" fill="none" stroke="${r.tone === "danger" ? colors.danger : colors.track}"${r.tone === "danger" ? ' stroke-opacity="0.35"' : ""} stroke-width="${STROKE}"/>`;
+    // a ring the engine cannot use shows a red track, so it reads red even with nothing left to fill (grey wins when spent)
+    const red = r.tone === "danger" && !d.spent;
+    const track = arcPath(c, radius, RING_START, RING_START + RING_SWEEP, red ? colors.danger : colors.track, red ? ' stroke-opacity="0.35"' : "");
     if (!r.remainingPercent) return track;
-    const arc = `<circle cx="${c}" cy="${c}" r="${radius}" fill="none" stroke="${colors[r.tone]}" stroke-width="${STROKE}" stroke-linecap="butt" pathLength="100" stroke-dasharray="${r.remainingPercent.toFixed(2)} 100" transform="rotate(-90 ${c} ${c})"/>`;
-    return track + arc;
+    // a full ring is 270 degrees minus a hair, since an arc cannot start and end on the same point
+    return track + arcPath(c, radius, RING_START, RING_START + (RING_SWEEP * Math.min(r.remainingPercent, 99.999)) / 100, d.spent ? colors.unknown : colors[r.tone]);
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${rings.join("")}</svg>`;
 }
@@ -109,19 +132,17 @@ export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE): string {
 // The speed gauge: the dial's size and stroke, an open ring of 270 degrees (gap at the bottom) for a speed ratio of 0 to 2 against the
 // red line, in the band colors (ok below 0.7, warning below 1, danger beyond) with a dot at the current ratio. No ratio: a bare track.
 export const GAUGE_MAX = 2;
-const GAUGE_START = 135;
-const GAUGE_SWEEP = 270;
 export function speedGaugeSvg(ratio: number | null, colors: DialColors & { marker: string }, size = DIAL_SIZE): string {
   const c = size / 2;
   const r = c - STROKE / 2;
-  const at = (v: number) => GAUGE_START + (GAUGE_SWEEP * Math.min(Math.max(v, 0), GAUGE_MAX)) / GAUGE_MAX;
-  const pt = (deg: number, rad = r) => `${(c + rad * Math.cos((deg * Math.PI) / 180)).toFixed(2)} ${(c + rad * Math.sin((deg * Math.PI) / 180)).toFixed(2)}`;
-  const arc = (from: number, to: number, stroke: string) => `<path d="M${pt(at(from))} A${r} ${r} 0 ${at(to) - at(from) > 180 ? 1 : 0} 1 ${pt(at(to))}" fill="none" stroke="${stroke}" stroke-width="${STROKE}" stroke-linecap="butt"/>`;
+  const at = (v: number) => RING_START + (RING_SWEEP * Math.min(Math.max(v, 0), GAUGE_MAX)) / GAUGE_MAX;
+  const arc = (from: number, to: number, stroke: string) => arcPath(c, r, at(from), at(to), stroke);
   if (ratio == null) return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${arc(0, GAUGE_MAX, colors.track)}</svg>`;
   const zones = arc(0, 0.7, colors.success) + arc(0.7, 1, colors.warning) + arc(1, GAUGE_MAX, colors.danger);
-  const [mx, my] = pt(at(ratio)).split(" ");
+  const [mx, my] = polar(c, r, at(ratio)).split(" ");
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${zones}<circle cx="${mx}" cy="${my}" r="${STROKE / 2 + 1.5}" fill="${colors.marker}" stroke="${colors.track}" stroke-width="1.5"/></svg>`;
 }
 
 // A grey empty dial for a provider with no usage report.
-export const unknownDialSvg = (colors: DialColors, size = DIAL_SIZE): string => dialSvg({ key: "", label: null, rings: [{ kind: "session", name: "", usedPercent: null, remainingPercent: null, resetsAt: null, tone: "unknown" }] }, colors, size);
+export const unknownDialSvg = (colors: DialColors, size = DIAL_SIZE): string =>
+  dialSvg({ key: "", label: null, weekly: { kind: "weekly", name: "", usedPercent: null, remainingPercent: null, resetsAt: null, tone: "unknown" }, session: null, fable: null, spent: false }, colors, size);
