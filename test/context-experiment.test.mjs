@@ -50,6 +50,32 @@ test("match the exact turn, deduplicate split responses, isolate profiles and fl
   assert.equal(s.verifierFails, 1);
 });
 
+test("other-session time counts only another transcript, never the turn's own session", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "context-"));
+  const projects = path.join(dir, "projects");
+  const folder = path.join(projects, "-tmp-w");
+  fs.mkdirSync(folder, { recursive: true });
+  const stamp = n => new Date(n * 1000).toISOString();
+  const cwd = "/tmp/w";
+  const base = { cwd, ref: { issue: 1 }, profile: "local", provider: "claude", role: "implementer", model: "sonnet", phase: "revise" };
+  const window = { run1: [10, 20], run2: [30, 40], run3: [50, 60] };
+  for (const [name, [a, b]] of Object.entries(window)) {
+    const run = name.replace("run", "00000000000");
+    fs.writeFileSync(path.join(dir, run + ".json"), JSON.stringify({ ...base, run, times: { admitted: stamp(a), ended: stamp(b) } }));
+  }
+  const request = (run, at) => [
+    { type: "user", cwd, message: { content: [{ type: "text", text: `## This turn: revise "run": "${run}"` }] } },
+    { type: "assistant", cwd, timestamp: stamp(at), requestId: "req" + at, message: { model: "claude-sonnet-5-5", usage: counts } },
+  ];
+  const write = (name, lines) => fs.writeFileSync(path.join(folder, name), lines.map(l => JSON.stringify(l)).join("\n"));
+  write("a.jsonl", [...request("000000000001", 12), ...request("000000000002", 32)]);
+  write("b.jsonl", request("000000000003", 52));
+  const sample = await collect(dir, projects, "local", stamp(0), stamp(100));
+  const byRun = Object.fromEntries(sample.rows.map(r => [r.run, r.otherSessionSeconds]));
+  assert.deepEqual(byRun, { "000000000001": null, "000000000002": null, "000000000003": 20 });
+  assert.doesNotMatch(JSON.stringify(sample), /tmp\/w|a\.jsonl|b\.jsonl|firstAt|"file"/);
+});
+
 test("compare only similar phases, gaps, effort and position within the window", () => {
   const row = { issue: 1, phase: "revise", model: "sonnet", effort: "low", gapSeconds: 65, firstWrite: 100, usd: 1 };
   const before = { rows: [row, { ...row, firstWrite: 20 }] };
