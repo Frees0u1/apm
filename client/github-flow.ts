@@ -10,9 +10,11 @@ export type GithubKind = "loading" | "single" | "choose" | "typed" | "signed-out
 export function githubKind(result: GhAccountsResult | undefined, saved: string, login: LoginState): GithubKind {
   if (!result) return login === "signed-out" ? "signed-out" : "loading";
   if (result.missing) return "missing";
-  if (!result.json) return "typed";
-  if (!result.accounts.length) return "signed-out";
-  if (result.accounts.length >= 2 || (saved && !result.accounts.some((a) => a.login === saved))) return "choose";
+  if (!result.json) return !result.accounts.length && login === "signed-out" ? "signed-out" : "typed";
+  // An error with no account listed (offline: gh could not check) says nothing about being signed out.
+  if (!result.accounts.length) return result.error && login !== "signed-out" ? "single" : "signed-out";
+  // An error beside some accounts means the list may be incomplete: a saved account missing from it is not proof it is signed out.
+  if (result.accounts.length >= 2 || (saved && !result.error && !result.accounts.some((a) => a.login === saved))) return "choose";
   return "single";
 }
 
@@ -27,7 +29,7 @@ export function accountRows(accounts: GhAccountsResult["accounts"], chosen: stri
 
 // The error beside the choice for a saved account that is no longer signed in.
 export const staleAccountError = (result: GhAccountsResult | undefined, saved: string): string | null =>
-  result?.json && result.accounts.length && saved && !result.accounts.some((a) => a.login === saved) ? `${saved} is not signed in to gh` : null;
+  result?.json && !result.error && result.accounts.length && saved && !result.accounts.some((a) => a.login === saved) ? `${saved} is not signed in to gh` : null;
 
 // Where a refused Save shows: a repository gh cannot read is the account's or the path's fault when either changed from what is saved.
 export function refusedField(saved: { ghUser: string; ghPath: string }, draft: { ghUser: string; ghPath: string }): "ghUser" | "ghPath" | "repos" {

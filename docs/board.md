@@ -90,6 +90,7 @@ The **GitHub** group in Settings → Board shows `Signed in as <login> via gh`. 
 - **Signed out:** The `gh auth login` command with **Copy** and **Check again**.
 - **`gh` missing:** An install hint, a **Path to gh** field and **Check again**. The path is tried with **Check again** before you save.
 - **`gh` without JSON output** (an older `gh`): the list cannot be read, so **Account** is a typed login (empty uses the active account).
+- **Offline:** When `gh` cannot reach github.com it marks the accounts `timeout`. The group then shows `gh could not reach github.com` and never the sign-in banner or the signed-out account error.
 - **Advanced:** **gh path** is always here (`gh`, or the full path of a `gh` outside `PATH`). **Check** tries the path against the account list.
 
 **Save** checks the account and path against every board repository, as for repositories. An account that cannot read one is refused, and the error shows beside **Account** (or **gh path** when only the path changed). The draft stays. Values saved before the GitHub flow (`ghUser`, `ghPath`) keep working.

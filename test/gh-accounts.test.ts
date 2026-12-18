@@ -28,17 +28,22 @@ test("parseGhAccounts drops signed-out entries and other hosts; rejects other sh
 test("listAccounts: one account, several accounts; the call is read-only and tokenless (AC-1, AC-3)", async () => {
   const seen: { args: string[]; env: NodeJS.ProcessEnv }[] = [];
   const runner = (stdout: string) => async (_p: string, args: string[], env: NodeJS.ProcessEnv) => { seen.push({ args, env }); return { stdout }; };
+  const before = { GH_TOKEN: process.env.GH_TOKEN, GITHUB_TOKEN: process.env.GITHUB_TOKEN };
   process.env.GH_TOKEN = "env-token";
+  process.env.GITHUB_TOKEN = "env-token2";
   let one, many;
   try {
     one = await listAccounts("gh", detect, runner(status(entry("me", true))));
     many = await listAccounts("gh", detect, runner(status(entry("me", true), entry("other", false))));
-  } finally { delete process.env.GH_TOKEN; }
+  } finally {
+    for (const [k, v] of Object.entries(before)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
   assert.deepEqual(one, { accounts: [{ login: "me", active: true }], json: true, missing: false, error: null });
   assert.equal(many.accounts.length, 2);
   assert.deepEqual(seen[0].args, ["auth", "status", "--hostname", "github.com", "--json", "hosts"]);
   assert.equal(seen[0].args.includes("--show-token"), false);
   assert.equal(seen[0].env.GH_TOKEN, undefined);
+  assert.equal(seen[0].env.GITHUB_TOKEN, undefined);
   assert.equal(ghAccountsResult.strict().safeParse(one).success, true);
 });
 
@@ -54,6 +59,16 @@ test("listAccounts: a signed-out account still listed by a failing gh; no accoun
   assert.equal(exit1.json, true);
   const none = await listAccounts("gh", detect, fail({ stderr: "You are not logged into any GitHub hosts. To log in, run: gh auth login" }));
   assert.deepEqual(none, { accounts: [], json: true, missing: false, error: null });
+});
+
+test("listAccounts: an offline gh (state timeout) is not signed out", async () => {
+  const r = await listAccounts("gh", detect, ok(status(entry("me", true, { state: "timeout" }))));
+  assert.deepEqual(r.accounts, []);
+  assert.equal(r.error, "gh could not reach github.com");
+  const partial = await listAccounts("gh", detect, ok(status(entry("me", true), entry("other", false, { state: "timeout" }))));
+  assert.deepEqual(partial.accounts, [{ login: "me", active: true }]);
+  assert.equal(partial.error, "gh could not reach github.com");
+  assert.equal((await listAccounts("gh", detect, ok(status(entry("me", true))))).error, null);
 });
 
 test("listAccounts: no gh gives missing (AC-3)", async () => {
@@ -89,6 +104,16 @@ test("githubKind: the choice shows only with a real choice (AC-4)", () => {
   assert.equal(githubKind(undefined, "", "signed-out"), "signed-out");
   assert.equal(githubKind(res([], true, true), "", "failed"), "missing");
   assert.equal(githubKind(res([me], false), "", "signed-in"), "typed");
+});
+
+test("githubKind: offline is not signed out; an older gh with no account is signed out", () => {
+  const offline = { accounts: [], json: true, missing: false, error: "gh could not reach github.com" };
+  assert.equal(githubKind(offline, "", "signed-in"), "single");
+  assert.equal(githubKind(offline, "me", "signed-in"), "single");
+  assert.equal(githubKind({ ...offline, accounts: [me] }, "other", "signed-in"), "single");
+  assert.equal(staleAccountError({ ...offline, accounts: [me] }, "other"), null);
+  assert.equal(githubKind(res([], false), "", "signed-out"), "signed-out");
+  assert.equal(githubKind(res([], false), "", "signed-in"), "typed");
 });
 
 test("saved ghUser and ghPath select the matching row and the Advanced value after an upgrade (AC-7)", () => {

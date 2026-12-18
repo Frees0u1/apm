@@ -62,7 +62,18 @@ export function parseGhAccounts(text: string): GhAccountsResult["accounts"] | nu
   return out;
 }
 
-type Exec = (path: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ stdout: string }>;
+// Offline, gh marks each github.com entry "timeout": the account may well be signed in, so it is not "signed out".
+const timedOut = (text: string): boolean => {
+  try {
+    const entries = (JSON.parse(text) as { hosts?: Record<string, { state?: unknown }[]> }).hosts?.["github.com"];
+    return Array.isArray(entries) && entries.some((e) => e?.state === "timeout");
+  } catch { return false; }
+};
+const UNREACHABLE = "gh could not reach github.com";
+const projected = (text: string, accounts: GhAccountsResult["accounts"]): GhAccountsResult =>
+  ({ accounts, json: true, missing: false, error: timedOut(text) ? UNREACHABLE : null });
+
+type Exec =(path: string, args: string[], env: NodeJS.ProcessEnv) => Promise<{ stdout: string }>;
 const exec: Exec = (path, args, env) => run(path, args, { env, maxBuffer: 1024 * 1024 });
 
 // Read-only: never `--show-token`, and without a token from the environment. `detect` names the login gh would use when this gh cannot
@@ -71,14 +82,14 @@ export async function listAccounts(ghPath: string, detect: () => Promise<string 
   try {
     const { stdout } = await runner(ghPath, ["auth", "status", "--hostname", "github.com", "--json", "hosts"], cleanEnv());
     const accounts = parseGhAccounts(stdout);
-    if (accounts) return { accounts, json: true, missing: false, error: null };
+    if (accounts) return projected(stdout, accounts);
     return await withoutJson(detect);
   } catch (e) {
     const err = e as { code?: string; stderr?: string; stdout?: string; message: string };
     if (err.code === "ENOENT") return { accounts: [], json: true, missing: true, error: null };
     // gh exits 1 when an account is signed out, and may still print the JSON.
     const accounts = parseGhAccounts(err.stdout ?? "");
-    if (accounts) return { accounts, json: true, missing: false, error: null };
+    if (accounts) return projected(err.stdout ?? "", accounts);
     if (/unknown flag|unknown shorthand/i.test(`${err.stderr ?? ""}${err.message}`)) return await withoutJson(detect);
     // No hosts at all: gh says it is not logged in.
     if (signedOut(ghErrorText(err.stderr ?? "", err.stdout))) return { accounts: [], json: true, missing: false, error: null };
