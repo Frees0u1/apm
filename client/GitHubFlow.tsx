@@ -20,6 +20,9 @@ export function GitHubGroup(p: {
   const list = useRpc(ghAccounts);
   // The path the list was read with: it changes on Check again, not on every key, so a half-typed path starts no gh.
   const [checked, setChecked] = useState(p.data.settings.ghPath);
+  // Save and Discard bump `gen`: the list is read again with the stored path.
+  const [seenGen, setSeenGen] = useState(p.gen);
+  if (seenGen !== p.gen) { setSeenGen(p.gen); setChecked(p.data.settings.ghPath); }
   const [advanced, setAdvanced] = useState(false);
   const [picking, setPicking] = useState(false);
   const q = useQuery({ queryKey: ["apm", "gh-accounts", checked], queryFn: () => list({ ghPath: checked }), staleTime: 30_000 });
