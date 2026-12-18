@@ -70,10 +70,11 @@ function rig(opts: { snapshot?: boolean } = {}) {
   return { dir, repo, values, put, calls, done, hold: (name = "hold") => put(name, ""), release: (name = "hold") => fs.rmSync(path.join(dir, name), { force: true }) };
 }
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// The deadline uses performance.now(): the Date mock below freezes Date.now(), which would make a wait never end.
 const until = async (what: string, ok: () => boolean, ms = 4000) => {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   while (!ok()) {
-    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+    if (performance.now() > end) assert.fail(`timed out waiting for ${what}`);
     await pause(10);
   }
 };
@@ -88,6 +89,13 @@ afterEach(async () => {
   // A background gh may still be ending and writing its marker file.
   await pause(150);
   while (dirs.length) fs.rmSync(dirs.pop()!, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
+test("a wait with the Date mock on and a condition that never holds fails within its limit", async () => {
+  clock();
+  const started = performance.now();
+  await assert.rejects(until("a marker", () => false, 100), /timed out waiting for a marker/);
+  assert.ok(performance.now() - started < 2000);
 });
 
 test("warm caches and a fresh, complete snapshot: both lists make no gh call, also when the caches are old and the refresh is held (AC-1)", async () => {
@@ -224,9 +232,13 @@ test("the list config read returns the last value, refreshes after 60 s, keeps i
   t.put("fail", "boom");
   assert.deepEqual(await maintainers(), ["cleo"]);
   await until("the failed refresh", () => t.done(3));
-  await pause(50);
   fs.rmSync(path.join(t.dir, "fail"));
-  assert.deepEqual(await maintainers(), ["cleo"], "the failure left no entry, so the next call reads again");
+  // The failed refresh settles a moment after its gh call ends; each read meanwhile shares it, and the first after it starts the retry.
+  await until("the failed refresh to settle and the retry to start", () => {
+    void maintainers();
+    return t.calls().length >= 4;
+  });
+  assert.deepEqual(await maintainers(), ["cleo"], "the failure left no entry, so the next call read again");
   await until("the retry", () => t.done(4));
   await pause(50);
   // A read from before a clear does not replace a newer value, even if it ends last.

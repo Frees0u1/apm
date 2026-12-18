@@ -131,7 +131,8 @@ const out = {
   [boardIssues.name]: {
     issues: [
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
-      issue(43, "Retry a failed webhook delivery", "Ready"), issue(44, "Cards flicker when the list refreshes", "Working"),
+      issue(43, "Retry a failed webhook delivery", "Ready", { chips: { shown: [{ kind: "priority", text: "P2", emphasis: null }, { kind: "size", text: "Size M", emphasis: null }], more: [] } }),
+      issue(44, "Cards flicker when the list refreshes", "Working", { chips: { shown: [{ kind: "priority", text: "P0", emphasis: 0 }, { kind: "size", text: "Size S", emphasis: null }], more: [] } }),
       issue(45, "Review list shows stale approvals", "PendingReview"), issue(49, "Group agents by repository", "Working", { manual: true }),
       issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(48, "Rework the notification settings", "Blocked", { breakdown: { done: 1, total: 3 } }),
@@ -200,15 +201,19 @@ const providers = [
   { name: "claude", allowed: true, running: [], pause: null, quota: { error: null, plan: "Team 5x", windows: [
     { id: "five_hour", name: "Session", usedPercent: 41, resetsAt: ago(-2 * 60 * minute), pool: null, blocked: false, history: samples([36, 37.5, 39, 41]) },
     { id: "seven_day", name: "Weekly", usedPercent: 38, resetsAt: ago(-3 * 24 * 60 * minute), pool: null, blocked: false, history: samples([38]) },
+    // Fable is its own row under the dial, never a ring
+    { id: "weekly_model_fable", name: "Weekly · Fable", usedPercent: 12, resetsAt: ago(-3 * 24 * 60 * minute), pool: null, blocked: false },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
-  // agy has two independent pools: one dial each; the claude-gpt weekly window is spent, so its ring is red
+  // agy has independent pools: one dial each. The claude-gpt weekly window is spent, so its whole dial is grey with the weekly
+  // reset; the flash pool reports a weekly window only, so its dial has one outer ring and no speed
   { name: "agy", allowed: true, running: [], pause: null, quota: { error: null, windows: [
     { id: "gemini_session", name: "Gemini · Session", usedPercent: 28, resetsAt: ago(-90 * minute), pool: "gemini", blocked: false, history: samples([28, 28, 28, 28]) },
     { id: "gemini_weekly", name: "Gemini · Weekly", usedPercent: 35, resetsAt: ago(-4 * 24 * 60 * minute), pool: "gemini", blocked: false },
     { id: "claude_gpt_session", name: "Claude and GPT · Session", usedPercent: 64, resetsAt: ago(-3 * 60 * minute), pool: "claude-gpt", blocked: false },
     { id: "claude_gpt_weekly", name: "Claude and GPT · Weekly", usedPercent: 100, resetsAt: ago(-2 * 24 * 60 * minute), pool: "claude-gpt", blocked: true },
+    { id: "flash_weekly", name: "Gemini Flash · Weekly", usedPercent: 52, resetsAt: ago(-5 * 24 * 60 * minute), pool: "flash", blocked: false },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
-  // 85% used with an hour left (projected 106% at reset: the old word reads "Over limit") and filling at 1.2 %/min against a 0.25 red line
+  // 85% used with an hour left (projected 106% at reset: the old word reads "Over limit") and filling at 72 %/h against a 15 %/h red line
   { name: "codebuddy", allowed: true, running: [], pause: null, quota: { error: null, windows: [
     { id: "five_hour", name: "Session", usedPercent: 85, resetsAt: ago(-60 * minute), pool: null, blocked: false, history: samples([67, 74, 80, 85]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
@@ -311,7 +316,12 @@ const apmEvents = {
       health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
       supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", ...(scenario === "norights" ? { needsAuthorization: true } : {}) },
       preflight: { at: ago(minute), failed: [] }, profile: { name: "claude-only", overrides: 0 }, providers,
-      capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 0, max: 1 }], attention: 1, queue: 0, promotions: [], relays: [{ at: ago(8 * minute), issue: 98, relayedBy: "maintainer:ann", origin: "maintainer", text: "Use the shared helper instead of a new parser" }], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [],
+      capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 0, max: 1 }], attention: 1, queue: 0, promotions: [], relays: [{ at: ago(8 * minute), issue: 98, relayedBy: "maintainer:ann", origin: "maintainer", text: "Use the shared helper instead of a new parser" }], narrative: { at: ago(4 * minute), by: "supervisor:ab", now: "#98 is being implemented; #101 waits for its verifier", stuck: "nothing is stuck", needs: "nothing", watch: null },
+      outbox: [
+        { at: ago(4 * minute), by: "supervisor:ab", now: "#98 is being implemented; #101 waits for its verifier", stuck: "nothing is stuck", needs: "nothing", watch: null },
+        { at: ago(52 * minute), by: "supervisor:ab", now: "#98 started on the shared parser", stuck: "#87 used all its turns", needs: "answer the retry or hold card for #87", watch: null },
+      ],
+      watch: { at: null, digest: null, facts: [{ key: "idle:issue-87", kind: "idle", issue: 87, pr: null, text: "#87 has been Working for 3 h with nothing running on it", since: ago(3 * 60 * minute) }] }, models: [],
     },
     pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: inboxItems(inbox).length },
   }),

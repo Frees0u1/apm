@@ -2,7 +2,7 @@
 
 Maintainer checklists for upgrading this machine after a PR merges to `main`. The engine does not run these steps: its merge only merges, cleans up, and records a `merged` event (`workflow/spec/merge.md`). Choose the checklist that matches your deployment track and run one command per shell call.
 
-On the maintainer's own machine, `node scripts/hot-update.mjs [--pr <number>] [--dry-run]` automates the local hot-update flow from a clean checkout: it switches to `main`, fast-forwards to `origin/main`, packs `main` locally, reinstalls the global `apm-flow` CLI, updates user-scope skills for every installed provider, syncs labels, runs `doctor`, and updates the Paseo directory plugin at `~/.cache/apm/plugin` to the same stamped commit. Running agent sessions keep the version they started with until restarted.
+On the maintainer's own machine, `node scripts/hot-update.mjs [--pr <number>] [--dry-run]` automates the local hot-update flow from a clean checkout: it switches to `main`, fast-forwards to `origin/main`, records that commit as the repository config base (so label sync and `doctor` read the new `main`), packs `main` locally, reinstalls the global `apm-flow` CLI, updates user-scope skills for every installed provider, syncs labels, runs `doctor`, and updates the Paseo directory plugin at `~/.cache/apm/plugin` to the same stamped commit. Running agent sessions keep the version they started with until restarted.
 
 ## 1. Hot-Update (Paseo git-checkout plugin)
 

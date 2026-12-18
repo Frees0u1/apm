@@ -21,7 +21,12 @@ export function windowLengthMs(w: { id?: string | null; name: string }): number 
   return null;
 }
 
-export const bandOf = (projectedPercent: number): BurnTone => (BURN_BANDS.find((b) => projectedPercent < b.below) ?? BURN_BANDS[BURN_BANDS.length - 1]).tone;
+// The Claude Fable window ("weekly_model_fable", "Weekly · Fable"): its own row on the tile, never a ring and never a speed.
+export const isFableWindow = (w: { id?: string | null; name: string }): boolean => /fable/i.test(`${w.id ?? ""} ${w.name}`);
+// The pool's session window (5 h length, not Fable): the only window a speed comes from.
+export const isSessionWindow = (w: { id?: string | null; name: string }): boolean => !isFableWindow(w) && windowLengthMs(w) === 5 * HOUR;
+
+export const bandOf =(projectedPercent: number): BurnTone => (BURN_BANDS.find((b) => projectedPercent < b.below) ?? BURN_BANDS[BURN_BANDS.length - 1]).tone;
 
 export type WindowPace = { projectedPercent: number; band: BurnTone };
 // The projected percent of the window used at reset, or null when it cannot be told.
@@ -44,13 +49,12 @@ export const FALLBACK_MS = 35 * 60_000; // with none there (Antigravity reports 
 export const STALE_MS = 20 * 60_000; // a newest reading older than this gives no speed
 const TREND_UP = 1.25;
 const TREND_DOWN = 0.75;
-const MINUTE = 60_000;
 
 export type UsageSample = { at: number; usedPercent: number };
 export type Trend = "up" | "down" | "flat";
-// perMin: percent of the window used per minute; redline: the percent per minute that just uses the window up at its
-// reset (null when the reset is unknown or past, and then ratio and band are null too); ratio: perMin / redline.
-export type CurrentSpeed = { perMin: number; redline: number | null; ratio: number | null; band: BurnTone | null; trend: Trend };
+// perHour: percent of the window used per hour; redline: the percent per hour that just uses the window up at its
+// reset (null when the reset is unknown or past, and then ratio and band are null too); ratio: perHour / redline.
+export type CurrentSpeed = { perHour: number; redline: number | null; ratio: number | null; band: BurnTone | null; trend: Trend };
 
 export function currentSpeed(w: { usedPercent: number | null; resetsAt: string | null; history?: UsageSample[] }, now: number): CurrentSpeed | null {
   // Only the readings after the last drop (a reset) count.
@@ -63,16 +67,16 @@ export function currentSpeed(w: { usedPercent: number | null; resetsAt: string |
   const before = samples.slice(0, -1);
   const base = before.find((s) => s.at >= newest.at - SPEED_SPAN_MS) ?? before.filter((s) => s.at >= newest.at - FALLBACK_MS).pop();
   if (!base) return null;
-  const rate = (from: UsageSample) => Math.max(0, (newest.usedPercent - from.usedPercent) / ((newest.at - from.at) / MINUTE));
-  const perMin = rate(base);
+  const rate = (from: UsageSample) => Math.max(0, (newest.usedPercent - from.usedPercent) / ((newest.at - from.at) / HOUR));
+  const perHour = rate(base);
   const step = before[before.length - 1];
   const last = rate(step);
-  const trend: Trend = step === base ? "flat" : perMin === 0 ? (last > 0 ? "up" : "flat") : last > perMin * TREND_UP ? "up" : last < perMin * TREND_DOWN ? "down" : "flat";
+  const trend: Trend = step === base ? "flat" : perHour === 0 ? (last > 0 ? "up" : "flat") : last > perHour * TREND_UP ? "up" : last < perHour * TREND_DOWN ? "down" : "flat";
   const reset = w.resetsAt == null ? NaN : Date.parse(w.resetsAt);
-  if (w.usedPercent == null || !(reset > now)) return { perMin, redline: null, ratio: null, band: null, trend };
-  const redline = Math.max(0, 100 - w.usedPercent) / ((reset - now) / MINUTE);
-  const ratio = redline === 0 ? (perMin > 0 ? Infinity : 0) : perMin / redline;
-  return { perMin, redline, ratio, band: bandOf(ratio * 100), trend };
+  if (w.usedPercent == null || !(reset > now)) return { perHour, redline: null, ratio: null, band: null, trend };
+  const redline = Math.max(0, 100 - w.usedPercent) / ((reset - now) / HOUR);
+  const ratio = redline === 0 ? (perHour > 0 ? Infinity : 0) : perHour / redline;
+  return { perHour, redline, ratio, band: bandOf(ratio * 100), trend };
 }
 
 export type ProviderSpeed = { provider: string; window: string; usedPercent: number | null; resetsAt: string | null; projectedPercent: number | null; speed: CurrentSpeed | null };
@@ -80,9 +84,10 @@ export type ProviderSpeed = { provider: string; window: string; usedPercent: num
 // the speed rows both use it, so the two never name a pool differently.
 export const poolName = (provider: string, pool: string | null | undefined): string => (pool ? `${provider}:${pool}` : provider);
 // For each provider of the active profile (allowed) with a quota window: one row per pool (none: one row), named
-// `provider:pool`, holding the window with the highest speed ratio and its speed. A window with a speed but no projection
-// counts (the projection needs a tenth of the window gone, the speed does not); a pool whose windows have no speed stays,
-// with `speed: null`, so the board can say "no speed" instead of guessing.
+// `provider:pool`, holding the pool's session window and its speed. A session window with a speed but no projection
+// counts (the projection needs a tenth of the window gone, the speed does not); a session window with no speed stays,
+// with `speed: null`, so the board can say "no speed" instead of guessing. A pool with no session window has no row:
+// the speed never falls back to the weekly window.
 export function providerSpeeds(providers: ProviderBlock[], now: number): ProviderSpeed[] {
   const out: ProviderSpeed[] = [];
   for (const p of providers) {
@@ -97,19 +102,14 @@ export function providerSpeeds(providers: ProviderBlock[], now: number): Provide
   return out;
 }
 export type QuotaWindow = NonNullable<ProviderBlock["quota"]>["windows"][number];
-// The same for a given set of windows (one agy pool): the window with the highest speed ratio, null with no window.
+// The same for a given set of windows (one agy pool): its session window and speed, null with no session window.
 export function windowSpeed(provider: string, windows: QuotaWindow[], now: number): ProviderSpeed | null {
-  const rank = (s: CurrentSpeed | null) => (s ? (s.ratio ?? 0) : -1);
-  let best: ProviderSpeed | null = null;
-  for (const w of windows) {
-    const speed = currentSpeed(w, now);
-    if (best && rank(best.speed) >= rank(speed)) continue;
-    best = { provider, window: w.name, usedPercent: w.usedPercent, resetsAt: w.resetsAt, projectedPercent: windowPace(w, now)?.projectedPercent ?? null, speed };
-  }
-  return best;
+  const w = windows.find(isSessionWindow);
+  if (!w) return null;
+  return { provider, window: w.name, usedPercent: w.usedPercent, resetsAt: w.resetsAt, projectedPercent: windowPace(w, now)?.projectedPercent ?? null, speed: currentSpeed(w, now) };
 }
-// The speed in words: "0.82", "1.6", "12" (percent of the window per minute).
-export const speedText = (perMin: number): string => (perMin <= 0 ? "0" : perMin >= 10 ? `${Math.round(perMin)}` : perMin >= 1 ? perMin.toFixed(1) : perMin.toFixed(2));
+// The speed in words: "0.82", "1.6", "12" (percent of the window per hour).
+export const speedText = (perHour: number): string => (perHour <= 0 ? "0" : perHour >= 10 ? `${Math.round(perHour)}` : perHour >= 1 ? perHour.toFixed(1) : perHour.toFixed(2));
 // "0.7×" of the red line; "over" when the red line is 0; "" with no red line.
 export const ratioText = (s: CurrentSpeed): string => (s.ratio == null ? "" : s.ratio === Infinity ? "over" : `${s.ratio.toFixed(1)}×`);
 // The accessible name of a provider's speed. It holds every visible word (the speed, the multiple of the red line) and keeps what
@@ -121,7 +121,7 @@ export function speedLabel(r: ProviderSpeed, now: number): string {
   if (!s) return `${r.provider} ${r.window}: no speed yet; ${used}${projected}`;
   const redline = s.redline == null ? "" : `, red line ${speedText(s.redline)}`;
   const multiple = s.ratio == null ? "" : s.ratio === Infinity ? ", over the red line" : `, ${ratioText(s)} the red line`;
-  return `${r.provider} ${r.window}: ${speedText(s.perMin)} percent per minute${redline}${multiple}; ${used}${projected}`;
+  return `${r.provider} ${r.window}: ${speedText(s.perHour)} percent per hour${redline}${multiple}; ${used}${projected}`;
 }
 // The worst band of the speeds that have a band; null when none has one.
 export function worstSpeedBand(rows: ProviderSpeed[]): BurnTone | null {
