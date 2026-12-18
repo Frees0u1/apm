@@ -127,7 +127,7 @@ Lenient parsing fills a missing `v` (`1`) and a missing `next` from the Routing 
 
 ## Phase markers
 
-Workers do not post their reports. The engine publisher (`commentBody` in `workflow/lib/engine/comment-body.mjs`) adds the phase marker after `<!-- apm:report -->` from the report's role and status: planner `planned` gets `apm:plan`, implementer `design-review` gets `apm:design-review`, implementer `awaiting-approval` gets `apm:awaiting-approval`. Other reports get none. A copy of that marker at the top of the worker's text is not repeated.
+Workers do not post their reports. The engine publisher (`commentBody` in `workflow/lib/engine/comment-body.mjs`) adds the phase marker after `<!-- apm:report -->` from the report's role and status: planner `planned` gets `apm:plan`, implementer `design-review` gets `apm:design-review`, implementer `awaiting-approval` gets `apm:awaiting-approval`. Other reports get none. Any phase marker in the leading lines of the worker's text is removed first, so the engine's is the only phase marker. For those two implementer statuses the publisher then moves the issue and the PR from `Working` to `PendingReview` or `PendingDesign`, after the marked comment is posted.
 
 ## Routing
 
