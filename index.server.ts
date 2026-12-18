@@ -12,7 +12,7 @@ import {
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
-import { checkRepo, gh, whoami as ghWhoami } from "./server/gh";
+import { cachedLogin, checkRepo, gh, whoami as ghWhoami } from "./server/gh";
 import { allWorkflows, clearWorkflowCache, repoWorkflow } from "./server/workflow";
 import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
 import { loadImages, saveImages } from "./server/images";
@@ -64,6 +64,7 @@ async function titleBatch(repo: string, numbers: number[]): Promise<Record<numbe
 export default function contribute(server: PluginServerContext) {
   const settingsStore = server.registerSettings(apmSettings);
   useStore(settingsStore);
+  board.warmListReads();
   // Board view choices (the selected repository), stored apart from the settings the Settings form edits.
   server.registerSettings(apmView);
   // Agent statistics (docs/design.md section 8).
@@ -282,7 +283,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(whoami, async () => {
     try {
-      return { user: await ghWhoami(), error: null };
+      return { user: await cachedLogin(), error: null };
     } catch (e) {
       // user null with no error means "gh is not signed in"; any other failure is reported as the error.
       const message = (e as Error).message;
