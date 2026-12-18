@@ -103,15 +103,20 @@ test("the reset is the session's; the weekly's while the weekly quota is used up
   assert.equal(dialReset(bare), null, "the session has no reset time: none is shown");
 });
 
-test("the Fable row gives the percent left, or a dash; no row without a Fable window", () => {
-  assert.equal(fableRow(quotaDials(block([FABLE, win("5h", "Session", 1)]))[0]), "fable: 62%");
+test("the Fable row says what is left, or a dash; no row without a Fable window", () => {
+  assert.equal(fableRow(quotaDials(block([FABLE, win("5h", "Session", 1)]))[0]), "fable: 62% left");
   assert.equal(fableRow(quotaDials(block([win("weekly_model_fable", "Weekly · Fable", null)]))[0]), "fable: –");
   assert.equal(fableRow(quotaDials(block([win("5h", "Session", 1)]))[0]), null);
 });
 
 test("the label names Session and Weekly with percent and reset time, the used-up weekly state, unusable, and Fable", () => {
-  const [d] = quotaDials(block([win("5h", "Session", 41, { resetsAt: at(90 * MIN) }), win("7d", "Weekly", 100, { blocked: true }), FABLE]));
-  assert.equal(dialLabel("claude", d, NOW), "claude: Session 59% left, resets in 1h 30m; Weekly 0% left, unusable; Fable 62% left");
+  const [d] = quotaDials(block([win("5h", "Session", 41, { resetsAt: at(90 * MIN) }), win("7d", "Weekly", 90, { blocked: true }), FABLE]));
+  assert.equal(dialLabel("claude", d, NOW), "claude: Session 59% left, resets in 1h 30m; Weekly 10% left, unusable; Fable 62% left");
+  // the engine marks a used-up weekly window blocked too: the label still says "used up", the word that explains the grey dial
+  const [both] = quotaDials(block([win("5h", "Session", 41), win("7d", "Weekly", 100, { blocked: true, resetsAt: at(2 * 1440 * MIN) })]));
+  assert.equal(dialLabel("claude", both, NOW), "claude: Session 59% left; Weekly 0% left, used up, resets in 2d 0h");
+  // a Fable window the engine cannot use keeps its danger tone, which the tile draws in red
+  assert.equal(quotaDials(block([win("weekly_model_fable", "Weekly · Fable", 100, { blocked: true })]))[0].fable!.tone, "danger");
   const [spent] = quotaDials(block([win("5h", "Session", 41, { resetsAt: at(90 * MIN) }), win("7d", "Weekly", 100, { resetsAt: at(2 * 1440 * MIN) })]));
   assert.equal(dialLabel("claude", spent, NOW), "claude: Session 59% left, resets in 1h 30m; Weekly 0% left, used up, resets in 2d 0h");
   const [g] = quotaDials(block([win("5h", "Session", 28, { pool: "gemini", resetsAt: at(90 * MIN) })]));

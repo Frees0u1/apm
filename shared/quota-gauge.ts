@@ -60,14 +60,14 @@ export function dialCentre(d: Dial): number | null {
 export function ringText(r: Ring, spent = false): string {
   const word = r.kind === "session" ? "Session" : r.kind === "weekly" ? "Weekly" : "Fable";
   const left = r.remainingPercent == null ? "usage unknown" : `${Math.round(r.remainingPercent)}% left`;
-  return `${word} ${left}${r.remainingPercent != null && r.tone === "danger" ? ", unusable" : r.kind === "weekly" && spent ? ", used up" : ""}`;
+  // a used-up weekly window is blocked too while the quota guard is on: "used up" is the word that explains the grey dial
+  return `${word} ${left}${r.kind === "weekly" && spent ? ", used up" : r.remainingPercent != null && r.tone === "danger" ? ", unusable" : ""}`;
 }
 
-// The row under the dial: "fable: 62%" (what is left, like the centre figure; the accessible label says "left"), "fable: –" when
-// its usage is unknown; null without a Fable window.
+// The row under the dial: "fable: 62% left", "fable: –" when its usage is unknown; null without a Fable window.
 export function fableRow(d: Dial): string | null {
   if (!d.fable) return null;
-  return `fable: ${d.fable.remainingPercent == null ? "–" : `${Math.round(d.fable.remainingPercent)}%`}`;
+  return `fable: ${d.fable.remainingPercent == null ? "–" : `${Math.round(d.fable.remainingPercent)}% left`}`;
 }
 
 // Time left to a reset in the shortest form: "2d 3h", "4h 20m", "35min". Rounded up to whole minutes, at least 1min.
