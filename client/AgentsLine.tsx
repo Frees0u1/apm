@@ -12,7 +12,7 @@ import { AGENT_COLORS, agentWho, ROLE_ICON, stateWord, visibleAgents, type CardA
 import { AgentProfile, AgentsSheet, Face, providerRadius, VendorMark } from "./Agents";
 import { vendorIcon } from "./vendor-icons";
 import {
-  bandTop, crateTop, eventAt, handBacks, lanes, lineGeometry, queueCounts, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, visitsNow,
+  bandTop, crateTop, drawnCrew, eventAt, handBacks, lanes, lineGeometry, queueCounts, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 import { Banner, Btn, IconButton, MONO, Press, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
@@ -366,8 +366,7 @@ function CrateRider({ g, crate: c, y, freshRobots, onOpen }: { g: Geometry; crat
   // A robot that left the crate stays on it until its fade-out ends; nothing leaves on the first render. Presence follows
   // the crate's whole crew: a robot that only moved into the +N chip is not drawn, and does not fade.
   const { shown: crew, gone } = usePresence(c.agents, (a) => a.id, false);
-  const drawn = new Set(now.map((a) => a.id));
-  const riders = crew.filter((e) => e.leaving || drawn.has(e.key));
+  const riders = drawnCrew(crew, now);
   const label = [`#${c.issue} ${c.title}`, `at ${c.station}`, ...(c.prs.length ? [`PR ${c.prs.join(", ")}`] : []), ...c.agents.map((a) => `${agentWho(a, `#${c.issue}`)}, ${stateWord(a)}`),
     ...(c.waitsOnYou ? ["waits on you"] : []), ...(c.paused ? ["waiting for quota"] : [])].join("; ");
   const riderH = Math.round(12 + 1.18 * g.robot);

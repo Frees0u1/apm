@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arrivals, bandTop, crateTop, eventAt, handBacks, laneOrder, lanes, lineGeometry, queueCounts, replayEvents, stampAt, trackStops, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { arrivals, bandTop, crateTop, drawnCrew, eventAt, handBacks, laneOrder, lanes, lineGeometry, queueCounts, replayEvents, stampAt, trackStops, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -103,6 +103,9 @@ test("a robot that moves into the +N chip is not leaving: presence runs on the w
   const four = [...three, agent("d")];
   const grown = mergePresence(mergePresence([], three, key, false), four, key, true);
   assert.deepEqual(grown.map((e) => e.leaving), [false, false, false, false]);
-  assert.deepEqual(visibleAgents(four).shown.map(key), ["a", "b"]);
-  assert.deepEqual(visibleAgents(four).hidden.map(key), ["c", "d"]);
+  // Of the whole crew only the first two are drawn; "c" moved into the chip and neither draws nor fades.
+  assert.deepEqual(drawnCrew(grown, visibleAgents(four).shown).map((e) => e.key), ["a", "b"]);
+  // A robot that really left is still drawn while it fades.
+  const left = mergePresence(grown, [agent("a"), agent("b"), agent("d")], key, true);
+  assert.deepEqual(drawnCrew(left, visibleAgents([agent("a"), agent("b"), agent("d")]).shown).map((e) => [e.key, e.leaving]), [["a", false], ["b", false], ["c", true], ["d", false]]);
 });

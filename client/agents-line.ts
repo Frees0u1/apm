@@ -99,6 +99,14 @@ export function arrivals(prev: LineData | null, next: LineData): Arrivals {
   };
 }
 
+// The robots drawn on a crate: presence runs on the whole crew, and of it a robot is drawn when it is among the `shown`
+// ones (the first two from 4 agents) or is leaving (its exit fade). A robot that only moved into the +N chip is not drawn
+// and does not fade.
+export const drawnCrew = <T extends { key: string; leaving: boolean }>(crew: readonly T[], shown: readonly { id: string }[]): T[] => {
+  const ids = new Set(shown.map((a) => a.id));
+  return crew.filter((e) => e.leaving || ids.has(e.key));
+};
+
 /* ---------- Replay ---------- */
 
 const two = (n: number) => String(n).padStart(2, "0");
