@@ -1,24 +1,25 @@
 // Agent statistics (docs/design.md section 8): the Stats view, the PR summary's Agents section and the Settings section.
 // Figures come from the server's agentStats RPC, which runs `apm-flow stats --json` in a checkout on the Paseo host.
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { RefreshControl, Text, View, type TextStyle } from "react-native";
 import {
-  agentStats, longerWindow, statsCheckouts, tokenTotal, WINDOW_TEXT,
+  agentStats, apmSettings, checkCheckouts, checkoutPatch, checkoutSourceText, longerWindow, statsCheckouts, tokenTotal, WINDOW_TEXT,
   type AgentStats, type DeliveryStats, type PermissionFlow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
 import { useUserRefresh } from "./refresh";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format";
-import { Banner, Btn, Empty, MONO, msg, SettingGroup, SettingInput, SettingRow, Segmented, Skeleton, TABULAR, useUi } from "./kit";
+import { Banner, Btn, Empty, InlineError, MONO, msg, SettingInput, Segmented, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
 import { flowPercent, flowSummary, layoutFlow, ribbonPath } from "./permission-flow";
 import { kpiScaled, kpis, kpiText, statsState, trendPath, type Kpi } from "./stats-kpis";
 import { optical, radius, space, type } from "./tokens";
 
 export const STATS_KEY = ["apm", "stats"];
+const CHECKOUTS_KEY = ["apm", "stats-checkouts"];
 // The server caches statistics for 2 minutes, so a fresher client copy gains nothing: refocus and remount reuse it.
 const STATS_STALE_MS = 2 * 60_000;
 type Result = AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
@@ -47,8 +48,9 @@ const WINDOW_OPTIONS: { value: StatsWindow; label: string }[] = [
 /* ---------- The Stats view ---------- */
 
 // The repository comes from the Board title (docs/design.md 2.1): this view has no picker of its own.
-export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: StatsWindow): void; onOpenSettings(): void }) {
+export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: StatsWindow): void }) {
   const { c, compact } = useUi();
+  const [choosing, setChoosing] = useState(false);
   const fetch = useRpc(agentStats);
   const repo = p.repo;
   const q = useQuery({
@@ -75,8 +77,8 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   else if (data?.status === "no-checkout") {
     content = (
       <Empty title={`No checkout of ${repo} on this host`}
-        text={`Agent statistics come from the agent transcripts on the machine that ran the agents. Open a checkout of ${repo} as a Paseo workspace on this host, or set its path in Settings.`}>
-        <Btn kind="secondary" label="Open Settings" a11y="Open Settings" onPress={p.onOpenSettings} />
+        text={`Agent statistics come from the agent transcripts on the machine that ran the agents. Open a checkout of ${repo} as a Paseo workspace on this host, or choose its path.`}>
+        {choosing ? null : <Btn kind="secondary" label="Choose checkout" a11y="Choose checkout" onPress={() => setChoosing(true)} />}
       </Empty>
     );
   } else {
@@ -129,6 +131,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
               <Text aria-live="polite" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{updating ? "Updating…" : `Updated ${age(shown!.computedAt)} ago`}</Text>
             ) : null}
           </View>
+          <CheckoutRow repo={repo} editing={choosing} onEditing={setChoosing} />
           {content}
         </View>
       </ScrollView>
@@ -374,35 +377,67 @@ export function PrAgents({ data }: { data: Result | undefined }) {
   );
 }
 
-/* ---------- Settings: Agent statistics (8.6) ---------- */
+/* ---------- The checkout in use (8.6) ---------- */
 
-export function StatsSettings({ repos, value, errors, gen, onChange }: { repos: string[]; value: Record<string, string>; errors: Record<string, string>; gen: number; onChange(v: Record<string, string>): void }) {
-  const { c } = useUi();
+// Which checkout the figures come from and how it was found, with Choose checkout to set, change or clear the path. The path is
+// checked first (`checkCheckouts`), then saved alone: only `statsCheckouts` is patched, so an open Board settings form is untouched.
+function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: boolean; onEditing(on: boolean): void }) {
+  const { c, compact } = useUi();
+  const qc = useQueryClient();
+  const store = useSettings(apmSettings);
   const fetch = useRpc(statsCheckouts);
-  const q = useQuery({ queryKey: ["apm", "stats-checkouts", repos.join()], queryFn: () => fetch({}) });
-  // Where the checkout is found: a status line under the field, not advice.
-  const status = (repo: string) => {
-    const found = q.data?.checkouts.find((x) => x.repo === repo);
-    if (!found) return q.isLoading ? "Looking for a checkout…" : undefined;
-    if (!found.path) return "No checkout found on this host";
-    return found.source === "settings" ? `Using ${found.path}` : found.source === "registry" ? `From this machine's repository list: ${found.path}` : `From the Paseo workspace ${found.path}`;
+  const check = useRpc(checkCheckouts);
+  const q = useQuery({ queryKey: CHECKOUTS_KEY, queryFn: () => fetch({}) });
+  const found = q.data?.checkouts.find((x) => x.repo === repo);
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const saved = store.status === "ready" ? Object.entries(store.values.statsCheckouts).find(([r]) => r.toLowerCase() === repo.toLowerCase())?.[1] ?? "" : "";
+  const open = () => { setText(saved); setError(null); onEditing(true); };
+  const close = () => { setError(null); onEditing(false); };
+  const save = async (path: string) => {
+    if (store.status !== "ready") return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (path.trim()) {
+        const { errors } = await check({ checkouts: { [repo]: path.trim() } });
+        if (errors[repo]) return setError(errors[repo]);
+      }
+      if (!(await store.save({ ...store.values, statsCheckouts: checkoutPatch(store.values.statsCheckouts, repo, path) }, store.revision))) {
+        void store.reload();
+        return setError("Couldn't save the path. The settings may have changed elsewhere; try again.");
+      }
+      onEditing(false);
+      await Promise.all([qc.invalidateQueries({ queryKey: CHECKOUTS_KEY }), qc.invalidateQueries({ queryKey: STATS_KEY })]);
+    } catch (e) {
+      setError(msg(e));
+    } finally {
+      setBusy(false);
+    }
   };
+  const muted = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
   return (
-    <SettingGroup title="Agent statistics">
-      {repos.map((repo) => {
-        const t = status(repo);
-        return (
-          <SettingRow key={repo} label={repo} error={errors[repo]} mono
-            note={t ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t}</Text> : null}>
-            <SettingInput label={`Checkout path of ${repo}`} value={value[repo] ?? ""} resetKey={gen} placeholder="Found automatically" mono invalid={!!errors[repo]}
-              onChangeText={(t2) => onChange({ ...value, [repo]: t2 })} />
-          </SettingRow>
-        );
-      })}
-    </SettingGroup>
+    <View style={{ gap: space[2] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], flexWrap: "wrap" }}>
+        <View accessible accessibilityLabel={`Checkout of ${repo}: ${found?.path ?? "none"}. ${checkoutSourceText(found)}`} style={{ flex: 1, minWidth: compact ? "100%" : 240, gap: optical }}>
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Checkout</Text>
+          <Text selectable numberOfLines={1} style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: found?.path ? c.foreground : c.foregroundMuted }}>{found?.path ?? (q.isLoading ? "Looking for a checkout…" : "No checkout")}</Text>
+          {found ? <Text style={muted}>{checkoutSourceText(found)}</Text> : null}
+        </View>
+        {editing ? null : <Btn kind="secondary" label="Choose checkout" a11y="Choose checkout" onPress={open} />}
+      </View>
+      {editing ? (
+        <View style={{ gap: space[2] }}>
+          <SettingInput label={`Checkout path of ${repo}`} value={text} resetKey={repo} placeholder="Found automatically" mono invalid={!!error} onChangeText={(t) => { setText(t); setError(null); }} />
+          {error ? <InlineError text={error} /> : null}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexWrap: "wrap" }}>
+            <Btn kind="accent" label={busy ? "Saving" : "Save"} a11y="Save the checkout path" disabled={busy || store.status !== "ready" || !text.trim()} onPress={() => void save(text)} />
+            {saved ? <Btn kind="secondary" label="Use found" a11y="Clear the path and use the checkout found" disabled={busy} onPress={() => void save("")} /> : null}
+            <Btn kind="quiet" label="Cancel" a11y="Cancel" disabled={busy} onPress={close} />
+          </View>
+        </View>
+      ) : null}
+    </View>
   );
 }
-
-// Unused paths are dropped, so a removed repository leaves nothing behind.
-export const cleanCheckouts = (value: Record<string, string>, repos: string[]) =>
-  Object.fromEntries(Object.entries(value).map(([r, p]) => [r, p.trim()] as const).filter(([r, p]) => p && repos.includes(r)));

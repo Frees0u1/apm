@@ -177,7 +177,7 @@ Run `apm-flow repos [list] [--json] [--scan <dir>]...` from any directory to lis
 
 ### Design and writing skills
 
-Both skill types are recommended, never required. Agents use a skill only when it is installed and work without it otherwise.
+Both skill types are recommended, never required. Agents use a skill only when it is installed and work without it otherwise. Every role loads a configured skill, and the kit's own `apm-*` skills, with no permission wait on Claude and CodeBuddy: the policy allows `Skill(<name>)` for each exact name, and no other skill. `apm-flow doctor` warns (`skills.permission.<provider>`) when an installed configured skill has no allow rule.
 
 - **`designSkills`:** Names one primary skill for `Design` work and up to two secondary skills. The kit recommends `oil-ui`, and a repository puts its recommendation in `.github/apm.example.yml` (this repository uses `oil-ui`). `apm-flow doctor` warns (`design.skills`) when a skill is missing for the dispatch provider, and the supervisor asks once whether to install it.
 - **`docSkills`:** Maps a document language to a writing skill, for example `docSkills: {en: asd-ste100}`. Every role uses the matching skill when writing or revising repository docs, skill and agent files, contribution docs, and GitHub issue, PR, and comment text. An exact language tag wins; otherwise the base language applies (`en-US` uses `en`). For English, the kit and this repository recommend `asd-ste100` (Simplified Technical English). Developers can override it in a local profile or disable a language with an empty string (`docSkills: {en: ""}`). `apm-flow doctor` warns (`doc.skills`) when a configured skill is missing for the dispatch provider, and `apm-setup` offers to install it.
