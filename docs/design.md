@@ -1382,6 +1382,10 @@ The page is the repository's run configuration on this host, in the row anatomy 
 - **Saving:** the footer is always shown. With edits it reads `3 changes to frugal`; **Discard** and **Review and save** are disabled until something is edited. The confirm dialog lists each change old → new with the layer it writes to and its errors; Save (`accent`) is disabled while any exists. It shows "Saving" while the write runs, then a confirmed state (a check per change, **Done**) and the toast "Saved to X"; failure: an inline error with Retry. Writes go to the local profile (`profile edit`), never to a committed file.
 - **Override dialog:** new value, For (1 h, 2 h, Until 09:00, Custom: `45m`, `3h`, `1d` or a time), a reason (required); it writes a runtime entry, and says the profile value comes back when it expires.
 
+#### 9.4.1 The source badge
+
+Caption (11/500) text on `surface2`, a pill (radius 999), 20 high, padding 8: `kit` and `repo` muted, `profile: <name>` and `grant · all profiles` in `foreground`, `override · until 18:00` in `statusWarning` with a 1px `statusWarning` outline. In a `SettingRow` it sits at the right of the row (beside the label on compact). It names the layer that set the value, so a value is never shown without where it came from.
+
 #### 9.4.2 Capacity quick controls: direction (#1058), built by #1060
 
 This is a design direction, not shipped behaviour. The Capacity group above (generic rows) stays the current behaviour until #1060 lands. Sources: `oil-ui` and `oil-motion-effect`. Mockups: [wide](design/capacity/config-wide-light.png), [wide dark, edited](design/capacity/config-wide-dark-edited.png), [override dialog](design/capacity/config-wide-override-dialog.png), [compact](design/capacity/config-compact-light.png), [compact dark](design/capacity/config-compact-dark.png).
@@ -1401,10 +1405,6 @@ This is a design direction, not shipped behaviour. The Capacity group above (gen
   - *Inline text field only*: it is what the generic row already gives; no quick change.
   - *Stepper that writes at once*: it bypasses the one review step the page promises (Writes go to the local profile only after review).
   - *Override only in the ⋯ menu*: that hides the most used action behind two presses.
-
-#### 9.4.1 The source badge
-
-Caption (11/500) text on `surface2`, a pill (radius 999), 20 high, padding 8: `kit` and `repo` muted, `profile: <name>` and `grant · all profiles` in `foreground`, `override · until 18:00` in `statusWarning` with a 1px `statusWarning` outline. In a `SettingRow` it sits at the right of the row (beside the label on compact). It names the layer that set the value, so a value is never shown without where it came from.
 
 ### 9.5 Data
 
