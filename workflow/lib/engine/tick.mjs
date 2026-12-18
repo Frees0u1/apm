@@ -26,7 +26,7 @@ import { conditionMet } from "../config/runtime.mjs";
 import { backlogCandidates, hasManualLabel, issueFromBranch, marker, STATES, typeOf } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { formatLine, routeOf } from "../report.mjs";
-import { acquireLease, LEASE, LEASE_MS, releaseLease } from "./lease.mjs";
+import { acquireLease, LEASE, LEASE_MS, quiescedTick, releaseLease } from "./lease.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, capacityFor, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
@@ -987,7 +987,7 @@ export async function tick(engine) {
   const got = acquireLease(engineState(engine), { now: engine.now(), host: engine.host ?? os.hostname() });
   if (!got.ok) return { skipped: "lease", holder: got.holder, errors: [] };
   try {
-    return await tickOnce(engine);
+    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await tickOnce(engine);
   } finally {
     releaseLease(engineState(engine), got.lease);
   }

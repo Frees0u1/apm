@@ -58,7 +58,7 @@ export const MANIFEST = {
   say: e(["state", "gh-write"], SUPERVISOR),
   admit: read,
   decide: e(["state"], SUPERVISOR, { list: read, show: read, recommend: e(["state"], SUPERVISOR) }),
-  engine: e(["read"], ALL, { tick: e(["state", "gh-read"], SUPERVISOR), ack: e(["state"], SUPERVISOR), cancel: admin, retry: admin, handoff: admin, permission: admin }),
+  engine: e(["read"], ALL, { tick: e(["state", "gh-read"], SUPERVISOR), ack: e(["state"], SUPERVISOR), cancel: admin, retry: admin, handoff: admin, permission: admin, quiesce: admin }),
   // The engine merges; by hand only the maintainer (Tier 0 denies it to every agent).
   merge: e(["gh-read", "gh-write"], NONE),
   "pr-label": e(["gh-write"], [...WRITERS, "supervisor"]),

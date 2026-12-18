@@ -367,9 +367,10 @@ export default function contribute(server: PluginServerContext) {
     stopHook();
     stopClose();
     stopPermission();
-    engines.stop();
+    // Waits for a running tick (a hot update's quiesce has kept a new one from starting), then closes the connection.
+    const ended = engines.stop();
     void stopSettings();
     void webhook.stop();
-    void connection?.then((c) => c.close(), () => {});
+    return ended.then(() => connection?.then((c) => c.close(), () => {}));
   };
 }

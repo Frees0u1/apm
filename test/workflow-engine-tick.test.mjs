@@ -27,6 +27,9 @@ import { quotaRejection } from "../workflow/lib/engine/recovery.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { PLAN, planItem } from "./plan-helper.mjs";
+import { releaseLease } from "../workflow/lib/engine/lease.mjs";
+import { endQuiesce, quiesced, quiescedTick, startQuiesce } from "../workflow/lib/engine/quiesce.mjs";
+import { engineStateDirs, leaseFree, quiesceCommand, waitLeaseFree } from "../workflow/lib/quiesce-cli.mjs";
 import { acquireLease, conflictEvents, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
@@ -4042,4 +4045,73 @@ test("run.created carries why for a balancer pick and none for a plain first cho
   const plain = await fill(engine, [{ role: "verifier", issue: 297, pr: 730, cause: "verify:pr-730", attempt: 1 }], null);
   const plainCreated = readEvents(dir, { run: plain.started[0].run }).find((e) => e.kind === "run.created");
   assert.equal("why" in plainCreated, false);
+});
+
+test("tick: an active quiesce marker takes the lease, runs no step and frees the lease; an expired marker is ignored", async (t) => {
+  const { dir, engine } = setup(t, { launcher: false });
+  const now = engine.now();
+  startQuiesce(dir, { reason: "hot-update", forMs: 60_000, now });
+  const r = await tick(engine);
+  assert.deepEqual([r.skipped, r.reason, r.errors], ["quiesced", "hot-update", []]);
+  assert.equal(readHealth(dir), null, "no step ran: engine.json is not written");
+  assert.equal(leaseFree(dir, now), true, "the lease is released");
+  // Past `until` the marker is ignored and the tick runs.
+  startQuiesce(dir, { reason: "hot-update", forMs: 60_000, now: now - 120_000 });
+  const again = await tick(engine);
+  assert.equal(again.skipped, undefined);
+  assert.ok(readHealth(dir));
+  endQuiesce(dir);
+  assert.equal(quiesced(dir, now), null);
+});
+
+test("tick: the permission broker answers while the engine is quiesced, also in the tick itself", async (t) => {
+  const { dir, engine } = setup(t, { launcher: false });
+  startQuiesce(dir, { forMs: 60_000, now: engine.now() });
+  const r = await brokerPass(engine);
+  assert.equal(typeof r.runs, "number");
+  const skipped = await tick(engine);
+  assert.equal(skipped.skipped, "quiesced");
+  assert.equal(typeof skipped.brokered.runs, "number", "a quiesced tick still brokers");
+  const failing = await quiescedTick(dir, engine.now(), () => { throw new Error("no daemon"); });
+  assert.deepEqual([failing.skipped, failing.brokered], ["quiesced", null]);
+});
+
+test("quiesce: the command marks every repository of the machine and starts the window after the wait", (t) => {
+  const { dir } = setup(t, { launcher: false });
+  const other = path.join(path.dirname(dir), `other-${path.basename(dir)}`);
+  fs.mkdirSync(other, { recursive: true });
+  t.after(() => fs.rmSync(other, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(other, "state.json"), `${JSON.stringify({ v: 5 })}\n`);
+  assert.ok(engineStateDirs(dir).includes(other));
+  const lease = acquireLease(other, { now: Date.now(), host: "h1", pid: 111, alive: () => true });
+  assert.equal(lease.ok, true);
+  const args = (list) => ({ flag: (n) => list.includes(n), option: (n, fb) => (list.includes(n) ? list[list.indexOf(n) + 1] : fb) });
+  let first = null;
+  const sleep = () => {
+    first ??= quiesced(dir)?.at;
+    assert.ok(quiesced(other), "the other repository is marked while we wait");
+    releaseLease(other, lease.lease);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  };
+  const r = quiesceCommand(dir, args(["--for", "15m", "--wait", "--reason", "hot-update"]), { sleep });
+  assert.match(r.out, /quiesced until .*, 2 repositories\nno tick is running/);
+  assert.ok(Date.parse(quiesced(dir).at) > Date.parse(first), "the marker was written again after the wait");
+  assert.ok(quiesced(other));
+  assert.match(quiesceCommand(dir, args(["--off"])).out, /removed/);
+  assert.equal(quiesced(other), null);
+});
+
+test("quiesce: waitLeaseFree returns once the lease is free and false at the timeout", async (t) => {
+  const { dir, engine } = setup(t, { launcher: false });
+  let now = engine.now();
+  const held = acquireLease(dir, { now, host: "h1", pid: 111, alive: () => true });
+  assert.equal(held.ok, true);
+  assert.equal(leaseFree(dir, now, { host: "h1", alive: () => false }), true, "a dead holder on this host frees the lease");
+  assert.equal(leaseFree(dir, now, { host: "h2", alive: () => false }), false, "another host's holder is trusted until the lease expires");
+  const clock = { now: () => now, sleep: (ms) => { now += ms; if (now >= engine.now() + 3_000) releaseLease(dir, held.lease); } };
+  assert.equal(waitLeaseFree(dir, { timeoutMs: 10_000, pollMs: 1_000, ...clock }), true);
+  now = engine.now();
+  const held2 = acquireLease(dir, { now, host: "h1", pid: 111, alive: () => true });
+  assert.equal(held2.ok, true);
+  assert.equal(waitLeaseFree(dir, { timeoutMs: 3_000, pollMs: 1_000, now: () => now, sleep: (ms) => { now += ms; } }), false);
 });
