@@ -65,3 +65,15 @@ test("a missing or corrupt history reads as empty; the quota step still runs", a
   };
   await assert.doesNotReject(refreshQuota(engine));
 });
+
+test("the plan a provider reports (Team 5x, plus) travels from the report to the panel's quota; none stays null", async () => {
+  const { usageFromReports } = await import("../workflow/lib/engine/backends/paseo.mjs");
+  const { usageFor } = await import("../workflow/lib/engine/quota.mjs");
+  const win = { id: "five_hour", label: "Session", usedPct: 20, resetsAt: new Date(T0 + 60 * MIN).toISOString() };
+  const usage = normalizeUsage(usageFromReports({ reports: [
+    { sourceId: "claude", fetchedAt: new Date(T0).toISOString(), report: { status: "available", planLabel: "Team 5x", windows: [win] } },
+    { sourceId: "codex", fetchedAt: new Date(T0).toISOString(), report: { status: "available", windows: [win] } },
+  ] }), T0);
+  assert.equal(usageFor({}, usage, "claude", T0)?.plan, "Team 5x");
+  assert.equal(usageFor({}, usage, "codex", T0)?.plan, null);
+});

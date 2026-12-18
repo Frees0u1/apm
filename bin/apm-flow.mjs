@@ -215,7 +215,7 @@ const FLAGS = {
   quota: { "--json": false },
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
   corrections: { "--body-file": true, "--base": true },
-  artifacts: { "--body-file": true, "--base": true },
+  artifacts: { "--body-file": true, "--base": true, "--design": false },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
   stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--flow": false, "--limit": true },
@@ -1627,11 +1627,11 @@ async function main() {
     }
     case "corrections":
     case "artifacts": {
-      const root = repoRoot();
+      const root = repoRoot(), design = flag("--design");
       let problems;
       try {
-        const { body, files, verification } = readPrInputs({ root, gh: makeGh(root), sub, bodyFile: option("--body-file", ""), base: option("--base", ""), usage: `${cmd} <pr> | ${cmd} --body-file <f> [--base <ref>]`, withEntries: cmd === "artifacts" });
-        problems = cmd === "artifacts" ? artifacts.missingArtifacts(verification, files, body) : corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
+        const { body, files, verification } = readPrInputs({ root, gh: makeGh(root), sub, bodyFile: option("--body-file", ""), base: option("--base", ""), usage: `${cmd} <pr> | ${cmd} --body-file <f> [--base <ref>]${cmd === "artifacts" ? " [--design]" : ""}`, withEntries: cmd === "artifacts" });
+        problems = cmd === "artifacts" ? artifacts.missingArtifacts(verification, files, body, { design }) : corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
       } catch (e) {
         fail(e.message);
       }

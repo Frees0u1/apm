@@ -1,6 +1,8 @@
 // What the board shows in a screenshot: a small, fixed set of cards, checked against the real contracts so the data
 // cannot drift from what the server sends.
 import { acceptDesign, approvePr, requestChangesPr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
+// The GitHub group of Settings → Board. Method names are strings, so a --ref run still builds against a base without the RPC.
+const GH_ACCOUNTS = "apm.gh.accounts";
 import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts";
 import { inboxItems } from "../../shared/panel.ts";
 import { requestRowSchema } from "../../shared/request.ts";
@@ -67,14 +69,16 @@ function statsFixture() {
 
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
 // login (the gh login read never answers, the board reads do), login-slow (it answers after LOGIN_DELAY_MS), quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
-// repos (two repositories: the title is a picker; the engine feeds answer the same for both).
+// repos (two repositories: the title is a picker; the engine feeds answer the same for both),
+// gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings → Board; use with --views settings).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
 export const LOGIN_DELAY_MS = 3000;
 export const REPO2 = "acme/docs-site";
-export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : scenario === "repos" ? [REPO, REPO2] : [REPO] });
+export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : scenario === "repos" ? [REPO, REPO2] : [REPO], ...(scenario === "gh-stale" ? { ghUser: "maintainer-old" } : {}) });
 const out = {
   [whoami.name]: { user: "maintainer", error: null },
   [listRepos.name]: { repos: [] },
+  [GH_ACCOUNTS]: { accounts: [{ login: "maintainer", active: true }], json: true, missing: false, error: null },
   [repoWorkflows.name]: { workflows: [{ repo: REPO, source: "defaults", file: null, url: `https://github.com/${REPO}`, error: null, workflow: DEFAULT_WORKFLOW }] },
   // Settings: the Board pane's status reads and the APM pane's configuration of one repository.
   [requestProviders.name]: { providers: [{ id: "claude", label: "Claude", mode: "plan", available: true, usedPct: 20, suggested: true }, { id: "codex", label: "Codex", mode: "plan", available: true, usedPct: 55, suggested: false }], current: "claude", suggestion: { provider: "claude", model: "haiku", modelLabel: "Haiku", thinking: "low" }, models: [{ id: "opus", label: "Opus" }] },
@@ -173,8 +177,8 @@ const mergeQueue = {
 // claude weekly window has one reading so no speed.
 const samples = (used: number[]) => used.map((usedPercent, i) => ({ at: Date.now() - (used.length - 1 - i) * 5 * minute, usedPercent }));
 const providers = [
-  { name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [
-    { id: "five_hour", name: "Session", usedPercent: 41, resetsAt: ago(-2 * 60 * minute), pool: null, blocked: false, history: samples([29, 32, 36, 41]) },
+  { name: "claude", allowed: true, running: [], pause: null, quota: { error: null, plan: "Team 5x", windows: [
+    { id: "five_hour", name: "Session", usedPercent: 41, resetsAt: ago(-2 * 60 * minute), pool: null, blocked: false, history: samples([36, 37.5, 39, 41]) },
     { id: "seven_day", name: "Weekly", usedPercent: 38, resetsAt: ago(-3 * 24 * 60 * minute), pool: null, blocked: false, history: samples([38]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
   // agy has two independent pools: one dial each; the claude-gpt weekly window is spent, so its ring is red
@@ -183,6 +187,14 @@ const providers = [
     { id: "gemini_weekly", name: "Gemini · Weekly", usedPercent: 35, resetsAt: ago(-4 * 24 * 60 * minute), pool: "gemini", blocked: false },
     { id: "claude_gpt_session", name: "Claude and GPT · Session", usedPercent: 64, resetsAt: ago(-3 * 60 * minute), pool: "claude-gpt", blocked: false },
     { id: "claude_gpt_weekly", name: "Claude and GPT · Weekly", usedPercent: 100, resetsAt: ago(-2 * 24 * 60 * minute), pool: "claude-gpt", blocked: true },
+  ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
+  // 85% used with an hour left (projected 106% at reset: the old word reads "Over limit") and filling at 1.2 %/min against a 0.25 red line
+  { name: "codebuddy", allowed: true, running: [], pause: null, quota: { error: null, windows: [
+    { id: "five_hour", name: "Session", usedPercent: 85, resetsAt: ago(-60 * minute), pool: null, blocked: false, history: samples([67, 74, 80, 85]) },
+  ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
+  // one reading only: a projection (22% of a window 40% gone) but no speed
+  { name: "codex", allowed: true, running: [], pause: null, quota: { error: null, plan: "plus", windows: [
+    { id: "five_hour", name: "Session", usedPercent: 22, resetsAt: ago(-180 * minute), pool: null, blocked: false, history: samples([22]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
 ];
 const inbox = inboxSchema.parse(scenario === "quiet" ? {
@@ -341,6 +353,14 @@ export const fixtureFor = (method: string): unknown => {
   if (scenario === "login" && method === whoami.name) return new Promise(() => {});
   if (scenario === "login-slow" && method === whoami.name) return new Promise((resolve) => setTimeout(() => resolve(out[method]), LOGIN_DELAY_MS));
   if (scenario === "signedout" && method === whoami.name) return { user: null, error: null };
+  // GitHub group states: several accounts, a saved account that is signed out, no account, no gh.
+  if (method === GH_ACCOUNTS) {
+    const base = { json: true, missing: false, error: null };
+    if (scenario === "gh-several" || scenario === "gh-stale") return { ...base, accounts: [{ login: "maintainer", active: true }, { login: "maintainer-work", active: false }] };
+    if (scenario === "gh-signedout") return { ...base, accounts: [] };
+    if (scenario === "gh-missing") return { ...base, accounts: [], missing: true };
+  }
+  if (scenario === "gh-signedout" && method === whoami.name) return { user: null, error: null };
   return out[method];
 };
 // What a subscription pushes once on subscribing; undefined for the ones the screenshots leave quiet.
