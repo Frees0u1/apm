@@ -30,8 +30,8 @@ export function parseVerificationSections(body) {
 const CAPTURE_LINE = /^\s*(?:[-*]\s*)?\**\s*Capture\s*:\**\s*(.*)$/im;
 const FIGMA_URL = /^<?https:\/\/www\.figma\.com\/(?:design|file|make)\/\S+>?\s*$/i;
 // A `Capture: none` reason must name the path tried (and so its failure) or say Figma is not set up.
-const PATH_TRIED = /send_code_to_figma|generate_figma_design|html import|\bcapture\b/i;
-const NOT_SET_UP = /not (?:set up|configured|installed|connected)|no figma/i;
+const PATH_TRIED = /send_code_to_figma|generate_figma_design|html import/i;
+const NOT_SET_UP = /not (?:set up|configured|installed|connected)/i;
 
 // Problems with the design draft's `Capture:` line (workflow/spec/design-review.md, section 1 item 4). Without a line
 // it reports only when `required` is set (a design draft); with a line it always checks the line.

@@ -84,6 +84,7 @@ test("captureProblems: the #965 wording and a missing line fail a design draft; 
   assert.equal(miss("Capture: none. I did not make a Figma link").length, 1, "a Capture line is checked without --design");
   assert.equal(miss("Capture: none. generate_figma_design is not in the tool list.", design).length, 1);
   assert.equal(miss("Capture: maybe later", design).length, 1);
+  assert.equal(miss("Capture: none. I did not capture it; no Figma link.", design).length, 1, "the words capture and no Figma name no path");
   for (const line of [
     "Capture: https://www.figma.com/design/AbC123/name?node-id=1-3",
     "Capture: none. HTML import (send_code_to_figma) of docs/design/redesign.html failed: upload refused; review from the screenshots above.",
