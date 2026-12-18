@@ -294,6 +294,17 @@ test("panel: a PR with a pass verdict waits for approval; a PendingReview PR wit
   assert.deepEqual(p.noVerdict.map((x) => x.pr), [144]);
 });
 
+test("panel: a hold entry carries the title of its issue or PR from the snapshot (#963)", (t) => {
+  const { dir, store, config } = setup(t);
+  writeJson(path.join(dir, "snapshot.json"), { v: 1, at: new Date(T0).toISOString(), issues: [{ number: 5, title: "An issue" }], prs: [{ number: 9, title: "A PR" }] });
+  store.addRuntime({ kind: "hold", issue: 5, by: "alice", reason: "wait" });
+  store.addRuntime({ kind: "hold", issue: 9, by: "alice", reason: "wait" });
+  store.addRuntime({ kind: "hold", pr: 77, by: "alice", reason: "wait" });
+  store.addRuntime({ kind: "rule", text: "S first", by: "alice" });
+  const p = panelState({ config, dir, store, now: T0 + 1000 });
+  assert.deepEqual(p.runtime.map((e) => [e.kind, e.title]), [["hold", "An issue"], ["hold", "A PR"], ["hold", null], ["rule", undefined]]);
+});
+
 test("panel: with a merge queue record, toApprove lists only the PRs the maintainer's approval holds back", (t) => {
   const { dir, store, config } = setup(t);
   const pr = (number, labels) => ({ number, title: `P${number}`, isDraft: false, headRefName: "x", headRefOid: "c".repeat(40), labels: labels.map((name) => ({ name })), reviewDecision: "", comments: [], complete: false, checkState: "SUCCESS" });

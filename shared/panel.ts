@@ -24,6 +24,10 @@ export const runtimeEntrySchema = z.object({
   issue: z.number().optional(), pr: z.number().optional(), text: z.string().optional(), expired: z.boolean().optional(),
   role: z.string().optional(), run: z.string().optional(),
   paused: z.boolean().optional(), closing: z.boolean().optional(), waitFor: z.array(z.number().int().min(1)).optional(),
+  // A hold's work title (the panel adds it from the snapshot) and what a stall hold records: the signal that lifts it and its decision.
+  title: z.string().nullable().optional(),
+  release: z.object({ signal: z.string(), target: z.number().nullable().optional(), since: z.string().optional() }).optional(),
+  decision: z.string().optional(), stall: z.unknown().optional(),
 });
 export type RuntimeEntry = z.infer<typeof runtimeEntrySchema>;
 
@@ -639,6 +643,23 @@ export function runtimeWhat(e: RuntimeEntry): string {
     case "drain": return `${e.provider} draining`;
     case "unattended-allow": return e.run ? `unattended-allow · run ${e.run}` : e.role ? `unattended-allow · ${e.role}` : "unattended-allow";
   }
+}
+// The Holds section: a hold that has not expired, against the rest of the runtime entries.
+export function splitHolds(entries: RuntimeEntry[]): { holds: RuntimeEntry[]; rest: RuntimeEntry[] } {
+  const isHold = (e: RuntimeEntry) => e.kind === "hold" && !e.expired;
+  return { holds: entries.filter(isHold), rest: entries.filter((e) => !isHold(e)) };
+}
+// Who set a hold: "by supervisor after decision d-245".
+export const holdWho = (e: RuntimeEntry) => `by ${e.by}${e.decision ? ` after decision ${e.decision}` : ""}`;
+const holdWork = (e: RuntimeEntry) => (e.pr ? `PR #${e.pr}` : `#${e.issue}`);
+// What releasing does and when it is safe, from what the hold records (release signal, time or waitFor); else says none is recorded.
+export function holdRelease(e: RuntimeEntry, now: number): string {
+  const does = `Releasing lets the engine start work on ${holdWork(e)} again.`;
+  const when = e.release ? `Lifts itself when ${e.release.signal}${e.release.target ? ` #${e.release.target}` : ""}.`
+    : typeof e.until === "string" ? `Lifts itself at ${clock(e.until, now)}.`
+    : e.waitFor?.length && !e.closing ? `Resumes when ${e.waitFor.map((n) => `#${n}`).join(", ")} completes.`
+    : "No release condition recorded.";
+  return `${does} ${when}`;
 }
 // One run's read (`engine run --json`) and the words of one event on its timeline.
 // A run's registry record (apm.run.get) as a Runs list row, for a run the feed does not carry; null when it does not fit.

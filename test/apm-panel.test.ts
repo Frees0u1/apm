@@ -6,7 +6,7 @@ import { createApm, inboxCount, LAST_READ_MAX_MS, partOf, sidebarHandler, sideba
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
 import {
-  canCancel, capacityOverride, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeWhat, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
+  canCancel, capacityOverride, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
   decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergePanelRows, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -644,6 +644,25 @@ test("apm server: startWork returns alreadyRunning metadata when admit refuses s
     /already running: #191 implementer \(run r9\); paused: maintenance/,
   );
   assert.equal(fMixed.nudges(), 0);
+});
+
+test("holds: splitHolds, holdWho and holdRelease read what the hold records (#963)", () => {
+  const now = Date.parse("2026-12-18T10:00:00Z");
+  const base = { id: "h", kind: "hold" as const, at: iso(0), by: "supervisor" };
+  const signal = runtimeEntrySchema.parse({ ...base, pr: 930, title: "T", decision: "d-245", release: { signal: "pr-merged", target: 951, since: iso(0) } });
+  assert.equal(holdWho(signal), "by supervisor after decision d-245");
+  assert.equal(holdRelease(signal, now), "Releasing lets the engine start work on PR #930 again. Lifts itself when pr-merged #951.");
+  const until = "2026-12-18T14:00:00Z";
+  assert.equal(holdRelease({ ...base, issue: 4, until }, now), `Releasing lets the engine start work on #4 again. Lifts itself at ${clock(until, now)}.`);
+  // A closing hold never resumes on its own, so its waitFor is not offered as a condition.
+  assert.equal(holdRelease({ ...base, issue: 4, paused: true, closing: true, waitFor: [7] }, now), "Releasing lets the engine start work on #4 again. No release condition recorded.");
+  assert.equal(holdRelease({ ...base, issue: 4, paused: true, waitFor: [7, 8] }, now), "Releasing lets the engine start work on #4 again. Resumes when #7, #8 completes.");
+  assert.equal(holdRelease({ ...base, issue: 4 }, now), "Releasing lets the engine start work on #4 again. No release condition recorded.");
+  assert.equal(holdWho({ ...base, issue: 4 }), "by supervisor");
+  const rule = { ...base, kind: "rule" as const, text: "x" };
+  const expired = { ...base, id: "e", issue: 5, expired: true };
+  const { holds, rest } = splitHolds([signal, rule, expired]);
+  assert.deepEqual([holds.map((e) => e.id), rest.map((e) => e.id)], [["h"], ["h", "e"]]);
 });
 
 test("runtimeEntrySchema and runtimeWhat support unattended-allow, and ZodError formats cleanly", async () => {

@@ -68,12 +68,18 @@ export const newestFirst = (a, b) => String(b.times?.admitted).localeCompare(Str
 export const isPinned = (r) => ownsTarget(r) || attentionRuns([r]).length > 0;
 export const inWindow = (r, now) => isPinned(r) || now - Date.parse(r.times?.updated || r.times?.admitted) < RECENT_MS;
 
-function runtimeEntries(store, now) {
+// A hold's work title: the snapshot's issue or PR with that number (`apm-flow hold <n>` stores a PR number as `issue`).
+const holdTitle = (snap, e) => {
+  const n = e.pr ?? e.issue;
+  return (snap?.issues?.find((i) => i.number === n)?.title || snap?.prs?.find((p) => p.number === n)?.title) || null;
+};
+
+function runtimeEntries(store, now, snap = null) {
   if (!store) return { entries: [], error: null };
   try {
     const all = store.runtime({ includeExpired: true });
     const entries = all
-      .map((e) => ({ ...e, expired: typeof e.until === "string" && Date.parse(e.until) <= now }))
+      .map((e) => ({ ...e, ...(e.kind === "hold" ? { title: holdTitle(snap, e) } : {}), expired: typeof e.until === "string" && Date.parse(e.until) <= now }))
       .filter((e) => !e.expired || now - Date.parse(e.until) < EXPIRED_SHOWN_MS);
     return { entries, error: null };
   } catch (e) {
@@ -179,11 +185,11 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const lock = readSession(dir);
   const online = activeSession(dir, now);
   const preflight = stateOf(dir).doc("preflight").get();
-  const runtime = runtimeEntries(store, now);
+  const snap = readSnapshot(dir);
+  const runtime = runtimeEntries(store, now, snap);
   const live = runtime.entries.filter((e) => !e.expired);
   // The index (live and unrouted runs) and the last day folders; older finished runs are not read.
   const runs = listRuns(stateOf(dir), { since: now - 24 * 3600_000 });
-  const snap = readSnapshot(dir);
   const queued = readQueue(dir);
 
   const supMode = supervisorModeOf(config, dir);
