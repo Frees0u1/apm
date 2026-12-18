@@ -257,8 +257,12 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
     // The recorded default-branch config, also in a linked worktree: a PR that changes the shared config (a state
     // rename, say) must not make the installed engine's doctor fail on the PR's own copy. Without a record, the tree.
     config = loadConfig(repoRoot(cwd), { fromBase: true });
-    add(check("config", true, `${[config.files.example && EXAMPLE_PATH, `profile ${config.v2.profile.name}`].filter(Boolean).join(" + ")} valid`));
-    if (isPrimaryCheckout(config.root) === false && /^origin\//.test(config.files.example || "")) {
+    const src = config.files.example;
+    const fromTree = src && path.isAbsolute(src);
+    add(check("config", true, `${[src && `${EXAMPLE_PATH} (${fromTree ? "working tree" : src})`, `profile ${config.v2.profile.name}`].filter(Boolean).join(" + ")} valid`));
+    // The base was recorded but could not be read: doctor judged the tree, say so.
+    for (const w of config.v2.warnings.filter((x) => /recorded commit/.test(x))) add(check("config.base", false, w, "apm-flow fetches the default branch again on the next planner, reviewer or verifier start", "warn"));
+    if (isPrimaryCheckout(config.root) === false && !fromTree) {
       try {
         loadConfig(config.root);
       } catch (e) {

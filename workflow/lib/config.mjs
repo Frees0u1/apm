@@ -400,6 +400,8 @@ export function loadConfig(root = repoRoot(), { fromBase = false } = {}) {
   const r = resolveConfig(store, { includeKit: false, fromBase });
   const repoSrc = r.layers.find((l) => l.layer === "repo")?.file;
   if (repoSrc && !path.isAbsolute(repoSrc)) files.example = repoSrc;
+  // Read from the recorded commit, which has no such file: the tree's file was never parsed, so it is not the source.
+  else if (fromBase && !repoSrc) files.example = null;
   const names = [repoSrc && (path.isAbsolute(repoSrc) ? EXAMPLE_PATH : repoSrc), `profile ${profile}`].filter(Boolean).join(" + ");
   if (r.errors.length) throw new Error(`${names} is invalid:\n- ${r.errors.join("\n- ")}`);
   files.profile = store.profileFile(profile);

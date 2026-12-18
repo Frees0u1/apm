@@ -103,9 +103,10 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
   const label = `origin/${base.branch}@${base.sha.slice(0, 12)}:${EXAMPLE_PATH}`;
   let text;
   try {
-    git(root, ["cat-file", "-e", `${base.sha}^{commit}`]);
+    // No replace refs: refs/replace/* is shared by every worktree, so an agent could swap the recorded commit's content.
+    git(root, ["--no-replace-objects", "cat-file", "-e", `${base.sha}^{commit}`]);
     try {
-      text = git(root, ["show", `${base.sha}:${EXAMPLE_PATH}`]);
+      text = git(root, ["--no-replace-objects", "show", `${base.sha}:${EXAMPLE_PATH}`]);
     } catch (e) {
       if (/exists on disk, but not in|does not exist in|path '.*' does not exist/.test(String(e.stderr))) return { raw: null };
       throw e;

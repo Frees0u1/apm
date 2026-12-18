@@ -169,6 +169,43 @@ test("doctor: without a recorded base, or with an unreadable one, an invalid tre
   assert.equal(byId(runDoctor({ cwd: t2, offline: true, probe: doctorProbe() }), "config").ok, false);
 });
 
+test("doctor: an unreadable recorded commit shows as a config.base warning, and the config line names the working tree", () => {
+  const t = prWorktree({ record: false });
+  fs.writeFileSync(path.join(t, EXAMPLE_PATH), BASE);
+  writeRepoBase(stateDirOf(configStore(t).slug), { branch: "main", sha: "0".repeat(40) });
+  const r = runDoctor({ cwd: t, offline: true, probe: doctorProbe() });
+  assert.match(byId(r, "config").detail, /working tree/);
+  assert.equal(byId(r, "config.base").level, "warn");
+});
+
+test("doctor: a recorded commit without the config file never counts the tree's file as the source", () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-layer-")));
+  git(root, "init", "-q", "-b", "main");
+  write(root, "README.md", "x");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "init");
+  git(root, "remote", "add", "origin", `https://github.com/acme/${path.basename(root)}.git`);
+  writeRepoBase(stateDirOf(`acme/${path.basename(root)}`), { branch: "main", sha: git(root, "rev-parse", "HEAD") });
+  useLocalProfile(root, { text: "report: {language: en}\n" });
+  const tree = path.join(root, ".worktrees", "issue-1");
+  git(root, "worktree", "add", "-q", "-b", "agent/issue-1", tree);
+  write(tree, EXAMPLE_PATH, BASE);
+  // The base has no repo layer, so the config is invalid; the tree's valid file does not rescue it.
+  assert.throws(() => loadConfig(tree, { fromBase: true }), /maintainers/);
+  assert.equal(byId(runDoctor({ cwd: tree, offline: true, probe: doctorProbe() }), "config").ok, false);
+});
+
+test("repo layer: a replace ref cannot swap the recorded commit's file", () => {
+  const root = behind();
+  const tip = git(root, "rev-parse", "refs/remotes/origin/main");
+  const tree = path.join(root, ".worktrees", "issue-1");
+  git(root, "worktree", "add", "-q", "-b", "agent/issue-1", tree);
+  const forged = commit(tree, withNotify("forged"), "widen");
+  git(tree, "replace", tip, forged);
+  const r = resolveConfig(configStore(root), { includeKit: false, runtime: false });
+  assert.deepEqual(r.config.notify, ["from-origin"]);
+});
+
 test("loadConfig without fromBase still reads the working tree in a linked worktree", () => {
   const tree = prWorktree();
   assert.throws(() => loadConfig(tree), /notify/);
