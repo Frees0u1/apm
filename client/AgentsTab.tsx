@@ -6,10 +6,12 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { lineAt, lineEvents } from "../shared/contracts";
-import { useEngineStatus } from "./Apm";
+import { lineAt, lineEvents, webhookStatus } from "../shared/contracts";
+import { useRepoEngineSnapshot } from "./Apm";
 import { AgentsLine, type ReplayProps } from "./AgentsLine";
 import { arrivals, replayEvents, type LineData } from "./agents-line";
+import { liveLine } from "./agents-plates";
+import { useNow } from "./useNow";
 
 export const LINE_KEY = ["apm", "line"] as const;
 const NO_DATA: LineData = { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, repo: [] };
@@ -30,7 +32,8 @@ export function AgentsTab({ repo }: { repo: string }) {
   const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => fetchLine({ repo, at: new Date().toISOString() }), staleTime: 0 });
   const events = useQuery({ queryKey: [...LINE_KEY, repo, "events"], queryFn: () => fetchEvents({ repo, since: dayStart(Date.now()) }), staleTime: 0 });
   // A new engine event is a reason to read again. The first one only says the feed is open; the reads above are already running.
-  const status = useEngineStatus(repo).data;
+  const snap = useRepoEngineSnapshot(repo);
+  const status = snap.status;
   const seen = useRef<unknown>(null);
   const { refetch: refetchLine } = line;
   const { refetch: refetchEvents } = events;
@@ -47,7 +50,21 @@ export function AgentsTab({ repo }: { repo: string }) {
   const [frames, setFrames] = useState<{ prev: LineData | null; cur: LineData | null }>({ prev: null, cur: null });
   const data = line.data ?? null;
   if (data && data !== frames.cur) setFrames({ prev: frames.cur, cur: data });
-  const shown = frames.cur;
+  // The plates and the booth are the engine's words now (the history keeps its own until the status feed speaks).
+  const clockNow = useNow(5000);
+  const webhook = useRpc(webhookStatus);
+  const [live, setLive] = useState<boolean | null>(null);
+  useEffect(() => {
+    let on = true;
+    webhook({}).then((w) => on && setLive(w.listening && w.repos.some((r) => r.repo.toLowerCase() === repo.toLowerCase()))).catch(() => {});
+    return () => { on = false; };
+  }, [repo]); // eslint-disable-line react-hooks/exhaustive-deps -- read once on mount; the rpc function is new every render
+  const { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime } = snap;
+  // The snapshot object is new on each render; its feeds change only on an event, so the line is rebuilt on those and on the clock.
+  const shown = useMemo(
+    () => (frames.cur ? liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, live, clockNow) : null),
+    [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow],
+  );
   const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA), [frames.prev, shown]);
 
   const list = useMemo(() => replayEvents(events.data?.events ?? []), [events.data]);

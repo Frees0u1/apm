@@ -200,6 +200,8 @@ The **Agents** tab, after **APM**, shows the production line of the repository t
 
 The tab reads `apm.line.at` for now and `apm.line.events` for Today. It reads both again each time the engine status for the repository changes. It reads nothing while another tab is shown. A robot that leaves a crate fades out, and a robot that arrives rises onto it. With reduce motion, only the fade stays.
 
+Each station has a plate with one word, for example **Running**, **Quota wait** or **Needs approval**, and its slots (`2 of 3`). The control booth above the line shows the engine state in the words of the Engine panel header, for example **Paused (quota)**. The booth then gives the tick age, the holds and whether live updates are on. For a quota pause, it also gives the provider usage and the time that the engine resumes. The tab builds both from the same engine feeds as the **APM** tab. The history gives the words only until the first engine status arrives.
+
 The tab shows these states:
 
 - **Loading**: the first read is not finished.

@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 // The Agents tab page (docs/design.md section 10): the real AgentsTab on a fake RPC and subscription that answer from
 // agents-fixtures.ts, outside ApmScreen. A separate entry from harness.tsx, so `--ref` (Before images of a commit without
-// the line) still builds. ?state=live|engine|crowded|many|empty|loading|error|stale &compact=1 &motion=reduce.
+// the line) still builds. ?state=live|engine|warnings|backoff|crowded|many|empty|loading|error|stale &compact=1 &motion=reduce.
 // `stale`: the first read works, the engine then pushes twice and the reads after it fail (the line stays under the banner).
 // One theme: the line draws its own (FACTORY), whatever the host's.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -10,8 +10,7 @@ import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/clie
 import { AgentsTab } from "../../client/AgentsTab.tsx";
 import { FACTORY } from "../../client/AgentsLine.tsx";
 import { UiContext, type Ui } from "../../client/kit.tsx";
-import { AGENT_STATES, agentsFixture, EVENTS, NOW, type AgentsState } from "./agents-fixtures.ts";
-import { eventFor } from "./fixtures.ts";
+import { AGENT_STATES, agentsFixture, engineFeeds, EVENTS, NOW, type AgentsState } from "./agents-fixtures.ts";
 
 const q = new URLSearchParams(location.search);
 const compact = q.get("compact") === "1";
@@ -29,15 +28,18 @@ const lineEvents = EVENTS.map((e) => ({ at: iso(e.at), kind: "event", issue: nul
 let reads = 0;
 const invoke = async (method: string) => {
   if (method === "apm.line.events") return { events: lineEvents, range, truncated: false };
+  if (method === "apm.webhook.status") return { listening: state !== "engine", address: null, error: null, lastDelivery: null, lastRejected: null, repos: [{ repo: "acme/widgets", lastDelivery: null, lastEvent: null }], recent: [] };
   if (method !== "apm.line.at") throw new Error(`no fixture for ${method}`);
   reads++;
   if (state === "loading") return await new Promise(() => {});
   if (state === "error" || (state === "stale" && reads > 1)) throw new Error("engine panel exited 1");
   return { ...fixture.data, at: iso(NOW), range, truncated: false };
 };
+const feeds = engineFeeds(state);
 const subscribe = ((name: string, _input: unknown, h: { event(e: unknown): void }) => {
   let live = true;
-  const timers = name === "apm.engine.status" ? [150, 400].map((ms) => setTimeout(() => live && h.event(eventFor(name)), ms)) : [];
+  // The status feed pushes twice (the second push reads the line again); the inbox, runs and runtime feeds push once.
+  const timers = name in feeds ? (name === "apm.engine.status" ? [150, 400] : [100]).map((ms) => setTimeout(() => live && h.event(feeds[name]), ms)) : [];
   return Object.assign(() => { live = false; timers.forEach(clearTimeout); }, { ready: Promise.resolve() });
 }) as never;
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

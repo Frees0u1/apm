@@ -3,7 +3,7 @@
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
-export const AGENT_STATES = ["live", "engine", "crowded", "many", "empty", "loading", "error", "stale"] as const;
+export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale"] as const;
 export type AgentsState = (typeof AGENT_STATES)[number];
 
 // A fixed day, so every screenshot reads the same times.
@@ -53,6 +53,55 @@ export const EVENTS: ReplayEvent[] = [
   [t(11, 50), "#212 to review; planner started on #214"], [t(13, 31), "implementer paused for quota"], [t(13, 50), "PR 241 opened"], [t(14, 2), "reviewer asks a permission"],
 ].map(([at, what]) => ({ at: at as number, clock: clock(at as number), what: what as string }));
 
+
+// The engine feeds behind the plates and the booth (apm.engine.status, apm.inbox, apm.runs, apm.runtime), relative to the
+// real clock because the tab reads it. `live`: Admitted, Quota wait, Running, Permission ask and Needs approval with the
+// engine running; `warnings`: Paused, Quota wait, Running, Permission ask and Needs approval; `backoff`: Backing off
+// on every plate (the GitHub rate limit); `engine`: the provider out for quota, Next: PR at merge.
+const min = 60_000;
+export function engineFeeds(state: AgentsState, now: number = Date.now()): Record<string, unknown> {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const quota = state === "engine";
+  const resumes = new Date(now);
+  resumes.setHours(17, 20, 0, 0);
+  const claude = quota
+    ? { name: "claude", allowed: true, running: [], pause: { id: "q1", kind: "pause", at: iso(now - 5 * min), by: "engine", reason: "quota: 5h 92%", provider: "claude", until: resumes.toISOString() },
+        quota: { error: null, windows: [{ name: "5h", usedPercent: 92, resetsAt: resumes.toISOString() }] }, status: { available: false, kind: "threshold", detail: null, pausePercent: 90, resetsAt: resumes.toISOString() } }
+    : { name: "claude", allowed: true, running: [], pause: null, quota: null, status: null };
+  const status = {
+    repo: "acme/widgets", at: iso(now), host: { checkout: "/repo", running: true, lastTick: now - 12_000, error: null }, error: null,
+    panel: {
+      health: { lastTick: iso(now - 12_000), error: null, ...(state === "backoff" ? { rateLimitBackoff: { attempts: 2, until: iso(now + 2.5 * min) } } : {}) }, stale: false, supervisorMode: "idle", supervisor: null, preflight: null, profile: { name: "default", overrides: 0 },
+      providers: [claude], attention: 0, queue: 0,
+      capacity: [{ role: "planner", active: 1, max: 2 }, { role: "implementer", active: 2, max: 3 }, { role: "verifier", active: 1, max: 2 }, { role: "reviewer", active: 2, max: 2 }],
+    },
+    pauses: state === "warnings" ? [{ id: "p1", kind: "pause", at: iso(now - 20 * min), by: "maintainer", role: "planner", until: iso(now + 40 * min), reason: "planner freeze" }] : [],
+    overrides: [], openDecisions: 0, counts: { runs: state === "warnings" ? 0 : 4, waits: 1 },
+  };
+  const entry = (over: object) => ({ pr: 240, issue: 220, title: "Docs: setup guide", head: "a", approvedHead: null, stage: "waiting", why: "", needsYou: false, ...over });
+  // The engine queues a PR it can merge and writes one that waits on the maintainer to `holds`.
+  const mergeQueue = { snapshotAt: null, prs: quota ? [entry({ stage: "next", position: 1 })] : [], holds: quota ? [] : [entry({ needsYou: true, stage: "awaiting-approval" })], merged: [] };
+  const permission = { run: "r-rev", request: "q1", role: "reviewer", provider: "claude", model: null, ref: { pr: 242 }, agentId: null, subject: "git fetch", rule: null, pattern: null, at: iso(now - 3 * min) };
+  const run = (role: string, runState: string, over: object = {}) => ({ run: `r-${role}-${runState}`, role, state: runState, attempt: 1, ref: { issue: 219 }, provider: "claude", model: null, startedBy: null, times: {}, note: null, agentId: null, result: null, delivery: null, routed: null, ...over });
+  const quotaReason = { substate: "queued: quota", kind: "quota", pool: "claude", provider: "claude", retryAt: iso(now + 10 * min) };
+  const runs = state === "live" ? [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "running")]
+    : [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "running"), run("planner", "running")];
+  // An empty line: nothing runs, waits or queues.
+  if (state === "empty") {
+    return {
+      "apm.engine.status": status,
+      "apm.inbox": { repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], mergeQueue: null, error: null },
+      "apm.runs": { repo: "acme/widgets", runs: [], runsTotal: 0, runsMore: 0, runsCursor: null, queued: [], error: null },
+      "apm.runtime": { repo: "acme/widgets", entries: [], error: null },
+    };
+  }
+  return {
+    "apm.engine.status": status,
+    "apm.inbox": { repo: "acme/widgets", decisions: [], permissions: [permission], noVerdict: [], mergeQueue, error: null },
+    "apm.runs": { repo: "acme/widgets", runs, runsTotal: runs.length, runsMore: 0, runsCursor: null, queued: state === "live" ? [{ role: "planner", phase: null, issue: 214, pr: null, attempt: 1, at: null, reasons: [], selfClearing: false }] : [], error: null },
+    "apm.runtime": { repo: "acme/widgets", entries: [{ id: "h1", kind: "hold", at: iso(now - 40 * min), by: "maintainer", reason: "release freeze", issue: 47 }, ...(quota ? [{ id: "h2", kind: "hold", at: iso(now - 30 * min), by: "supervisor", pr: 930 }] : [])], error: null },
+  };
+}
 
 // The data each state shows. `stale` is the live line whose second read fails (the harness answers so): the line stays
 // under the error banner.
