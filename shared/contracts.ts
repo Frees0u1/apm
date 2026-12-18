@@ -613,7 +613,6 @@ export const aboutRow = z.object({
 export type AboutRow = z.infer<typeof aboutRow>;
 export const aboutGroup = z.object({ ok: z.boolean(), error: z.string().nullable(), rows: z.array(aboutRow) });
 export type AboutGroup = z.infer<typeof aboutGroup>;
-export const ABOUT_GROUPS = ["github", "live", "repository", "apm"] as const;
 export const aboutViewSchema = z.object({
   github: aboutGroup, live: aboutGroup, repository: aboutGroup, apm: aboutGroup,
   secretSet: z.boolean(),
