@@ -7,6 +7,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
 import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
+import { isPrimaryCheckout } from "./config/resolve.mjs";
 import { buildCommit, sameBuild } from "./devversion.mjs";
 import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
@@ -253,8 +254,17 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
 
   let config;
   try {
-    config = loadConfig(repoRoot(cwd));
+    // The recorded default-branch config, also in a linked worktree: a PR that changes the shared config (a state
+    // rename, say) must not make the installed engine's doctor fail on the PR's own copy. Without a record, the tree.
+    config = loadConfig(repoRoot(cwd), { fromBase: true });
     add(check("config", true, `${[config.files.example && EXAMPLE_PATH, `profile ${config.v2.profile.name}`].filter(Boolean).join(" + ")} valid`));
+    if (isPrimaryCheckout(config.root) === false && /^origin\//.test(config.files.example || "")) {
+      try {
+        loadConfig(config.root);
+      } catch (e) {
+        add(check("config.tree", false, `this checkout's ${EXAMPLE_PATH} is invalid for the installed apm-flow; the PR changes the shared config, doctor checked the recorded default-branch copy instead: ${e.message.replace(/\s+/g, " ")}`, "CI tests the PR's config with the PR's code; no action here", "warn"));
+      }
+    }
   } catch (e) {
     add(check("config", false, e.message, e.code === "NO_PROFILE" ? "apm-flow migrate --apply (after a dry run), or apm-flow init" : `${SETUP}, or \`apm-flow init\``));
     return results;

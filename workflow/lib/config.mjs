@@ -389,14 +389,15 @@ export function identitySettings(root = repoRoot()) {
 // The effective config: the repository config, the active local profile, then runtime overrides
 // (workflow/spec/config.md). Without an active profile it refuses and says to run apm-flow migrate. The v2 details
 // (profile, revision, warnings) are on the non-enumerable `v2` property.
-export function loadConfig(root = repoRoot()) {
+// fromBase: read the repository layer from the recorded default-branch commit even in a linked worktree (doctor only).
+export function loadConfig(root = repoRoot(), { fromBase = false } = {}) {
   const files = configFiles(root);
   const profile = activeProfile(root);
   if (!profile) throw Object.assign(new Error(NO_PROFILE), { code: "NO_PROFILE" });
   const store = configStore(root);
   // Upgrade on restart: migrate supervisor -> supervisor and drop retired keys from local profiles.
   upgradeProfiles(store, Date.now(), { stateDir: statePath(root) });
-  const r = resolveConfig(store, { includeKit: false });
+  const r = resolveConfig(store, { includeKit: false, fromBase });
   const repoSrc = r.layers.find((l) => l.layer === "repo")?.file;
   if (repoSrc && !path.isAbsolute(repoSrc)) files.example = repoSrc;
   const names = [repoSrc && (path.isAbsolute(repoSrc) ? EXAMPLE_PATH : repoSrc), `profile ${profile}`].filter(Boolean).join(" + ");
