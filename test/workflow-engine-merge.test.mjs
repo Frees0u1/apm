@@ -619,6 +619,8 @@ test("merge queue: one entry per reviewable PR with the gate's hold code, what c
   // An approval of an older commit only shows beside the head; a change request on that commit takes it back.
   const stale = only(prOf({ reviewItems: [approve(H2)] }));
   assert.deepEqual([stale.stage, stale.approvedHead, stale.approvedBy, stale.head], ["stale-approval", H2, "alice", H]);
+  assert.equal(stale.why, `approved older commit ${H2.slice(0, 12)}; needs approval on head ${H.slice(0, 12)}`);
+  assert.equal(only(prOf({ reviewItems: [approve(H2), approve(H)] })).stage, "next", "an approval of the new head ends the stale-approval hold");
   assert.equal(only(prOf({ reviewItems: [approve(H2), { login: "alice", approved: false, changes: true, commit: H2, at: "2026-12-06T10:01:00Z" }] })).stage, "awaiting-approval");
   assert.equal(latestApproval(prOf({ reviewItems: [approve(H2, "mallory")] }), config), null);
   // The gate's reasons carry their codes; needsYou is true for a verifier question and for Blocked.

@@ -104,7 +104,7 @@ Autopilot rights belong to one `agentId`: the agent that the maintainer's click 
 3. The PR is open, not a draft, and not from a fork (`isCrossRepository` is `false`). The live `headRefOid` equals `--head`.
 4. The PR targets the default branch (`defaultBranch` in the snapshot, else `main`).
 5. The PR has no `Manual`, `Blocked` or `Working` label.
-6. `mergeable` is `MERGEABLE`. `reviewDecision` is neither `CHANGES_REQUESTED` nor `APPROVED`.
+6. `mergeable` is `MERGEABLE`. `reviewDecision` is not `CHANGES_REQUESTED`. No maintainer's newest review on the current head is an approval (the same rule as the merge gate), read from all pages of the PR's reviews; GitHub keeps `reviewDecision` at `APPROVED` after a push, so an approval of an older commit does not stop the command. A failed read of the reviews refuses.
 7. The PR author is known and is not the authenticated login. The command never approves a PR the maintainer account wrote.
 8. `gh pr checks` returns every check with bucket `pass` or `skipping`. A check that cannot be read stops the command.
 

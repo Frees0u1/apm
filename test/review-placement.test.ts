@@ -186,6 +186,15 @@ test("AC-2 table-driven placement matrix: queued/running, stale records, conflic
   }
 });
 
+test("a stale-approval hold says an older commit was approved; an awaiting-approval hold says awaiting approval", () => {
+  const input = (stage: string) => ({
+    pr: 25, headSha: H2, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: false,
+    engine: { mergeQueue: { prs: [], holds: [{ pr: 25, head: H2, stage }] } },
+  }) as unknown as PrPlacementInput;
+  assert.equal(placePrReview(input("stale-approval")).reason, "Approved an older commit");
+  assert.equal(placePrReview(input("awaiting-approval")).reason, "Awaiting approval");
+});
+
 test("AC-3 lifecycle transition: red CI -> repair -> verify -> Pass -> approve -> merge, with independent Needs you", () => {
   const base = { repo: "O/R", pr: 681, headSha: H1, states: ["PendingReview"] };
   const steps = [
