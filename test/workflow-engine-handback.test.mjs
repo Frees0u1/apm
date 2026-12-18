@@ -325,6 +325,7 @@ test("handback: each invalid agent binds nothing, reopens the card with the reas
     const shown = panelState({ config: s.engine.config, dir: s.dir, now: T0 }).decisions.find((x) => x.id === d.id);
     assert.match(shown.question, /\nLast answer refused: /);
     assert.match(shown.question, reason);
+    assert.equal(shown.refused, now.voided.reason, "the panel row carries the reason of its own, for the board's card");
   }
 });
 

@@ -108,7 +108,7 @@ const out = {
     issues: [
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
       issue(43, "Retry a failed webhook delivery", "Ready"), issue(44, "Cards flicker when the list refreshes", "Working"),
-      issue(45, "Review list shows stale approvals", "PendingReview"),
+      issue(45, "Review list shows stale approvals", "PendingReview"), issue(49, "Group agents by repository", "Working", { manual: true }),
       issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(48, "Rework the notification settings", "Blocked", { breakdown: { done: 1, total: 3 } }),
       issue(46, "Move opens the wrong sheet on phones", "Blocked", { blocker: { body: "Which sheet should open for a card that is already in Working?", author: "agent", createdAt: at, url: "" }, context: "On a phone the Move control opens…", unblockTo: "Ready" }),
@@ -121,7 +121,7 @@ const out = {
       pr(53, "Engine: coalesce webhook refreshes", "revise", { verdict: "fail", checks: "fail" }), pr(54, "Client: settings sheet", "working", { state: "Working", verdict: "none", checks: "pending" }),
       pr(55, "Docs: refresh the install guide", "revise", { state: "Working", verdict: "none", conflicting: true }),
       pr(63, "Broker: retry a refused merge", "merge"), pr(61, "Broker: allow arithmetic expansion", "merge"), pr(62, "Docs: describe the merge queue", "merge"),
-      pr(66, "Tests: cover queued verification", "review", { verdict: "none" }),
+      pr(66, "Tests: cover queued verification", "review", { verdict: "none" }), pr(68, "Docs: tidy the install steps", "review", { manual: true }),
       pr(67, "Docs: clarify reviewer access", "review", { author: "maintainer", mine: true }),
       pr(70, "Engine: retry a failed dispatch", "working", { state: "Blocked", blocked: true, verdict: "fail", blocker: "**Needed**\n\nChoose how to handle retries before rework resumes." }),
       pr(681, "Engine: approved PR with failed CI", "merge", { checks: "fail", verdict: "pass", headSha: "bdb9585d0000" }),
@@ -216,6 +216,15 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
   }],
   error: null,
   decisions: [{
+    id: "d-6", kind: "ask", title: "Board: show held PRs in their own section", question: "Who takes #930? Waiting: verifier fail on the head (verifier)",
+    refused: "agent a9 is archived", facts: null, ref: { issue: 930, pr: 931 }, run: null, agentId: null, at: ago(4 * minute), maintainerOnly: true, context: { role: "handback" },
+    options: [
+      { id: "new", label: "Start a new agent", effect: "approves a new implementer agent, which takes the waiting turn" },
+      { id: "manual", label: "I do it myself", effect: "adds Manual to #930 and drops the waiting events" },
+      { id: "mine", label: "Use my session", needsNote: true, maintainerOnly: true, effect: "binds the Paseo agent whose ID is the note as the implementer" },
+    ],
+    recommendation: null,
+  }, {
     id: "d-7", kind: "ask", title: "Rename legacy export in shared helpers", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
     facts: null, ref: { issue: 72, pr: 51 }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
     options: [
@@ -306,6 +315,11 @@ const apmEvents = {
   "apm.work.pause": { ok: true, message: "pause recorded; the engine stops its runs at its next tick" },
   "apm.work.resume": { ok: true, message: "resume recorded" },
   "apm.work.close": { ok: true, message: "close recorded" },
+  "apm.work.handback.check": {
+    engine: true, ok: false, agent: null, refused: [], missing: ["screenshots: Before and After screenshots of the views the change affects"], state: { problems: [], issue: 930, pr: 931 },
+    actions: ["set PendingReview on #930 and PR #931"], suggestions: [{ option: "agent-a1", agentId: "a1", title: "Fix held PR section" }],
+  },
+  "apm.work.handback": { ok: true, message: "recorded; the engine does this at its next tick" },
 } as Record<string, unknown>;
 // The run sheet's read of one run (the call a row's press makes).
 out["apm.run.get"] = {

@@ -155,7 +155,11 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
 
 **Verifier chips and No-verdict confirmation.** Code reviews show **Verifier** (**Pass**, **Fail**, **None**) and checks (**Passed**, **Failed**, **Running**) with icon and word. Approving a code PR with **No verdict** shows a warning confirmation ("No verifier verdict for this commit", short SHA, **Cancel**, **Approve anyway**).
 
-**Manual mode.** Tasks and Reviews cards show a purple **Manual** badge when the item (or a PR's linked issue) carries `Manual`, with one-click **Take over** / **Hand back** toggles. Handing a PR back removes `Manual` from both the PR and its linked issue.
+**Manual mode.** Tasks and Reviews cards show a purple **Manual** badge when the item (or a PR's linked issue) carries `Manual`, with **Take over** / **Hand back** controls. **Take over** is one click. Handing a PR back removes `Manual` from both the PR and its linked issue.
+
+**Hand back.** When this host runs the repository's engine, **Hand back** runs `apm-flow work handback <n> --check --json` and opens a **Hand back** sheet. The sheet lists the agents the check suggests as chips and has an **Agent ID** field. The agent is optional: with no chip and an empty field, the board runs `work handback <n> --no-agent`; with an agent, `--agent <id>`. Evidence the PR body lacks (the `missing` list) shows in the sheet, and the button becomes **Hand back anyway** (`--anyway`). A state problem, such as a closed or Blocked issue, shows inline and keeps the button off. If the CLI refuses the agent, the sheet shows its reason, the item stays `Manual`, and the sheet reads the check again so its **Missing** list and button match the current facts. The CLI records the request and the engine removes `Manual` at its next tick, which can still refuse the agent; so an engine hand-back has no optimistic overlay and the card shows `Manual` until the server stops saying so. When this host runs no engine for the repository, **Hand back** removes the label with one click, as **Take over** adds it.
+
+On the **Needs you** hand-back card (an `ask` with `context.role` `handback`), the title is `#<n> <title> · Hand back`, the **Use my session** note field is labeled **Agent ID**, and the reason the engine refused the last agent ID shows on its own line (the decision's `refused` field in `apm-flow engine panel --json`).
 
 ### Tasks cards, progress, and avatars
 

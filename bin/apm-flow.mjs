@@ -164,7 +164,7 @@ const FLAGS = {
   hold: { "--reason": true, "--for": true, "--until": true, "--by": true },
   "hold release": { "--by": true },
   ...Object.fromEntries([["pause", { "--reason": true, "--wait-for": true, "--by": true }], ["close", { "--reason": true, "--by": true }]].map(([sub, f]) => [`work ${sub}`, f])),
-  "work resume": { "--by": true },
+  "work resume": { "--by": true }, "work handback": { "--agent": true, "--no-agent": false, "--anyway": false, "--check": false, "--json": false, "--by": true },
   "hold ls": { "--json": false },
   "hold list": { "--json": false },
   supervisor: { "--force": false, "--id": true },

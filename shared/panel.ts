@@ -73,6 +73,8 @@ export type RunRow = z.infer<typeof runRowSchema>;
 // with needsNote is answered only with a note.
 export const decisionSchema = z.object({
   id: z.string(), kind: z.string(), title: z.string().nullable().optional(), question: z.string(),
+  // Why the engine refused the last answer (it reopened the card); `question` still ends with the same line.
+  refused: z.string().nullable().optional(),
   facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable(), failure: z.object({ summary: z.string().nullable(), error: z.string().nullable(), run: z.string().nullable(), report: z.string().nullable(), denials: z.array(denialSchema).nullish() }).nullish() }).nullable(),
   options: z.array(z.object({ id: z.string(), label: z.string(), effect: z.string(), maintainerOnly: z.boolean().optional(), needsNote: z.boolean().optional() })), ref, run: z.string().nullable(), agentId: z.string().nullable().optional(), at: z.string(),
   context: z.object({
@@ -84,6 +86,22 @@ export const decisionSchema = z.object({
   }).nullable().optional(),
   maintainerOnly: z.boolean(), notifySupervisor: z.boolean().optional(), notifyOverseer: z.boolean().optional(), recommendation: z.object({ option: z.string(), why: z.string(), by: z.string().nullable(), at: z.string() }).nullable(),
 });
+// What `apm-flow work handback <n> --check --json` prints (workflow/lib/engine/handback-check.mjs): the agent the engine
+// would bind, why it refuses, the evidence the PR body lacks, the state problems, what the engine will do and the
+// sessions it suggests. The board reads it before the write.
+export const handbackCheckSchema = z.object({
+  ok: z.boolean(),
+  agent: z.string().nullable(),
+  refused: z.array(z.string()),
+  missing: z.array(z.string()),
+  state: z.object({ problems: z.array(z.string()) }).passthrough(),
+  actions: z.array(z.string()),
+  suggestions: z.array(z.object({ option: z.string(), agentId: z.string(), title: z.string().nullable() })),
+});
+export type HandbackCheck = z.infer<typeof handbackCheckSchema>;
+// The hand-back check as the board gets it: `engine: false` when this host runs no engine for the repository (the label toggle).
+export const handbackCheckResultSchema = z.union([z.object({ engine: z.literal(false) }), handbackCheckSchema.extend({ engine: z.literal(true) })]);
+
 export const askQuestionOptionSchema = z.object({
   label: z.string(),
   description: z.string().nullable().optional(),

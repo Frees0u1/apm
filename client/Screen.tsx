@@ -34,6 +34,7 @@ import { BreakdownLine, useIssueWaiting, usePrWaiting, WaitingChip } from "./Wai
 import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { CloseWorkDialog } from "./WorkClose";
+import { useHandBack } from "./HandBack";
 
 import { boardGate, loginState, type ConfigData } from "./login";
 import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS, SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
@@ -378,6 +379,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
       void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
     },
   });
+  const handBack = useHandBack({ onFallback: (t) => manualMut.mutate({ repo: t.repo, number: t.number, manual: false }) });
   const togglingManual = useMutationState({
     filters: { mutationKey: ISSUE_MANUAL, status: "pending" },
     select: (m) => keyOf(m.state.variables as { repo: string; number: number }),
@@ -489,7 +491,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
             hasPr={linkedPrForIssue(prs, i.repo, i.number) !== null} pausing={pausing.includes(keyOf(i))} onPause={() => workWrite(i, "Pause")} onResume={() => workWrite(i, "Resume")} onCloseWork={() => setClosing({ repo: i.repo, issue: i.number })}
             moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} togglingManual={togglingManual.includes(keyOf(i))} prs={prs} openAgent={openAgent}
             onMove={() => setPicking(keyOf(i))} onReady={() => moveTo(keyOf(i), "Ready")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number, from: i.state })}
-            onToggleManual={() => manualMut.mutate({ repo: i.repo, number: i.number, manual: !i.manual })} onOpenBlocked={() => setDetail(keyOf(i))} onOpenReview={onOpenReview}
+            onToggleManual={() => i.manual ? handBack.begin({ repo: i.repo, number: i.number, kind: "issue" }) : manualMut.mutate({ repo: i.repo, number: i.number, manual: true })} onOpenBlocked={() => setDetail(keyOf(i))} onOpenReview={onOpenReview}
             onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />
@@ -504,7 +506,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
       <BlockDialog target={blocking} onClose={() => setBlocking(null)}
         submit={(reason, needed) => mut.mutateAsync({ ...blocking!, to: blocked!, reason, needed, inDialog: true })} />
       <CloseWorkDialog target={closing} onClose={() => setClosing(null)} onDone={(m) => { toast.show(m, { variant: "success" }); void qc.invalidateQueries({ queryKey: ["apm", "issues"] }); }} />
-      <AlreadyRunningDialog target={alreadyRunning} openAgent={openAgent} onClose={() => setAlreadyRunning(null)} />
+      <AlreadyRunningDialog target={alreadyRunning} openAgent={openAgent} onClose={() => setAlreadyRunning(null)} />{handBack.sheet}
     </AgentsProvider>
   );
 }
@@ -653,7 +655,7 @@ function IssueCard(p: {
         {p.blocked && issue.breakdown ? <BreakdownLine breakdown={issue.breakdown} /> : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number}</Meta>
-          {stage ? <StageChip label={stage} /> : null}
+          {stage ? <Chip label={stage} /> : null}
           <WaitingChip waiting={waiting} />
           {controls.pause ? (
             <Press accessibilityRole="button" accessibilityLabel={`Pause #${issue.number}`} title="Pause" disabled={p.pausing} onPress={p.onPause} hitSlop={compact ? 10 : 6} style={{ ...quiet, paddingHorizontal: space[1] }}>
@@ -990,7 +992,7 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
     <>
       {failed ? <Chip icon="CircleX" tone={c.statusDanger} label={failed.variables.kind === "accept" ? "Accept failed" : failed.variables.kind === "own" ? "Comment failed" : "Approve failed"} /> : null}
       {pr.manual ? <ManualBadge /> : null}
-      {stage ? <StageChip label={stage} /> : null}
+      {stage ? <Chip label={stage} /> : null}
       <WaitingChip waiting={waiting} />
       {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
       {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
@@ -1077,6 +1079,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
       void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
     },
   });
+  const handBack = useHandBack({ onFallback: () => manualMut.mutate(false) });
   const own = pr.mine;
   const design = pr.draft;
   const [confirmSha, setConfirmSha] = useState<string | null>(null);
@@ -1184,10 +1187,10 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
           </>
         ) : null}
         {boxOpen ? null : pending || confirming ? null : (
-          <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending}
+          <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending || handBack.checking}
             label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
             a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
-            onPress={() => manualMut.mutate(!pr.manual)} />
+            onPress={() => pr.manual ? handBack.begin({ repo: pr.repo, number: pr.number, kind: "pr" }) : manualMut.mutate(true)} />
         )}
         {boxOpen ? null : pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
           : <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />}
@@ -1212,11 +1215,12 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   return (
     <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[4] }} footer={footer}>
     <>
+      {handBack.sheet}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
         <AgentRow item={pr} refText={refOf(pr, multi)} />
         <Meta label={`by ${pr.author}, updated ${age(pr.updatedAt)} ago`}>{pr.author} · {age(pr.updatedAt)}</Meta>
         {pr.manual ? <ManualBadge /> : null}
-        {stage ? <StageChip label={stage} /> : null}
+        {stage ? <Chip label={stage} /> : null}
         {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Your PR</Text> : null}
         {pr.column === "review" && pr.changes ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>You requested changes</Text> : null}
         {pill ? (
@@ -1971,10 +1975,6 @@ function TitleLink({ title, url, label }: { title: string; url: string; label: s
 }
 
 // What a card's work is at: the kit chip, so it reads before the muted text beside it.
-function StageChip({ label }: { label: string }) {
-  return <Chip label={label} />;
-}
-
 function ManualBadge() {
   const { c } = useUi();
   const tone = useTone()(MANUAL_FAMILY);

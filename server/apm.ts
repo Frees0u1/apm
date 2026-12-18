@@ -10,7 +10,7 @@
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
 import type { SidebarSummary } from "../shared/contracts.ts";
-import { changeErrors, configViewSchema, inboxItems, panelSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
+import { changeErrors, configViewSchema, handbackCheckSchema, inboxItems, panelSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -66,6 +66,13 @@ async function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise
     }
     throw e;
   }
+}
+
+// Why `work handback` refused: its `refused:`, `state:` and `missing:` lines (the CLI prints them to stderr), else the error's own message.
+export function refusalOf(e: unknown): string {
+  const stderr = String((e as { stderr?: string })?.stderr ?? "");
+  const reasons = stderr.split("\n").map((l) => l.match(/^(?:refused|state|missing): (.+)$/)?.[1]).filter(Boolean);
+  return reasons.length ? reasons.join("; ") : String((e as Error)?.message ?? e);
 }
 
 // The chip counts the intervention cards shown in Needs you.
@@ -333,6 +340,21 @@ export function createApm(deps: ApmDeps) {
     async closeWork(repo: string, issue: number, reason: string) {
       if (!reason.trim()) throw new Error("Closing needs a reason.");
       return write(repo, ["work", "close", String(issue), "--reason", reason.trim()]);
+    },
+    // Hand back through the engine: the check runs `work handback --check --json` (no agent named, so the suggestions and the
+    // missing evidence come back whatever the choice). A repository with no engine on this host has no check: `{ engine: false }`.
+    async handbackCheck(repo: string, number: number) {
+      if (!deps.host(repo)) return { engine: false as const };
+      const { json } = await readOnly(repo, ["work", "handback", String(number), "--check", "--json", "--no-agent"]);
+      return { engine: true as const, ...handbackCheckSchema.parse(json) };
+    },
+    async handback(repo: string, number: number, { agent, anyway }: { agent?: string; anyway?: boolean }) {
+      const named = agent?.trim();
+      try {
+        return await write(repo, ["work", "handback", String(number), ...(named ? ["--agent", named] : ["--no-agent"]), ...(anyway ? ["--anyway"] : [])]);
+      } catch (e) {
+        throw new Error(refusalOf(e));
+      }
     },
     release: (repo: string, id: string) => write(repo, ["runtime", "rm", id]),
     extend: (repo: string, id: string, forWhat: string) => write(repo, ["runtime", "extend", id, "--for", forWhat]),

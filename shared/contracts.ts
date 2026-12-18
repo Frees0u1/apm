@@ -3,7 +3,7 @@ import { z } from "zod";
 import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
-import { configViewSchema, engineStatusSchema, inboxSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
+import { configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -241,6 +241,11 @@ export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.exten
 export const workPause = defineRpc({ name: "apm.work.pause", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().optional() }), output: ok });
 export const workResume = defineRpc({ name: "apm.work.resume", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
 export const workClose = defineRpc({ name: "apm.work.close", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().trim().min(1) }), output: ok });
+// Hand a Manual item back through `apm-flow work handback`. The check reads the suggested agents, the missing evidence and
+// the state problems; it answers `engine: false` when this host runs no engine for the repository (the board then only
+// removes the Manual label). The write names the agent that continues (none: the engine decides), and `anyway` hands back with evidence missing.
+export const workHandbackCheck = defineRpc({ name: "apm.work.handback.check", input: repoIn.extend({ number: z.number().int().positive() }), output: handbackCheckResultSchema });
+export const workHandback = defineRpc({ name: "apm.work.handback", input: repoIn.extend({ number: z.number().int().positive(), agent: z.string().optional(), anyway: z.boolean().optional() }), output: ok });
 // "Start supervisor": ticks the engine, which creates the supervisor agent while a decision is open.
 export const supervisorStart = defineRpc({ name: "apm.supervisor.start", input: repoIn, output: ok });
 // The supervisor's mode switch (idle, copilot, autopilot): written to the runtime state, in force at once.

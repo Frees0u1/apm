@@ -107,3 +107,50 @@ test("the report uses equal cell weights and withholds a contrast if any cell la
   const incomplete = handoverReport(runs, [], usage.slice(0, -1), { now });
   assert.equal(incomplete.effects.meanFirstWriteTokens.stablePrefix, null);
 });
+
+test("cache figures split by gap band with medians, and a cold-start outlier stays in its band", () => {
+  const control = { ...handoverAssignment("acme/project", 1), arm: "control" };
+  const treatment = { ...control, arm: "preflight" };
+  const runs = [
+    makeRun("c0", 1, 1, "implement", control), makeRun("c1", 1, 2, "revise", control), makeRun("c2", 1, 3, "revise", control),
+    makeRun("t0", 2, 1, "implement", treatment), makeRun("t1", 2, 2, "revise", treatment),
+    makeRun("t2", 2, 3, "revise", treatment), makeRun("t3", 2, 4, "revise", treatment),
+  ];
+  const row = (run, firstWrite, gapSeconds) => ({ run, usd: 1, firstWrite, firstRead: 1000 - firstWrite, gapSeconds });
+  const usage = [
+    row("c0", 5), row("c1", 10, 100), row("c2", 30, 200),
+    row("t0", 5, null), row("t1", 10, 100), row("t2", 30, 200), row("t3", 206000, 7200),
+  ];
+  const { control: a, preflight: b } = handoverReport(runs, [], usage, { now: Date.parse(day(10)) }).arms;
+  assert.deepEqual(a.followupCacheBands["<1h"], b.followupCacheBands["<1h"]);
+  assert.deepEqual(a.followupCacheBands["<1h"],
+    { turns: 2, meanWrite: 20, medianWrite: 20, meanRead: 980, medianRead: 980 });
+  assert.equal(a.followupCacheBands[">=1h"].turns, 0);
+  assert.equal(a.followupCacheBands[">=1h"].medianWrite, null);
+  assert.deepEqual(b.followupCacheBands[">=1h"],
+    { turns: 1, meanWrite: 206000, medianWrite: 206000, meanRead: -205000, medianRead: -205000 });
+  assert.equal(b.followupCacheBands.unknown.turns, 0);
+  assert.equal(a.initialCacheBands.unknown.turns, 1);
+  assert.equal(a.initialCacheBands.unknown.medianWrite, 5);
+  assert.equal(b.initialCacheBands["<1h"].turns, 0);
+  assert.equal(a.medianFollowupWriteTokens, 20);
+  assert.equal(b.medianFollowupWriteTokens, 30);
+  assert.equal(b.meanFollowupWriteTokens, 206040 / 3);
+  assert.equal(b.measuredFollowupCacheTurns, 3);
+  assert.equal(b.measuredCacheTurns, 1);
+  assert.equal(b.medianFirstWriteTokens, 5);
+  assert.equal(a.samples, undefined);
+});
+
+test("a turn with a negative or missing gap counts as unknown, an even count gives the middle mean", () => {
+  const control = { ...handoverAssignment("acme/project", 1), arm: "control" };
+  const runs = [
+    makeRun("a", 1, 1, "implement", control), makeRun("b", 1, 2, "revise", control), makeRun("c", 1, 3, "revise", control),
+  ];
+  const row = (run, firstWrite, gapSeconds) => ({ run, usd: 1, firstWrite, firstRead: 1, gapSeconds });
+  const usage = [row("a", 1, 0), row("b", 4), row("c", 8, -5)];
+  const { control: a } = handoverReport(runs, [], usage, { now: Date.parse(day(10)) }).arms;
+  assert.equal(a.initialCacheBands["<1h"].turns, 1);
+  assert.equal(a.followupCacheBands.unknown.turns, 2);
+  assert.equal(a.followupCacheBands.unknown.medianWrite, 6);
+});
