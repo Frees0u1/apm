@@ -89,6 +89,7 @@ Autopilot rights belong to one `agentId`: the agent that the maintainer's click 
 5. The ask is a native question.
 6. The agent no longer lists the request on the backend (`NOT_PENDING`).
 7. The broker decides `deny` for the live request now, such as a Tier 0 or rule deny.
+8. The broker could not judge the request (`broker-error`), or its wait is one that no standing allowance may settle. `decide` marks such a wait `held`: `invariant-text` (a local command whose line names a Tier 0 invariant), `agent-spawn` or `escapes-worktree`. These are the waits `unattended-allow` also leaves to the maintainer.
 
 `allow` sends one allow (`once`). `deny` sends a deny whose message names the Autopilot supervisor and the reason. The command writes no grant and appends a `permission.answer` event with `by: supervisor:<agent>`, `resolution: supervisor:once|deny` and `reason`; `apm-flow stats` counts it as `autopilot`.
 

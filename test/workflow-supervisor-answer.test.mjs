@@ -235,3 +235,16 @@ test("CLI: `supervisor answer` parses its arguments, answers, and always closes 
   assert.match(out[0], /allowed once request perm-hook of run-1/);
   assert.equal(answers(s.dir).length, 1);
 });
+
+test("review: waits that no allowance may settle are refused (invariant text, outside the worktree, broker error)", async (t) => {
+  const s = setup(t);
+  const cases = [
+    [{ id: "p-inv", name: "Bash", input: { command: "node ./ship.mjs 'echo gh pr merge 992'" } }, /invariant-text/],
+    [{ id: "p-out", name: "Bash", input: { command: "touch /elsewhere/file" } }, /escapes-worktree/],
+    // The first read of `input` throws, so the broker fails to judge it and returns `broker-error: ...`.
+    [{ id: "p-err", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return { command: "git status" }; }, reads: 0 }, /could not judge/],
+  ];
+  s.seedRun(cases.map(([q]) => q));
+  for (const [q, re] of cases) await assert.rejects(s.call({ request: q.id }), re, q.id);
+  assert.equal(s.responses.length, 0);
+});

@@ -128,6 +128,10 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
   if (isNativeQuestion(listed)) throw refuse("supervisor answer cannot answer a question; the maintainer does");
   const d = freshDecision(engine, target.r, listed);
   if (d.decision === "deny") throw refuse(`the broker denies this request now (${d.rule}); it cannot be allowed or answered here`);
+  // A request the broker could not judge, or one no standing allowance may settle (the line names a Tier 0 invariant,
+  // spawns an agent, or leaves the worktree), stays with the maintainer.
+  if (String(d.rule).startsWith("broker-error")) throw refuse(`the broker could not judge this request (${d.rule}); the maintainer answers it`);
+  if (d.held) throw refuse(`this request waits for the maintainer (${d.held}); the supervisor cannot answer it`);
 
   const by = `supervisor:${paseoAgentId.slice(0, 8)}`;
   return answerPermission(engine, run, request, answer === "allow" ? "once" : "deny", { by, backend, reason: why, resolutionBy: "supervisor" });
