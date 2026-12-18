@@ -41,7 +41,7 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
   }
   if (sub === "approve") {
     try {
-      const res = approvePrGated({ dir, root, pr: rest[0], head: option("--head", ""), reason: option("--reason", ""), paseoAgentId });
+      const res = approvePrGated({ dir, root, pr: rest[0], head: option("--head", ""), maintainers: ctx().config.maintainers, reason: option("--reason", ""), paseoAgentId });
       return print(`approved PR #${res.pr} at ${res.head.slice(0, 7)} as ${res.by} (verifier run ${res.run})`);
     } catch (e) {
       return fail(e.message);

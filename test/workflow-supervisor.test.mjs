@@ -361,24 +361,40 @@ test("autopilot authorization: maintainer click archives copilot, binds authoriz
     if (args[0] === "api" && args[1] === "user") return "alice";
     if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bob" } });
     if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "test", bucket: "pass", state: "SUCCESS" }]);
+    if (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate")) return "";
     return "{}";
   };
-  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, paseoAgentId: "rogue", ghExec: fakeGh }), /maintainer-authorized/);
-  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, paseoAgentId: null, env: { CLAUDECODE: "1" }, ghExec: fakeGh }), /maintainer-authorized/);
+  const maintainers = ["alice"];
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers, paseoAgentId: "rogue", ghExec: fakeGh }), /maintainer-authorized/);
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers, paseoAgentId: null, env: { CLAUDECODE: "1" }, ghExec: fakeGh }), /maintainer-authorized/);
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, paseoAgentId: auto.agentId, ghExec: fakeGh }), /configured maintainers/);
+  const reviewsOf = (...rows) => (args) => (args[0] === "api" && args.includes("--paginate") ? rows.map((r) => r.join("\t")).join("\n") : fakeGh(args));
+  const viewApproved = (inner) => (args) => (args[0] === "pr" && args[1] === "view"
+    ? JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "APPROVED", labels: [], author: { login: "bob" } })
+    : inner(args));
+  // A signed-in account outside `maintainers` is refused before any write (its approval would never count at the merge gate).
+  const writesBefore = ghCalls.length;
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers: ["someone-else"], paseoAgentId: auto.agentId, ghExec: fakeGh }), /configured maintainer account/);
+  assert.ok(!ghCalls.slice(writesBefore).some((a) => a.includes("event=APPROVE")));
+  // AC-2: a maintainer approval of the current head still refuses, and names the head.
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers, paseoAgentId: auto.agentId, ghExec: viewApproved(reviewsOf(["alice", "APPROVED", head])) }), new RegExp(`already APPROVED on head ${head.slice(0, 7)}`));
+  // AC-3: a failed reviews read refuses and posts nothing.
+  const callsBefore = ghCalls.length;
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers, paseoAgentId: auto.agentId, ghExec: viewApproved((args) => { if (args[0] === "api" && args.includes("--paginate")) throw new Error("boom"); return fakeGh(args); }) }), /reviews could not be read/);
+  assert.ok(!ghCalls.slice(callsBefore).some((a) => a.includes("event=APPROVE")));
+  // AC-1: reviewDecision stays APPROVED from an older commit; the current head has no maintainer approval, so it is approved.
+  const older = "1b3a57b0000000000000000000000000000000aa";
+  const reapproved = approvePrGated({ dir, root: dir, pr: 99, head, maintainers, paseoAgentId: auto.agentId, ghExec: viewApproved(reviewsOf(["alice", "APPROVED", older], ["carol", "APPROVED", head])), now: T0 + 2500 });
+  assert.equal(reapproved.head, head);
+  assert.ok(ghCalls.slice(callsBefore).some((a) => a.includes("event=APPROVE") && a.includes(`commit_id=${head}`)));
   assert.throws(() => approvePrGated({
-    dir, root: dir, pr: 99, head, paseoAgentId: auto.agentId,
-    ghExec: (args) => (args[0] === "pr" && args[1] === "view"
-      ? JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "APPROVED", labels: [], author: { login: "bob" } })
-      : fakeGh(args)),
-  }), /already APPROVED/);
-  assert.throws(() => approvePrGated({
-    dir, root: dir, pr: 99, head, paseoAgentId: auto.agentId,
+    dir, root: dir, pr: 99, head, maintainers, paseoAgentId: auto.agentId,
     ghExec: (args) => (args[0] === "pr" && args[1] === "view"
       ? JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: null })
       : fakeGh(args)),
   }), /author could not be verified/);
-  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, paseoAgentId: auto.agentId, ghExec: (args) => (args[0] === "api" ? "apm-bot[bot]" : fakeGh(args)) }), /authenticated maintainer GitHub account/);
-  const approved = approvePrGated({ dir, root: dir, pr: 99, head, reason: "looks good", paseoAgentId: auto.agentId, ghExec: fakeGh, now: T0 + 3000 });
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers, paseoAgentId: auto.agentId, ghExec: (args) => (args[0] === "api" ? "apm-bot[bot]" : fakeGh(args)) }), /authenticated maintainer GitHub account/);
+  const approved = approvePrGated({ dir, root: dir, pr: 99, head, maintainers, reason: "looks good", paseoAgentId: auto.agentId, ghExec: fakeGh, now: T0 + 3000 });
   assert.deepEqual(approved, { pr: 99, head, run: "ver-ok-1", by: "alice" });
   assert.ok(ghCalls.some((a) => a.includes("event=APPROVE") && a.includes(`commit_id=${head}`)));
 

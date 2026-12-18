@@ -1,17 +1,25 @@
 import { useRpc } from "@getpaseo/plugin/client";
-import { ScrollView } from "@getpaseo/plugin/client/ui";
+import { copyText, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Text, View } from "react-native";
-import { configGet, configRows, repoFormats, repoWorkflows, showValue, unblockTarget } from "../shared/contracts";
+import { aboutView, configGet, configRows, repoFormats, repoWorkflows, showValue, unblockTarget, type AboutGroup, type AboutRepair, type AboutRow, type AboutSource } from "../shared/contracts";
 import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
 import { Btn, LoadError, MONO, open, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
-import { space, type } from "./tokens";
+import { radius, space, type } from "./tokens";
 
-// About (docs/design.md 2.4.2): one step from Settings, read-only. The workflow values in effect per repository, and where
-// they come from. Settings keeps its form mounted behind this view, so Back returns to an unsaved draft.
-export function About({ onBack, pad, repo }: { onBack(): void; pad: number; repo: string }) {
+// About (docs/design.md 2.4.2): one step from Settings, read-only. What is in effect on this host, where each value comes
+// from, what is wrong and which flow repairs it. Settings keeps its form mounted behind this view, so Back returns to an
+// unsaved draft. A problem's button opens its repair: Settings (Back, where the GitHub group is), the Live updates flow or Stats.
+export function About({ onBack, onLive, onStats, pad, repo }: { onBack(): void; onLive(): void; onStats(): void; pad: number; repo: string }) {
   const { c } = useUi();
+  const onRepair = (to: AboutRepair) => (to === "github" ? onBack() : to === "live" ? onLive() : onStats());
+  const toast = useToast();
+  const fetch = useRpc(aboutView);
+  const q = useQuery({ queryKey: ["apm", "about"], queryFn: () => fetch({}) });
+  const copy = () => {
+    if (q.data) void copyText(q.data.text).then(() => toast.show("Copied the diagnostics"), () => toast.error("Couldn't copy"));
+  };
   return (
     <View style={{ flex: 1 }}>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
@@ -19,11 +27,60 @@ export function About({ onBack, pad, repo }: { onBack(): void; pad: number; repo
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
             <Btn kind="quiet" icon="ChevronLeft" label="Settings" a11y="Back to Settings" onPress={onBack} />
             <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>About</Text>
+            <Btn kind="secondary" icon="Copy" label="Copy diagnostics" a11y="Copy diagnostics" disabled={!q.data} onPress={copy} />
           </View>
+          {q.isLoading ? <Skeleton h={56} />
+            : !q.data ? <LoadError what="About" error={q.error} onRetry={() => void q.refetch()} />
+            : (
+              <>
+                <Group title="GitHub" what="the GitHub account" g={q.data.github} onRepair={onRepair} onRetry={() => void q.refetch()} />
+                <Group title="Live updates" what="the live updates status" g={q.data.live} onRepair={onRepair} onRetry={() => void q.refetch()} />
+                <Group title="Repository" what="the checkouts and workflow files" g={q.data.repository} onRepair={onRepair} onRetry={() => void q.refetch()} />
+                <Group title="APM" what="the APM version" g={q.data.apm} onRepair={onRepair} onRetry={() => void q.refetch()} />
+              </>
+            )}
           <Workflows />
           <RepositoryValues repo={repo} />
         </View>
       </ScrollView>
+    </View>
+  );
+}
+
+const REPAIR_LABEL: Record<AboutRepair, { label: string; a11y: string }> = {
+  github: { label: "Fix in Settings", a11y: "Fix in Settings: GitHub" },
+  live: { label: "Open Live updates", a11y: "Open Live updates" },
+  stats: { label: "Set in Stats", a11y: "Set the checkout in Stats" },
+};
+
+// One group of the diagnostics. A group that failed to read shows its own error with Retry; the others still show.
+function Group({ title, what, g, onRepair, onRetry }: { title: string; what: string; g: AboutGroup; onRepair(to: AboutRepair): void; onRetry(): void }) {
+  if (!g.ok) return <LoadError what={what} error={g.error} onRetry={onRetry} />;
+  return (
+    <SettingGroup title={title}>
+      {g.rows.map((r) => <AboutLine key={r.label} r={r} onRepair={onRepair} />)}
+    </SettingGroup>
+  );
+}
+
+function AboutLine({ r, onRepair }: { r: AboutRow; onRepair(to: AboutRepair): void }) {
+  const { c } = useUi();
+  const fix = r.repair ? REPAIR_LABEL[r.repair] : null;
+  return (
+    <SettingRow label={r.label} wrapLabel error={r.problem} badge={r.source ? <OriginBadge source={r.source} /> : null}
+      trailing={fix && r.repair ? <Btn kind="secondary" label={fix.label} a11y={fix.a11y} onPress={() => onRepair(r.repair!)} /> : null}>
+      <Text selectable numberOfLines={3} style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{r.value}</Text>
+    </SettingRow>
+  );
+}
+
+const ORIGIN: Record<AboutSource, string> = { default: "Default", detected: "Detected", user: "Set by you" };
+// Where a value comes from: the same pill as the source badge of the APM settings.
+function OriginBadge({ source }: { source: AboutSource }) {
+  const { c } = useUi();
+  return (
+    <View accessibilityLabel={`Source: ${ORIGIN[source]}`} style={{ alignSelf: "center", height: 20, paddingHorizontal: space[2], borderRadius: radius.pill, justifyContent: "center", backgroundColor: c.surface2 }}>
+      <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: source === "user" ? c.foreground : c.foregroundMuted }}>{ORIGIN[source]}</Text>
     </View>
   );
 }
