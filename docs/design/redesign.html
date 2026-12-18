@@ -96,6 +96,7 @@ svg { display: block; flex: none; }
 .btn:active { transform: scale(.97); }
 .btn.accent { background: var(--ac); color: var(--acf); }
 .btn.primary { background: var(--fg); color: var(--s0); }
+.btn.danger { background: var(--s0); color: var(--dan); border: 1px solid var(--bd); }
 .btn.secondary { background: var(--s0); color: var(--fg); border: 1px solid var(--bd); }
 [data-theme="dark"] .btn.secondary { background: var(--s2); border-color: var(--s2); }
 .btn.secondary:hover { background: var(--s1); }
@@ -256,6 +257,8 @@ table.t td.n, table.t th.n { text-align: right; }
 .wait-row .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .wait-row .txt b { font: var(--t-title); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wait-row .txt span { font: var(--t-meta); color: var(--mu); }
+.modes { display: inline-flex; gap: 4px; }
+.modes .btn[disabled] { opacity: 1; }
 .mu-meta { font: var(--t-meta); color: var(--mu); }
 .seg-mini { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-ctl); background: var(--s2); }
 .seg-mini button { padding: 2px 8px; border-radius: 4px; font: var(--t-meta); color: var(--mu); }
@@ -476,7 +479,7 @@ table.t td.n, table.t th.n { text-align: right; }
     <h1><span class="repo">Frees0u1/apm</span><svg class="caret" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></h1>
     <div class="right">
       <button class="engine" aria-label="Engine running, open APM"><span class="live"></span><span class="lbl">Running</span></button>
-      <button class="btn quiet newbtn" id="newReq"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New request</span></button>
+      <button class="btn secondary newbtn" id="newReq"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New request</span></button>
       <button class="icon-btn" id="refreshBtn" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5"/></svg></button>
     </div>
     <nav class="tabs" role="tablist" aria-label="Views">
@@ -668,13 +671,13 @@ const PRS = [
 ];
 // Needs you (client/NeedsYou.tsx): cards for what waits on the maintainer beyond a PR review.
 const NEEDS = [
-  { kind: 'Decision', n: 281, t: 'Keep the lander section in setup.md, or drop it with v3?', act: 'Answer' },
-  { kind: 'Permission', n: 287, t: 'Implementer asks to run npm test', act: 'Allow' },
-  { kind: 'Merge hold', n: 278, t: 'Held until the verifier passes the new head', act: 'Release' },
+  { kind: 'Decision', n: 281, t: 'Keep the lander section in setup.md, or drop it with v3?', acts: [['Answer', 'accent']] },
+  { kind: 'Permission', n: 287, t: 'Implementer asks to run npm test', acts: [['Deny', 'danger'], ['Allow once', 'secondary'], ['Always allow', 'secondary']] },
+  { kind: 'Merge hold', n: 279, t: 'PR #279 held: waiting for the verifier', acts: [['Open in Reviews', 'quiet']] },
 ];
 function renderList() {
   const needs = `<div class="needs"><div class="lsec static"><span class="h">Needs you</span><span class="count">${NEEDS.length}</span></div>
-    ${NEEDS.map(x => `<div class="need"><span class="tag gray" style="--h:0">${x.kind}</span><span class="txt"><span class="num">#${x.n}</span>&nbsp; ${x.t}</span><button class="btn ${x.act === 'Answer' ? 'primary' : 'secondary'} sm"${x.act === 'Answer' ? ` data-answer="${x.n}"` : ''}>${x.act}</button></div>`).join('')}</div>`;
+    ${NEEDS.map(x => `<div class="need"><span class="tag gray" style="--h:0">${x.kind}</span><span class="txt">${x.kind === 'Merge hold' ? '' : `<span class="num">#${x.n}</span>&nbsp; `}${x.t}</span>${x.acts.map(([l, k]) => `<button class="btn ${k} sm"${l === 'Answer' ? ` data-answer="${x.n}"` : ''}>${l}</button>`).join('')}</div>`).join('')}</div>`;
   $('#list').innerHTML = needs + `<div class="lhead"><span style="padding-left:30px">Pull request</span><span>Agent</span><span>Checks</span><span>Verifier</span><span>Updated</span><span></span></div>` +
     PRS.map((g, gi) => `<div class="lsec" role="button" tabindex="0" aria-expanded="true" data-sec="${gi}">${I.chev}${g.sec}<span class="count">${g.items.length}</span>${g.sec === 'Merging' ? '<span class="qline">merging #278 · 1 waiting</span>' : ''}</div>
       <div class="lrows" data-rows="${gi}">${g.items.map(p => `<div class="lrow">
@@ -722,23 +725,24 @@ function tween(el, from, to) {
 function renderApm() {
   $('#apm').innerHTML = `<div class="apm">
     <div style="display:flex;flex-direction:column;gap:20px">
-      <div class="panel"><div class="panel-h"><h3>Merge queue</h3><span class="count" style="color:var(--mu)">1</span><span class="mu-meta">merging #278 · 1 waiting</span></div>
+      <div class="panel"><div class="panel-h"><h3>Merge queue</h3><span class="count" style="color:var(--mu)">2</span><span class="mu-meta">snapshot 2m ago · Live updates on</span></div>
         <div class="wait-row">${stateIcon('Ready', 18)}<div class="txt"><b>#278 APM architecture v3 implementation</b><span>#1 · merging</span></div></div>
         <div class="wait-row">${stateIcon('Ready', 18)}<div class="txt"><b>#276 Engine: settled suspended-run decision actions</b><span>#2 · waiting for CI</span></div></div>
       </div>
-      <div class="panel"><div class="panel-h"><h3>Runs</h3><div class="seg-mini" id="runSeg" role="group" aria-label="Show runs"><button aria-pressed="true">Active 2</button><button aria-pressed="false">Needs attention 0</button><button aria-pressed="false">All · 24 h</button></div></div>
+      <div class="panel"><div class="panel-h"><h3>Runs</h3><span class="count" style="color:var(--mu)">2</span><span style="flex:1"></span><div class="seg-mini" id="runSeg" role="group" aria-label="Show runs"><button aria-pressed="true">Active 2</button><button aria-pressed="false">Needs attention 0</button><button aria-pressed="false">All · 24 h</button></div></div>
         <table class="t"><tbody>
-          ${[['C', true, 'Implementer · #287', 'Implementing', '12m'], ['X', true, 'Planner · #288', 'Planning', '3m'], ['C', false, 'Verifier · #276', 'Passed', '18m ago'], ['G', false, 'Reviewer · #278', 'No findings', '1h ago']].map(r => `<tr><td><div class="agent-cell">${av(r[0], 'sm' + (r[1] ? ' run' : ''))}<span>${r[2]}</span></div></td><td style="color:var(--mu)">${r[3]}</td><td class="n" style="color:var(--mu)">${r[4]}</td></tr>`).join('')}
+          ${[['C', true, 'Implementer · #287', 'Implementing', '12m'], ['X', true, 'Planner · #288', 'Planning', '3m']].map(r => `<tr><td><div class="agent-cell">${av(r[0], 'sm' + (r[1] ? ' run' : ''))}<span>${r[2]}</span></div></td><td style="color:var(--mu)">${r[3]}</td><td class="n" style="color:var(--mu)">${r[4]}</td></tr>`).join('')}
         </tbody></table></div>
     </div>
     <div style="display:flex;flex-direction:column;gap:20px">
       <div class="panel"><div class="panel-h"><h3>Engine</h3><span class="pill ok"><span class="live" style="width:6px;height:6px;border-radius:50%;background:var(--ok)"></span>Running</span></div>
-        <div class="kv"><div><span>Next tick</span>in 6 min</div><div><span>Profile</span>claude-only</div><div><span>Supervisor</span><span class="seg-mini" role="group" aria-label="Supervisor mode"><button aria-pressed="false">Idle</button><button aria-pressed="true">Copilot</button><button aria-pressed="false">Autopilot</button></span></div></div></div>
+        <div class="kv"><div><span>Next tick</span>in 6 min</div><div><span>Profile</span>claude-only</div><div><span>Supervisor</span><span class="modes" role="group" aria-label="Supervisor mode"><button class="btn secondary sm">Idle</button><button class="btn accent sm" disabled>Copilot</button><button class="btn secondary sm">Autopilot</button></span></div></div></div>
       <div class="panel"><div class="panel-h"><h3>Capacity</h3><button class="btn quiet sm">Change</button></div>
         ${[['Implementers', 2, 2], ['Reviewers', 1, 3], ['Claude quota', 62, 100]].map(([l, a, b]) => `<div class="cap"><div class="row">${l}<span>${l.includes('quota') ? a + '% left' : a + ' of ' + b}</span></div><div class="meter"><i style="transform:scaleX(${a / b})"></i></div></div>`).join('')}
       </div>
       <div class="panel"><div class="panel-h"><h3>Providers</h3><span class="count" style="color:var(--mu)">2</span></div>
-        <div class="kv"><div><span>claude</span>Running · 2 agents</div><div><span>codex</span>Idle</div></div>
+        <div class="wait-row"><div class="txt"><b>claude <span class="tag" style="--h:140">Running</span></b><span>2 runs on it</span></div><button class="btn quiet sm">Pause</button></div>
+        <div class="wait-row"><div class="txt"><b>codex <span class="tag gray" style="--h:0">Idle</span></b><span>no run on it</span></div><button class="btn quiet sm">Pause</button></div>
       </div>
     </div></div>`;
 }
@@ -795,7 +799,7 @@ function renderSettings() {
       ${sec('Requests', [
         row('Drafting agent', `<button class="pick">claude${CARET}</button>`),
         row('Model', `<button class="pick">Provider default${CARET}</button>`)])}
-      <div class="set-foot"><span class="path mono">~/.config/apm/config.json</span><button class="btn quiet" data-set="cancel">Discard</button><button class="btn accent" data-set="save" disabled>Save</button></div>
+      <div class="set-foot"><span class="path"></span><button class="btn quiet" data-set="cancel">Discard</button><button class="btn accent" data-set="save" disabled>Save</button></div>
     </div>
     <div class="set-pane" data-p="apm" hidden>
       ${sec('Profile', [
@@ -962,7 +966,7 @@ function renderSpec() {
     <div class="body">${[4, 8, 12, 16, 20, 24, 32].map(v => `<div class="space"><i style="width:${v}px"></i>${v}</div>`).join('')}
       <span style="width:24px"></span>${[['control', 6], ['card', 8], ['panel', 12], ['pill', 999]].map(([n, r]) => `<div class="space"><div class="radius" style="border-radius:${Math.min(r, 28)}px"></div>${n} ${r === 999 ? 'full' : r}</div>`).join('')}</div></div>
   <div class="panel"><div class="panel-h"><h3>Buttons</h3><span class="mono">press = scale .97 on snap · hover = one surface step · focus = 2 px ring</span></div>
-    <div class="body"><button class="btn accent">New request</button><button class="btn primary">Review</button><button class="btn secondary">Start now</button><button class="btn quiet">Cancel</button><button class="btn secondary" disabled>Disabled</button><button class="btn primary sm">Small</button></div></div>
+    <div class="body"><button class="btn secondary">New request</button><button class="btn primary">Review</button><button class="btn secondary">Start now</button><button class="btn quiet">Cancel</button><button class="btn secondary" disabled>Disabled</button><button class="btn primary sm">Small</button></div></div>
   <div class="panel"><div class="panel-h"><h3>Motion feels</h3><button class="btn secondary sm" id="playAll">Play all</button></div>
     <div class="motion-grid">${FEELS.map(([k, d, rn, use, pts]) => `<div class="feel"><b>${k}</b><span class="mono">${d}<br>RN: ${rn}</span><svg viewBox="0 0 200 64" width="100%" height="64"><line x1="0" y1="${64 - 1 / Math.max(1.06, ...pts) * 56}" x2="200" y2="${64 - 1 / Math.max(1.06, ...pts) * 56}" stroke-dasharray="3 3"/><path d="${curve(pts)}"/></svg><div class="track" data-feel="${k}"><span class="ball" style="transition: transform var(--${k}-ms) var(--${k})"></span></div><span class="use">${use}</span></div>`).join('')}</div>
     <div style="padding:0 18px 16px" class="mono">Exit: cubic-bezier(0.55, 0, 1, 0.45) at 60–70% of the entry time. Reduce motion: translate and scale land at once, only fades remain.</div></div>

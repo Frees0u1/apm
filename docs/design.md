@@ -40,11 +40,11 @@ Chosen on #286 by the maintainer: the prototype in `docs/design/redesign.html` (
 
 | Surface | Leads | Then |
 | --- | --- | --- |
-| Tasks | The filled next action (a `foreground` fill) on the cards that wait on you (Review, Answer); Triage gets an outline button, routine actions a quiet one | Inside every card: state icon and title, then P1/P2 or Design, then the footer (#, agent, checks) and its one action. The header has a quiet **New request** and a refresh control, and a repository group header (name, link, total) sits above the columns; there is no Filter or Sort |
+| Tasks | The filled next action (a `foreground` fill) on the cards that wait on you (Review, Answer); Triage gets an outline button, routine actions a quiet one | Inside every card: state icon and title, then P1/P2 or Design, then the footer (#, agent, checks) and its one action. The header has a secondary (outlined) **New request** and a refresh control, and a repository group header (name, link, total) sits above the columns; there is no Filter or Sort |
 | Reviews | The "Needs you" cards, then the "To review" section with its filled Review buttons | "Agents revising", then "Merging" with the merge queue summary line; rows show agent, checks, verifier, updated, one action |
 | APM | The Merge queue, then Runs with its filter (Active, Needs attention, All) in the main column (the breathing ring only while running) | Engine (with the Supervisor mode switch), Capacity and Providers in the side column |
 | Stats | The four KPI tiles, values in the display role | The window switch (7 days, 30 days, All time), then the by-agent table |
-| Settings | The Board / APM pane switch at the top | Sections with one row per setting (Board: GitHub with Account and gh path, Sidebar, Requests); **Discard** and **Save** stay disabled until something changes |
+| Settings | The Board / APM pane switch at the top | Sections with one row per setting (Board: GitHub with Account and gh path, Sidebar, Requests, Webhook, Stats, Workflow; the prototype draws the first three); **Discard** and **Save** stay disabled until something changes |
 | New request | The one text field ("Say what you need, in your own words."), focused when the sheet opens | Repository, drafting agent, images; **Draft** is the sheet's only accent button. The preview sheet that follows holds **Confirm & file** (chosen on #294, option A; the prototype skips the preview and files at once) |
 
 **Corners and elevation.** There are four radii: control 6 (buttons, inputs), card 8 (cards, slots, alerts), panel 12 (panels, KPI tiles, settings groups, the wide sheet) and pill (full: tags, chips, the engine badge). On compact the sheet rises from the bottom with a 16 top radius. Columns have no fill and sit on the canvas. The canvas is `surface2` in light themes and `surface0` in dark ones, and cards sit one step up (`surface0` in light, `surface1` in dark). One lift shadow marks hover, drag, sheets and toasts (1.1). A pressed button scales to .97, hover moves one surface step, and focus draws a 2 px ring.
@@ -84,8 +84,8 @@ Exits use `cubic-bezier(0.55, 0, 1, 0.45)` and take 60–70% of the entry time. 
 | --- | --- |
 | Reviews | Follows the board: the **Needs you** cards lead, then To review, Agents revising and Merging, and Merging shows the queue summary line. |
 | APM | Follows the board: Merge queue and Runs (with its filter) in the main column; Engine, Capacity and Providers in the side column. The "Waits on you" panel goes out. |
-| Tasks header | Follows the board: a quiet **New request**, a refresh control and a repository group header. The Filter and Sort buttons and the accent New request go out. |
-| Settings, Board pane | Follows the board: Account, gh path and Sidebar, and a **Discard** and **Save** footer. The prototype's Webhook and Workflow sections go out; the board's Webhook and Workflow groups are not drawn. |
+| Tasks header | Follows the board: a secondary (outlined) **New request**, a refresh control and a repository group header. The Filter and Sort buttons and the accent New request go out. |
+| Settings, Board pane | Follows the board: Account, gh path and Sidebar, and a **Discard** and **Save** footer. The prototype's Webhook and Workflow sections go out; the board's Webhook, Stats and Workflow groups are not drawn. |
 
 Filter, Sort and an accent New request would be new product work; each needs its own issue.
 
