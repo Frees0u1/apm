@@ -139,12 +139,12 @@ const cliOf = (dir) => path.join(dir, "bin", "apm-flow.mjs");
 // invalid stops the update now ("nothing was changed"), not after the CLI and skills are swapped. `labels sync` is
 // idempotent and is the command that reads the config first.
 if (pluginOn) {
-  console.log("$ apm-flow labels sync (staged copy: config check, nothing else changes)");
+  console.log("$ apm-flow labels sync (staged copy: config check; it only adds or updates labels)");
   if (!dry) {
     try {
       execFileSync("node", [cliOf(staging), "labels", "sync"], { cwd: root, stdio: "inherit" });
     } catch (e) {
-      fail(`the config check failed (${e.status ? `exit ${e.status}` : e.message}); nothing was changed. Run \`apm-flow migrate\` if the message names it`);
+      fail(`the config check failed (${e.status ? `exit ${e.status}` : e.message}); no install, skill or plugin was changed. Run \`apm-flow migrate\` if the message names it`);
     }
   }
 }
