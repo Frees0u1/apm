@@ -511,13 +511,15 @@ The Board pane is one quiet column, in this order. The prototype is `docs/design
 2. **Sidebar**: Rich sidebar `Switch`.
 3. **Notifications**: one `Switch` (stored as `webhook.notify`; the same form state as before).
 4. **Default drafting agent**: Agent and Model. **Automatic** is the first choice in the sheet; it stores an empty provider and an empty model, and the server then ranks the usable providers and tries each (`server/intake.ts`). While Automatic is selected the row reads "Automatic" and the Model row reads "Chosen with the agent"; no model choice can pin a provider. The choice shows without waiting for the provider list; a failed list leaves Automatic usable.
-5. Rows that stay until the child that moves them (unchanged, after the four groups): **GitHub** (Signed in as, Account, gh path), **Live updates** (all rows but Notifications), **Agent statistics** (a checkout path per repository).
+5. **Live updates**: one row with the state in words (`Off`, `Set up`, `Waiting for first delivery`, `Receiving`, `Needs repair`) and one button (**Set up**, **Repair** or **Manage**) that opens the Live updates flow. Notifications says `Needs live updates` while the flow's switch is off.
+6. Rows that stay until the child that moves them (unchanged): **GitHub** (Signed in as, Account, gh path), **Agent statistics** (a checkout path per repository).
+
+**Live updates flow** (#934, `client/LiveUpdates.tsx`) opens from the Live updates row and returns with **Settings** (Back), like About; the Board form stays mounted, so its draft survives. It has an on/off switch and four steps in `SettingGroup` cards: **1 · Reach this machine** (Payload URL; a bare host shows the error and **Add the path**; `checkPayloadUrl`, `shared/contracts.ts`), **2 · Secret** (Generate or Replace with one confirmation, Copy), **3 · GitHub webhook** (one **Copy command** per repository with the destination URL beside it, off until the saved URL and secret exist and nothing is unsaved) and **4 · First delivery** (the state and the age of the last delivery; the 401 repair repeats the secret buttons, a listener error offers **Change port**). **Advanced** folds Listen address, Port and Path (the Public URL is step 1 only; the prototype lists it in Advanced, the issue puts it in step 1). Its own **Discard** and **Save** sit in a footer; Save writes only the webhook keys other than `notify` onto the stored settings (`withLiveUpdates`), and a save error shows beside it. Phone: the same single column.
 
 **About** opens from the `About` button beside the heading, one step, and returns with **Settings** (Back). The Board form stays mounted while About is open, so unsaved changes survive. About is read-only and shows, per repository, the eight Workflow rows: File (with Open), States, Unblock to, Approve own PRs with, Verdict pattern, Issue formats, New requests land in, Issue language. It has its own loading (three bars), error (inline alert with Retry) and empty (no repository) states.
 
 Designed here, built in the child issues (frames on the Settings flows page; all with loading, error and empty states where they have them):
 
-- **Live updates flow** (#934): four steps (Reach this machine, Secret, GitHub webhook, First delivery), each `done` or `now`; **Advanced** folds Listen address, Port, Path and Public URL; **repair** frames for a 401 secret (Replace secret) and a port in use (Change port).
 - **GitHub flow** (#935): one account, several accounts (an Account picker, with "Use the active gh account"), signed out (`gh auth login` with Copy and Check again), `gh` missing (install command, gh path, Check again).
 - **Stats checkout override** (#936): found (path and source, Override), override with an error ("Not a checkout of owner/name"), not found (Choose folder).
 - **APM configuration page** (#936): opened from Settings with a Back control; Profile, Values and Overrides as in 9.4, with loading, load-failed and no-profile states.
@@ -528,12 +530,13 @@ Designed here, built in the child issues (frames on the Settings flows page; all
 |---|---|---|---|
 | Repositories | Choose which repositories the board shows | Settings | stays |
 | Rich sidebar | Pick the sidebar mode | Settings | stays |
-| Notifications | Get a notification on a live update | Live updates group | Settings, own group (this issue) |
+| Notifications | Get a notification on a live update | Settings, own group | stays (#934) |
+| Live updates | See the state; set up, repair or manage | Live updates row | stays as one row that opens the flow (#934) |
 | Drafting agent, Model | Pick who drafts requests, or Automatic | Requests group | Settings, "Default drafting agent" (this issue) |
 | Account | Use a second `gh` login | GitHub group | GitHub flow, #935 |
 | gh path | Point at a `gh` outside PATH | GitHub group | GitHub flow, #935 |
-| Live updates, Listen address, Port, Path, Public URL | Receive GitHub events on this host | Live updates group | Live updates flow, #934 |
-| Secret, Generate or replace, Keep, Copy, Copy setup command | Sign and register the webhook | Live updates group | Live updates flow, #934 |
+| Live updates switch, Listen address, Port, Path, Payload URL | Receive GitHub events on this host | moved from Settings (#934) | Live updates flow |
+| Secret, Generate or replace, Keep, Copy, Copy command | Sign and register the webhook | moved from Settings (#934) | Live updates flow |
 | Checkout path | Say where the repository is checked out for statistics | Agent statistics | Stats override, #936 |
 | Workflow rows (read-only) | Read the workflow of a repository | Settings | About (this issue) |
 | Profiles, Values, Overrides (APM pane) | Change the engine configuration | APM pane | APM configuration page, #936 |
