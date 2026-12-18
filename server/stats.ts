@@ -3,7 +3,7 @@
 // repository registry that `apm-flow repos` keeps, else a Paseo workspace, resolved to its primary checkout), runs the plugin's own bundled `apm-flow stats --json` there, and caches the result.
 // Every outside call is a dependency, so tests run it with fakes.
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -239,22 +239,61 @@ export async function locateCli(opts: { url?: unknown; pluginDir?: () => Promise
   return found;
 }
 
-// The engine's CLI: the global apm-flow (`npm i -g`) when it is installed, else the bundled one. With the global one, the
-// engine, the CLI on PATH and the installed skills come from one install, so updating the CLI updates the engine on
-// its next tick and the plugin only carries the board. `npm root -g` is asked until it answers once; the files are
-// checked on every call, so a global install made later is picked up without a reload. paseo-plugin.json tells APM's
-// package from an unrelated global package of the same name.
-let npmRootSeen: string | null = null;
-async function globalNpmRoot(): Promise<string | null> {
-  if (!npmRootSeen) npmRootSeen = (await execFileP("npm", ["root", "-g"], { timeout: 15_000 })).stdout.trim() || null;
-  return npmRootSeen;
+// The protocol between the engine host (this board) and the CLI it runs: the commands, flags and JSON it relies on
+// (`engine tick --paseo --json --snapshot-max-age`, `engine broker`, the panel commands, `model --light`). package.json
+// declares the same number as `apm.engineHost` (test/stats.test.ts keeps the two equal). Bump both when that interface
+// changes, so a board never runs a global CLI that does not speak it.
+export const ENGINE_HOST_PROTOCOL = 1;
+
+// The engine's CLI: the global apm-flow (`npm i -g`) when it speaks this board's protocol, else the bundled one. With the
+// global one, the engine, the CLI on PATH and the installed skills come from one install, so updating the CLI updates
+// the engine on its next tick and the plugin only carries the board. A global package without the protocol (an older
+// APM, or an unrelated package named apm) is never run. APM_ENGINE_CLI overrides the choice: `bundled`, or a path to
+// bin/apm-flow.mjs (to try engine changes from a plugin installed from a worktree). `npm root -g` (the npm on the
+// daemon's PATH, so not on Windows, where it is npm.cmd) is asked again after ROOT_TTL_MS, a failure after
+// ROOT_RETRY_MS, and concurrent callers share one lookup.
+const ROOT_TTL_MS = 10 * 60_000;
+const ROOT_RETRY_MS = 60_000;
+let rootLookup: { at: number; ok: boolean; value: Promise<string | null> } | null = null;
+function globalNpmRoot(now = Date.now()): Promise<string | null> {
+  if (!rootLookup || now - rootLookup.at > (rootLookup.ok ? ROOT_TTL_MS : ROOT_RETRY_MS)) {
+    const entry = { at: now, ok: true, value: Promise.resolve<string | null>(null) };
+    entry.value = execFileP("npm", ["root", "-g"], { timeout: 15_000 }).then((r) => r.stdout.trim() || null, () => { entry.ok = false; return null; });
+    rootLookup = entry;
+  }
+  return rootLookup.value;
 }
-export async function locateEngineCli(opts: { npmRoot?: () => Promise<string | null>; exists?: (file: string) => boolean; bundled?: () => Promise<string | null> } = {}): Promise<string | null> {
+const speaksProtocol = (pkgJson: string | null) => {
+  try {
+    return (JSON.parse(pkgJson ?? "") as { apm?: { engineHost?: unknown } }).apm?.engineHost === ENGINE_HOST_PROTOCOL;
+  } catch {
+    return false;
+  }
+};
+const readText = (file: string) => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+};
+let lastChoice: string | null = null;
+export async function locateEngineCli(opts: { npmRoot?: () => Promise<string | null>; read?: (file: string) => string | null; exists?: (file: string) => boolean; bundled?: () => Promise<string | null>; env?: Record<string, string | undefined>; log?: (line: string) => void } = {}): Promise<string | null> {
   const exists = opts.exists ?? existsSync;
-  const root = await (opts.npmRoot ?? globalNpmRoot)().catch(() => null);
-  const pkg = root ? join(root, "apm") : null;
-  if (pkg && exists(join(pkg, "paseo-plugin.json")) && exists(join(pkg, "bin", "apm-flow.mjs"))) return join(pkg, "bin", "apm-flow.mjs");
-  return (opts.bundled ?? (() => locateCli()))();
+  const override = (opts.env ?? process.env).APM_ENGINE_CLI;
+  const bundled = opts.bundled ?? (() => locateCli());
+  let cli: string | null;
+  if (override && override !== "bundled") cli = exists(override) ? override : null;
+  else {
+    const root = override === "bundled" ? null : await (opts.npmRoot ?? globalNpmRoot)().catch(() => null);
+    const global = root ? join(root, "apm", "bin", "apm-flow.mjs") : null;
+    cli = global && exists(global) && speaksProtocol((opts.read ?? readText)(join(root!, "apm", "package.json"))) ? global : await bundled();
+  }
+  if (cli !== lastChoice) {
+    (opts.log ?? ((line: string) => console.warn(line)))(`engine host: apm-flow is ${cli ?? "not found"}${override ? ` (APM_ENGINE_CLI=${override})` : ""}`);
+    lastChoice = cli;
+  }
+  return cli;
 }
 
 // Runs the bundled CLI with this process's runtime. Paseo's plugin process may be its Electron helper rather than Node;

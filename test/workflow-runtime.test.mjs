@@ -124,6 +124,23 @@ test("kit contract: changes with a skill text, a CLI command or the state versio
   assert.notEqual(skills.kitContract({ sources, manifest, stateVersion: 6 }), base);
   // This build's contract covers its shipped skills and agents, and nothing outside them (a board file, say).
   assert.equal(skills.CONTRACT, skills.kitContract());
+  // Dotfiles (left out by npm pack) are not hashed, so a checkout and its packed build agree; nested files are.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-kit-"));
+  try {
+    fs.mkdirSync(path.join(root, "skills", "a", "references"), { recursive: true });
+    fs.mkdirSync(path.join(root, "agents"));
+    fs.writeFileSync(path.join(root, "skills", "a", "SKILL.md"), "a");
+    fs.writeFileSync(path.join(root, "skills", "a", "references", "r.md"), "r");
+    fs.writeFileSync(path.join(root, "agents", "v.md"), "v");
+    const clean = skills.kitSources(root).map((f) => f.name);
+    fs.writeFileSync(path.join(root, "skills", "a", ".DS_Store"), "x");
+    fs.mkdirSync(path.join(root, "skills", ".cache"));
+    fs.writeFileSync(path.join(root, "skills", ".cache", "y.md"), "y");
+    assert.deepEqual(skills.kitSources(root).map((f) => f.name), clean);
+    assert.deepEqual(clean, ["agents/v.md", "skills/a/SKILL.md", "skills/a/references/r.md"]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("skills: muse installs at user scope into its own directory and never overwrites Codex's copy", () => {
@@ -350,7 +367,7 @@ test("doctor: versions and skill drift evaluation", () => {
     installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u("0.2.0-ci.5.gabcdef1")] : [u(null)]),
   });
   assert.equal(commitDrift.length, 1);
-  assert.match(commitDrift[0].detail, /fix: apm-flow skills update --provider claude --scope user/);
+  assert.match(commitDrift[0].detail, /fix: apm-flow skills update --provider claude --scope user, run with the apm-flow the engine uses/);
   const sameCommit = skillsDrift(driftCfg, "/tmp/repo", {
     version: "0.2.0",
     commit: "abcdef1",

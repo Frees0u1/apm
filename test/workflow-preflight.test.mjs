@@ -141,7 +141,7 @@ test("preflight: engine.version detects cliVersion mismatch and skillsDrift, and
   const bundled = engineVersionCheck({ cliVersion: "0.7.1", commit: "8d3b3e3", contract: "c0", root: "/plugin" }, "0.7.1-ci.9.g57bf59e", null, { commit: "57bf59e", contract: "c1", root: "/global/apm" });
   assert.deepEqual([bundled.level, bundled.command], ["error", undefined]);
   assert.match(bundled.detail, /from \/plugin/);
-  assert.match(bundled.fix, /plugin's own copy: install apm-flow globally/);
+  assert.match(bundled.fix, /another apm-flow than this one \(\/plugin\)/);
 
   // panelState merges live engine.version failure into preflight.failed even without preflight.json
   const dir = tmp("apm-panel-drift-");

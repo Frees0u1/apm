@@ -180,8 +180,9 @@ export function skillsDrift(config, root = config?.root, { version = VERSION, co
     const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
     const drift = present.filter((u) => compat(u, { version, commit, contract }) === "contract");
     if (drift.length) {
-      // The engine runs the global CLI when it is installed, so the stale side is the skills: reinstall them from it.
-      const fix = `apm-flow skills update --provider ${name} --scope ${drift[0].scope}`;
+      // Usually the skills lag behind the CLI. When the engine host found another copy than the shell's apm-flow (another
+      // npm prefix, or the plugin's bundled copy), engine.version names it: install the skills from that copy.
+      const fix = `apm-flow skills update --provider ${name} --scope ${drift[0].scope}, run with the apm-flow the engine uses (engine.version names it)`;
       out.push({
         provider: name,
         scope: drift[0].scope,

@@ -142,7 +142,7 @@ const hotUpdateNote = (q) => `hot update in progress (engine quiesced until ${q.
 // that is a warning, not an error, so a handover can go on. A running engine of another build but the same kit
 // contract works with this CLI: a warning too. commit, contract and root: this CLI's, known for its own version only.
 // health.root names the copy the engine ticked with: this CLI's package means the next tick catches up by itself;
-// another one is the plugin's bundled copy, used when the engine host finds no global apm-flow.
+// another one is the plugin's bundled copy, a global install of another npm prefix, or this CLI is a checkout.
 export function engineVersionCheck(health, currentVersion = VERSION, quiet = null, { commit = currentVersion === VERSION ? COMMIT : null, contract = currentVersion === VERSION ? CONTRACT : null, root = currentVersion === VERSION ? PACKAGE_ROOT : null } = {}) {
   const current = { version: currentVersion, commit, contract };
   const drift = Array.isArray(health?.skillsDrift) ? health.skillsDrift.filter(Boolean) : [];
@@ -150,7 +150,7 @@ export function engineVersionCheck(health, currentVersion = VERSION, quiet = nul
   const elsewhere = Boolean(health?.root && root && health.root !== root);
   const builds = `running engine is ${health?.cliVersion}${health?.commit ? ` at ${health.commit}` : ""}${elsewhere ? ` from ${health.root}` : ""}, on-disk CLI is ${currentVersion}`;
   const align = elsewhere
-    ? `the engine host runs the plugin's own copy: install apm-flow globally (npm i -g) where \`npm root -g\` finds it, or update the plugin (paseo plugin update apm --yes)`
+    ? `the engine ticks with another apm-flow than this one (${health.root}); the engine host takes the global install of the npm on the Paseo daemon's PATH when it speaks the board's protocol, else the plugin's bundled copy (paseo plugin logs apm shows the choice): install the same build there, or update the plugin (paseo plugin update apm --yes)`
     : "the next engine tick runs this CLI; if this stays, paseo plugin reload apm";
   if (relation === "contract" || drift.length) {
     const parts = [
