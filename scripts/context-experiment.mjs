@@ -37,8 +37,10 @@ export function usage(u) {
   return { input, output, write, hit, hour, usd: (2*input + 10*output + 4*hour + 2.5*short + 0.1*hit)/1e6 };
 }
 
-async function scan(file, turns, seen, errors, allowIncompleteUsage) {
+async function scan(file, turns, seen, errors, allowIncompleteUsage, requestTimes) {
   let current, previous;
+  const times = [];
+  requestTimes.set(file, times);
   const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
   for await (const line of lines) {
     if (!line.trim()) continue;
@@ -58,6 +60,7 @@ async function scan(file, turns, seen, errors, allowIncompleteUsage) {
     const at = Date.parse(r.timestamp);
     const gap = previous == null ? null : Math.round((at - previous) / 1000);
     previous = at;
+    if (Number.isFinite(at)) times.push(at);
     if (!current || current.excluded || at < current.start || at >= current.end || current.cwd !== r.cwd) continue;
     if (!r.requestId || r.message.model !== model || !Number.isFinite(at)) {
       current.excluded = "unsupported or unidentified request";
@@ -75,6 +78,8 @@ async function scan(file, turns, seen, errors, allowIncompleteUsage) {
     }
     if (!current.requests) {
       current.gapSeconds = gap;
+      current.firstAt = at;
+      current.file = file;
       current.firstWrite = counts.write;
       current.firstRead = counts.hit;
     }
@@ -117,12 +122,25 @@ async function collectRunSample(runs, projects, to, { allowIncompleteUsage = fal
     }
   }
   const seen = new Set(), errors = { invalidLines: 0 };
-  for (const file of files) await scan(file, turns, seen, errors, allowIncompleteUsage);
+  const requestTimes = new Map();
+  for (const file of files) await scan(file, turns, seen, errors, allowIncompleteUsage, requestTimes);
+  // Seconds since a different transcript (another session) last sent a request, or null if none had.
+  const otherSessionSeconds = (turn) => {
+    if (turn.firstAt == null) return undefined;
+    let latest = -Infinity;
+    for (const [file, times] of requestTimes) {
+      if (file !== turn.file) for (const t of times) if (t < turn.firstAt && t > latest) latest = t;
+    }
+    return latest === -Infinity ? null : Math.round((turn.firstAt - latest) / 1000);
+  };
   const rows = [...turns.values()].map(turn => {
-    const row = { ...turn };
+    const row = { ...turn, otherSessionSeconds: otherSessionSeconds(turn) };
+    if (row.otherSessionSeconds === undefined) delete row.otherSessionSeconds;
     delete row.cwd;
     delete row.start;
     delete row.end;
+    delete row.firstAt;
+    delete row.file;
     if (!row.requests) row.excluded ??= "no matching usage";
     return row;
   });
@@ -232,10 +250,10 @@ async function main(args) {
     for (const [cell, n] of Object.entries(report.target.cells)) console.log(`  ${cell}: ${n}/${report.target.perCell} mature`);
     console.log(report.target.reached ? "Every cell has reached the target." : "Not every cell has reached the target. Looks are descriptive only.");
     const pair = (m, med) => `${m?.toFixed(0) ?? "—"} / ${med?.toFixed(0) ?? "—"}`;
-    const displayBands = (arms) => {
+    const displayBands = (arms, label, keys) => {
       const rows = {};
       for (const [arm, row] of Object.entries(arms)) {
-        for (const [kind, bands] of [["initial", row.initialCacheBands], ["followup", row.followupCacheBands]]) {
+        for (const [kind, bands] of [["initial", row[keys[0]]], ["followup", row[keys[1]]]]) {
           for (const [band, b] of Object.entries(bands)) {
             if (!b.turns) continue;
             rows[`${arm} · ${kind} · ${band}`] = {
@@ -244,11 +262,15 @@ async function main(args) {
           }
         }
       }
-      if (Object.keys(rows).length) console.table(rows);
+      if (Object.keys(rows).length) {
+        console.log(label);
+        console.table(rows);
+      }
     };
     const displayArms = (arms) => {
       displayArmRows(arms);
-      displayBands(arms);
+      displayBands(arms, "Gap band", ["initialCacheBands", "followupCacheBands"]);
+      displayBands(arms, "Concurrent session band", ["initialSessionBands", "followupSessionBands"]);
     };
     const displayArmRows = (arms) => console.table(Object.fromEntries(Object.entries(arms).map(([arm, row]) => [arm, {
       enrolled: row.enrolled, pending: row.pending, mature: row.mature, mixed: row.mixed, merged: row.merged,
@@ -267,6 +289,7 @@ async function main(args) {
       followupReadMeanMedian: pair(row.meanFollowupReadTokens, row.medianFollowupReadTokens),
     }])));
     console.log("Cache figures show mean / median tokens. Bands split turns by the gap before them: <1h, >=1h, unknown.");
+    console.log("Concurrent session bands split turns by the time since another session last sent a request: <5m, 5m-1h, >=1h, none. They are a stratum, not a cache prediction.");
     console.log("The initial first request is mostly the provider's own prompt, so it may not separate the arms.");
     const displayVersions = (arms) => console.table(Object.fromEntries(Object.entries(arms).map(([arm, row]) =>
       [arm, Object.fromEntries(Object.entries(row.versions).map(([key, list]) => [key, list.join(", ") || "—"]))])));
