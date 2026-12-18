@@ -136,7 +136,14 @@ for (const d of [...skillDirs, ".claude/plugins/data/pl", ".claude/plugins/cache
   fs.writeFileSync(path.join(skillHome, d, "f.md"), "x");
 }
 fs.writeFileSync(path.join(skillHome, ".claude/plugins/installed_plugins.json"), "{}");
-const skillCtx = (permissions = {}) => ({ worktree: "/r/.worktrees/issue-1", repo: "/r", home: skillHome, commands: {}, checks: {}, readable: readableDirs({ permissions }, skillHome) });
+const realpath = (p) => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+};
+const skillCtx = (permissions = {}, h = skillHome) => ({ worktree: "/r/.worktrees/issue-1", repo: "/r", home: h, commands: {}, checks: {}, realpath, readable: readableDirs({ permissions }, h) });
 
 test("readable: built-in skills directories are readable for every role with no config (AC-1)", () => {
   const ctx = skillCtx();
@@ -162,6 +169,35 @@ test("readable: plugin state, the legacy Codex skills and credential-linked skil
   fs.mkdirSync(path.join(linked, ".claude"), { recursive: true });
   fs.symlinkSync(path.join(linked, ".ssh"), path.join(linked, ".claude", "skills"));
   assert.deepEqual(readableDirs({}, linked).filter((r) => r.source === "built-in skills"), []);
+});
+
+test("readable: a link out of a built-in skills directory does not widen what is readable (AC-2)", () => {
+  const h = path.join(base, "link-home");
+  const version = path.join(h, ".claude/plugins/cache/mk/pl/1.0.0");
+  fs.mkdirSync(path.join(version, "skills"), { recursive: true });
+  fs.mkdirSync(path.join(h, ".claude/plugins/data"), { recursive: true });
+  fs.mkdirSync(path.join(h, ".other"), { recursive: true });
+  fs.writeFileSync(path.join(h, ".claude/plugins/data/state.json"), "x");
+  fs.writeFileSync(path.join(h, ".other/login.json"), "x");
+  fs.writeFileSync(path.join(version, "skills/ok.md"), "x");
+  // A file inside the skills directory that links to a file in the home directory.
+  fs.symlinkSync(path.join(h, ".other/login.json"), path.join(version, "skills/login.md"));
+  let ctx = skillCtx({}, h);
+  assert.equal(ask("reviewer", read(path.join(version, "skills/ok.md")), ctx).decision, "approve");
+  assert.notEqual(ask("reviewer", read(path.join(version, "skills/login.md")), ctx).decision, "approve");
+  assert.notEqual(ask("reviewer", bash(`cat ${version}/skills/login.md`), ctx).decision, "approve");
+  assert.notEqual(ask("reviewer", bash(`cat ${version}/skills/../../../data/state.json`), ctx).decision, "approve");
+  // The skills directory itself links to the plugins directory: the entry is dropped.
+  const evil = path.join(h, ".claude/plugins/cache/mk/pl/2.0.0");
+  fs.mkdirSync(evil, { recursive: true });
+  fs.symlinkSync(path.join(h, ".claude/plugins"), path.join(evil, "skills"));
+  ctx = skillCtx({}, h);
+  assert.ok(!ctx.readable.some((r) => r.entry === path.join(evil, "skills")));
+  assert.notEqual(ask("reviewer", read(path.join(evil, "skills/data/state.json")), ctx).decision, "approve");
+  // A provider skills directory that links into a non-skills directory is dropped too.
+  fs.mkdirSync(path.join(h, ".codebuddy"), { recursive: true });
+  fs.symlinkSync(path.join(h, ".claude"), path.join(h, ".codebuddy/skills"));
+  assert.ok(!skillCtx({}, h).readable.some((r) => r.entry.endsWith(".codebuddy/skills")));
 });
 
 test("readable: a built-in skills directory is read-only, not a place to write or run from (AC-3)", () => {

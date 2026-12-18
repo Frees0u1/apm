@@ -221,7 +221,19 @@ export function readableDirs(config, home = process.env.HOME || "") {
     if (!path.isAbsolute(written) || !fs.existsSync(written) || readableProblem(written, home)) return;
     out.push({ entry, source, dirs: forms(written) });
   };
-  for (const dir of builtinSkillDirs(home)) add(dir, dir, SOURCE_BUILTIN);
+  // A built-in skills directory is third-party content: a link that leaves a directory named `skills` (into a plugins
+  // directory, a provider home) is dropped, and the broker reads it only by real path (`checked`).
+  for (const dir of builtinSkillDirs(home)) {
+    const before = out.length;
+    add(dir, dir, SOURCE_BUILTIN);
+    if (out.length === before) continue;
+    const entry = out[before];
+    const real = entry.dirs.at(-1);
+    // A plugin's skills directory must stay inside its own version directory.
+    const plugin = within(dir, path.join(home, ".claude", "plugins", "cache"));
+    if (path.basename(real) !== "skills" || (plugin && !within(real, realOr(path.dirname(dir))))) out.pop();
+    else entry.checked = true;
+  }
   for (const entry of config?.permissions?.readable || []) add(entry, entry === "~" ? home : entry.startsWith("~/") ? path.join(home, entry.slice(2)) : entry, SOURCE_CONFIG);
   return out;
 }
