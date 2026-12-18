@@ -39,7 +39,7 @@ APM（Agent Program Manager）负责协调 AI 编码智能体，覆盖从需求�
 - **引擎、三模式 Supervisor 与机器人身份。** 引擎自动运转交付循环，在 `Ready` 为空时自动提升合适的 `Backlog` 需求，并在额度达到 `quota.pausePercent` 时暂停对应服务商（[运行智能体](docs/running-agents.md)）。Supervisor 支持 `idle`、`copilot`（在决策卡上给出建议）和 `autopilot`（在严格授权门禁下自动处理常规权限、卡顿与合格 PR 审批）三种模式（[Supervisor 指南](docs/supervisor.md)）。智能体通过 GitHub App 机器人身份写入 GitHub，绝不回退到你的个人登录（[Bot 身份](docs/bot-identity.md)）。
 - **基于角色的访问控制。** 每个角色仅获得完成本职工作所需的权限。无论提示词如何诱导，向默认分支推送或直接合并 PR 等禁止操作都会被拦截（[无头权限](docs/headless-permissions.md)）。
 - **配置档、运行时覆盖与仓库发现。** 运行策略保存在检出目录之外的本地配置档中，可用 `apm-flow override` 临时覆盖配置，并优雅暂停或恢复运行（[配置档、覆盖与运行时层](docs/configuration.md#profiles-overrides-and-the-runtime-layer)）。可用 `apm-flow repos` 列出本机所有 APM 仓库，用 `apm-flow mcp list` 跨服务商盘点 MCP 服务器认证状态（[MCP 认证](docs/mcp-auth.md)）。
-- **可选的 Paseo 看板。** 按仓库分泳道查看进度、控制引擎、回答决策、批准提交、提交新需求并查看用量统计（[Paseo 看板](docs/board.md)）。
+- **可选的 Paseo 看板。** 按仓库分泳道查看进度、控制引擎、回答决策、批准提交、提交新需求、查看用量统计，并在 Agents 标签页观看带回放的生产线（[Paseo 看板](docs/board.md)）。
 
 ## 快速开始
 
@@ -68,7 +68,7 @@ apm-flow setup
 
 ## 可选的可视化界面
 
-Paseo 看板集中展示一个或多个仓库中的排队需求、活跃智能体、阻塞项和待评审 PR。你可以在看板中控制引擎、切换 `Manual` 模式、批准提交、接受设计稿、提交新需求并查看用量统计。不使用看板时，也可以完全通过终端和 GitHub 运行整套流程。
+Paseo 看板集中展示一个或多个仓库中的排队需求、活跃智能体、阻塞项和待评审 PR。你可以在看板中控制引擎、切换 `Manual` 模式、批准提交、接受设计稿、提交新需求并查看用量统计。其 Agents 标签页把每个工作项显示为穿过五个工位的一条泳道，并可回放过去的事件。不使用看板时，也可以完全通过终端和 GitHub 运行整套流程。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-tasks-dark.png">
