@@ -443,11 +443,6 @@
           ],
           "default": "accept-edits"
         },
-        "maxImplementers": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 5
-        },
         "maxOpenIssues": {
           "anyOf": [
             {
@@ -476,7 +471,10 @@
               "setup"
             ]
           },
-          "description": "running agents allowed per role"
+          "description": "running agents allowed per role; implementer also bounds the default dispatch.backlog.maxPerRun",
+          "default": {
+            "implementer": 5
+          }
         },
         "backlog": {
           "type": "object",

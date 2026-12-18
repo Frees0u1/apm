@@ -46,7 +46,7 @@ function setup(t, provider) {
   const mem = memoryBackend();
   const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues: [issue(12, ["Ready"])], prs: [] };
   writeSnapshot(dir, snapshot);
-  const config = { ...base, dispatch: { ...base.dispatch, provider, providers: [provider], roles: {}, maxImplementers: 1 } };
+  const config = { ...base, dispatch: { ...base.dispatch, provider, providers: [provider], roles: {}, capacity: { implementer: 1 } } };
   const engine = {
     dir, state: filesState(dir), config, repo: "acme/widgets", now: () => clock, backends: { memory: mem },
     launcher: { backend: "memory", build: (job) => ({ prompt: `work on ${job.issue}`, cwd: wt, title: "Fix it" }) },

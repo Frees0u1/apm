@@ -581,7 +581,7 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
     "gh api -X POST repos/a/b/deployments -f ref=main",
     "gh api -X POST repos/a/b/keys -f key=ssh-rsa",
   ]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:gh-admin-api", cmd);
-  assert.equal(ask("supervisor", bash("apm-flow override add dispatch.maxImplementers 5")).rule, "invariant:privilege-escalation");
+  assert.equal(ask("supervisor", bash("apm-flow override add dispatch.capacity.implementer 5")).rule, "invariant:privilege-escalation");
   assert.equal(ask("supervisor", bash("apm-flow resume")).rule, "invariant:privilege-escalation");
   assert.equal(ask("supervisor", bash("apm-flow engine cancel r1")).rule, "invariant:privilege-escalation");
   assert.equal(ask("supervisor", bash("apm-flow permissions run g1")).rule, "invariant:privilege-escalation");
@@ -945,7 +945,7 @@ test("Tier 0 sees through ignoring wrappers: timeout/nice/eval/xargs cannot hide
     "$(which apm-flow) permissions grant --role implementer --pattern *",
     "nice apm-flow engine cancel r1",
     "eval apm-flow permissions run g1",
-    "$(which apm-flow) override add dispatch.maxImplementers 5",
+    "$(which apm-flow) override add dispatch.capacity.implementer 5",
     "xargs apm-flow decide d-1 approve-create-agent",
     "timeout 10 gh api -X DELETE /repos/o/r/releases/1",
   ]) assert.equal(ask("implementer", bash(cmd)).decision, "deny", cmd);
