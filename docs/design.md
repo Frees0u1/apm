@@ -505,16 +505,39 @@ Validation errors (bad format, repo not found or no access) appear under the inp
 
 Settings is one view opened by the gear (labeled **Settings**), with a `Settings` heading and a Board | APM `Segmented` switch at the top, max width 760, centred. **Board** (this section) is the plugin's own settings; **APM** is 9.4. Every setting is a `SettingRow` (label, control, optional source badge) in a titled `SettingGroup` card (1.7): no helper sentences, only the label and the control. Errors, the webhook status and the delivery lines stay. The host `Settings*` components are not used.
 
-- **GitHub**
-  - Repository
-  - Signed in as (read-only, dot plus login)
-  - Account (placeholder "Active gh account")
-  - gh path (mono)
-- **Board**
-  - **State labels.** P0 is a kit `SettingInput`, comma-separated, with the host `hint`: "Comma-separated, in column order". P2 is the tag editor in the mockup: removable tags and an "Add label" input, which drops the hint.
-  - Verdict pattern (mono).
-- **Live updates** (webhook): a `Switch`, Listen address, Port, Path, Public URL, Secret with Generate (over a saved secret it asks once, in place: **Replace secret**) and Copy, a Notifications `Switch`, the listener status and a delivery line with Copy setup command per repository.
-- **Requests** (drafting agent, model), **Agent statistics** (a checkout path per repository, with where it was found), and the read-only **Workflow** values per repository.
+The Board pane is one quiet column, in this order. The prototype is `docs/design/redesign.html` (page **Settings flows**, and the Settings view with its **About** button).
+
+1. **Repositories**: the list of repositories (add, remove).
+2. **Sidebar**: Rich sidebar `Switch`.
+3. **Notifications**: one `Switch` (stored as `webhook.notify`; the same form state as before).
+4. **Default drafting agent**: Agent and Model. **Automatic** is the first choice in the sheet; it stores an empty provider and an empty model, and the server then ranks the usable providers and tries each (`server/intake.ts`). While Automatic is selected the row reads "Automatic" and the Model row reads "Chosen with the agent"; no model choice can pin a provider. The choice shows without waiting for the provider list; a failed list leaves Automatic usable.
+5. Rows that stay until the child that moves them (unchanged, after the four groups): **GitHub** (Signed in as, Account, gh path), **Live updates** (all rows but Notifications), **Agent statistics** (a checkout path per repository).
+
+**About** opens from the `About` button beside the heading, one step, and returns with **Settings** (Back). The Board form stays mounted while About is open, so unsaved changes survive. About is read-only and shows, per repository, the eight Workflow rows: File (with Open), States, Unblock to, Approve own PRs with, Verdict pattern, Issue formats, New requests land in, Issue language. It has its own loading (three bars), error (inline alert with Retry) and empty (no repository) states.
+
+Designed here, built in the child issues (frames on the Settings flows page; all with loading, error and empty states where they have them):
+
+- **Live updates flow** (#934): four steps (Reach this machine, Secret, GitHub webhook, First delivery), each `done` or `now`; **Advanced** folds Listen address, Port, Path and Public URL; **repair** frames for a 401 secret (Replace secret) and a port in use (Change port).
+- **GitHub flow** (#935): one account, several accounts (an Account picker, with "Use the active gh account"), signed out (`gh auth login` with Copy and Check again), `gh` missing (install command, gh path, Check again).
+- **Stats checkout override** (#936): found (path and source, Override), override with an error ("Not a checkout of owner/name"), not found (Choose folder).
+- **APM configuration page** (#936): opened from Settings with a Back control; Profile, Values and Overrides as in 9.4, with loading, load-failed and no-profile states.
+
+**Row inventory.** Every editable row, with its user task, and where it goes:
+
+| Row | User task | Now | Destination |
+|---|---|---|---|
+| Repositories | Choose which repositories the board shows | Settings | stays |
+| Rich sidebar | Pick the sidebar mode | Settings | stays |
+| Notifications | Get a notification on a live update | Live updates group | Settings, own group (this issue) |
+| Drafting agent, Model | Pick who drafts requests, or Automatic | Requests group | Settings, "Default drafting agent" (this issue) |
+| Account | Use a second `gh` login | GitHub group | GitHub flow, #935 |
+| gh path | Point at a `gh` outside PATH | GitHub group | GitHub flow, #935 |
+| Live updates, Listen address, Port, Path, Public URL | Receive GitHub events on this host | Live updates group | Live updates flow, #934 |
+| Secret, Generate or replace, Keep, Copy, Copy setup command | Sign and register the webhook | Live updates group | Live updates flow, #934 |
+| Checkout path | Say where the repository is checked out for statistics | Agent statistics | Stats override, #936 |
+| Workflow rows (read-only) | Read the workflow of a repository | Settings | About (this issue) |
+| Profiles, Values, Overrides (APM pane) | Change the engine configuration | APM pane | APM configuration page, #936 |
+
 - **Footer**, sticky: **Discard** and **Save** (`accent`). Save is disabled until the form differs from what is saved (`boardSettingsDirty`); it shows "Saving", then "Saved" with a check.
 - **Errors**: zod issues go to the matching row's `error`. Unknown errors show under the footer.
 - **After Save**: a success toast `Settings saved`; Settings stays open.
@@ -917,7 +940,7 @@ The output schema, built per repository so `type` and `labels` are enums of what
 | Agent stopped, timed out (5 min), used a tool, or answered unusably | Nothing is filed. Indicator `1 failed`; notification `Couldn't file your request` with the reason and "Your words are kept."; tapping it opens the Requests list. **Retry** archives the failed agent and starts a new one (next `attempt`) with the same words; **Edit** reopens the sheet with them. |
 | Filing failed on GitHub | The same failure row, with GitHub's message (a missing label, for example). The agent is kept; Retry files the stored `draft` again without a new agent. |
 | Clear on a failed request (issue #919) | **Clear** (quiet, left of **Edit** and **Retry**) removes one failed request from the list for good. It is for drafting failures and GitHub filing failures, and it files nothing and changes no issue or label. It acts on the newest attempt, also after a Retry that could not start an agent. The server saves `cleared` in that attempt's metadata (`apm.request.clear`), archives the agent, removes the images and drops the row; the reconcile and the turn hook skip a cleared request, also one whose agent list was read before the clear. It runs in the request's queue and reads the attempt again at its turn: a request that is no longer failed (a Retry ran first) is refused. **Clear** and **Retry** are both disabled while either runs. On success the row leaves the list at once (it does not move to **Submitted**, since it was never submitted), the failed count drops and an open failure toast for the request closes. If the save fails, the row and the count stay and an error toast gives the reason. No bulk clear and no undo. |
-| No provider with a restricted mode on the host | Banner in the sheet: "No agent on this host can draft without tools. Choose one under Settings, Requests." Send disabled. |
+| No provider with a restricted mode on the host | Banner in the sheet: "No agent on this host can draft without tools. Choose one under Settings, Default drafting agent." Send disabled. |
 | gh not signed in | The existing gh banner (2.5); Send disabled, the words are kept. |
 | The repository has no checkout on this host | Works the same: the agent never uses a checkout (6.4 step 2); not shown. |
 

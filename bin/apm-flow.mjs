@@ -9,6 +9,7 @@ import * as agy from "../workflow/lib/agysettings.mjs";
 import * as ci from "../workflow/lib/ci.mjs";
 import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoCheckNames, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
 import * as v2 from "../workflow/lib/config/commands.mjs";
+import { refreshRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { pausedWork } from "../workflow/lib/config/runtime.mjs";
 import { actor } from "../workflow/lib/config/store.mjs";
 import YAML from "yaml";
@@ -64,11 +65,12 @@ import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission, formatPermissionAnswer, parseAnswersOption, resolvePermissionTarget } from "../workflow/lib/engine/permissions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";import { heldReason, workCommand } from "../workflow/lib/engine/work.mjs";
+import { handbackCli } from "../workflow/lib/engine/handback-check.mjs";
 import { agentProject } from "../workflow/lib/engine/agent-projects.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
 import { formatModelSummary, lightModels } from "../workflow/lib/engine/models.mjs";
-import { backlogBudget, formatQuota, profileProviders, quotaCheck, quotaSettingsFor, readUsage } from "../workflow/lib/engine/quota.mjs";
+import { backlogBudget, formatQuota, heldQuotaTargets, overQuotaTargets, readUsage } from "../workflow/lib/engine/quota.mjs";
 import { recoveryProviderStatus } from "../workflow/lib/engine/recovery.mjs";
 import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
 import { HELP } from "../workflow/lib/help.mjs";
@@ -887,7 +889,7 @@ async function main() {
 
     case "pause":
     case "resume": {
-      const { store, root } = v2ctx();
+      const { store, root, primary } = v2ctx();
       if (sub && !sub.startsWith("-")) fail(usage(cmd));
       const provider = option("--provider");
       const by = byLogin(root);
@@ -908,7 +910,7 @@ async function main() {
         }
         let res;
         try {
-          res = v2.resume(store, { provider, all, by });
+          res = v2.resume(store, { provider, all, by, refresh: () => refreshRepoBase(primary || root) });
         } catch (e) {
           if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
           console.error(e.message);
@@ -931,15 +933,13 @@ async function main() {
       const dir = stateDir(root);
       const quotaTargets = [];
       if (autoResumeOnQuota) {
-        const usage = readUsage(dir);
-        for (const t of profileProviders(ctx().config)) {
-          const s = quotaSettingsFor(ctx().config, t);
-          if (s.enabled && quotaCheck(ctx().config, usage, t, s.pausePercent, Date.now()).over) quotaTargets.push(t);
+        // A pause must work when the repository config cannot load (a rename not rolled out yet): only the quota check
+        // needs the config, so without it the pause is recorded unarmed, with a warning.
+        try {
+          quotaTargets.push(...overQuotaTargets(ctx().config, readUsage(dir)), ...heldQuotaTargets(dir, store));
+        } catch (e) {
+          console.error(`warning: quota auto-resume not armed: ${String(e.message).split("\n")[0]}`);
         }
-        const rejections = stateOf(dir).doc("quota-rejections").get({});
-        for (const [k, v] of Object.entries(rejections)) if (v?.retryAt > Date.now()) quotaTargets.push(k);
-        for (const r of listEngineRuns(dir).filter((x) => x.state === "suspended" && x.suspension?.pool)) quotaTargets.push(r.suspension.pool);
-        for (const e of store.runtime({ kind: "pause" }).filter((x) => x.by === "engine" && String(x.reason || "").startsWith("quota:") && x.provider)) quotaTargets.push(e.provider);
       }
       const scopedTargets = provider ? quotaTargets.filter((t) => t === provider || t.startsWith(`${provider}:`)) : quotaTargets;
       let res;
@@ -1267,9 +1267,8 @@ async function main() {
       return emit(cmd, () => v2.hold(store, sub, { ...timing(), reason: option("--reason"), by }));
     }
     case "work": {
-      // Pause or resume one issue and its PR: recorded here, carried out by the engine's next tick (engine/work.mjs).
       const { store, root } = v2ctx();
-      return emit(cmd, () => workCommand(store, stateDir(primaryRoot(root)), { sub, issue: argv[2], by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
+      return sub === "handback" ? process.exit(await handbackCli({ target: argv[2], flag, option, fail, ctx, dirOf: (config) => stateDir(primaryRoot(config.root)), env: process.env, login: () => ident.resolveGhLogin({ cwd: repoRoot() }), connectPaseo: paseoOrFail, print: console.log, errPrint: console.error, makeEngine: (paseo, config, gh, dir) => cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) }) })) : emit(cmd, () => workCommand(store, stateDir(primaryRoot(root)), { sub, issue: argv[2], by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
     }
     case "verdict": {
       const { gh, config } = ctx();

@@ -49,7 +49,7 @@ export const MANIFEST = {
   promote: e(["gh-write"], SUPERVISOR),
   hold: e(["state"], SUPERVISOR, { list: read, ls: read }),
   // The supervisor may pause one piece of work; only a maintainer resumes or closes it (engine/work.mjs).
-  work: e(["state"], SUPERVISOR, { resume: admin, close: admin }),
+  work: e(["state"], SUPERVISOR, { resume: admin, close: admin, handback: admin }),
   supervisor: e(["state"], SUPERVISOR, { start: e(["state", "gh-read"], SUPERVISOR), mode: admin, approve: admin, allow: admin, answer: admin, checkpoint: read, status: read, watch: read, say: e(["state"], SUPERVISOR) }),
   start: e(["state"], SUPERVISOR),
   // The maintainer's instruction to the bound implementer, through the engine's inbox. The command itself refuses any

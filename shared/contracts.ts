@@ -122,7 +122,8 @@ export const settingsSchema = z.object({
   // Set once the old ~/.config/apm/config.json was imported (or found absent); it is never read again.
   legacyImported: z.boolean().default(false),
   // New request (docs/design.md 6.9): the agent that drafts issues on this host, as a provider id and an optional
-  // model id; empty provider = the first one with a restricted mode, empty model = the provider's default.
+  // model id; empty provider = Automatic (the usable providers are ranked and tried in turn, server/intake.ts), empty model =
+  // the provider's default.
   requests: z.object({ provider: z.string().default(""), model: z.string().default("") }).prefault({}),
   // Agent statistics (docs/design.md 8.6): a checkout path per repository ("owner/name") that wins over the one found
   // from Paseo's workspaces. Not `stats`, which in a repository's config names stats.prices.
@@ -540,7 +541,7 @@ export const clearRequest = defineRpc({ name: "apm.request.clear", input: z.obje
 export const undoRequest = defineRpc({ name: "apm.request.undo", input: z.object({ requestId }), output: z.object({ number: z.number() }) });
 // Reopen after Undo: puts intake.state back; the agent stays archived.
 export const reopenRequest = defineRpc({ name: "apm.request.reopen", input: z.object({ requestId }), output: z.object({ number: z.number() }) });
-// The host's providers for Settings, Requests, and for the sheet's "no restricted mode" banner.
+// The host's providers for Settings, Default drafting agent, and for the sheet's "no restricted mode" banner.
 // usedPct: the highest usage window Paseo reports (null = unknown); suggested: the one the drafting agent would use now.
 export const providerOptionSchema = z.object({ id: z.string(), label: z.string(), mode: z.string().nullable(), available: z.boolean(), usedPct: z.number().nullable().default(null), suggested: z.boolean().default(false) });
 export const requestProviders = defineRpc({
@@ -590,6 +591,15 @@ export const WEBHOOK_EVENTS: readonly string[] = WATCHED_EVENT_LIST;
 export const webhookDirty = (saved: Settings["webhook"], draft: Settings["webhook"]): boolean =>
   saved.enabled !== draft.enabled || saved.host !== draft.host || saved.port !== draft.port || saved.path !== draft.path
   || saved.secret !== draft.secret || saved.publicUrl !== draft.publicUrl;
+// The default drafting agent choices of Settings (docs/design.md 2.4.2). Automatic stores an empty provider and model.
+export type DraftingPick = { kind: "automatic" } | { kind: "provider"; provider: string } | { kind: "model"; model: string };
+export const isAutomatic = (v: Settings["requests"]): boolean => !v.provider;
+// The stored value after a choice. A model never pins a provider: under Automatic a model pick leaves the value as it is.
+export function draftingChoice(value: Settings["requests"], pick: DraftingPick): Settings["requests"] {
+  if (pick.kind === "automatic") return { provider: "", model: "" };
+  if (pick.kind === "provider") return { provider: pick.provider, model: "" };
+  return value.provider ? { provider: value.provider, model: pick.model } : value;
+}
 // The fields the Board settings form edits.
 export type BoardDraft = Pick<Settings, "repos" | "ghUser" | "ghPath" | "requests" | "statsCheckouts" | "webhook" | "sidebar">;
 // True when the Board settings form differs from the saved settings. Checkout paths compare trimmed with empty ones

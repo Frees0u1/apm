@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boardSettingsDirty, settingsSchema, type BoardDraft } from "../shared/contracts.ts";
+import { boardSettingsDirty, draftingChoice, isAutomatic, settingsSchema, type BoardDraft } from "../shared/contracts.ts";
 import { menuPlacement } from "../client/tokens.ts";
 
 const saved: BoardDraft = settingsSchema.parse({ repos: ["a/b"], ghUser: "me", statsCheckouts: { "a/b": "/x" } });
@@ -55,6 +55,18 @@ test("menuPlacement: clamps inside the window", () => {
   assert.equal(p.left, 8);
   const q = menuPlacement({ x: 790, y: 100, width: 32, height: 32 }, menu, win);
   assert.equal(q.left, 592);
+});
+
+test("draftingChoice: Automatic stores an empty provider and model; a model never pins a provider (#933)", () => {
+  const pinned = { provider: "claude", model: "opus" };
+  assert.deepEqual(draftingChoice(pinned, { kind: "automatic" }), { provider: "", model: "" });
+  assert.equal(isAutomatic(draftingChoice(pinned, { kind: "automatic" })), true);
+  assert.deepEqual(draftingChoice(pinned, { kind: "provider", provider: "codex" }), { provider: "codex", model: "" });
+  assert.deepEqual(draftingChoice(pinned, { kind: "model", model: "sonnet" }), { provider: "claude", model: "sonnet" });
+  const auto = { provider: "", model: "" };
+  assert.deepEqual(draftingChoice(auto, { kind: "model", model: "sonnet" }), auto);
+  assert.deepEqual(draftingChoice(auto, { kind: "model", model: "" }), auto);
+  assert.equal(settingsSchema.parse({ requests: draftingChoice(pinned, { kind: "automatic" }) }).requests.provider, "");
 });
 
 test("menuPlacement: stays below when neither side fits", () => {

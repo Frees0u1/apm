@@ -208,22 +208,23 @@ export const GROUPS = [
   // ── Settings ─────────────────────────────────────────────────
   {
     view: "Settings", file: "Screen.tsx", component: "SettingsView",
-    controls: [["Pane tabs", "Settings pane"]],
+    controls: [["Pane tabs", "Settings pane"], ["Open About", "Open About"]],
   },
-  { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Account", "Account"], ["gh path", "gh path"], ["Rich sidebar", "Rich sidebar"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
+  { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Account", "Account"], ["gh path", "gh path"], ["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
   {
     view: "Webhook settings", file: "Screen.tsx", component: "WebhookSettings",
     controls: [
       ["Live updates", "Live updates"], ["Listen address", "Listen address"], ["Port", "Port"], ["Path", "Path"], ["Public URL", "Public URL"], ["Secret", "Secret"],
       ["Generate or replace secret", "{sure ? \"Replace the saved secret with a new one\" : \"Generate a new secret\"}"], ["Keep secret", "Keep the saved secret"], ["Copy secret", "Copy the secret"],
-      ["Webhook notifications", "Webhook notifications"], ["Copy setup command", "Copy the GitHub webhook setup command for "],
+      ["Copy setup command", "Copy the GitHub webhook setup command for "],
     ],
   },
   {
     view: "Request settings", file: "Screen.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", "{picking === \"model\" ? \"Model\" : \"Drafting agent\"}"]],
-    controls: [["Drafting agent", "Choose the drafting agent"], ["Drafting model", "Choose the drafting model"], ["Agent choice", "{x.label}"], ["Provider default", "Provider default"], ["Model choice", "{m.label}"]],
+    controls: [["Automatic", "Automatic"], ["Drafting agent", "Choose the drafting agent"], ["Drafting model", "Choose the drafting model"], ["Agent choice", "{x.label}"], ["Provider default", "Provider default"], ["Model choice", "{m.label}"]],
   },
-  { view: "Workflows", file: "Screen.tsx", component: "Workflows", controls: [["Open workflow", "Open "]] },
+  { view: "About", file: "About.tsx", component: "About", controls: [["Back", "Back to Settings"]] },
+  { view: "Workflows", file: "About.tsx", component: "Workflows", controls: [["Open workflow", "Open "]] },
   { view: "Repository field", file: "Screen.tsx", component: "RepoField", controls: [["Repositories", "{value.length ? `Repositories: ${value.join(\", \")}. Change` : \"Choose repositories\"}"]] },
   {
     view: "Repository picker", file: "Screen.tsx", component: "RepoPicker", sheets: [["Repository picker sheet", "Choose repositories"]],

@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { EXAMPLE_PATH, loadConfig } from "../workflow/lib/config.mjs";
 import { checkAll, explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
-import { checkoutBehindCheck } from "../workflow/lib/doctor.mjs";
+import { checkoutBehindCheck, runDoctor } from "../workflow/lib/doctor.mjs";
 import { configStore } from "../workflow/lib/config.mjs";
 import { stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
@@ -124,4 +124,89 @@ test("doctor repo.checkout: passes when up to date, on another branch, or withou
   assert.equal(checkoutBehindCheck(probe(), other).ok, true);
   const bare = behind({ origin: false });
   assert.equal(checkoutBehindCheck(probe(), bare).ok, true);
+});
+
+// A linked worktree whose own config is invalid for the installed code (a PR that changes the shared config), under a
+// recorded base that is valid.
+const prWorktree = (opts) => {
+  const root = behind(opts);
+  const tree = path.join(root, ".worktrees", "issue-1");
+  git(root, "worktree", "add", "-q", "-b", "agent/issue-1", tree);
+  write(tree, EXAMPLE_PATH, BASE.replace("notify: []", "notify: 3"));
+  return tree;
+};
+const doctorProbe = () => ({ run: (c) => (c === "git" ? { ok: true, out: "git version 2.45.0" } : c === "gh" ? { ok: true, out: "gh version 2.69.0" } : { ok: true, out: "1.0.0" }), which: () => "/usr/local/bin/x", whichAll: () => [], exists: () => false, read: () => null, listWorkflows: () => [] });
+const byId = (r, id) => r.find((x) => x.id === id);
+
+test("doctor: a linked worktree whose config is invalid for the installed code passes config from the recorded base, with a config.tree warning", () => {
+  const tree = prWorktree();
+  const r = runDoctor({ cwd: tree, offline: true, probe: doctorProbe() });
+  assert.equal(byId(r, "config").ok, true, byId(r, "config").detail);
+  assert.match(byId(r, "config").detail, /valid/);
+  const w = byId(r, "config.tree");
+  assert.equal(w.ok, false);
+  assert.equal(w.level, "warn");
+  assert.match(w.detail, /notify/);
+  assert.match(w.detail, /PR changes the shared config/);
+});
+
+test("doctor: labels are compared with the recorded base config in that worktree", () => {
+  const tree = prWorktree();
+  const names = loadConfig(tree, { fromBase: true }).labels.map((l) => ({ name: l.name, color: l.color, description: l.description }));
+  const gh = doctorProbe();
+  const probeOnline = { ...gh, run: (c, a) => (c === "gh" && a[0] === "api" ? (/labels/.test(a[1]) ? { ok: true, out: JSON.stringify([names]) } : { ok: true, out: "acme/x\tapp" }) : gh.run(c, a)) };
+  const r = runDoctor({ cwd: tree, offline: false, probe: probeOnline });
+  assert.equal(byId(r, "config").ok, true);
+  assert.equal(byId(r, "labels")?.ok, true, byId(r, "labels")?.detail);
+});
+
+test("doctor: without a recorded base, or with an unreadable one, an invalid tree config still fails config", () => {
+  const tree = prWorktree({ record: false });
+  const r = runDoctor({ cwd: tree, offline: true, probe: doctorProbe() });
+  assert.equal(byId(r, "config").ok, false);
+  const t2 = prWorktree();
+  writeRepoBase(stateDirOf(configStore(t2).slug), { branch: "main", sha: "0".repeat(40) });
+  assert.equal(byId(runDoctor({ cwd: t2, offline: true, probe: doctorProbe() }), "config").ok, false);
+});
+
+test("doctor: an unreadable recorded commit shows as a config.base warning, and the config line names the working tree", () => {
+  const t = prWorktree({ record: false });
+  fs.writeFileSync(path.join(t, EXAMPLE_PATH), BASE);
+  writeRepoBase(stateDirOf(configStore(t).slug), { branch: "main", sha: "0".repeat(40) });
+  const r = runDoctor({ cwd: t, offline: true, probe: doctorProbe() });
+  assert.match(byId(r, "config").detail, /working tree/);
+  assert.equal(byId(r, "config.base").level, "warn");
+});
+
+test("doctor: a recorded commit without the config file never counts the tree's file as the source", () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-layer-")));
+  git(root, "init", "-q", "-b", "main");
+  write(root, "README.md", "x");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "init");
+  git(root, "remote", "add", "origin", `https://github.com/acme/${path.basename(root)}.git`);
+  writeRepoBase(stateDirOf(`acme/${path.basename(root)}`), { branch: "main", sha: git(root, "rev-parse", "HEAD") });
+  useLocalProfile(root, { text: "report: {language: en}\n" });
+  const tree = path.join(root, ".worktrees", "issue-1");
+  git(root, "worktree", "add", "-q", "-b", "agent/issue-1", tree);
+  write(tree, EXAMPLE_PATH, BASE);
+  // The base has no repo layer, so the config is invalid; the tree's valid file does not rescue it.
+  assert.throws(() => loadConfig(tree, { fromBase: true }), /maintainers/);
+  assert.equal(byId(runDoctor({ cwd: tree, offline: true, probe: doctorProbe() }), "config").ok, false);
+});
+
+test("repo layer: a replace ref cannot swap the recorded commit's file", () => {
+  const root = behind();
+  const tip = git(root, "rev-parse", "refs/remotes/origin/main");
+  const tree = path.join(root, ".worktrees", "issue-1");
+  git(root, "worktree", "add", "-q", "-b", "agent/issue-1", tree);
+  const forged = commit(tree, withNotify("forged"), "widen");
+  git(tree, "replace", tip, forged);
+  const r = resolveConfig(configStore(root), { includeKit: false, runtime: false });
+  assert.deepEqual(r.config.notify, ["from-origin"]);
+});
+
+test("loadConfig without fromBase still reads the working tree in a linked worktree", () => {
+  const tree = prWorktree();
+  assert.throws(() => loadConfig(tree), /notify/);
 });

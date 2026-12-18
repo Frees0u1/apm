@@ -164,6 +164,12 @@ Work
   work resume <issue>                       continue it in the same workspace and branch (maintainer only; the supervisor never)
   work close <issue> --reason <text>        close it for good (maintainer only): stop its runs, close the PR and delete its
                                             branch, remove the worktree and workspace, close the issue as not planned
+  work handback <issue|pr> [--agent <id> | --no-agent] [--anyway] [--check [--json]]
+                                            give manual work back to APM (maintainer or their own session; no role): checks the
+                                            agent (--agent, or the calling session itself), the PR body's evidence (--anyway
+                                            goes on without it) and the state, then records the request; the engine binds the
+                                            agent, re-verifies a failed head, sets PendingReview and removes Manual. --check
+                                            writes nothing; with --json it prints { ok, agent, missing, state, actions, suggestions }
   supervisor mode [idle|copilot|autopilot] [--json]  show (no mode given; an agent session may) or switch the supervisor's mode, in force at once (no restart, no tick wait):
                                             idle: no agent, no event, no cost; copilot: it recommends, on the decision card,
                                             in the report language, and acts on nothing; autopilot: it acts unattended,
