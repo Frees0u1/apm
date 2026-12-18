@@ -84,6 +84,8 @@ test("capacity migrate: moves the value when the new key is unset, drops the old
   profile(store, "dropped", "dispatch:\n  maxImplementers: 9\n  capacity:\n    implementer: 3\n");
   profile(store, "clean", "dispatch:\n  capacity:\n    implementer: 1\n");
   store.use("moved", "alice");
+  const legacy = "dispatch:\n  maxImplementers: 8\n";
+  fs.writeFileSync(path.join(root, ".github", "apm.yml"), legacy);
   store.addRuntime({ kind: "pause", reason: "away", by: "alice" });
   fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries: [{ id: "o1", kind: "override", at: "2026-12-18T09:00:00Z", by: "alice", key: "dispatch.maxImplementers", value: 1 }, { id: "p1", kind: "pause", at: "2026-12-18T09:00:00Z", by: "alice" }] }));
   const plan = planCapacity(store);
@@ -107,6 +109,7 @@ test("capacity migrate: moves the value when the new key is unset, drops the old
   const backups = fs.readdirSync(store.profilesDir).filter((f) => f.includes(".bak-"));
   assert.deepEqual(backups.map((f) => f.split(".yml")[0]).sort(), ["dropped", "moved"]);
   assert.match(read(path.join(store.profilesDir, backups.find((f) => f.startsWith("moved")))), /maxImplementers: 2 # two/);
+  assert.equal(read(path.join(root, ".github", "apm.yml")), legacy, "the v1 file is never edited");
   assert.deepEqual(store.runtime().map((e) => e.id), ["p1"], "only the stale override is dropped");
   assert.equal(resolveConfig(store).errors.length, 0);
   assert.equal(loadConfig(store).dispatch.capacity.implementer, 2);

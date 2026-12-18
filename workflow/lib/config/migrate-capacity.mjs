@@ -1,6 +1,7 @@
 // apm-flow migrate, the implementer cap: `dispatch.maxImplementers` is `dispatch.capacity.implementer` now, with no
 // alias. The step moves the value when the new key is not set and drops the old key when it is. It covers every local
-// profile, `.github/apm.example.yml`, a legacy `.github/apm.yml` of this checkout and the runtime overrides. Comments
+// profile, `.github/apm.example.yml` and the runtime overrides. The legacy `.github/apm.yml` stays as it is: nothing
+// reads it, and the v1 import (migrate.mjs) moves the key when it copies the file into a profile. Comments
 // stay (YAML.parseDocument), each changed file but the tracked example keeps a `.bak-<stamp>` copy, and a second run
 // changes nothing.
 import fs from "node:fs";
@@ -38,7 +39,6 @@ export function planCapacity(store) {
   };
   for (const n of store.localProfiles()) add(store.profileFile(n), "profile");
   add(path.join(store.root, ".github", "apm.example.yml"), "example");
-  add(path.join(store.root, ".github", "apm.yml"), "legacy");
   let runtime = [];
   try {
     runtime = store.runtime({ kind: "override", includeExpired: true }).filter((e) => e.key === OLD_KEY).map((e) => ({ id: e.id, value: e.value }));
@@ -53,7 +53,7 @@ export const capacityIsEmpty = (p) => !p.files.length && !p.runtime.length;
 export function formatCapacity(plan, { applied = false } = {}) {
   const v = applied ? "" : "would ";
   const lines = [];
-  const rel = (c) => (c.kind === "profile" ? path.basename(c.file) : path.basename(c.file) === "apm.yml" ? ".github/apm.yml" : ".github/apm.example.yml");
+  const rel = (c) => (c.kind === "profile" ? path.basename(c.file) : ".github/apm.example.yml");
   for (const c of plan.files) lines.push(`${plan.repo}: ${v}${c.action === "move" ? "move dispatch.maxImplementers to dispatch.capacity.implementer" : "drop dispatch.maxImplementers (dispatch.capacity.implementer is set)"} in ${c.kind} ${rel(c)}${applied || c.kind === "example" ? "" : " (a backup is kept)"}`);
   for (const r of plan.runtime) lines.push(`${plan.repo}: ${v}drop the runtime override ${r.id} on dispatch.maxImplementers (value ${JSON.stringify(r.value)}); set dispatch.capacity.implementer with apm-flow override add if it is still needed`);
   if (capacityIsEmpty(plan)) lines.push(`${plan.repo}: nothing to migrate for the implementer cap`);
