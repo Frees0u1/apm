@@ -177,9 +177,9 @@ Comments by bots, non-maintainers, or agents are never signals. Rule 2 prevents 
 | **Approve** review on the head commit (section 3.1) | `approve` |
 | On a PR authored by a maintainer (GitHub forbids self-approval): a comment that is exactly `/approve`, newer than the head (first seen by the engine, or commit date without a snapshot) | `approve` |
 | Draft PR whose newest phase marker is `apm:design-review` is converted to Ready for review | `design-ok` (implement on the same PR) |
-
-The `design-ok` signal bears the time of the newest `apm:design-review` marker. The engine refuses an implementer `design-review` report on a PR that is no longer a draft, because that report would start a new `design-ok` turn. It asks the agent again to hand back `awaiting-approval` (or `needs-user`). A design-only issue with no code left hands back `awaiting-approval` on the same PR.
 | Any other text, Request changes review, or inline comment | `revise` |
+
+The engine refuses an implementer `design-review` report on a PR that is no longer a draft, because that report would start a new `design-ok` turn. It asks the agent again to hand back `awaiting-approval` (or `needs-user`). A design-only issue with no code left hands back `awaiting-approval` on the same PR.
 
 A `/approve` older than the head is stale and ignored. Feedback newer than the newest approval overrides it: the signal becomes `revise` and the engine does not merge ([merge.md](merge.md)). Agents never convert their own draft PRs to Ready for review and never approve. Before accepting a design draft, verify its rendered description: inline **Before** and **After** screenshots hosted on `pr-assets` (or GitHub attachments), no review-only screenshot files in the diff, and a Figma link or the reason there is none ([design-review.md](design-review.md) section 1). On the board, **Accept** (Reviews sheet) converts the draft to Ready for review at the head commit shown.
 

@@ -207,7 +207,14 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
           try {
             // An awaiting-approval handover also moves a PendingDesign target when the PR is no longer a draft: the
             // design was accepted (Ready for review) and nothing else moves it on.
-            const accepted = handover === "PendingReview" && pr && g.json("pr", "view", String(pr), "--json", "isDraft")?.isDraft === false;
+            let accepted = false;
+            if (handover === "PendingReview" && pr) {
+              try {
+                accepted = g.json("pr", "view", String(pr), "--json", "isDraft")?.isDraft === false;
+              } catch (e) {
+                ignore("without the draft state, only a Working target moves", e);
+              }
+            }
             const working = (n) => (g.json("api", `repos/{owner}/{repo}/issues/${n}`)?.labels || []).some((l) => {
               const name = l.name ?? l;
               return name === "Working" || (accepted && name === "PendingDesign");

@@ -1288,3 +1288,23 @@ test("publish: an awaiting-approval handover moves an accepted PendingDesign PR 
     assert.deepEqual(gh.prs[30].labels.map((l) => l.name), [expected]);
   }
 });
+
+test("publish: a failed draft-state read still moves a Working target to PendingReview", async (t) => {
+  const gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft: false, headRefOid: HEAD, labels: names(["Working"]) } } });
+  const json = gh.json.bind(gh);
+  gh.json = (...args) => {
+    if (args[0] === "pr" && args[1] === "view") throw new Error("gh: HTTP 502");
+    return args[0] === "api" && /issues\/30$/.test(args[1]) ? { labels: gh.prs[30].labels } : json(...args);
+  };
+  gh.setState = (n, states, to) => {
+    gh.gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/labels`, "-f", `labels[]=${to}`);
+    for (const l of gh.prs[n].labels.map((x) => x.name).filter((x) => states.includes(x) && x !== to)) gh.gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/${encodeURIComponent(l)}`);
+  };
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
+  const mem = memoryBackend();
+  const handle = mem.create({ labels: { "apm.run": "h2" }, idempotencyKey: "h2" });
+  const rep = { role: "implementer", issue: null, pr: 30, status: "awaiting-approval", next: "verify" };
+  await makePublisher({ config, gh, backends: { memory: mem } })({ run: "h2", role: "implementer", ref: { pr: 30 }, cwd: wt, backend: handle, result: extractReport(block(rep)).report, delivery: { text: block(rep) } });
+  assert.deepEqual(gh.prs[30].labels.map((l) => l.name), ["PendingReview"]);
+});
