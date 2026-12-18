@@ -220,6 +220,16 @@ The Log (wide screens) and the track show the events of the range. The range sta
 
 A frame read takes seconds. The tab runs one read at a time. The line shows the newest frame that loaded, so at 4× and 16× some frames do not show. The knob, the label and the Log keep the pace. A failed frame read keeps the frame on screen under the banner. **Retry** reads again. The live line keeps updating while you replay.
 
+<picture>
+  <img alt="Agents tab on a wide screen in replay: station plates on the left, one lane for each work item with stamps at each station, the control booth above, and the replay console below" src="design/agents-replay-wide.png">
+</picture>
+
+<picture>
+  <img alt="Agents tab on a phone in replay: the Engine booth, three item lanes down through the five stations, the Shipped count, and the track with Play, Next event and the speed button" src="design/agents-replay-phone.png">
+</picture>
+
+The pictures for the live, empty and error states are `design/agents-live-wide.png`, `design/agents-empty-wide.png` and `design/agents-error-wide.png`, each also in `-phone`. `npm run screenshots -- --views agents` makes them.
+
 ### Agent statistics
 
 The **Stats** segment shows delivery for one repository over **7 days** (default), **30 days** or **All time**: four KPI tiles (**Merged PRs**, **Median cycle time**, **First-pass verifier**, **Reviewer findings**) with a trend line and the change against the window before, one estimated cost and one token figure, a **Permission requests** flow chart (how many requests the rules allowed or denied, and how the escalated ones ended: autopilot, you, or a later rule), and a **By agent** table (PRs, merged, revise rounds, median time, cost, tokens per agent profile). Delivery figures need a time window, so **All time** shows only cost and tokens. Expanded PR summaries end with an **Agents** section for that PR and its linked issue.
