@@ -2,7 +2,10 @@
 // The primary checkout reads the repository config from this commit, not from a ref: remote-tracking refs live in the
 // git directory every linked worktree shares, so an implementer's `git fetch . HEAD:refs/remotes/origin/main` could
 // move one and make its own branch the trusted config. The state directory is not writable from a worktree.
+import { execFileSync } from "node:child_process";
 import { stateOf } from "../engine/state/index.mjs";
+import { makeGh } from "../github.mjs";
+import { repoSlug, stateDir } from "../state.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 
@@ -19,3 +22,22 @@ export function readRepoBase(dirOrState) {
 export function writeRepoBase(dirOrState, { branch, sha }) {
   stateOf(dirOrState).doc("repo-base").set({ branch, sha, at: new Date().toISOString() });
 }
+
+// Record the current default-branch commit of `origin`, for the maintainer commands that run after a rename
+// (migrate --apply, resume). Only the commit this fetch brings is recorded, never a remote-tracking ref (see above).
+// `gh` names the default branch (default: the repository's own client; none without a GitHub origin, so "main").
+// Never throws: { branch, sha } or { error }, and the previous record stays on an error.
+export function refreshRepoBase(root, dirOrState = stateDir(root), { gh = repoSlug(root).startsWith("local/") ? null : makeGh(root) } = {}) {
+  try {
+    const branch = gh?.defaultBranch?.() || "main";
+    const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    git("fetch", "--quiet", "origin", branch);
+    const sha = git("rev-parse", "FETCH_HEAD^{commit}");
+    writeRepoBase(dirOrState, { branch, sha });
+    return { branch, sha };
+  } catch (e) {
+    return { error: String(e?.stderr || e?.message || e).trim().split("\n")[0] };
+  }
+}
+
+export const describeRefresh = (r) => (r.error ? `warning: the default branch could not be recorded (${r.error}); the engine keeps the previous record` : `recorded origin/${r.branch}@${r.sha.slice(0, 12)} as the base of the repository config`);

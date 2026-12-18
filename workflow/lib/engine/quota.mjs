@@ -147,6 +147,20 @@ export function usageProviderStatus(config, usage, now = Date.now()) {
 // Every provider the active profile uses, for any role.
 export const profileProviders = (config) => [...new Set(DISPATCH_ROLES.flatMap((r) => roleProviders(config, r)))];
 
+// The targets `apm-flow pause` arms for automatic resume besides the usage windows: recorded rejections still in
+// force, suspended runs' pools and the engine's own quota pauses of providers.
+export const heldQuotaTargets = (dir, store) => [
+  ...Object.entries(stateOf(dir).doc("quota-rejections").get({})).filter(([, v]) => v?.retryAt > Date.now()).map(([k]) => k),
+  ...listRuns(dir).filter((x) => x.state === "suspended" && x.suspension?.pool).map((r) => r.suspension.pool),
+  ...store.runtime({ kind: "pause" }).filter((x) => x.by === "engine" && String(x.reason || "").startsWith("quota:") && x.provider).map((e) => e.provider),
+];
+
+// The targets of the profile whose usage window is at its pause threshold now.
+export const overQuotaTargets = (config, usage, now = Date.now()) => profileProviders(config).filter((t) => {
+  const s = quotaSettingsFor(config, t);
+  return s.enabled && quotaCheck(config, usage, t, s.pausePercent, now).over;
+});
+
 const isQuotaPause = (e, target) => e.kind === "pause" && e.provider === target && e.by === "engine" && String(e.reason || "").startsWith(QUOTA_REASON);
 
 // Writes and clears the engine's quota pauses from a usage report. Returns [{ provider, action: "pause"|"clear",

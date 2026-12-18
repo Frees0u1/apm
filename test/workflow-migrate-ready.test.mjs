@@ -2,12 +2,14 @@
 // error, and the permission rule. Everything runs on a temporary config home and state directory; the gh client is an
 // in-memory fake, so nothing reaches GitHub.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { migrate } from "../workflow/lib/config/commands.mjs";
 import { configTargets, formatReady, planReady, readyIsEmpty, stateTargets } from "../workflow/lib/config/migrate-ready.mjs";
+import { readRepoBase, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { validateConfig } from "../workflow/lib/config.mjs";
 import { bindAgent, beginTurn, readBinding } from "../workflow/lib/engine/implementers.mjs";
@@ -397,4 +399,46 @@ test("review 11: the dry run names the open PRs whose branch still has the old e
   const out = run(fx).out;
   assert.match(out, /branch still has the old .*#21 \(agent\/issue-21\)/);
   assert.doesNotMatch(out, /#22/);
+});
+
+// A git origin for the fixture's checkout (a local bare repository), with the example file merged on its default branch.
+function withOrigin(t, fx) {
+  const g = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const origin = tmp(t, "apm-ready-origin-");
+  g(origin, "init", "-q", "--bare", "-b", "main");
+  g(fx.root, "init", "-q", "-b", "main");
+  g(fx.root, "remote", "add", "origin", origin);
+  g(fx.root, "add", "-A");
+  g(fx.root, "commit", "-qm", "old example");
+  g(fx.root, "push", "-q", "origin", "main");
+  const old = g(fx.root, "rev-parse", "HEAD");
+  writeRepoBase(fx.dir, { branch: "main", sha: old });
+  fx.gh.defaultBranch = () => "main";
+  return { g, old };
+}
+
+test("AC-2, AC-7: after --apply the recorded base is the default branch's tip; a later resume keeps it moving", (t) => {
+  const fx = fixture(t);
+  const { g, old } = withOrigin(t, fx);
+  fx.pause();
+  // The renamed example file is merged on the default branch (here: pushed from another clone) after the record was made.
+  const other = tmp(t, "apm-ready-other-");
+  g(other, "clone", "-q", g(fx.root, "remote", "get-url", "origin"), ".");
+  fs.writeFileSync(path.join(other, ".github", "apm.example.yml"), fs.readFileSync(path.join(other, ".github", "apm.example.yml"), "utf8").replaceAll(OLD, "Ready"));
+  g(other, "commit", "-qam", "rename");
+  g(other, "push", "-q", "origin", "main");
+  const tip = g(other, "rev-parse", "HEAD");
+  assert.equal(readRepoBase(fx.dir).sha, old);
+  const out = run(fx, { apply: true, by: "alice" }).out;
+  assert.match(out, new RegExp(`acme/widgets: recorded origin/main@${tip.slice(0, 12)}`));
+  assert.deepEqual(readRepoBase(fx.dir), { branch: "main", sha: tip });
+});
+
+test("AC-2: a fetch that fails is a warning, and the migration still counts as done", (t) => {
+  const fx = fixture(t);
+  fx.pause();
+  const out = run(fx, { apply: true, by: "alice" }).out;
+  assert.match(out, /acme\/widgets: warning: the default branch could not be recorded/);
+  assert.match(out, /Next: apm-flow doctor/);
+  assert.equal(readRepoBase(fx.dir), null);
 });
