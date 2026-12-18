@@ -65,8 +65,9 @@ function startLoginRead(key: string, settings: Pick<Settings, "ghUser" | "ghPath
   loginRead = mine;
   const done = () => { if (loginRead === mine) loginRead = null; };
   promise.then((login) => {
+    // Only the newest read fills the entry: a slower read for older settings must not push out the current key's login.
+    if (loginRead === mine) loginHit = { key, at: Date.now(), login };
     done();
-    loginHit = { key, at: Date.now(), login };
   }, (e: Error) => {
     done();
     // Signed out: the last login is no longer true, so the next call reports it. Other failures keep it and retry on the next call.

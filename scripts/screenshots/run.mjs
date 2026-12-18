@@ -30,7 +30,7 @@ const wanted = list(args.sizes, "wide,phone");
 // accessible name contains the text (a row that opens a sheet) and the files get a -open suffix.
 const height = args.height ? Number(args.height) : null;
 const openText = args.open ?? null;
-// --scenarios loading,empty,error,onboarding,signedout renders those states instead of the happy path (files are <scenario>-<view>-...).
+// --scenarios loading,login,empty,error,onboarding,signedout renders those states instead of the happy path (files are <scenario>-<view>-...).
 const scenarios = list(args.scenarios, "");
 // The agents view is the Agents tab prototype (agents-harness.tsx), one picture per --states entry (default all),
 // named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own, not a tab of the board.

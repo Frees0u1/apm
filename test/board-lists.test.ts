@@ -146,6 +146,28 @@ test("concurrent callers share one login read; a changed ghPath does not return 
   assert.equal(await cachedLogin(), "erin");
 });
 
+test("a slower login read for older settings does not replace the newer one", async () => {
+  const t = rig();
+  const other = path.join(t.dir, "gh2");
+  fs.copyFileSync(path.join(t.dir, "gh"), other);
+  fs.chmodSync(other, 0o755);
+  const first = t.values.ghPath;
+  t.hold("hold.1");
+  const slow = cachedLogin();
+  await until("the first read", () => t.calls().length === 1);
+  t.values.ghPath = other;
+  t.put("login", "bob");
+  assert.equal(await cachedLogin(), "bob");
+  t.release("hold.1");
+  await until("the slow read to end", () => t.done(1));
+  await pause(50);
+  await slow;
+  const asked = t.calls().length;
+  assert.equal(await cachedLogin(), "bob", "the current settings still have their login");
+  assert.equal(t.calls().length, asked, "and it came from the cache");
+  assert.notEqual(first, other);
+});
+
 test("a background refresh that fails as signed out drops the login; another failure keeps it and tries again (AC-4)", async () => {
   const t = rig();
   clock();

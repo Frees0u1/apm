@@ -7,13 +7,14 @@ import { useState, type ReactNode } from "react";
 import { RefreshControl, Text, View, type TextStyle } from "react-native";
 import {
   agentStats, longerWindow, statsCheckouts, tokenTotal, WINDOW_TEXT,
-  type AgentStats, type DeliveryStats, type StatsRow, type StatsWindow,
+  type AgentStats, type DeliveryStats, type PermissionFlow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
 import { useUserRefresh } from "./refresh";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format";
 import { Banner, Btn, Empty, MONO, msg, SettingGroup, SettingInput, SettingRow, Segmented, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
+import { flowPercent, flowSummary, layoutFlow, ribbonPath } from "./permission-flow";
 import { kpiScaled, kpis, kpiText, statsState, trendPath, type Kpi } from "./stats-kpis";
 import { optical, radius, space, type } from "./tokens";
 
@@ -104,6 +105,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
               <Empty title="Delivery figures are not available" text="The apm-flow on this host is older than the board and prints none. Update it to see merged PRs and cycle time." />
             ) : <TileSkeletons />}
             {shown ? <Totals data={shown} /> : null}
+            {shown?.permissions?.flow ? <PermissionFlowChart flow={shown.permissions.flow} /> : null}
             {delivery ? <AgentTable rows={delivery.byAgent} /> : loading ? <Skeleton h={132} r={radius.panel} /> : null}
             {shown ? <Note unpriced={shown.unpriced} /> : null}
           </View>
@@ -210,6 +212,63 @@ function Totals({ data }: { data: AgentStats }) {
           <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
         </View>
       ))}
+    </View>
+  );
+}
+
+/* ---------- Permission flow ---------- */
+
+const FLOW_NODE_W = 8;
+const FLOW_GAP = 12;
+const FLOW_MIN_H = 4;
+const FLOW_LINE = type.meta.lineHeight;
+
+// Where permission requests ended: a Sankey of the window's requests (docs/design.md 8.3). Ribbons are inline SVG through
+// the host Icon, clipped to their box like Trend; the labels are Text beside each node, the last column's right of the chart.
+function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
+  const { c, compact } = useUi();
+  const [width, setWidth] = useState(0);
+  const tone = { allow: c.statusSuccess, deny: c.statusDanger, ask: c.statusWarning, neutral: c.foregroundMuted };
+  const labelW = compact ? 150 : 210;
+  // On a phone the first column is close to the second and has no label (the heading gives the total).
+  const cols: [number, number, number, number] = compact ? [0, 0.12, 0.55, 1] : [0, 1 / 3, 2 / 3, 1];
+  const w = Math.max(0, width - labelW);
+  const layout = w > 0 ? layoutFlow(flow, { width: w, plot: compact ? 150 : 200, nodeW: FLOW_NODE_W, gap: FLOW_GAP, minH: FLOW_MIN_H, cols }) : null;
+  const H = layout ? Math.ceil(layout.height) : 0;
+  const at = new Map((layout?.nodes ?? []).map((n) => [n.id, n]));
+  const ribbons = (layout?.links ?? []).map((l) => `<path d="${ribbonPath(l, at.get(l.from)!, at.get(l.to)!, FLOW_NODE_W)}" fill="${tone[l.tone]}" fill-opacity="0.28"/>`).join("");
+  const bars = (layout?.nodes ?? []).map((n) => `<rect x="${n.x}" y="${n.y}" width="${FLOW_NODE_W}" height="${n.h}" rx="2" fill="${tone[n.tone]}"/>`).join("");
+  const svg = layout ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${H}" preserveAspectRatio="xMidYMid meet">${ribbons}${bars}</svg>` : "";
+  return (
+    <View style={{ gap: space[2] }}>
+      <Text accessibilityRole="header" style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{compact ? `Permission requests · ${flow.requests}` : "Permission requests"}</Text>
+      <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel, padding: compact ? space[3] : space[4] }}>
+        {flow.requests === 0 ? (
+          <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No permission requests in this window.</Text>
+        ) : (
+          <View accessible accessibilityLabel={flowSummary(flow)} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} style={{ width: "100%", height: H || undefined, minHeight: 1 }}>
+            {layout ? (
+              <>
+                <View style={{ position: "absolute", left: 0, top: 0, width: w, height: H, overflow: "hidden", alignItems: "center", justifyContent: "center" }}>
+                  <Icon icon={{ svg }} size={w} />
+                </View>
+                {layout.nodes.filter((n) => !(compact && n.col === 0)).map((n) => {
+                  const last = n.col === 3;
+                  // A label above the third column's first node has nothing to its right but ribbons, so it may run on to the last column.
+                  const next = n.col < 2 && n.y + n.h / 2 + FLOW_LINE / 2 <= (at.get("escalated")?.y ?? 0) ? 1 : cols[n.col + 1] ?? 1;
+                  return (
+                    <View key={n.id} style={{ position: "absolute", left: n.x + FLOW_NODE_W + space[1], top: n.y + n.h / 2 - FLOW_LINE / 2, width: last ? labelW - FLOW_NODE_W - space[1] : (next - cols[n.col]) * (w - FLOW_NODE_W) - FLOW_NODE_W - space[2], flexDirection: "row", gap: space[1], alignItems: "center" }}>
+                      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted }}>{n.label}</Text>
+                      <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{n.value}</Text>
+                      <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted, fontVariant: TABULAR }}>{flowPercent(n.value, flow.requests)}</Text>
+                    </View>
+                  );
+                })}
+              </>
+            ) : null}
+          </View>
+        )}
+      </View>
     </View>
   );
 }

@@ -390,6 +390,7 @@ export function retryStall(engine, stall, { by, key, cause, why = null, now = en
         key, kind, source: "engine", pr: stall.pr ?? null,
         text: `Issue #${stall.issue} was Working on GitHub with no agent on it; ${why ?? `${by} asked to go on`}: continue it from its current GitHub state.`,
       }, now);
+      approveReplacement(state, stall.issue, by, now); // the maintainer's retry is consent to a new agent
       return [];
     default:
       clearStall(state, stall.key, now, `retry by ${by}`);

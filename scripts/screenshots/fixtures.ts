@@ -53,6 +53,11 @@ function statsFixture() {
     })(),
     permissions: {
       from: "2026-12-04T00:00:00Z", total: rate(120, 18, 29, 9),
+      // 101 whitelist + 1 blacklist + 18 escalated; every end node of the chart has requests.
+      flow: {
+        requests: 120, whitelist: 101, blacklist: 1, escalated: 18, autopilot: 4,
+        human: { once: 5, always: 2, denied: 1, answered: 1, advance: 1 }, later: { allowed: 1, denied: 0 }, unrecorded: { closed: 2, open: 1 },
+      },
       byDay: [{ day: "2026-12-10", ...rate(70, 8, 15, 4) }, { day: "2026-12-11", ...rate(50, 10, 14, 5) }],
       byRole: [{ role: "implementer", ...rate(80, 12, 14, 6) }, { role: "verifier", ...rate(40, 6, 9, 3) }],
       top: [{ command: "git push", count: 6, example: "git push origin agent/issue-203" }, { command: "gh api", count: 4, example: "gh api repos/acme/widgets/pulls" }],
@@ -61,9 +66,10 @@ function statsFixture() {
 }
 
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
-// quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
+// login (the gh login read never answers, the board reads do), login-slow (it answers after LOGIN_DELAY_MS), quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
+export const LOGIN_DELAY_MS = 3000;
 export const REPO2 = "acme/docs-site";
 export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : scenario === "repos" ? [REPO, REPO2] : [REPO] });
 const out = {
@@ -296,6 +302,8 @@ export const fixtureFor = (method: string): unknown => {
   if (scenario === "error" && board(method)) throw new Error("GitHub returned 502");
   if (scenario === "empty" && method === boardIssues.name) return { ...(out[method] as object), issues: [] };
   if (scenario === "empty" && method === boardPrs.name) return { ...(out[method] as object), prs: [] };
+  if (scenario === "login" && method === whoami.name) return new Promise(() => {});
+  if (scenario === "login-slow" && method === whoami.name) return new Promise((resolve) => setTimeout(() => resolve(out[method]), LOGIN_DELAY_MS));
   if (scenario === "signedout" && method === whoami.name) return { user: null, error: null };
   return out[method];
 };
