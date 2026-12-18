@@ -8,6 +8,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
+import { recordVersion } from "../workflow/lib/engine/recovery.mjs";
 import { codexOutputSchema, createLauncher, issueOfPr, promptHashes, queueStart, rolePrompt, startJob, verifierRules, worktreeFor } from "../workflow/lib/engine/launcher.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
@@ -207,6 +208,17 @@ test("a new implementer run records the engine and prompt version, and no prompt
   assert.deepEqual(Object.keys(experimentVersion).sort(), ["commit", "layout", "preflight", "template", "version"]);
   for (const key of ["template", "layout", "preflight"]) assert.match(experimentVersion[key], /^[0-9a-f]{16}$/);
   assert.doesNotMatch(JSON.stringify(experimentVersion), /apm-work-issue|issue #12|\//);
+});
+
+test("a prompt rebuilt later (a held or resumed run) records the version it was built from", async (t) => {
+  const { dir, engine } = engineFor(t);
+  queueStart(dir, startJob({ role: "implementer", target: "12" }));
+  const started = (await tick(engine)).started[0].run;
+  const run = runs.readRun(dir, started);
+  assert.equal(recordVersion(engine, run, { prompt: "x" }, 1), run, "a build without a version leaves the record alone");
+  const newer = { ...run.experimentVersion, commit: "newer00", template: "0123456789abcdef" };
+  recordVersion(engine, run, { experimentVersion: newer }, 2);
+  assert.deepEqual(runs.readRun(dir, started).experimentVersion, newer);
 });
 
 test("engine: a queued start is admitted and launched on the next tick, with labels, title and the run's prompt", async (t) => {

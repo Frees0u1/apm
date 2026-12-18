@@ -63,7 +63,7 @@ import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests, noteBypass, reconcileBoundSessions } from "./permissions.mjs";
 export { noteBypass };
 import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
-import { alignMode, dispatchContinuation, doctorRetryJob, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
+import { alignMode, dispatchContinuation, doctorRetryJob, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recordVersion, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
 import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { pinWorktree, recordReused } from "./worktree-start.mjs";
@@ -486,7 +486,7 @@ export async function launch(engine, job, decision, snap = null, { rateLimited =
   try {
     if (turnOf) ({ job, record } = prepareImplementerTurn(engine.state, job, record, phase, targetPr?.headRefOid, engine.config, now));
     const built = await engine.launcher.build(job, decision, record);
-    if (built.experimentVersion) record = updateRun(engineState(engine), record.run, { experimentVersion: built.experimentVersion }, now);
+    record = recordVersion(engine, record, built, now);
     if (turnOf) return await launchTurn(engine, job, decision, record, built, backend);
     const policy = sessionPolicy(engine.config, decision, record.role);
     const provenance = { sessionPolicy: policy, worktreeKey: built.worktreeKey ?? null };
@@ -572,7 +572,7 @@ async function sendToBound(engine, record, job, b, prior, backend) {
 // A create intent survives both a lost reply and a daemon restart. The original run id remains the backend key.
 async function createAgent(engine, run, backend, built) {
   const { job, decision } = run.startIntent;
-  built ??= await engine.launcher.build(job, decision, run);
+  run = recordVersion(engine, run, built ??= await engine.launcher.build(job, decision, run), engine.now());
   ({ run, built } = pinWorktree(engine, run, built));
   if (run.state === "cancelled") return run; // the primary checkout holds the issue branch: stalled, no agent
   // Handoff: a retry on the same backend carries the previous run's conversation via forkContext (Paseo's buildAgentForkContext).

@@ -190,18 +190,19 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
     if (!strata.has(key)) strata.set(key, emptyGroups());
     const totals = [...counters(groups, handover, layout), ...counters(strata.get(key), handover, layout)];
     const deadline = time(first) + FOLLOW_UP_MS;
+    const merge = merges.get(issue);
+    const merged = merge?.at >= time(first) && merge.at <= deadline;
+    const end = merged ? merge.at : deadline;
+    const eligible = impl.filter((r) => time(r) <= end);
     for (const counts of totals) {
       counts.enrolled++;
-      addVersions(counts, impl);
+      // Versions come from the issue's own window and arms only: a later turn (a reopened issue) is not part of the study.
+      addVersions(counts, eligible.filter((r) => handoverArm(r) === handover && layoutArm(r) === layout));
     }
     if (deadline > now) {
       for (const counts of totals) counts.pending++;
       continue;
     }
-    const merge = merges.get(issue);
-    const merged = merge?.at >= time(first) && merge.at <= deadline;
-    const end = merged ? merge.at : deadline;
-    const eligible = impl.filter((r) => time(r) <= end);
     if (eligible.some((r) => handoverArm(r) !== handover || layoutArm(r) !== layout)) {
       for (const counts of totals) counts.mixed++;
       continue;

@@ -184,6 +184,21 @@ test("the report lists versions per arm, warns when the preflight text changes, 
   assert.deepEqual(report.arms.control.versions.commits, []);
 });
 
+test("versions come from the issue's own window and arms: a turn after the window raises no warning", () => {
+  const treatment = { ...handoverAssignment("acme/project", 1), arm: "preflight" };
+  const layout = { ...layoutAssignment("acme/project", 1), arm: "control" };
+  const version = (preflight) => ({ commit: "abc1234", version: "1.0.0", template: "t1", layout: "l1", preflight });
+  const extra = { promptLayoutExperiment: layout };
+  const runs = [
+    makeRun("a", 1, 1, "implement", treatment, { ...extra, experimentVersion: version("p1") }),
+    makeRun("late", 1, 9, "revise", treatment, { ...extra, experimentVersion: version("p2") }),
+    makeRun("other-arm", 1, 2, "revise", { ...treatment, arm: "control" }, { ...extra, experimentVersion: version("p3") }),
+  ];
+  const report = handoverReport(runs, [], [], { now: Date.parse(day(20)) });
+  assert.deepEqual(report.warnings, []);
+  assert.deepEqual(report.arms.preflight.versions.preflights, ["p1"]);
+});
+
 test("the follow-up window is 48 hours: pending before, mature at the deadline, merged only inside it", () => {
   const control = { ...handoverAssignment("acme/project", 1), arm: "control" };
   const start = base;
