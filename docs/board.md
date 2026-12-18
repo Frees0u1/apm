@@ -79,6 +79,8 @@ The board adds one entry to the Paseo sidebar. Settings → Board → **Sidebar*
 
 Cost: the entry stays mounted, so rich mode reads `engine panel` for every board repository every 10 s, also while the board is closed. The read is the one the open board shares (cached for 3 s). It makes no GitHub request. Lite never reads.
 
+First content: the server keeps the last good panel read of each repository (a read without an error). A new subscription, on the open board or in the sidebar, gets it at once when it ended at most 10 minutes ago, and then gets the fresh read. An equal event is not pushed twice. A failed read is never kept, and a write to the repository drops the last read (also one that was still running), so an answered card does not come back. The rich sidebar pushes from the last reads only when every repository has a usable one; otherwise it waits for the fresh reads. After a plugin restart nothing is kept, so the first subscription waits as before.
+
 ### Live updates and notifications (webhook)
 
 The board polls GitHub every minute by default. Turn on **Live updates** in Settings → Board to listen on this host (default `127.0.0.1:8787`, path `/apm/webhook`) for signed GitHub deliveries (`X-Hub-Signature-256`; unsigned deliveries return `401`).
