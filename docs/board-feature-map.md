@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-87 views, 292 sites.
+85 views, 289 sites.
 
 ## Board
 
@@ -365,31 +365,14 @@ Component `Thumb` in `client/images.tsx`.
 |---|---|
 | Image thumbnails › Remove image | control |
 
-## Toolbar status
+## Supervisor outbox
 
-Component `CompactSheet` in `client/ToolbarStatus.tsx`.
-
-| Name | Kind |
-|---|---|
-| Status sheet | view |
-| Toolbar status › Status button | control |
-
-## Status row
-
-Component `StatusRow` in `client/ToolbarStatus.tsx`.
+Component `SupervisorOutbox` in `client/SupervisorOutbox.tsx`.
 
 | Name | Kind |
 |---|---|
-| Status row › APM engine | control |
-
-## Engine chip
-
-Component `EngineChip` in `client/Apm.tsx`.
-
-| Name | Kind |
-|---|---|
-| Engine chip › APM status | control |
-| Engine chip › APM engine | control |
+| Outbox sheet | view |
+| Supervisor outbox › Outbox button | control |
 
 ## APM row
 

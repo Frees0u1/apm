@@ -138,7 +138,7 @@ The broker queues a `permission` signal for each request it leaves pending. A ma
 
 **Panel.** The panel gives each decision `notifySupervisor`. It is `false` for a decision that the engine does not brief to the supervisor, such as the weekly-quota prompt. The board counts only the decisions with `notifySupervisor` not `false` as `openDecisions`. The engine state `supervisor-missing` (the board shows "Supervisor missing") means that no supervisor agent is online while the mode is not `idle` and either at least one such decision is open or the mode is `autopilot` (`shared/panel.ts`).
 
-**Status.** `apm-flow supervisor say --now <text> --stuck <text> --needs <text>` records the supervisor status for the maintainer in `narrative.json`. All three parts are required. The board's APM panel shows it. The brief asks for one after each wake.
+**Status.** `apm-flow supervisor say --now <text> --stuck <text> --needs <text>` records the supervisor status for the maintainer in `narrative.json`. All three parts are required. The board's APM panel shows it. The brief asks for one after each wake. The engine also adds the message to the outbox, the state doc `supervisor-outbox.json`: the newest 50 messages, newest first, written after `narrative.json` so a failed append cannot lose the latest status. A missing or malformed doc reads as an empty list. `engine panel --json` gives the list as `outbox`, and the board's toolbar **Outbox** shows it.
 
 ## 7. Relay
 
