@@ -207,10 +207,21 @@ export const KEEP_MS = 60 * 60_000;
 
 // { v: 1, providers: { <paseo id>: { fetchedAt, windows: { <window id>: [{ at, usedPercent }] } } } }; a missing or
 // corrupt doc reads as empty.
+// The valid samples of one window's stored list (anything else, a malformed entry or a non-list, is dropped).
+const validSamples = (list) => (Array.isArray(list) ? list.filter((s) => Number.isFinite(s?.at) && typeof s.usedPercent === "number" && Number.isFinite(s.usedPercent)) : []);
+
 export function readUsageHistory(dir) {
   try {
     const doc = stateOf(dir).doc("usage-history").get(null);
-    return doc && doc.v === 1 && doc.providers && typeof doc.providers === "object" ? doc : { v: 1, providers: {} };
+    if (!(doc && doc.v === 1 && doc.providers && typeof doc.providers === "object")) return { v: 1, providers: {} };
+    const providers = {};
+    for (const [id, p] of Object.entries(doc.providers)) {
+      if (!p || typeof p !== "object" || !p.windows || typeof p.windows !== "object") continue;
+      const windows = {};
+      for (const [wid, list] of Object.entries(p.windows)) windows[wid] = validSamples(list);
+      providers[id] = { ...p, windows };
+    }
+    return { v: 1, providers };
   } catch (e) {
     ignore("an unreadable usage history reads as empty", e);
     return { v: 1, providers: {} };
@@ -228,7 +239,7 @@ export function recordUsageHistory(state, usage, now = Date.now()) {
     const fetched = Date.parse(u?.fetchedAt);
     const windows = {};
     for (const [wid, list] of Object.entries(prev?.windows || {})) {
-      const kept = Array.isArray(list) ? list.filter((s) => Number.isFinite(s?.at) && typeof s.usedPercent === "number" && s.at > now - KEEP_MS) : [];
+      const kept = list.filter((s) => s.at > now - KEEP_MS);
       if (kept.length) windows[wid] = kept;
     }
     const isNew = Number.isFinite(fetched) && u.fetchedAt !== prev?.fetchedAt && u.status !== "unavailable" && u.status !== "error";

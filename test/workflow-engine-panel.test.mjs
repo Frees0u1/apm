@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { providerSchema } from "../shared/panel.ts";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { kitDefaults } from "../shared/config-schema.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
@@ -210,6 +211,11 @@ test("panel: a provider over its quota gate reports what admission sees, from Pa
   writeJson(path.join(dir, "usage-history.json"), { v: 1, providers: { "codebuddy-code": { fetchedAt: new Date(T0).toISOString(), windows: { "5h": history, other: [{ at: T0, usedPercent: 1 }] } } } });
   const withHistory = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy");
   assert.deepEqual(withHistory.quota.windows[0].history, history);
+  // A malformed sample or window is dropped, so the panel still parses (server/apm.ts parses it whole).
+  writeJson(path.join(dir, "usage-history.json"), { v: 1, providers: { "codebuddy-code": { fetchedAt: null, windows: { "5h": [history[1], { at: "2026-12-06T10:00:00Z", usedPercent: 5 }, { at: T0, usedPercent: null }, null], other: { at: T0 } } } } });
+  const malformed = panelState({ config: cfg, dir, store, now: T0 });
+  assert.deepEqual(malformed.providers.find((x) => x.name === "codebuddy").quota.windows[0].history, [history[1]]);
+  assert.doesNotThrow(() => providerSchema.parse(malformed.providers.find((x) => x.name === "codebuddy")));
   // A corrupt history reads as empty.
   fs.writeFileSync(path.join(dir, "usage-history.json"), "{not json");
   assert.deepEqual(panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").quota.windows[0].history, []);
