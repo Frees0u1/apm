@@ -134,9 +134,23 @@ else {
   run("npm", ["ci", "--include=dev", "--ignore-scripts"], staging);
 }
 
+const cliOf = (dir) => path.join(dir, "bin", "apm-flow.mjs");
+// The config check, before anything changes: the new code validates the config here, so a key that `main` made
+// invalid stops the update now ("nothing was changed"), not after the CLI and skills are swapped. `labels sync` is
+// idempotent and is the command that reads the config first.
+if (pluginOn) {
+  console.log("$ apm-flow labels sync (staged copy: config check, nothing else changes)");
+  if (!dry) {
+    try {
+      execFileSync("node", [cliOf(staging), "labels", "sync"], { cwd: root, stdio: "inherit" });
+    } catch (e) {
+      fail(`the config check failed (${e.status ? `exit ${e.status}` : e.message}); nothing was changed. Run \`apm-flow migrate\` if the message names it`);
+    }
+  }
+}
+
 // 3. The quiet window. The new CLI from the staged copy runs the command: the installed CLI may predate it.
 // `engine quiesce` needs the plugin's engine: without the plugin nothing here ticks.
-const cliOf = (dir) => path.join(dir, "bin", "apm-flow.mjs");
 const quiesce = (args) => {
   const bin = [staging, pluginDir].map(cliOf).find((f) => fs.existsSync(f));
   if (!bin) throw new Error("no staged apm-flow to run `engine quiesce` with");
@@ -180,7 +194,8 @@ for (const p of installed) run("apm-flow", ["skills", "update", "--provider", p,
 
 // 6. Labels.
 step(6, "labels");
-run("apm-flow", ["labels", "sync"]);
+if (pluginOn) console.log("done above, from the staged copy");
+else run("apm-flow", ["labels", "sync"]);
 
 // 7. The plugin: swap the directory for the staged copy, then reload (the reload stops the old engine host gracefully).
 step(7, "Paseo plugin: swap in the staged copy and reload");

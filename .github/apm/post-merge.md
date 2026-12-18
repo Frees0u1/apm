@@ -7,11 +7,12 @@ On the maintainer's own machine, `node scripts/hot-update.mjs [--pr <number>] [-
 1. Switch to `main` and fast-forward to `origin/main`.
 2. Record that commit as the repository config base, so label sync and `doctor` read the new `main`.
 3. Pack `main` locally and build the stamped plugin copy. The engine keeps ticking during these slow steps.
-4. Run `apm-flow engine quiesce --for 15m --reason hot-update --wait`. No tick of any repository on this machine runs a step. The script waits for the running ticks to end. If they do not end in 10 minutes, the script stops and changes nothing.
-5. Inside that quiet window, reinstall the global `apm-flow` CLI, update user-scope skills for every installed provider, and sync labels.
-6. Replace the Paseo directory plugin at `~/.cache/apm/plugin` with the staged copy, then reload it.
-7. Run `apm-flow engine quiesce --off`. The script also runs this command after a failure or a SIGINT or SIGTERM signal.
-8. Run `doctor`.
+4. Check the config with the staged copy: run `labels sync` from it. If `main` made a config key invalid, the script stops here and changes nothing. The message names `apm-flow migrate` when a migration is due.
+5. Run `apm-flow engine quiesce --for 15m --reason hot-update --wait`. No tick of any repository on this machine runs a step. The script waits for the running ticks to end. If they do not end in 10 minutes, the script stops and changes nothing.
+6. Inside that quiet window, reinstall the global `apm-flow` CLI and update user-scope skills for every installed provider. Without the plugin, sync labels here.
+7. Replace the Paseo directory plugin at `~/.cache/apm/plugin` with the staged copy, then reload it.
+8. Run `apm-flow engine quiesce --off`. The script also runs this command after a failure or a SIGINT or SIGTERM signal.
+9. Run `doctor`.
 
 Running agent sessions keep the version they started with until you restart them. The update does not interrupt them. The restarted engine continues their runs from the state on disk. If the script dies, the marker expires after 15 minutes. You can also run `apm-flow engine quiesce --off`.
 
