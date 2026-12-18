@@ -65,5 +65,6 @@ export const lineEventsSchema = z.object({ events: z.array(lineEventSchema), ran
 export type LineEvents = z.infer<typeof lineEventsSchema>;
 
 // What the replay track draws for one event: the client builds it from a LineEvent.
-export const replayEventSchema = z.object({ at: z.number(), clock: z.string(), what: z.string() });
+// `kind`, `issue` and `pr` are the engine's, kept so the range sheet can offer the merges of a day.
+export const replayEventSchema = z.object({ at: z.number(), clock: z.string(), what: z.string(), kind: z.string().optional(), issue: z.number().nullable().optional(), pr: z.number().nullable().optional() });
 export type ReplayEvent = z.infer<typeof replayEventSchema>;

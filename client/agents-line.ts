@@ -115,10 +115,60 @@ const two = (n: number) => String(n).padStart(2, "0");
 // `at` in epoch ms, `clock` the local HH:MM, `what` the engine's text. An event with an unreadable time is dropped.
 export function replayEvents(events: readonly LineEvent[]): ReplayEvent[] {
   return events
-    .map((e) => ({ at: Date.parse(e.at), what: e.text }))
+    .map((e) => ({ at: Date.parse(e.at), what: e.text, kind: e.kind, issue: e.issue, pr: e.pr }))
     .filter((e) => !Number.isNaN(e.at))
     .sort((a, b) => a.at - b.at)
-    .map((e) => { const d = new Date(e.at); return { at: e.at, clock: `${two(d.getHours())}:${two(d.getMinutes())}`, what: e.what }; });
+    .map((e) => { const d = new Date(e.at); return { ...e, clock: `${two(d.getHours())}:${two(d.getMinutes())}` }; });
+}
+
+// The time of the first event after `at`, or null at the last one.
+export function nextEventAt(events: readonly ReplayEvent[], at: number): number | null {
+  return events.find((e) => e.at > at)?.at ?? null;
+}
+
+// The index of the event whose stop is nearest to `fraction` of the track (0..1), or -1 with no events.
+export function nearestEvent(x: readonly number[], fraction: number): number {
+  let best = -1;
+  x.forEach((f, i) => { if (best < 0 || Math.abs(f - fraction) < Math.abs(x[best] - fraction)) best = i; });
+  return best;
+}
+
+// The track's ticks: events less than `minPx` apart on a track `width` px wide share one tick, so a busy day draws a
+// bounded number of pressable ticks. A tick stands at its first event and jumps to its last; `count` is how many it holds.
+export function trackTicks(x: readonly number[], width: number, minPx: number): { left: number; last: number; count: number }[] {
+  const out: { left: number; last: number; count: number }[] = [];
+  x.forEach((f, i) => {
+    const t = out[out.length - 1];
+    if (t && f * width - t.left < minPx) { t.last = i; t.count++; } else out.push({ left: f * width, last: i, count: 1 });
+  });
+  return out;
+}
+
+// Frame reads for the replay (docs/design.md 10.5). A read takes seconds, so at most one runs at a time and nothing is
+// queued: when it ends, the next read is for the newest time asked for, if that differs from the frame just shown.
+// `idle()` drops what is wanted and ignores a read still in flight. A failed read is not retried; the next `want` reads.
+export type FrameScheduler = { want(at: number): void; idle(): void; stop(): void };
+export function frameScheduler<T>(read: (at: number) => Promise<T>, show: (at: number, frame: T) => void, fail: (error: unknown) => void): FrameScheduler {
+  let wanted: number | null = null;
+  let shown: number | null = null;
+  let busy = false;
+  let gen = 0;
+  const pump = () => {
+    if (busy || wanted === null || wanted === shown) return;
+    const at = wanted;
+    const mine = gen;
+    busy = true;
+    read(at).then(
+      (frame) => { busy = false; if (mine !== gen) return pump(); shown = at; show(at, frame); pump(); },
+      // A failure is reported only while it is the time still wanted; otherwise the newer time is read now.
+      (e) => { busy = false; if (mine === gen && wanted === at) fail(e); else pump(); },
+    );
+  };
+  return {
+    want(at) { wanted = at; pump(); },
+    idle() { gen++; wanted = null; shown = null; },
+    stop() { gen++; wanted = null; },
+  };
 }
 
 // The index of the last event at or before `at`, or -1 before the first.

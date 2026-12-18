@@ -1443,6 +1443,7 @@ The replay is the line's run history: the same line as it stood at an earlier ti
 - **Range:** the button opens Today, an issue's life (`#212`) or Since a merge (`Since PR 228 merged`).
 - **Track:** one tick per event (a run started or ended, a PR opened, a verdict, a hold, a quota wait, a merge). A gap longer than 30 minutes takes only 30 minutes of track and is drawn dashed, so a quiet night does not push the day into a corner. The played part and the knob are hazard yellow, the rest `border`; now is the green lamp at the right end.
 - **Controls:** Play steps event to event, 1.6 s per event at 1× (a crate lands in its next row well inside that; quiet time is skipped, never played), speeds 1×, 4× and 16×; Next event jumps one; a tick can be pressed. **Now** (wide) or the Replay tag's × (phone) goes back to live. The label above the track names the event at the knob: `09:42 · verifier failed PR 230`.
+- **Frame pace (built, #915; decision d-268):** one read of the line at t takes about 3 s, which is slower than the pace of Play. The knob, the label and the Log step at the pace above. The line shows the newest frame that loaded. At most one read runs at a time, and the next read uses the knob's time when the first read ends. At 4× and 16× the line skips frames, so a crate can move more than one row on `flow`. The stamps stay correct, because each frame holds the item's whole trail up to t. A drag reads a frame only when the finger lifts. A failed read keeps the frame on screen under the banner.
 - **The line at t** is the last event at or before t, rebuilt from the run records (10.10, slice 1); the title row says `Replay · 09:42` so a past line is never read as live. Between two frames the crates travel (10.7), so a hand-off shows as the crate going down a row and its stamp setting, and a failed verdict as the red stamp, the loop and the crate going back up from Verify to Implement. Each frame carries the item's stamps up to t (`Crate.trail`), so the lane at 09:42 shows only what had happened by 09:42.
 
 ### 10.6 States
@@ -1474,7 +1475,7 @@ Designed with oil-motion-effect: transform and opacity only, springs from the bo
 | Press a crate, a robot or a control | It | Feedback | The kit's press scale (0.97, `snap`) |
 | Reduce motion | All | | Crates, lanes and robots land at once and stamps appear without growing; fades stay (`reduced`) |
 
-A robot that leaves a crate now stays on it while it fades out on the exit curve (`usePresence` and `useRowMotion`), and is then removed. Nothing leaves on the first render. With reduce motion, only the fade stays. Not built: dragging the knob (the line swaps at once while dragging, so scrubbing stays readable).
+A robot that leaves a crate now stays on it while it fades out on the exit curve (`usePresence` and `useRowMotion`), and is then removed. Nothing leaves on the first render. With reduce motion, only the fade stays. Dragging the knob (built, #915) moves only the knob and the label. The line swaps once, when the finger lifts, so scrubbing stays readable and starts no frame read for each move.
 
 Checked with the skill's `motion_check.mjs` on the prototype page, phone (390x844), replay state, Next event and Play with a 2.4–3.6 s real-time film: ✗ 0; ! long frames, which a blank HTML page shows as well in that headless Chrome (about 18 fps), and ! no press change on Play, because the kit's press scale runs on `Animated`, which the checker does not see. It counts CSS and Web Animations only and react-native-web runs `Animated` on the JS driver, so the motion was judged in the frame-by-frame images: #212 goes down from Implement to Verify with its lit belt, the lanes of #212 and #215 trade places as #212 overtakes, #212 then goes on to Review, and #214's lane fades in when the planner starts on it; an item shipping from the queue only pops the count.
 
@@ -1488,15 +1489,15 @@ Checked with the skill's `motion_check.mjs` on the prototype page, phone (390x84
 
 ### 10.9 Not verified
 
-- Dragging the knob: the prototype presses ticks; the implementation adds a pan gesture on the track.
-- How many events a busy day has, and whether ticks need merging at the track's width.
+- Dragging the knob on a device: the pan gesture (`PanResponder`) is built (#915) and checked in a browser only.
+- A busy day (measured on 2026-12-18): about 1,700 events. Ticks therefore merge. Events less than 8 px apart share one tick, which jumps to its last event, so the track draws at most one pressable tick for each 8 px (about 38 on a 300 px track). The `busy` screenshot state shows this.
 - Smoothness on a device: the prototype runs `Animated` on the JS driver in a headless browser; on iOS and Android the native driver moves the crates.
 - Icons and the sheet frame are the screenshot shims' approximations (section 5 of the design-review spec).
 
 ### 10.10 Implementation slices (children of #460, filed once this design is accepted)
 
 1. **History read model:** a time-indexed record of the run lifecycle (runs with start and end, bindings, handovers and verdicts per station, which make the stamps, merges, holds, quota waits) from the engine's state directory, its retention, and an RPC that returns the line at t (`LineData` of `client/agents-line.ts`) and the events of a range.
-2. **Live line (built, #914):** the Agents tab in the tab bar, `AgentsLine` on the live reads, the robot exit of 10.7. The console's controls show as disabled until slice 3. `npm run screenshots -- --views agents` renders the tab container on fake RPCs in the states live, engine, crowded, many, empty, loading, error and stale.
-3. **Replay console:** the range picker, the pan gesture, Play over fetched events.
+2. **Live line (built, #914):** the Agents tab in the tab bar, `AgentsLine` on the live reads, the robot exit of 10.7. The console's controls were disabled until slice 3. `npm run screenshots -- --views agents` renders the tab container on fake RPCs in the states live, engine, crowded, many, empty, loading, error and stale.
+3. **Replay console (built, #915):** the range sheet (Today, an issue's life, Since a merge), the pan gesture, tick merging, and Play, Next event and the speeds over the fetched events, with the frame pace of 10.5. The screenshot states `replay` and `busy` show it.
 4. **Plates and booth (built, #916):** the 10.4 words from the engine feeds that `engine panel --json` fills (`client/agents-plates.ts`, tested in `test/agents-plates.test.ts`); the booth uses the `ENGINE` words of the Engine panel header. The screenshot states `warnings` and `backoff` show the warning words.
 5. **Docs and screenshots:** README, the reference views, the motion pass on a device.
