@@ -52,6 +52,17 @@ test("redact: a value the patterns miss is dropped with its whole line when priv
   assert.deepEqual(privateContent(text, HOME), []);
 });
 
+test("a short secret does not redact the allowlisted text, and a home path with a space is removed whole", async () => {
+  const short = seeded({ webhook: { ...seeded().webhook, secret: "user" } });
+  const view = await buildAbout(deps({ settings: async () => short }), HOME);
+  assert.ok(!view.text.includes("<redacted>"), view.text);
+  assert.match(view.text, /Live updates: on \(user\)/);
+  const spaced = { home: "/Users/Ann Lee", hostname: "alices-mac" };
+  const out = await buildAbout(deps({ settings: async () => { throw new Error("EACCES: /Users/Ann Lee/.config/apm/settings.json"); } }), spaced);
+  assert.ok(!out.text.includes("Lee") && !out.github.error!.includes("Lee") && !out.live.error!.includes("settings.json"), out.text);
+  assert.deepEqual(privateContent(out.text, spaced), []);
+});
+
 test("the view carries only whether a secret is set, never the secret", async () => {
   const view = await buildAbout(deps(), HOME);
   assert.equal(view.secretSet, true);

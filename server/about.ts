@@ -32,15 +32,16 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function redact(text: string, opts: Home = {}): string {
   const home = opts.home ?? os.homedir();
   const hostname = opts.hostname ?? os.hostname();
-  let out = text;
-  for (const v of [...(opts.scrub ?? [])].filter((s) => s.length > 1).sort((a, b) => b.length - a.length)) out = out.split(v).join(REDACTED);
+  // The exact home folder goes first: the general patterns below stop at a space, and a home name can contain one.
+  let out = home ? text.replace(new RegExp(`${escape(home)}[^\\n"'\`]*`, "g"), REDACTED) : text;
+  // Short values are left alone: as a substring they would redact common words and show which word the value is.
+  for (const v of [...(opts.scrub ?? [])].filter((s) => s.length >= 8).sort((a, b) => b.length - a.length)) out = out.split(v).join(REDACTED);
   out = out
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})\b/gi, REDACTED)
     .replace(/\bBearer\s+[A-Za-z0-9._~-]{20,}/gi, REDACTED)
     .replace(/(?:\/Users\/|\/home\/)[^\s"'`]*|[A-Za-z]:\\Users\\[^\s"'`]*/gi, REDACTED)
     .replace(/(?:~\/(?:\.paseo|\.config|\.local|\.ssh|\.aws)\/|\/opt\/homebrew\/|\/usr\/local\/Cellar\/|(?<![A-Za-z0-9._-])\/(?:private\/)?(?:tmp|var\/folders)\/)[^\s"'`]*/gi, REDACTED)
     .replace(/\b(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b(?::\d+)?/gi, REDACTED);
-  if (home) out = out.replace(new RegExp(`${escape(home)}[^\\s"'\`]*`, "g"), REDACTED);
   if (hostname && hostname.length > 3) out = out.replace(new RegExp(escape(hostname), "gi"), REDACTED);
   return out.split("\n").map((line) => (privateContent(line, { home, hostname }).length ? REDACTED : line)).join("\n");
 }
@@ -155,5 +156,7 @@ export function diagnosticsText(view: Pick<AboutView, "github" | "live" | "repos
       if (r.problem) lines.push(`  Problem: ${r.problem}`);
     }
   }
-  return redact(lines.join("\n"), opts);
+  // No `scrub` here: the allowlisted lines are not untrusted, and replacing a short secret as a substring of them would
+  // show which word it is. Problem texts and group errors were scrubbed when they were read.
+  return redact(lines.join("\n"), { ...opts, scrub: [] });
 }
