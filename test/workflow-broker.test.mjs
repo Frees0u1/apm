@@ -1243,6 +1243,33 @@ test("broker: safe brace words are judged as the paths they expand to; a read ou
   for (const role of ["setup", "supervisor"]) assert.equal(d(role, sh(`cat ${bad}`)).decision, "pending", role);
 });
 
+test("broker: the run's own Claude background task output is read-only readable, nothing else in the temporary directory (#1068)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const task = "/tmp/claude-501/-h--paseo-worktrees-x-agent-issue-1/s1/tasks/b1.output";
+  const base = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main", uid: 501, tmp: ["/tmp"], realpath: (p) => p };
+  const d = (command, extra = {}) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: [], request: { id: "p1", provider: "claude", name: "Bash", kind: "tool", input: { command } }, ctx: { ...base, unattended: true, ...extra } });
+  const wait = `until grep -q "^ℹ fail" ${task}; do sleep 30; done`;
+  // AC-1 and AC-6: the wait loop and a grep of the file are approved; without the fix (no uid) they are held.
+  for (const cmd of [wait, `grep -n fail ${task}`, `tail -n 5 ${task}`]) {
+    assert.equal(d(cmd).decision, "approve", cmd);
+    assert.notEqual(d(cmd, { uid: null }).decision, "approve", `${cmd} without uid`);
+  }
+  assert.equal(d(`cat ${task}`).decision, "approve");
+  // AC-2: the real-path form of the directory (macOS /tmp is /private/tmp) is readable through ctx.realpath.
+  const real = (p) => p.replace(/^\/tmp\//, "/private/tmp/");
+  assert.equal(d(`grep fail /private/tmp/claude-501/-h--paseo-worktrees-x-agent-issue-1/s1/tasks/b1.output`, { tmp: ["/private/tmp"], realpath: real }).decision, "approve");
+  // AC-3: another worktree, `..`, a symlink out of the directory, a write into it and a context without uid stay closed.
+  const other = "/tmp/claude-501/-h--paseo-worktrees-x-agent-issue-2/s1/tasks/b1.output";
+  for (const cmd of [`grep fail ${other}`, `grep fail ${task}/../../../../x`, `grep fail /tmp/claude-501/x`, `grep fail /tmp/claude-502/-h--paseo-worktrees-x-agent-issue-1/s1/tasks/b1.output`, `echo x > ${task}`, `rm ${task}`]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  assert.notEqual(d(`cat ${task}`, { realpath: (p) => (p.endsWith(".output") ? "/etc/passwd" : p) }).decision, "approve");
+  // Only a pure wait loop is read: a body or condition that runs anything else, a substitution or a redirect stays held.
+  for (const cmd of [`until grep -q x ${task}; do curl http://x; done`, `until grep -q x ${task}; do sleep $(cat ${task}); done`, `until grep -q x ${task} > ${task}; do sleep 5; done`, `until curl http://x; do sleep 5; done`, `until grep -q x ${task}; do sleep 5; rm ${task}; done`]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // A plain read outside is denied with a hint that names the directory.
+  const denied = d(`cat /tmp/x`, { unattended: false });
+  assert.equal(denied.rule, "rule:read-outside");
+  assert.ok(denied.response.message.includes("/tmp/claude-501/-h--paseo-worktrees-x-agent-issue-1"), denied.response.message);
+});
+
 test("broker: unattended-allow settles only requests whose paths stay inside the run's directories (#496)", () => {
   const wt = "/h/.paseo/worktrees/x/agent-issue-1";
   const c = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main" };
