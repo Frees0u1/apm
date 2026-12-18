@@ -1,7 +1,7 @@
 // The quota pace the board's burn-rate chip draws from (shared/burn-rate.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BURN_BANDS, bandOf, burnRate, currentSpeed, windowLengthMs, windowPace, worstBand } from "../shared/burn-rate.ts";
+import { BURN_BANDS, bandOf, currentSpeed, providerSpeeds, ratioText, speedLabel, speedText, windowLengthMs, windowPace, windowSpeed, worstSpeedBand } from "../shared/burn-rate.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 const H = 3600_000;
@@ -52,19 +52,6 @@ test("pace is null for missing use, missing reset, unknown length and a window b
   // 9% of the window gone: too early; 11% gone: a pace.
   assert.equal(windowPace(win("5h", "5h", 10, at(5 * H * 0.91)), NOW), null);
   assert.notEqual(windowPace(win("5h", "5h", 10, at(5 * H * 0.89)), NOW), null);
-});
-
-test("burn rate lists only allowed providers, the worst window each, and follows the profile", () => {
-  const claude = block("claude", true, [win("5h", "5h", 20, at(3 * H)), win("7d", "7d", 90, at(24 * H))]);
-  const codex = block("codex", false, [win("5h", "5h", 99, at(3 * H))]);
-  const agy = block("agy", true, [win("unknown", "x", 10, at(3 * H))]);
-  const rows = burnRate([claude, codex, agy], NOW);
-  assert.deepEqual(rows.map((r) => [r.provider, r.window, r.band]), [["claude", "7d", "danger"]]);
-  // The profile changes: codex is allowed and claude is not.
-  const rows2 = burnRate([{ ...claude, allowed: false }, { ...codex, allowed: true }], NOW);
-  assert.deepEqual(rows2.map((r) => r.provider), ["codex"]);
-  assert.equal(worstBand(rows2), "danger");
-  assert.deepEqual(burnRate([], NOW), []);
 });
 
 test("the panel parses a window with and without its id", () => {
@@ -143,4 +130,61 @@ test("currentSpeed: trend compares the last step with the speed over the span", 
   // One step: flat. Idle: flat.
   assert.equal(currentSpeed(speedWin(40, hist([5, 0], [0, 40])), NOW)!.trend, "flat");
   assert.equal(currentSpeed(speedWin(40, hist([10, 5], [5, 5], [0, 5])), NOW)!.trend, "flat");
+});
+
+test("providerSpeeds: the window with the highest ratio per allowed provider; a provider with no speed stays, without one", () => {
+  const w = (id: string, name: string, usedPercent: number, history: { at: number; usedPercent: number }[]) => ({ id, name, usedPercent, resetsAt: at(2 * H), history });
+  const providers = [
+    block("claude", true, [w("five_hour", "Session", 40, hist([10, 10], [0, 40])), w("seven_day", "Weekly", 40, hist([10, 39], [0, 40]))] as never),
+    block("codex", true, [w("five_hour", "Session", 20, hist([0, 20]))] as never),
+    block("other", false, [w("five_hour", "Session", 20, hist([10, 10], [0, 20]))] as never),
+    block("empty", true, []),
+  ];
+  const rows = providerSpeeds(providers, NOW);
+  assert.deepEqual(rows.map((r) => r.provider), ["claude", "codex"]);
+  assert.equal(rows[0].window, "Session");
+  assert.equal(rows[0].speed!.perMin, 3);
+  // 40% used with 2 h of a 5 h window left is past a tenth gone, so a projection exists; a window with one reading has no speed.
+  assert.equal(rows[1].speed, null);
+  assert.equal(rows[1].projectedPercent !== null, true);
+  assert.equal(speedText(0), "0");
+  assert.equal(speedText(0.826), "0.83");
+  assert.equal(speedText(1.64), "1.6");
+  assert.equal(speedText(12.4), "12");
+});
+
+test("windowSpeed: a speed without a projection counts; no window is null; a spent window has an Infinity ratio; the worst band wins", () => {
+  const early = { id: "five_hour", name: "Session", usedPercent: 4, resetsAt: at(4.8 * H), history: hist([10, 1], [0, 4]) };
+  const row = windowSpeed("claude", [early], NOW)!;
+  assert.equal(row.projectedPercent, null);
+  assert.equal(row.speed!.perMin, 0.3);
+  assert.equal(windowSpeed("claude", [], NOW), null);
+  const spent = windowSpeed("claude", [{ id: "five_hour", name: "Session", usedPercent: 100, resetsAt: at(H), history: hist([10, 90], [0, 100]) }], NOW)!;
+  assert.equal(spent.speed!.ratio, Infinity);
+  assert.equal(spent.speed!.band, "danger");
+  assert.equal(worstSpeedBand([row, spent]), "danger");
+  assert.equal(worstSpeedBand([{ ...row, speed: null }]), null);
+});
+
+test("speedLabel: the speed, the multiple of the red line, and the used and projected percent; unknown figures are left out, never made up", () => {
+  const w = (usedPercent: number | null, history: { at: number; usedPercent: number }[], resetsAt: string | null = at(2 * H)) => ({ id: "five_hour", name: "Session", usedPercent, resetsAt, history });
+  const busy = windowSpeed("claude", [w(40, hist([10, 10], [0, 40]))], NOW)!;
+  const label = speedLabel(busy, NOW);
+  assert.match(label, /^claude Session: 3\.0 percent per minute, red line 0\.50, 6\.0× the red line; 40% used, 67% projected at reset /);
+  assert.equal(ratioText(busy.speed!), "6.0×");
+  // No speed, but a projection: the percent stay in the label.
+  const none = windowSpeed("agy", [w(40, hist([0, 40]))], NOW)!;
+  assert.match(speedLabel(none, NOW), /^agy Session: no speed yet; 40% used, 67% projected at reset /);
+  // Unknown usage with a recent history: no "0% used".
+  const unknown = windowSpeed("claude", [w(null, hist([10, 10], [0, 40]))], NOW)!;
+  assert.match(speedLabel(unknown, NOW), /percent per minute; usage unknown$/);
+  assert.doesNotMatch(speedLabel(unknown, NOW), /0% used/);
+  // No red line (reset unknown): no multiple. A spent window: "over", as the toolbar shows.
+  const noLine = windowSpeed("claude", [w(40, hist([10, 10], [0, 40]), null)], NOW)!;
+  assert.doesNotMatch(speedLabel(noLine, NOW), /red line/);
+  assert.equal(ratioText(noLine.speed!), "");
+  const spent = windowSpeed("claude", [w(100, hist([10, 90], [0, 100]), at(H))], NOW)!;
+  assert.match(speedLabel(spent, NOW), /, over the red line; 100% used/);
+  assert.equal(ratioText(spent.speed!), "over");
+  for (const r of [busy, none, unknown, noLine, spent]) assert.doesNotMatch(speedLabel(r, NOW), /NaN|Infinity/);
 });

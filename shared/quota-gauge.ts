@@ -106,5 +106,22 @@ export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${rings.join("")}</svg>`;
 }
 
+// The speed gauge: the dial's size and stroke, an open ring of 270 degrees (gap at the bottom) for a speed ratio of 0 to 2 against the
+// red line, in the band colors (ok below 0.7, warning below 1, danger beyond) with a dot at the current ratio. No ratio: a bare track.
+export const GAUGE_MAX = 2;
+const GAUGE_START = 135;
+const GAUGE_SWEEP = 270;
+export function speedGaugeSvg(ratio: number | null, colors: DialColors & { marker: string }, size = DIAL_SIZE): string {
+  const c = size / 2;
+  const r = c - STROKE / 2;
+  const at = (v: number) => GAUGE_START + (GAUGE_SWEEP * Math.min(Math.max(v, 0), GAUGE_MAX)) / GAUGE_MAX;
+  const pt = (deg: number, rad = r) => `${(c + rad * Math.cos((deg * Math.PI) / 180)).toFixed(2)} ${(c + rad * Math.sin((deg * Math.PI) / 180)).toFixed(2)}`;
+  const arc = (from: number, to: number, stroke: string) => `<path d="M${pt(at(from))} A${r} ${r} 0 ${at(to) - at(from) > 180 ? 1 : 0} 1 ${pt(at(to))}" fill="none" stroke="${stroke}" stroke-width="${STROKE}" stroke-linecap="butt"/>`;
+  if (ratio == null) return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${arc(0, GAUGE_MAX, colors.track)}</svg>`;
+  const zones = arc(0, 0.7, colors.success) + arc(0.7, 1, colors.warning) + arc(1, GAUGE_MAX, colors.danger);
+  const [mx, my] = pt(at(ratio)).split(" ");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${zones}<circle cx="${mx}" cy="${my}" r="${STROKE / 2 + 1.5}" fill="${colors.marker}" stroke="${colors.track}" stroke-width="1.5"/></svg>`;
+}
+
 // A grey empty dial for a provider with no usage report.
 export const unknownDialSvg = (colors: DialColors, size = DIAL_SIZE): string => dialSvg({ key: "", label: null, rings: [{ kind: "session", name: "", usedPercent: null, remainingPercent: null, resetsAt: null, tone: "unknown" }] }, colors, size);
