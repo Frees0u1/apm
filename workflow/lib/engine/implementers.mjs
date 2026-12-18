@@ -356,7 +356,8 @@ export function boundHandle(b, backend) {
 export function bindAgent(state, issue, { agent, provider, model, thinking, worktree = null, worktreeKey = null, pr = null }, how, now = Date.now()) {
   return editBinding(state, issue, (b) => {
     b.agent = { ...agent, provider: provider ?? null, model: model ?? null };
-    if (!b.provider) Object.assign(b, { provider: provider ?? null, model: model ?? null, thinking: thinking ?? null });
+    // An external session (the maintainer's own, hand-back card) runs on its own provider and model: the pin follows it.
+    if (!b.provider || agent?.external === true) Object.assign(b, { provider: provider ?? null, model: model ?? null, thinking: thinking ?? null });
     // A re-pin that named only the provider takes the model its first session resolved.
     else if (b.provider === provider && b.model == null) Object.assign(b, { model: model ?? null, thinking: thinking ?? null });
     if (worktree) b.worktree = worktree;
