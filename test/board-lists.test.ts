@@ -13,8 +13,11 @@ import { clearWorkflowCache, listWorkflow, repoWorkflow } from "../server/workfl
 
 const SCRIPT = `#!/bin/sh
 D="$FAKE_GH_DIR"
+# Take a number first, with an atomic mkdir, then log the call: counting the log after an append let two overlapping
+# calls swap numbers, so a held call could wait on the wrong hold file. No lock, so a killed call blocks nothing.
+n=1
+while ! mkdir "$D/n.$n" 2>/dev/null; do n=$((n + 1)); done
 echo "$*" >> "$D/calls"
-n=$(wc -l < "$D/calls" | tr -d ' ')
 trap 'touch "$D/done.$n"' EXIT
 LOGIN=$(cat "$D/login")
 CONTENTS=$(cat "$D/contents")
