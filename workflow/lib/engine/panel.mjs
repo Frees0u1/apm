@@ -74,6 +74,12 @@ const holdTitle = (snap, e) => {
   return (snap?.issues?.find((i) => i.number === n)?.title || snap?.prs?.find((p) => p.number === n)?.title) || null;
 };
 
+// The question of an open decision, with why the engine refused the last answer (it reopened the card).
+const refusedNote = (d) => {
+  const last = d.rejections?.at(-1) ?? d.voided ?? null;
+  return last?.reason ? `${d.question}\nLast answer refused: ${last.reason}` : d.question;
+};
+
 function runtimeEntries(store, now, snap = null) {
   if (!store) return { entries: [], error: null };
   try {
@@ -215,7 +221,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     return null;
   };
   const decisions = showDecisions(openDecisions(stateOf(dir)), supMode).map((d) => ({
-    id: d.id, kind: d.kind, title: decisionTitle(d), question: d.question, facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
+    id: d.id, kind: d.kind, title: decisionTitle(d), question: refusedNote(d), facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
     maintainerOnly: Boolean(d.maintainerOnly), notifySupervisor: (d.notifySupervisor ?? d.notifyOverseer) !== false, recommendation: d.recommendation ?? null,
     context: {

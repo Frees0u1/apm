@@ -73,6 +73,9 @@ export function agentView(agent, lastFailure = undefined) {
   return {
     handle: { kind: PASEO_KIND, agentId: agent.id, workspaceId: agent.workspaceId ?? null, cwd: agent.cwd ?? null },
     labels: agent.labels ?? {},
+    metadata: agent.metadata ?? {},
+    provider: agent.provider ?? null,
+    model: agent.runtimeInfo?.model ?? agent.model ?? null,
     status: agent.status,
     pendingPermissions: Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions.length : 0,
     requests: Array.isArray(agent.pendingPermissions) ? agent.pendingPermissions : [],

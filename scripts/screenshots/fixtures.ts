@@ -209,6 +209,10 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
   }, {
     run: "supervisor", request: "q-sup", role: "supervisor", provider: "claude", model: null,
     ref: null, agentId: "agent-o", subject: "git fetch origin", rule: "policy:default-deny", pattern: "git fetch *", at: ago(2 * minute),
+  }, {
+    run: "r2", request: "q-note", role: "implementer", provider: "claude", model: "claude-sonnet",
+    ref: { issue: 701, pr: null }, agentId: "a2", subject: "node .apm/tmp/migrate.mjs", rule: "policy:default-deny", pattern: null, at: ago(3 * minute),
+    supervisor: { note: "the script calls an unknown host; maintainer decides", by: "supervisor:a1b2c3d4", at: ago(2 * minute) },
   }],
   error: null,
   decisions: [{

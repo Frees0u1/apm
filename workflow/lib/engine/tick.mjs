@@ -811,7 +811,7 @@ async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = eng
     const head = prObj?.headRefOid ?? null;
     const plan = planTurn(b, head);
     if (plan.stale.length) b = dropStale(engine.state, b.issue, plan.stale.map((e) => e.key), now) ?? b;
-    if (!plan.events.length || handbackHold(engine, snap, out, b, prObj, plan, now)) continue;
+    if (!plan.events.length || await handbackHold(engine, snap, out, b, prObj, plan, now)) continue;
     const dropped = await discardClosedSyncMainTurn(engine, b, plan, prObj, head, now);
     if (dropped) {
       out.dropped.push(dropped);
