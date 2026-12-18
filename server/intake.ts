@@ -163,7 +163,7 @@ export function createIntake(deps: IntakeDeps) {
     const settings = await deps.settings();
     const pinned = meta.provider || settings.requests.provider || undefined;
     const { options, current, ranked } = await providers(api, pinned);
-    if (!current) throw new Error("No agent on this host can draft without tools. Choose one in the New request sheet or under Settings, Requests.");
+    if (!current) throw new Error("No agent on this host can draft without tools. Choose one in the New request sheet or under Settings, Default drafting agent.");
     // A provider the user chose is tried alone; otherwise every usable one in ranked order, so one out of quota does not stop the draft.
     const tries = pinned && current === pinned ? [current] : ranked;
     const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);

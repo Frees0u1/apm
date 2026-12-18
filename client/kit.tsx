@@ -1,7 +1,7 @@
 // UI pieces shared by the boards (Screen.tsx) and New request (Requests.tsx), on the host's tokens.
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
-import { copyText, Icon, Modal, ScrollView, TextInput, type ToastApi } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon, Modal, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Modal as RNModal, Platform, Pressable, Text, useWindowDimensions, View, type PressableProps, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
@@ -242,6 +242,11 @@ export function GhBanner({ toast, onRetry }: { toast: ToastApi; onRetry?(): void
       </View>
     </Banner>
   );
+}
+
+export function LoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry(): void }) {
+  const toast = useToast();
+  return signedOut(error) ? <GhBanner toast={toast} onRetry={onRetry} /> : <Banner text={`Couldn't load ${what}`} detail={msg(error)} onRetry={onRetry} />;
 }
 
 export function InlineError({ text, onRetry }: { text: string; onRetry?(): void }) {

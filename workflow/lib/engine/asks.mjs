@@ -30,7 +30,7 @@ import { OUTSIDE_ROLE } from "./outside-blocked.mjs";
 import { applyStageAnswer, isStageCard } from "./stage-accept.mjs";
 import { applyHandbackAnswer, dismissHandbackCards, isHandbackCard } from "./handback.mjs";
 export { stageAcceptStep } from "./stage-accept.mjs";
-export { handbackHold, isHandbackCard, postQueuedEvent } from "./handback.mjs";
+export { handbackHold, handedBack, isHandbackCard, postQueuedEvent } from "./handback.mjs";
 
 
 const REPLY = "reply";

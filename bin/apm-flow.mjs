@@ -65,6 +65,7 @@ import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission, formatPermissionAnswer, parseAnswersOption, resolvePermissionTarget } from "../workflow/lib/engine/permissions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";import { heldReason, workCommand } from "../workflow/lib/engine/work.mjs";
+import { handbackCli } from "../workflow/lib/engine/handback-check.mjs";
 import { agentProject } from "../workflow/lib/engine/agent-projects.mjs";
 import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
@@ -1266,9 +1267,8 @@ async function main() {
       return emit(cmd, () => v2.hold(store, sub, { ...timing(), reason: option("--reason"), by }));
     }
     case "work": {
-      // Pause or resume one issue and its PR: recorded here, carried out by the engine's next tick (engine/work.mjs).
       const { store, root } = v2ctx();
-      return emit(cmd, () => workCommand(store, stateDir(primaryRoot(root)), { sub, issue: argv[2], by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
+      return sub === "handback" ? process.exit(await handbackCli({ target: argv[2], flag, option, fail, ctx, dirOf: (config) => stateDir(primaryRoot(config.root)), env: process.env, login: () => ident.resolveGhLogin({ cwd: repoRoot() }), connectPaseo: paseoOrFail, print: console.log, errPrint: console.error, makeEngine: (paseo, config, gh, dir) => cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) }) })) : emit(cmd, () => workCommand(store, stateDir(primaryRoot(root)), { sub, issue: argv[2], by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
     }
     case "verdict": {
       const { gh, config } = ctx();

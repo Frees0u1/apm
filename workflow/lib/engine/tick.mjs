@@ -56,7 +56,7 @@ import { briefSupervisor, brokerSupervisor, findSupervisor } from "./supervisor-
 import { updateWatch } from "./watch.mjs";
 import { INCOMPATIBLE_STATE_VERSION, STATE_VERSION, upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
-import { askStep, authorizedMaintainer, handbackHold, isHandbackCard, postQueuedEvent, settleAsks, stageAcceptStep } from "./asks.mjs";
+import { askStep, authorizedMaintainer, handbackHold, handedBack, isHandbackCard, postQueuedEvent, settleAsks, stageAcceptStep } from "./asks.mjs";
 import { quotaWaitStep } from "./quota-waits.mjs";
 import { workStep } from "./work.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
@@ -224,7 +224,7 @@ export function adoptOrphans(engine, snap, runsList) {
   const now = engine.now();
   const out = [];
   for (const i of snap.issues.filter((x) => names(x).includes("Working") && !hasManualLabel(x))) {
-    if (runsList.some((r) => ["implementer", "planner"].includes(r.role) && r.ref?.issue === i.number)) continue;
+    if (runsList.some((r) => ["implementer", "planner"].includes(r.role) && r.ref?.issue === i.number) || handedBack(readBinding(engine.state, i.number))) continue;
     const linkedPr = snap.prs.find((p) => p.headRefName === `${engine.config.branchPrefix}${i.number}`) ?? null;
     if (hasManualLabel(linkedPr)) continue;
     const pr = linkedPr?.number ?? null;

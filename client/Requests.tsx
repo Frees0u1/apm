@@ -29,7 +29,7 @@ const DONE_MS = 700;
 // A short fingerprint, not the whole base64 (up to 20 MB): length and both ends of each image.
 const imagesKey = (images: readonly RequestImage[]) => images.map((i) => `${i.data.length}:${i.data.slice(0, 64)}:${i.data.slice(-64)}`).join("|");
 type Words = { repo: string; text: string; images?: RequestImage[] };
-export const NO_PROVIDER = "No agent on this host can draft without tools. Choose one under Settings, Requests.";
+export const NO_PROVIDER = "No agent on this host can draft without tools. Choose one under Settings, Default drafting agent.";
 type ProviderChoices = { providers: { id: string; label: string; available: boolean; mode: string | null; usedPct: number | null; suggested: boolean }[]; suggestion: { provider: string; model: string; modelLabel: string; thinking: string | null } | null };
 
 type Toast =

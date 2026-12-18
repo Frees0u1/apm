@@ -15,12 +15,14 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
-import { issueFromBranch, marker, STATES } from "../protocol.mjs";
+import { hasManualLabel, issueFromBranch, marker, STATES } from "../protocol.mjs";
+import { verdictFor } from "../verdict.mjs";
 import { handBlockedStep } from "./blocked.mjs";
+import { checkExternal, HANDBACK_EVENT } from "./handback.mjs";
 import { filedChildren } from "./publisher.mjs";
 import { cancelRun, stoppedSnapshot } from "./control.mjs";
 import { openDecisions } from "./decisions.mjs";
-import { approveReplacement, editBinding, postEvent, readBinding, requeueTurn } from "./implementers.mjs";
+import { approveReplacement, bindAgent, dropStale, editBinding, postEvent, readBinding, requeueTurn } from "./implementers.mjs";
 import { mergerOf, retireBinding } from "./merge.mjs";
 import { rewindQueuedReviewer, rewindReviewer } from "./reviews.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
@@ -28,7 +30,7 @@ import { externalLive } from "./stop.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 
-import { editQueue } from "./tick.mjs";
+import { editQueue, enqueueJobs } from "./tick.mjs";
 
 // `dir`: the state directory or a state.
 export const readWorks = (dir) => stateOf(dir).doc("works").get({ v: 1, works: [] }).works ?? [];
@@ -322,6 +324,74 @@ async function close(engine, snap, req, { rateLimited }) {
   return true;
 }
 
+const MANUAL_GONE = /Label does not exist|Not Found|HTTP 404/i;
+
+// `work handback`: a maintainer's own session or manual work goes back to APM (the CLI checked everything first; this is
+// the engine's carry-out, each step safe to repeat). Order: re-check the agent (fail closed: a refusal changes nothing and
+// drops the request), bind it, re-verify a failed head, move to PendingReview, wake a Working issue with no PR, and
+// remove Manual last, so admission refuses the issue until the bind and the state moves are done.
+async function handback(engine, snap, req, { rateLimited }) {
+  const { state, config } = engine;
+  const now = engine.now();
+  if (rateLimited || !snap) return false;
+  const issue = req.issue;
+  const issueObj = snap.issues.find((i) => i.number === issue) ?? null;
+  const refuse = (reason) => {
+    engineState(engine).events.append({ kind: "work.handback.refused", issue, by: req.by, reason }, now);
+    throw Object.assign(new Error(reason), { drop: true });
+  };
+  if (!issueObj) refuse(`#${issue} is not open`);
+  const prObj = snap.prs.find((p) => (req.pr && p.number === req.pr) || issueFromBranch(config.branchPrefix, p.headRefName ?? "") === issue) ?? null;
+  const gh = await mergerOf(engine);
+  let checked = null;
+  if (req.agent) {
+    checked = await checkExternal(engine, req.agent, issue);
+    if (checked.reason) refuse(checked.reason);
+  }
+  if (checked) {
+    const { view } = checked;
+    const bound = readBinding(state, issue);
+    if (bound?.agent?.agentId !== view.handle.agentId) {
+      bindAgent(state, issue, {
+        agent: { kind: engine.backends?.[engine.launcher?.backend]?.kind, agentId: view.handle.agentId, sessionKey: view.sessionKey ?? null, ...(view.handle.workspaceId ? { workspaceId: view.handle.workspaceId } : {}), external: true, launch: null },
+        provider: view.provider, model: view.model ?? null, thinking: null, worktree: view.handle.cwd, pr: prObj?.number ?? null,
+      }, "external", now);
+    }
+  }
+  const labels = names(issueObj);
+  if (prObj) {
+    const head = prObj.headRefOid ?? null;
+    // A fail only for evidence stays on the head: the verifier looks at it again, and its own report replaces the fail.
+    if (head && verdictFor(gh.issueItems(prObj.number), head, config) === "fail") {
+      const stale = (readBinding(state, issue)?.inbox ?? []).filter((e) => e.source === "verifier" && e.kind === "revise" && e.head === head).map((e) => e.key);
+      dropStale(state, issue, stale, now);
+      enqueueJobs(state, [{ role: "verifier", issue, pr: prObj.number, cause: `handback:${issue}@${head}` }], now);
+    }
+    if (!prObj.isDraft && !(labels.includes("PendingReview") && names(prObj).includes("PendingReview"))) {
+      gh.setState(issue, STATES, "PendingReview"); // lifecycle: work-handback
+      gh.setState(prObj.number, STATES, "PendingReview"); // lifecycle: work-handback-pr
+    }
+  }
+  // Work the PR hand-over does not move on (no PR, or a draft) gets a turn for the agent; with no agent the event waits for the card.
+  if (labels.includes("Working") && (!prObj || prObj.isDraft)) {
+    postEvent(state, issue, { key: `${HANDBACK_EVENT}${issue}`, kind: prObj ? "revise" : "implement", source: "maintainer", pr: prObj?.number ?? null, text: `${req.by} handed #${issue} back: continue from the issue's current GitHub state.` }, now);
+  }
+  for (const [n, item] of [[issue, issueObj], [prObj?.number, prObj]]) {
+    if (!n || !hasManualLabel(item)) continue;
+    try {
+      gh.gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/Manual`);
+    } catch (e) {
+      if (!MANUAL_GONE.test(firstLine(e))) throw e;
+    }
+    // The tick's snapshot shows it too: the steps below it (the queued verifier job, the turns) must not meet a stale Manual.
+    item.labels = item.labels.filter((l) => (typeof l === "string" ? l : l?.name) !== "Manual");
+  }
+  if (!gh.issueItems(issue).some((c) => (c.body || "").includes(`handback:${req.at}`))) {
+    gh.comment(issue, `${marker("handback")}\nhanded back to APM by ${req.by}${req.agent ? `; agent ${req.agent} is the implementer` : "; no agent named, a card will ask who takes the work"} (handback:${req.at})`);
+  }
+  return true;
+}
+
 // Carries out the pending requests. Returns [{ issue, action, done, error? }].
 export async function workStep(engine, snap, { rateLimited = false } = {}) {
   if (engine.dryRun) return [];
@@ -333,7 +403,7 @@ export async function workStep(engine, snap, { rateLimited = false } = {}) {
   }
   for (const req of readWorks(engineState(engine))) {
     try {
-      const act = { pause, resume, close }[req.action];
+      const act = { pause, resume, close, handback }[req.action];
       const done = await act(engine, snap, req, { rateLimited });
       if (done) {
         edit(engineState(engine), (all) => all.filter((x) => x.issue !== req.issue || x.at !== req.at));
@@ -342,6 +412,12 @@ export async function workStep(engine, snap, { rateLimited = false } = {}) {
       out.push({ issue: req.issue, action: req.action, done });
     } catch (e) {
       const error = String(e?.message || e).split("\n")[0];
+      if (e?.drop) {
+        // A refused request changes nothing and is not tried again (the refusal is in the event log).
+        edit(engineState(engine), (all) => all.filter((x) => x.issue !== req.issue || x.at !== req.at));
+        out.push({ issue: req.issue, action: req.action, done: true, refused: error });
+        continue;
+      }
       edit(engineState(engine), (all) => all.map((x) => (x.issue === req.issue && x.at === req.at ? { ...x, error } : x)));
       out.push({ issue: req.issue, action: req.action, done: false, error });
     }

@@ -32,7 +32,7 @@ stateDiagram-v2
   Ready --> Working: claimed
   Working --> PendingDesign: Design mode, draft PR opened
   PendingDesign --> Working: draft converted to Ready for review, or feedback
-  Working --> PendingReview: PR opened or revised, handed over
+  Working --> PendingReview: PR opened or revised, handed over, or manual work handed back (work handback)
   PendingReview --> Working: feedback (revise)
   Working --> Blocked: stuck, needs a maintainer
   Backlog --> Blocked: scheduled but missing input
@@ -192,6 +192,7 @@ Each tick, the engine reads signals from its snapshot (`maintainerJobs` in [`wor
 - **Holds.** `apm-flow hold <n> --reason <text> [--for <dur>]` keeps the engine off an issue or PR (`apm-flow hold release <n>` lifts it; `apm-flow runtime ls` lists active holds).
 - **Manual mode.** Adding the `Manual` label (on the issue or PR, or via the board's **Take over manually** / **Hand back to APM** toggle) stops automatic promotion, implementation, revision and verification on the issue and its linked PR (an approved, green PR still merges, and needs no verifier verdict: [merge.md](merge.md)), cancels active non-forced runs, and makes `admit()` refuse automatic jobs with `manual: #<n> is managed manually` unless `--force` is passed.
 - **Decisions.** When the engine cannot settle a situation by rules, it opens a decision request for the supervisor ([engine.md](engine.md#decision-requests)).
+- **Handing manual work back.** `apm-flow work handback <issue|pr> [--agent <id> | --no-agent]` checks the agent, the PR body's evidence and the state, then asks the engine to bind the agent, re-verify a head whose newest verdict is a fail, move an open non-draft PR and its issue to `PendingReview`, wake a `Working` issue that has no PR (a card asks when no agent is named) and remove `Manual` last, with an `<!-- apm:handback -->` comment ([engine.md](engine.md)).
 - **Paused work.** `apm-flow work pause <issue>` sets the issue to `Blocked` with `<!-- apm:paused -->` (`paused by <who>: <reason>`). Maintainer comments do not resume paused work; `apm-flow work resume <issue>` restores it to `PendingReview` (if it had a PR) or `Ready` with `<!-- apm:resumed -->` ([engine.md](engine.md)).
 - **Hand-set `Blocked` on live work.** A manual `Blocked` label on an issue with live work pauses it on the second tick that observes it. `apm-flow issue-state <n> Working` refuses held, paused, or manually blocked issues (engine-set `Blocked` with `apm:engine-blocked` remains claimable).
 - **Waiting work (subscriptions).** An implementer binding can record a `{signal, target}` wait (`main-green`, `issue-closed`, `pr-merged`, `pr-closed`, `pr-ci-finished`; [engine.md](engine.md)). The issue keeps its state label and no decision card opens; the engine resumes the implementer when the signal holds or a maintainer comments. A stall's `hold --on <signal>[:<n>]` removes the hold and retries once when the signal holds. A planner, reviewer, or verifier can also wait via `subscribe` on a `failed` report or a picked `needs-user` option, starting a fresh run of that role when the signal holds.
