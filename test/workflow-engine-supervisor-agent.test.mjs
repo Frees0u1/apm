@@ -861,6 +861,68 @@ test("supervisor: a rotation whose create failed is finished on the next tick, k
   assert.equal(engine.state.events.read({ kind: "supervisor.handoff" }).at(-1).reason, "rotated");
 });
 
+test("supervisor: a rotation whose archive failed is recorded first and finished on the next tick, keeping the autopilot binding (#1064 review 1)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  idle(mem, first.agentId);
+  ask(dir, "run:r2:lost");
+  const archive = mem.archive;
+  mem.archive = () => { throw new Error("paseo is down"); };
+  await assert.rejects(briefSupervisor(engine), /paseo is down/);
+  const lock = readSession(dir);
+  assert.equal(lock.agent, null, "the record is written before the archive");
+  assert.equal(lock.previousAgent.agentId, first.agentId);
+  assert.equal(lock.previousAgent.rotated, true);
+  assert.equal(readMode(dir).authorizedAgentId, first.agentId);
+  mem.archive = archive;
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.equal(mem.agents.get(first.agentId).archived, true, "the old agent is archived on the retry");
+  assert.equal(mem.agents.get(next.agentId).spec.attachments, undefined, "no forked conversation");
+  assert.equal(readMode(dir).authorizedAgentId, next.agentId);
+  assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0);
+});
+
+test("supervisor: a refused session write after a rotation's create keeps the binding on the replacement (#1064 review 2)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  idle(mem, first.agentId);
+  ask(dir, "run:r2:lost");
+  // The session lock becomes busy once the replacement exists, so the write that records it is refused.
+  const create = mem.create;
+  const mutex = path.join(dir, "supervisor.claiming");
+  mem.create = (...args) => { const h = create(...args); fs.writeFileSync(mutex, `${T0} 1 busy`); return h; };
+  assert.deepEqual(await briefSupervisor(engine), { waiting: null });
+  mem.create = create;
+  fs.rmSync(mutex);
+  const second = supervisors(mem).find((a) => a.handle.agentId !== first.agentId);
+  assert.equal(readMode(dir).authorizedAgentId, second.handle.agentId, "the binding already follows the replacement");
+  idle(mem, second.handle.agentId);
+  await briefSupervisor(engine);
+  assert.equal(readMode(dir).authorizedAgentId, second.handle.agentId, "the next tick does not clear it");
+  assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0);
+});
+
+test("supervisor: in autopilot an agent with no authorization is never rotated (#1064 review 3)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  idle(mem, first.agentId);
+  setMode(dir, "autopilot", { by: "alice", now: T0 });
+  ask(dir, "run:r2:lost");
+  const next = await briefSupervisor(engine);
+  assert.deepEqual([next.created, next.agentId], [false, first.agentId]);
+  assert.equal(mem.agents.get(first.agentId).archived, false);
+  assert.equal(supervisors(mem).length, 1, "no new agent without the maintainer's click");
+});
+
 test("transferAuthorizedAgent: moves the binding only from the named agent, in autopilot, with no click pending (#1064 AC-6)", (t) => {
   const { dir } = setup(t);
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });

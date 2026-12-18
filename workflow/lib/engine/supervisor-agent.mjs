@@ -463,18 +463,28 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   // In Autopilot mode, never auto-create a replacement agent without explicit maintainer authorization: wait (the
   // maintainer was told above).
   if (supMode === "autopilot" && !found && !authorizePending && !rotatedFrom) return { waiting: null, needsReauth: true };
+  // A rotation recorded the agent as rotated but its archive failed: archive it now and start the replacement.
+  const rotatedAway = !lock?.agent && lock?.previousAgent?.rotated ? lock.previousAgent : null;
+  if (found && rotatedAway && found.handle.agentId === rotatedAway.agentId) {
+    await archiveAgent(engine, backend, rotatedAway);
+    found = null;
+  }
   if (found) found.view = { ...found.view, pendingPermissions: await brokerSupervisor(engine, found, backend) };
   // Rotation: the engine's own idle agent, over a limit, is replaced by a fresh one when a brief is due. A maintainer's
-  // claiming session, a busy agent and an unavailable provider keep the agent as it is.
+  // claiming session, a busy agent and an unavailable provider keep the agent as it is. In autopilot only the bound agent
+  // rotates: an unbound one has no rights to hand on, and the engine creates no agent there without the maintainer's click.
+  // The record (agent: null, previousAgent rotated) is written before the archive, so a refused write changes nothing and a
+  // failed archive is retried above.
   const own = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent : null;
   if (own && !busy(found.view) && lock.briefIntent?.agentId !== own.agentId && rotationDue(engine.config, own, now)
+    && (supMode !== "autopilot" || modeRec?.authorizedAgentId === own.agentId)
     && (open.some((d) => d.briefed?.agentId !== own.agentId) || watchDue || supFresh.length > 0)
     && supervisorAvailability(engine, now)(pinnedChoice(engine.config, own.provider ?? null).provider)) {
-    await archiveAgent(engine, backend, own);
     if (editSession(engine.dir, (cur) => ({ ...(cur || {}), agent: null, previousAgent: { ...own, rotated: true }, briefIntent: null }), now)?.ok === false) return { waiting: own.agentId };
     lock = readSession(engine.dir);
+    if (supMode === "autopilot") rotatedFrom = own.agentId;
+    await archiveAgent(engine, backend, own);
     found = null;
-    if (supMode === "autopilot" && modeRec?.authorizedAgentId === own.agentId) rotatedFrom = own.agentId;
   }
   // A replacement made by a rotation starts empty: the watch facts always go in its first prompt, all of them new to it.
   const rotatedBrief = !found && Boolean(lock?.previousAgent?.rotated) && !lock?.agent;
@@ -592,10 +602,11 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     agentId = handle.agentId;
     created = true;
     // Recorded before the session write, which a busy lock can refuse: the next tick only finds this agent by its label.
+    // The rights of a rotated agent move first for the same reason, so that tick finds the replacement already bound.
     engineState(engine).events.append({ kind: "supervisor.created", agentId, provider: choice.provider, ...(choice.why ? { why: choice.why } : {}) }, now);
+    if (rotatedFrom && !authorizePending) transferAuthorizedAgent(engine.dir, rotatedFrom, agentId, { now });
     if (!stored((cur) => ({ ...cur, briefIntent: null, quota: null, previousAgent: null, agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString(), briefs: 1 } }))) return { waiting: null };
     if (authorizePending) bindAuthorizedAgent(engine.dir, agentId, { now });
-    else if (rotatedFrom) transferAuthorizedAgent(engine.dir, rotatedFrom, agentId, { now });
     if (previous !== "none") {
       const fromProvider = prior.provider ?? null;
       handoff = { from: previous, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments) };
