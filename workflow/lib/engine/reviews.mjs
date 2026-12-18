@@ -27,6 +27,7 @@ import { readDrops } from "./drop.mjs";
 import { clearStall, readStalls, recordStall } from "./stalls.mjs";
 import { engineState } from "./state/index.mjs";
 import { queuedRefusal } from "./store.mjs";
+import { stopAgent } from "./stop.mjs";
 
 // One attempt: a reviewer that fails is missing at once (a stall); another attempt is the maintainer's `retry`.
 export const REVIEWER_ATTEMPTS = 1;
@@ -259,7 +260,7 @@ async function cancelRun(engine, run, why) {
   const backend = engine.backends?.[run.backend?.kind];
   if (backend && hasHandle(run.backend)) {
     try {
-      await backend.archive(run.backend);
+      await stopAgent(backend, run.backend);
     } catch (e) {
       ignore("a reviewer that cannot be archived is still marked cancelled below", e);
     }

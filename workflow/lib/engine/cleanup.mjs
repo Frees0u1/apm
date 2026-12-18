@@ -162,8 +162,8 @@ function projectRoot(p, roots, repoRoot) {
 
 // Archives every workspace (of any backend that lists them) whose directory is inside `roots`, except one a run that
 // owns work still holds. Returns the archived ids; a list that fails throws.
-async function archiveWorkspacesIn(engine, roots) {
-  const held = new Set(listRuns(engineState(engine)).filter(ownsTarget).map((r) => r.backend?.workspaceId).filter(Boolean));
+async function archiveWorkspacesIn(engine, roots, alsoHeld = []) {
+  const held = new Set([...listRuns(engineState(engine)).filter(ownsTarget).map((r) => r.backend?.workspaceId).filter(Boolean), ...alsoHeld]);
   const out = [];
   for (const backend of Object.values(engine.backends ?? {})) {
     if (typeof backend?.listWorkspaces !== "function" || typeof backend.archiveWorkspace !== "function") continue;
@@ -197,6 +197,7 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
   const mine = (trees ?? issueWorktrees(git, config.root, prefix)).filter((t) => t.issue === n);
   const left = [];
   let waiting = false;
+  let external = false; // a live external session of the issue holds its worktree
 
   // 1. The agents not archived yet (found by label and by the run records), every workspace recorded on any of the
   // issue's runs, and every Paseo workspace inside the issue's paths.
@@ -206,10 +207,12 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
     const runsOf = listRuns(stateOf(dir)).filter((r) => r.ref?.issue === n);
     for (const r of runsOf.filter((x) => !x.archived && !ownsTarget(x) && x.backend?.agentId)) left.push({ what: `agent ${r.backend.agentId} (run ${r.run})`, why: "it could not be archived" });
     for (const id of found.failed.filter((id) => !runsOf.some((r) => r.backend?.agentId === id))) left.push({ what: `agent ${id}`, why: "it could not be archived" });
+    for (const k of found.kept) left.push({ what: `agent ${k.agentId}`, why: "a live external session uses its workspace and worktree; they are cleaned once it is archived" });
+    external = found.kept.length > 0;
     const roots = issueRoots(engine, { mine, runsOf, found });
     let spaces = [];
     try {
-      spaces = await archiveWorkspacesIn(engine, roots);
+      spaces = await archiveWorkspacesIn(engine, roots, found.kept.map((k) => k.workspaceId).filter(Boolean));
     } catch (e) {
       ignore("a workspace list that failed is tried again by the next cleanup", e);
       waiting = true;
@@ -252,6 +255,10 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
         ignore("a record that cannot be pruned stays listed; the next tick tries again", e);
         waiting = true;
       }
+      continue;
+    }
+    if (external) {
+      keep(`worktree ${t.path}`, "a live external session uses it");
       continue;
     }
     const verdict = safeToRemove(git, t.path, mergedHeads(t.branch));

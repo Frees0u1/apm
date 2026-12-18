@@ -36,6 +36,7 @@ import { deliverMessage, messageId, readyToSend } from "./recovery.mjs";
 import { issueSize, isSplit, sizeLabel, sizesOf, extractPlan, planOptions } from "../plan.mjs";
 import { COMMENT_MAX, commentBody } from "./comment-body.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
+import { stopAgent } from "./stop.mjs";
 
 // The states that approve an issue as work: a split's children are filed in the parent's.
 const APPROVED = ["Ready", "Backlog"];
@@ -245,7 +246,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
       removeOutbox(run);
     } else if (backend && run.backend?.agentId && archiveAfterPublish(run.role, report.status)) {
       try {
-        await backend.archive(run.backend);
+        await stopAgent(backend, run.backend);
         out.archived = true;
         removeOutbox(run);
       } catch (e) {
