@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-82 views, 264 sites.
+83 views, 269 sites.
 
 ## Board
 
@@ -120,6 +120,18 @@ Component `CloseWorkDialog` in `client/WorkClose.tsx`.
 | Close dialog › Reason | control |
 | Close dialog › Cancel | control |
 | Close dialog › Close for good | control |
+
+## Hand back sheet
+
+Component `HandBackSheet` in `client/HandBack.tsx`.
+
+| Name | Kind |
+|---|---|
+| Hand back sheet | view |
+| Hand back sheet › Agent | control |
+| Hand back sheet › Agent ID | control |
+| Hand back sheet › Cancel | control |
+| Hand back sheet › Hand back | control |
 
 ## Review section
 

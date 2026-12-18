@@ -2,12 +2,12 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, inboxCount, LAST_READ_MAX_MS, partOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
+import { createApm, inboxCount, LAST_READ_MAX_MS, partOf, refusalOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
-import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workPause, workResume } from "../shared/contracts.ts";
+import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, capacityOverride, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
-  decisionSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergePanelRows, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergePanelRows, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -95,6 +95,46 @@ test("apm server: pause, resume and close run `apm-flow work` with --by; close n
   assert.equal(workClose.name, "apm.work.close");
   assert.equal(workPause.name, "apm.work.pause");
   assert.equal(workResume.name, "apm.work.resume");
+});
+
+const handbackOut = {
+  ok: false, agent: null, refused: [], missing: ["screenshots: Before and After"], state: { problems: [], issue: 7, pr: 12 }, actions: ["set PendingReview on #7 and PR #12"],
+  suggestions: [{ option: "agent-a1", agentId: "a1", title: "my session" }],
+};
+
+test("apm server: hand back checks through `work handback --check --json` and writes with --agent, --no-agent or --anyway", async () => {
+  const f = fakes();
+  f.outputs["work handback 7 --check --json --no-agent"] = handbackOut;
+  const apm = createApm(f.deps);
+  const check = await apm.handbackCheck("acme/widgets", 7);
+  assert.deepEqual(handbackCheckResultSchema.parse(check), { engine: true, ...handbackOut });
+  await apm.handback("acme/widgets", 7, {});
+  await apm.handback("acme/widgets", 7, { agent: " a1 " });
+  await apm.handback("acme/widgets", 7, { agent: "a1", anyway: true });
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), [
+    "work handback 7 --check --json --no-agent",
+    "work handback 7 --no-agent --by alice",
+    "work handback 7 --agent a1 --by alice",
+    "work handback 7 --agent a1 --anyway --by alice",
+  ]);
+  assert.equal(workHandbackCheck.name, "apm.work.handback.check");
+  assert.equal(workHandback.name, "apm.work.handback");
+  assert.equal(workHandback.input.safeParse({ repo: "acme/widgets", number: 7, agent: "a1", anyway: true }).success, true);
+});
+
+test("apm server: with no engine on this host the hand-back check answers engine:false and runs nothing", async () => {
+  const f = fakes({ host: () => null });
+  const apm = createApm(f.deps);
+  assert.deepEqual(await apm.handbackCheck("acme/widgets", 7), { engine: false });
+  assert.equal(f.calls.length, 0);
+});
+
+test("apm server: a refused hand-back throws the CLI's refused, state and missing lines", async () => {
+  const stderr = "refused: agent a9 is archived\nstate: #7 is Blocked: resolve or resume it first\nmissing: screenshots\nfix the PR body, or run again with --anyway\n";
+  const f = fakes({ cli: async () => { throw Object.assign(new Error("fix the PR body, or run again with --anyway"), { stdout: "", stderr }); } });
+  const apm = createApm(f.deps);
+  await assert.rejects(apm.handback("acme/widgets", 7, { agent: "a9" }), { message: "agent a9 is archived; #7 is Blocked: resolve or resume it first; screenshots" });
+  assert.equal(refusalOf(new Error("boom")), "boom");
 });
 
 test("apm server: config writes are validated with the shared schema before the CLI runs", async () => {

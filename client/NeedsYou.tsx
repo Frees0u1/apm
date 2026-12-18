@@ -246,7 +246,15 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       };
       const role = d.context?.role ?? null;
       const refLabel = [d.ref?.pr || d.ref?.issue ? refText(d.ref, role ?? undefined) : null, d.title ?? null].filter(Boolean).join(" ");
-      const who = d.kind === "ask"
+      const handback = d.kind === "ask" && role === "handback";
+      // The refusal shows on a line of its own (d.refused), so the question leaves out the line the panel adds to it.
+      const question = d.refused ? d.question.replace(/\nLast answer refused: [\s\S]*$/, "") : d.question;
+      // On the hand-back card, the note of "Use my session" is a Paseo agent ID.
+      const agentId = handback && noting?.id === "mine";
+      const noteLabel = agentId ? "Agent ID" : `Note for ${d.id}: ${noting?.label}`;
+      const who = handback
+        ? [refLabel, "Hand back"].filter(Boolean).join(" · ")
+        : d.kind === "ask"
         ? (refLabel ? `${refLabel} · ${role ?? "worker"} asks` : `${actorText(undefined, role ?? "worker")} asks`)
         : [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
       const idLine = [`decision ${d.id}`, d.run ? `run ${d.run}` : null].filter(Boolean).join(" · ");
@@ -256,7 +264,8 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           title={strong(who)}
           meta={tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
           <View style={{ paddingLeft: space[7] - space[1], gap: optical }}>
-            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{d.question}</Text>
+            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
+            {d.refused ? <InlineError text={`Last answer refused: ${d.refused}`} /> : null}
             {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
             {rec ? <RecommendationBubble rec={rec} options={d.options} /> : null}
             {orderedOptions.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
@@ -287,7 +296,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           </>) : null}
           {noting ? (
             <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
-              <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={`Note for ${d.id}: ${noting.label}`} placeholder={`${noting.label}: your answer`} textAlignVertical="top"
+              <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={agentId ? "Agent ID" : `${noting.label}: your answer`} textAlignVertical="top"
                 style={{ minHeight: 64, padding: space[2] + optical, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
               {actions(<>
                 <Btn kind="accent" label="Send" a11y={`Send ${noting.label} for ${d.id}`} disabled={!!busy || !note.trim()}
