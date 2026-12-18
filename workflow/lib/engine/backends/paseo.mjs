@@ -54,7 +54,7 @@ function sameFolder(a, b) {
 const agentRank =(a) => (a.archived ? 2 : a.status === "running" || a.status === "initializing" || a.pendingPermissions > 0 ? 0 : 1);
 
 // Opens the engine's own connection ({ api, close }, server/paseo-connect.mjs). The SDK is loaded on demand, so the
-// CLI's other commands do not need it installed. It ships with the board (a dev dependency of this package).
+// CLI's other commands do not need it installed. It is a dependency of this package, so the global install has it too.
 export async function connectEngine(opts = {}, load = (name) => import(name)) {
   let sdk;
   try {
