@@ -37,7 +37,8 @@ export const MANIFEST = {
   // Removes worktrees, branches, folders and Paseo items: only the maintainer runs it.
   cleanup: admin,
   permissions: e(["read"], ALL, { init: admin, grant: admin, revoke: admin, run: admin, explain: read, replay: read }),
-  skills: e(["admin"], NONE, { list: read }),
+  // `skills check <pr>`: the skills the PR requires against the skills its issue's implementer runs loaded (skill-check.mjs).
+  skills: e(["admin"], NONE, { list: read, check: e(["read", "gh-read"], ["implementer", "verifier", "supervisor"]) }),
   labels: e(["admin", "gh-write"], NONE, { check: e(["read", "gh-read"], ALL) }),
   schedule: admin,
   hooks: e(["admin"], NONE, { status: read }),
