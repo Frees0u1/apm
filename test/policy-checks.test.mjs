@@ -77,7 +77,7 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
       const { allow, deny = [] } = now.settings.permissions;
       // Denies added since main's lists were recorded: the Codex rules file (permissions-codex-execpolicy.test.mjs covers
       // it) and the maintainer-only `apm-flow profile drain` (the manifest's admin subcommands).
-      assert.deepEqual(deny.filter((r) => r !== "Edit(**/.codex/rules/**)" && !/apm-flow (?:profile drain|(?:supervisor|supervisor) (?:mode|approve|allow))/.test(r)), golden[key].deny, `${key} deny`);
+      assert.deepEqual(deny.filter((r) => r !== "Edit(**/.codex/rules/**)" && !/apm-flow (?:profile drain|(?:supervisor|supervisor) (?:mode|approve|allow|answer))/.test(r)), golden[key].deny, `${key} deny`);
       const removed = golden[key].allow.filter((r) => !allow.includes(r));
       const added = allow.filter((r) => !golden[key].allow.includes(r));
       assert.ok(removed.every(droppedRule), `${key} removed: ${removed.filter((r) => !droppedRule(r)).join(", ")}`);
@@ -87,7 +87,7 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
   for (const provider of ["codex", "muse"]) for (const role of POLICY_ROLES) assert.deepEqual(compile(config, role, provider, v).args ?? null, golden[`${provider}/${role}`].args, `${provider}/${role}`);
   const kit = agyKitSpec(config);
   for (const [g, def] of Object.entries(golden.agy.groups)) {
-    assert.deepEqual((kit.groups[g]?.deny ?? []).filter((r) => !/apm-flow (?:profile drain|(?:supervisor|supervisor) (?:mode|approve|allow))/.test(r)), def.deny, `agy group ${g} deny`);
+    assert.deepEqual((kit.groups[g]?.deny ?? []).filter((r) => !/apm-flow (?:profile drain|(?:supervisor|supervisor) (?:mode|approve|allow|answer))/.test(r)), def.deny, `agy group ${g} deny`);
     const allow = kit.groups[g]?.allow ?? [];
     assert.ok(def.allow.filter((r) => !allow.includes(r)).every(droppedRule), `agy group ${g} removed`);
     assert.ok(allow.filter((r) => !def.allow.includes(r)).every(isCheckRule), `agy group ${g} added`);

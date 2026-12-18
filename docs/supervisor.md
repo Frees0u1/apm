@@ -8,7 +8,7 @@ Switch modes live at any time from the **APM panel (Engine → Supervisor)**, **
 
 - **Idle**: Does nothing. No event reaches an agent (zero cost). Use this mode while you work with APM directly.
 - **Copilot**: Advises only. The supervisor listens to APM events and signals, writes advice onto each decision card in `report.language`, and takes no action.
-- **Autopilot**: Runs unattended under strict gates. Selecting **Autopilot** archives any previous supervisor chat and creates a fresh Autopilot agent bound to your authorization (`authorizedAgentId`). Only that authorized agent can run `apm-flow supervisor approve` (qualified PR approval through your authenticated `gh` account after live CI and verifier checks) and `apm-flow supervisor allow` (worktree-scoped worker permissions for at most 6 hours). A stopped (`closed`) agent keeps its rights and is woken by the next brief. If the agent is archived, or another agent runs without the rights, the engine notifies you once and the board shows the banner "Supervisor has no autopilot rights" with **Create new supervisor** (one click archives the old agent and creates and binds a new one); it never creates a privileged replacement automatically.
+- **Autopilot**: Runs unattended under strict gates. Selecting **Autopilot** archives any previous supervisor chat and creates a fresh Autopilot agent bound to your authorization (`authorizedAgentId`). Only that authorized agent can run `apm-flow supervisor answer` (one waiting worker permission request, once), `apm-flow supervisor approve` (qualified PR approval through your authenticated `gh` account after live CI and verifier checks) and `apm-flow supervisor allow` (worktree-scoped worker permissions for at most 6 hours). A stopped (`closed`) agent keeps its rights and is woken by the next brief. If the agent is archived, or another agent runs without the rights, the engine notifies you once and the board shows the banner "Supervisor has no autopilot rights" with **Create new supervisor** (one click archives the old agent and creates and binds a new one); it never creates a privileged replacement automatically.
 
 ## Configuration
 
@@ -33,5 +33,6 @@ Use `apm-flow supervisor <subcommand>` to inspect and operate the supervisor:
 - `apm-flow supervisor watch`: print the current operational facts the engine tracks.
 - `apm-flow supervisor approve`: Autopilot-only gated PR approval command.
 - `apm-flow supervisor allow`: Autopilot-only gated worktree-scoped worker permission command (at most 6 hours).
+- `apm-flow supervisor answer <run> <request> allow|deny --reason <text>`: Autopilot-only. Answers one waiting worker permission request once, with a reason that is always recorded. It never grants "always allow", never answers a question, and never overrides a request the broker denies (Tier 0 or a rule). `apm-flow stats` counts it as autopilot.
 
 See [workflow/spec/supervisor.md](../workflow/spec/supervisor.md) for the full specification of event selection, delivery leases, escalation, and Autopilot PR approval gates.

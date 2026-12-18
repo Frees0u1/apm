@@ -406,7 +406,8 @@ export function permissionFlow(reqs, allows) {
       const covered = allows.some((a) => a.role === r.role && a.from <= s.at && s.at <= a.to);
       if (covered) f.autopilot++;
       else f.human.advance++;
-    } else if (s.kind === "answer") f.human[s.to]++;
+    } else if (s.kind === "autopilot") f.autopilot++;
+    else if (s.kind === "answer") f.human[s.to]++;
     else if (s.kind === "later") f.later[s.decision === "deny" ? "denied" : "allowed"]++;
     else f.unrecorded.closed++;
   }
@@ -459,7 +460,8 @@ export function permissionStats(events, { top = 10 } = {}) {
     const only = byId.get(e.request)?.length === 1 ? byId.get(e.request)[0] : null;
     const r = (e.run != null && reqs.get(`${e.run}\u0000${e.request}`)) || only;
     if (!r || r.settled && r.settled.at <= at(e) || at(e) < r.start) continue;
-    r.settled = e.kind === "permission.resolved" ? { kind: "closed", at: at(e) } : { kind: "answer", to: ANSWERS[e.answer] ?? "answered", at: at(e) };
+    // An answer from the Autopilot supervisor (resolution `supervisor:once|deny`) is autopilot, not the maintainer's.
+    r.settled = e.kind === "permission.resolved" ? { kind: "closed", at: at(e) } : String(e.resolution ?? "").startsWith("supervisor:") ? { kind: "autopilot", at: at(e) } : { kind: "answer", to: ANSWERS[e.answer] ?? "answered", at: at(e) };
   }
   for (const r of all) r.escalated = r.unattended || (r.first !== "approve" && r.first !== "deny");
   const sum = (items) => {

@@ -13,6 +13,7 @@ import { unquoted } from "./broker-text.mjs";
 import { LOADER_ENV, bareAssignment, fileUrlInTree, followPlain, isUrlWord, looseSafe, plainLine, unresolved, zshSuffix } from "./broker-vars.mjs";
 import { figmaUpload } from "./broker-figma.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
+import { NOT_LOCAL, SPAWN_IN_CODE } from "./broker-local.mjs";
 import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
@@ -597,17 +598,9 @@ const actionFor = (request, behavior) => {
   return a ? { selectedActionId: a.id } : {};
 };
 
-// A local command: one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
-// such as `python3 - <<'EOF'`, `node .apm/tmp/fix.mjs`, `sed -i`, `cp a b` or `cat >> file <<'EOF'`. A writer already runs
-// any code its checks run (`npm test`), so asking the maintainer about these protects nothing. It is local when it is
-// none of the programs below (network, privilege, installers, system control, shells and wrappers that hide another
-// command, and the tools other rules judge), when every word that names a path and every redirect stays in the
-// worktree, and when no word expands (`~`, `$`, a backtick). decide() also scans the whole line, heredoc bodies
-// included, for the Tier 0 invariants and for a provider CLI.
-const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|ftp|open|osascript|launchctl|systemctl|kill|pkill|killall|shutdown|reboot|brew|apt|apt-get|yum|dnf|port|pip|pip3|pipx|uv|gem|cargo|go|npm|npx|pnpm|yarn|bun|bunx|deno|docker|podman|kubectl|git|gh|apm-flow|paseo|security|defaults|crontab|chsh|chmod|chown|dd|mkfs|diskutil|sh|bash|zsh|fish|eval|exec|env|command|nohup|time|timeout|nice|stdbuf|xargs|source|\.|claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
-// A provider CLI started from inside code (`os.system('claude -p ...')`, `spawn("codex", ["exec", ...])`): the name, in
-// quotes or after a separator, followed by an option or a run verb.
-const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)['"]?(?:\s*,\s*\[?\s*['"])?\s*(?:-{1,2}[a-z]|exec\b|run\b|chat\b|agent\b)/;
+// A local command (NOT_LOCAL, broker-local.mjs): a writer already runs any code its checks run (`npm test`), so asking the
+// maintainer protects nothing. It is local when every word that names a path and every redirect stays in the worktree, and
+// no word expands (`~`, `$`, a backtick). decide() also scans the whole line, heredoc bodies included, for the Tier 0 invariants and a provider CLI.
 // Two npm forms stay local: `npm pkg get|set|delete|fix` edits the worktree's package.json, and `npx <bin>` /
 // `npm exec <bin>` runs a tool the worktree already installed (node_modules/.bin/<bin>), which npx never downloads.
 // npx options that could install (`-p`, `--yes`, `-c`) are not local. Returns the words the path checks read, or null.
@@ -897,12 +890,14 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
     }
   }
   // A local command, or a heredoc write (its body lands in a file a later `node f` runs), is judged with its whole line.
+  let invariantText = false;
   if (req.kind === "command" && units.some((u) => u.local || u.heredoc)) {
     const whole = { kind: "command", words: req.command.split(/\s+/), cmd: req.command, unparsed: true };
     // Credentials named anywhere in the line are denied; any other invariant the text mentions (a note that says
     // "gh pr merge") only keeps the line from passing as local, so it waits for the maintainer as before.
     const inv = invariant(whole, run.role, ctx);
     if (inv === "credentials") return out("deny", "invariant:credentials", { tier: 0 });
+    invariantText = Boolean(inv);
     if (inv || spawnText(req.command, units)) for (const u of units) if (u.local || u.heredoc) Object.assign(u, { local: false, cap: u.local ? u.c?.cap : undefined, unsafe: true });
   }
   // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
@@ -933,7 +928,10 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
     return out("deny", "rule:spawn-agent");
   }
   if (worst?.decision === "pending" && ctx.unattended && !isAgentSpawn && !units.some((u, i) => u.escapes && ds[i].decision === "pending")) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
-  if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier });
+  // A wait that no standing allowance may settle (`held`): the line names a Tier 0 invariant, spawns an agent, or leaves the worktree.
+  // The supervisor's `supervisor answer` refuses the same waits (supervisor-gates.mjs).
+  const held = worst?.decision !== "pending" ? null : invariantText ? "invariant-text" : isAgentSpawn ? "agent-spawn" : units.some((u, i) => u.escapes && ds[i].decision === "pending") ? "escapes-worktree" : null;
+  if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier, ...(held ? { held } : {}) });
   return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }
 
