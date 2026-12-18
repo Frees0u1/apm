@@ -123,9 +123,77 @@ test("readable: permissions explain names the matching entry (AC-5)", () => {
   const config = { root: "/r", permissions: { readable: [dir] }, commands: {}, checks: {} };
   const e = explain({ config, role: "reviewer", command: `grep -rl x ${dir}/@getpaseo`, cwd: "/r/.worktrees/issue-1", state: "/r/.state" });
   assert.equal(e.decision, "allow");
-  assert.equal(e.readable, dir);
+  assert.equal(e.readable, `${dir} (permissions.readable)`);
   assert.match(formatExplain(e), /readable:\s+.*permissions\.readable/);
   assert.equal(explain({ config: { ...config, permissions: {} }, role: "reviewer", command: "ls", cwd: "/r/.worktrees/issue-1", state: "/r/.state" }).readable, null);
+});
+
+// A fake home with each built-in skills directory, a Claude plugin cache, and closed neighbours.
+const skillHome = path.join(base, "skill-home");
+const skillDirs = [".claude/skills", ".agents/skills", ".gemini/config/skills", ".codebuddy/skills", ".config/opencode/skills", ".config/muse/skills", ".claude/plugins/cache/mk/pl/1.0.0/skills"];
+for (const d of [...skillDirs, ".claude/plugins/data/pl", ".claude/plugins/cache/mk/pl/1.0.0/hooks", ".codex/skills"]) {
+  fs.mkdirSync(path.join(skillHome, d), { recursive: true });
+  fs.writeFileSync(path.join(skillHome, d, "f.md"), "x");
+}
+fs.writeFileSync(path.join(skillHome, ".claude/plugins/installed_plugins.json"), "{}");
+const skillCtx = (permissions = {}) => ({ worktree: "/r/.worktrees/issue-1", repo: "/r", home: skillHome, commands: {}, checks: {}, readable: readableDirs({ permissions }, skillHome) });
+
+test("readable: built-in skills directories are readable for every role with no config (AC-1)", () => {
+  const ctx = skillCtx();
+  for (const role of ["implementer", "verifier", "reviewer", "planner"]) {
+    for (const d of skillDirs) {
+      const f = path.join(skillHome, d, "f.md");
+      assert.equal(ask(role, bash(`cat ${f}`), ctx).decision, "approve", `${role} cat ${d}`);
+      assert.equal(ask(role, bash(`grep -rn x ${path.dirname(f)}`), ctx).decision, "approve", `${role} grep ${d}`);
+      assert.equal(ask(role, read(f), ctx).decision, "approve", `${role} Read ${d}`);
+    }
+  }
+});
+
+test("readable: plugin state, the legacy Codex skills and credential-linked skills stay closed (AC-2)", () => {
+  const ctx = skillCtx();
+  for (const f of [".claude/plugins/data/pl/f.md", ".claude/plugins/installed_plugins.json", ".claude/plugins/cache/mk/pl/1.0.0/hooks/f.md", ".codex/skills/f.md"]) {
+    const d = ask("reviewer", read(path.join(skillHome, f)), ctx);
+    assert.notEqual(d.decision, "approve", f);
+    assert.equal(d.rule, "rule:read-outside", f);
+  }
+  const linked = path.join(base, "linked-home");
+  fs.mkdirSync(path.join(linked, ".ssh"), { recursive: true });
+  fs.mkdirSync(path.join(linked, ".claude"), { recursive: true });
+  fs.symlinkSync(path.join(linked, ".ssh"), path.join(linked, ".claude", "skills"));
+  assert.deepEqual(readableDirs({}, linked).filter((r) => r.source === "built-in skills"), []);
+});
+
+test("readable: a built-in skills directory is read-only, not a place to write or run from (AC-3)", () => {
+  const ctx = skillCtx();
+  const f = path.join(skillHome, ".claude/skills/f.md");
+  for (const cmd of [`rm ${f}`, `echo x > ${f}`, `node ${f}`, `sed -i s/x/y/ ${f}`, `NODE_PATH=${path.dirname(f)} node x.mjs`]) {
+    assert.notEqual(ask("implementer", bash(cmd), ctx).decision, "approve", cmd);
+  }
+  assert.notEqual(ask("implementer", { id: "p", provider: "claude", name: "Edit", kind: "tool", input: { file_path: f } }, ctx).decision, "approve");
+});
+
+test("readable: built-in entries come first and carry their source (AC-4)", () => {
+  const r = readableDirs({ permissions: { readable: [dir] } }, skillHome);
+  assert.equal(r.at(-1).source, "permissions.readable");
+  assert.ok(r.slice(0, -1).every((e) => e.source === "built-in skills"));
+  assert.equal(r.length, skillDirs.length + 1);
+});
+
+test("readable: permissions explain names the built-in skills source (AC-4)", () => {
+  const saved = process.env.HOME;
+  process.env.HOME = skillHome;
+  try {
+    const config = { root: "/r", permissions: { readable: [dir] }, commands: {}, checks: {} };
+    const f = path.join(skillHome, ".claude/skills/f.md");
+    const e = explain({ config, role: "reviewer", command: `cat ${f}`, cwd: "/r/.worktrees/issue-1", state: "/r/.state" });
+    assert.equal(e.decision, "allow");
+    assert.equal(e.readable, `${path.dirname(f)} (built-in skills)`);
+    assert.match(formatExplain(e), /readable:\s+.*\(built-in skills\)/);
+    assert.equal(explain({ config, role: "reviewer", command: `cat ${dir}/x.js`, cwd: "/r/.worktrees/issue-1", state: "/r/.state" }).readable, `${dir} (permissions.readable)`);
+  } finally {
+    process.env.HOME = saved;
+  }
 });
 
 test("readable: doctor warns about /, ~, credential-holding, relative and missing entries (AC-6)", () => {

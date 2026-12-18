@@ -162,7 +162,7 @@ review:
 # permissions.readable: absolute directories (or ~/...) every role may read like its worktree (cat, grep, ls, the Read,
 # Grep and Glob tools). Never written or run from; ~/.ssh, ~/.gnupg, ~/.aws, ~/.netrc, ~/.config/gh, ~/.config/apm and
 # ~/.paseo stay denied. Lists add up across the repository config and a local profile. Example (the global npm
-# root is already readable):
+# root and the skills directories of every built-in provider and of installed Claude plugins are already readable):
 # permissions:
 #   readable:
 #     - ~/src/sibling-project

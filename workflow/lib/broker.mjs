@@ -165,16 +165,17 @@ const readable = (p, ctx, { readOnly = true } = {}) => {
   const file = path.isAbsolute(p) ? path.resolve(p) : path.resolve(base, p);
   return dirs.some((d) => inside(file, d)) || (readOnly && readableIn(file, raw, ctx));
 };
-// The `permissions.readable` entry that makes `p` readable, or null (for `permissions explain`).
-export const readableEntry = (p, ctx) => {
+// The readable entry ({ entry, source, dirs }) that makes `p` readable, or null (for `permissions explain`).
+export const readableMatch = (p, ctx) => {
   if (!ctx.readable?.length || expands(p)) return null;
   if (p.startsWith("~")) {
     if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return null;
     p = path.join(ctx.home, p.slice(1));
   }
   const file = path.resolve(ctx.worktree || ctx.repo || ctx.state || "/", p);
-  return ctx.readable.find((r) => r.dirs.some((d) => inside(file, d)))?.entry ?? null;
+  return ctx.readable.find((r) => r.dirs.some((d) => inside(file, d))) ?? null;
 };
+export const readableEntry = (p, ctx) => readableMatch(p, ctx)?.entry ?? null;
 export { pathWords };
 // The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
 // that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
