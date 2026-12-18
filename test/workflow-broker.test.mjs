@@ -1493,6 +1493,10 @@ test("figma free tools: the implementer may call the four free tools on any Figm
   }
   assert.equal(ask("implementer", req("other_server", "whoami")).decision, "pending");
   assert.equal(ask("planner", req("claude_ai_Figma", "send_code_to_figma")).decision, "pending");
+  // A profile that narrows the implementer's policy to read still narrows the kit's Figma allow (the tools write to Figma).
+  const narrowed = { ...rolePolicy({}, "implementer"), caps: ["read"] };
+  const askNarrow = (tool) => decide({ run: { role: "implementer", provider: "codebuddy" }, policy: narrowed, grants: [], request: req("claude_ai_Figma", tool), ctx });
+  for (const tool of ["whoami", "send_code_to_figma", "create_new_file"]) assert.equal(askNarrow(tool).decision, "pending", tool);
 });
 
 test("figma-upload: only the presigned bundle upload to blobs.figma.com of a file in .apm/tmp is approved, for the implementer", () => {
