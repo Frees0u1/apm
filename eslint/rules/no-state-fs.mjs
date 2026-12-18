@@ -13,7 +13,7 @@ const ROOT = /^(dir|stateDir)$/;
 // Names only the state directory has.
 const DISTINCT = new Set(["events.jsonl", "events.1.jsonl", "engine.lease", "quota-rejections.json", "merge-queue.json", "repo-base.json", "blocked-seen.json", "merge-lock.json", "implementers", "agents.md"]);
 // The rest of the files backend's layout (files.mjs): meaningful only under a `dir` / `stateDir` root.
-const LAYOUT = new Set(["runs", "events", "signals", "decisions", "reviews", "checkouts", "projects", "engine.json", "queue.json", "stalls.json", "merges.json", "snapshot.json", "health.json", "drops.json", "works.json", "watch.json", "narrative.json", "usage.json", "preflight.json", "cleanup.json", "state.json"]);
+const LAYOUT = new Set(["runs", "events", "signals", "decisions", "reviews", "checkouts", "projects", "engine.json", "queue.json", "stalls.json", "merges.json", "snapshot.json", "health.json", "drops.json", "works.json", "watch.json", "narrative.json", "supervisor-outbox.json","usage.json", "preflight.json", "cleanup.json", "state.json"]);
 const MESSAGE =
   "State directory access: engine state is read and written only through the state interface (stateOf(dir).doc(name), state.runs, ...), in workflow/lib/engine/state/. Only the files backend builds a path under the state directory.";
 
