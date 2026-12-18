@@ -1,4 +1,4 @@
-// Deterministic Autopilot gate commands (`apm-flow supervisor approve` and `apm-flow supervisor allow`).
+// Deterministic Autopilot gate commands (`apm-flow supervisor approve`, `allow` and `answer`).
 //
 // Both commands enforce that an agent caller (`PASEO_AGENT_ID`) MUST be the exact `authorizedAgentId` bound when the
 // maintainer explicitly clicked Autopilot / Start supervisor in Paseo. Engine auto-created agents have no such binding
@@ -6,13 +6,15 @@
 import { execFileSync } from "node:child_process";
 import { unattendedAllow } from "./config/commands.mjs";
 import { durationMs } from "./engine/asktimeout.mjs";
-import { listRuns } from "./engine/runs.mjs";
+import { listRuns, readRun } from "./engine/runs.mjs";
 import { readSnapshot } from "./engine/snapshot.mjs";
 import { stateOf } from "./engine/state/index.mjs";
 import { prApprovalProof } from "./engine/supervisor.mjs";
 import { humanGhEnv, isAgentSession, parseGhLogin } from "./identity.mjs";
 import { repoSlug } from "./state.mjs";
-import { isAuthorizedAgent } from "./supervisor-mode.mjs";
+import { isAuthorizedAgent, supervisorModeOf } from "./supervisor-mode.mjs";
+import { isNativeQuestion } from "./broker.mjs";
+import { answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk } from "./engine/permissions.mjs";
 
 const FULL_SHA = /^[a-f0-9]{40}$/;
 export const WORKER_ALLOW_ROLES = ["implementer", "planner", "reviewer", "verifier"];
@@ -92,6 +94,43 @@ export function approvePrGated({ dir, root, pr, head, reason = "", paseoAgentId 
   ghExec(["api", `repos/${slug}/pulls/${prNum}/reviews`, "--method", "POST", "-f", "event=APPROVE", "-f", `commit_id=${head}`, "-f", `body=${body}`]);
   st.events.append({ kind: "supervisor.approve", pr: prNum, head, verifierRun: proof.run, by: login, agentId: paseoAgentId }, now);
   return { pr: prNum, head, run: proof.run, by: login };
+}
+
+const refuse = (message, code = "REFUSED") => Object.assign(new Error(message), { code });
+
+// Answers one pending worker permission request once (allow or deny) with a reason, as the authorized Autopilot agent.
+// Never writes a grant. Refuses a question, a Tier 0 or rule deny (the broker decides again now), the supervisor's own
+// requests and any caller but the bound authorized agent. `backend` is the engine's Paseo backend.
+export async function answerPermissionGated({ dir, config, store, run, request, answer, reason = "", paseoAgentId = null, backend, now = Date.now() }) {
+  if (!paseoAgentId || !isAuthorizedAgent(dir, paseoAgentId)) throw refuse(NOT_AUTHORIZED, "NOT_AUTHORIZED");
+  if (supervisorModeOf(config, dir) !== "autopilot") throw refuse("supervisor answer needs autopilot mode");
+  const why = String(reason || "").trim();
+  if (!why) throw refuse("supervisor answer requires a non-empty --reason");
+  if (answer !== "allow" && answer !== "deny") throw refuse("supervisor answer <run> <request> allow|deny --reason <text>");
+  if (!run || !request) throw refuse("supervisor answer <run> <request> allow|deny --reason <text>");
+  if (run === "supervisor" || run === "overseer") throw refuse(`supervisor answer cannot answer the ${run}'s own requests`);
+
+  const state = stateOf(dir);
+  const live = readRun(state, run);
+  let target = null;
+  if (live && live.permissions?.[request] === "pending") target = { r: live, ask: live.asks?.[request] ?? null };
+  else {
+    const b = findBindingForPermission(state, run, request);
+    if (b && b.permissions?.[request] === "pending" && bindingHandle(b)) target = { r: bindingRun(b), ask: b.asks?.[request] ?? null };
+  }
+  if (!target) throw refuse(`run ${run} has no pending request ${request}`, "NOT_PENDING");
+  if (isQuestionAsk(target.ask)) throw refuse("supervisor answer cannot answer a question; the maintainer does");
+
+  const engine = { dir, config, store, now: () => now };
+  const agent = await backend.status(target.r.backend);
+  const listed = (Array.isArray(agent?.requests) ? agent.requests : []).find((q) => q?.id === request);
+  if (!listed) throw refuse(`the agent no longer lists request ${request}`, "NOT_PENDING");
+  if (isNativeQuestion(listed)) throw refuse("supervisor answer cannot answer a question; the maintainer does");
+  const d = freshDecision(engine, target.r, listed);
+  if (d.decision === "deny") throw refuse(`the broker denies this request now (${d.rule}); it cannot be allowed or answered here`);
+
+  const by = `supervisor:${paseoAgentId.slice(0, 8)}`;
+  return answerPermission(engine, run, request, answer === "allow" ? "once" : "deny", { by, backend, reason: why, resolutionBy: "supervisor" });
 }
 
 // Grants a bounded (<= 6h) worktree-scoped unattended-allow entry for a worker role (never for `supervisor`).

@@ -145,7 +145,7 @@ export function pendingPermissions(runs, lock, bindings = []) {
   const permissions = runs.filter(isActive).flatMap((r) =>
     Object.entries(r.permissions || {})
       .filter(([, v]) => v === "pending")
-      .map(([request]) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, agentId: r.backend?.agentId ?? null, ...(r.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: r.times?.updated ?? null }) })));
+      .map(([request]) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, cwd: r.cwd ?? null, agentId: r.backend?.agentId ?? null, ...(r.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: r.times?.updated ?? null }) })));
   const seenAgentReq = new Set(permissions.filter((p) => p.agentId).map((p) => `${p.agentId}:${p.request}`));
   const seenRunReq = new Set(permissions.map((p) => `${p.run}:${p.request}`));
   const supervisorAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
@@ -163,6 +163,7 @@ export function pendingPermissions(runs, lock, bindings = []) {
         provider: b.provider ?? b.agent?.provider ?? null,
         model: b.model ?? b.agent?.model ?? null,
         ref: { issue: b.issue, pr: b.pr ?? null },
+        cwd: b.worktree ?? null,
         agentId: b.agent.agentId,
         ...(b.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: b.orphanLive?.at ?? null }),
       });
