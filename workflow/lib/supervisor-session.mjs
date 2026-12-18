@@ -5,7 +5,9 @@
 //
 // supervisor-session.json: { id, host, since, seen, paseoAgentId?, agent? }. paseoAgentId is the claiming session's own Paseo
 // agent (PASEO_AGENT_ID), so the board opens its conversation and the engine briefs it. agent is the supervisor agent the
-// engine created when no session held the claim (engine/supervisor-agent.mjs); a claim keeps it.
+// engine created when no session held the claim (engine/supervisor-agent.mjs); a claim keeps it. agent.briefs counts the
+// briefs delivered to it, and agent.at is its creation time: both drive the engine's rotation to a fresh agent. A rotated
+// agent is recorded as previousAgent with rotated: true.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
