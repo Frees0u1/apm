@@ -325,7 +325,7 @@ export async function brokerRequests(engine, r, agent, backend) {
         const repaired = staleApprovals.has(id) && permissions[id] === "approve" && v === "deny";
         if (permissions[id] && permissions[id] !== "pending" && !repaired) continue; // answered meanwhile (answerPermission)
         permissions[id] = v;
-        if (asked[id]) asks[id] = { ...asked[id], ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}) };
+        if (asked[id]) asks[id] = { ...asked[id], ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}), ...(asks[id]?.supervisor ? { supervisor: asks[id].supervisor } : {}) };
         else if (v !== "pending") delete asks[id]; // a pending request settled on a later tick
       }
       for (const [id, bf] of Object.entries(backfill)) {
@@ -448,7 +448,7 @@ export async function brokerBindingRequests(engine, b, agent, backend) {
         const repaired = staleApprovals.has(id) && permissions[id] === "approve" && v === "deny";
         if (permissions[id] && permissions[id] !== "pending" && !repaired) continue;
         permissions[id] = v;
-        if (asked[id]) asks[id] = { ...asked[id], ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}) };
+        if (asked[id]) asks[id] = { ...asked[id], ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}), ...(asks[id]?.supervisor ? { supervisor: asks[id].supervisor } : {}) };
         else if (v !== "pending") delete asks[id];
       }
       for (const [id, bf] of Object.entries(backfill)) {
@@ -561,6 +561,40 @@ export async function reconcileBoundSessions(engine, kind, backend, coveredAgent
 // request is not pending.
 // `resolutionBy` is "maintainer" or "supervisor" (the Autopilot supervisor, with a `reason`): it never writes a grant,
 // so only deny and once are accepted from it.
+// The supervisor could not decide: keep the request pending and record a note for the maintainer on its ask (the card
+// shows it). Resolves nothing and sends nothing to the backend. A later `ask` replaces the note; any answer removes it
+// with the ask. Written inside the record's mutex, so a broker tick or an answer in between never loses or revives it.
+export function notePermission(engine, run, requestId, { by, note }) {
+  const at = new Date(engine.now()).toISOString();
+  const supervisor = { note, by, at };
+  const st = engineState(engine);
+  let issue = null;
+  let done = false;
+  const r = readRun(st, run);
+  if (r && r.permissions?.[requestId] === "pending") {
+    updateRun(st, run, (cur) => {
+      if (cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return {};
+      done = true;
+      return { asks: { ...cur.asks, [requestId]: { ...cur.asks[requestId], supervisor } } };
+    }, engine.now());
+  } else {
+    const b = findBindingForPermission(st, run, requestId);
+    if (b && b.permissions?.[requestId] === "pending") {
+      issue = b.issue;
+      editBinding(st, b.issue, (cur, raw) => {
+        if (!raw || cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return null;
+        done = true;
+        cur.asks = { ...cur.asks, [requestId]: { ...cur.asks[requestId], supervisor } };
+        return cur;
+      }, engine.now());
+    }
+  }
+  if (!done) throw Object.assign(new Error(`run ${run} has no pending request ${requestId}`), { code: "NOT_PENDING" });
+  const subject = (readRun(st, run)?.asks?.[requestId] ?? findBindingForPermission(st, run, requestId)?.asks?.[requestId])?.subject ?? null;
+  st.events.append({ kind: "permission.note", run, ...(issue ? { issue } : {}), request: requestId, by, note, subject }, engine.now());
+  return { run, request: requestId, note, issue };
+}
+
 export async function answerPermission(engine, run, requestId, answer, { by, backend, answers = null, reason = null, resolutionBy = "maintainer" }) {
   if (!PERMISSION_ANSWERS.includes(answer) && answer !== "answer") throw new Error(`answer is one of ${PERMISSION_ANSWERS.join(", ")}, answer`);
   if (resolutionBy === "supervisor" && answer !== "deny" && answer !== "once") {

@@ -204,6 +204,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
         <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
           title={<>{strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
           meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null, q.rule ? `rule ${q.rule}` : null].filter(Boolean).join(" · "))}>
+          {q.supervisor ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={`Supervisor: ${q.supervisor.note}`} /></View> : null}
           {failure(repo, key)}
           {actions(<>
             <Btn kind="danger" label="Deny" a11y={`Deny: ${q.subject}`} disabled={!!busy} onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "deny" }), "Denied")} />
