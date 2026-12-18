@@ -130,6 +130,14 @@ test("preflight: engine.version detects cliVersion mismatch and skillsDrift, and
   assert.deepEqual([drift.ok, drift.fix], [false, "paseo plugin reload apm"]);
   assert.match(drift.detail, /skills drift: agy: built for 0\.7\.2, CLI is 0\.7\.1/);
 
+  // another build of the same kit contract warns with the pin and holds nothing; another contract is an error.
+  const build = engineVersionCheck({ cliVersion: "0.7.1", commit: "8d3b3e3", contract: "c1" }, "0.7.1-ci.9.g57bf59e", null, { commit: "57bf59e", contract: "c1" });
+  assert.deepEqual([build.ok, build.level, build.fix], [false, "warn", "to run one build: paseo plugin update apm --ref 57bf59e, then paseo plugin reload apm"]);
+  assert.match(build.detail, /running engine is 0\.7\.1 at 8d3b3e3.*same kit contract c1/);
+  assert.equal(engineVersionCheck({ cliVersion: "0.7.1", commit: "57bf59e", contract: "c1" }, "0.7.1-ci.9.g57bf59e", null, { commit: "57bf59e", contract: "c1" }).ok, true);
+  const contract = engineVersionCheck({ cliVersion: "0.7.1", commit: "57bf59e", contract: "c0" }, "0.7.1-ci.9.g57bf59e", null, { commit: "57bf59e", contract: "c1" });
+  assert.deepEqual([contract.ok, contract.level], [false, "error"]);
+
   // panelState merges live engine.version failure into preflight.failed even without preflight.json
   const dir = tmp("apm-panel-drift-");
   writeJson(path.join(dir, "engine.json"), { v: 1, host: "h", pid: 1, lastTick: "2026-12-06T10:00:00Z", durationMs: 5, error: null, runs: {}, cliVersion: "0.0.1-stale" });

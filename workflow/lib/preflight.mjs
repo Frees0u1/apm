@@ -20,7 +20,8 @@ import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
 import { capabilityGaps, providerFor, SETTINGS_PROVIDERS } from "./providers/index.mjs";
 import { describeOrphan, findOrphans, mergeKeptOrphans, snapshotProblem } from "./orphans.mjs";
 import { readJson, writeJson } from "./state.mjs";
-import { VERSION } from "./skills.mjs";
+import { compat } from "./devversion.mjs";
+import { COMMIT, CONTRACT, VERSION } from "./skills.mjs";
 
 export const PREFLIGHT = "preflight.json";
 export const PREFLIGHT_MAX_AGE_MS = 10 * 60_000;
@@ -138,18 +139,22 @@ export function engineCheck(dir, now = Date.now()) {
 const hotUpdateNote = (q) => `hot update in progress (engine quiesced until ${q.until}${q.reason ? `: ${q.reason}` : ""})`;
 
 // `quiet`: the active quiesce marker, if any. During a hot update the new CLI runs next to the old engine for a while:
-// that is a warning, not an error, so a handover can go on.
-export function engineVersionCheck(health, currentVersion = VERSION, quiet = null) {
+// that is a warning, not an error, so a handover can go on. A running engine of another build but the same kit
+// contract works with this CLI: a warning too. commit and contract: this CLI's, known for its own version only.
+export function engineVersionCheck(health, currentVersion = VERSION, quiet = null, { commit = currentVersion === VERSION ? COMMIT : null, contract = currentVersion === VERSION ? CONTRACT : null } = {}) {
+  const current = { version: currentVersion, commit, contract };
   const drift = Array.isArray(health?.skillsDrift) ? health.skillsDrift.filter(Boolean) : [];
-  const versionMismatch = Boolean(health?.cliVersion && health.cliVersion !== currentVersion);
-  if (versionMismatch || drift.length) {
+  const relation = health?.cliVersion ? compat({ version: health.cliVersion, commit: health.commit, contract: health.contract }, current) : "same";
+  const builds = `running engine is ${health?.cliVersion}${health?.commit ? ` at ${health.commit}` : ""}, on-disk CLI is ${current.version}`;
+  if (relation === "contract" || drift.length) {
     const parts = [
-      ...(versionMismatch ? [`running engine is ${health.cliVersion}, on-disk CLI is ${currentVersion}`] : []),
+      ...(relation === "contract" ? [builds] : []),
       ...(drift.length ? [`skills drift: ${drift.join("; ")}`] : []),
     ];
     if (quiet) return check("engine.version", false, `${hotUpdateNote(quiet)}; ${parts.join("; ")}`, "wait for the hot update to finish", "warn");
     return check("engine.version", false, parts.join("; "), "paseo plugin reload apm", "error", "paseo plugin reload apm");
   }
+  if (relation === "build") return check("engine.version", false, `${builds}; same kit contract ${current.contract}, so runs go on`, current.commit ? `to run one build: paseo plugin update apm --ref ${current.commit}, then paseo plugin reload apm` : "paseo plugin reload apm", "warn");
   if (!health?.cliVersion) return check("engine.version", true, health ? "engine.json predates cliVersion" : "no engine.json yet");
   return check("engine.version", true, `engine CLI ${health.cliVersion} matches on-disk ${currentVersion}`);
 }
