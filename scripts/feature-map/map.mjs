@@ -156,8 +156,9 @@ export const GROUPS = [
   { view: "Fold lane", file: "AgentsLine.tsx", component: "FoldLane", controls: [["Fold", "Fold the queued items"]] },
   {
     view: "Replay bar", file: "AgentsLine.tsx", component: "ReplayBar",
-    controls: [["Range", "Range: "], ["Play or pause", "{p.playing ? \"Pause\" : \"Play\"}"], ["Event", "{`${e.clock} · ${e.what}`}"], ["Next event", "Next event"], ["Speed", "Speed "], ["Back to now", "Back to now"]],
+    controls: [["Range", "Range: "], ["Play or pause", "{p.playing ? \"Pause\" : \"Play\"}"], ["Event", "{label}"], ["Next event", "Next event"], ["Speed", "Speed "], ["Back to now", "Back to now"]],
   },
+  { view: "Range sheet", file: "AgentsLine.tsx", component: "RangeSheet", sheets: [["Range sheet", "Range"]], controls: [["Range choice", "{c.label}"]] },
   {
     view: "Already-running dialog", file: "AlreadyRunningDialog.tsx", component: "AlreadyRunningDialog", sheets: [["Already-running dialog", "Implementer already running"]],
     controls: [["Cancel", "Cancel"], ["Open run", "Open run "], ["Open agent", "Open agent for #"]],

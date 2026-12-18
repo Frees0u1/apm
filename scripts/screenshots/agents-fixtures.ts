@@ -3,7 +3,7 @@
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
-export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale"] as const;
+export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy"] as const;
 export type AgentsState = (typeof AGENT_STATES)[number];
 
 // A fixed day, so every screenshot reads the same times.
@@ -52,6 +52,26 @@ export const EVENTS: ReplayEvent[] = [
   [t(9, 12), "PR 230 opened, to verify"], [t(9, 42), "verifier failed PR 230, back to implement"], [t(10, 5), "PR 236 opened, to verify; PR 233 merged"],
   [t(11, 50), "#212 to review; planner started on #214"], [t(13, 31), "implementer paused for quota"], [t(13, 50), "PR 241 opened"], [t(14, 2), "reviewer asks a permission"],
 ].map(([at, what]) => ({ at: at as number, clock: clock(at as number), what: what as string }));
+
+// A busy day: 1,700 events from 06:00 to 14:00 (every 17 s), so the track must merge its ticks (design 10.9).
+export const BUSY_EVENTS: ReplayEvent[] = Array.from({ length: 1700 }, (_, n) => {
+  const at = t(6, 0) + n * 17_000;
+  return { at, clock: clock(at), what: n % 40 === 0 ? `PR ${200 + n / 40} opened, to verify` : `run ${n} progressed` };
+});
+
+// The line as it stood at `at`, cut from the live line: a crate shows once its first stamp or arrival is before `at`, with
+// the stamps up to `at`, at the station after its last stamp, and nobody working on it.
+export function lineAtTime(data: LineData, at: number): LineData {
+  const crates = data.crates
+    .filter((c) => Math.min(c.since, c.trail[0]?.at ?? c.since) <= at)
+    .map((c) => {
+      const trail = c.trail.filter((s) => s.at <= at);
+      const last = trail[trail.length - 1];
+      const next = last ? STATIONS[Math.min(STATIONS.indexOf(last.station) + (last.outcome === "fail" ? 0 : 1), STATIONS.length - 1)] : STATIONS[0];
+      return { ...c, trail, station: trail.length === c.trail.length ? c.station : next, agents: trail.length === c.trail.length ? c.agents : [] };
+    });
+  return { ...data, crates };
+}
 
 
 // The engine feeds behind the plates and the booth (apm.engine.status, apm.inbox, apm.runs, apm.runtime), relative to the

@@ -211,7 +211,14 @@ The tab shows these states:
 - **Engine paused**: the belts stop.
 - **Many items**: when the lanes do not fit, the items that have no robot and do not wait for you fold into one queue lane.
 
-The Log (wide screens) and the track show the events of Today. The range button, **Play**, the scrubber, **Next event** and the speed button are not active yet. They show as disabled.
+The Log (wide screens) and the track show the events of the range. The range starts as Today. The console under the line replays the history:
+
+- **Range** opens a sheet with three groups: **Today**, **An issue's life** (the items on the line) and **Since a merge** (the merges of Today). A new range loads its events and shows the line at its first event.
+- **The track** has one tick for each event. Ticks less than 8 px apart share one tick. A shared tick jumps to its last event. Press a tick, or drag the knob and lift your finger, to show the line at that event. While you drag, only the knob and the label move.
+- **Play** steps from event to event at 1.6 s for each event. The speed button cycles 1×, 4× and 16×. **Next event** jumps one event. At the last event, Play goes back to live on Today and stops on another range.
+- **Replay** is shown in the title row as `Replay · 09:42`. **Now** (wide screens) or the × of that tag goes back to live and stops Play.
+
+A frame read takes seconds. The tab runs one read at a time. The line shows the newest frame that loaded, so at 4× and 16× some frames do not show. The knob, the label and the Log keep the pace. A failed frame read keeps the frame on screen under the banner. **Retry** reads again. The live line keeps updating while you replay.
 
 ### Agent statistics
 

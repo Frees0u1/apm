@@ -16,6 +16,7 @@ import { npmRunScript } from "./broker-npm.mjs";
 import { NOT_LOCAL, SPAWN_IN_CODE } from "./broker-local.mjs";
 import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { grantCovers } from "./config/store.mjs";
+import { ownTaskDirs, ownTaskIn } from "./task-dir.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { sedPrint as sedPrintOf, sedScripts } from "./broker-sed.mjs";
@@ -137,6 +138,7 @@ export function apmFlowCommand(cmd) {
 // The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
 // hold the output of its own earlier tool calls, which the agent may read again.
 export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null);
+// The run's own background task output directory (task-dir.mjs) is readable too, read-only like ctx.readOnly.
 // ctx.readOnly: directories a read may name but a script may not run from, a path may not be loaded from (NODE_PATH) and
 // that may hold symlinks to anywhere (the global npm root): a path there must have no `..` and, by ctx.realpath (the
 // caller's disk check; without it nothing there is readable), must resolve to a file inside the same directory.
@@ -159,7 +161,7 @@ const readable = (p, ctx, { readOnly = true } = {}) => {
   // The maintainer's `permissions.readable` directories are read-only like ctx.readOnly: a NODE_PATH may not load from them.
   // The state directory is also readable by its real path (engine.dir may be a symlink).
   const dirs = [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath?.(ctx.state), own, ...(ctx.kit || []), ...(readOnly ? (ctx.readable || []).filter((r) => !r.checked).flatMap((r) => r.dirs) : [])].filter(Boolean);
-  if (!dirs.length && !(readOnly && (ctx.readOnly?.length || ctx.worktrees?.length || ctx.readable?.length))) return false;
+  if (!dirs.length && !(readOnly && (ctx.readOnly?.length || ctx.worktrees?.length || ctx.readable?.length || ownTaskDirs(ctx).length))) return false;
   if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
   const raw = p;
@@ -170,7 +172,7 @@ const readable = (p, ctx, { readOnly = true } = {}) => {
   const base = "cwd" in ctx ? ctx.cwd : (ctx.worktree || ctx.repo || ctx.state);
   if (!path.isAbsolute(p) && !base) return false;
   const file = path.isAbsolute(p) ? path.resolve(p) : path.resolve(base, p);
-  return dirs.some((d) => inside(file, d)) || (readOnly && (readableIn(file, raw, ctx) || skillsIn(file, raw, ctx)));
+  return dirs.some((d) => inside(file, d)) || (readOnly && (readableIn(file, raw, ctx) || skillsIn(file, raw, ctx) || ownTaskIn(file, raw, ctx)));
 };
 // The readable entry ({ entry, source, dirs }) that makes `p` readable, or null (for `permissions explain`).
 export const readableMatch = (p, ctx) => {
@@ -854,7 +856,7 @@ export function unitsOf(req, ctx) {
 
 // The broker does no IO: the caller passes the host facts in ctx (home, defaultBranch, binExists; see hostContext in
 // engine/permissions.mjs).
-const outsideHint = (ctx) => `${DENY_HINTS["read-outside"]}${ctx.worktree ? ` Read inside the worktree (${ctx.worktree}).` : ""}${ownProjectDir(ctx) ? ` Your own Claude tool-results live under ${ownProjectDir(ctx)}.` : ""}`;
+const outsideHint = (ctx) => `${DENY_HINTS["read-outside"]}${ctx.worktree ? ` Read inside the worktree (${ctx.worktree}).` : ""}${ownProjectDir(ctx) ? ` Your own Claude tool-results live under ${ownProjectDir(ctx)}.` : ""}${ownTaskDirs(ctx).length ? ` Your own background task output lives under ${ownTaskDirs(ctx)[0]}.` : ""}`;
 
 export const isNativeQuestion = (request) => request?.kind === "question" || request?.name === "AskUserQuestion" || request?.toolName === "AskUserQuestion";
 export function reportQuestion(run, request) {
