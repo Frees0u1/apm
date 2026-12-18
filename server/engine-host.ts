@@ -80,7 +80,7 @@ export function createEngineHost(deps: EngineHostDeps) {
   const nudgeMs = deps.nudgeMs ?? 2_000;
   const syncMs = deps.syncMs ?? 60_000;
   const brokerMs = deps.brokerMs ?? 50;
-  const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean }>();
+  const brokering = new Map<string, { timer: unknown; again: boolean; running: boolean; pass?: () => Promise<void> }>();
   const refreshMinMs = deps.refreshMinMs ?? FORCED_REFRESH_MIN_MS;
   const repos = new Map<string, RepoState & { timer: unknown; again: boolean; refresh: boolean; urgent: boolean; urgentAt: number[]; recheckAt: number | null; lastForced: number | null; lastLoggedError: string | null; repeatCount: number; lastLoggedDrift: string | null }>();
   const signalRefreshMinMs = deps.signalRefreshMinMs ?? SIGNAL_REFRESH_MIN_MS;
@@ -95,12 +95,18 @@ export function createEngineHost(deps: EngineHostDeps) {
   const limitOf = (r: { urgent: boolean; urgentAt: number[] }) => (r.urgent && urgentOk(r) ? Math.min(signalRefreshMinMs, refreshMinMs) : refreshMinMs);
   let syncTimer: unknown = null;
   let stopped = true;
+  // Ticks and broker passes in flight: stop() waits for them.
+  const active = new Set<Promise<unknown>>();
+  const track = (p: Promise<unknown>) => {
+    active.add(p);
+    void p.finally(() => active.delete(p));
+  };
 
   const schedule = (r: RepoState & { timer: unknown }, ms: number) => {
     if (stopped) return;
     if (r.timer) deps.clearTimer(r.timer);
     r.nextAt = deps.now() + ms;
-    r.timer = deps.setTimer(() => void run(r.repo), ms);
+    r.timer = deps.setTimer(() => track(run(r.repo)), ms);
   };
 
   async function run(repo: string) {
@@ -232,11 +238,20 @@ export function createEngineHost(deps: EngineHostDeps) {
       }
       await sync();
     },
-    stop() {
+    // Starts no new tick, runs a broker pass that is waiting, then resolves when the running ones end, or after `waitMs` (default: the tick
+    // timeout). A running tick is never killed: it finishes its step, so a hot update leaves no half-done work.
+    stop(waitMs: number = TICK_TIMEOUT_MS): Promise<void> {
       stopped = true;
       if (syncTimer) deps.clearTimer(syncTimer);
       for (const r of repos.values()) if (r.timer) deps.clearTimer(r.timer);
+      // A broker pass waiting for its 50 ms window runs now: the request it answers must not wait for the next tick.
+      for (const b of brokering.values()) if (b.timer) { deps.clearTimer(b.timer); track(b.pass!()); }
+      brokering.clear();
       repos.clear();
+      if (!active.size) return Promise.resolve();
+      let timer: unknown = null;
+      const bound = new Promise<void>((resolve) => { timer = deps.setTimer(resolve, waitMs); });
+      return Promise.race([Promise.allSettled([...active]).then(() => undefined), bound]).finally(() => deps.clearTimer(timer));
     },
     // A hint that something changed (a turn ended, an agent closed, a permission request, a webhook delivery): tick
     // soon, without waiting for the interval. Pass `repo` to nudge only one repository, and `refreshGithub: true` when
@@ -265,7 +280,7 @@ export function createEngineHost(deps: EngineHostDeps) {
       brokering.set(r.repo, b);
       if (b.running) { b.again = true; return; }
       if (b.timer) return;
-      b.timer = deps.setTimer(async () => {
+      b.pass = async () => {
         b.timer = null;
         b.running = true;
         try {
@@ -275,8 +290,10 @@ export function createEngineHost(deps: EngineHostDeps) {
         } finally {
           b.running = false;
         }
-        if (b.again) { b.again = false; this.brokerNow(r.repo); }
-      }, brokerMs);
+        // A request that came in during the pass: another pass, also while the host stops (it is tracked too).
+        if (b.again) { b.again = false; if (stopped) await b.pass!(); else this.brokerNow(r.repo); }
+      };
+      b.timer = deps.setTimer(() => track(b.pass!()), brokerMs);
     },
     status(): RepoState[] {
       return [...repos.values()].map(({ repo, checkout, running, lastTick, error, nextAt }) => ({ repo, checkout, running, lastTick, error, nextAt }));

@@ -50,6 +50,15 @@ type Ctl = {
 const RequestsContext = createContext<Ctl | null>(null);
 export const useRequests = () => useContext(RequestsContext);
 
+// Opens the sheet, preview, or Requests list when a screen param asks for it (inside the provider, which owns them).
+export function OpenRequests({ signal }: { signal: { open: number; list: number; preview: { id: string; nonce: number } | null } }) {
+  const ctl = useRequests();
+  useEffect(() => { if (signal.open && ctl) ctl.compose(); }, [signal.open]); // eslint-disable-line react-hooks/exhaustive-deps -- fire only when the signal changes, not when ctl does
+  useEffect(() => { if (signal.list && ctl) ctl.openList(); }, [signal.list]); // eslint-disable-line react-hooks/exhaustive-deps -- fire only when the signal changes, not when ctl does
+  useEffect(() => { if (signal.preview && ctl) ctl.openPreview(signal.preview.id); }, [signal.preview?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps -- fire only when the nonce changes, not when ctl does
+  return null;
+}
+
 // Owns the feed, the sheet, the list and the toasts; the toolbar and the FAB reach them through useRequests().
 export function RequestsProvider(p: {
   // repos: every configured repository (the form can file to any); repo: the one the Board shows, which scopes the chip and list and starts the form.
@@ -681,7 +690,7 @@ export function RequestsIndicator() {
   }
   return (
     <Press accessibilityRole="button" accessibilityLabel={`Requests: ${words}`} onPress={ctl.openList}
-      style={{ height: 28, paddingHorizontal: space[2] + optical, borderRadius: radius.pill, borderWidth: 1, borderColor: preview ? c.accent : c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical,
+      style={{ height: 32, paddingHorizontal: space[2] + optical, borderRadius: radius.pill, borderWidth: 1, borderColor: preview ? c.accent : c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical,
 }}>
       {failed ? <Icon name="AlertCircle" size={14} color={c.statusDanger} />
         : preview ? <Icon name="FileText" size={14} color={c.accent} />

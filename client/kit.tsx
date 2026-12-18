@@ -199,12 +199,12 @@ export function Spinner({ size = "small", color }: { size?: "small" | "large"; c
   return reduceMotion ? <Icon name="LoaderCircle" size={size === "small" ? 14 : 20} color={color} /> : <ActivityIndicator size={size} color={color} />;
 }
 
-export function IconButton(p: { icon: string; label: string; onPress(): void; busy?: boolean; pressed?: boolean }) {
+export function IconButton(p: { icon: string; label: string; onPress(): void; busy?: boolean; pressed?: boolean; disabled?: boolean }) {
   const { c, touch } = useUi();
   const size = touch ? 40 : 32;
   return (
     <Press accessibilityRole="button" accessibilityLabel={p.label} aria-pressed={p.pressed} aria-busy={p.busy}
-      onPress={p.onPress} hitSlop={2}
+      onPress={p.onPress} disabled={p.disabled} hitSlop={2}
       style={{ width: size, height: size, borderRadius: radius.control, alignItems: "center", justifyContent: "center", backgroundColor: p.pressed ? c.surface2 : "transparent" }}>
       {p.busy ? <Spinner color={c.foregroundMuted} />
         : <Icon name={p.icon} size={16} color={p.pressed ? c.foreground : c.foregroundMuted} />}

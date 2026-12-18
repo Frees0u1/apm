@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { atLeast, check, identityChecks, parseVersion } from "./doctor.mjs";
 import { engineStale, readHealth } from "./engine/tick.mjs";
+import { quiesced } from "./engine/quiesce.mjs";
 import { COMPILED_PROVIDERS, policyProblems } from "./policy.mjs";
 import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
 import { capabilityGaps, providerFor, SETTINGS_PROVIDERS } from "./providers/index.mjs";
@@ -129,10 +130,16 @@ export function engineCheck(dir, now = Date.now()) {
   const h = readHealth(dir);
   if (!h) return check("engine", false, "the engine has not ticked in this repository yet", "start Paseo with the APM plugin enabled (paseo plugin ls), or run apm-flow engine tick once", "warn");
   if (!engineStale(h, now)) return check("engine", true, `last tick ${h.lastTick} on ${h.host}`);
+  const q = quiesced(dir, now);
+  if (q) return check("engine", false, `${hotUpdateNote(q)}; last tick ${h.lastTick} on ${h.host}`, "wait for the hot update to finish", "warn");
   return check("engine", false, `engine.json is stale: last tick ${h.lastTick} on ${h.host}${h.error ? ` (${h.error})` : ""}; Paseo does not restart a crashed plugin`, "paseo plugin reload apm", "error", "paseo plugin reload apm");
 }
 
-export function engineVersionCheck(health, currentVersion = VERSION) {
+const hotUpdateNote = (q) => `hot update in progress (engine quiesced until ${q.until}${q.reason ? `: ${q.reason}` : ""})`;
+
+// `quiet`: the active quiesce marker, if any. During a hot update the new CLI runs next to the old engine for a while:
+// that is a warning, not an error, so a handover can go on.
+export function engineVersionCheck(health, currentVersion = VERSION, quiet = null) {
   const drift = Array.isArray(health?.skillsDrift) ? health.skillsDrift.filter(Boolean) : [];
   const versionMismatch = Boolean(health?.cliVersion && health.cliVersion !== currentVersion);
   if (versionMismatch || drift.length) {
@@ -140,6 +147,7 @@ export function engineVersionCheck(health, currentVersion = VERSION) {
       ...(versionMismatch ? [`running engine is ${health.cliVersion}, on-disk CLI is ${currentVersion}`] : []),
       ...(drift.length ? [`skills drift: ${drift.join("; ")}`] : []),
     ];
+    if (quiet) return check("engine.version", false, `${hotUpdateNote(quiet)}; ${parts.join("; ")}`, "wait for the hot update to finish", "warn");
     return check("engine.version", false, parts.join("; "), "paseo plugin reload apm", "error", "paseo plugin reload apm");
   }
   if (!health?.cliVersion) return check("engine.version", true, health ? "engine.json predates cliVersion" : "no engine.json yet");
@@ -187,7 +195,7 @@ export function preflightChecks({ config, root = config.root, dir, probe, now = 
     hooksCheck(staleHooks(hookSettingsFiles(root, home), read, probe.exists, root)),
     policiesCheck(config, root, home),
     engineCheck(dir, now),
-    engineVersionCheck(readHealth(dir)),
+    engineVersionCheck(readHealth(dir), VERSION, quiesced(dir, now)),
     orphansCheck(config, dir, probe.run, { now }),
     ...(rlCheck ? [rlCheck] : []),
   ];
