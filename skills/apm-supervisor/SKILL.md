@@ -78,7 +78,7 @@ Approve a PR only via `apm-flow supervisor approve <pr> --head <40-char-sha> [--
 6. Never merge the PR yourself. Merging always belongs to the engine.
 
 ### 4.4 Design review and important notifications
-- **Design mode** (`Design` label): per [design review spec](../../workflow/spec/design-review.md), draft PRs in `PendingDesign` show **Before** and **After** screenshots on the `pr-assets` branch (or reason for none) and a Figma link (or reason). Only the maintainer accepts a design and converts the draft to Ready.
+- **Design mode** (`Design` label): per [design review spec](../../workflow/spec/design-review.md), draft PRs in `PendingDesign` show **Before** and **After** screenshots on the `pr-assets` branch (or reason for none) and a Figma link (or reason). Only the maintainer accepts a design and converts the draft to Ready: never run `gh pr ready`, and never comment `LGTM`, `approved` or `no change requested` on a `PendingDesign` draft; end any comment there with "The design still waits for the maintainer: convert the draft to Ready for review to accept." For a `design-wait` fact, the `--needs` line names the PR, summarizes in `report.language` what the design covers (from its `apm:design-review` comment and description), and says: convert the draft to Ready for review to accept, or comment to change it.
 - In Autopilot mode, notify the maintainer only for items that genuinely require human judgment: unresolved safety permissions, maintainer-only decisions, blocked/ineligible PR approvals, or systemic failures. Do not spam routine progress.
 
 ### 4.5 Find blockers, fix them fast, file a long-term issue
