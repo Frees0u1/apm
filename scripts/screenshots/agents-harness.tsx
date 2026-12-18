@@ -1,14 +1,16 @@
 /// <reference lib="dom" />
-// The Agents tab prototype page (docs/design.md section 10): the real AgentsLine on fixture data, outside ApmScreen,
-// so the board's tab bar stays as it is. A separate entry from harness.tsx, so `--ref` (Before images of a commit
-// without the line) still builds. ?state=live|engine|replay|crowded|many|empty|loading|error &compact=1 &motion=reduce.
+// The Agents tab page (docs/design.md section 10): the real AgentsTab on a fake RPC and subscription that answer from
+// agents-fixtures.ts, outside ApmScreen. A separate entry from harness.tsx, so `--ref` (Before images of a commit without
+// the line) still builds. ?state=live|engine|warnings|backoff|crowded|many|empty|loading|error|stale &compact=1 &motion=reduce.
+// `stale`: the first read works, the engine then pushes twice and the reads after it fail (the line stays under the banner).
 // One theme: the line draws its own (FACTORY), whatever the host's.
-import { useEffect, useMemo, useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
-import { AgentsLine, FACTORY } from "../../client/AgentsLine.tsx";
-import { arrivals, eventAt, type LineData } from "../../client/agents-line.ts";
+import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/client/rpc-context.js";
+import { AgentsTab } from "../../client/AgentsTab.tsx";
+import { FACTORY } from "../../client/AgentsLine.tsx";
 import { UiContext, type Ui } from "../../client/kit.tsx";
-import { AGENT_STATES, agentsFixture, EVENTS, frameAt, NOW, type AgentsState } from "./agents-fixtures.ts";
+import { AGENT_STATES, agentsFixture, engineFeeds, EVENTS, NOW, type AgentsState } from "./agents-fixtures.ts";
 
 const q = new URLSearchParams(location.search);
 const compact = q.get("compact") === "1";
@@ -18,46 +20,36 @@ const host = { surface0: "#18181b", surface1: "#1f1f23", surface2: "#27272a", bo
 document.body.style.background = FACTORY.floor;
 document.body.style.margin = "0";
 const ui: Ui = { c: host as Ui["c"], base: host as Ui["c"], compact, touch: compact, reduceMotion: q.get("motion") === "reduce", multi: false };
-const SPEEDS = [1, 4, 16];
-const RANGES = ["Today", "#212", "Since PR 228 merged"];
 
-function Prototype() {
-  const fixture = useMemo(() => agentsFixture(state), []);
-  const [at, setAt] = useState(fixture.at);
-  const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(1);
-  const [range, setRange] = useState(0);
-  const [prev, setPrev] = useState<LineData | null>(null);
-  const live = at >= NOW;
-  const data = live ? fixture.data : frameAt(eventAt(EVENTS, at));
-  const move = (to: number) => { setPrev(data); setAt(to); };
-  const next = () => {
-    const i = eventAt(EVENTS, at) + 1;
-    move(i < EVENTS.length ? EVENTS[i].at : NOW);
-  };
-  // Play steps event to event (a quiet gap is skipped), 1.6 s per event at 1× (a crate lands in its next row well inside
-  // that), and stops at now.
-  useEffect(() => {
-    if (!playing) return;
-    if (at >= NOW) { setPlaying(false); return; }
-    const id = setTimeout(next, 1600 / speed);
-    return () => clearTimeout(id);
-  });
-  const fresh = useMemo(() => arrivals(data ? prev : null, data ?? { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, repo: [] }), [prev, data]);
-  return (
-    <AgentsLine data={data} loading={live && fixture.loading} error={live ? fixture.error : null} onRetry={() => {}} fresh={fresh}
-      replay={{
-        range: RANGES[range], events: EVENTS, now: NOW, at, playing, speed,
-        onScrub: move, onNext: next, onNow: () => { setPlaying(false); move(NOW); },
-        onPlay: () => { if (!playing && at >= NOW) move(EVENTS[0].at); setPlaying(!playing); },
-        onSpeed: () => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length]),
-        onRange: () => setRange((range + 1) % RANGES.length),
-      }} />
-  );
-}
+const fixture = agentsFixture(state);
+const iso = (ms: number) => new Date(ms).toISOString();
+const range = { from: "2026-12-01", to: "2026-12-11" };
+const lineEvents = EVENTS.map((e) => ({ at: iso(e.at), kind: "event", issue: null, pr: null, role: null, station: null, run: null, outcome: null, provider: null, text: e.what }));
+let reads = 0;
+const invoke = async (method: string) => {
+  if (method === "apm.line.events") return { events: lineEvents, range, truncated: false };
+  if (method === "apm.webhook.status") return { listening: state !== "engine", address: null, error: null, lastDelivery: null, lastRejected: null, repos: [{ repo: "acme/widgets", lastDelivery: null, lastEvent: null }], recent: [] };
+  if (method !== "apm.line.at") throw new Error(`no fixture for ${method}`);
+  reads++;
+  if (state === "loading") return await new Promise(() => {});
+  if (state === "error" || (state === "stale" && reads > 1)) throw new Error("engine panel exited 1");
+  return { ...fixture.data, at: iso(NOW), range, truncated: false };
+};
+const feeds = engineFeeds(state);
+const subscribe = ((name: string, _input: unknown, h: { event(e: unknown): void }) => {
+  let live = true;
+  // The status feed pushes twice (the second push reads the line again); the inbox, runs and runtime feeds push once.
+  const timers = name in feeds ? (name === "apm.engine.status" ? [150, 400] : [100]).map((ms) => setTimeout(() => live && h.event(feeds[name]), ms)) : [];
+  return Object.assign(() => { live = false; timers.forEach(clearTimeout); }, { ready: Promise.resolve() });
+}) as never;
+const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 createRoot(document.getElementById("root")!).render(
-  <UiContext.Provider value={ui}>
-    <div style={{ height: "100vh", display: "flex", flexDirection: "column" }}><Prototype /></div>
-  </UiContext.Provider>,
+  <QueryClientProvider client={client}>
+    <PluginRpcProvider invoke={invoke} subscribe={subscribe}>
+      <UiContext.Provider value={ui}>
+        <div style={{ height: "100vh", display: "flex", flexDirection: "column" }}><AgentsTab repo="acme/widgets" /></div>
+      </UiContext.Provider>
+    </PluginRpcProvider>
+  </QueryClientProvider>,
 );

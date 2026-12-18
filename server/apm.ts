@@ -10,6 +10,7 @@
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
 import type { SidebarSummary } from "../shared/contracts.ts";
+import { lineAtSchema, lineEventsSchema } from "../shared/agents-line.ts";
 import { changeErrors, configViewSchema, handbackCheckSchema, inboxItems, panelSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
@@ -309,6 +310,12 @@ export function createApm(deps: ApmDeps) {
     },
     explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
     runsPage: async (repo: string, before: string) => runsPageSchema.parse((await readOnly(repo, ["engine", "runs", "--all", "--since", "24h", "--before", before, "--limit", String(RUNS_PAGE), "--json", "--rows"])).json),
+    lineAt: async (repo: string, at: string) => lineAtSchema.parse((await readOnly(repo, ["engine", "line", "--at", at])).json),
+    lineEvents: async (repo: string, f: { since?: string; issue?: number; sinceMerge?: number }) =>
+      lineEventsSchema.parse((await readOnly(repo, [
+        "engine", "line", "--events",
+        ...(f.since ? ["--since", f.since] : []), ...(f.issue ? ["--issue", String(f.issue)] : []), ...(f.sinceMerge ? ["--since-merge", String(f.sinceMerge)] : []),
+      ])).json),
     run: async (repo: string, run: string) => (await readOnly(repo, ["engine", "run", run, "--json"])).json as { run: Record<string, unknown>; events: Record<string, unknown>[] },
     diff: async (repo: string, a: string, b?: string) => (await readOnly(repo, ["profile", "diff", a, ...(b ? [b] : []), "--json"])).json as { a: string; b: string; diff: { key: string; a?: unknown; b?: unknown }[] },
     async exportProfile(repo: string, name: string) {

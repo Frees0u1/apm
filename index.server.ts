@@ -8,7 +8,7 @@ import {
   aboutView, acceptDesign, agentStats, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
+  profileUse, providerPause, runCancel, lineAt, lineEvents, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -198,6 +198,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
   server.handle(runGet, ({ repo, run }) => apm.run(repo, run));
   server.handle(runsPage, ({ repo, before }) => apm.runsPage(repo, before));
+  server.handle(lineAt, ({ repo, at }) => apm.lineAt(repo, at));
+  server.handle(lineEvents, ({ repo, ...filter }) => apm.lineEvents(repo, filter));
   server.handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));
   server.handle(profileExport, ({ repo, name }) => apm.exportProfile(repo, name));
   server.handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));
@@ -367,9 +369,10 @@ export default function contribute(server: PluginServerContext) {
     stopHook();
     stopClose();
     stopPermission();
-    engines.stop();
+    // Waits for a running tick (a hot update's quiesce has kept a new one from starting), then closes the connection.
+    const ended = engines.stop();
     void stopSettings();
     void webhook.stop();
-    void connection?.then((c) => c.close(), () => {});
+    return ended.then(() => connection?.then((c) => c.close(), () => {}));
   };
 }

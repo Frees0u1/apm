@@ -4,29 +4,12 @@
 // passed keeps a stamp, so a lane read top to bottom is the item's lifecycle and its hand-offs between roles. Pure:
 // sizes, where a crate stands, the order of the lanes and the queue, the hand-backs, what is new between two frames and
 // the replay track, so the view only animates between places this module computes, and the tests cover them.
-import type { CardAgent } from "../shared/agents.ts";
+import { STATIONS, type Crate, type LineData, type LineEvent, type ReplayEvent, type Station, type Stamp } from "../shared/agents-line.ts";
 
-export const STATIONS = ["plan", "implement", "verify", "review", "merge"] as const;
-export type Station = (typeof STATIONS)[number];
+// The line's data types and their schemas live in shared/agents-line.ts (the board RPCs parse with them).
+export { STATIONS };
+export type { Crate, EngineHead, LineData, LineEvent, ReplayEvent, Stamp, Station, StationState, Tone } from "../shared/agents-line.ts";
 export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement: "Implement", verify: "Verify", review: "Review", merge: "Merge" };
-
-export type Tone = "ok" | "warn" | "danger" | "muted";
-// A station's mark on the item when it handed it on: done, or failed (a verdict that sends it back). `pr` is the PR it
-// handled there, if any.
-export type Stamp = { station: Station; outcome: "done" | "fail"; at: number; pr: number | null };
-// One item on the line. `prs` oldest first (a retry or a split shows as a second PR); `since` is when it reached its
-// station (ms); `trail` its stamps, oldest first; `waitsOnYou` marks a crate held for the maintainer (an approval);
-// `paused`, its run waits for quota.
-export type Crate = {
-  issue: number; title: string; prs: number[]; station: Station | "shipped"; agents: CardAgent[]; since: number; trail: Stamp[];
-  waitsOnYou?: boolean; paused?: boolean;
-};
-// What the engine does at a station, in two or three words, and its slots (`2 of 3`).
-export type StationState = { station: Station; word: string; tone: Tone; slots: string | null };
-export type EngineHead = { word: string; tone: Tone; facts: string[]; running: boolean };
-// `repo`: agents that work for the repository rather than an item (setup), shown in the control booth.
-export type LineData = { crates: Crate[]; stations: StationState[]; engine: EngineHead; shipped: number; repo: CardAgent[] };
-export type ReplayEvent = { at: number; clock: string; what: string };
 
 /* ---------- Geometry ---------- */
 
@@ -116,7 +99,27 @@ export function arrivals(prev: LineData | null, next: LineData): Arrivals {
   };
 }
 
+// The robots drawn on a crate: presence runs on the whole crew, and of it a robot is drawn when it is among the `shown`
+// ones (the first two from 4 agents) or is leaving (its exit fade). A robot that only moved into the +N chip is not drawn
+// and does not fade.
+export const drawnCrew = <T extends { key: string; leaving: boolean }>(crew: readonly T[], shown: readonly { id: string }[]): T[] => {
+  const ids = new Set(shown.map((a) => a.id));
+  return crew.filter((e) => e.leaving || ids.has(e.key));
+};
+
 /* ---------- Replay ---------- */
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+// The replay track's events from the engine's: oldest first (a stable sort, so events at one time keep their order),
+// `at` in epoch ms, `clock` the local HH:MM, `what` the engine's text. An event with an unreadable time is dropped.
+export function replayEvents(events: readonly LineEvent[]): ReplayEvent[] {
+  return events
+    .map((e) => ({ at: Date.parse(e.at), what: e.text }))
+    .filter((e) => !Number.isNaN(e.at))
+    .sort((a, b) => a.at - b.at)
+    .map((e) => { const d = new Date(e.at); return { at: e.at, clock: `${two(d.getHours())}:${two(d.getMinutes())}`, what: e.what }; });
+}
 
 // The index of the last event at or before `at`, or -1 before the first.
 export function eventAt(events: readonly ReplayEvent[], at: number): number {
