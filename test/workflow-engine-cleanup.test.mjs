@@ -75,6 +75,8 @@ function world(t, { gh = {}, store = null } = {}) {
 }
 
 const listed = (root) => git(root, "worktree", "list", "--porcelain");
+// Whether this exact worktree is listed. A substring of the listing would also match the checkout's own path.
+const isListed = (root, wt) => listed(root).split("\n").includes(`worktree ${fs.realpathSync(path.dirname(wt))}/${path.basename(wt)}`);
 
 test("a closed issue with a clean pushed worktree: agents and every workspace archived, folder removed, one event", async (t) => {
   const w = world(t, { gh: { closed: [1] } });
@@ -86,7 +88,7 @@ test("a closed issue with a clean pushed worktree: agents and every workspace ar
   assert.deepEqual(w.archived, ["i1"]);
   assert.deepEqual(w.spaces.sort(), ["ws-1", "ws-v"]);
   assert.equal(fs.existsSync(wt), false);
-  assert.doesNotMatch(listed(w.root), /issue-1/);
+  assert.equal(isListed(w.root, wt), false);
   const events = readEvents(w.dir, { kind: "issue.cleaned" });
   assert.equal(events.length, 1);
   assert.deepEqual([events[0].issue, events[0].workspaces.sort(), events[0].worktrees], [1, ["ws-1", "ws-v"], [wt]]);
@@ -241,7 +243,7 @@ test("a worktree folder deleted by hand is pruned, not kept", async (t) => {
   fs.rmSync(wt, { recursive: true, force: true });
   const out = await cleanClosedIssues(w.engine, w.snap());
   assert.equal(out.length, 1);
-  assert.doesNotMatch(listed(w.root), /issue-17/);
+  assert.equal(isListed(w.root, wt), false);
   assert.equal(allSignals(w.dir).filter((s) => s.key.startsWith("cleanup:")).length, 0);
 });
 
