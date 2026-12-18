@@ -372,6 +372,10 @@ test("autopilot authorization: maintainer click archives copilot, binds authoriz
   const viewApproved = (inner) => (args) => (args[0] === "pr" && args[1] === "view"
     ? JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "APPROVED", labels: [], author: { login: "bob" } })
     : inner(args));
+  // A signed-in account outside `maintainers` is refused before any write (its approval would never count at the merge gate).
+  const writesBefore = ghCalls.length;
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers: ["someone-else"], paseoAgentId: auto.agentId, ghExec: fakeGh }), /configured maintainer account/);
+  assert.ok(!ghCalls.slice(writesBefore).some((a) => a.includes("event=APPROVE")));
   // AC-2: a maintainer approval of the current head still refuses, and names the head.
   assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers, paseoAgentId: auto.agentId, ghExec: viewApproved(reviewsOf(["alice", "APPROVED", head])) }), new RegExp(`already APPROVED on head ${head.slice(0, 7)}`));
   // AC-3: a failed reviews read refuses and posts nothing.

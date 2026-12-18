@@ -74,6 +74,9 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
     throw new Error(`PR approval requires an authenticated maintainer GitHub account, not ${JSON.stringify(rawLogin || "none")}`);
   }
 
+  // The merge gate counts only maintainers' approvals: any other account would approve the same head again and again.
+  if (!isMaintainer(login, maintainers)) throw new Error(`PR approval requires a configured maintainer account, not ${login}`);
+
   const slug = repoSlug(root);
   const view = JSON.parse(ghExec(["pr", "view", String(prNum), "-R", slug, "--json", "state,headRefOid,isDraft,isCrossRepository,baseRefName,mergeable,reviewDecision,labels,author"]));
   const snap = readSnapshot(dir);
