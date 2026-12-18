@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  acceptDesign, agentStats, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  aboutView, acceptDesign, agentStats, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
@@ -25,6 +25,7 @@ import { createApm, sidebarHandler, type Part } from "./server/apm";
 import { connectBoard } from "./server/paseo-connection";
 import { createWebhook, newWebhookSecret } from "./server/webhook";
 import { createNotices } from "./server/notices";
+import { buildAbout } from "./server/about";
 
 const run = promisify(execFile);
 const cache = join(homedir(), ".cache", "apm");
@@ -312,7 +313,19 @@ export default function contribute(server: PluginServerContext) {
     clearWorkflowCache();
     return { workflows: await allWorkflows(repos) };
   });
-  server.handle(listRepos, async () => ({ repos: await board.listRepos() }));
+  // Read-only: the effective settings with their sources, and the redacted diagnostics text (server/about.ts).
+  server.handle(aboutView, (_input, { paseo }) => buildAbout({
+    settings: readSettings,
+    login: cachedLogin,
+    webhook: () => webhook.status(),
+    checkouts: async () => (await stats.checkouts(paseo)).checkouts,
+    workflows: (repos) => {
+      clearWorkflowCache();
+      return allWorkflows(repos);
+    },
+    version: () => pluginVersion,
+  }));
+  server.handle(listRepos, async () =>({ repos: await board.listRepos() }));
   server.handle(boardIssues, async () => {
     const { items, errors, states, repoStates, blocked, blockedLabels, supervisors } = await board.listIssues();
     return { issues: items, errors, states, repoStates, blocked, blockedLabels, supervisors };

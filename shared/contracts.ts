@@ -597,6 +597,31 @@ export const webhookStatus = defineRpc({
   }),
 });
 
+// About (docs/design.md 2.4.2): the effective settings on this host in four groups, each value with where it comes from.
+// A group that could not be read has `error` and no rows, so it never hides the others. `secretSet` is the only thing the
+// view says about the webhook secret: the value is never in it. `text` is the diagnostics a person may paste in public,
+// built on the server from an allowlist (server/about.ts); `copy` of a row is its part of that text.
+export const aboutSource = z.enum(["default", "detected", "user"]);
+export type AboutSource = z.infer<typeof aboutSource>;
+// The flow that repairs a problem: Settings › GitHub, the Live updates flow, or Stats (the checkout override).
+export const aboutRepair = z.enum(["github", "live", "stats"]);
+export type AboutRepair = z.infer<typeof aboutRepair>;
+export const aboutRow = z.object({
+  label: z.string(), value: z.string(), copy: z.string(), source: aboutSource.nullable(),
+  problem: z.string().nullable(), repair: aboutRepair.nullable(),
+});
+export type AboutRow = z.infer<typeof aboutRow>;
+export const aboutGroup = z.object({ ok: z.boolean(), error: z.string().nullable(), rows: z.array(aboutRow) });
+export type AboutGroup = z.infer<typeof aboutGroup>;
+export const ABOUT_GROUPS = ["github", "live", "repository", "apm"] as const;
+export const aboutViewSchema = z.object({
+  github: aboutGroup, live: aboutGroup, repository: aboutGroup, apm: aboutGroup,
+  secretSet: z.boolean(),
+  text: z.string(),
+});
+export type AboutView = z.infer<typeof aboutViewSchema>;
+export const aboutView = defineRpc({ name: "apm.about", input: z.object({}), output: aboutViewSchema });
+
 // A new random signing secret for the webhook (64 lowercase hex characters), made on the server from node:crypto.
 // Nothing is stored: the settings panel puts it in the Secret field and it applies on Save.
 export const webhookNewSecret = defineRpc({ name: "apm.webhook.new-secret", input: z.object({}), output: z.object({ secret: z.string() }) });

@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-86 views, 290 sites.
+87 views, 292 sites.
 
 ## Board
 
@@ -833,6 +833,15 @@ Component `About` in `client/About.tsx`.
 | Name | Kind |
 |---|---|
 | About › Back | control |
+| About › Copy diagnostics | control |
+
+## About line
+
+Component `AboutLine` in `client/About.tsx`.
+
+| Name | Kind |
+|---|---|
+| About line › Repair | control |
 
 ## Workflows
 
