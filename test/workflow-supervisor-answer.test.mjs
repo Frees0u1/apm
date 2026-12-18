@@ -321,6 +321,18 @@ test("ask: the note survives a broker tick, goes with the ask on an answer, and 
   assert.equal(readRun(filesState(s.dir), "run-1").asks[HOOK.id], undefined);
 });
 
+test("ask: a broker pass that read the run before the note keeps the note when it writes the ask", async (t) => {
+  const s = setup(t);
+  s.seedRun();
+  const stale = { ...readRun(filesState(s.dir), "run-1"), permissions: {}, asks: {} };
+  await s.call({ answer: "ask", reason: "unknown host" });
+  const engine = { dir: s.dir, config: s.config, store: s.store, now: () => T0 + 2000 };
+  await brokerRequests(engine, stale, await s.backend.status(stale.backend), s.backend);
+  const cur = readRun(filesState(s.dir), "run-1");
+  assert.equal(cur.permissions[HOOK.id], "pending");
+  assert.equal(cur.asks[HOOK.id].supervisor?.note, "unknown host");
+});
+
 test("ask: the board contract carries the supervisor note", () => {
   const ask = { run: "r", request: "q", role: "implementer", provider: null, model: null, ref: null, agentId: null, subject: "x", rule: null, pattern: null, at: null, supervisor: { note: "n", by: "supervisor:a", at: "t" } };
   assert.equal(askSchema.parse(ask).supervisor.note, "n");

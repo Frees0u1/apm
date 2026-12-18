@@ -325,7 +325,7 @@ export async function brokerRequests(engine, r, agent, backend) {
         const repaired = staleApprovals.has(id) && permissions[id] === "approve" && v === "deny";
         if (permissions[id] && permissions[id] !== "pending" && !repaired) continue; // answered meanwhile (answerPermission)
         permissions[id] = v;
-        if (asked[id]) asks[id] = { ...asked[id], ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}) };
+        if (asked[id]) asks[id] = { ...asked[id], ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}), ...(asks[id]?.supervisor ? { supervisor: asks[id].supervisor } : {}) };
         else if (v !== "pending") delete asks[id]; // a pending request settled on a later tick
       }
       for (const [id, bf] of Object.entries(backfill)) {
@@ -448,7 +448,7 @@ export async function brokerBindingRequests(engine, b, agent, backend) {
         const repaired = staleApprovals.has(id) && permissions[id] === "approve" && v === "deny";
         if (permissions[id] && permissions[id] !== "pending" && !repaired) continue;
         permissions[id] = v;
-        if (asked[id]) asks[id] = { ...asked[id], ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}) };
+        if (asked[id]) asks[id] = { ...asked[id], ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}), ...(asks[id]?.supervisor ? { supervisor: asks[id].supervisor } : {}) };
         else if (v !== "pending") delete asks[id];
       }
       for (const [id, bf] of Object.entries(backfill)) {
