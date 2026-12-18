@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-83 views, 269 sites.
+84 views, 276 sites.
 
 ## Board
 
@@ -757,22 +757,36 @@ Component `BoardSettings` in `client/Screen.tsx`.
 | Board settings › Discard | control |
 | Board settings › Save | control |
 
-## Webhook settings
+## Live updates row
 
-Component `WebhookSettings` in `client/Screen.tsx`.
+Component `LiveUpdatesRow` in `client/LiveUpdates.tsx`.
 
 | Name | Kind |
 |---|---|
-| Webhook settings › Live updates | control |
-| Webhook settings › Listen address | control |
-| Webhook settings › Port | control |
-| Webhook settings › Path | control |
-| Webhook settings › Public URL | control |
-| Webhook settings › Secret | control |
-| Webhook settings › Generate or replace secret | control |
-| Webhook settings › Keep secret | control |
-| Webhook settings › Copy secret | control |
-| Webhook settings › Copy setup command | control |
+| Live updates row › Set up, repair or manage | control |
+
+## Live updates flow
+
+Component `LiveUpdatesFlow` in `client/LiveUpdates.tsx`.
+
+| Name | Kind |
+|---|---|
+| Live updates flow › Back | control |
+| Live updates flow › Live updates | control |
+| Live updates flow › Payload URL | control |
+| Live updates flow › Add the path | control |
+| Live updates flow › Secret | control |
+| Live updates flow › Generate or replace secret | control |
+| Live updates flow › Keep secret | control |
+| Live updates flow › Copy secret | control |
+| Live updates flow › Copy command | control |
+| Live updates flow › Change port | control |
+| Live updates flow › Show or hide Advanced | control |
+| Live updates flow › Listen address | control |
+| Live updates flow › Port | control |
+| Live updates flow › Path | control |
+| Live updates flow › Discard | control |
+| Live updates flow › Save | control |
 
 ## Request settings
 

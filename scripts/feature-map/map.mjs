@@ -216,12 +216,15 @@ export const GROUPS = [
     controls: [["Pane tabs", "Settings pane"], ["Open About", "Open About"]],
   },
   { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Account", "Account"], ["gh path", "gh path"], ["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
+  { view: "Live updates row", file: "LiveUpdates.tsx", component: "LiveUpdatesRow", controls: [["Set up, repair or manage", "{`${action} live updates`}"]] },
   {
-    view: "Webhook settings", file: "Screen.tsx", component: "WebhookSettings",
+    view: "Live updates flow", file: "LiveUpdates.tsx", component: "LiveUpdatesFlow",
     controls: [
-      ["Live updates", "Live updates"], ["Listen address", "Listen address"], ["Port", "Port"], ["Path", "Path"], ["Public URL", "Public URL"], ["Secret", "Secret"],
+      ["Back", "Back to Settings"], ["Live updates", "Live updates"], ["Payload URL", "Payload URL"], ["Add the path", "Add the listener path to the Payload URL"], ["Secret", "Secret"],
       ["Generate or replace secret", "{sure ? \"Replace the saved secret with a new one\" : \"Generate a new secret\"}"], ["Keep secret", "Keep the saved secret"], ["Copy secret", "Copy the secret"],
-      ["Copy setup command", "Copy the GitHub webhook setup command for "],
+      ["Copy command", "Copy the command that creates or updates the GitHub webhook of "], ["Change port", "Open Advanced to change the port"],
+      ["Show or hide Advanced", "{advanced ? \"Hide Advanced\" : \"Show Advanced\"}"], ["Listen address", "Listen address"], ["Port", "Port"], ["Path", "Path"],
+      ["Discard", "Discard the Live updates changes"], ["Save", "Save Live updates"],
     ],
   },
   {
