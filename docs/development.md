@@ -121,7 +121,7 @@ See [workflow/spec/context-experiment.md](../workflow/spec/context-experiment.md
 
 ### Measuring the handover preflight
 
-`skillPreflight` (default off) adds the skill pre-check (`apm-flow skills check <pr>`) to the preflight arm; turning it on starts a new experiment version, so report with `--since` the switch time. APM enables `handoverPreflight` and `promptLayoutExperiment` in its repository config. Use the normal engine after deploying the change. New issues receive two independent assignments: the existing handover flow or an advisory preflight, and the existing prompt layout or a layout with stable instructions first. Keep run records, merge events and Claude transcripts for the reporting period. Generate a report before the first cohort ages past `state.keepDays` (30 days by default).
+APM enables `handoverPreflight` and `promptLayoutExperiment` in its repository config. Use the normal engine after deploying the change. New issues receive two independent assignments: the existing handover flow or an advisory preflight, and the existing prompt layout or a layout with stable instructions first. The key `skillPreflight` (default off, needs `handoverPreflight`) adds the skill pre-check (`apm-flow skills check <pr>`) to the preflight arm; turning it on starts a new experiment version, so report with `--since` the switch time. Keep run records, merge events and Claude transcripts for the reporting period. Generate a report before the first cohort ages past `state.keepDays` (30 days by default).
 
 ```sh
 node scripts/context-experiment.mjs handover
