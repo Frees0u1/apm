@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-85 views, 283 sites.
+86 views, 290 sites.
 
 ## Board
 
@@ -760,12 +760,26 @@ Component `BoardSettings` in `client/Screen.tsx`.
 
 | Name | Kind |
 |---|---|
-| Board settings › Account | control |
-| Board settings › gh path | control |
 | Board settings › Rich sidebar | control |
 | Board settings › Notifications | control |
 | Board settings › Discard | control |
 | Board settings › Save | control |
+
+## GitHub settings
+
+Component `GitHubGroup` in `client/GitHubFlow.tsx`.
+
+| Name | Kind |
+|---|---|
+| Account sheet | view |
+| GitHub settings › Choose account | control |
+| GitHub settings › Typed account | control |
+| GitHub settings › Use the active account | control |
+| GitHub settings › Account choice | control |
+| GitHub settings › Path to gh (repair step and Advanced) | control |
+| GitHub settings › Check again | control |
+| GitHub settings › Show or hide Advanced | control |
+| GitHub settings › Check path | control |
 
 ## Live updates row
 

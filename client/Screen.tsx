@@ -19,9 +19,11 @@ import { type AlreadyRunningTarget } from "./startWorkFlow";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
-import { Banner, Btn, Chip, GhBanner, HAIRLINE, IconButton, INPUT_FONT_COMPACT, InlineError, LoadError, MONO, MoreLink, msg, open, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, useLastValue, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
+import { Banner, Btn, Chip, GhBanner, HAIRLINE, IconButton, INPUT_FONT_COMPACT, InlineError, LoadError, MONO, MoreLink, msg, open, PickRow, SettingGroup, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, useLastValue, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { DropGlow, Meta, StateMark } from "./Marks";
 import { About } from "./About";
+import { GitHubGroup } from "./GitHubFlow";
+import { refusedField } from "./github-flow";
 import { ApmConfigPage, DiscardEditsDialog } from "./ApmSettings";
 import { useLegacyImport } from "./useLegacyImport";
 import { ApmView } from "./Apm";
@@ -1445,7 +1447,8 @@ function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRet
       await qc.invalidateQueries({ queryKey: ["apm"] });
       toast.show("Settings saved", { variant: "success" });
     },
-    onError: (e) => setErrors(msg(e).includes("Repository not found") ? { repos: msg(e) } : { other: msg(e) }),
+    // A refused repository is the account's or gh path's fault when either changed: the error shows beside that choice (draft kept).
+    onError: (e) => setErrors(msg(e).includes("Repository not found") ? { [refusedField(data.settings, { ghUser, ghPath })]: msg(e) } : { other: msg(e) }),
   });
   const saved = mut.isSuccess && !dirty;
   const submit = () => {
@@ -1477,7 +1480,7 @@ function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRet
     <View style={{ flex: 1 }}>
       <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
         <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
-          {data.error ? <Banner text={data.error} onRetry={onRetry} /> : data.login === "signed-out" ? <GhBanner toast={toast} onRetry={onRetry} /> : null}
+          {data.error ? <Banner text={data.error} onRetry={onRetry} /> : null}
           <SettingGroup title="Repositories">
             <SettingRow label="Repositories" error={errors.repos}>
               <RepoField value={repos} invalid={!!errors.repos} onChange={setRepos} />
@@ -1497,22 +1500,9 @@ function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRet
             </SettingRow>
           </SettingGroup>
           <RequestSettings value={requests} onChange={setRequests} />
-          <SettingGroup title="GitHub">
-            <SettingRow label="Signed in as">
-              {data.user ? (
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-                  <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: c.statusSuccess }} />
-                  <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{data.user}</Text>
-                </View>
-              ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{data.login === "pending" ? "…" : "Not signed in"}</Text>}
-            </SettingRow>
-            <SettingRow label="Account" error={errors.ghUser}>
-              <SettingInput label="Account" value={ghUser} resetKey={gen} placeholder="Active gh account" invalid={!!errors.ghUser} onChangeText={setGhUser} />
-            </SettingRow>
-            <SettingRow label="gh path" error={errors.ghPath}>
-              <SettingInput label="gh path" value={ghPath} resetKey={gen} placeholder="gh" invalid={!!errors.ghPath} onChangeText={setGhPath} />
-            </SettingRow>
-          </SettingGroup>
+          <GitHubGroup data={data} ghUser={ghUser} ghPath={ghPath} gen={gen} errors={errors}
+            onUser={(v) => { setGhUser(v); setErrors((e) => ({ ...e, ghUser: undefined })); }}
+            onPath={(v) => { setGhPath(v); setErrors((e) => ({ ...e, ghPath: undefined })); }} onRetry={onRetry} />
         </View>
       </ScrollView>
       <View style={{ borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: pad, paddingVertical: space[3] }}>
