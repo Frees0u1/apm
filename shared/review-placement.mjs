@@ -91,8 +91,8 @@ function detectRework(engine, pr, issues) {
  *
  * Precedence (when sources disagree):
  * 1. Head-SHA staleness guard: mergeQueue entries only apply when their head matches headSha.
- * 2. Drafts: active or queued agent rework -> Agents revising; else design drafts awaiting
- *    acceptance -> To review; other drafts -> Agents revising.
+ * 2. Drafts: design drafts awaiting acceptance -> To review, or Agents revising while agent rework
+ *    is active or queued; other drafts -> Agents revising.
  * 3. Blocked: Blocked state -> Agents revising (Needs you is independent).
  * 4. Automated work / failures (managed non-manual PRs): live/queued runs, binding turn/inbox,
  *    open reviewer gate, red CI, merge conflict, verifier failure -> Agents revising (wins over
