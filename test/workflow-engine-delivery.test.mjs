@@ -1232,3 +1232,59 @@ test("collect: a no_report run also records its skills (#1026)", async (t) => {
   assert.equal(got.state, "no_report");
   assert.deepEqual(got.skills.skills.map((x) => x.name), ["oil-ui"]);
 });
+
+// An accepted design (the PR is no longer a draft) never goes back to PendingDesign.
+const implementerRun = async (s, run = "i1") => {
+  const r = runs.createRun(s.dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "implementer", run }, s.engine.now()), s.engine.now());
+  runs.transition(s.dir, r.run, "starting", {}, s.engine.now());
+  const handle = s.mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "implementer", "apm.run": run }, idempotencyKey: run });
+  return runs.transition(s.dir, r.run, "running", { backend: handle, cwd: s.wt }, s.engine.now());
+};
+
+test("collect: an implementer design-review report on a PR that is not a draft is re-asked, not recorded (#1089)", async (t) => {
+  const s = setup(t);
+  s.engine.gh = { json: (...args) => (args[0] === "pr" && args[1] === "view" ? { isDraft: false } : null) };
+  const r = await implementerRun(s);
+  const rep = { role: "implementer", issue: 12, pr: 30, run: r.run, status: "design-review", next: "maintainer" };
+  s.mem.finish(r.run, report(rep));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, r.run).state, "running");
+  assert.match(s.mem.sent[0].text, /design is accepted.*Hand back `awaiting-approval`/s);
+  // The same agent hands back awaiting-approval: it is recorded.
+  s.mem.finish(r.run, report({ ...rep, status: "awaiting-approval", next: "verify" }));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(runs.readRun(s.dir, r.run).result.status, "awaiting-approval");
+});
+
+test("collect: an implementer design-review report on a draft PR still stands (#1089)", async (t) => {
+  const s = setup(t);
+  s.engine.gh = { json: (...args) => (args[0] === "pr" && args[1] === "view" ? { isDraft: true } : null) };
+  const r = await implementerRun(s);
+  s.mem.finish(r.run, report({ role: "implementer", issue: 12, pr: 30, run: r.run, status: "design-review", next: "maintainer" }));
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(s.mem.sent.length, 0);
+  assert.equal(runs.readRun(s.dir, r.run).result.status, "design-review");
+});
+
+test("publish: an awaiting-approval handover moves an accepted PendingDesign PR to PendingReview, a draft stays (#1089)", async (t) => {
+  for (const [isDraft, expected] of [[false, "PendingReview"], [true, "PendingDesign"]]) {
+    const gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft, headRefOid: HEAD, labels: names(["PendingDesign"]) } } });
+    const json = gh.json.bind(gh);
+    gh.setState = (n, states, to) => {
+      const have = gh.json("api", `repos/{owner}/{repo}/issues/${n}`).labels.map((l) => l.name);
+      if (!have.includes(to)) gh.gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/labels`, "-f", `labels[]=${to}`);
+      for (const l of have.filter((x) => states.includes(x) && x !== to)) gh.gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/${encodeURIComponent(l)}`);
+    };
+    gh.json = (...args) => (args[0] === "api" && /issues\/30$/.test(args[1]) ? { labels: gh.prs[30].labels } : json(...args));
+    const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+    t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
+    const mem = memoryBackend();
+    const handle = mem.create({ labels: { "apm.run": "h1" }, idempotencyKey: `h1-${isDraft}` });
+    const rep = { role: "implementer", issue: null, pr: 30, status: "awaiting-approval", next: "verify" };
+    await makePublisher({ config, gh, backends: { memory: mem } })({ run: "h1", role: "implementer", ref: { pr: 30 }, cwd: wt, backend: handle, result: extractReport(block(rep)).report, delivery: { text: block(rep) } });
+    assert.deepEqual(gh.prs[30].labels.map((l) => l.name), [expected]);
+  }
+});

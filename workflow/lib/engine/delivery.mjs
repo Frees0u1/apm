@@ -60,6 +60,28 @@ export const reask = (run, planProblem = null, rejected = null, role = null) =>
       ? `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report directly in your message: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. Do not write any report file.`
       : `Your run ended without a valid apm-report block${rejected ? ` (yours was rejected: ${rejected})` : ""}. Respond again with only your final report: one \`\`\`${FENCE} fenced JSON block as the report contract in your instructions describes, nothing else. If the details are too long for a message, write the whole report to ${outboxRel(run)} in your worktree and still end with the block.`;
 
+// An implementer's `design-review` report on a PR that is no longer a draft: the design is accepted already, so the
+// handover is refused and asked again (null when it stands). Any gh failure lets the report stand.
+export function designHandoverRefusal(engine, r, report) {
+  if (r.role !== "implementer" || report?.status !== "design-review") return null;
+  const pr = r.ref?.pr ?? report.pr;
+  if (!pr || !engine.gh) return null;
+  try {
+    const view = engine.gh.json("pr", "view", String(pr), "--json", "isDraft");
+    if (view && typeof view.then === "function") {
+      view.catch((e) => ignore("async gh.json not supported synchronously", e));
+      return null;
+    }
+    return view && view.isDraft === false ? `PR #${pr} is Ready for review, so its design is accepted` : null;
+  } catch (e) {
+    ignore("the live draft state is best effort", e);
+    return null;
+  }
+}
+
+export const designHandoverReask = (run, refusal) =>
+  `Your report was not published: ${refusal}. A design-review handover is only for a draft PR. Hand back \`awaiting-approval\` on this PR (the design PR is approved and merged like any PR), or \`needs-user\` if you need a decision. Respond again with only your final report: the same details, then one \`\`\`${FENCE} fenced JSON block with the same "run": "${run}", nothing after it. Do not redo the work and do not post anything to GitHub yourself.`;
+
 // The message that bounces a privacy-refused report back to the same agent session (publisher.mjs). The refusal
 // names only a category, never the rejected value, so the message passes only that first line on. The agent must
 // resubmit only its report — no new review, no new work — with the private data removed: repository-relative
@@ -208,6 +230,7 @@ export async function collect(engine, runs) {
     // report is bounced to the same session below (sanitizeReask) before it can be published or stalled, so the
     // agent fixes its own text in this delivery loop instead of learning of the refusal after the run failed.
     let privacyRefusal = null;
+    let designRefusal = null;
     if (found.report) {
       const reportQuota = found.report.status === "failed"
         ? strictQuotaRejection(r.provider, found.report.failure || found.report.summary, at ?? now, now, r.quotaRecoveries)
@@ -223,8 +246,10 @@ export async function collect(engine, runs) {
       } catch (e) {
         privacyRefusal = String(e?.message || e).split("\n")[0];
       }
+      // A design-review handover on a PR that is not a draft is never recorded either: it is asked again the same way.
+      if (!privacyRefusal) designRefusal = designHandoverRefusal(engine, r, found.report);
       // A privacy-refused report is never recorded as reported: it is re-asked, and past the budget the run is no_report.
-      if (!privacyRefusal) {
+      if (!privacyRefusal && !designRefusal) {
         if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
         transition(engineState(engine), r.run, "reported", { result: found.report, quotaProbe: null, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
         out.push({ run: r.run, to: "reported", source });
@@ -247,13 +272,13 @@ export async function collect(engine, runs) {
     const idleSince = r.delivery?.idleObservedAt ?? r.times?.ended;
     if (grace > 0 && idleSince && now - Date.parse(idleSince) < grace) continue;
     const asks = r.delivery?.asks ?? 0;
-    const lastError = privacyRefusal ?? why.join("; ");
+    const lastError = privacyRefusal ?? designRefusal ?? why.join("; ");
     const planProblem = found.plan ?? null;
     if (asks < (engine.reasks ?? 2)) {
       const intent = r.delivery?.askIntent ?? { id: messageId(r.run, `report:${asks + 1}`), at: new Date(now).toISOString(), previousTurn: turn ? turnKey(turn) : null };
       if (!r.delivery?.askIntent) updateRun(engineState(engine), r.run, { delivery: { ...(r.delivery || {}), askIntent: intent } }, now);
       try {
-        await deliverMessage(backend, r.backend, privacyRefusal ? sanitizeReask(r.run, privacyRefusal) : reask(r.run, planProblem, rejected, r.role), intent.id, Boolean(r.delivery?.askIntent));
+        await deliverMessage(backend, r.backend, privacyRefusal ? sanitizeReask(r.run, privacyRefusal) : designRefusal ? designHandoverReask(r.run, designRefusal) : reask(r.run, planProblem, rejected, r.role), intent.id, Boolean(r.delivery?.askIntent));
       } catch (error) {
         const rejection = quotaRejection(r.provider, error, now, now, r.quotaRecoveries);
         if (!rejection) throw error;

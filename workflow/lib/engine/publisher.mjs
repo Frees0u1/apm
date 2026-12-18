@@ -205,7 +205,13 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
         const handover = run.role === "implementer" ? { "awaiting-approval": "PendingReview", "design-review": "PendingDesign" }[report.status] : null;
         if (handover) {
           try {
-            const working = (n) => (g.json("api", `repos/{owner}/{repo}/issues/${n}`)?.labels || []).some((l) => (l.name ?? l) === "Working");
+            // An awaiting-approval handover also moves a PendingDesign target when the PR is no longer a draft: the
+            // design was accepted (Ready for review) and nothing else moves it on.
+            const accepted = handover === "PendingReview" && pr && g.json("pr", "view", String(pr), "--json", "isDraft")?.isDraft === false;
+            const working = (n) => (g.json("api", `repos/{owner}/{repo}/issues/${n}`)?.labels || []).some((l) => {
+              const name = l.name ?? l;
+              return name === "Working" || (accepted && name === "PendingDesign");
+            });
             if (issue && working(issue)) {
               g.setState(issue, STATES, handover); // lifecycle: publish-handover
               out.state = handover;

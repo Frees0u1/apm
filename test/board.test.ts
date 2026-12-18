@@ -396,7 +396,7 @@ test("Accept: only a design draft, or an accepted design whose label move failed
   // An ordinary code review (newest marker awaiting-approval) is refused, labeled PendingReview or PendingDesign.
   const review = [marker("design-review"), marker("plan"), marker("awaiting-approval")];
   assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingReview"], comments: review }), head), "#7 is already ready for review.");
-  assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingDesign"], comments: review }), head), "#7 is already ready for review.");
+  assert.match(acceptRefusal(pr({ isDraft: false, labels: ["PendingDesign"], comments: review }), head)!, /already accepted/);
   assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingReview"], comments: [] }), head), "#7 is already ready for review.");
   // Accepted and relabeled already.
   assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["Working"] }), head), "#7 is already ready for review.");
