@@ -7,6 +7,7 @@ import test from "node:test";
 import { parseConfig, resolveMaintainers } from "../workflow/lib/config.mjs";
 import { atLeast, evaluateSkills, parseVersion, skillsDrift } from "../workflow/lib/doctor.mjs";
 import { CLI_COMMANDS, lintAll, lintText } from "../workflow/lib/lint.mjs";
+import { commentBody } from "../workflow/lib/engine/comment-body.mjs";
 import { nativeStatusFor } from "../workflow/lib/ops.mjs";
 import { marker } from "../workflow/lib/protocol.mjs";
 import { expandCommand, resolveProvider } from "../workflow/lib/providers.mjs";
@@ -348,6 +349,12 @@ test("status: design accepted, buried replies, unanswered comments", () => {
   const items = [c(1, `${marker("design-review")}\ndraft`)];
   assert.equal(prSignal(items, { isDraft: true, author: "agent" }, opts), null);
   assert.equal(prSignal(items, { isDraft: false, author: "agent" }, opts).action, "design-ok");
+  // The comments the publisher produces: design accepted, then a later awaiting-approval report ends design-ok.
+  const draft = { v: 1, run: "r1", role: "implementer", issue: 1, pr: 2, status: "design-review", next: "maintainer", needs: null, summary: "d" };
+  const handed = { ...draft, status: "awaiting-approval", next: "verify" };
+  const published = (r) => c(r === draft ? 1 : 2, commentBody("Details.", r), "agent", { bot: true });
+  assert.equal(prSignal([published(draft)], { isDraft: false, author: "agent" }, opts).action, "design-ok");
+  assert.equal(prSignal([published(draft), published(handed)], { isDraft: false, author: "agent" }, opts), null);
   assert.ok(isBuried([c(1, "here is the answer"), c(2, `${marker("needs-user")}\nwaiting`)], opts));
   assert.ok(!isBuried([c(1, `${marker("needs-user")}\nwaiting`), c(2, "answer")], opts));
   assert.ok(isUnanswered([c(1, `${marker("done")}\ndone`), c(2, "no posters at all, check again")], opts));

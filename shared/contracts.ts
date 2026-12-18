@@ -405,7 +405,7 @@ export const listRepos = defineRpc({ name: "apm.repos", input: z.object({}), out
 
 // The signed-in gh login; user null with no error means "gh is not signed in".
 export const whoami = defineRpc({ name: "apm.whoami", input: z.object({}), output: z.object({ user: z.string().nullable(), error: z.string().nullable() }) });
-// The gh accounts signed in to github.com, for the account choice in Settings → Board → GitHub. Read-only: only the login and which one is
+// The gh accounts signed in to github.com, for the account choice in Settings › GitHub. Read-only: only the login and which one is
 // active, never a token. `ghPath` tests a path before it is saved. json false: this gh cannot list accounts as JSON, so `accounts` holds
 // only the detected login. missing: no gh at that path.
 export const ghAccountsResult = z.object({
@@ -643,10 +643,10 @@ export function draftingChoice(value: Settings["requests"], pick: DraftingPick):
   if (pick.kind === "provider") return { provider: pick.provider, model: "" };
   return value.provider ? { provider: value.provider, model: pick.model } : value;
 }
-// The fields the Board settings form edits.
+// The fields the Settings form edits.
 // `statsCheckouts` is not among them: the Stats view saves it on its own (checkoutPatch), so a Board save never writes it back.
 export type BoardDraft = Pick<Settings, "repos" | "ghUser" | "ghPath" | "requests" | "webhook" | "sidebar">;
-// True when the Board settings form differs from the saved settings.
+// True when the Settings form differs from the saved settings.
 export function boardSettingsDirty(saved: BoardDraft, draft: BoardDraft): boolean {
   return saved.sidebar !== draft.sidebar || saved.repos.join("\n") !== draft.repos.join("\n") || saved.ghUser !== draft.ghUser || saved.ghPath !== draft.ghPath
     || saved.requests.provider !== draft.requests.provider || saved.requests.model !== draft.requests.model

@@ -508,10 +508,10 @@ export function Switch({ value, onValueChange, label, disabled }: { value: boole
 
 // The one text field of a settings row. Uncontrolled (typing never resets the cursor): the parent holds the draft and
 // bumps `resetKey` to show another value.
-export function SettingInput(p: { value: string; onChangeText(t: string): void; placeholder?: string; label: string; invalid?: boolean; secure?: boolean; mono?: boolean; resetKey?: string | number }) {
+export function SettingInput(p: { value: string; onChangeText(t: string): void; placeholder?: string; label: string; invalid?: boolean; secure?: boolean; mono?: boolean; resetKey?: string | number; autoFocus?: boolean }) {
   const { c, compact, touch } = useUi();
   return (
-    <TextInput key={p.resetKey} defaultValue={p.value} onChangeText={p.onChangeText} placeholder={p.placeholder} placeholderTextColor={c.foregroundMuted}
+    <TextInput key={p.resetKey} autoFocus={p.autoFocus && !touch} defaultValue={p.value} onChangeText={p.onChangeText} placeholder={p.placeholder} placeholderTextColor={c.foregroundMuted}
       accessibilityLabel={p.label} secureTextEntry={p.secure} autoCapitalize="none" autoCorrect={false}
       style={{
         alignSelf: "stretch", maxWidth: 420, minHeight: touch ? 44 : 36, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1,

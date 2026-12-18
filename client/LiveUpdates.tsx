@@ -21,7 +21,7 @@ export function useWebhookStatus() {
   return useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 5_000 });
 }
 
-// The Live updates row of Settings → Board: the state in words and its one action (docs/board.md "Live updates").
+// The Live updates row of Settings: the state in words and its one action (docs/board.md "Live updates").
 export function LiveUpdatesRow({ webhook, onOpen }: { webhook: Settings["webhook"]; onOpen(): void }) {
   const { c } = useUi();
   const q = useWebhookStatus();

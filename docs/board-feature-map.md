@@ -754,16 +754,16 @@ Component `SettingsView` in `client/Screen.tsx`.
 |---|---|
 | Settings › Open About | control |
 
-## Board settings
+## Settings
 
 Component `BoardSettings` in `client/Screen.tsx`.
 
 | Name | Kind |
 |---|---|
-| Board settings › Rich sidebar | control |
-| Board settings › Notifications | control |
-| Board settings › Discard | control |
-| Board settings › Save | control |
+| Settings › Rich sidebar | control |
+| Settings › Notifications | control |
+| Settings › Discard | control |
+| Settings › Save | control |
 
 ## GitHub settings
 

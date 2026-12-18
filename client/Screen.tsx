@@ -18,6 +18,7 @@ import { clearActErrors, isStale, usePrAct } from "./usePrAct";
 import { type AlreadyRunningTarget } from "./startWorkFlow";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
+import { useFocusReturn } from "./useFocusReturn";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
 import { Banner, Btn, Chip, GhBanner, HAIRLINE, IconButton, INPUT_FONT_COMPACT, InlineError, LoadError, MONO, MoreLink, msg, open, PickRow, SettingGroup, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, useLastValue, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { DropGlow, Meta, StateMark } from "./Marks";
@@ -125,6 +126,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [view, setView] = useState<BoardView>("reviews");
   // Settings (host preferences) and the APM configuration page of the selected repository replace the view while open (docs/design.md 9.1): null when closed.
   const [panel, setPanel] = useState<"settings" | "apm-config" | null>(null);
+  const rememberApmOpener = useFocusReturn(panel === "apm-config"); // Back from the APM configuration page refocuses the Profile row or Change button
   const settingsOpen = panel === "settings";
   const closeSettings = () => setPanel(null);
   // Unsaved profile edits on the configuration page: every way off the page goes through `guard`, which asks first.
@@ -176,7 +178,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
       setFocusPr((prev) => ({ key: k, nonce: (prev?.nonce ?? 0) + 1 }));
     }
   });
-  // GitHub webhook deliveries (settings: Webhook): refetch only when the delivery version advances, and only the
+  // GitHub webhook deliveries (Settings › Live updates): refetch only when the delivery version advances, and only the
   // lists the burst's events can change (an issue-only burst skips the PR lists, a check-only burst the issue list).
   const [live, setLive] = useState(false);
   const lastChangeVersion = useRef<number | null>(null);
@@ -202,7 +204,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const data: ConfigData | null = settings && (who.data || login === "pending") ? {
     settings, login, user: who.data?.user ?? null, error: who.data?.error ?? null,
     save: async (next) => {
-      if (store.status !== "ready" || !(await store.save(next, store.revision))) throw new Error("Couldn't save the settings. They may have changed elsewhere; reopen Board settings and try again.");
+      if (store.status !== "ready" || !(await store.save(next, store.revision))) throw new Error("Couldn't save the settings. They may have changed elsewhere; reopen Settings and try again.");
     },
   } : null;
   const retry = () => { void store.reload(); void who.refetch(); };
@@ -271,7 +273,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
             : view === "tasks" ? <TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
-            : view === "apm" ? <ApmView repo={repo} onSettings={() => setPanel("apm-config")} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
+            : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
             : <ReviewBoard key={repo} q={prs} openAgent={openAgent} />}
           </Animated.View>
           </OpenNeedsContext.Provider>
@@ -1384,11 +1386,9 @@ type Field = (typeof FIELDS)[number];
 function SettingsView({ data, onRetry, repo, onStats }: { data: ConfigData; onRetry(): void; repo: string; onStats(): void }) {
   const { c, compact } = useUi();
   const pad = compact ? space[3] : space[6];
-  // About (docs/design.md 2.4.2) replaces the panes while open; they stay mounted, so a draft survives.
-  const [about, setAbout] = useState(false);
-  // The Live updates flow (docs/design.md 2.4.2) opens the same way.
-  const [live, setLive] = useState(false);
-  const away = about || live;
+  // About and the Live updates flow (docs/design.md 2.4.2) replace the form while open; it stays mounted, so a draft survives. Back returns focus to the opener.
+  const [about, setAbout] = useState(false); const [live, setLive] = useState(false);
+  const away = about || live; const remember = useFocusReturn(away);
   return (
     <View style={{ flex: 1 }}>
       {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} /></View> : null}
@@ -1397,10 +1397,10 @@ function SettingsView({ data, onRetry, repo, onStats }: { data: ConfigData; onRe
       <View style={{ width: "100%", maxWidth: 760 + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>Settings</Text>
-          <Btn kind="quiet" icon="Info" label="About" a11y="Open About" onPress={() => setAbout(true)} />
+          <Btn kind="quiet" icon="Info" label="About" a11y="Open About" onPress={() => { remember(); setAbout(true); }} />
         </View>
       </View>
-      <View style={{ flex: 1 }}><BoardSettings data={data} onRetry={onRetry} pad={pad} onLive={() => setLive(true)} /></View>
+      <View style={{ flex: 1 }}><BoardSettings data={data} onRetry={onRetry} pad={pad} onLive={() => { remember(); setLive(true); }} /></View>
       </View>
     </View>
   );

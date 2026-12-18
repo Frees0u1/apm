@@ -45,6 +45,22 @@ export function skillCheck({ config = {}, files = [], skills = [], installed = (
   return { required, loaded, missing, reasons };
 }
 
+// skillsOf({ config, files, labels, runs }): the check for one issue, shared by the CLI and the engine's verifier prompt.
+// runs: the issue's implementer runs (the caller filters them).
+export function skillsOf({ config, files, labels = [], runs = [] }) {
+  const known = runs.filter((r) => Array.isArray(r.skills?.skills));
+  // No run, or no run with a record, is no evidence (null). A truncated record lost its oldest entries, where an early
+  // load sits, so a required skill it does not list is not missing either.
+  const skills = known.length ? known.flatMap((r) => r.skills.skills) : null;
+  const dirs = [...new Set(runs.flatMap((r) => skillDirs(config, r.provider, config.root)))];
+  const result = skillCheck({ config, files, skills, installed: installedIn(dirs), design: labels.includes("Design") });
+  if (known.some((r) => r.skills.truncated)) {
+    for (const s of result.missing) result.reasons[s] += "; the record of loaded skills is truncated, so not missing";
+    result.missing = [];
+  }
+  return { ...result, runs: runs.map((r) => r.run) };
+}
+
 // `apm-flow skills check <pr>`: the text (or JSON) report. gh: the repository's gh adapter; runsOf(config): the engine's run
 // records. Every implementer run of the issue counts, so a skill loaded in an earlier turn is still loaded; a run with no
 // record adds nothing, and when no run has one the record is unknown (null).
@@ -55,13 +71,21 @@ export function skillsReport({ config, gh, pr, json = false, runsOf }) {
   const issue = issueFromBranch(config.branchPrefix, head.headRefName);
   const labels = issue ? (gh.json("issue", "view", String(issue), "--json", "labels").labels ?? []).map((l) => l.name) : [];
   const runs = issue ? runsOf(config).filter((r) => r.role === "implementer" && r.ref?.issue === issue) : [];
-  const known = runs.filter((r) => Array.isArray(r.skills?.skills));
-  const skills = runs.length && !known.length ? null : known.flatMap((r) => r.skills.skills);
-  const dirs = [...new Set(runs.flatMap((r) => skillDirs(config, r.provider, config.root)))];
-  const result = { ...skillCheck({ config, files, skills, installed: installedIn(dirs), design: labels.includes("Design") }), runs: runs.map((r) => r.run) };
+  const result = skillsOf({ config, files, labels, runs });
   if (json) return JSON.stringify(result, null, 2);
   const list = (name, v) => `${name}: ${v.length ? v.join(", ") : "none"}`;
   return [list("required", result.required), list("loaded", result.loaded), list("missing", result.missing), ...Object.entries(result.reasons).map(([s, why]) => `  ${s}: ${why}`)].join("\n");
+}
+
+// The skills an implementer is told to load: the design primary skill (Design issues) and each configured doc skill,
+// each only when it is configured and not known to be missing from the provider (installed true, or unknown for a plugin
+// skill: skillCheck counts those as missing when not loaded, so the prompt must name them). { design, docs: { language: skill } }.
+export function skillHints({ config, provider, design = false, root = config.root }) {
+  const installed = installedIn(skillDirs(config, provider, root));
+  const keep = (name) => (name && installed(name) !== false ? name : null);
+  const docs = {};
+  for (const [language, name] of Object.entries(config.docSkills ?? {})) if (keep(name)) docs[language] = name;
+  return { design: design ? keep(config.designSkills?.primary) : null, docs };
 }
 
 // The skill folders of one dispatch target (`agy:gemini`, `claude`): user, project and extra, as doctor reads them.
