@@ -38,23 +38,6 @@ export function windowPace(w: { id?: string | null; name: string; usedPercent: n
   return { projectedPercent, band: bandOf(projectedPercent) };
 }
 
-export type ProviderBurn = { provider: string; window: string; usedPercent: number; resetsAt: string; projectedPercent: number; band: BurnTone };
-// For each provider of the active profile (allowed), its window with the highest projection; providers with no pace are left out.
-export function burnRate(providers: ProviderBlock[], now: number): ProviderBurn[] {
-  const out: ProviderBurn[] = [];
-  for (const p of providers) {
-    if (!p.allowed) continue;
-    let best: ProviderBurn | null = null;
-    for (const w of p.quota?.windows ?? []) {
-      const pace = windowPace(w, now);
-      if (!pace || (best && best.projectedPercent >= pace.projectedPercent)) continue;
-      best = { provider: p.name, window: w.name, usedPercent: w.usedPercent!, resetsAt: w.resetsAt!, ...pace };
-    }
-    if (best) out.push(best);
-  }
-  return out;
-}
-
 // The current speed (docs/design.md 9.2a): how fast a window fills now, from the engine's recent readings.
 export const SPEED_SPAN_MS = 15 * 60_000; // the base reading: the oldest one in this span before the newest
 export const FALLBACK_MS = 35 * 60_000; // with none there (Antigravity reports every 15 minutes), the latest one up to this far before
@@ -97,19 +80,24 @@ export type ProviderSpeed = { provider: string; window: string; usedPercent: num
 // speed. A window with a speed but no projection counts (the projection needs a tenth of the window gone, the speed does not);
 // a provider whose windows have no speed stays, with `speed: null`, so the board can say "no speed" instead of guessing.
 export function providerSpeeds(providers: ProviderBlock[], now: number): ProviderSpeed[] {
-  const rank = (s: CurrentSpeed | null) => (s ? (s.ratio ?? 0) : -1);
   const out: ProviderSpeed[] = [];
   for (const p of providers) {
-    if (!p.allowed) continue;
-    let best: ProviderSpeed | null = null;
-    for (const w of p.quota?.windows ?? []) {
-      const speed = currentSpeed(w, now);
-      if (best && rank(best.speed) >= rank(speed)) continue;
-      best = { provider: p.name, window: w.name, usedPercent: w.usedPercent, resetsAt: w.resetsAt, projectedPercent: windowPace(w, now)?.projectedPercent ?? null, speed };
-    }
+    const best = p.allowed ? windowSpeed(p.name, p.quota?.windows ?? [], now) : null;
     if (best) out.push(best);
   }
   return out;
+}
+export type QuotaWindow = NonNullable<ProviderBlock["quota"]>["windows"][number];
+// The same for a given set of windows (one agy pool): the window with the highest speed ratio, null with no window.
+export function windowSpeed(provider: string, windows: QuotaWindow[], now: number): ProviderSpeed | null {
+  const rank = (s: CurrentSpeed | null) => (s ? (s.ratio ?? 0) : -1);
+  let best: ProviderSpeed | null = null;
+  for (const w of windows) {
+    const speed = currentSpeed(w, now);
+    if (best && rank(best.speed) >= rank(speed)) continue;
+    best = { provider, window: w.name, usedPercent: w.usedPercent, resetsAt: w.resetsAt, projectedPercent: windowPace(w, now)?.projectedPercent ?? null, speed };
+  }
+  return best;
 }
 // The speed in words: "0.82", "1.6", "12" (percent of the window per minute).
 export const speedText = (perMin: number): string => (perMin <= 0 ? "0" : perMin >= 10 ? `${Math.round(perMin)}` : perMin >= 1 ? perMin.toFixed(1) : perMin.toFixed(2));
@@ -118,5 +106,3 @@ export function worstSpeedBand(rows: ProviderSpeed[]): BurnTone | null {
   const bands = rows.map((r) => r.speed?.band ?? null);
   return bands.includes("danger") ? "danger" : bands.includes("warning") ? "warning" : bands.includes("success") ? "success" : null;
 }
-
-export const worstBand =(rows: ProviderBurn[]): BurnTone => (rows.some((r) => r.band === "danger") ? "danger" : rows.some((r) => r.band === "warning") ? "warning" : "success");

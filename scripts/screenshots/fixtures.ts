@@ -173,7 +173,7 @@ const mergeQueue = {
 // claude weekly window has one reading so no speed.
 const samples = (used: number[]) => used.map((usedPercent, i) => ({ at: Date.now() - (used.length - 1 - i) * 5 * minute, usedPercent }));
 const providers = [
-  { name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [
+  { name: "claude", allowed: true, running: [], pause: null, quota: { error: null, plan: "Team 5x", windows: [
     { id: "five_hour", name: "Session", usedPercent: 41, resetsAt: ago(-2 * 60 * minute), pool: null, blocked: false, history: samples([36, 37.5, 39, 41]) },
     { id: "seven_day", name: "Weekly", usedPercent: 38, resetsAt: ago(-3 * 24 * 60 * minute), pool: null, blocked: false, history: samples([38]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
@@ -189,7 +189,7 @@ const providers = [
     { id: "five_hour", name: "Session", usedPercent: 85, resetsAt: ago(-60 * minute), pool: null, blocked: false, history: samples([67, 74, 80, 85]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
   // one reading only: a projection (22% of a window 40% gone) but no speed
-  { name: "codex", allowed: true, running: [], pause: null, quota: { error: null, windows: [
+  { name: "codex", allowed: true, running: [], pause: null, quota: { error: null, plan: "plus", windows: [
     { id: "five_hour", name: "Session", usedPercent: 22, resetsAt: ago(-180 * minute), pool: null, blocked: false, history: samples([22]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
 ];

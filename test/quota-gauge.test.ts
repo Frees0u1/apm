@@ -1,7 +1,7 @@
 // The fuel-gauge dials the board's Providers block draws (shared/quota-gauge.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dialLabel, dialReset, dialSvg, dialTitle, lowestRemaining, quotaDials, resetIn, ringText, unknownDialSvg } from "../shared/quota-gauge.ts";
+import { dialLabel, dialReset, dialSvg, dialTitle, lowestRemaining, quotaDials, resetIn, ringText, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 type W = { id: string | null; name: string; usedPercent: number | null; resetsAt: string | null; pool?: string | null; blocked?: boolean };
@@ -102,4 +102,19 @@ test("the panel contract takes windows with and without pool and blocked", () =>
   assert.doesNotThrow(() => parse([{ id: "5h", name: "5h", usedPercent: 1, resetsAt: null }]));
   assert.doesNotThrow(() => parse([{ id: "5h", name: "5h", usedPercent: 1, resetsAt: null, pool: null, blocked: false }]));
   assert.doesNotThrow(() => parse([{ id: "5h", name: "5h", usedPercent: 1, resetsAt: null, pool: "gemini", blocked: true }]));
+});
+
+test("speed gauge: three zones and a marker for a ratio; a bare track with no ratio; a ratio past the scale stays on the ring", () => {
+  const colors = { track: "#t", success: "#s", warning: "#w", danger: "#d", unknown: "#u", marker: "#m" };
+  const some = speedGaugeSvg(0.7, colors);
+  for (const c of ["#s", "#w", "#d", "#m"]) assert.match(some, new RegExp(c));
+  assert.equal(speedGaugeSvg(null, colors).includes("<circle"), false);
+  assert.match(speedGaugeSvg(null, colors), /#t/);
+  for (const ratio of [Infinity, 99, -1, 0]) assert.doesNotMatch(speedGaugeSvg(ratio, colors), /NaN|Infinity/);
+  assert.equal(speedGaugeSvg(Infinity, colors), speedGaugeSvg(2, colors));
+});
+
+test("a panel provider keeps the plan its quota reports", () => {
+  const p = panelSchema.shape.providers.element.parse({ name: "claude", allowed: true, running: [], pause: null, quota: { error: null, plan: "Team 5x", windows: [] } });
+  assert.equal(p.quota?.plan, "Team 5x");
 });
