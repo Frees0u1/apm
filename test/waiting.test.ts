@@ -52,3 +52,13 @@ test("issue waiting: pause beats a queued job, which beats the Start now refusal
   assert.deepEqual([cant?.label, cant?.detail], ["Can't start", "No checkout of acme/widgets on this host."]);
   assert.equal(issueWaiting({ refusal: "already running: #1 implementer (run r9)" })?.label, "Can't start");
 });
+
+test("PR waiting: a design draft waits for you, after a conflict or queued job and before CI, aged from designAge", () => {
+  const w = prWaiting({ designAge: "3h", checks: "pending" });
+  assert.equal(w?.label, "Design waits for you · 3h");
+  assert.equal(w?.kind, "design");
+  assert.match(w?.detail ?? "", /convert the draft to Ready for review/);
+  assert.equal(prWaiting({ designAge: null }), null);
+  assert.equal(prWaiting({ designAge: "3h", conflicting: true })?.label, "Conflict");
+  assert.equal(prWaiting({ designAge: "3h", jobs: [job(["capacity: full"])] })?.label, "Waiting for capacity");
+});
