@@ -913,6 +913,8 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
     if (u.unsafe && r?.decision !== "deny" && !figma) r = null;
     // A kit default never allows more than the role's policy (pinning the PR head is the one step a read-only role takes beyond it): a profile that narrows `permissions.policies` still narrows.
     if (r?.tier === 2 && r.decision === "allow" && (u.cap || figma) && !u.pin && !r.beyondPolicy && !policy.caps.includes(figma ? "write" : u.cap)) r = null;
+    // The kit's free Figma MCP tools write to the user's Figma account, so they need the policy's `write` too.
+    if (r?.tier === 2 && r.decision === "allow" && u.kind === "mcp" && !policy.caps.includes("write")) r = null;
     if (r) return { decision: r.decision === "ask" ? "pending" : r.decision === "allow" ? "approve" : "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
     return { ...judge(u, run, policy), tier: 3 };
   });
