@@ -94,17 +94,19 @@ export function isPrimaryCheckout(root) {
 // not a ref: agents can move refs/remotes/origin/* (shared by every worktree), never the state directory. The working
 // tree is read instead in a linked worktree (an implementer's branch may change the config in its PR), in a primary
 // checkout where nothing is recorded yet, and, with a warning, when the recorded commit cannot be read.
-export function repoLayer(root, stateDir) {
+// fromBase (doctor only) reads the recorded commit in a linked worktree too, so a PR's own config never judges the machine.
+export function repoLayer(root, stateDir, { fromBase = false } = {}) {
   const file = path.join(root, EXAMPLE_PATH);
   const fromTree = () => (fs.existsSync(file) ? { raw: parseYamlFile(file, EXAMPLE_PATH), file } : { raw: null });
-  const base = isPrimaryCheckout(root) === true ? readRepoBase(stateDir) : null;
+  const base = fromBase || isPrimaryCheckout(root) === true ? readRepoBase(stateDir) : null;
   if (!base) return fromTree();
   const label = `origin/${base.branch}@${base.sha.slice(0, 12)}:${EXAMPLE_PATH}`;
   let text;
   try {
-    git(root, ["cat-file", "-e", `${base.sha}^{commit}`]);
+    // No replace refs: refs/replace/* is shared by every worktree, so an agent could swap the recorded commit's content.
+    git(root, ["--no-replace-objects", "cat-file", "-e", `${base.sha}^{commit}`]);
     try {
-      text = git(root, ["show", `${base.sha}:${EXAMPLE_PATH}`]);
+      text = git(root, ["--no-replace-objects", "show", `${base.sha}:${EXAMPLE_PATH}`]);
     } catch (e) {
       if (/exists on disk, but not in|does not exist in|path '.*' does not exist/.test(String(e.stderr))) return { raw: null };
       throw e;
@@ -126,7 +128,7 @@ export function repoLayer(root, stateDir) {
 //   includeKit: start from the kit defaults (false: the files only, for loadConfig, which fills defaults itself).
 //   profile: resolve this local profile (or a template, repo:<name>) instead of the active one; null for none.
 //   runtime: apply runtime overrides (default true).
-export function resolveConfig(store, { includeKit = true, profile, runtime = true } = {}) {
+export function resolveConfig(store, { includeKit = true, profile, runtime = true, fromBase = false } = {}) {
   const config = {};
   const sources = new Map();
   const layers = [];
@@ -138,7 +140,7 @@ export function resolveConfig(store, { includeKit = true, profile, runtime = tru
   };
   if (includeKit) add(kitDefaults(), { layer: "kit" });
 
-  const repo = repoLayer(store.root, stateDirOf(store.slug, store.env));
+  const repo = repoLayer(store.root, stateDirOf(store.slug, store.env), { fromBase });
   if (repo.warning) warnings.push(repo.warning);
   if (repo.raw) add(repo.raw, { layer: "repo", file: repo.file });
 
