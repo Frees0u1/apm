@@ -1,7 +1,7 @@
 // The fuel-gauge dials the board's Providers block draws (shared/quota-gauge.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dialLabel, dialSvg, lowestRemaining, quotaDials, ringText, unknownDialSvg } from "../shared/quota-gauge.ts";
+import { dialLabel, dialReset, dialSvg, dialTitle, lowestRemaining, quotaDials, resetIn, ringText, unknownDialSvg } from "../shared/quota-gauge.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 type W = { id: string | null; name: string; usedPercent: number | null; resetsAt: string | null; pool?: string | null; blocked?: boolean };
@@ -47,9 +47,43 @@ test("the centre figure is the lowest remaining percent", () => {
   assert.equal(lowestRemaining(quotaDials(block([win("5h", "5h", 41), win("7d", "7d", 78)]))[0]), 22);
 });
 
-test("the label names every ring, and a blocked ring says it is unusable", () => {
-  const [d] = quotaDials(block([win("5h", "Session", 41), win("7d", "Weekly", 100, { blocked: true })]));
-  assert.equal(dialLabel("claude", d), "claude: Session 59% left, Weekly 0% left, unusable");
+const NOW = Date.parse("2026-12-18T00:00:00Z");
+const at = (ms: number) => new Date(NOW + ms).toISOString();
+const MIN = 60_000;
+
+test("resetIn gives Nd Nh, Nh Nm or Nmin, rounds up to a minute, and null without a time", () => {
+  assert.equal(resetIn(at(2 * 1440 * MIN + 3 * 60 * MIN), NOW), "2d 3h");
+  assert.equal(resetIn(at(4 * 60 * MIN + 20 * MIN), NOW), "4h 20m");
+  assert.equal(resetIn(at(35 * MIN), NOW), "35min");
+  assert.equal(resetIn(at(34 * MIN + 1), NOW), "35min");
+  assert.equal(resetIn(at(60 * MIN), NOW), "1h 0m");
+  assert.equal(resetIn(at(-5 * MIN), NOW), "1min");
+  assert.equal(resetIn(null, NOW), null);
+  assert.equal(resetIn("not a date", NOW), null);
+});
+
+test("the title is provider:pool, or the provider alone", () => {
+  assert.equal(dialTitle("agy", quotaDials(block([win("a", "S", 1, { pool: "gemini" })]))[0]), "agy:gemini");
+  assert.equal(dialTitle("claude", quotaDials(block([win("a", "S", 1)]))[0]), "claude");
+});
+
+test("the subtitle follows the blocked ring, else the lowest remaining, else null", () => {
+  const r1 = at(10 * MIN), r2 = at(90 * MIN);
+  const [blocked] = quotaDials(block([win("5h", "Session", 10, { resetsAt: r1 }), win("7d", "Weekly", 100, { blocked: true, resetsAt: r2 })]));
+  assert.equal(dialReset(blocked), r2);
+  const [low] = quotaDials(block([win("5h", "Session", 10, { resetsAt: r1 }), win("7d", "Weekly", 60, { resetsAt: r2 })]));
+  assert.equal(dialReset(low), r2);
+  const [none] = quotaDials(block([win("5h", "Session", 60), win("7d", "Weekly", 10, { resetsAt: r1 })]));
+  assert.equal(dialReset(none), null, "the lowest ring (session) has no reset time");
+  const [bare] = quotaDials(block([win("5h", "Session", 60, { resetsAt: null }), win("7d", "Weekly", 10, { resetsAt: null })]));
+  assert.equal(dialReset(bare), null);
+});
+
+test("the label names every ring with percent, reset time, and unusable when blocked", () => {
+  const [d] = quotaDials(block([win("5h", "Session", 41, { resetsAt: at(90 * MIN) }), win("7d", "Weekly", 100, { blocked: true })]));
+  assert.equal(dialLabel("claude", d, NOW), "claude: Session 59% left, resets in 1h 30m; Weekly 0% left, unusable");
+  const [g] = quotaDials(block([win("5h", "Session", 28, { pool: "gemini", resetsAt: at(90 * MIN) })]));
+  assert.equal(dialLabel("agy", g, NOW), "agy gemini: Session 72% left, resets in 1h 30m");
 });
 
 test("the SVG draws outer ring first, in the ring's tone, with a red track when blocked", () => {
