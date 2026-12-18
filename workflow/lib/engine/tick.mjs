@@ -987,7 +987,7 @@ export async function tick(engine) {
   const got = acquireLease(engineState(engine), { now: engine.now(), host: engine.host ?? os.hostname() });
   if (!got.ok) return { skipped: "lease", holder: got.holder, errors: [] };
   try {
-    return quiescedTick(engineState(engine), engine.now()) ?? await tickOnce(engine);
+    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await tickOnce(engine);
   } finally {
     releaseLease(engineState(engine), got.lease);
   }

@@ -1,6 +1,7 @@
 // The quiesce marker (quiesce.json): while it is active, `engine tick` takes the lease and runs no step, so a hot update
 // can swap the CLI and the plugin between two ticks. It expires (`until`), so a crashed update never leaves the engine
 // stopped. The permission broker does not read it. Running agents are not touched: they live in the Paseo daemon.
+import { ignore } from "../../../shared/ignore.mjs";
 import { stateOf } from "./state/index.mjs";
 
 export const QUIESCE = "quiesce";
@@ -26,8 +27,11 @@ export function endQuiesce(where) {
 }
 
 // The tick's result while the marker is active, or null. `tick` calls it under the lease: a tick that began before the
-// marker holds the lease until it ends, and one that begins after sees the marker.
-export function quiescedTick(where, now = Date.now()) {
+// marker holds the lease until it ends, and one that begins after sees the marker. `broker` (local state only) still
+// runs, so a permission request that reaches the tick instead of the fast path is answered during the window.
+export async function quiescedTick(where, now = Date.now(), broker = null) {
   const q = quiesced(where, now);
-  return q ? { skipped: "quiesced", reason: q.reason, until: q.until, errors: [] } : null;
+  if (!q) return null;
+  const brokered = await Promise.resolve().then(() => broker?.()).catch((e) => ignore("a failed broker pass is retried by the next tick", e));
+  return { skipped: "quiesced", reason: q.reason, until: q.until, brokered: brokered ?? null, errors: [] };
 }

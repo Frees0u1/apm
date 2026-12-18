@@ -28,4 +28,5 @@ test("hot-update: builds, then quiesce --wait, then install/skills/swap/reload, 
 test("hot-update: the marker is lifted on failure and on exit", () => {
   assert.match(src, /const fail = [\s\S]*?lift\(\);\s*process\.exit\(1\)/);
   assert.match(src, /process\.on\("exit", lift\)/);
+  assert.match(src, /\["SIGINT", "SIGTERM"\][\s\S]*?lift\(\);\s*process\.exit\(130\)/);
 });

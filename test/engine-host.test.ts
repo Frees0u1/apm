@@ -343,6 +343,29 @@ test("engine host: permission requests coalesce into one broker pass within 50 m
   void host.stop();
 });
 
+test("engine host: stop() runs a broker pass that is still in its 50 ms window, and waits for it", async () => {
+  const clock = fakeClock();
+  const passes: string[] = [];
+  let release: () => void = () => {};
+  const host = createEngineHost({
+    repos: async () => ["acme/a"], checkoutOf: async () => "/src/acme/a",
+    tick: async () => ({ errors: [] }),
+    broker: async (c) => { passes.push(c); await new Promise<void>((r) => (release = r)); },
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: () => {}, nudgeMs: 2_000, syncMs: 60_000,
+  });
+  await host.start();
+  await clock.advance(1);
+  host.brokerNow("acme/a");
+  let stopped = false;
+  const done = host.stop().then(() => { stopped = true; });
+  await clock.advance(0);
+  assert.equal(passes.length, 1, "the pass ran at once, not after the window");
+  assert.equal(stopped, false, "stop waits for it");
+  release();
+  await done;
+  assert.equal(stopped, true);
+});
+
 test("engine host: repeated identical errors are logged once with a repeat count on recovery", async () => {
   let fail = true;
   const { host, clock, logs } = setup({

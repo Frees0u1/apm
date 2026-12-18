@@ -225,9 +225,9 @@ Work
                                             becomes a ready signal
   engine quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | --off
                                             hot update's quiet window: until the marker expires (--for, default 15m) or
-                                            --off, no tick runs a step (the permission broker still answers). --wait
-                                            returns once no tick holds the lease, exit 1 and no marker at --timeout
-                                            (default 10m). Maintainer only
+                                            --off, no tick of any repository on this machine runs a step (the permission
+                                            broker still answers). --wait returns once no tick holds a lease, exit 1 and
+                                            no marker at --timeout (default 10m). Maintainer only
   engine project                            make the Paseo project for the engine's planner, reviewer and verifier checkouts
                                             (<repo>/agents) if it is missing; setup runs it
   engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions

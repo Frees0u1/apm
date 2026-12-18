@@ -456,6 +456,6 @@ test("cli: engine quiesce --wait exits non-zero and removes the marker when a ti
   fs.writeFileSync(path.join(dir, "engine.lease"), `${JSON.stringify({ v: 1, host: "other", pid: 1, at: new Date().toISOString(), token: "other:1:1" })}\n`);
   const r = run("engine", "quiesce", "--wait", "--timeout", "1s");
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /still held the engine lease/);
+  assert.match(r.stderr, /still held an engine lease/);
   assert.match(run("engine", "quiesce", "--off").stdout, /no quiesce marker/);
 });

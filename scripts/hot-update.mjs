@@ -34,6 +34,8 @@ const lift = () => {
   }
 };
 process.on("exit", lift); // also an uncaught error
+// Node emits no "exit" for a signal: Ctrl-C or a kill lifts the marker too.
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { lift(); process.exit(130); });
 const fail = (msg) => {
   console.error(`hot-update: ${msg}`);
   lift();
