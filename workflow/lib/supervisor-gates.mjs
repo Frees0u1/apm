@@ -11,6 +11,7 @@ import { readSnapshot } from "./engine/snapshot.mjs";
 import { stateOf } from "./engine/state/index.mjs";
 import { prApprovalProof } from "./engine/supervisor.mjs";
 import { humanGhEnv, isAgentSession, parseGhLogin } from "./identity.mjs";
+import { isMaintainer } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { isAuthorizedAgent, supervisorModeOf } from "./supervisor-mode.mjs";
 import { isNativeQuestion } from "./broker.mjs";
@@ -39,12 +40,27 @@ function defaultGhExec(root, args) {
   return execFileSync("gh", args, { cwd: root, env: humanGhEnv(process.env), encoding: "utf8", timeout: 15_000 }).trim();
 }
 
+// True when a maintainer's newest Approve/Request-changes review on commit `head` is an approval (merge.mjs approvalOf).
+// Reads every page of the PR's reviews; a failed read throws, so the caller refuses (fail closed).
+function approvedOnHead(prNum, slug, head, maintainers, ghExec) {
+  let out;
+  try {
+    out = ghExec(["api", `repos/${slug}/pulls/${prNum}/reviews`, "--paginate", "--jq", '.[] | [.user.login, .state, .commit_id] | @tsv']);
+  } catch (e) {
+    throw new Error(`PR #${prNum} reviews could not be read: ${String(e?.message || e).split("\n")[0]}`, { cause: e });
+  }
+  const mine = String(out || "").split("\n").map((l) => l.split("\t")).filter(([login, state, commit]) => commit === head && ["APPROVED", "CHANGES_REQUESTED"].includes(state) && isMaintainer(login, maintainers));
+  return mine.at(-1)?.[1] === "APPROVED";
+}
+
 // Deterministically verifies every PR approval gate and submits an `automated review` APPROVE bound to `commit_id`.
-export function approvePrGated({ dir, root, pr, head, reason = "", paseoAgentId = null, env = process.env, ghExec = (args) => defaultGhExec(root, args), now = Date.now() }) {
+export function approvePrGated({ dir, root, pr, head, maintainers = null, reason = "", paseoAgentId = null, env = process.env, ghExec = (args) => defaultGhExec(root, args), now = Date.now() }) {
   assertAutopilotAuthorized(dir, paseoAgentId, env);
   const prNum = Number(pr);
   if (!Number.isSafeInteger(prNum) || prNum <= 0) throw new Error("supervisor approve <pr> --head <40-char-sha>");
   if (!FULL_SHA.test(String(head || ""))) throw new Error("supervisor approve requires a full 40-char --head SHA");
+
+  if (!Array.isArray(maintainers) || !maintainers.length) throw new Error("supervisor approve needs the configured maintainers to judge existing approvals");
 
   const st = stateOf(dir);
   const proof = prApprovalProof(prNum, head, listRuns(st));
@@ -72,7 +88,8 @@ export function approvePrGated({ dir, root, pr, head, reason = "", paseoAgentId 
   if (labels.some((l) => ["Manual", "Blocked", "Working"].includes(l))) throw new Error(`PR #${prNum} carries blocking label (${labels.join(", ")})`);
   if (view.mergeable !== "MERGEABLE") throw new Error(`PR #${prNum} is not MERGEABLE (${view.mergeable})`);
   if (view.reviewDecision === "CHANGES_REQUESTED") throw new Error(`PR #${prNum} has unresolved change requests`);
-  if (view.reviewDecision === "APPROVED") throw new Error(`PR #${prNum} is already APPROVED`);
+  // `reviewDecision` keeps an older commit's approval after a push, so the head's own reviews decide (as the merge gate does).
+  if (approvedOnHead(prNum, slug, head, maintainers, ghExec)) throw new Error(`PR #${prNum} is already APPROVED on head ${head.slice(0, 7)}`);
   if (!view.author?.login) throw new Error(`PR #${prNum} author could not be verified`);
   if (view.author.login.toLowerCase() === login.toLowerCase()) {
     throw new Error(`maintainer account ${login} authored PR #${prNum}; cannot self-approve`);

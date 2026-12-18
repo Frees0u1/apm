@@ -207,6 +207,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       else {
         [code, why] = [gate.code, gate.why];
         stage = approvedHead && approvedHead !== pr.headRefOid ? "stale-approval" : "awaiting-approval";
+        if (stage === "stale-approval") why = `approved older commit ${short(approvedHead)}; needs approval on head ${short(pr.headRefOid)}`;
       }
     } else if ((conflict = conflictHold(engine, pr, gate.code))) {
       [stage, code, why] = ["waiting", conflict.code, conflict.why];

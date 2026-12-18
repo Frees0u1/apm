@@ -193,7 +193,7 @@ export function placePrReview(input) {
   // other hold stages (e.g. waiting, refused, checks) stay in Agents revising.
   if (holdEntry) {
     if (holdEntry.stage === "awaiting-approval" || holdEntry.stage === "stale-approval") {
-      return result("review", holdEntry.stage === "stale-approval" ? "Approval stale" : "Awaiting approval", { readyForReview: true });
+      return result("review", holdEntry.stage === "stale-approval" ? "Approved an older commit" : "Awaiting approval", { readyForReview: true });
     }
     return result("revise", holdEntry.why ? `Held: ${holdEntry.why}` : "Held");
   }
