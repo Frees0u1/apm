@@ -343,6 +343,22 @@ test("close: PR closed with a comment, branch, worktree, binding and hold gone, 
   assert.ok(readEvents(s.dir, { kind: "work.close" }).length);
 });
 
+test("close: a live external session is only cancelled; its worktree and local branch stay for the cleanup", async (t) => {
+  const s = closeSetup(t);
+  const external = { ...s.impRun.handle, external: true };
+  transition(s.dir, s.impRun.run, "running", { backend: external }, T0);
+  impl.editBinding(filesState(s.dir), 12, (b) => Object.assign(b, { agent: { ...external, run: s.impRun.run } }), T0);
+  requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
+  assert.deepEqual(await workStep(s.engine, s.snap), [{ issue: 12, action: "close", done: true }]);
+  assert.equal(s.mem.status(s.impRun.handle).archived, false, "the external session is not archived");
+  assert.equal(s.mem.status(s.verRun.handle).archived, true, "an APM session still is");
+  assert.deepEqual(s.mem.calls.filter((c) => c[1] === s.impRun.handle.agentId), [["cancel", s.impRun.handle.agentId]]);
+  assert.ok(fs.existsSync(s.wt), "the worktree stays while the session is live");
+  assert.ok(s.git("branch", "--list", "agent/issue-12").trim(), "the local branch stays");
+  assert.equal(impl.readBinding(filesState(s.dir), 12), null);
+  assert.equal(readEvents(s.dir, { kind: "work.kept" }).length, 1);
+});
+
 test("close: a PR that will not close keeps the branch and the request; the next tick finishes without a second comment", async (t) => {
   const s = closeSetup(t, { failClose: true });
   requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
