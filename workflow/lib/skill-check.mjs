@@ -45,9 +45,6 @@ export function skillCheck({ config = {}, files = [], skills = [], installed = (
   return { required, loaded, missing, reasons };
 }
 
-// `apm-flow skills check <pr>`: the text (or JSON) report. gh: the repository's gh adapter; runsOf(config): the engine's run
-// records. Every implementer run of the issue counts, so a skill loaded in an earlier turn is still loaded; a run with no
-// record adds nothing, and when no run has one the record is unknown (null).
 // skillsOf({ config, files, labels, runs }): the check for one issue, shared by the CLI and the engine's verifier prompt.
 // runs: the issue's implementer runs (the caller filters them).
 export function skillsOf({ config, files, labels = [], runs = [] }) {
@@ -64,6 +61,9 @@ export function skillsOf({ config, files, labels = [], runs = [] }) {
   return { ...result, runs: runs.map((r) => r.run) };
 }
 
+// `apm-flow skills check <pr>`: the text (or JSON) report. gh: the repository's gh adapter; runsOf(config): the engine's run
+// records. Every implementer run of the issue counts, so a skill loaded in an earlier turn is still loaded; a run with no
+// record adds nothing, and when no run has one the record is unknown (null).
 export function skillsReport({ config, gh, pr, json = false, runsOf }) {
   if (!/^\d+$/.test(pr || "")) throw new Error("skills check <pr> [--json]");
   const head = gh.json("pr", "view", pr, "--json", "headRefName");
