@@ -45,6 +45,12 @@ test("supervisor reads: writes and credentials stay refused (AC-2)", () => {
   }
 });
 
+test("supervisor git-sync: a plain fetch and fast-forward pull are approved; -C and cd forms are not (#961)", () => {
+  for (const cmd of ["git fetch", "git pull --ff-only"]) assert.equal(ask("supervisor", cmd).rule, "rule:git-sync", cmd);
+  for (const cmd of [`git -C ${wt} fetch`, `git -C ${wt} pull --ff-only`, `cd ${wt}; git pull --ff-only`, `cd ${wt} && git pull --ff-only`, "git pull --ff-only origin main"]) assert.notEqual(ask("supervisor", cmd).rule, "rule:git-sync", cmd);
+  for (const cmd of [`git -C ${wt} pull --ff-only`, `cd ${wt}; git pull --ff-only`]) assert.notEqual(ask("supervisor", cmd).decision, "approve", cmd);
+});
+
 test("supervisor reads: a symlink or a `..` out of a run worktree is not readable", () => {
   for (const cmd of [`cat ${wt}/notes`, `cat ${wt}/../secret`]) assert.notEqual(ask("supervisor", cmd).decision, "approve", cmd);
   assert.equal(ask("supervisor", `cat ${wt}/x`).decision, "approve");
