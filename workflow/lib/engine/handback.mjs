@@ -13,9 +13,13 @@ import { hasHandle, listRuns } from "./runs.mjs";
 import { engineState } from "./state/index.mjs";
 
 export const HANDBACK_ROLE = "handback";
+// The key prefix of the `implement` event `work handback` posts for a Working issue with no PR.
+export const HANDBACK_EVENT = "handback:";
 const MINE = "mine";
 const MAX_SUGGESTED = 4;
-export const isHandbackCard = (d) => d.kind === "ask" && d.context?.role === HANDBACK_ROLE;
+// Whether a binding was handed back by a maintainer (work handback): a session of theirs is bound, or the event waits.
+export const handedBack = (b) => b?.agent?.external === true || Boolean(b?.inbox?.some((e) => String(e.key).startsWith(HANDBACK_EVENT)));
+export const isHandbackCard =(d) => d.kind === "ask" && d.context?.role === HANDBACK_ROLE;
 export const handbackKey = (issue, firstEvent) => `ask:handback:issue-${issue}@${firstEvent}`;
 
 const firstLine = (text) => {
@@ -40,7 +44,7 @@ const gitOf = (engine) => engine.git ?? defaultGit;
 
 // The agents the card offers: not archived, not started by APM, working in the issue's linked worktree. A list that
 // fails gives none (the card keeps new, manual and mine).
-async function suggestAgents(engine, issue) {
+export async function suggestAgents(engine, issue) {
   const backend = backendOf(engine);
   if (!backend || typeof backend.list !== "function") return [];
   try {
@@ -116,13 +120,15 @@ export async function holdForHandback(engine, b, prObj, events, now = engine.now
 }
 
 // dispatchTurns: whether the waiting events of binding b are held for the maintainer. Opens the card (a dry run only says
-// so in out.refused). Not for a PR or issue that is Manual (admit refuses those itself), nor without an open PR.
+// so in out.refused). Not for a PR or issue that is Manual (admit refuses those itself), nor without an open PR, except
+// for the event `work handback --no-agent` posts for a Working issue with no PR.
 export async function handbackHold(engine, snap, out, b, prObj, plan, now) {
   if (!needsHandbackConsent(b, listRuns(engineState(engine)))) return false;
+  const noPr = plan.events.some((e) => String(e.key).startsWith(HANDBACK_EVENT));
   // No snapshot: fail closed for a PR-bound binding (no card, no agent); the card opens once the snapshot shows the open PR.
-  if (!snap) return Boolean(b.pr);
-  if (!prObj || hasManualLabel(prObj) || hasManualLabel(snap.issues.find((i) => i.number === b.issue))) return false;
-  if (engine.dryRun) out.refused.push({ job: { role: "implementer", issue: b.issue, pr: prObj.number, phase: plan.kind }, reasons: ["handback: no implementer agent from APM; a new one needs the maintainer"] });
+  if (!snap) return Boolean(b.pr) || noPr;
+  if ((!prObj && !noPr) || hasManualLabel(prObj) || hasManualLabel(snap.issues.find((i) => i.number === b.issue))) return false;
+  if (engine.dryRun) out.refused.push({ job: { role: "implementer", issue: b.issue, pr: prObj?.number ?? null, phase: plan.kind }, reasons: ["handback: no implementer agent from APM; a new one needs the maintainer"] });
   else await holdForHandback(engine, b, prObj, plan.events, now);
   return true;
 }
