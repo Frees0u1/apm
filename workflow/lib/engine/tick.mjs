@@ -73,7 +73,7 @@ import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { ciRedEvents, conflictEvents } from "./snapshot-events.mjs";
 import { readQueue } from "./store.mjs";
-import { engineState, retention, stateOf } from "./state/index.mjs";
+import { engineState, retention, stateOf } from "./state/index.mjs"; import { isExternal, stopAgent } from "./stop.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
@@ -275,11 +275,11 @@ export async function stopClosedWork(engine, snap, runsList) {
     const backend = engine.backends?.[r.backend?.kind];
     if (backend && hasHandle(r.backend)) {
       try {
-        await backend.archive(r.backend);
+        await stopAgent(backend, r.backend, r);
       } catch (e) {
         note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
       }
-      if (r.backend?.workspaceId && typeof backend.archiveWorkspace === "function") {
+      if (r.backend?.workspaceId && !isExternal(r.backend) && typeof backend.archiveWorkspace === "function") {
         const shared = listRuns(engineState(engine)).some((x) => ownsTarget(x) && x.run !== r.run && x.backend?.workspaceId === r.backend.workspaceId);
         if (!shared) {
           try {
@@ -339,7 +339,7 @@ export async function stopManualWork(engine, snap, runsList) {
     const backend = engine.backends?.[r.backend?.kind];
     if (backend && hasHandle(r.backend)) {
       try {
-        await backend.archive(r.backend);
+        await stopAgent(backend, r.backend, r);
       } catch (e) {
         note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
       }
@@ -518,7 +518,7 @@ async function launchTurn(engine, job, decision, record, built, backend) {
   // A fresh session (the maintainer's `fresh` answer, stalled.mjs): the bound session is replaced on the same model
   // without its conversation; it reads its context from GitHub, and the old agent is archived once the new one is bound.
   const fresh = Boolean(b?.freshSession);
-  const startJob = prior ? { ...job, handoffFrom: { kind: prior.kind, agentId: prior.agentId, run: prior.run ?? lastTurnRun(b, record.run) }, ...(fresh ? { freshContext: true } : {}) } : job;
+  const startJob = prior ? { ...job, handoffFrom: { kind: prior.kind, agentId: prior.agentId, run: prior.run ?? lastTurnRun(b, record.run), ...(prior.external === true ? { external: true } : {}) }, ...(fresh ? { freshContext: true } : {}) } : job;
   const intent = { job: startJob, decision };
   if (prior && !fresh) {
     const sent = await sendToBound(engine, record, job, b, prior, backend);
@@ -623,7 +623,7 @@ async function createAgent(engine, run, backend, built) {
     // The pre-confined path makes this rare, but never leave a live agent running under a broken confinement.
     let archiveFailure = "";
     try {
-      await backend.archive(handle);
+      await stopAgent(backend, handle);
     } catch (e) {
       archiveFailure = `; the agent could not be archived and may still be running: ${e?.message || e}`;
       engineState(engine).events.append({ kind: "run.archive-failed", run: run.run, agentId: handle.agentId ?? null, error: String(e?.message || e) }, engine.now());
@@ -641,7 +641,7 @@ async function createAgent(engine, run, backend, built) {
     // Single writer: the replaced session must not go on working on the issue.
     if (job.handoffFrom?.agentId && job.handoffFrom.kind === backend.kind) {
       try {
-        await backend.archive(job.handoffFrom);
+        await stopAgent(backend, job.handoffFrom);
       } catch (e) {
         ignore("the replaced session cannot be archived: the new run still starts", e);
       }
