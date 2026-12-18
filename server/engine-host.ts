@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ignore } from "../shared/ignore.mjs";
-import { locateCli, moduleDir } from "./stats.ts";
+import { locateEngineCli, moduleDir } from "./stats.ts";
 
 export function readOnDiskVersion(): string | null {
   try {
@@ -54,7 +54,7 @@ export type EngineHostDeps = {
   refreshMinMs?: number;
   // The same for a signal delivery's refresh (default SIGNAL_REFRESH_MIN_MS).
   signalRefreshMinMs?: number;
-  // Optional version-drift detection: the running plugin's version and the on-disk CLI version.
+  // Optional version-drift detection: the running plugin's version and the plugin's on-disk version (a reload is due).
   pluginVersion?: string | null;
   expectedVersion?: () => string | null;
 };
@@ -147,13 +147,10 @@ export function createEngineHost(deps: EngineHostDeps) {
       r.lastTick = deps.now();
       if (!res.skipped && res.health) {
         observedHealth = true;
-        const expected = deps.expectedVersion?.() ?? null;
-        const cliVer = res.health.cliVersion ?? null;
+        // The tick runs the engine's CLI (the global one when installed), so its version need not be the plugin's:
+        // only installed skills that do not work with it are drift.
         const skillsDrift = Array.isArray(res.health.skillsDrift) ? res.health.skillsDrift.filter(Boolean) : [];
-        const driftParts: string[] = [];
-        if (cliVer && expected && cliVer !== expected) driftParts.push(`running engine is ${cliVer}, on-disk CLI is ${expected}`);
-        if (skillsDrift.length) driftParts.push(`skills drift: ${skillsDrift.join("; ")}`);
-        tickDrift = driftParts.length ? driftParts.join("; ") : null;
+        tickDrift = skillsDrift.length ? `skills drift: ${skillsDrift.join("; ")}` : null;
       }
     } catch (e) {
       r.error = (e as Error).message ?? String(e);
@@ -187,7 +184,7 @@ export function createEngineHost(deps: EngineHostDeps) {
     if (observedHealth) {
       if (tickDrift) {
         if (tickDrift !== r.lastLoggedDrift) {
-          deps.log(`engine ${repo}: version drift (${tickDrift}); run \`paseo plugin reload apm\``);
+          deps.log(`engine ${repo}: version drift (${tickDrift})`);
           r.lastLoggedDrift = tickDrift;
         }
       } else if (r.lastLoggedDrift) {
@@ -234,7 +231,7 @@ export function createEngineHost(deps: EngineHostDeps) {
       stopped = false;
       const expected = deps.expectedVersion?.() ?? null;
       if (deps.pluginVersion && expected && deps.pluginVersion !== expected) {
-        deps.log(`engine host: version drift (plugin ${deps.pluginVersion}, on-disk CLI ${expected}); run \`paseo plugin reload apm\``);
+        deps.log(`engine host: version drift (plugin ${deps.pluginVersion}, on disk ${expected}); run \`paseo plugin reload apm\``);
       }
       await sync();
     },
@@ -319,12 +316,12 @@ export function parseTick(stdout: string, stderr = ""): HostTick {
   throw new Error(line.replace(/^apm-flow:\s*/, ""));
 }
 
-// Runs the bundled apm-flow in a checkout with this process's runtime (as runBundled does for stats): the board's one
-// way into the engine and ConfigStore, which the plugin bundle cannot import. Resolves with stdout and stderr; a
+// Runs the engine's apm-flow (locateEngineCli: the global one, else the bundled one) in a checkout with this process's
+// runtime: the board's one way into the engine and ConfigStore, which the plugin bundle cannot import. Resolves with stdout and stderr; a
 // non-zero exit rejects with its last line of stderr, with stdout attached (an engine tick prints its result either way).
 export async function runCli(checkout: string, args: string[], { cli: given = null, timeout = 60_000 }: { cli?: string | null; timeout?: number } = {}): Promise<{ stdout: string; stderr: string }> {
-  const cli = given ?? (await locateCli());
-  if (!cli) throw new Error("Couldn't find the board's bundled apm-flow (bin/apm-flow.mjs).");
+  const cli = given ?? (await locateEngineCli());
+  if (!cli) throw new Error("Couldn't find apm-flow: no global install (npm root -g) and no bundled bin/apm-flow.mjs.");
   const opts = { cwd: checkout, timeout, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } };
   const attempt = (bin: string) => execFileP(bin, [cli, ...args], opts);
   try {

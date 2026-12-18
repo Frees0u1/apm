@@ -241,6 +241,18 @@ test("stats: the bundled CLI is found without a module URL, as in Paseo's in-mem
   assert.equal(await locateCli({ url: undefined, pluginDir: fail }), cli);
 });
 
+test("engine CLI: the global apm-flow when npm has APM's package, else the bundled one", async () => {
+  const { locateEngineCli } = await import("../server/stats.ts");
+  const files = new Set(["/g/apm/paseo-plugin.json", "/g/apm/bin/apm-flow.mjs"]);
+  const exists = (f: string) => files.has(f);
+  const bundled = async () => "/plugin/bin/apm-flow.mjs";
+  assert.equal(await locateEngineCli({ npmRoot: async () => "/g", exists, bundled }), "/g/apm/bin/apm-flow.mjs");
+  // An unrelated global package named apm (no paseo-plugin.json), no npm, or no global install: the bundled copy.
+  assert.equal(await locateEngineCli({ npmRoot: async () => "/g", exists: (f) => f === "/g/apm/bin/apm-flow.mjs", bundled }), "/plugin/bin/apm-flow.mjs");
+  assert.equal(await locateEngineCli({ npmRoot: async () => { throw new Error("no npm"); }, exists, bundled }), "/plugin/bin/apm-flow.mjs");
+  assert.equal(await locateEngineCli({ npmRoot: async () => "/elsewhere", exists, bundled }), "/plugin/bin/apm-flow.mjs");
+});
+
 test("stats server: the machine's repository registry finds the checkout without a Paseo workspace (live acceptance)", async () => {
   const reg = fake({ registry: async () => ({ "acme/widgets": "/work/acme" }) }, []);
   const r = await reg.stats.agentStats(reg.api, { repo: "acme/widgets", window: "7d" });

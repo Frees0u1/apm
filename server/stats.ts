@@ -239,6 +239,24 @@ export async function locateCli(opts: { url?: unknown; pluginDir?: () => Promise
   return found;
 }
 
+// The engine's CLI: the global apm-flow (`npm i -g`) when it is installed, else the bundled one. With the global one, the
+// engine, the CLI on PATH and the installed skills come from one install, so updating the CLI updates the engine on
+// its next tick and the plugin only carries the board. `npm root -g` is asked until it answers once; the files are
+// checked on every call, so a global install made later is picked up without a reload. paseo-plugin.json tells APM's
+// package from an unrelated global package of the same name.
+let npmRootSeen: string | null = null;
+async function globalNpmRoot(): Promise<string | null> {
+  if (!npmRootSeen) npmRootSeen = (await execFileP("npm", ["root", "-g"], { timeout: 15_000 })).stdout.trim() || null;
+  return npmRootSeen;
+}
+export async function locateEngineCli(opts: { npmRoot?: () => Promise<string | null>; exists?: (file: string) => boolean; bundled?: () => Promise<string | null> } = {}): Promise<string | null> {
+  const exists = opts.exists ?? existsSync;
+  const root = await (opts.npmRoot ?? globalNpmRoot)().catch(() => null);
+  const pkg = root ? join(root, "apm") : null;
+  if (pkg && exists(join(pkg, "paseo-plugin.json")) && exists(join(pkg, "bin", "apm-flow.mjs"))) return join(pkg, "bin", "apm-flow.mjs");
+  return (opts.bundled ?? (() => locateCli()))();
+}
+
 // Runs the bundled CLI with this process's runtime. Paseo's plugin process may be its Electron helper rather than Node;
 // ELECTRON_RUN_AS_NODE makes it act as Node (Node ignores it). If that runtime cannot start, `node` from PATH is tried.
 export async function runBundled(cwd: string, window: StatsWindow, given?: string | null): Promise<string> {

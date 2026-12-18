@@ -174,7 +174,7 @@ export default function contribute(server: PluginServerContext) {
     if (!(await notifyOn())) notices.clear();
     for (const fn of watchers) fn({ version, live: webhook.status().listening, repo: null, events: [] });
   }));
-  // The APM status panel (docs/architecture-v2/06): reads and writes through the bundled apm-flow in the checkout.
+  // The APM status panel (docs/architecture-v2/06): reads and writes through the engine's apm-flow in the checkout.
   const apm = createApm({
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
     host: (repo) => engines.status().find((r) => r.repo === repo) ?? null,

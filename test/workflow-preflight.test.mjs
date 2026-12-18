@@ -123,27 +123,32 @@ test("preflight: engine.version detects cliVersion mismatch and skillsDrift, and
   assert.equal(engineVersionCheck({ cliVersion: "0.7.1" }, "0.7.1").ok, true);
 
   const mismatch = engineVersionCheck({ cliVersion: "0.7.0" }, "0.7.1");
-  assert.deepEqual([mismatch.id, mismatch.ok, mismatch.level, mismatch.fix, mismatch.command], ["engine.version", false, "error", "paseo plugin reload apm", "paseo plugin reload apm"]);
+  assert.deepEqual([mismatch.id, mismatch.ok, mismatch.level, mismatch.fix, mismatch.command], ["engine.version", false, "error", "the next engine tick runs this CLI; if this stays, paseo plugin reload apm", "paseo plugin reload apm"]);
   assert.match(mismatch.detail, /0\.7\.0.*0\.7\.1/);
 
   const drift = engineVersionCheck({ cliVersion: "0.7.1", skillsDrift: ["agy: built for 0.7.2, CLI is 0.7.1"] }, "0.7.1");
-  assert.deepEqual([drift.ok, drift.fix], [false, "paseo plugin reload apm"]);
+  assert.deepEqual([drift.ok, drift.fix, drift.command], [false, "apm-flow skills update for each provider named above", undefined]);
   assert.match(drift.detail, /skills drift: agy: built for 0\.7\.2, CLI is 0\.7\.1/);
 
   // another build of the same kit contract warns with the pin and holds nothing; another contract is an error.
   const build = engineVersionCheck({ cliVersion: "0.7.1", commit: "8d3b3e3", contract: "c1" }, "0.7.1-ci.9.g57bf59e", null, { commit: "57bf59e", contract: "c1" });
-  assert.deepEqual([build.ok, build.level, build.fix], [false, "warn", "to run one build: paseo plugin update apm --ref 57bf59e, then paseo plugin reload apm"]);
+  assert.deepEqual([build.ok, build.level, build.fix], [false, "warn", "the next engine tick runs this CLI; if this stays, paseo plugin reload apm"]);
   assert.match(build.detail, /running engine is 0\.7\.1 at 8d3b3e3.*same kit contract c1/);
   assert.equal(engineVersionCheck({ cliVersion: "0.7.1", commit: "57bf59e", contract: "c1" }, "0.7.1-ci.9.g57bf59e", null, { commit: "57bf59e", contract: "c1" }).ok, true);
   const contract = engineVersionCheck({ cliVersion: "0.7.1", commit: "57bf59e", contract: "c0" }, "0.7.1-ci.9.g57bf59e", null, { commit: "57bf59e", contract: "c1" });
   assert.deepEqual([contract.ok, contract.level], [false, "error"]);
+  // The engine ticked with another copy (the plugin's bundled one, no global apm-flow found): the fix says so, no reload button.
+  const bundled = engineVersionCheck({ cliVersion: "0.7.1", commit: "8d3b3e3", contract: "c0", root: "/plugin" }, "0.7.1-ci.9.g57bf59e", null, { commit: "57bf59e", contract: "c1", root: "/global/apm" });
+  assert.deepEqual([bundled.level, bundled.command], ["error", undefined]);
+  assert.match(bundled.detail, /from \/plugin/);
+  assert.match(bundled.fix, /plugin's own copy: install apm-flow globally/);
 
   // panelState merges live engine.version failure into preflight.failed even without preflight.json
   const dir = tmp("apm-panel-drift-");
   writeJson(path.join(dir, "engine.json"), { v: 1, host: "h", pid: 1, lastTick: "2026-12-06T10:00:00Z", durationMs: 5, error: null, runs: {}, cliVersion: "0.0.1-stale" });
   const panel = panelState({ config, dir, now: Date.parse("2026-12-06T10:00:05Z") });
   assert.ok(panel.preflight);
-  assert.ok(panel.preflight.failed.some((f) => f.id === "engine.version" && f.fix === "paseo plugin reload apm"));
+  assert.ok(panel.preflight.failed.some((f) => f.id === "engine.version" && f.command === "paseo plugin reload apm"));
 });
 
 test("hardOffTick returns health with cliVersion and skillsDrift", async () => {

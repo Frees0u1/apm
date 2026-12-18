@@ -343,14 +343,14 @@ test("doctor: versions and skill drift evaluation", () => {
     installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u("0.1.0-ci.4.g1111111")] : [u(null)]),
   });
   assert.equal(baseDrift.length, 1);
-  // The engine at another commit than the CLI's stamps is drift even at one base, and the detail names the pin.
+  // The engine at another commit than the CLI's stamps is drift even at one base, and the detail names the fix.
   const commitDrift = skillsDrift(driftCfg, "/tmp/repo", {
     version: "0.2.0",
     commit: "8d3b3e3",
     installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u("0.2.0-ci.5.gabcdef1")] : [u(null)]),
   });
   assert.equal(commitDrift.length, 1);
-  assert.match(commitDrift[0].detail, /paseo plugin update apm --ref abcdef1/);
+  assert.match(commitDrift[0].detail, /fix: apm-flow skills update --provider claude --scope user/);
   const sameCommit = skillsDrift(driftCfg, "/tmp/repo", {
     version: "0.2.0",
     commit: "abcdef1",

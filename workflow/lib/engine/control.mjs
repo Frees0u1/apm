@@ -4,7 +4,7 @@
 // next tick: the job goes into the durable queue (tick.mjs), where admit() decides when it starts.
 import { ignore } from "../../../shared/ignore.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
-import { COMMIT, CONTRACT, VERSION } from "../skills.mjs";
+import { COMMIT, CONTRACT, PACKAGE_ROOT, VERSION } from "../skills.mjs";
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
 import { approveReplacement, moveImplementer, readBinding } from "./implementers.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
@@ -229,7 +229,7 @@ export function buildHealth({ host, ended, started, errors, runs, snapshotAt, in
   return {
     v: 1, host, pid: process.pid, lastTick: new Date(ended).toISOString(), durationMs: ended - started,
     error: errors.length ? errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null, runs, snapshotAt, intervalSeconds,
-    cliVersion: VERSION, commit: COMMIT, contract: CONTRACT,
+    cliVersion: VERSION, commit: COMMIT, contract: CONTRACT, root: PACKAGE_ROOT,
     ...(skillsDrift.length ? { skillsDrift } : {}),
     ...(rateLimit ? { rateLimit } : {}),
     ...(rateLimitBackoff ? { rateLimitBackoff } : {}),

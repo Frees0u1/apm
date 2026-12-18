@@ -180,16 +180,15 @@ export function skillsDrift(config, root = config?.root, { version = VERSION, co
     const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
     const drift = present.filter((u) => compat(u, { version, commit, contract }) === "contract");
     if (drift.length) {
-      // Both builds named: the stamp is the global CLI's, so the fix on the engine side is to pin the plugin to it.
-      const stamped = buildCommit(drift[0].version);
-      const pin = stamped && commit ? `; engine is at ${commit}, pin the plugin: paseo plugin update apm --ref ${stamped}` : "";
+      // The engine runs the global CLI when it is installed, so the stale side is the skills: reinstall them from it.
+      const fix = `apm-flow skills update --provider ${name} --scope ${drift[0].scope}`;
       out.push({
         provider: name,
         scope: drift[0].scope,
         count: drift.length,
         installed: drift[0].version,
         cli: version,
-        detail: `${name} (${drift.length} unit(s) built for ${drift[0].version}, CLI is ${version}${pin})`,
+        detail: `${name} (${drift.length} unit(s) built for ${drift[0].version}, CLI is ${version}; fix: ${fix})`,
       });
     }
   }
@@ -221,8 +220,8 @@ export function cliCopiesCheck(paths, realpath = (f) => fs.realpathSync(f)) {
   return check("cli.copies", real.length <= 1, real.length <= 1 ? `one apm-flow on PATH` : `${real.length} apm-flow installs on PATH: ${real.join(", ")}`, "keep one: remove the others with the npm that installed them (`npm uninstall -g apm`), so agents with another PATH run the same version", "warn");
 }
 
-// The Paseo plugin runs the engine; at the CLI's commit the two are one build. Another commit is only a warning: whether
-// the two builds work together is the kit contract's question (engine.version in preflight.mjs). Skipped when
+// The Paseo plugin carries the board; the engine ticks with the global CLI when it is installed (locateEngineCli in
+// server/stats.ts). A plugin at another commit is only a warning: the board may show an older or newer view. Skipped when
 // the CLI's commit is unknown (a release build), paseo is absent, or the plugin is not installed from Git.
 export function pluginPinCheck(listJson, commit) {
   if (!commit) return null;
@@ -235,7 +234,7 @@ export function pluginPinCheck(listJson, commit) {
   const revision = plugin?.commit || plugin?.installation?.currentRevision;
   if (!revision) return null;
   const ok = revision.startsWith(commit);
-  return check("plugin.pin", ok, ok ? `the APM plugin is at the CLI's commit ${commit}` : `the APM plugin is at ${revision.slice(0, 7)}, the CLI at ${commit}`, `paseo plugin update apm --ref ${commit}, then reload it; or install the CLI build of the plugin's commit`, "warn");
+  return check("plugin.pin", ok, ok ? `the APM plugin is at the CLI's commit ${commit}` : `the APM plugin (the board) is at ${revision.slice(0, 7)}, the CLI at ${commit}`, `paseo plugin update apm --ref ${commit}, then paseo plugin reload apm`, "warn");
 }
 
 // GitHub's answers about the App, from the async identity library, in a child process so doctor stays synchronous.
