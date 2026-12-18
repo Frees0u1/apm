@@ -382,6 +382,8 @@ const NAMED = {
   "gh-write": (u) => u.kind === "command" && u.cap === "gh-write",
   // A web search (a query, no URL: Claude `WebSearch`, agy `search_web`); a page fetch carries a URL and matches no rule.
   "web-search": (u) => u.kind === "fetch" && !u.url && !!u.query,
+  // A skill load by exact name from the configured list (broker decide sets u.configured from ctx.skills).
+  "skill configured": (u) => u.kind === "skill" && !!u.configured,
   test: (u) => u.kind === "command" && u.cap === "test",
   "echo-exit-code": (u) => u.kind === "command" && u.words[0] === "echo" && u.words.some((w) => w.includes("$?")) && !u.echoExitOk,
   "inline-script": (u) => u.kind === "command" && /^(?:python3?|node|perl|ruby)$/.test(u.words[0]) && inlineFlag(u.words),
@@ -448,8 +450,8 @@ export const DENY_HINTS = {
 };
 const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
-// What every role may do: read the tree, git and GitHub, and search the web.
-const READ = ["read-search", "git-read", "gh-read", "web-search"];
+// What every role may do: read the tree, git and GitHub, search the web, and load a configured skill.
+const READ = ["read-search", "git-read", "gh-read", "web-search", "skill configured"];
 // The free Figma tools the design-review path uses (workflow/spec/design-review.md section 3), on any Figma server name
 // (`figma`, `claude_ai_Figma`). Generative and read-metered tools are not listed, so they keep their decision.
 const FIGMA_FREE = ["whoami", "generate_figma_design", "send_code_to_figma", "create_new_file"].flatMap((t) => [`mcp *figma*/${t}`, `mcp *Figma*/${t}`]);

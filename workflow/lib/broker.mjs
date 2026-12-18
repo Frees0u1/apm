@@ -233,6 +233,8 @@ export function normalize(request = {}, provider = null) {
   if (tools.fetch.includes(tool)) return { kind: "fetch", url, query, subject: `${tool} ${url ?? query ?? ""}`.trim() };
   if (detail.type === "sub_agent") return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? detail.subAgentType ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? detail.subAgentType ?? ""}`.trim() };
   if (tools.subagent.includes(tool)) return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? ""}`.trim() };
+  // A skill load: `Skill <name>` keeps `Skill` as its first word, so an unlisted skill still waits as needs:tool/Skill.
+  if (tool === "Skill" && typeof input.skill === "string" && input.skill.trim()) return { kind: "skill", name: input.skill.trim(), subject: `Skill ${input.skill.trim()}` };
   const mcp = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(tool) || /^mcp_([a-z0-9-]+)_(.+)$/i.exec(tool);
   if (mcp) return { kind: "mcp", server: mcp[1], tool: mcp[2], input, subject: `mcp ${mcp[1]}/${mcp[2]}` };
   return { kind: "other", subject: `${tool}${request.title ? `: ${request.title}` : ""}` };
@@ -881,6 +883,8 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
     }
   }
   const units = unitsOf(req, ctx);
+  // A skill unit is configured when its exact name is in ctx.skills (the `skill configured` rule reads this).
+  for (const u of units) if (u.kind === "skill") u.configured = (ctx.skills || []).includes(u.name);
   // Tier 0: nothing overrides these, not a grant, a profile or an unattended run.
   for (const u of units) {
     const inv = invariant(u, run.role, ctx);
