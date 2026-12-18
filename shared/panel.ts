@@ -109,6 +109,8 @@ export const askSchema = z.object({
   kind: z.enum(["permission", "question"]).optional(),
   question: askQuestionSchema.nullable().optional(),
   deliveryError: askDeliveryErrorSchema.nullable().optional(),
+  // The Autopilot supervisor could not decide and left the request to the maintainer (`supervisor answer … ask`).
+  supervisor: z.object({ note: z.string(), by: z.string(), at: z.string() }).nullable().optional(),
 });
 export type Ask = z.infer<typeof askSchema>;
 export type Decision = z.infer<typeof decisionSchema>;
