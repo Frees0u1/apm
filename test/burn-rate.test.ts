@@ -1,7 +1,7 @@
 // The quota pace the board's burn-rate chip draws from (shared/burn-rate.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BURN_BANDS, bandOf, burnRate, currentSpeed, windowLengthMs, windowPace, worstBand } from "../shared/burn-rate.ts";
+import { BURN_BANDS, bandOf, burnRate, currentSpeed, providerSpeeds, speedText, windowLengthMs, windowPace, worstBand } from "../shared/burn-rate.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 const H = 3600_000;
@@ -143,4 +143,25 @@ test("currentSpeed: trend compares the last step with the speed over the span", 
   // One step: flat. Idle: flat.
   assert.equal(currentSpeed(speedWin(40, hist([5, 0], [0, 40])), NOW)!.trend, "flat");
   assert.equal(currentSpeed(speedWin(40, hist([10, 5], [5, 5], [0, 5])), NOW)!.trend, "flat");
+});
+
+test("providerSpeeds: the window with the highest ratio per allowed provider; a provider with no speed stays, without one", () => {
+  const w = (id: string, name: string, usedPercent: number, history: { at: number; usedPercent: number }[]) => ({ id, name, usedPercent, resetsAt: at(2 * H), history });
+  const providers = [
+    block("claude", true, [w("five_hour", "Session", 40, hist([10, 10], [0, 40])), w("seven_day", "Weekly", 40, hist([10, 39], [0, 40]))] as never),
+    block("codex", true, [w("five_hour", "Session", 20, hist([0, 20]))] as never),
+    block("other", false, [w("five_hour", "Session", 20, hist([10, 10], [0, 20]))] as never),
+    block("empty", true, []),
+  ];
+  const rows = providerSpeeds(providers, NOW);
+  assert.deepEqual(rows.map((r) => r.provider), ["claude", "codex"]);
+  assert.equal(rows[0].window, "Session");
+  assert.equal(rows[0].speed!.perMin, 3);
+  // 40% used with 2 h of a 5 h window left is past a tenth gone, so a projection exists; a window with one reading has no speed.
+  assert.equal(rows[1].speed, null);
+  assert.equal(rows[1].projectedPercent !== null, true);
+  assert.equal(speedText(0), "0");
+  assert.equal(speedText(0.826), "0.83");
+  assert.equal(speedText(1.64), "1.6");
+  assert.equal(speedText(12.4), "12");
 });
