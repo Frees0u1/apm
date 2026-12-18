@@ -35,3 +35,7 @@ export function issueChips(labels: readonly string[], issueType: string | null, 
   const n = Math.max(0, max);
   return { shown: all.slice(0, n), more: all.slice(n) };
 }
+
+// The chips the Tasks card draws: every priority, the size and Design. Issue type and other modes stay off the card.
+export const cardTags = (chips: Chips): Chip[] =>
+  [...chips.shown, ...chips.more].filter((x) => x.kind === "priority" || x.kind === "size" || (x.kind === "mode" && x.text === "Design"));

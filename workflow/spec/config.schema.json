@@ -38,6 +38,12 @@
       "description": "Run the advisory handover preflight experiment",
       "default": false
     },
+    "skillPreflight": {
+      "type": "boolean",
+      "x-apm-scope": "repo",
+      "description": "Add the skill pre-check to the preflight arm of the handover experiment",
+      "default": false
+    },
     "promptLayoutExperiment": {
       "type": "boolean",
       "x-apm-scope": "repo",
