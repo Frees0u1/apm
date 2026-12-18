@@ -21,7 +21,7 @@ import { experimentVersion, handoverAssignment, layoutAssignment } from "../work
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
-const config = { ...base, root: "/repo", dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 2 } };
+const config = { ...base, root: "/repo", dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 2 } } };
 const snap = (extra = {}) => ({
   v: 1, repo: "acme/widgets", at: "2026-12-06T10:00:00Z", defaultBranch: "main",
   issues: [{ number: 12, title: "Export button", body: "", labels: [{ name: "Working" }, { name: "Size:S" }], items: [planItem()], complete: true }],

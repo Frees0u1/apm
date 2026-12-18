@@ -126,7 +126,7 @@ function engineFor(t, launcherDeps) {
   const dir = tmp(t, "apm-wt-state-");
   writeSnapshot(dir, snap());
   const backend = memoryBackend();
-  const config = { ...base, root: "/repo", dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 2 } };
+  const config = { ...base, root: "/repo", dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 2 } } };
   const engine = { ...cliEngine(config, null, dir, { refresh: false, backend, launcherDeps: { branchExists: () => false, ...launcherDeps } }), repo: "acme/widgets", now: () => Date.parse("2026-12-06T10:00:00Z") };
   return { dir, engine, backend };
 }

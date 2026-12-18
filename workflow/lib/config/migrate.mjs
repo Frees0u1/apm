@@ -16,6 +16,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { misplacedKeys } from "../../../shared/config-schema.mjs";
 import { atomicWrite, parseYamlFile } from "./store.mjs";
+import { moveCapacityKey } from "./migrate-capacity.mjs";
 import { CONFIG_PATH, EXAMPLE_PATH, legacyPersonalFile, resolveConfig } from "./resolve.mjs";
 import { validateConfig } from "../config.mjs";
 import { createRun, newRun, readRun, RUN_ROLES } from "../engine/runs.mjs";
@@ -184,6 +185,11 @@ export function planMigration(store, { name = "default", primary = null, stateDi
     // The scheduled v1 dispatcher is retired: the engine runs the loop.
     const dropped = RETIRED_DISPATCH_KEYS.filter((k) => raw.dispatch && typeof raw.dispatch === "object" && Object.hasOwn(raw.dispatch, k)).map((k) => `dispatch.${k}`);
     for (const k of dropped) doc.deleteIn(k.split("."));
+    try {
+      if (moveCapacityKey(doc)) notes.push("dispatch.maxImplementers moved to dispatch.capacity.implementer");
+    } catch (e) {
+      blockers.push(`${CONFIG_PATH}: ${e.message}; edit it by hand (move dispatch.maxImplementers to dispatch.capacity.implementer), then run apm-flow migrate again`);
+    }
     const jobs = raw.schedule?.jobs;
     if (Array.isArray(jobs) && jobs.includes("dispatch")) {
       doc.setIn(["schedule", "jobs"], jobs.filter((j) => j !== "dispatch"));

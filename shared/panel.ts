@@ -2,7 +2,7 @@
 // `apm-flow engine panel --json` and `apm-flow config --sources --json`, and the pure steps the panel draws from them.
 // No Node imports: the client loads it. The RPC contracts are in contracts.ts.
 import { z } from "zod";
-import { nodeAt, validateValue } from "./config-schema.mjs";
+import { nodeAt, notAKey, validateValue } from "./config-schema.mjs";
 
 /* ---------- Shapes ---------- */
 
@@ -579,7 +579,7 @@ export type ConfigRow = { key: string; value: unknown; source: Source; editable:
 const GROUP_OF: [RegExp, ConfigGroup][] = [
   [/^dispatch\.(provider|providers)$|^providers\./, "Providers and policy"],
   [/^dispatch\.roles\.|^supervisor\./, "Roles and models"],
-  [/^dispatch\.(capacity|maxImplementers|backlog)/, "Capacity"],
+  [/^dispatch\.(capacity|backlog)/, "Capacity"],
   [/^quota\./, "Quota"],
   [/^review\./, "Review"],
   [/^permissions\.|^dispatch\.permissionMode$/, "Permissions"],
@@ -633,7 +633,7 @@ export function parseValue(text: string, key: string): unknown {
 // The schema's errors for setting key to value (the confirm dialog shows them inline; the server checks again).
 export function changeErrors(key: string, value: unknown): string[] {
   const n = nodeAt(key);
-  if (!n) return [`${key}: not a config key`];
+  if (!n) return [notAKey(key)];
   if (n.scope === "repo") return [`${key} is a repository fact; change it by PR`];
   if (value === null) return [];
   return validateValue(value, n, key.split(".")).errors;

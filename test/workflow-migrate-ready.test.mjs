@@ -42,7 +42,7 @@ function fixture(t) {
   const store = new ConfigStore({ root, slug: "acme/widgets", env, now: () => T0 });
   fs.mkdirSync(store.profilesDir, { recursive: true });
   fs.writeFileSync(store.profileFile("main"), `# main\nboard:\n  unblockTo: ${OLD}\n`);
-  fs.writeFileSync(store.profileFile("quiet"), "dispatch:\n  maxImplementers: 1\n");
+  fs.writeFileSync(store.profileFile("quiet"), "dispatch:\n  capacity:\n    implementer: 1\n");
   fs.writeFileSync(path.join(store.dir, "active"), "main\n");
   const dir = store.stateDir;
   fs.mkdirSync(dir, { recursive: true });
@@ -316,7 +316,7 @@ test("review 1 and 2: the rename runs first; a v1 file does not block it or chan
   const fx = fixture(t);
   fx.pause();
   fs.rmSync(path.join(fx.store.dir, "active"));
-  fs.writeFileSync(path.join(fx.root, ".github", "apm.yml"), "dispatch:\n  maxImplementers: 2\n");
+  fs.writeFileSync(path.join(fx.root, ".github", "apm.yml"), "dispatch:\n  capacity:\n    implementer: 2\n");
   // The toy config of this fixture cannot take the v1 import (it lacks maintainers); that failure is reported, and the rename is done.
   assert.throws(() => run(fx, { apply: true, by: "alice" }), /v1 import: not migrated/);
   assert.equal(readJson(path.join(fx.dir, "state.json")).v, STATE_VERSION);
@@ -325,7 +325,7 @@ test("review 1 and 2: the rename runs first; a v1 file does not block it or chan
   // With a profile active, the v1 file stays unread unless asked for.
   const fy = fixture(t);
   fy.pause();
-  fs.writeFileSync(path.join(fy.root, ".github", "apm.yml"), "dispatch:\n  maxImplementers: 2\n");
+  fs.writeFileSync(path.join(fy.root, ".github", "apm.yml"), "dispatch:\n  capacity:\n    implementer: 2\n");
   const dry = run(fy).out;
   assert.doesNotMatch(dry, /local profile default/);
   run(fy, { apply: true, by: "alice" });

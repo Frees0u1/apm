@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
-import { GRANT, misplacedKeys, nodeAt, RUNTIME_KINDS, splitKey, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
+import { GRANT, misplacedKeys, nodeAt, notAKey, RUNTIME_KINDS, splitKey, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
 import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, repoConfigDir, stateDirOf } from "./paths.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { resolveConfig } from "./resolve.mjs";
@@ -236,7 +236,7 @@ export class ConfigStore {
   // The read, the edit and the write happen under one lock, so two concurrent edits never lose one.
   editProfile(name, key, value, { by } = {}) {
     const file = this.profileFile(name);
-    if (!nodeAt(key)) throw new Error(`${key}: not a config key (apm-flow config schema lists them)`);
+    if (!nodeAt(key)) throw new Error(notAKey(key, " (apm-flow config schema lists them)"));
     return withLock(this.dir, () => {
       if (!fs.existsSync(file)) throw new Error(`no local profile "${name}"`);
       const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
@@ -253,7 +253,7 @@ export class ConfigStore {
     const file = this.profileFile(name);
     const keys = Object.keys(changes || {});
     if (!keys.length) throw new Error("no changes");
-    for (const k of keys) if (!nodeAt(k)) throw new Error(`${k}: not a config key (apm-flow config schema lists them)`);
+    for (const k of keys) if (!nodeAt(k)) throw new Error(notAKey(k, " (apm-flow config schema lists them)"));
     return withLock(this.dir, () => {
       if (!fs.existsSync(file)) throw new Error(`no local profile "${name}"`);
       const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));

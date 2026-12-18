@@ -89,6 +89,8 @@ export const RUNTIME_ENTRY: SchemaNode;
 export const RUNTIME_REQUIRED: Record<string, string[]>;
 export const GRANT: SchemaNode;
 export function splitKey(key: string | string[]): string[];
+export const STALE_KEYS: Record<string, string>;
+export function notAKey(key: string, hint?: string): string;
 export function joinKey(parts: string[]): string;
 export function nodeAt(key: string | string[], root?: SchemaNode): (SchemaNode & { scope?: Scope }) | null;
 export function scopeOf(key: string | string[]): Scope;
