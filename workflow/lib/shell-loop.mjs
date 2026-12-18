@@ -53,6 +53,13 @@ const readOnlyPrograms = (cmd) => {
   const tree = parseCommand(cmd);
   return !!tree && simples(tree).every((s) => (!s.hasSubstitution || s.subsReadable) && (!s.words.length || LIST_PROGRAMS.has(s.words[0])) && s.subs.every((sub) => readOnlyPrograms(sub.text)));
 };
+// A `until`/`while` loop is read only as a wait: its condition and body are read-only programs (as LIST_PROGRAMS, plus
+// `grep` and `sleep N`) with no substitution, redirect or leading assignment, so repeating them runs nothing new.
+const WAIT_PROGRAMS = new Set([...LIST_PROGRAMS, "grep", "sleep"]);
+const waitOnly = (cmd) => {
+  const tree = parseCommand(cmd);
+  return !!tree && simples(tree).every((s) => s.words.length && !s.hasSubstitution && !s.redirects.length && !s.env.length && WAIT_PROGRAMS.has(s.words[0]) && (s.words[0] !== "sleep" || (s.words.length === 2 && /^\d+$/.test(s.words[1]))));
+};
 // The references to `$NAME` in a command: { at, quoted, whole }. `whole`: a word of its own, not glued to other text
 // (`../$f/x` would make the written-out path `<dir>/ls-item` normalize somewhere the shell does not go).
 const refsOf = (cmd, name) => [...cmd.matchAll(new RegExp(`\\$\\{${name}\\}|\\$${name}(?![A-Za-z0-9_])`, "g"))].map((m) => {
@@ -188,7 +195,7 @@ function splitSegments(text) {
 export function expandLoop(command, ctx = {}, opts = {}) {
   const text = String(command ?? "").trim();
   // A line that mentions IFS may split an unquoted word anywhere.
-  if (!/\b(?:for|case|while)\b|\)\s*\{/.test(text) || text.includes("<<") || /\bIFS\b/.test(text)) return null;
+  if (!/\b(?:for|case|while|until)\b|\)\s*\{/.test(text) || text.includes("<<") || /\bIFS\b/.test(text)) return null;
   let segs = splitSegments(text);
   if (!segs) return null;
   let expanded = false;
@@ -301,6 +308,24 @@ export function expandLoop(command, ctx = {}, opts = {}) {
         loops++;
         items.push(parseCase(t));
         pos++;
+        continue;
+      }
+      // `until COND; do BODY; done` (or `while`): COND and BODY run, each judged once as a plain command, whatever the
+      // number of rounds. The condition is one command, the body any commands and loops.
+      const wu = /^(?:until|while) +(\S.*)$/.exec(t);
+      if (wu && !WHILE_HEAD.test(t)) {
+        if (segs[pos].sep !== ";" && segs[pos].sep !== "\n") fail();
+        const cond = command1(wu[1], inLoop);
+        if (!waitOnly(cond.cmd)) fail();
+        pos++;
+        const doSeg = segs[pos];
+        if (!doSeg || !/^do(?:\s|$)/.test(doSeg.text)) fail();
+        const rest = doSeg.text.slice(2).trim();
+        if (rest) segs[pos] = { ...doSeg, text: rest }; else pos++;
+        loops++;
+        const body = parse(true);
+        if (!body.every((b) => b.cmd && waitOnly(b.cmd))) fail();
+        items.push(cond, { name: "apm_wait", words: ["1"], body, lsLine: null });
         continue;
       }
       // `<ls> | while read NAME` is the `for NAME in $(<ls>)` loop: its body runs once per listed name.
