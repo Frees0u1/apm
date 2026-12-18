@@ -20,9 +20,11 @@ export function SupervisorOutbox({ repo }: { repo: string }) {
   const label = newest ? `Supervisor outbox, ${messages.length} message${messages.length === 1 ? "" : "s"}, newest ${ago(newest.at, now)}` : "Supervisor outbox, no messages";
   return (
     <>
-      <Press accessibilityRole="button" accessibilityLabel={label} onPress={() => setOpen(true)} hitSlop={6} style={{ minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" }}>
-        {compact ? <Icon name="Inbox" size={20} color={c.foreground} /> : (
+      <Press accessibilityRole="button" accessibilityLabel={label} onPress={() => setOpen(true)} hitSlop={compact ? 2 : 6}
+        style={compact ? { width: 40, height: 40, borderRadius: radius.control, alignItems: "center", justifyContent: "center" } : { minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" }}>
+        {compact ? <Icon name="MessageSquare" size={16} color={c.foregroundMuted} /> : (
           <View style={{ height: 32, paddingHorizontal: space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
+            <Icon name="MessageSquare" size={14} color={c.foregroundMuted} />
             <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>Outbox</Text>
             {newest ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(newest.at, now)}</Text> : null}
             <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
