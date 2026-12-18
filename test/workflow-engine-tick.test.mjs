@@ -4115,3 +4115,19 @@ test("quiesce: waitLeaseFree returns once the lease is free and false at the tim
   assert.equal(held2.ok, true);
   assert.equal(waitLeaseFree(dir, { timeoutMs: 3_000, pollMs: 1_000, now: () => now, sleep: (ms) => { now += ms; } }), false);
 });
+
+test("tick: an implementer whose design-review report was refused stalls with the refusal named", async (t) => {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+  engine.gh = { json: (...args) => (args[0] === "pr" && args[1] === "view" ? { isDraft: false } : null) };
+  const run = (await tick(engine)).started[0].run;
+  const refused = "```apm-report\n" + JSON.stringify({ v: 1, run, role: "implementer", issue: 12, pr: 30, status: "design-review", next: "maintainer", needs: null, summary: "d" }) + "\n```";
+  for (let i = 0; i < 3; i++) {
+    mem.finish(run, refused);
+    advance(30_000);
+    await tick(engine);
+  }
+  assert.equal(runs.readRun(dir, run).state, "no_report");
+  const b = implementers.readBinding(filesState(dir), 12);
+  assert.match(b.stall.reason, /no report from the implementer session after 2 re-asks/);
+  assert.match(b.stall.reason, /its report was refused: PR #30 is Ready for review, so its design is accepted/);
+});
