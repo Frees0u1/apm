@@ -131,7 +131,8 @@ const out = {
   [boardIssues.name]: {
     issues: [
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
-      issue(43, "Retry a failed webhook delivery", "Ready"), issue(44, "Cards flicker when the list refreshes", "Working"),
+      issue(43, "Retry a failed webhook delivery", "Ready", { chips: { shown: [{ kind: "priority", text: "P2", emphasis: null }, { kind: "size", text: "Size M", emphasis: null }], more: [] } }),
+      issue(44, "Cards flicker when the list refreshes", "Working", { chips: { shown: [{ kind: "priority", text: "P0", emphasis: 0 }, { kind: "size", text: "Size S", emphasis: null }], more: [] } }),
       issue(45, "Review list shows stale approvals", "PendingReview"), issue(49, "Group agents by repository", "Working", { manual: true }),
       issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(48, "Rework the notification settings", "Blocked", { breakdown: { done: 1, total: 3 } }),
