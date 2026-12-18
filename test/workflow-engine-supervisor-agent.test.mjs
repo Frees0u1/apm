@@ -845,6 +845,22 @@ test("supervisor: rotating the autopilot-bound agent moves the binding to its re
   assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0);
 });
 
+test("supervisor: a rotation whose create failed is finished on the next tick, keeping the autopilot binding (#1064 AC-6)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  // The state a rotation leaves when the replacement could not be created: old agent archived, none recorded.
+  mem.agents.get(first.agentId).archived = true;
+  editSession(dir, (cur) => ({ ...cur, agent: null, previousAgent: { ...cur.agent, rotated: true } }), T0);
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.equal(mem.agents.get(next.agentId).spec.attachments, undefined, "no forked conversation");
+  assert.equal(readMode(dir).authorizedAgentId, next.agentId);
+  assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0);
+  assert.equal(engine.state.events.read({ kind: "supervisor.handoff" }).at(-1).reason, "rotated");
+});
+
 test("transferAuthorizedAgent: moves the binding only from the named agent, in autopilot, with no click pending (#1064 AC-6)", (t) => {
   const { dir } = setup(t);
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
