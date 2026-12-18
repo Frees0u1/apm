@@ -32,7 +32,7 @@ export type RepoDelivery = { repo: string; lastDelivery: number | null; lastEven
 // One verified delivery for a board repository: target is the issue or pull request number, when the payload names one.
 export type ActivityEntry = { repo: string; event: string; target: number | null; at: number };
 export type WebhookStatus = {
-  listening: boolean; address: string | null; error: string | null; lastDelivery: number | null;
+  listening: boolean; address: string | null; error: string | null; lastDelivery: number | null; lastRejected: number | null;
   repos: RepoDelivery[]; recent: ActivityEntry[];
 };
 export type WebhookDeps = {
@@ -104,6 +104,8 @@ export function createWebhook(deps: WebhookDeps) {
   let error: string | null = null;
   let address: string | null = null;
   let lastDelivery: number | null = null;
+  // When a delivery last failed the signature check (the GitHub webhook signs with another secret).
+  let lastRejected: number | null = null;
   // Board repositories from the last settings read, and each one's delivery health (keyed lowercase: GitHub names are case-insensitive).
   let lastRepos: string[] = [];
   const health = new Map<string, { lastDelivery: number; lastEvent: string }>();
@@ -153,7 +155,10 @@ export function createWebhook(deps: WebhookDeps) {
     if (!body) return reply(res, 413, "Payload too large", { connection: "close" });
     // The secret is the only credential: nothing is read from an unsigned delivery.
     const sig = req.headers["x-hub-signature-256"];
-    if (!signatureOk(config.secret, body, typeof sig === "string" ? sig : undefined)) return reply(res, 401, "Bad signature");
+    if (!signatureOk(config.secret, body, typeof sig === "string" ? sig : undefined)) {
+      lastRejected = deps.now();
+      return reply(res, 401, "Bad signature");
+    }
     lastDelivery = deps.now();
     const rawEvent = req.headers["x-github-event"];
     const event = typeof rawEvent === "string" ? rawEvent : "";
@@ -263,7 +268,7 @@ export function createWebhook(deps: WebhookDeps) {
   }
 
   const status = (): WebhookStatus => ({
-    listening: !!server?.listening, address, error, lastDelivery,
+    listening: !!server?.listening, address, error, lastDelivery, lastRejected,
     repos: lastRepos.map((repo) => ({ repo, ...(health.get(repo.toLowerCase()) ?? { lastDelivery: null, lastEvent: null }) })),
     recent: [...recent],
   });

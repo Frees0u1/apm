@@ -4,18 +4,80 @@ const VERSION = "handover-preflight-v2";
 const LAYOUT_VERSION = "prompt-layout-v1";
 const HANDOVER_SALT = "018b8a4d7615f3d8b51ec56a103dd20e";
 const LAYOUT_SALT = "f7da2272989b2559d0df6baef81354c5";
-const FOLLOW_UP_MS = 7 * 864e5;
+const FOLLOW_UP_HOURS = 48;
+const FOLLOW_UP_MS = FOLLOW_UP_HOURS * 36e5;
+
+// The advisory preflight the preflight arm adds to an implementer prompt. Lives here so the version hash covers it.
+export const PREFLIGHT_LINES = (reviewerFindings) => [
+  "",
+  "Before reporting `awaiting-approval`, run this advisory preflight on the PR you are handing over:",
+  "- Run `apm-flow artifacts <pr>` and `apm-flow corrections <pr>` separately. Fix reported omissions in this turn.",
+  ...(reviewerFindings ? ["- Use the reviewer findings already read to check that each one has a row in the PR's Reviewer findings table. The corrections command can pass when the table is absent or empty."] : []),
+  "- Match the PR's full head SHA to your handover report. Check the latest Self-review entry covers the range from the previous handover, or the whole PR on the first handover, and quotes the actual Must fix, Should fix and Nit verdict.",
+  "- Check the required local check commands, results and tested commit SHAs in the PR body against the final handover head. Fix missing or stale evidence before handing over.",
+  "- If a preflight check cannot run, briefly describe the failure in your handover details and follow the usual handover rules. The verifier still makes the verdict.",
+];
+
+const sha = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+// What a run record keeps of the engine and prompt version: the commit, the kit version and three hashes of text that
+// holds no task content (the role prompt of a placeholder job, its layout without the preflight, and the preflight).
+export const experimentVersion = ({ commit, version, template, layout }) => ({
+  commit: commit ?? null, version: version ?? null, template, layout,
+  preflight: sha(JSON.stringify([PREFLIGHT_LINES(false), PREFLIGHT_LINES(true)])),
+});
+export const hashText = sha;
+
+// Minimum mature issues in each of the four cells. See "Sample size and stopping" in workflow/spec/context-experiment.md.
+export const MATURE_TARGET_PER_CELL = 22;
 const ARMS = ["control", "preflight"];
 const LAYOUT_ARMS = ["control", "stable-prefix"];
 const CELLS = ARMS.flatMap((handover) => LAYOUT_ARMS.map((layout) => `${handover} / ${layout}`));
 const time = (run) => Date.parse(run.times?.started);
 const empty = () => ({
   enrolled: 0, pending: 0, mature: 0, mixed: 0, merged: 0, turns: 0, revise: 0,
-  handoverRevises: 0, firstPass: 0, firstVerdicts: 0, mergeHours: 0, completeCostPrs: 0, completeCostUsd: 0,
+  handoverRevises: 0, handoverRevisesSq: 0, firstPass: 0, firstVerdicts: 0, mergeHours: 0, completeCostPrs: 0, completeCostUsd: 0,
   measuredCacheTurns: 0, firstWriteTokens: 0, firstReadTokens: 0,
   measuredFollowupCacheTurns: 0, followupWriteTokens: 0, followupReadTokens: 0,
+  samples: { initial: bandLists(), followup: bandLists(), initialSession: bandLists(SESSION_BANDS), followupSession: bandLists(SESSION_BANDS) },
+  versions: Object.fromEntries(VERSION_KEYS.map((key) => [key, new Set()])),
 });
+// Run records without experimentVersion count as "unknown" and never raise a warning.
+const VERSION_KEYS = ["commit", "template", "layout", "preflight"];
+const addVersions = (group, runs) => {
+  for (const r of runs) for (const key of VERSION_KEYS) group.versions[key].add(r.experimentVersion?.[key] ?? "unknown");
+};
+const versionLists = (versions) => Object.fromEntries(VERSION_KEYS.map((key) => [`${key}s`, [...versions[key]].sort()]));
+const known = (list) => list.filter((v) => v !== "unknown");
+const BANDS = ["<1h", ">=1h", "unknown"];
+const SESSION_BANDS = ["<5m", "5m-1h", ">=1h", "none"];
+function bandLists(bands = BANDS) {
+  return Object.fromEntries(bands.map((band) => [band, { writes: [], reads: [] }]));
+}
+// Same rules as the gap groups in scripts/context-experiment.mjs.
+const bandOf = (gap) => !Number.isFinite(gap) || gap < 0 ? "unknown" : gap < 3600 ? "<1h" : ">=1h";
+// Analysis stratum only: time since another session last sent a request. It does not predict a cache hit.
+const sessionBandOf = (s) => !Number.isFinite(s) || s < 0 ? "none" : s < 300 ? "<5m" : s < 3600 ? "5m-1h" : ">=1h";
 const ratio = (n, d) => d ? n / d : null;
+const mean = (xs) => xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null;
+// Sample standard deviation from a sum and a sum of squares; needs two issues.
+const sampleSd = (sum, sumSq, n) => n < 2 ? null : Math.sqrt(Math.max(0, (sumSq - sum * sum / n) / (n - 1)));
+const median = (xs) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b), mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
+const addSample = (lists, u, band = bandOf(u.gapSeconds)) => {
+  lists[band].writes.push(u.firstWrite);
+  lists[band].reads.push(u.firstRead);
+};
+const bandSummary = (lists, bands = BANDS) => Object.fromEntries(bands.map((band) => {
+  const { writes, reads } = lists[band];
+  return [band, {
+    turns: writes.length, meanWrite: mean(writes), medianWrite: median(writes),
+    meanRead: mean(reads), medianRead: median(reads),
+  }];
+}));
+const allOf = (lists, key) => BANDS.flatMap((band) => lists[band][key]);
 
 const armIndex = (salt, repo, issue) =>
   createHash("sha256").update(JSON.stringify([salt, repo, issue])).digest()[0] % 2;
@@ -43,9 +105,19 @@ const emptyGroups = () => ({ arms: groupFor(ARMS), layoutArms: groupFor(LAYOUT_A
 const counters = (groups, handover, layout) =>
   [groups.arms[handover], groups.layoutArms[layout], groups.cells[`${handover} / ${layout}`]].filter(Boolean);
 
-const summarize = (group) => Object.fromEntries(Object.entries(group).map(([arm, a]) => [arm, {
+const summarize = (group) => Object.fromEntries(Object.entries(group).map(([arm, { samples, versions, ...a }]) => [arm, {
   ...a,
+  versions: versionLists(versions),
+  initialCacheBands: bandSummary(samples.initial),
+  followupCacheBands: bandSummary(samples.followup),
+  initialSessionBands: bandSummary(samples.initialSession, SESSION_BANDS),
+  followupSessionBands: bandSummary(samples.followupSession, SESSION_BANDS),
+  medianFirstWriteTokens: median(allOf(samples.initial, "writes")),
+  medianFirstReadTokens: median(allOf(samples.initial, "reads")),
+  medianFollowupWriteTokens: median(allOf(samples.followup, "writes")),
+  medianFollowupReadTokens: median(allOf(samples.followup, "reads")),
   revisePerIssue: ratio(a.revise, a.mature),
+  handoverRevisesSd: sampleSd(a.handoverRevises, a.handoverRevisesSq, a.mature),
   handoverRevisesPerIssue: ratio(a.handoverRevises, a.mature),
   mergeRate: ratio(a.merged, a.mature),
   firstPassRate: ratio(a.firstPass, a.firstVerdicts),
@@ -73,6 +145,14 @@ function summarizeGroups(groups) {
   }));
   return { arms: summarize(groups.arms), layoutArms: summarize(groups.layoutArms), cells, effects };
 }
+
+const targetStatus = (groups) => {
+  const cells = Object.fromEntries(CELLS.map((cell) => [cell, groups.cells[cell].mature]));
+  return {
+    perCell: MATURE_TARGET_PER_CELL, cells,
+    reached: Object.values(cells).every((n) => n >= MATURE_TARGET_PER_CELL),
+  };
+};
 
 // An approximation from the verifier's summary. The inbox can mix verifier feedback with other work.
 const handoverFinding = /\b(self-review|ponytail|must\/should\/nit|screenshots?|state[- ]chart|engine[- ]trace|local[- ]tests?|local checks?|test record|corrections table|check column)\b/i;
@@ -114,15 +194,19 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
     if (!strata.has(key)) strata.set(key, emptyGroups());
     const totals = [...counters(groups, handover, layout), ...counters(strata.get(key), handover, layout)];
     const deadline = time(first) + FOLLOW_UP_MS;
-    for (const counts of totals) counts.enrolled++;
-    if (deadline > now) {
-      for (const counts of totals) counts.pending++;
-      continue;
-    }
     const merge = merges.get(issue);
     const merged = merge?.at >= time(first) && merge.at <= deadline;
     const end = merged ? merge.at : deadline;
     const eligible = impl.filter((r) => time(r) <= end);
+    for (const counts of totals) {
+      counts.enrolled++;
+      // Versions come from the issue's own window and arms only: a later turn (a reopened issue) is not part of the study.
+      addVersions(counts, eligible.filter((r) => handoverArm(r) === handover && layoutArm(r) === layout));
+    }
+    if (deadline > now) {
+      for (const counts of totals) counts.pending++;
+      continue;
+    }
     if (eligible.some((r) => handoverArm(r) !== handover || layoutArm(r) !== layout)) {
       for (const counts of totals) counts.mixed++;
       continue;
@@ -151,6 +235,7 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
       counts.turns += eligible.length;
       counts.revise += revise.length;
       counts.handoverRevises += handoverRevises.length;
+      counts.handoverRevisesSq += handoverRevises.length ** 2;
       counts.firstVerdicts += Number(Boolean(firstVerdict));
       counts.firstPass += Number(firstVerdict?.result.status === "pass");
       counts.measuredCacheTurns += Number(Boolean(initialCache));
@@ -159,6 +244,14 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
       counts.measuredFollowupCacheTurns += followupCache.length;
       counts.followupWriteTokens += followupWrite;
       counts.followupReadTokens += followupRead;
+      if (initialCache) {
+        addSample(counts.samples.initial, initialCache);
+        addSample(counts.samples.initialSession, initialCache, sessionBandOf(initialCache.otherSessionSeconds));
+      }
+      for (const u of followupCache) {
+        addSample(counts.samples.followup, u);
+        addSample(counts.samples.followupSession, u, sessionBandOf(u.otherSessionSeconds));
+      }
       if (!merged) continue;
       counts.merged++;
       counts.mergeHours += (merge.at - time(first)) / 36e5;
@@ -168,9 +261,18 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
       }
     }
   }
+  // The treatment text must not change during the study: the preflight text inside the preflight arm, the layout
+  // inside each layout arm.
+  const warnings = [];
+  const drift = (label, key, set) => {
+    const seen = known([...set].sort());
+    if (seen.length > 1) warnings.push(`${label} changed during the study: ${seen.length} ${key} hashes (${seen.join(", ")})`);
+  };
+  drift("The preflight text in the preflight arm", "preflight", groups.arms.preflight.versions.preflight);
+  for (const arm of LAYOUT_ARMS) drift(`The prompt layout in the ${arm} layout arm`, "layout", groups.layoutArms[arm].versions.layout);
   return {
     version: VERSION, layoutVersion: LAYOUT_VERSION, since: new Date(since).toISOString(),
-    asOf: new Date(now).toISOString(), followUpDays: 7, ...summarizeGroups(groups),
+    asOf: new Date(now).toISOString(), followUpHours: FOLLOW_UP_HOURS, target: targetStatus(groups), warnings, ...summarizeGroups(groups),
     strata: [...strata].map(([key, group]) => ({ configuration: JSON.parse(key), ...summarizeGroups(group) })),
   };
 }

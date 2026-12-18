@@ -73,6 +73,13 @@ test("cli: every flag the commands read is in FLAGS", () => {
   for (const name of used) assert.ok(table.includes(`"${name}":`), `${name} is read but not in FLAGS`);
 });
 
+test("cli: work handback takes every flag its command line reads (the board passes them, #944)", () => {
+  const source = fs.readFileSync(path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "utf8");
+  const line = source.split("\n").find((l) => l.includes('"work handback": {'));
+  assert.ok(line, "FLAGS has a work handback entry");
+  for (const flag of ["--agent", "--no-agent", "--anyway", "--check", "--json", "--by"]) assert.ok(line.includes(`"${flag}":`), `${flag} is allowed`);
+});
+
 test("cli: supervisor start claims and prints the session's facts in one call; checkpoint fails while a decision is open", async () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
   try {

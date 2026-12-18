@@ -563,8 +563,10 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
         continue;
       }
       try {
+        const rebuilt = continuation ? await engine.launcher.build(continuation.job, decision, run) : null;
+        if (rebuilt) recordVersion(engine, run, rebuilt, now);
         const message = continuation
-          ? `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${(await engine.launcher.build(continuation.job, decision, run)).prompt}`
+          ? `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${rebuilt.prompt}`
           : `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`;
         await deliverMessage(backend, run.backend, message, intent.id, Boolean(hold.intent || continuation));
       } catch (error) {
@@ -682,6 +684,10 @@ export async function alignMode(engine, backend, run) {
   engineState(engine).events.append({ kind: "run.mode", run: run.run, agentId: run.backend?.agentId ?? null, mode: expected }, engine.now());
   return view;
 }
+
+// A prompt built again later (a held or resumed run) may come from a newer engine: the run record keeps what it was sent.
+export const recordVersion = (engine, run, built, now) => built.experimentVersion ? updateRun(engineState(engine), run.run, { experimentVersion: built.experimentVersion }, now) : run;
+
 // Sends a turn to the bound implementer session: waits while the agent is busy or its provider out of quota, switches
 // its permission mode when the role policy changed, then delivers the turn's prompt (once, by message id).
 export async function dispatchContinuation(engine, run, backend, { skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
@@ -714,6 +720,7 @@ export async function dispatchContinuation(engine, run, backend, { skillsDrift =
     return run;
   }
   const built = await engine.launcher.build(session.job, decision, run);
+  run = recordVersion(engine, run, built, now);
   try {
     await deliverMessage(backend, run.backend, `Continue in this issue's existing workspace. This is a new APM run. Check Git and GitHub before repeating completed actions.\n\n${built.prompt}`, session.messageId, retry);
   } catch (error) {

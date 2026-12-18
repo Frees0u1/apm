@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-82 views, 264 sites.
+85 views, 283 sites.
 
 ## Board
 
@@ -120,6 +120,18 @@ Component `CloseWorkDialog` in `client/WorkClose.tsx`.
 | Close dialog › Reason | control |
 | Close dialog › Cancel | control |
 | Close dialog › Close for good | control |
+
+## Hand back sheet
+
+Component `HandBackSheet` in `client/HandBack.tsx`.
+
+| Name | Kind |
+|---|---|
+| Hand back sheet | view |
+| Hand back sheet › Agent | control |
+| Hand back sheet › Agent ID | control |
+| Hand back sheet › Cancel | control |
+| Hand back sheet › Hand back | control |
 
 ## Review section
 
@@ -738,29 +750,57 @@ Component `BoardSettings` in `client/Screen.tsx`.
 
 | Name | Kind |
 |---|---|
-| Board settings › Account | control |
-| Board settings › gh path | control |
 | Board settings › Rich sidebar | control |
 | Board settings › Notifications | control |
 | Board settings › Discard | control |
 | Board settings › Save | control |
 
-## Webhook settings
+## GitHub settings
 
-Component `WebhookSettings` in `client/Screen.tsx`.
+Component `GitHubGroup` in `client/GitHubFlow.tsx`.
 
 | Name | Kind |
 |---|---|
-| Webhook settings › Live updates | control |
-| Webhook settings › Listen address | control |
-| Webhook settings › Port | control |
-| Webhook settings › Path | control |
-| Webhook settings › Public URL | control |
-| Webhook settings › Secret | control |
-| Webhook settings › Generate or replace secret | control |
-| Webhook settings › Keep secret | control |
-| Webhook settings › Copy secret | control |
-| Webhook settings › Copy setup command | control |
+| Account sheet | view |
+| GitHub settings › Choose account | control |
+| GitHub settings › Typed account | control |
+| GitHub settings › Use the active account | control |
+| GitHub settings › Account choice | control |
+| GitHub settings › Path to gh (repair step and Advanced) | control |
+| GitHub settings › Check again | control |
+| GitHub settings › Show or hide Advanced | control |
+| GitHub settings › Check path | control |
+
+## Live updates row
+
+Component `LiveUpdatesRow` in `client/LiveUpdates.tsx`.
+
+| Name | Kind |
+|---|---|
+| Live updates row › Set up, repair or manage | control |
+
+## Live updates flow
+
+Component `LiveUpdatesFlow` in `client/LiveUpdates.tsx`.
+
+| Name | Kind |
+|---|---|
+| Live updates flow › Back | control |
+| Live updates flow › Live updates | control |
+| Live updates flow › Payload URL | control |
+| Live updates flow › Add the path | control |
+| Live updates flow › Secret | control |
+| Live updates flow › Generate or replace secret | control |
+| Live updates flow › Keep secret | control |
+| Live updates flow › Copy secret | control |
+| Live updates flow › Copy command | control |
+| Live updates flow › Change port | control |
+| Live updates flow › Show or hide Advanced | control |
+| Live updates flow › Listen address | control |
+| Live updates flow › Port | control |
+| Live updates flow › Path | control |
+| Live updates flow › Discard | control |
+| Live updates flow › Save | control |
 
 ## Request settings
 

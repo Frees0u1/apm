@@ -3,7 +3,7 @@ import { z } from "zod";
 import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
-import { configViewSchema, engineStatusSchema, inboxSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
+import { configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -241,6 +241,11 @@ export const startWork = defineRpc({ name: "apm.work.start", input: repoIn.exten
 export const workPause = defineRpc({ name: "apm.work.pause", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().optional() }), output: ok });
 export const workResume = defineRpc({ name: "apm.work.resume", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
 export const workClose = defineRpc({ name: "apm.work.close", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().trim().min(1) }), output: ok });
+// Hand a Manual item back through `apm-flow work handback`. The check reads the suggested agents, the missing evidence and
+// the state problems; it answers `engine: false` when this host runs no engine for the repository (the board then only
+// removes the Manual label). The write names the agent that continues (none: the engine decides), and `anyway` hands back with evidence missing.
+export const workHandbackCheck = defineRpc({ name: "apm.work.handback.check", input: repoIn.extend({ number: z.number().int().positive() }), output: handbackCheckResultSchema });
+export const workHandback = defineRpc({ name: "apm.work.handback", input: repoIn.extend({ number: z.number().int().positive(), agent: z.string().optional(), anyway: z.boolean().optional() }), output: ok });
 // "Start supervisor": ticks the engine, which creates the supervisor agent while a decision is open.
 export const supervisorStart = defineRpc({ name: "apm.supervisor.start", input: repoIn, output: ok });
 // The supervisor's mode switch (idle, copilot, autopilot): written to the runtime state, in force at once.
@@ -397,6 +402,17 @@ export const listRepos = defineRpc({ name: "apm.repos", input: z.object({}), out
 
 // The signed-in gh login; user null with no error means "gh is not signed in".
 export const whoami = defineRpc({ name: "apm.whoami", input: z.object({}), output: z.object({ user: z.string().nullable(), error: z.string().nullable() }) });
+// The gh accounts signed in to github.com, for the account choice in Settings → Board → GitHub. Read-only: only the login and which one is
+// active, never a token. `ghPath` tests a path before it is saved. json false: this gh cannot list accounts as JSON, so `accounts` holds
+// only the detected login. missing: no gh at that path.
+export const ghAccountsResult = z.object({
+  accounts: z.array(z.object({ login: z.string(), active: z.boolean() })),
+  json: z.boolean(),
+  missing: z.boolean(),
+  error: z.string().nullable(),
+});
+export type GhAccountsResult = z.infer<typeof ghAccountsResult>;
+export const ghAccounts = defineRpc({ name: "apm.gh.accounts", input: z.object({ ghPath: z.string().min(1).optional() }), output: ghAccountsResult });
 // Checked before the settings are saved: repositories this gh login cannot read.
 export const checkRepos = defineRpc({
   name: "apm.repos.check",
@@ -575,7 +591,7 @@ export const webhookStatus = defineRpc({
   name: "apm.webhook.status",
   input: z.object({}),
   output: z.object({
-    listening: z.boolean(), address: z.string().nullable(), error: z.string().nullable(), lastDelivery: z.number().nullable(),
+    listening: z.boolean(), address: z.string().nullable(), error: z.string().nullable(), lastDelivery: z.number().nullable(), lastRejected: z.number().nullable(),
     repos: z.array(z.object({ repo: z.string(), lastDelivery: z.number().nullable(), lastEvent: z.string().nullable() })),
     recent: z.array(z.object({ repo: z.string(), event: z.string(), target: z.number().nullable(), at: z.number() })),
   }),
@@ -611,10 +627,54 @@ export function boardSettingsDirty(saved: BoardDraft, draft: BoardDraft): boolea
     || paths(saved.statsCheckouts) !== paths(draft.statsCheckouts) || saved.webhook.notify !== draft.webhook.notify || webhookDirty(saved.webhook, draft.webhook);
 }
 const shellQuote = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
-// A gh command that adds this listener as a webhook of one repository. It carries the secret: it is only copied.
+// The command that creates the webhook of one repository, or updates the one with this URL (`apm-flow webhook setup`).
+// It carries the secret in the environment, never in argv, and it is only copied.
 export function webhookSetupCommand(repo: string, url: string, secret: string): string {
-  const fields = [`name=web`, ...WEBHOOK_EVENTS.map((e) => `events[]=${e}`), `config[url]=${url}`, `config[content_type]=json`, `config[secret]=${secret}`];
-  return `gh api -X POST repos/${repo}/hooks ${fields.map((f) => `-f ${shellQuote(f)}`).join(" ")}`;
+  return `APM_WEBHOOK_SECRET=${shellQuote(secret)} apm-flow webhook setup --url ${shellQuote(url)} --repo ${shellQuote(repo)}`;
+}
+
+// The webhook keys the Live updates flow edits. `notify` stays with the Notifications switch of the Board form.
+export type LiveUpdatesDraft = Pick<Settings["webhook"], "enabled" | "host" | "port" | "path" | "secret" | "publicUrl">;
+export const liveUpdatesDraft = (w: LiveUpdatesDraft): LiveUpdatesDraft =>
+  ({ enabled: w.enabled, host: w.host, port: w.port, path: w.path, secret: w.secret, publicUrl: w.publicUrl });
+// The keys of `draft` that differ from `base` (what the flow showed when it opened or last saved). Saving only these
+// keeps a change made elsewhere meanwhile (another window saving a port) from being written back.
+export function changedLiveUpdates(base: LiveUpdatesDraft, draft: LiveUpdatesDraft): Partial<LiveUpdatesDraft> {
+  const out: Partial<LiveUpdatesDraft> = {};
+  for (const k of ["enabled", "host", "port", "path", "secret", "publicUrl"] as const) if (draft[k] !== base[k]) Object.assign(out, { [k]: draft[k] });
+  return out;
+}
+// The stored settings with only the given Live updates keys replaced: every other key, `notify` included, stays as stored.
+export const withLiveUpdates = (saved: Settings, changes: Partial<LiveUpdatesDraft>): Settings =>
+  ({ ...saved, webhook: { ...saved.webhook, ...changes } });
+
+// The Payload URL rule of the Live updates flow (docs/board.md "Live updates"). The stored `publicUrl` is not checked
+// by settingsSchema (an older host-only value must still load), so the flow checks the raw text here: `new URL` would
+// turn `https://a.example` into `https://a.example/`, hiding the missing path. A path is accepted whatever it is (a
+// proxy may rewrite it to the local path); an explicit final `/` is a root path; a bare host gets a one-press `fix`.
+export type PayloadUrlCheck = { ok: true; url: string } | { ok: false; error: string; fix: string | null };
+export function checkPayloadUrl(text: string, localPath: string): PayloadUrlCheck {
+  const url = text.trim();
+  const m = /^(https?:\/\/[^\s/?#]+)([^?#]*)(.*)$/.exec(url);
+  if (!m || /\s/.test(url)) return { ok: false, error: "Use an http:// or https:// address", fix: null };
+  try {
+    new URL(url);
+  } catch {
+    return { ok: false, error: "Use an http:// or https:// address", fix: null };
+  }
+  if (m[2] === "") return { ok: false, error: `Add the path: GitHub posts to exactly this address. Use ${m[1]}${localPath}, or end with / for the root`, fix: `${m[1]}${localPath}${m[3]}` };
+  return { ok: true, url };
+}
+
+// What the Live updates row of Settings says, and its one action.
+export type LiveUpdatesState = { state: "Off" | "Set up" | "Checking" | "Waiting for first delivery" | "Receiving" | "Needs repair"; action: "Set up" | "Repair" | "Manage" };
+export type LiveUpdatesStatus = { listening: boolean; error: string | null; lastDelivery: number | null; lastRejected: number | null };
+export function liveUpdatesState(w: Pick<Settings["webhook"], "enabled" | "secret" | "publicUrl">, s: LiveUpdatesStatus | undefined): LiveUpdatesState {
+  if (!w.enabled) return { state: "Off", action: "Set up" };
+  if (!w.secret || !w.publicUrl) return { state: "Set up", action: "Set up" };
+  if (!s) return { state: "Checking", action: "Manage" };
+  if (s.error || !s.listening || (s.lastRejected !== null && s.lastRejected > (s.lastDelivery ?? 0))) return { state: "Needs repair", action: "Repair" };
+  return { state: s.lastDelivery !== null ? "Receiving" : "Waiting for first delivery", action: "Manage" };
 }
 
 // Which board lists a burst of webhook deliveries may have changed. Each entry of `events` is `event.action` (just

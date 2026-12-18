@@ -1,6 +1,8 @@
 // What the board shows in a screenshot: a small, fixed set of cards, checked against the real contracts so the data
 // cannot drift from what the server sends.
 import { acceptDesign, approvePr, requestChangesPr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
+// The GitHub group of Settings → Board. Method names are strings, so a --ref run still builds against a base without the RPC.
+const GH_ACCOUNTS = "apm.gh.accounts";
 import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts";
 import { inboxItems } from "../../shared/panel.ts";
 import { requestRowSchema } from "../../shared/request.ts";
@@ -67,19 +69,21 @@ function statsFixture() {
 
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
 // login (the gh login read never answers, the board reads do), login-slow (it answers after LOGIN_DELAY_MS), quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
-// repos (two repositories: the title is a picker; the engine feeds answer the same for both).
+// repos (two repositories: the title is a picker; the engine feeds answer the same for both),
+// gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings → Board; use with --views settings).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
 export const LOGIN_DELAY_MS = 3000;
 export const REPO2 = "acme/docs-site";
-export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : scenario === "repos" ? [REPO, REPO2] : [REPO] });
+export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : scenario === "repos" ? [REPO, REPO2] : [REPO], ...(scenario === "gh-stale" ? { ghUser: "maintainer-old" } : {}) });
 const out = {
   [whoami.name]: { user: "maintainer", error: null },
   [listRepos.name]: { repos: [] },
+  [GH_ACCOUNTS]: { accounts: [{ login: "maintainer", active: true }], json: true, missing: false, error: null },
   [repoWorkflows.name]: { workflows: [{ repo: REPO, source: "defaults", file: null, url: `https://github.com/${REPO}`, error: null, workflow: DEFAULT_WORKFLOW }] },
   // Settings: the Board pane's status reads and the APM pane's configuration of one repository.
   [requestProviders.name]: { providers: [{ id: "claude", label: "Claude", mode: "plan", available: true, usedPct: 20, suggested: true }, { id: "codex", label: "Codex", mode: "plan", available: true, usedPct: 55, suggested: false }], current: "claude", suggestion: { provider: "claude", model: "haiku", modelLabel: "Haiku", thinking: "low" }, models: [{ id: "opus", label: "Opus" }] },
   [repoFormats.name]: { formats: [{ repo: REPO, source: "kit", names: ["Bug", "Feature", "Task"], error: null }] },
-  [webhookStatus.name]: { listening: true, address: "127.0.0.1:8787", error: null, lastDelivery: null, repos: [{ repo: REPO, lastDelivery: null, lastEvent: null }], recent: [] },
+  [webhookStatus.name]: { listening: true, address: "127.0.0.1:8787", error: null, lastDelivery: null, lastRejected: null, repos: [{ repo: REPO, lastDelivery: null, lastEvent: null }], recent: [] },
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
   [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
@@ -108,7 +112,7 @@ const out = {
     issues: [
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
       issue(43, "Retry a failed webhook delivery", "Ready"), issue(44, "Cards flicker when the list refreshes", "Working"),
-      issue(45, "Review list shows stale approvals", "PendingReview"),
+      issue(45, "Review list shows stale approvals", "PendingReview"), issue(49, "Group agents by repository", "Working", { manual: true }),
       issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(48, "Rework the notification settings", "Blocked", { breakdown: { done: 1, total: 3 } }),
       issue(46, "Move opens the wrong sheet on phones", "Blocked", { blocker: { body: "Which sheet should open for a card that is already in Working?", author: "agent", createdAt: at, url: "" }, context: "On a phone the Move control opens…", unblockTo: "Ready" }),
@@ -121,7 +125,7 @@ const out = {
       pr(53, "Engine: coalesce webhook refreshes", "revise", { verdict: "fail", checks: "fail" }), pr(54, "Client: settings sheet", "working", { state: "Working", verdict: "none", checks: "pending" }),
       pr(55, "Docs: refresh the install guide", "revise", { state: "Working", verdict: "none", conflicting: true }),
       pr(63, "Broker: retry a refused merge", "merge"), pr(61, "Broker: allow arithmetic expansion", "merge"), pr(62, "Docs: describe the merge queue", "merge"),
-      pr(66, "Tests: cover queued verification", "review", { verdict: "none" }),
+      pr(66, "Tests: cover queued verification", "review", { verdict: "none" }), pr(68, "Docs: tidy the install steps", "review", { manual: true }),
       pr(67, "Docs: clarify reviewer access", "review", { author: "maintainer", mine: true }),
       pr(70, "Engine: retry a failed dispatch", "working", { state: "Blocked", blocked: true, verdict: "fail", blocker: "**Needed**\n\nChoose how to handle retries before rework resumes." }),
       pr(681, "Engine: approved PR with failed CI", "merge", { checks: "fail", verdict: "pass", headSha: "bdb9585d0000" }),
@@ -224,6 +228,15 @@ const inbox = inboxSchema.parse(scenario === "quiet" ? {
   }],
   error: null,
   decisions: [{
+    id: "d-6", kind: "ask", title: "Board: show held PRs in their own section", question: "Who takes #930? Waiting: verifier fail on the head (verifier)",
+    refused: "agent a9 is archived", facts: null, ref: { issue: 930, pr: 931 }, run: null, agentId: null, at: ago(4 * minute), maintainerOnly: true, context: { role: "handback" },
+    options: [
+      { id: "new", label: "Start a new agent", effect: "approves a new implementer agent, which takes the waiting turn" },
+      { id: "manual", label: "I do it myself", effect: "adds Manual to #930 and drops the waiting events" },
+      { id: "mine", label: "Use my session", needsNote: true, maintainerOnly: true, effect: "binds the Paseo agent whose ID is the note as the implementer" },
+    ],
+    recommendation: null,
+  }, {
     id: "d-7", kind: "ask", title: "Rename legacy export in shared helpers", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
     facts: null, ref: { issue: 72, pr: 51 }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
     options: [
@@ -314,6 +327,11 @@ const apmEvents = {
   "apm.work.pause": { ok: true, message: "pause recorded; the engine stops its runs at its next tick" },
   "apm.work.resume": { ok: true, message: "resume recorded" },
   "apm.work.close": { ok: true, message: "close recorded" },
+  "apm.work.handback.check": {
+    engine: true, ok: false, agent: null, refused: [], missing: ["screenshots: Before and After screenshots of the views the change affects"], state: { problems: [], issue: 930, pr: 931 },
+    actions: ["set PendingReview on #930 and PR #931"], suggestions: [{ option: "agent-a1", agentId: "a1", title: "Fix held PR section" }],
+  },
+  "apm.work.handback": { ok: true, message: "recorded; the engine does this at its next tick" },
 } as Record<string, unknown>;
 // The run sheet's read of one run (the call a row's press makes).
 out["apm.run.get"] = {
@@ -324,7 +342,7 @@ out["apm.run.get"] = {
     { at: ago(5 * minute - 9_000), kind: "run", from: "starting", to: "running" },
   ],
 };
-out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: null, lastDelivery: Date.now() - 20_000, repos: [{ repo: REPO, lastDelivery: Date.now() - 20_000, lastEvent: "pull_request" }], recent: [] };
+out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: null, lastDelivery: Date.now() - 20_000, lastRejected: null, repos: [{ repo: REPO, lastDelivery: Date.now() - 20_000, lastEvent: "pull_request" }], recent: [] };
 
 export const fixtureFor = (method: string): unknown => {
   if (!(method in out)) throw new Error(`No screenshot fixture for ${method}`);
@@ -335,6 +353,14 @@ export const fixtureFor = (method: string): unknown => {
   if (scenario === "login" && method === whoami.name) return new Promise(() => {});
   if (scenario === "login-slow" && method === whoami.name) return new Promise((resolve) => setTimeout(() => resolve(out[method]), LOGIN_DELAY_MS));
   if (scenario === "signedout" && method === whoami.name) return { user: null, error: null };
+  // GitHub group states: several accounts, a saved account that is signed out, no account, no gh.
+  if (method === GH_ACCOUNTS) {
+    const base = { json: true, missing: false, error: null };
+    if (scenario === "gh-several" || scenario === "gh-stale") return { ...base, accounts: [{ login: "maintainer", active: true }, { login: "maintainer-work", active: false }] };
+    if (scenario === "gh-signedout") return { ...base, accounts: [] };
+    if (scenario === "gh-missing") return { ...base, accounts: [], missing: true };
+  }
+  if (scenario === "gh-signedout" && method === whoami.name) return { user: null, error: null };
   return out[method];
 };
 // What a subscription pushes once on subscribing; undefined for the ones the screenshots leave quiet.

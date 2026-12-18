@@ -40,6 +40,11 @@ export const GROUPS = [
     controls: [["Reason", "Reason"], ["Cancel", "Cancel"], ["Close for good", "{target ? `Close #${target.issue} for good` : \"Close\"}"]],
   },
 
+  {
+    view: "Hand back sheet", file: "HandBack.tsx", component: "HandBackSheet", sheets: [["Hand back sheet", "{target ? `Hand back #${target.number}` : \"Hand back\"}"]],
+    controls: [["Agent", "Agent ", 1], ["Agent ID", "Agent ID"], ["Cancel", "Cancel"], ["Hand back", "{target ? `${label} #${target.number}` : label}"]],
+  },
+
   // ── Reviews ──────────────────────────────────────────────────
   { view: "Review section", file: "Screen.tsx", component: "ReviewSection", controls: [["Collapse or expand", "{`${open ? \"Collapse\" : \"Expand\"} ${title}, ${items.length}`}"]] },
   { view: "Merge summary", file: "MergeQueueView.tsx", component: "MergeSummaries", controls: [["Open merge queue", "Merge queue of "]] },
@@ -70,7 +75,7 @@ export const GROUPS = [
       ["Open PR", "Open PR #"], ["Deny", "Deny: "], ["Allow once", "Allow once: "],
       ["Always allow", "{always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`}"],
       ["Cancel", "Cancel"], ["Answer", "Answer ", 3], ["Other actions", "Other actions for "], ["Details", "{`${detailsOpen ? \"Hide\" : \"Show\"} details for ${d.id}`}"], ["Open chat", "Open chat for ", 2], ["Confirm", "Confirm "],
-      ["Note", "Note for "], ["Send note", "Send "], ["Cancel note", "Cancel the note for "],
+      ["Note", "{noteLabel}"], ["Send note", "Send "], ["Cancel note", "Cancel the note for "],
       ["Question option", "{`${item.multiSelect ? \"Toggle\" : \"Select\"} ${opt.label} for ${item.question}`}"],
       ["Custom answer", "Custom answer for "],
       ["Send answer", "Send answer for "],
@@ -210,13 +215,24 @@ export const GROUPS = [
     view: "Settings", file: "Screen.tsx", component: "SettingsView",
     controls: [["Pane tabs", "Settings pane"], ["Open About", "Open About"]],
   },
-  { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Account", "Account"], ["gh path", "gh path"], ["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
+  { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
   {
-    view: "Webhook settings", file: "Screen.tsx", component: "WebhookSettings",
+    view: "GitHub settings", file: "GitHubFlow.tsx", component: "GitHubGroup", sheets: [["Account sheet", "GitHub account"]],
     controls: [
-      ["Live updates", "Live updates"], ["Listen address", "Listen address"], ["Port", "Port"], ["Path", "Path"], ["Public URL", "Public URL"], ["Secret", "Secret"],
+      ["Choose account", "Choose the GitHub account"], ["Typed account", "Account"], ["Use the active account", "Use the active gh account"], ["Account choice", "{a.login}"],
+      ["Path to gh (repair step and Advanced)", "{label}"], ["Check again", "Check again for gh"], ["Show or hide Advanced", "{showAdvanced ? \"Hide gh Advanced\" : \"Show gh Advanced\"}"],
+      ["Check path", "Check this gh path"],
+    ],
+  },
+  { view: "Live updates row", file: "LiveUpdates.tsx", component: "LiveUpdatesRow", controls: [["Set up, repair or manage", "{`${action} live updates`}"]] },
+  {
+    view: "Live updates flow", file: "LiveUpdates.tsx", component: "LiveUpdatesFlow",
+    controls: [
+      ["Back", "Back to Settings"], ["Live updates", "Live updates"], ["Payload URL", "Payload URL"], ["Add the path", "Add the listener path to the Payload URL"], ["Secret", "Secret"],
       ["Generate or replace secret", "{sure ? \"Replace the saved secret with a new one\" : \"Generate a new secret\"}"], ["Keep secret", "Keep the saved secret"], ["Copy secret", "Copy the secret"],
-      ["Copy setup command", "Copy the GitHub webhook setup command for "],
+      ["Copy command", "Copy the command that creates or updates the GitHub webhook of "], ["Change port", "Open Advanced to change the port"],
+      ["Show or hide Advanced", "{advanced ? \"Hide Advanced\" : \"Show Advanced\"}"], ["Listen address", "Listen address"], ["Port", "Port"], ["Path", "Path"],
+      ["Discard", "Discard the Live updates changes"], ["Save", "Save Live updates"],
     ],
   },
   {

@@ -81,6 +81,20 @@ Cost: the entry stays mounted, so rich mode reads `engine panel` for every board
 
 First content: the server keeps the last good panel read of each repository (a read without an error). A new subscription, on the open board or in the sidebar, gets it at once when it ended at most 10 minutes ago, and then gets the fresh read. An equal event is not pushed twice. A failed read is never kept, and a write to the repository drops the last read (also one that was still running), so an answered card does not come back. The rich sidebar pushes from the last reads only when every repository has a usable one; otherwise it waits for the fresh reads. After a plugin restart nothing is kept, so the first subscription waits as before.
 
+### GitHub connection
+
+The **GitHub** group in Settings → Board shows `Signed in as <login> via gh`. The board acts as the account `gh` has active, so one account needs no choice. Its state decides what else shows:
+
+- **Several accounts:** An **Account** row opens a list of the signed-in accounts (the active one is marked) with **Use the active gh account** first. That choice stores an empty account. The list comes from `gh auth status --hostname github.com --json hosts`. The board never asks for a token (no `--show-token`) and only the login and the active mark leave the server.
+- **Saved account signed out:** The saved account shows as selected with `<login> is not signed in to gh` beside it. Choose another account, or run `gh auth login` for it.
+- **Signed out:** The `gh auth login` command with **Copy** and **Check again**.
+- **`gh` missing:** An install hint, a **Path to gh** field and **Check again**. The path is tried with **Check again** before you save.
+- **`gh` without JSON output** (an older `gh`): the list cannot be read, so **Account** is a typed login (empty uses the active account).
+- **Offline:** When `gh` cannot reach github.com it marks the accounts `timeout`. The group then shows `gh could not reach github.com` and never the sign-in banner or the signed-out account error.
+- **Advanced:** **gh path** is always here (`gh`, or the full path of a `gh` outside `PATH`). **Check** tries the path against the account list.
+
+**Save** checks the account and path against every board repository, as for repositories. An account that cannot read one is refused, and the error shows beside **Account** (or **gh path** when only the path changed). The draft stays. Values saved before the GitHub flow (`ghUser`, `ghPath`) keep working.
+
 ### Live updates and notifications (webhook)
 
 The board polls GitHub every minute by default. Turn on **Live updates** in Settings → Board to listen on this host (default `127.0.0.1:8787`, path `/apm/webhook`) for signed GitHub deliveries (`X-Hub-Signature-256`; unsigned deliveries return `401`).
@@ -94,8 +108,14 @@ The board polls GitHub every minute by default. Turn on **Live updates** in Sett
   - `apm-flow webhook secret` prints a random secret.
   - `APM_WEBHOOK_SECRET=<secret> apm-flow webhook setup --url <url> [--repo owner/name]...` creates or updates hooks with `application/json` and the required events (`--secret-stdin` reads from stdin).
   - `apm-flow webhook status [--url <url>] [--repo owner/name]... [--json]` checks hook health and exits 1 on missing or misconfigured hooks.
-  - In Settings → Board, **Generate**, **Copy**, and **Public URL** enable **Copy setup command** per repository.
-- **Notifications:** Off by default; enable **Notifications** under **Live updates**. Each delivery burst triggers one fresh GitHub read and sends a Paseo push notification for three transitions only: a PR becomes ready for approval, a PR is confirmed `MERGED`, or an issue enters `Blocked`.
+- **Live updates flow:** Settings → Board has one **Live updates** row. It shows the state in words (`Off`, `Set up`, `Waiting for first delivery`, `Receiving` or `Needs repair`; `Checking` while the status loads) and one button: **Set up**, **Repair** or **Manage**. The button opens a flow with a **Settings** button to go back. The flow has an on/off switch and four steps:
+  1. **Reach this machine:** The **Payload URL**, the address that GitHub posts to. A bare host (`https://proxy.example.com`, no path) is refused, and **Add the path** adds the listener path (`https://proxy.example.com/apm/webhook`). An address with a path is accepted, also when the path differs from the local path: a proxy can rewrite it. An address that ends with `/` is accepted as a root path. Text that is not an `http://` or `https://` address is refused. The check runs in the flow only; the stored `publicUrl` (the last address used for setup) is not checked when settings load.
+  2. **Secret:** **Generate** (**Replace** when a secret is saved), **Copy**. Replacing a saved secret asks once, because the GitHub webhook must get the new secret too.
+  3. **GitHub webhook:** One **Copy command** per repository, with the full destination URL next to it. The command is `APM_WEBHOOK_SECRET=<secret> apm-flow webhook setup --url <url> --repo owner/name`. It creates the hook, or updates the hook that has this URL, so it also repairs a hook. It runs outside a git checkout. It does not delete an old hook that has a different URL: remove that hook on GitHub when you change the Payload URL.
+  4. **First delivery:** `Waiting for the first delivery` or `Receiving`, with the age of the last delivery. Two repairs show here: `GitHub deliveries are refused with 401` (the hook signs with another secret) offers **Replace secret**, and a listener error such as a port in use offers **Change port**.
+
+  **Advanced** (folded) holds **Listen address**, **Port** and **Path**, with the defaults above. **Save** in the flow writes only the webhook keys you changed (never **Notifications**) onto the stored settings, so a change made in another window meanwhile is kept; a save error shows beside it. A saved host-only Payload URL still loads: the flow warns about it, blocks **Copy command** until it is corrected, and refuses it only when you change it. A proxy can forward `https://proxy.example.com/hooks/apm` to the local path: the Payload URL path and the **Path** setting need not match.
+- **Notifications:** Off by default; enable **Notifications** in Settings → Board. The row says `Needs live updates` while Live updates is off. Each delivery burst triggers one fresh GitHub read and sends a Paseo push notification for three transitions only: a PR becomes ready for approval, a PR is confirmed `MERGED`, or an issue enters `Blocked`.
 
 ### Optimistic writes and Revise
 
@@ -149,7 +169,11 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
 
 **Verifier chips and No-verdict confirmation.** Code reviews show **Verifier** (**Pass**, **Fail**, **None**) and checks (**Passed**, **Failed**, **Running**) with icon and word. Approving a code PR with **No verdict** shows a warning confirmation ("No verifier verdict for this commit", short SHA, **Cancel**, **Approve anyway**).
 
-**Manual mode.** Tasks and Reviews cards show a purple **Manual** badge when the item (or a PR's linked issue) carries `Manual`, with one-click **Take over** / **Hand back** toggles. Handing a PR back removes `Manual` from both the PR and its linked issue.
+**Manual mode.** Tasks and Reviews cards show a purple **Manual** badge when the item (or a PR's linked issue) carries `Manual`, with **Take over** / **Hand back** controls. **Take over** is one click. Handing a PR back removes `Manual` from both the PR and its linked issue.
+
+**Hand back.** When this host runs the repository's engine, **Hand back** runs `apm-flow work handback <n> --check --json` and opens a **Hand back** sheet. The sheet lists the agents the check suggests as chips and has an **Agent ID** field. The agent is optional: with no chip and an empty field, the board runs `work handback <n> --no-agent`; with an agent, `--agent <id>`. Evidence the PR body lacks (the `missing` list) shows in the sheet, and the button becomes **Hand back anyway** (`--anyway`). A state problem, such as a closed or Blocked issue, shows inline and keeps the button off. If the CLI refuses the agent, the sheet shows its reason, the item stays `Manual`, and the sheet reads the check again so its **Missing** list and button match the current facts. The CLI records the request and the engine removes `Manual` at its next tick, which can still refuse the agent; so an engine hand-back has no optimistic overlay and the card shows `Manual` until the server stops saying so. When this host runs no engine for the repository, **Hand back** removes the label with one click, as **Take over** adds it.
+
+On the **Needs you** hand-back card (an `ask` with `context.role` `handback`), the title is `#<n> <title> · Hand back`, the **Use my session** note field is labeled **Agent ID**, and the reason the engine refused the last agent ID shows on its own line (the decision's `refused` field in `apm-flow engine panel --json`).
 
 ### Tasks cards, progress, and avatars
 
