@@ -4,7 +4,7 @@ The **supervisor** is your repository's standby advisor and unattended operator.
 
 ## Modes
 
-Switch modes live at any time from the **APM panel (Engine → Supervisor)**, **APM Settings → Supervisor**, or `apm-flow supervisor mode <idle|copilot|autopilot> [--authorize]`. The change takes effect immediately with no restart.
+Switch modes live at any time from the **APM panel (Engine → Supervisor)** or `apm-flow supervisor mode <idle|copilot|autopilot> [--authorize]`. The change takes effect immediately with no restart.
 
 - **Idle**: Does nothing. No event reaches an agent (zero cost). Use this mode while you work with APM directly.
 - **Copilot**: Advises only. The supervisor listens to APM events and signals, writes advice onto each decision card in `report.language`, and takes no action.

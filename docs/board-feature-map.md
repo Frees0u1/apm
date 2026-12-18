@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-85 views, 283 sites.
+86 views, 290 sites.
 
 ## Board
 
@@ -597,14 +597,25 @@ Component `AlreadyRunningDialog` in `client/AlreadyRunningDialog.tsx`.
 | Already-running dialog › Open run | control |
 | Already-running dialog › Open agent | control |
 
-## APM settings
+## APM configuration
 
-Component `ApmSettingsTab` in `client/ApmSettings.tsx`.
+Component `ApmConfigPage` in `client/ApmSettings.tsx`.
 
 | Name | Kind |
 |---|---|
-| APM settings › Discard | control |
-| APM settings › Review and save | control |
+| APM configuration › Back | control |
+| APM configuration › Discard | control |
+| APM configuration › Review and save | control |
+
+## Discard edits dialog
+
+Component `DiscardEditsDialog` in `client/ApmSettings.tsx`.
+
+| Name | Kind |
+|---|---|
+| Discard edits dialog | view |
+| Discard edits dialog › Keep editing | control |
+| Discard edits dialog › Discard | control |
 
 ## Profiles
 
@@ -741,7 +752,6 @@ Component `SettingsView` in `client/Screen.tsx`.
 
 | Name | Kind |
 |---|---|
-| Settings › Pane tabs | control |
 | Settings › Open About | control |
 
 ## Board settings
@@ -857,15 +867,19 @@ Component `StatsView` in `client/Stats.tsx`.
 
 | Name | Kind |
 |---|---|
-| Stats › Open settings | control |
+| Stats › Choose checkout | control |
 | Stats › Window | control |
 | Stats › Window toggle | control |
 | Stats › Show 30 days | control |
 
-## Stats settings
+## Stats checkout
 
-Component `StatsSettings` in `client/Stats.tsx`.
+Component `CheckoutRow` in `client/Stats.tsx`.
 
 | Name | Kind |
 |---|---|
-| Stats settings › Checkout path | control |
+| Stats checkout › Choose checkout | control |
+| Stats checkout › Checkout path | control |
+| Stats checkout › Save | control |
+| Stats checkout › Use found | control |
+| Stats checkout › Cancel | control |

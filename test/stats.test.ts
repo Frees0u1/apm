@@ -131,6 +131,14 @@ test("stats server: no checkout, a Settings path wins, unknown repositories are 
   assert.deepEqual(await set.stats.checkouts(set.api), { checkouts: [{ repo: "acme/widgets", path: "/work/acme", source: "settings" }] });
 });
 
+test("stats server: the engine host's checkout() and the statistics share the saved override, and clearing it falls back (#936)", async () => {
+  const set = fake({ settings: async () => ({ repos: ["acme/widgets"], statsCheckouts: { "Acme/Widgets": "/work/acme-other" } }) }, ["/elsewhere"]);
+  assert.equal(await set.stats.checkout(set.api, "acme/widgets"), "/work/acme");
+  assert.equal((await set.stats.checkouts(set.api)).checkouts[0].source, "settings");
+  const cleared = fake({ settings: async () => ({ repos: ["acme/widgets"], statsCheckouts: {} }) }, ["/elsewhere"]);
+  assert.equal(await cleared.stats.checkout(cleared.api, "acme/widgets"), null);
+});
+
 test("stats server: a PR covers its runs and its closing issue's over all time; byIssue is empty", async () => {
   const { stats, api, calls } = fake();
   const r = await stats.agentStats(api, { repo: "acme/widgets", window: "7d", pr: 8 });

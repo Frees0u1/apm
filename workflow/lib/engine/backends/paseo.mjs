@@ -136,7 +136,7 @@ export function usageFromReports(payload) {
     if (!cur || (ok && (!cur.ok || Date.parse(ok.at) > Date.parse(cur.ok.at)))) best.set(r.sourceId, { ok, entry: r });
   }
   const providers = [...best].map(([providerId, { ok, entry }]) => ok
-    ? { providerId, status: "available", fetchedAt: ok.at, windows: ok.report.windows || [], error: null }
+    ? { providerId, status: "available", fetchedAt: ok.at, windows: ok.report.windows || [], plan: ok.report.planLabel ?? null, error: null }
     : { providerId, status: entry.report?.status ?? "unavailable", fetchedAt: entry.fetchedAt, windows: [], error: null });
   return { fetchedAt: null, providers };
 }

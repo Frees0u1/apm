@@ -1,14 +1,16 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { Text, View } from "react-native";
-import { repoFormats, repoWorkflows, unblockTarget } from "../shared/contracts";
+import { configGet, configRows, repoFormats, repoWorkflows, showValue, unblockTarget } from "../shared/contracts";
+import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
 import { Btn, LoadError, MONO, open, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
 import { space, type } from "./tokens";
 
 // About (docs/design.md 2.4.2): one step from Settings, read-only. The workflow values in effect per repository, and where
 // they come from. Settings keeps its form mounted behind this view, so Back returns to an unsaved draft.
-export function About({ onBack, pad }: { onBack(): void; pad: number }) {
+export function About({ onBack, pad, repo }: { onBack(): void; pad: number; repo: string }) {
   const { c } = useUi();
   return (
     <View style={{ flex: 1 }}>
@@ -19,9 +21,29 @@ export function About({ onBack, pad }: { onBack(): void; pad: number }) {
             <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>About</Text>
           </View>
           <Workflows />
+          <RepositoryValues repo={repo} />
         </View>
       </ScrollView>
     </View>
+  );
+}
+
+// The values the selected repository sets in its shared config, read-only, each with where it comes from. They change by PR.
+function RepositoryValues({ repo }: { repo: string }) {
+  const { c } = useUi();
+  const get = useRpc(configGet);
+  const q = useQuery({ queryKey: ["apm", "config", repo], queryFn: () => get({ repo }) });
+  const rows = useMemo(() => (q.data ? configRows(q.data).get(REPOSITORY_GROUP) ?? [] : []), [q.data]);
+  if (q.isLoading) return <Skeleton h={56} />;
+  if (!q.data) return <LoadError what={`the repository values of ${repo}`} error={q.error} onRetry={() => void q.refetch()} />;
+  return (
+    <SettingGroup title={`From the repository · ${repo} · change by PR`}>
+      {rows.length ? rows.map((r) => (
+        <SettingRow key={r.key} label={r.key} mono wrapLabel badge={<SourceBadge source={r.source} />}>
+          <Text selectable numberOfLines={3} style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{showValue(r.value)}</Text>
+        </SettingRow>
+      )) : <SettingRow label="Values"><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>None</Text></SettingRow>}
+    </SettingGroup>
   );
 }
 

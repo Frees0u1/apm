@@ -617,14 +617,34 @@ export function draftingChoice(value: Settings["requests"], pick: DraftingPick):
   return value.provider ? { provider: value.provider, model: pick.model } : value;
 }
 // The fields the Board settings form edits.
-export type BoardDraft = Pick<Settings, "repos" | "ghUser" | "ghPath" | "requests" | "statsCheckouts" | "webhook" | "sidebar">;
-// True when the Board settings form differs from the saved settings. Checkout paths compare trimmed with empty ones
-// dropped, as Save stores them, so typing a space does not light Save.
+// `statsCheckouts` is not among them: the Stats view saves it on its own (checkoutPatch), so a Board save never writes it back.
+export type BoardDraft = Pick<Settings, "repos" | "ghUser" | "ghPath" | "requests" | "webhook" | "sidebar">;
+// True when the Board settings form differs from the saved settings.
 export function boardSettingsDirty(saved: BoardDraft, draft: BoardDraft): boolean {
-  const paths = (m: Record<string, string>) => JSON.stringify(Object.entries(m).map(([r, p]) => [r, p.trim()] as const).filter(([, p]) => p).sort(([a], [b]) => (a < b ? -1 : 1)));
   return saved.sidebar !== draft.sidebar || saved.repos.join("\n") !== draft.repos.join("\n") || saved.ghUser !== draft.ghUser || saved.ghPath !== draft.ghPath
     || saved.requests.provider !== draft.requests.provider || saved.requests.model !== draft.requests.model
-    || paths(saved.statsCheckouts) !== paths(draft.statsCheckouts) || saved.webhook.notify !== draft.webhook.notify || webhookDirty(saved.webhook, draft.webhook);
+    || saved.webhook.notify !== draft.webhook.notify || webhookDirty(saved.webhook, draft.webhook);
+}
+// The `statsCheckouts` value after Stats sets (or, with an empty path, clears) the override of one repository. Keys match
+// the repository case-insensitively, like the server lookup, and the path is stored trimmed. Other repositories stay as saved.
+export function checkoutPatch(saved: Record<string, string>, repo: string, path: string): Record<string, string> {
+  const next = Object.fromEntries(Object.entries(saved).filter(([r]) => r.toLowerCase() !== repo.toLowerCase()));
+  const p = path.trim();
+  return p ? { ...next, [repo]: p } : next;
+}
+// A choice in the repository sheet moves the board only when it names another repository (the sheet also offers the current
+// one). Only a move asks about unsaved edits; names match without regard to case, like the other repository lookups.
+export const isRepoSwitch = (name: string, current: string): boolean => name.toLowerCase() !== current.toLowerCase();
+// The saved paths of the repositories that are still on the board. A Board save writes these back, so a removed repository
+// leaves nothing behind. Keys match without regard to case, like checkoutPatch and the server lookup.
+export function keepCheckouts(saved: Record<string, string>, repos: string[]): Record<string, string> {
+  const names = repos.map((r) => r.toLowerCase());
+  return Object.fromEntries(Object.entries(saved).filter(([r]) => names.includes(r.toLowerCase())));
+}
+// The line under a repository's checkout in Stats: which checkout is in use and how it was found.
+export function checkoutSourceText(found: { path: string | null; source: "settings" | "registry" | "workspace" | null } | undefined): string {
+  if (!found?.path) return "No checkout found on this host";
+  return found.source === "settings" ? "Path you set" : found.source === "registry" ? "From this machine's repository list" : "From the Paseo workspace";
 }
 const shellQuote = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
 // The command that creates the webhook of one repository, or updates the one with this URL (`apm-flow webhook setup`).

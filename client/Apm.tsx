@@ -1,5 +1,5 @@
 // The APM status panel (docs/design.md section 9): the engine chip in each lane header, the
-// APM view (the Status page). Its settings are the APM pane of Settings, in ApmSettings.tsx. Every read is a
+// APM view (the Status page). Its configuration page is in ApmSettings.tsx. Every read is a
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
@@ -13,6 +13,7 @@ import {
   holdRelease, holdWho, splitHolds, runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { answered } from "./answered";
+import { QuotaMeters } from "./QuotaMeters";
 import { useEngineWaits } from "./RepoEngines";
 import { RunningRing, VendorMark } from "./Agents";
 import { ringColor, vendorOf, type Vendor } from "./vendor-icons";
@@ -24,7 +25,6 @@ import { RunWorkButtons } from "./WorkClose";
 import { RunDiagnostics } from "./RunDenials";
 import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
-import { DIAL_SIZE, dialLabel, dialReset, dialSvg, dialTitle, lowestRemaining, quotaDials, resetIn, unknownDialSvg, type DialColors } from "../shared/quota-gauge";
 import { cachedTone, isDarkSurface, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { RunsMore } from "./RunsMore";
@@ -353,7 +353,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
         {host ? <Row icon="Server" title="Host" meta={host} /> : null}
         {rlText ? <Row icon="Github" vendor="github" title="GitHub" meta={rlText.replace(/^GitHub /, "")} metaColor={rlLimited ? c.statusDanger : undefined} /> : null}
         {prof ? (
-          <Row onPress={p.onSettings} label={`Profile ${prof.name ?? "none"}, ${plural(prof.overrides, "override")}. Open Settings`} icon="SlidersHorizontal" title="Profile"
+          <Row onPress={p.onSettings} label={`Profile ${prof.name ?? "none"}, ${plural(prof.overrides, "override")}. Open the APM configuration`} icon="SlidersHorizontal" title="Profile"
             meta={`${prof.name ?? "no profile"}${prof.overrides ? ` · ${plural(prof.overrides, "override")}` : ""}`} metaColor={prof.overrides ? c.statusWarning : undefined} />
         ) : null}
         {h.state !== "unset" ? (
@@ -776,16 +776,25 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
               ? [x.status.pausePercent != null ? `Pause threshold ${x.status.pausePercent}%` : x.status.detail, x.status.resetsAt ? `resumes ${clock(x.status.resetsAt, now)}` : null].filter(Boolean).join(" · ")
               : "";
             const meta = [
-              x.running.length ? `${plural(x.running.length, "run")} on it${!x.allowed ? ` (${x.running.map((r) => runLabel(r.ref, r.role, " · ")).join(", ")})` : ""}` : "no run on it",
+              x.running.length ? `${plural(x.running.length, "run")} on it${!x.allowed ? ` (${x.running.map((r) => runLabel(r.ref, r.role, " · ")).join(", ")})` : ""}` : null,
               x.pause?.until ? untilText(x.pause.until, now) : null,
               x.quota?.error ? `quota: ${x.quota.error}` : null,
               detail || null,
             ].filter(Boolean).join(" · ");
+            const vendor = vendorOf(x.name);
             return (
-              <Row key={x.name} first={i === 0} icon="Cpu" vendor={vendorOf(x.name)} title={x.name} tag={w.t} tagColor={w.col} meta={meta}
-                right={<Btn kind="quiet" label={x.pause ? "Resume" : "Pause"} a11y={`${x.pause ? "Resume" : "Pause"} ${x.name}`} disabled={!!a.busy}
-                  onPress={() => { const id = !x.pause || x.pause.provider === x.name ? answered.pause(repo, x.name, !x.pause) : undefined; /* a pool-level pause (agy:gemini under agy) is not lifted by this Resume: wait for the snapshot */ void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }), undefined, () => answered.drop(id)); }} />}>
-                <QuotaDials provider={x} now={now} />
+              <Row key={x.name} first={i === 0}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+                  {vendor ? <VendorMark vendor={vendor} size={16} /> : <Icon name="Cpu" size={16} color={c.foregroundMuted} />}
+                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{x.name}</Text>
+                  {x.quota?.plan ? <Text numberOfLines={1} style={{ flexShrink: 1, paddingHorizontal: space[2], borderRadius: radius.pill, backgroundColor: c.surface2, fontSize: type.caption.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{x.quota.plan}</Text> : null}
+                  {w.t !== "allowed" ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "500", color: w.col }}>{w.t}</Text> : null}
+                  <View style={{ flex: 1 }} />
+                  <Btn kind="quiet" label={x.pause ? "Resume" : "Pause"} a11y={`${x.pause ? "Resume" : "Pause"} ${x.name}`} disabled={!!a.busy}
+                    onPress={() => { const id = !x.pause || x.pause.provider === x.name ? answered.pause(repo, x.name, !x.pause) : undefined; /* a pool-level pause (agy:gemini under agy) is not lifted by this Resume: wait for the snapshot */ void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }), undefined, () => answered.drop(id)); }} />
+                </View>
+                {meta ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{meta}</Text> : null}
+                <QuotaMeters provider={x} now={now} />
               </Row>
             );
           })}
@@ -795,55 +804,14 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
   );
 }
 
-// A provider's quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per agy pool, rings session > weekly > other,
-// each filled by what is left. Static: the figures only change with a new usage report, so nothing animates on mount.
-function QuotaDials({ provider, now }: { provider: ProviderBlock; now: number }) {
-  const { c } = useUi();
-  const colors: DialColors = { track: c.surface2, success: c.statusSuccess, warning: c.statusWarning, danger: c.statusDanger, unknown: c.foregroundMuted };
-  const dials = quotaDials(provider);
-  const vendor = vendorOf(provider.name);
-  const tile = (key: string, label: string, title: string, face: ReactNode, sub: string | null) => (
-    <View key={key} accessibilityLabel={label} style={{ width: 150, alignItems: "center", gap: space[1], padding: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border }}>
-      {face}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], maxWidth: "100%" }}>
-        {vendor ? <VendorMark vendor={vendor} size={16} /> : null}
-        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{title}</Text>
-      </View>
-      {sub ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{sub}</Text> : null}
-    </View>
-  );
-  if (!dials.length) {
-    return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{tile("unknown", `${provider.name}: usage unknown`, provider.name, <DialFace svg={unknownDialSvg(colors)} centre="–" color={c.foregroundMuted} />, "usage unknown")}</View>;
-  }
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-      {dials.map((d) => {
-        const low = lowestRemaining(d);
-        const worst = d.rings.some((r) => r.tone === "danger") ? c.statusDanger : low == null ? c.foregroundMuted : c.foreground;
-        const reset = resetIn(dialReset(d), now);
-        return tile(d.key, dialLabel(provider.name, d, now), dialTitle(provider.name, d), <DialFace svg={dialSvg(d, colors)} centre={low == null ? "–" : `${Math.round(low)}`} color={worst} />, reset ? `resets ${reset}` : null);
-      })}
-    </View>
-  );
-}
 
-// The dial: the ring SVG through the host Icon (like Stats' Trend), the lowest remaining percent in its centre.
-function DialFace({ svg, centre, color }: { svg: string; centre: string; color: string }) {
-  return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: DIAL_SIZE, height: DIAL_SIZE, alignItems: "center", justifyContent: "center" }}>
-      <Icon icon={{ svg }} size={DIAL_SIZE} />
-      <Text style={{ position: "absolute", fontSize: type.meta.fontSize, fontWeight: "600", color, fontVariant: TABULAR }}>{centre}</Text>
-    </View>
-  );
-}
-
-// Capacity (9.3.5): busy and allowed slots per role, with a live override marked; Change opens Settings.
+// Capacity (9.3.5): busy and allowed slots per role, with a live override marked; Change opens the APM configuration page.
 function Capacity({ data, onSettings }: { data: EngineStatus | null; onSettings(): void }) {
   const now = useNow();
   if (!data?.panel) return null;
   return (
     <View style={{ gap: space[2] }}>
-      <Title text="Capacity" right={<Btn kind="quiet" label="Change" a11y="Change capacity in Settings" onPress={onSettings} />} />
+      <Title text="Capacity" right={<Btn kind="quiet" label="Change" a11y="Change capacity" onPress={onSettings} />} />
       <Group>
         {data.panel.capacity.map((x, i) => <CapacityRow key={x.role} first={i === 0} role={x.role} active={x.active} max={x.max} over={capacityOverride(x.role, data.overrides, now)} />)}
       </Group>
