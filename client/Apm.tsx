@@ -7,15 +7,15 @@ import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, ty
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
-  ago, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
+  ago, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention, runAvatarState,
   MERGE_STAGE, mergePanelRows, mergeMeta, mergeStepText, mergeTitle, shortSha, supervisorStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
   eventText, type RunDetail,
   holdRelease, holdWho, splitHolds, runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { answered } from "./answered";
 import { useEngineWaits } from "./RepoEngines";
-import { RunningRing, VendorMark } from "./Agents";
-import { ringColor, vendorOf, type Vendor } from "./vendor-icons";
+import { ProviderAvatar, VendorMark } from "./Agents";
+import { vendorOf, type Vendor } from "./vendor-icons";
 import { providerOf } from "../shared/agents";
 import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
 import { EngineBanners } from "./EngineBanners";
@@ -25,7 +25,7 @@ import { RunDiagnostics } from "./RunDenials";
 import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
 import { DIAL_SIZE, dialLabel, dialReset, dialSvg, dialTitle, lowestRemaining, quotaDials, resetIn, unknownDialSvg, type DialColors } from "../shared/quota-gauge";
-import { cachedTone, isDarkSurface, stateFamily } from "./tint";
+import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { RunsMore } from "./RunsMore";
 import { useRunsPaging } from "./useRunsPaging";
@@ -569,21 +569,12 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
   );
 }
 
-// A provider's initials in a circle, outlined by the run's state (lost runs dashed), as the agent avatars (2.6). Only a running
-// run gets the breathing ring (the same RunningRing as the agents), which is static under reduce motion.
+// The run's provider as the shared avatar (2.6): no role badge (the row title has the role), no outline of its own; the
+// state pill names the state, the avatar shows only the running or attention ring.
 function RunAvatar({ r }: { r: RunRow }) {
-  const { c, base } = useUi();
-  const name = (r.provider ?? "?").split(":")[0];
-  const initials = name === "codebuddy" ? "CB" : name === "claude" ? "CL" : name === "agy" ? "AG" : name === "codex" ? "CX" : name === "opencode" ? "OC" : name === "muse" ? "MU" : name.slice(0, 2).toUpperCase();
-  const vendor = vendorOf(name);
-  const pill = runPill(r.state);
-  const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
   return (
-    <View style={{ width: 28, height: 28, margin: space[1] }}>
-      {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: radius.pill, borderTopRightRadius: radius.pill, borderBottomLeftRadius: radius.pill, borderBottomRightRadius: radius.pill }} color={ringColor(providerOf(name), isDarkSurface(base.surface0))} /> : null}
-      <View style={{ width: 28, height: 28, borderRadius: radius.pill, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
-        {vendor ? <VendorMark vendor={vendor} size={16} /> : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{initials}</Text>}
-      </View>
+    <View style={{ margin: space[1] }}>
+      <ProviderAvatar provider={providerOf((r.provider ?? "?").split(":")[0])} state={runAvatarState(r)} size={28} />
     </View>
   );
 }

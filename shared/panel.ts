@@ -536,6 +536,8 @@ export const RUN_FILTERS = ["active", "attention", "all"] as const;
 export type RunFilter = (typeof RUN_FILTERS)[number];
 const ACTIVE = ["queued", "starting", "running", "waiting", "suspended", "ended", "reported", "published"];
 export const needsAttention = (r: RunRow) => r.state === "waiting" || (["lost", "no_report", "failed"].includes(r.state) && !r.routed);
+// The ring a run's avatar draws (docs/design.md 2.6): the breathing ring while it runs, the dashed ring when it needs you, none otherwise.
+export const runAvatarState = (r: RunRow): "running" | "attention" | "idle" => (r.state === "running" ? "running" : needsAttention(r) ? "attention" : "idle");
 export function filterRuns(runs: RunRow[], f: RunFilter): RunRow[] {
   if (f === "all") return runs;
   if (f === "attention") return runs.filter(needsAttention);
