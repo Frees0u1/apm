@@ -15,12 +15,17 @@ process.env.XDG_STATE_HOME = HOMES.XDG_STATE_HOME;
 const { loadConfig, identitySettings } = await import("../workflow/lib/config.mjs");
 const { runtimeGates } = await import("../workflow/lib/engine/admit.mjs");
 const { storeFor } = await import("../workflow/lib/config/runtime.mjs");
+const { stateDirOf } = await import("../workflow/lib/config/paths.mjs");
+const { stateOf } = await import("../workflow/lib/engine/state/index.mjs");
 
 const example = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
 // migrate asks GitHub about the label; a stub gh answers an empty list, so no test reaches the network.
 const stubBin = tmp("apm-cli-gh-");
 fs.writeFileSync(path.join(stubBin, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
-const cli = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, ...HOMES, PATH: `${stubBin}${path.delimiter}${process.env.PATH}` } });
+// The fake github.com origin of these repositories is redirected to a path that does not exist, so a fetch (resume
+// refreshes the recorded base) fails at once and never reaches the network.
+const NO_NETWORK = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.file:///apm-test-no-such-origin/.insteadOf", GIT_CONFIG_VALUE_0: "https://github.com/" };
+const cli = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, ...HOMES, ...NO_NETWORK, PATH: `${stubBin}${path.delimiter}${process.env.PATH}` } });
 function repo(name) {
   const root = tmp(`apm-cli-${name}-`);
   execFileSync("git", ["init", "-q"], { cwd: root });
@@ -133,6 +138,26 @@ test("cli v2: every template makes a valid profile, and codebuddy-only routes no
   ok(cli(root, "profile", "new", "frugal-override", "--from", "repo:frugal"));
   ok(cli(root, "profile", "use", "frugal-override"));
   assert.equal(loadConfig(root).dispatch.provider, "codex");
+});
+
+test("cli v2: pause works when the config cannot load; resume warns when the base cannot be fetched and still resumes", () => {
+  const root = repo("unloadable");
+  assert.throws(() => loadConfig(root), /no active local profile/);
+  // A rejection still in force would arm the pause for it; with an unloadable config the pause is unarmed, as warned.
+  stateOf(stateDirOf("acme/unloadable")).doc("quota-rejections").set({ agy: { retryAt: Date.now() + 3600_000 } });
+  const paused = cli(root, "pause", "--reason", "state rename");
+  assert.equal(paused.status, 0, paused.stderr);
+  assert.match(paused.stdout, /dispatch paused/);
+  assert.match(paused.stderr, /quota auto-resume not armed: .*no active local profile/);
+  const entry = storeFor(root).runtime({ kind: "pause" }).find((e) => !e.provider);
+  assert.equal(entry.autoResumeOnQuota, true);
+  assert.ok(!entry.quotaArmed && !entry.quotaTargets?.length, "no quota targets");
+  const resumed = cli(root, "resume");
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.match(resumed.stdout, /resumed: dispatch\nwarning: the default branch could not be recorded/);
+  assert.equal(storeFor(root).runtime({ kind: "pause" }).length, 0);
+  ok(cli(root, "pause", "--provider", "agy", "--reason", "quota"));
+  assert.doesNotMatch(ok(cli(root, "resume", "--provider", "agy")), /default branch/);
 });
 
 test("cli v2: pause stops admission, resume lifts it; hold, defer, rules, runtime ls and permission grants", async () => {
