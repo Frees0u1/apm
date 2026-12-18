@@ -1,6 +1,7 @@
 import YAML from "yaml";
 import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, INTAKE_STATES, LABEL_GROUPS, LANGUAGE_TAG, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { staleStateErrors } from "../shared/state-rename.mjs";
+import { ignore } from "../shared/ignore.mjs";
 import { gh } from "./gh.ts";
 
 // The workflow kit's shared file, read from each repository's default branch (workflow/spec/config.md). Each
@@ -143,9 +144,20 @@ export function repoWorkflow(repo: string): Promise<RepoWorkflow> {
   if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
   const value = fetchWorkflow(repo);
   cache.set(repo, { at: Date.now(), value });
-  // A failed fetch evicts only itself, not a newer entry made after a cache clear.
-  value.catch(() => { if (cache.get(repo)?.value === value) cache.delete(repo); });
+  // A failed fetch evicts only itself, not a newer entry made after a cache clear. Only the entry that is still current
+  // becomes the last good value, so a read that began before a clear never replaces a newer one.
+  value.then((v) => { if (cache.get(repo)?.value === value) lastGood.set(repo, v); }, () => { if (cache.get(repo)?.value === value) cache.delete(repo); });
   return value;
+}
+
+// For the board lists: the last good value at once, refreshed in the background once the 60 s cache has expired. With no
+// value yet it waits for the read. Moves, replies and Settings keep repoWorkflow, so they never act on an old config.
+const lastGood = new Map<string, RepoWorkflow>();
+export function listWorkflow(repo: string): Promise<RepoWorkflow> {
+  const last = lastGood.get(repo);
+  if (!last) return repoWorkflow(repo);
+  repoWorkflow(repo).catch((e) => ignore("a failed refresh keeps the last config", e));
+  return Promise.resolve(last);
 }
 
 async function fetchWorkflow(repo: string): Promise<RepoWorkflow> {

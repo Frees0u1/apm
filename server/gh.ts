@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { GH_SIGNED_OUT, type Settings } from "../shared/contracts.ts";
+import { ignore } from "../shared/ignore.mjs";
 import { ghErrorText, signedOut } from "./logic.ts";
 import { readSettings } from "./config.ts";
 import { checkGhWrite } from "./gh-write-privacy.mjs";
@@ -47,8 +48,44 @@ export async function gh(args: string[], input?: string, settings?: Pick<Setting
 }
 export const ghJson = async <T>(args: string[]): Promise<T> => JSON.parse(await gh(args)) as T;
 
+// Fresh read: every write uses this one, so an action never runs as an earlier login.
 export async function whoami(): Promise<string> {
   return (await gh(["api", "user", "--jq", ".login"])).trim();
+}
+
+// For the lists and the whoami RPC only. The login is kept for 60 s per (ghPath, ghUser); an expired one is returned
+// at once and refreshed in the background. Callers share one running read, and a failed read is not kept.
+const LOGIN_TTL_MS = 60_000;
+let loginHit: { key: string; at: number; login: string } | null = null;
+let loginRead: { key: string; promise: Promise<string> } | null = null;
+
+function startLoginRead(key: string, settings: Pick<Settings, "ghUser" | "ghPath">): Promise<string> {
+  const promise = gh(["api", "user", "--jq", ".login"], undefined, settings).then((out) => out.trim());
+  const mine = { key, promise };
+  loginRead = mine;
+  const done = () => { if (loginRead === mine) loginRead = null; };
+  promise.then((login) => {
+    // Only the newest read fills the entry: a slower read for older settings must not push out the current key's login.
+    if (loginRead === mine) loginHit = { key, at: Date.now(), login };
+    done();
+  }, (e: Error) => {
+    done();
+    // Signed out: the last login is no longer true, so the next call reports it. Other failures keep it and retry on the next call.
+    if (e.message === GH_SIGNED_OUT && loginHit?.key === key) loginHit = null;
+  });
+  return promise;
+}
+
+export async function cachedLogin(): Promise<string> {
+  const settings = await readSettings();
+  const key = `${settings.ghPath}\0${settings.ghUser}`;
+  const reading = loginRead?.key === key ? loginRead.promise : null;
+  if (loginHit?.key === key) {
+    const { login, at } = loginHit;
+    if (Date.now() - at >= LOGIN_TTL_MS && !reading) startLoginRead(key, settings).catch((e) => ignore("a failed background login read is tried again on the next call", e));
+    return login;
+  }
+  return reading ?? startLoginRead(key, settings);
 }
 export async function reposOf(): Promise<string[]> {
   const { repos } = await readSettings();
