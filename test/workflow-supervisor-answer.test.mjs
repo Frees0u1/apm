@@ -15,6 +15,7 @@ import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { permissionStats } from "../workflow/lib/stats.mjs";
 import { answerPermissionGated } from "../workflow/lib/supervisor-gates.mjs";
+import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { bindAuthorizedAgent, setMode } from "../workflow/lib/supervisor-mode.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -215,4 +216,22 @@ test("AC-7: a supervisor answer counts as autopilot, a maintainer answer as huma
   ]).flow;
   assert.equal(flow.autopilot, 1);
   assert.equal(flow.human.once, 1);
+});
+
+test("CLI: `supervisor answer` parses its arguments, answers, and always closes the Paseo connection", async (t) => {
+  const s = setup(t);
+  s.seedRun();
+  const out = [];
+  let closed = 0;
+  const run = (rest, option) => runSupervisorCli({
+    sub: "answer", rest, root: s.root, dir: s.dir, paseoAgentId: AUTH, flag: () => false, option: (name, d) => option[name] ?? d,
+    fail: (m) => { throw new Error(`fail: ${m}`); }, ctx: () => ({ config: s.config }), configStore: () => s.store,
+    print: (m) => out.push(m), connectPaseo: async () => ({ close: async () => { closed++; } }), paseoBackendOf: () => s.backend,
+  });
+  await assert.rejects(run(["run-1", HOOK.id, "allow"], { "--reason": "" }), /non-empty --reason/);
+  assert.equal(closed, 1, "closed after a refusal");
+  await run(["run-1", HOOK.id, "allow", "--reason", "routine hook call"], { "--reason": "routine hook call" });
+  assert.equal(closed, 2, "closed after an answer");
+  assert.match(out[0], /allowed once request perm-hook of run-1/);
+  assert.equal(answers(s.dir).length, 1);
 });
