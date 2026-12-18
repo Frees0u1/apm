@@ -36,6 +36,7 @@ import { runtimeGates } from "./admit.mjs";
 import { clearStall, readStalls, recordStall } from "./stalls.mjs";
 
 import { withEvidence } from "./evidence.mjs";
+import { stopAgent } from "./stop.mjs";
 
 export const OUTBOX = path.join(".apm", "outbox");
 export const outboxDir = (cwd, run) => path.join(cwd, OUTBOX, run);
@@ -266,7 +267,7 @@ export async function verifierTimeouts(engine, runs) {
     let note = `timed out after ${minutes} min`;
     const backend = engine.backends?.[r.backend?.kind];
     try {
-      if (backend && r.backend?.agentId) await backend.archive(r.backend);
+      if (backend && r.backend?.agentId) await stopAgent(backend, r.backend, r);
     } catch (e) {
       note += ` (archive failed: ${String(e?.message || e).split("\n")[0]})`;
     }
@@ -504,7 +505,7 @@ export async function stopRedVerifiers(engine, snap, runs) {
     const backend = engine.backends?.[r.backend?.kind];
     if (backend && hasHandle(r.backend)) {
       try {
-        await backend.archive(r.backend);
+        await stopAgent(backend, r.backend, r);
       } catch (e) {
         note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
       }

@@ -5,8 +5,10 @@
 //
 //   implementers/<issue>.json
 //   { v: 1, issue, pr,
-//     agent: { kind, agentId, sessionKey, workspaceId?, run, provider, model } | null   the bound session (null until the
-//                                                                  first turn starts) and the model it runs on
+//     agent: { kind, agentId, sessionKey, workspaceId?, external?, run, provider, model } | null   the bound session (null
+//                                                                  until the first turn starts) and the model it runs on;
+//                                                                  external: true = APM did not create it, so it is never
+//                                                                  archived (a stop only cancels its turn; stop.mjs)
 //     provider, model, thinking                                    pinned when the session is first created
 //     worktree, worktreeKey, since, lastHandoverHead, handoverPending, handovers,
 //     inbox: [event], turn: { run, kind, head, events, previousHandoverHead, at } | null,

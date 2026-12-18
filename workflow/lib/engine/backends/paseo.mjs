@@ -453,6 +453,7 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
       await api.agents.ref(handle.agentId).respondToPermission({ requestId, response });
     },
     async archive(handle) {
+      if (handle?.external === true) throw Object.assign(new Error(`agent ${handle.agentId} is an external session: APM never archives it`), { code: "EXTERNAL" });
       if (client && typeof client.updateAgent === "function" && handle?.agentId) {
         try {
           const r = await api.agents.ref(handle.agentId).refresh();
