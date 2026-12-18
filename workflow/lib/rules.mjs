@@ -450,8 +450,11 @@ const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));
 // What every role may do: read the tree, git and GitHub, and search the web.
 const READ = ["read-search", "git-read", "gh-read", "web-search"];
+// The free Figma tools the design-review path uses (workflow/spec/design-review.md section 3), on any Figma server name
+// (`figma`, `claude_ai_Figma`). Generative and read-metered tools are not listed, so they keep their decision.
+const FIGMA_FREE = ["whoami", "generate_figma_design", "send_code_to_figma", "create_new_file"].flatMap((t) => [`mcp *figma*/${t}`, `mcp *Figma*/${t}`]);
 export const KIT_RULES = {
-  implementer: [...deny("echo-exit-code", "inline-script outside", "shell-c", "heredoc-write outside"),...allow(...READ, "write worktree", "scratch-media", "figma-upload", "local-command", "tree-files", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside")],
+  implementer: [...deny("echo-exit-code", "inline-script outside", "shell-c", "heredoc-write outside"),...allow(...READ, "write worktree", "scratch-media", "figma-upload", "local-command", "tree-files", "git-worktree", "git-push agent-branch", "gh-write", ...FIGMA_FREE), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside")],
   setup: [...deny(...BAD_FORMS), ...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
   verifier: [...deny(...BAD_FORMS), ...allow(...READ, "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent", "read-outside")],
   reviewer: [...deny(...BAD_FORMS), ...allow(...READ, "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],

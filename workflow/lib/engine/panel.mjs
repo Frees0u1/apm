@@ -148,7 +148,7 @@ function providers(config, dir, runs, pauses, now) {
       allowed: allowed.includes(name),
       running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref })),
       pause,
-      quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => ({ ...windowBlock(config, name, w, blocked), history: history[paseoProviderId(name)]?.windows?.[w.id] ?? [] })) } : null,
+      quota: u ? { error: u.error ? String(u.error) : null, ...(u.plan ? { plan: u.plan } : {}), windows: u.windows.map((w) => ({ ...windowBlock(config, name, w, blocked), history: history[paseoProviderId(name)]?.windows?.[w.id] ?? [] })) } : null,
       status,
     };
   });

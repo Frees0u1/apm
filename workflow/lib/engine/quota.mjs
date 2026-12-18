@@ -47,6 +47,7 @@ export function normalizeUsage(payload, now = Date.now()) {
       status: p.status ?? null,
       fetchedAt: p.fetchedAt ?? payload.fetchedAt ?? null,
       windows: (p.windows || []).map((w) => ({ id: w.id, label: w.label ?? w.id, usedPct: typeof w.usedPct === "number" ? w.usedPct : typeof w.remainingPct === "number" ? 100 - w.remainingPct : null, resetsAt: w.resetsAt ?? null })),
+      ...(typeof p.plan === "string" && p.plan ? { plan: p.plan } : {}),
       error: p.error ?? null,
     };
   }
@@ -113,7 +114,7 @@ export function usageFor(config, usage, target, now = Date.now()) {
     if (mine.length || measured.some(matchesGroup)) windows = mine;
     else if (u.windows.some(matchesGroup)) return null;
   }
-  return { windows, fetchedAt: u.fetchedAt || usage.at, error: u.error };
+  return { windows, fetchedAt: u.fetchedAt || usage.at, error: u.error, plan: u.plan ?? null };
 }
 
 // A weekly window below 100% is advisory. A fully exhausted weekly window is a hard quota wall.

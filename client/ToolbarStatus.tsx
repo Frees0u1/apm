@@ -5,7 +5,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { EngineChip, useEngineStatus } from "./Apm";
-import { BurnRateText, useBurnRows } from "./BurnRate";
+import { BurnRateText, useSpeedRows } from "./BurnRate";
 import { Press, Sheet, useUi } from "./kit";
 import { useEngineWaits } from "./RepoEngines";
 import { optical, radius, space, type } from "./tokens";
@@ -39,7 +39,7 @@ function CompactStatus(p: Props) {
 
 function CompactOne(p: Props & { one: string }) {
   const { data, state } = useEngineStatus(p.one);
-  const rows = useBurnRows(p.one);
+  const rows = useSpeedRows(p.one);
   const now = useNow();
   const waits = useEngineWaits(p.one, data);
   const engine = engineStatusItem(data, state.status === "error", now);

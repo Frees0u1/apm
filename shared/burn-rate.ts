@@ -1,6 +1,6 @@
 // Quota pace: how fast a provider's usage window fills compared with the time left until it resets (docs/design.md 9.2a).
 // Pure steps over the panel's provider blocks; the board's burn-rate chip draws from them.
-import type { ProviderBlock } from "./panel.ts";
+import { clock, type ProviderBlock } from "./panel.ts";
 
 export type BurnTone = "success" | "warning" | "danger";
 // The only place the band limits live: projected percent of the window used at reset, below `below` is the tone.
@@ -36,23 +36,6 @@ export function windowPace(w: { id?: string | null; name: string; usedPercent: n
   if (elapsed < MIN_ELAPSED) return null;
   const projectedPercent = w.usedPercent / elapsed;
   return { projectedPercent, band: bandOf(projectedPercent) };
-}
-
-export type ProviderBurn = { provider: string; window: string; usedPercent: number; resetsAt: string; projectedPercent: number; band: BurnTone };
-// For each provider of the active profile (allowed), its window with the highest projection; providers with no pace are left out.
-export function burnRate(providers: ProviderBlock[], now: number): ProviderBurn[] {
-  const out: ProviderBurn[] = [];
-  for (const p of providers) {
-    if (!p.allowed) continue;
-    let best: ProviderBurn | null = null;
-    for (const w of p.quota?.windows ?? []) {
-      const pace = windowPace(w, now);
-      if (!pace || (best && best.projectedPercent >= pace.projectedPercent)) continue;
-      best = { provider: p.name, window: w.name, usedPercent: w.usedPercent!, resetsAt: w.resetsAt!, ...pace };
-    }
-    if (best) out.push(best);
-  }
-  return out;
 }
 
 // The current speed (docs/design.md 9.2a): how fast a window fills now, from the engine's recent readings.
@@ -92,4 +75,47 @@ export function currentSpeed(w: { usedPercent: number | null; resetsAt: string |
   return { perMin, redline, ratio, band: bandOf(ratio * 100), trend };
 }
 
-export const worstBand = (rows: ProviderBurn[]): BurnTone => (rows.some((r) => r.band === "danger") ? "danger" : rows.some((r) => r.band === "warning") ? "warning" : "success");
+export type ProviderSpeed = { provider: string; window: string; usedPercent: number | null; resetsAt: string | null; projectedPercent: number | null; speed: CurrentSpeed | null };
+// For each provider of the active profile (allowed) with a quota window: the window with the highest speed ratio and its
+// speed. A window with a speed but no projection counts (the projection needs a tenth of the window gone, the speed does not);
+// a provider whose windows have no speed stays, with `speed: null`, so the board can say "no speed" instead of guessing.
+export function providerSpeeds(providers: ProviderBlock[], now: number): ProviderSpeed[] {
+  const out: ProviderSpeed[] = [];
+  for (const p of providers) {
+    const best = p.allowed ? windowSpeed(p.name, p.quota?.windows ?? [], now) : null;
+    if (best) out.push(best);
+  }
+  return out;
+}
+export type QuotaWindow = NonNullable<ProviderBlock["quota"]>["windows"][number];
+// The same for a given set of windows (one agy pool): the window with the highest speed ratio, null with no window.
+export function windowSpeed(provider: string, windows: QuotaWindow[], now: number): ProviderSpeed | null {
+  const rank = (s: CurrentSpeed | null) => (s ? (s.ratio ?? 0) : -1);
+  let best: ProviderSpeed | null = null;
+  for (const w of windows) {
+    const speed = currentSpeed(w, now);
+    if (best && rank(best.speed) >= rank(speed)) continue;
+    best = { provider, window: w.name, usedPercent: w.usedPercent, resetsAt: w.resetsAt, projectedPercent: windowPace(w, now)?.projectedPercent ?? null, speed };
+  }
+  return best;
+}
+// The speed in words: "0.82", "1.6", "12" (percent of the window per minute).
+export const speedText = (perMin: number): string => (perMin <= 0 ? "0" : perMin >= 10 ? `${Math.round(perMin)}` : perMin >= 1 ? perMin.toFixed(1) : perMin.toFixed(2));
+// "0.7×" of the red line; "over" when the red line is 0; "" with no red line.
+export const ratioText = (s: CurrentSpeed): string => (s.ratio == null ? "" : s.ratio === Infinity ? "over" : `${s.ratio.toFixed(1)}×`);
+// The accessible name of a provider's speed. It holds every visible word (the speed, the multiple of the red line) and keeps what
+// the visible text leaves out: the used and projected percent. A figure that is unknown is left out or said so, never made up.
+export function speedLabel(r: ProviderSpeed, now: number): string {
+  const used = r.usedPercent == null ? "usage unknown" : `${Math.round(r.usedPercent)}% used`;
+  const projected = r.projectedPercent == null || r.resetsAt == null ? "" : `, ${Math.round(r.projectedPercent)}% projected at reset ${clock(r.resetsAt, now)}`;
+  const s = r.speed;
+  if (!s) return `${r.provider} ${r.window}: no speed yet; ${used}${projected}`;
+  const redline = s.redline == null ? "" : `, red line ${speedText(s.redline)}`;
+  const multiple = s.ratio == null ? "" : s.ratio === Infinity ? ", over the red line" : `, ${ratioText(s)} the red line`;
+  return `${r.provider} ${r.window}: ${speedText(s.perMin)} percent per minute${redline}${multiple}; ${used}${projected}`;
+}
+// The worst band of the speeds that have a band; null when none has one.
+export function worstSpeedBand(rows: ProviderSpeed[]): BurnTone | null {
+  const bands = rows.map((r) => r.speed?.band ?? null);
+  return bands.includes("danger") ? "danger" : bands.includes("warning") ? "warning" : bands.includes("success") ? "success" : null;
+}
