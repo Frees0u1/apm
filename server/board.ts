@@ -1,7 +1,7 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices.ts";
 import { blockedLabel, breakdownOf, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
+import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
 import { listWorkflow, repoWorkflow } from "./workflow.ts";
 import { issueChips } from "../shared/chips.ts";
@@ -269,6 +269,12 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
         })
         : () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]),
     );
+    // A design draft's wait counts from its newest apm:design-review marker, not from the last update.
+    const designSince = p.isDraft && p.labels.some((l) => l.name === "PendingDesign")
+      ? designSinceOf(sp?.complete
+        ? sp.comments.map((c) => ({ body: c.body, createdAt: c.at }))
+        : await ghJson<{ comments: { body: string; createdAt: string }[] }>(["pr", "view", String(p.number), "-R", repo, "--json", "comments"]).then((v) => v.comments).catch(() => []))
+      : null;
     // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
     // blocked has none (an older comment there would be stale); `apm-flow audit` flags that mismatch.
     const reasonOf = blockingIssue;
@@ -299,6 +305,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       agents: [],
       manual: isManual,
       conflicting: sp?.mergeable === "CONFLICTING",
+      designSince,
     };
   }));
 }

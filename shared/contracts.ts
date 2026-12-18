@@ -393,6 +393,9 @@ export const prSchema = z.object({
   manual: z.boolean().default(false),
   // GitHub reports a merge conflict with the base branch.
   conflicting: z.boolean().default(false),
+  // Design drafts only: when the newest apm:design-review marker was posted (the draft waits for the maintainer since
+  // then); null for any other PR, or once another phase marker follows.
+  designSince: z.string().nullable().default(null),
 });
 export type Pr = z.infer<typeof prSchema>;
 

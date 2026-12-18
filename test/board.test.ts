@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { acceptRefusal, requestChangesPayload, requestChangesRefusal, newestPhase, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
+import { acceptRefusal, requestChangesPayload, requestChangesRefusal, newestPhase, designSinceOf, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
 import { BLOCKED_TEMPLATE, breakdownOf, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, pausedLine, pausedWorkFor, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { parseLegacy } from "../server/config.ts";
@@ -657,7 +657,7 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
     repo: "acme/widgets", number: 10, title: "PR", url: "https://github.com/acme/widgets/pull/10", author: "bot",
     column: "review", draft: false, changes: false, verdict: "pass", checks: "pass", state: "PendingReview",
     blocked: false, headSha: "abc1234", updatedAt: "2026-12-06T12:00:00Z", mine: false, selfApprove: null,
-    issues: [191], blocker: null, progress: null, agents: [], manual: false, conflicting: false, ...over,
+    issues: [191], blocker: null, progress: null, agents: [], manual: false, conflicting: false, designSince: null, ...over,
   });
   const draftPr = mkPr({ number: 11, draft: true, state: "PendingDesign" });
   const reviewPr = mkPr({ number: 12, draft: false, column: "review" });
@@ -771,4 +771,14 @@ test("already-running Start now dialog: copy, bounded agent readiness polling, e
   assert.match(dialogSrc, /Implementer already running/);
   assert.match(dialogSrc, /Open agent/);
   assert.match(dialogSrc, /Open in APM/);
+});
+
+test("designSinceOf: the newest apm:design-review marker's time; none once another phase follows or with no marker", () => {
+  const c = (body: string, createdAt: string) => ({ body, createdAt });
+  const review = c("<!-- apm:design-review -->\n[claude] Design", "2026-12-18T08:00:00Z");
+  assert.equal(designSinceOf([review]), "2026-12-18T08:00:00Z");
+  assert.equal(designSinceOf([review, c("LGTM. No change requested.", "2026-12-18T09:00:00Z")]), "2026-12-18T08:00:00Z", "a plain comment is no marker");
+  assert.equal(designSinceOf([review, c("<!-- apm:design-review -->", "2026-12-18T09:00:00Z")]), "2026-12-18T09:00:00Z");
+  assert.equal(designSinceOf([review, c("<!-- apm:awaiting-approval -->", "2026-12-18T09:00:00Z")]), null);
+  assert.equal(designSinceOf([]), null);
 });

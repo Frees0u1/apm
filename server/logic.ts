@@ -272,6 +272,14 @@ export async function placePr(
 export const newestPhase = (comments: { body: string }[]) =>
   comments.map((c) => phaseOf(c.body)).filter(Boolean).at(-1) ?? null;
 
+// Since when a design draft waits for the maintainer: the time of its newest apm:design-review marker, or null when the
+// newest phase marker is another one (or none), so an accepted or revised-over design shows no wait.
+export function designSinceOf(comments: { body: string; createdAt: string }[]): string | null {
+  const marked = comments.filter((c) => phaseOf(c.body));
+  const last = marked.at(-1);
+  return last && phaseOf(last.body) === "design-review" ? last.createdAt : null;
+}
+
 // Why Accept on a design review is refused, or null (board.ts acceptDesign). Accepting is marking the draft Ready for
 // review, which counts only when the newest phase marker is apm:design-review (design-ok). A PR that is no longer a
 // draft is accepted already, or an ordinary code review: refused, except an accepted design whose label move failed

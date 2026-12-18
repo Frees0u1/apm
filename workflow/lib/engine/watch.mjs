@@ -10,6 +10,7 @@
 //   decision      an open decision nobody answered for an hour
 //   permission    a permission request pending for an hour
 //   ci-red        a PR whose current head has failed checks while no implementer turn runs or waits for it
+//   design-wait   an open draft PR in PendingDesign whose newest phase marker is design-review, waiting an hour for the maintainer
 //   conflict      an open outside-APM PR in PendingReview (or approved) that conflicts with the default branch
 //   no-report     a role x provider x model whose runs over the last 7 days ended without a report (no_report, lost)
 //                 at least a third of the time, over at least 4 runs
@@ -22,6 +23,7 @@ import crypto from "node:crypto";
 import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
 import { runtimeGates } from "./admit.mjs";
+import { phaseOf } from "../protocol.mjs";
 import { outsideBlock } from "./outside-blocked.mjs";
 import { bindingRunId } from "./permissions.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
@@ -32,7 +34,7 @@ import { readStalls } from "./stalls.mjs";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-export const WATCH_LIMITS = { turnHours: 2, quotaHours: 1, idleHours: 24, decisionHours: 1 };
+export const WATCH_LIMITS = { turnHours: 2, quotaHours: 1, idleHours: 24, decisionHours: 1, designHours: 1 };
 const WATCHED_LABELS = ["Working", "PendingReview"];
 const labelsOf = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const ago = (ms) => (ms >= DAY ? `${Math.round(ms / DAY)} d` : ms >= HOUR ? `${Math.round(ms / HOUR)} h` : `${Math.max(1, Math.round(ms / 60_000))} min`);
@@ -119,6 +121,19 @@ export function computeWatch(engine, snap, now = engine.now()) {
       const ref = item.i ? { issue: x.number, pr: item.pr?.number ?? null } : { issue: null, pr: x.number };
       if (!since || now - since < lim.idleHours * HOUR || covered(ref.issue, ref.pr)) continue;
       add({ key: `idle:${item.i ? "issue" : "pr"}-${x.number}`, kind: "idle", ...ref, text: `${item.i ? `#${x.number}` : `PR #${x.number}`} has been ${labelsOf(x).find((l) => WATCHED_LABELS.includes(l))} for ${ago(now - since)} with nothing running on it`, since: new Date(since).toISOString() });
+    }
+    // A design draft waits for the maintainer to convert it to Ready: only a draft in PendingDesign whose newest phase
+    // marker is design-review (a revised draft gives a new key; an accepted or non-draft PR gives none).
+    for (const p of snap.prs) {
+      if (!p.isDraft || !labelsOf(p).includes("PendingDesign") || covered(null, p.number)) continue;
+      const marks = (p.comments || []).filter((c) => phaseOf(c.body));
+      const read = p.complete !== false; // an unread tail of comments: fall back to the PR's update time
+      if (read && phaseOf(marks.at(-1)?.body) !== "design-review") continue;
+      if (!read && marks.length && phaseOf(marks.at(-1).body) !== "design-review") continue;
+      const at = Date.parse((read ? marks.at(-1).at : null) ?? p.updated_at ?? p.updatedAt ?? "");
+      if (!at || now - at < lim.designHours * HOUR) continue;
+      const issue = bindings.find((b) => b.pr === p.number)?.issue ?? null;
+      add({ key: `design-wait:${p.number}:${new Date(at).toISOString()}`, kind: "design-wait", issue, pr: p.number, text: `the design draft PR #${p.number}${issue ? ` (#${issue}${p.title ? ` ${p.title}` : ""})` : p.title ? ` (${p.title})` : ""} has waited ${ago(now - at)} for the maintainer: convert the draft to Ready for review to accept, or comment to change it`, since: new Date(at).toISOString() });
     }
     const held = engine.store ? runtimeGates(engine.store).held : [];
     for (const p of snap.prs) {
