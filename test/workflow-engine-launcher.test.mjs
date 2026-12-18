@@ -9,6 +9,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
 import { recordVersion } from "../workflow/lib/engine/recovery.mjs";
+import { skillsReport } from "../workflow/lib/skill-check.mjs";
 import { codexOutputSchema, createLauncher, issueOfPr, promptHashes, queueStart, rolePrompt, startJob, verifierRules, worktreeFor } from "../workflow/lib/engine/launcher.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
@@ -16,7 +17,7 @@ import { reask, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
 import { planItem } from "./plan-helper.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
-import { handoverAssignment, layoutAssignment } from "../workflow/lib/handover-experiment.mjs";
+import { experimentVersion, handoverAssignment, layoutAssignment } from "../workflow/lib/handover-experiment.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -198,6 +199,43 @@ test("the prompt hashes ignore task content and differ between the arms (AC-2)",
   const preflight = promptHashes(config, { handoverPreflight: true });
   assert.notEqual(preflight.template, base.template);
   assert.equal(preflight.layout, base.layout, "the layout hash leaves the preflight out");
+});
+
+test("skillPreflight off keeps the prompt hashes and experimentVersion at their pre-switch values", () => {
+  // Literals taken from main before the switch existed (the experiment's freeze rule).
+  const PINNED = { template: "d985decf97698a36", layout: "d985decf97698a36", preflightTemplate: "2cec9a7c42640277", preflight: "7d0cffa9d3f6cd77" };
+  const got = {
+    template: promptHashes(config).template, layout: promptHashes(config).layout,
+    preflightTemplate: promptHashes(config, { handoverPreflight: true }).template,
+    preflight: experimentVersion({ ...promptHashes(config) }).preflight,
+  };
+  assert.deepEqual(got, PINNED);
+  assert.deepEqual(promptHashes({ ...config, skillPreflight: false }), promptHashes(config));
+  assert.deepEqual(experimentVersion({ ...promptHashes(config), skillPreflight: false }), experimentVersion({ ...promptHashes(config) }));
+});
+
+test("skillPreflight is a boolean that defaults to false", () => {
+  const withKey = (line) => parseConfig(template.replace("[octocat]", "[alice]") + `\n${line}\n`);
+  assert.equal(base.skillPreflight, false);
+  assert.equal(withKey("skillPreflight: true").config.skillPreflight, true);
+  assert.match(withKey("skillPreflight: maybe").errors.join("\n"), /skillPreflight: use true or false/);
+});
+
+test("skillPreflight on adds the skill pre-check to the preflight arm only and moves the hashes", () => {
+  const on = { ...config, skillPreflight: true };
+  const job = { role: "implementer", issue: 12, pr: 30, provider: "claude", phase: "implement" };
+  const check = "apm-flow skills check <pr>";
+  assert.ok(rolePrompt({ ...job, handoverPreflight: true }, "abcabcabcabc", on).includes(check));
+  assert.ok(!rolePrompt({ ...job, handoverPreflight: true }, "abcabcabcabc", config).includes(check));
+  assert.ok(!rolePrompt({ ...job, handoverPreflight: false }, "abcabcabcabc", on).includes(check), "control arm");
+  assert.ok(!rolePrompt({ ...job, phase: "revise", handoverPreflight: true }, "abcabcabcabc", on).includes(check), "no preflight on a plain revise");
+  const findings = { ...job, phase: "review-fix", handoverPreflight: true };
+  assert.ok(rolePrompt(findings, "abcabcabcabc", on).includes(check), "reviewer-findings turn");
+  assert.notEqual(promptHashes(on, { handoverPreflight: true }).template, promptHashes(config, { handoverPreflight: true }).template);
+  assert.equal(promptHashes(on, { handoverPreflight: false }).template, promptHashes(config).template, "control template");
+  assert.equal(promptHashes(on).layout, promptHashes(config).layout);
+  const hashes = promptHashes(config);
+  assert.notEqual(experimentVersion({ ...hashes, skillPreflight: true }).preflight, experimentVersion(hashes).preflight);
 });
 
 test("a new implementer run records the engine and prompt version, and no prompt text (AC-1)", async (t) => {
@@ -403,6 +441,27 @@ test("promptHashes do not change with configured skills (AC-4)", (t) => {
   const root = skillRoot(t, ["zz-design-1027", "zz-doc-1027"]);
   const cfg = { ...config, root, designSkills: { primary: "zz-design-1027", secondary: [] }, docSkills: { en: "zz-doc-1027" } };
   assert.deepEqual(promptHashes(cfg), promptHashes({ ...config, designSkills: { primary: "", secondary: [] }, docSkills: {} }));
+});
+
+test("the pre-check (skillsReport) reports what the verifier prompt carries for the same files, labels and runs", (t) => {
+  const root = skillRoot(t, ["zz-doc-1027"]);
+  const cfg = { ...config, root, intake: { ...config.intake, language: "en" }, designSkills: { primary: "", secondary: [] }, docSkills: { en: "zz-doc-1027" } };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-parity-skills-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const files = ["docs/workflow.md"];
+  const names = (text) => (text === "none" ? [] : text.split(", ").map((s) => s.replace(/`/g, "")));
+  for (const skills of [[], ["zz-doc-1027"]]) {
+    const runs = [{ run: "i1", provider: "claude", role: "implementer", ref: { issue: 12 }, skills: { skills } }];
+    const gh = {
+      json: (...args) => (args[0] === "pr" ? { headRefName: "agent/issue-12" } : { labels: [] }),
+      list: () => files.map((filename) => ({ filename })),
+    };
+    const report = JSON.parse(skillsReport({ config: cfg, gh, pr: "30", json: true, runsOf: () => runs }));
+    const job = { role: "verifier", issue: 12, pr: 30 };
+    const prompt = createLauncher(cfg, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/c", changedFiles: () => files, runsOf: () => runs }).build(job, { job }, { run: "v1" }).prompt;
+    const [, required, loaded, missing] = prompt.match(/- Skills: required (.+?); loaded (.+?); missing (.+?)\./);
+    assert.deepEqual([names(required), names(loaded), names(missing)], [report.required, report.loaded, report.missing]);
+  }
 });
 
 test("verifier prompt: carries the skill check; a failed read still starts the verifier (AC-2)", (t) => {
