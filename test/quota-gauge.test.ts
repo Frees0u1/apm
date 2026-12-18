@@ -26,7 +26,10 @@ test("a pool with one window draws that ring in its own place; the centre and re
   const [session] = quotaDials(block([win("five_hour", "Session", 30)]));
   assert.deepEqual(dialRings(session).map((r) => r.kind), ["session"]);
   assert.equal(dialCentre(session), 70);
-  assert.deepEqual(dialRings(quotaDials(block([win("monthly", "Credits", 5)]))[0]), []);
+  const [none] = quotaDials(block([win("monthly", "Credits", 5), FABLE]));
+  assert.deepEqual(dialRings(none), []);
+  assert.equal(dialSvg(none, colors), unknownDialSvg(colors), "no weekly or session window: the grey unknown dial, not a blank one");
+  assert.match(unknownDialSvg(colors), /<path /);
 });
 
 test("a provider gives one dial, an agy provider one per pool", () => {

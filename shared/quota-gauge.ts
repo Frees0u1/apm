@@ -115,6 +115,8 @@ const arcPath = (c: number, radius: number, from: number, to: number, stroke: st
 // The dial as an SVG string: weekly outside, session inside; each ring a full 270 degree track with the remaining percent
 // drawn on it from the left end. A used-up weekly quota draws everything in the grey `unknown` colour.
 export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE): string {
+  // no weekly or session window (only Fable or other windows): the grey unknown dial, not a blank one
+  if (!d.weekly && !d.session) return unknownDialSvg(colors, size);
   const c = size / 2;
   const rings = [d.weekly, d.session].map((r, i) => {
     if (!r) return "";
