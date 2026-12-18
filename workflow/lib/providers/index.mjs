@@ -57,6 +57,9 @@ export const providerFor = (id) => BY_ID.get(id) ?? null;
 // The Paseo mode id an APM mode word maps to when it differs from the word, for a Paseo provider id; null otherwise.
 export const paseoModeAlias = (paseoId, mode) => ADAPTERS.find((a) => a.paseoId === paseoId)?.modes.paseo[mode] ?? null;
 
+// The APM provider id for a Paseo provider id (`antigravity` is `agy`, `codebuddy-code` is `codebuddy`); an unknown id stays.
+export const apmProviderId = (paseoId) => ADAPTERS.find((a) => a.paseoId === paseoId)?.id ?? paseoId;
+
 // Whether Paseo's create call takes an outputSchema for a Paseo provider id.
 export const acceptsOutputSchema = (paseoId) => ADAPTERS.some((a) => a.paseoId === paseoId && a.outputSchema === true);
 

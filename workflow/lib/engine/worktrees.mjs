@@ -2,6 +2,7 @@
 // instead of asking Paseo for a second checkout of the same branch. Read-only: nothing here changes a repository.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { branchFor } from "../protocol.mjs";
 
 export const defaultGit = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -36,6 +37,26 @@ export function findIssueWorktree(git, root, prefix, issue) {
     const found = trees.find((t) => t.branch === branch && (t.primary || !t.prunable));
     if (found) return found.primary ? { kind: "primary", branch } : { kind: "linked", path: found.path, branch };
   }
+  return null;
+}
+
+const real = (p) => {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+// Whether two folders are the same one, and whether `dir` is `root` or below it (real paths: /var and /private/var).
+export const sameFolder = (a, b) => Boolean(a && b) && real(a) === real(b);
+export const inside = (dir, root) => Boolean(dir && root) && (real(dir) === real(root) || real(dir).startsWith(real(root) + path.sep));
+
+// Why a bound external session cannot take a turn: it works in the primary checkout, or its folder is not the linked
+// worktree that holds the issue's branch. Null when it can.
+export function externalUnusable(git, root, prefix, issue, cwd) {
+  const wt = findIssueWorktree(git, root, prefix, issue);
+  if (wt?.kind === "primary") return "its session works in the primary checkout, not in the issue's worktree";
+  if (wt?.kind !== "linked" || !sameFolder(wt.path, cwd)) return `its session's folder (${cwd ?? "unknown"}) is not the issue's linked worktree`;
   return null;
 }
 

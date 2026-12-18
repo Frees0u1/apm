@@ -13,7 +13,7 @@ export function memoryBackend({ kind = "memory" } = {}) {
   let usageReport = { fetchedAt: new Date(0).toISOString(), providers: [] };
   const byRun = (run) => [...agents.values()].find((a) => a.labels["apm.run"] === run);
   const get = (h) => agents.get(typeof h === "string" ? h : h?.agentId);
-  const view = (a) => ({ handle: a.handle, labels: a.labels, status: a.status, pendingPermissions: a.pendingPermissions + a.requests.length, requests: [...a.requests], archived: a.archived, modeId: a.modeId ?? null, sessionKey: a.sessionKey ?? null, lastError: a.lastError ?? null, lastFailure: a.lastFailure ?? null });
+  const view = (a) => ({ handle: a.handle, labels: a.labels, metadata: a.metadata ?? {}, provider: a.provider ?? null, model: a.model ?? null, status: a.status, pendingPermissions: a.pendingPermissions + a.requests.length, requests: [...a.requests], archived: a.archived, modeId: a.modeId ?? null, sessionKey: a.sessionKey ?? null, lastError: a.lastError ?? null, lastFailure: a.lastFailure ?? null });
   return {
     kind,
     agents,
@@ -31,7 +31,7 @@ export function memoryBackend({ kind = "memory" } = {}) {
       const agentId = `mem-${++seq}`;
       // One workspace per worktree key, as the Paseo backend reuses it.
       const handle = { kind, agentId, ...(spec.worktreeKey ? { workspaceId: `ws-${spec.worktreeKey}` } : {}), ...(folder ? { cwd: folder } : {}) };
-      agents.set(agentId, { handle, spec, launch, labels: { ...spec.labels }, idempotencyKey: spec.idempotencyKey ?? null, status: "running", pendingPermissions: 0, requests: [], archived: false, turns: [], modeId: spec.mode ?? null });
+      agents.set(agentId, { handle, spec, launch, provider: spec.provider ?? null, model: spec.model ?? null, metadata: { ...spec.metadata }, labels: { ...spec.labels }, idempotencyKey: spec.idempotencyKey ?? null, status: "running", pendingPermissions: 0, requests: [], archived: false, turns: [], modeId: spec.mode ?? null });
       return handle;
     },
     list({ labels = {} } = {}) {
@@ -119,10 +119,10 @@ export function memoryBackend({ kind = "memory" } = {}) {
     },
     byRun,
     // An agent that no run record names, as the daemon would list it: labels, status, cwd and workspace.
-    plantAgent({ labels, status = "idle", cwd = null, workspaceId = null, archived = false }) {
+    plantAgent({ labels = {}, status = "idle", cwd = null, workspaceId = null, archived = false, provider = null, model = null, metadata = {}, modeId = null }) {
       const agentId = `mem-${++seq}`;
       const handle = { kind, agentId, workspaceId, cwd };
-      agents.set(agentId, { handle, spec: {}, launch: null, labels: { ...labels }, idempotencyKey: null, status, pendingPermissions: 0, requests: [], archived, turns: [], modeId: null });
+      agents.set(agentId, { handle, spec: {}, launch: null, provider, model, metadata: { ...metadata }, labels: { ...labels }, idempotencyKey: null, status, pendingPermissions: 0, requests: [], archived, turns: [], modeId });
       return handle;
     },
     plantWorkspace(w) {

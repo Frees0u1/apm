@@ -14,7 +14,7 @@ import { humanGhEnv, isAgentSession, parseGhLogin } from "./identity.mjs";
 import { repoSlug } from "./state.mjs";
 import { isAuthorizedAgent, supervisorModeOf } from "./supervisor-mode.mjs";
 import { isNativeQuestion } from "./broker.mjs";
-import { answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk } from "./engine/permissions.mjs";
+import { answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk, notePermission } from "./engine/permissions.mjs";
 
 const FULL_SHA = /^[a-f0-9]{40}$/;
 export const WORKER_ALLOW_ROLES = ["implementer", "planner", "reviewer", "verifier"];
@@ -106,8 +106,9 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
   if (supervisorModeOf(config, dir) !== "autopilot") throw refuse("supervisor answer needs autopilot mode");
   const why = String(reason || "").trim();
   if (!why) throw refuse("supervisor answer requires a non-empty --reason");
-  if (answer !== "allow" && answer !== "deny") throw refuse("supervisor answer <run> <request> allow|deny --reason <text>");
-  if (!run || !request) throw refuse("supervisor answer <run> <request> allow|deny --reason <text>");
+  const usage = "supervisor answer <run> <request> allow|deny|ask --reason <text>";
+  if (answer !== "allow" && answer !== "deny" && answer !== "ask") throw refuse(usage);
+  if (!run || !request) throw refuse(usage);
   if (run === "supervisor" || run === "overseer") throw refuse(`supervisor answer cannot answer the ${run}'s own requests`);
 
   const state = stateOf(dir);
@@ -122,6 +123,8 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
   if (isQuestionAsk(target.ask)) throw refuse("supervisor answer cannot answer a question; the maintainer does");
 
   const engine = { dir, config, store, now: () => now };
+  // `ask` leaves the decision with the maintainer: it records the note, resolves nothing and sends nothing to the backend.
+  if (answer === "ask") return { ...notePermission(engine, run, request, { by: `supervisor:${paseoAgentId.slice(0, 8)}`, note: why }), answer: "ask" };
   const agent = await backend.status(target.r.backend);
   const listed = (Array.isArray(agent?.requests) ? agent.requests : []).find((q) => q?.id === request);
   if (!listed) throw refuse(`the agent no longer lists request ${request}`, "NOT_PENDING");

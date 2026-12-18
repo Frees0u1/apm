@@ -96,6 +96,7 @@ svg { display: block; flex: none; }
 .btn:active { transform: scale(.97); }
 .btn.accent { background: var(--ac); color: var(--acf); }
 .btn.primary { background: var(--fg); color: var(--s0); }
+.btn.danger { background: var(--s0); color: var(--dan); border: 1px solid var(--bd); }
 .btn.secondary { background: var(--s0); color: var(--fg); border: 1px solid var(--bd); }
 [data-theme="dark"] .btn.secondary { background: var(--s2); border-color: var(--s2); }
 .btn.secondary:hover { background: var(--s1); }
@@ -193,13 +194,23 @@ svg { display: block; flex: none; }
 /* ===== Reviews: list (Asana list view) ===== */
 .list { padding: 8px 24px 32px; }
 #v-reviews { background: var(--chrome); }
-.screen.no-filter .sub .btn.quiet { display: none; }
+.lane-h { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 24px; color: var(--mu); }
+.lane-h b { font: var(--t-title); color: var(--fg); font-weight: 600; }
+.lane-h span { font: var(--t-meta); font-weight: 500; }
+.compact .lane-h { padding: 0 16px; }
 .lhead, .lrow { display: grid; grid-template-columns: minmax(280px, 1fr) 150px 120px 110px 90px 112px; align-items: center; column-gap: 12px; }
 .lhead { height: 36px; font: var(--t-meta); color: var(--mu); border-bottom: 1px solid var(--line); }
 .lsec { display: flex; align-items: center; gap: 8px; height: 48px; font: var(--t-section); border-bottom: 1px solid var(--line); cursor: pointer; }
 .lsec .chev { color: var(--mu); transition: transform var(--snap-ms) var(--snap); }
 .lsec[aria-expanded="false"] .chev { transform: rotate(-90deg); }
 .lsec .count { color: var(--mu); font-weight: 500; }
+.lsec .qline { margin-left: auto; font: var(--t-meta); color: var(--mu); font-weight: 400; }
+.lsec.static { cursor: default; }
+.lsec.static .h { font: var(--t-section); }
+.need { display: flex; align-items: center; gap: 12px; min-height: 48px; border-bottom: 1px solid var(--line); font: var(--t-title); }
+.need .txt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.need .num { color: var(--mu); font-weight: 400; }
+.needs { margin-bottom: 8px; }
 .lrows { overflow: hidden; }
 .lrow { min-height: 44px; border-bottom: 1px solid var(--line); font: var(--t-body); transition: background-color 120ms linear; }
 .lrow:hover { background: var(--card-hover); }
@@ -246,6 +257,12 @@ table.t td.n, table.t th.n { text-align: right; }
 .wait-row .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .wait-row .txt b { font: var(--t-title); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wait-row .txt span { font: var(--t-meta); color: var(--mu); }
+.modes { display: inline-flex; gap: 4px; }
+.modes .btn[disabled] { opacity: 1; }
+.mu-meta { font: var(--t-meta); color: var(--mu); }
+.seg-mini { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-ctl); background: var(--s2); }
+.seg-mini button { padding: 2px 8px; border-radius: 4px; font: var(--t-meta); color: var(--mu); }
+.seg-mini button[aria-pressed="true"] { background: var(--s0); color: var(--fg); font-weight: 500; }
 .kv { display: flex; flex-direction: column; }
 .kv div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--line); font: var(--t-body); }
 .kv div:last-child { border-bottom: 0; }
@@ -313,9 +330,9 @@ table.t td.n, table.t th.n { text-align: right; }
 .compact .ph h1 { grid-row: 1; grid-column: 2; }
 .compact .ph .right { grid-row: 1; grid-column: 3; gap: 8px; align-self: center; }
 .compact .tabs { grid-row: 2; grid-column: 1 / -1; gap: 18px; overflow-x: auto; margin-top: 8px; }
-.compact .ph .right .btn.accent { width: 32px; padding: 0; }
+.compact .ph .right .newbtn { width: 32px; padding: 0; }
+.compact .ph .right #refreshBtn { display: none; }
 .compact .sub { padding: 0 16px; }
-.compact .sub .btn.quiet .lbl { display: none; }
 .colpick { display: none; }
 .compact .colpick { display: flex; gap: 6px; overflow-x: auto; padding: 12px 16px 0; scrollbar-width: none; }
 .compact .colpick button { flex: none; display: inline-flex; gap: 6px; align-items: center; height: 30px; padding: 0 12px; border-radius: var(--r-pill); border: 1px solid var(--bd); background: var(--s0); color: var(--mu); font: var(--t-meta); font-weight: 500; transition: background-color 120ms linear, color 120ms linear, transform var(--snap-ms) var(--snap); }
@@ -470,7 +487,8 @@ table.t td.n, table.t th.n { text-align: right; }
     <h1><span class="repo">Frees0u1/apm</span><svg class="caret" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg></h1>
     <div class="right">
       <button class="engine" aria-label="Engine running, open APM"><span class="live"></span><span class="lbl">Running</span></button>
-      <button class="btn accent newbtn" id="newReq"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New request</span></button>
+      <button class="btn secondary newbtn" id="newReq"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span class="lbl">New request</span></button>
+      <button class="icon-btn" id="refreshBtn" aria-label="Refresh"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5"/></svg></button>
     </div>
     <nav class="tabs" role="tablist" aria-label="Views">
       <button class="tab" role="tab" data-view="reviews" aria-selected="false">Reviews <span class="n">2</span></button>
@@ -483,13 +501,11 @@ table.t td.n, table.t th.n { text-align: right; }
 
   <div class="sub">
     <div class="sum" id="summary"></div>
-    <button class="btn quiet"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 5h18M6 12h12M10 19h4"/></svg><span class="lbl">Filter</span></button>
-    <button class="btn quiet"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/></svg><span class="lbl">Sort</span></button>
     <button class="icon-btn" id="setBtn" aria-label="Settings" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
 
   <div class="views">
-    <section class="view" id="v-tasks" aria-label="Tasks"><div class="colpick" id="colpick" role="tablist" aria-label="Column"></div><div class="board" id="board"></div></section>
+    <section class="view" id="v-tasks" aria-label="Tasks"><div class="lane-h"><b>Frees0u1/apm</b><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg><span id="laneTotal"></span></div><div class="colpick" id="colpick" role="tablist" aria-label="Column"></div><div class="board" id="board"></div></section>
     <section class="view" id="v-reviews" aria-label="Reviews" hidden><div class="list" id="list"></div></section>
     <section class="view" id="v-stats" aria-label="Stats" hidden><div class="pad" id="stats"></div></section>
     <section class="view" id="v-apm" aria-label="APM" hidden><div class="pad" id="apm"></div></section>
@@ -623,7 +639,7 @@ function summary() {
   const on = $('#screen').classList.contains('focus');
   $('#summary').innerHTML = `<button class="waits" aria-pressed="${on}"><b>${y}</b> wait on you</button>`;
   $('.waits').onclick = () => { $('#screen').classList.toggle('focus'); if (current !== 'tasks') show('tasks'); summary(); };
-  const apm = $('#waitCount'); if (apm) apm.textContent = y;
+  const lt = $('#laneTotal'); if (lt) lt.textContent = `${issues.length} issues`;
 }
 
 // FLIP move: the card leaves its column and lands in the next one (glide); the counts pop.
@@ -651,7 +667,7 @@ function moveIssue(n, to, { undo = false } = {}) {
 
 // ---------- Reviews list ----------
 const PRS = [
-  { sec: 'Waits on you', items: [
+  { sec: 'To review', items: [
     { n: 276, t: 'Engine: settled suspended-run decision actions', a: 'C', checks: ['ok', '4/4'], verdict: ['ok', 'Pass'], up: '18m', act: 'Review' },
     { n: 279, t: 'Tests: isolate physical resources in the doctor probes', a: 'X', checks: ['ok', '6/6'], verdict: ['ok', 'Pass'], up: '1h', act: 'Review' },
   ]},
@@ -662,9 +678,17 @@ const PRS = [
     { n: 278, t: 'APM architecture v3 implementation (single writer, engine merge, planner)', a: 'G', checks: ['ok', '9/9'], verdict: ['ok', 'Pass'], up: '2m', act: 'Open' },
   ]},
 ];
+// Needs you (client/NeedsYou.tsx): cards for what waits on the maintainer beyond a PR review.
+const NEEDS = [
+  { kind: 'Decision', n: 281, t: 'Keep the lander section in setup.md, or drop it with v3?', acts: [['Answer', 'accent']] },
+  { kind: 'Permission', n: 287, t: 'Implementer asks to run npm test', acts: [['Deny', 'danger'], ['Allow once', 'secondary'], ['Always allow', 'secondary']] },
+  { kind: 'Merge hold', n: 279, t: 'PR #279 held: waiting for the verifier', acts: [['Open in Reviews', 'quiet']] },
+];
 function renderList() {
-  $('#list').innerHTML = `<div class="lhead"><span style="padding-left:30px">Pull request</span><span>Agent</span><span>Checks</span><span>Verifier</span><span>Updated</span><span></span></div>` +
-    PRS.map((g, gi) => `<div class="lsec" role="button" tabindex="0" aria-expanded="true" data-sec="${gi}">${I.chev}${g.sec}<span class="count">${g.items.length}</span></div>
+  const needs = `<div class="needs"><div class="lsec static"><span class="h">Needs you</span><span class="count">${NEEDS.length}</span></div>
+    ${NEEDS.map(x => `<div class="need"><span class="tag gray" style="--h:0">${x.kind}</span><span class="txt">${x.kind === 'Merge hold' ? '' : `<span class="num">#${x.n}</span>&nbsp; `}${x.t}</span>${x.acts.map(([l, k]) => `<button class="btn ${k} sm"${l === 'Answer' ? ` data-answer="${x.n}"` : ''}>${l}</button>`).join('')}</div>`).join('')}</div>`;
+  $('#list').innerHTML = needs + `<div class="lhead"><span style="padding-left:30px">Pull request</span><span>Agent</span><span>Checks</span><span>Verifier</span><span>Updated</span><span></span></div>` +
+    PRS.map((g, gi) => `<div class="lsec" role="button" tabindex="0" aria-expanded="true" data-sec="${gi}">${I.chev}${g.sec}<span class="count">${g.items.length}</span>${g.sec === 'Merging' ? '<span class="qline">merging #278 · 1 waiting</span>' : ''}</div>
       <div class="lrows" data-rows="${gi}">${g.items.map(p => `<div class="lrow">
         <div class="name">${stateIcon(gi === 0 ? 'PendingReview' : gi === 1 ? 'Working' : 'Ready')}<span><span class="num">#${p.n}</span>&nbsp; ${p.t}</span></div>
         <div class="cell hide-c">${av(p.a, 'sm')}<span class="who">${AGENTS[p.a][0]}</span></div>
@@ -710,19 +734,24 @@ function tween(el, from, to) {
 function renderApm() {
   $('#apm').innerHTML = `<div class="apm">
     <div style="display:flex;flex-direction:column;gap:20px">
-      <div class="panel"><div class="panel-h"><h3>Waits on you</h3><span class="count" id="waitCount" style="color:var(--mu)"></span></div>
-        ${['PendingReview', 'Blocked', 'Triage'].flatMap(s => issues.filter(i => i.s === s)).map(i => `<div class="wait-row">${stateIcon(i.s, 18)}<div class="txt"><b>${{ PendingReview: 'Review PR #', Blocked: 'Answer #', Triage: 'Decide #' }[i.s]}${i.n}</b><span>${i.ask ? '“' + i.ask + '”' : i.t}</span></div><button class="btn ${i.s === 'Triage' ? 'secondary' : 'primary'} sm" ${i.s === 'PendingReview' ? `data-review="${i.n}"` : i.s === 'Blocked' ? `data-answer="${i.n}"` : ''}>${ACTION[i.s]}</button></div>`).join('')}
+      <div class="panel"><div class="panel-h"><h3>Merge queue</h3><span class="count" style="color:var(--mu)">2</span><span class="mu-meta">snapshot 2m ago · Live updates on</span></div>
+        <div class="wait-row">${stateIcon('Ready', 18)}<div class="txt"><b>#278 APM architecture v3 implementation</b><span>#1 · merging</span></div></div>
+        <div class="wait-row">${stateIcon('Ready', 18)}<div class="txt"><b>#276 Engine: settled suspended-run decision actions</b><span>#2 · waiting for CI</span></div></div>
       </div>
-      <div class="panel"><div class="panel-h"><h3>Runs</h3><button class="btn quiet sm">History</button></div>
+      <div class="panel"><div class="panel-h"><h3>Runs</h3><span class="count" style="color:var(--mu)">2</span><span style="flex:1"></span><div class="seg-mini" id="runSeg" role="group" aria-label="Show runs"><button aria-pressed="true">Active 2</button><button aria-pressed="false">Needs attention 0</button><button aria-pressed="false">All · 24 h</button></div></div>
         <table class="t"><tbody>
-          ${[['C', true, 'Implementer · #287', 'Implementing', '12m'], ['X', true, 'Planner · #288', 'Planning', '3m'], ['C', false, 'Verifier · #276', 'Passed', '18m ago'], ['G', false, 'Reviewer · #278', 'No findings', '1h ago']].map(r => `<tr><td><div class="agent-cell">${av(r[0], 'sm' + (r[1] ? ' run' : ''))}<span>${r[2]}</span></div></td><td style="color:var(--mu)">${r[3]}</td><td class="n" style="color:var(--mu)">${r[4]}</td></tr>`).join('')}
+          ${[['C', true, 'Implementer · #287', 'Implementing', '12m'], ['X', true, 'Planner · #288', 'Planning', '3m']].map(r => `<tr><td><div class="agent-cell">${av(r[0], 'sm' + (r[1] ? ' run' : ''))}<span>${r[2]}</span></div></td><td style="color:var(--mu)">${r[3]}</td><td class="n" style="color:var(--mu)">${r[4]}</td></tr>`).join('')}
         </tbody></table></div>
     </div>
     <div style="display:flex;flex-direction:column;gap:20px">
       <div class="panel"><div class="panel-h"><h3>Engine</h3><span class="pill ok"><span class="live" style="width:6px;height:6px;border-radius:50%;background:var(--ok)"></span>Running</span></div>
-        <div class="kv"><div><span>Next tick</span>in 6 min</div><div><span>Profile</span>claude-only</div><div><span>Supervisor</span>Watching</div></div></div>
-      <div class="panel"><div class="panel-h"><h3>Capacity</h3></div>
+        <div class="kv"><div><span>Next tick</span>in 6 min</div><div><span>Profile</span>claude-only</div><div><span>Supervisor</span><span class="modes" role="group" aria-label="Supervisor mode"><button class="btn secondary sm">Idle</button><button class="btn accent sm" disabled>Copilot</button><button class="btn secondary sm">Autopilot</button></span></div></div></div>
+      <div class="panel"><div class="panel-h"><h3>Capacity</h3><button class="btn quiet sm">Change</button></div>
         ${[['Implementers', 2, 2], ['Reviewers', 1, 3], ['Claude quota', 62, 100]].map(([l, a, b]) => `<div class="cap"><div class="row">${l}<span>${l.includes('quota') ? a + '% left' : a + ' of ' + b}</span></div><div class="meter"><i style="transform:scaleX(${a / b})"></i></div></div>`).join('')}
+      </div>
+      <div class="panel"><div class="panel-h"><h3>Providers</h3><span class="count" style="color:var(--mu)">2</span></div>
+        <div class="wait-row"><div class="txt"><b>claude <span class="tag" style="--h:140">Running</span></b><span>2 runs on it</span></div><button class="btn quiet sm">Pause</button></div>
+        <div class="wait-row"><div class="txt"><b>codex <span class="tag gray" style="--h:0">Idle</span></b><span>no run on it</span></div><button class="btn quiet sm">Pause</button></div>
       </div>
     </div></div>`;
 }
@@ -780,7 +809,7 @@ function settingsBoard(agent = 'auto') {
         row('Agent', `<button class="pick">${auto ? 'Automatic' : agent}${CARET}</button>`),
         row('Model', auto ? `<span class="v">Chosen with the agent</span>` : `<button class="pick">Provider default${CARET}</button>`)])}
       ${sec('GitHub', [
-        row('Signed in as', `<span class="dot"></span><span>Frees0u1</span><span class="v">via gh</span>`),
+        row('Signed in as', `<span class="dot"></span><span>Frees0u1</span>`),
         row('Account', inp('', 'placeholder="Active gh account"')),
         row('gh path', inp('', 'placeholder="gh"'))])}
       ${sec('Live updates', [
@@ -798,7 +827,7 @@ function renderSettings() {
     <div class="set-top"><h2>Settings</h2><button class="btn quiet sm" id="aboutBtn">${INFO}About</button><div class="seg" id="setSeg"><span class="thumb"></span><button aria-pressed="true" data-pane="board">Board</button><button aria-pressed="false" data-pane="apm">APM</button></div></div>
     <div class="set-pane" data-p="board">
       ${settingsBoard()}
-      <div class="set-foot"><span class="path mono">~/.config/apm/config.json</span><button class="btn quiet" data-set="cancel">Cancel</button><button class="btn accent" data-set="save" disabled>Save</button></div>
+      <div class="set-foot"><span class="path"></span><button class="btn quiet" data-set="cancel">Discard</button><button class="btn accent" data-set="save" disabled>Save</button></div>
     </div>
     <div class="set-pane" data-p="apm" hidden>
       ${sec('Profile', [
@@ -1019,9 +1048,9 @@ const STORY = [
   ['Toolbar & views', 'Tab ink slides under the new tab (snap). The view leaves in 140 ms with the exit curve and the next one enters from the tab’s side (flow).', '#290'],
   ['Tasks cards & columns', 'State icon + title → P1/P2 or Design only → footer (#, agent, checks) and one action. No area bars, no size or age. White cards, columns without fill or column menus.', '#291'],
   ['Tasks motion', 'Ready / Start now: the state changes at once, the card travels to the next column (glide), neighbours reflow 60 ms later, both counts pop. Undo in the toast.', '#292'],
-  ['Reviews', 'Asana list view: sections by who acts next (Waits on you, Agents revising, Merging) that fold with glide; rows show agent, checks, verifier, updated, one action.', '#293'],
+  ['Reviews', 'Asana list view: Needs you cards lead, then sections by who acts next (To review, Agents revising, Merging with its queue line) that fold with glide; rows show agent, checks, verifier, updated, one action.', '#293'],
   ['New request', 'The sheet grows from the New request button (scale .96 → 1, glide) and leaves faster. Filing: spinner in place → check (pop) → sheet closes → card lands in Triage.', '#294'],
-  ['APM panel', '“Waits on you” leads; runs show the breathing ring only while running; capacity meters ease to new values.', '#295'],
+  ['APM panel', 'Merge queue and Runs (with its filter) lead the main column; Engine, Capacity and Providers sit in the side column. The breathing ring shows only while running; capacity meters ease to new values.', '#295'],
   ['Agents', 'Agents are rounded-square letter tiles, people are circles. The running ring is the only idle loop in the plugin.', '#296'],
   ['Stats', 'KPI tiles first; changing the window slides the thumb and counts the numbers to their new values; the table stays put.', '#297'],
   ['Settings', 'Same list anatomy as Reviews: sections, one row per setting, source as a pill; toggles snap.', '#299'],
@@ -1042,7 +1071,7 @@ function renderSpec() {
     <div class="body">${[4, 8, 12, 16, 20, 24, 32].map(v => `<div class="space"><i style="width:${v}px"></i>${v}</div>`).join('')}
       <span style="width:24px"></span>${[['control', 6], ['card', 8], ['panel', 12], ['pill', 999]].map(([n, r]) => `<div class="space"><div class="radius" style="border-radius:${Math.min(r, 28)}px"></div>${n} ${r === 999 ? 'full' : r}</div>`).join('')}</div></div>
   <div class="panel"><div class="panel-h"><h3>Buttons</h3><span class="mono">press = scale .97 on snap · hover = one surface step · focus = 2 px ring</span></div>
-    <div class="body"><button class="btn accent">New request</button><button class="btn primary">Review</button><button class="btn secondary">Start now</button><button class="btn quiet">Cancel</button><button class="btn secondary" disabled>Disabled</button><button class="btn primary sm">Small</button></div></div>
+    <div class="body"><button class="btn secondary">New request</button><button class="btn primary">Review</button><button class="btn secondary">Start now</button><button class="btn quiet">Cancel</button><button class="btn secondary" disabled>Disabled</button><button class="btn primary sm">Small</button></div></div>
   <div class="panel"><div class="panel-h"><h3>Motion feels</h3><button class="btn secondary sm" id="playAll">Play all</button></div>
     <div class="motion-grid">${FEELS.map(([k, d, rn, use, pts]) => `<div class="feel"><b>${k}</b><span class="mono">${d}<br>RN: ${rn}</span><svg viewBox="0 0 200 64" width="100%" height="64"><line x1="0" y1="${64 - 1 / Math.max(1.06, ...pts) * 56}" x2="200" y2="${64 - 1 / Math.max(1.06, ...pts) * 56}" stroke-dasharray="3 3"/><path d="${curve(pts)}"/></svg><div class="track" data-feel="${k}"><span class="ball" style="transition: transform var(--${k}-ms) var(--${k})"></span></div><span class="use">${use}</span></div>`).join('')}</div>
     <div style="padding:0 18px 16px" class="mono">Exit: cubic-bezier(0.55, 0, 1, 0.45) at 60–70% of the entry time. Reduce motion: translate and scale land at once, only fades remain.</div></div>

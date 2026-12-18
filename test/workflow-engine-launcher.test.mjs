@@ -135,6 +135,8 @@ test("launcher: build gives the backend the prompt, worktree, title and, for Cod
   // The role's envelope always; the backend passes it on for Codex only (paseo.mjs).
   assert.equal(b.outputSchema.properties.role.enum[0], "verifier");
   const c = l.build({ role: "implementer", issue: 12 }, { provider: "codex", paseo: { provider: "codex" }, job: { phase: "implement" } }, run);
+  assert.deepEqual(c.project, { name: "widgets/agents", root: "/state/projects/agents" }, "the implementer's workspace joins the agents project too (#931)");
+  assert.deepEqual(c.worktree, { mode: "branch-off", newBranch: "agent/issue-12" });
   assert.equal(c.title, "Export button");
   assert.equal(c.outputSchema.properties.role.enum[0], "implementer");
 });

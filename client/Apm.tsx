@@ -15,7 +15,8 @@ import {
 import { answered } from "./answered";
 import { useEngineWaits } from "./RepoEngines";
 import { RunningRing, VendorMark } from "./Agents";
-import { vendorOf, type Vendor } from "./vendor-icons";
+import { ringColor, vendorOf, type Vendor } from "./vendor-icons";
+import { providerOf } from "../shared/agents";
 import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
 import { EngineBanners } from "./EngineBanners";
 import { SupervisorModeSwitch } from "./SupervisorMode";
@@ -23,8 +24,8 @@ import { RunWorkButtons } from "./WorkClose";
 import { RunDiagnostics } from "./RunDenials";
 import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
-import { DIAL_SIZE, dialLabel, dialSvg, lowestRemaining, quotaDials, ringText, unknownDialSvg, type DialColors } from "../shared/quota-gauge";
-import { cachedTone, stateFamily } from "./tint";
+import { DIAL_SIZE, dialLabel, dialReset, dialSvg, dialTitle, lowestRemaining, quotaDials, resetIn, unknownDialSvg, type DialColors } from "../shared/quota-gauge";
+import { cachedTone, isDarkSurface, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { RunsMore } from "./RunsMore";
 import { useRunsPaging } from "./useRunsPaging";
@@ -571,7 +572,7 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
 // A provider's initials in a circle, outlined by the run's state (lost runs dashed), as the agent avatars (2.6). Only a running
 // run gets the breathing ring (the same RunningRing as the agents), which is static under reduce motion.
 function RunAvatar({ r }: { r: RunRow }) {
-  const { c } = useUi();
+  const { c, base } = useUi();
   const name = (r.provider ?? "?").split(":")[0];
   const initials = name === "codebuddy" ? "CB" : name === "claude" ? "CL" : name === "agy" ? "AG" : name === "codex" ? "CX" : name === "opencode" ? "OC" : name === "muse" ? "MU" : name.slice(0, 2).toUpperCase();
   const vendor = vendorOf(name);
@@ -579,7 +580,7 @@ function RunAvatar({ r }: { r: RunRow }) {
   const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
   return (
     <View style={{ width: 28, height: 28, margin: space[1] }}>
-      {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: radius.pill, borderTopRightRadius: radius.pill, borderBottomLeftRadius: radius.pill, borderBottomRightRadius: radius.pill }} color={color} /> : null}
+      {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: radius.pill, borderTopRightRadius: radius.pill, borderBottomLeftRadius: radius.pill, borderBottomRightRadius: radius.pill }} color={ringColor(providerOf(name), isDarkSurface(base.surface0))} /> : null}
       <View style={{ width: 28, height: 28, borderRadius: radius.pill, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
         {vendor ? <VendorMark vendor={vendor} size={16} /> : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{initials}</Text>}
       </View>
@@ -800,32 +801,27 @@ function QuotaDials({ provider, now }: { provider: ProviderBlock; now: number })
   const { c } = useUi();
   const colors: DialColors = { track: c.surface2, success: c.statusSuccess, warning: c.statusWarning, danger: c.statusDanger, unknown: c.foregroundMuted };
   const dials = quotaDials(provider);
-  if (!dials.length) {
-    return (
-      <View accessibilityLabel={`${provider.name}: usage unknown`} style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
-        <DialFace svg={unknownDialSvg(colors)} centre="–" color={c.foregroundMuted} />
-        <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>usage unknown</Text>
+  const vendor = vendorOf(provider.name);
+  const tile = (key: string, label: string, title: string, face: ReactNode, sub: string | null) => (
+    <View key={key} accessibilityLabel={label} style={{ width: 150, alignItems: "center", gap: space[1], padding: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border }}>
+      {face}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], maxWidth: "100%" }}>
+        {vendor ? <VendorMark vendor={vendor} size={16} /> : null}
+        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{title}</Text>
       </View>
-    );
+      {sub ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{sub}</Text> : null}
+    </View>
+  );
+  if (!dials.length) {
+    return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{tile("unknown", `${provider.name}: usage unknown`, provider.name, <DialFace svg={unknownDialSvg(colors)} centre="–" color={c.foregroundMuted} />, "usage unknown")}</View>;
   }
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4] }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
       {dials.map((d) => {
         const low = lowestRemaining(d);
         const worst = d.rings.some((r) => r.tone === "danger") ? c.statusDanger : low == null ? c.foregroundMuted : c.foreground;
-        return (
-          <View key={d.key} accessibilityLabel={dialLabel(provider.name, d)} style={{ flexDirection: "row", alignItems: "center", gap: space[3], minWidth: 0, maxWidth: "100%" }}>
-            <DialFace svg={dialSvg(d, colors)} centre={low == null ? "–" : `${Math.round(low)}`} color={worst} />
-            <View style={{ gap: space[1], minWidth: 0, flexShrink: 1 }}>
-              {d.label ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{d.label}</Text> : null}
-              {d.rings.map((r) => (
-                <Text key={r.kind + r.name} style={{ fontSize: type.meta.fontSize, color: r.tone === "danger" ? c.statusDanger : c.foregroundMuted, fontVariant: TABULAR }}>
-                  {ringText(r)}{r.resetsAt ? ` · resets ${clock(r.resetsAt, now)}` : ""}
-                </Text>
-              ))}
-            </View>
-          </View>
-        );
+        const reset = resetIn(dialReset(d), now);
+        return tile(d.key, dialLabel(provider.name, d, now), dialTitle(provider.name, d), <DialFace svg={dialSvg(d, colors)} centre={low == null ? "–" : `${Math.round(low)}`} color={worst} />, reset ? `resets ${reset}` : null);
       })}
     </View>
   );
