@@ -2,7 +2,7 @@
 // Renders client/ (the real ApmScreen on react-native-web, fixture data, no Paseo) in the installed Chrome and writes one
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
-// Views: tasks, reviews, apm, stats, settings, settings-apm, settings-about, settings-live (the Live updates flow), request (the New request sheet), review-sheet*, agents, sidebar.
+// Views: tasks, reviews, apm, stats, stats-checkout (Stats with the checkout editor open), apm-config (the APM configuration page), settings, settings-about, settings-live (the Live updates flow), request (the New request sheet), review-sheet*, agents, sidebar.
 // --motion reduce opens every page with the system "reduce motion" setting on (Playwright reducedMotion, the media query the client's
 // useReduceMotion reads), so translate and scale must land at once and only fades remain. Without it motion is as shipped.
 // --frames press,view,sheet,move,count records one interaction as a numbered frame sequence instead of one picture per view:
@@ -39,7 +39,8 @@ const agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.jo
 const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");
 if (agentStates.length && args.ref) { console.error("--views agents renders this checkout only; leave out --ref."); process.exit(1); }
 const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" };
-// settings opens the gear (the Board pane); settings-apm then picks the APM pane.
+// settings opens the gear; apm-config and stats-checkout open from the APM and Stats views. Before a ref that predates them,
+// each falls back to where the same thing lived (the gear's APM pane, the Agent statistics group), so Before and After show one subject.
 // review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
 // -revise: the Revise message box with a message typed.
 const FRAMES = list(args.frames, "");
@@ -49,7 +50,7 @@ const badFrames = FRAMES.filter((n) => !FRAME_NAMES.includes(n));
 if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; use ${FRAME_NAMES.join(",")}.`); process.exit(1); }
 const reduce = args.motion === "reduce";
 const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise"];
-const SETTINGS = { settings: "Board", "settings-apm": "APM", "settings-about": "Board", "settings-live": "Board" };
+const SETTINGS = new Set(["settings", "settings-about", "settings-live"]);
 
 // The code to render: this checkout, or the client and shared code of a ref extracted next to a copy of this script.
 fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
@@ -179,13 +180,28 @@ try {
         await page.waitForTimeout(800);
         await page.getByRole("button", { name: "New request" }).first().click({ timeout: 3000 });
         await page.waitForTimeout(600);
-      } else if (SETTINGS[view]) {
+      } else if (view === "apm-config" || view === "stats-checkout") {
+        // From a fresh page (an earlier view may have left a page open). The tab, then the control that opens the page; a ref
+        // that predates it has the old place instead (the gear's APM pane, the Agent statistics group of Settings).
+        await page.reload();
+        await page.waitForTimeout(800);
+        await page.getByText(view === "apm-config" ? LABEL.apm : LABEL.stats, { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+        await page.waitForTimeout(400);
+        const opener = view === "apm-config" ? page.getByLabel(/^Profile .*\. Open (Settings|the APM configuration)$/) : page.getByRole("button", { name: "Choose checkout", exact: true });
+        if (await opener.count()) await opener.first().click({ timeout: 3000 });
+        else {
+          await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.waitForTimeout(300);
+          if (view === "apm-config") await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true }).click({ timeout: 3000 }).catch(() => {});
+          else await page.getByLabel(/^Checkout path of /).first().scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+        }
+        await page.waitForTimeout(400);
+      } else if (SETTINGS.has(view)) {
         // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
-        if (!(await page.getByLabel("Settings pane").count())) {
+        if (!(await page.getByRole("heading", { name: "Settings", exact: true }).first().isVisible().catch(() => false))) {
           await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
           await page.waitForTimeout(300);
         }
-        await page.getByLabel("Settings pane").getByRole("tab", { name: SETTINGS[view], exact: true }).click({ timeout: 3000 }).catch(() => {});
         if (view === "settings-live") { await page.getByLabel("Set up live updates").first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
         if (view === "settings-about") { await page.getByLabel("Open About").first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
