@@ -247,10 +247,13 @@ test("a maintainer's worktree beside the checkout does not make the shared paren
   const found = w.find();
   assert.ok(!kinds(found).some((k) => k.includes("p-other")));
   const wtGone = w.tree(14);
+  const gonePath = fs.realpathSync(wtGone);
+  const listsPath = (p) => git(w.root, "worktree", "list", "--porcelain").split("\n").includes(`worktree ${p}`);
+  assert.ok(listsPath(gonePath), "listed before removal");
   fs.rmSync(wtGone, { recursive: true });
   w.remove(w.find());
   assert.match(git(w.root, "worktree", "list", "--porcelain"), /feature\/away/);
-  assert.doesNotMatch(git(w.root, "worktree", "list", "--porcelain"), /issue-14/);
+  assert.equal(listsPath(gonePath), false);
 });
 
 test("a snapshot older than the bound is not trusted: nothing is listed or removed", (t) => {
