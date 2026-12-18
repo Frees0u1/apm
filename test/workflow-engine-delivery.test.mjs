@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { phaseOf } from "../shared/markers.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
@@ -290,6 +291,31 @@ test("publisher: posts the report with the run id, syncs the verdict label, arch
   assert.deepEqual(t1.reviewJobs, []);
 });
 
+test("publisher: an implementer's handover report is posted with its marker first, then the Working issue and PR move", async () => {
+  const labels = { 12: ["Working", "Size:M"], 30: ["Working"] };
+  const events = [];
+  const gh = {
+    issueItems: () => [],
+    comment(n) { events.push(`comment ${n}`); return JSON.stringify({ html_url: "https://example.test/c" }); },
+    json(...args) {
+      if (args[0] === "api") return { labels: labels[Number(/issues\/(\d+)/.exec(args[1])[1])].map((name) => ({ name })) };
+      return null;
+    },
+    setState(n, _states, to) { events.push(`label ${n} ${to}`); labels[n] = [to]; },
+    gh() { return ""; },
+    list: () => [],
+  };
+  const publish = makePublisher({ config: base, gh });
+  const run = (status, next, text) => ({ run: `r-${status}`, role: "implementer", ref: { issue: 12, pr: 30 }, result: { v: 1, run: `r-${status}`, role: "implementer", issue: 12, pr: 30, status, next, needs: null, summary: "s" }, delivery: { text } });
+  await publish(run("design-review", "maintainer", "Draft."));
+  assert.deepEqual(events, ["comment 30", "label 12 PendingDesign", "label 30 PendingDesign"], "the comment first, then both labels");
+  events.length = 0;
+  await publish(run("design-review", "maintainer", "Draft."));
+  assert.deepEqual(events, ["comment 30"], "a state that is no longer Working is left alone");
+  // A session with old skill text starts with another phase marker: only the engine's marker is left.
+  assert.equal(phaseOf(commentBody("<!-- apm:awaiting-approval -->\nDraft.", { v: 1, run: "r", role: "implementer", issue: 12, pr: 30, status: "design-review", next: "maintainer", needs: null, summary: "s" })), "design-review");
+});
+
 test("publisher refuses a private report before any GitHub call", async () => {
   let touched = false;
   const publish = makePublisher({ config: base, gh: () => { touched = true; throw new Error("should not call GitHub"); } });
@@ -476,6 +502,18 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.ok(body.length <= COMMENT_MAX);
   assert.match(body, /details trimmed/);
   assert.equal(extractReport(body).report.run, "r1");
+
+  // An implementer's design-review and awaiting-approval reports lead with the phase marker; the worker's own copy is not doubled.
+  const rep = (status, next) => ({ v: 1, role: "implementer", issue: 12, pr: 30, status, next, needs: null, summary: "s", run: "r5" });
+  const design = commentBody("Draft.", rep("design-review", "maintainer"));
+  assert.ok(design.startsWith("<!-- apm:report -->\n<!-- apm:design-review -->\nDraft."));
+  assert.equal(phaseOf(design), "design-review");
+  assert.ok(commentBody("Ready.", rep("awaiting-approval", "verify")).startsWith("<!-- apm:report -->\n<!-- apm:awaiting-approval -->\nReady."));
+  const own = commentBody("<!-- apm:design-review -->\nDraft.", rep("design-review", "maintainer"));
+  assert.equal(own.split("<!-- apm:design-review -->").length, 2);
+  assert.ok(own.startsWith("<!-- apm:report -->\n<!-- apm:design-review -->\nDraft."));
+  assert.ok(commentBody("x", rep("needs-user", "maintainer")).startsWith("<!-- apm:report -->\nx"), "other statuses get no phase marker");
+  assert.ok(commentBody("Plan.", { ...rep("planned", "dispatch"), role: "planner" }).startsWith("<!-- apm:report -->\n<!-- apm:plan -->\nPlan."));
 
   // Local file links never reach GitHub; the report block stays parseable.
   const withImg = `Looked.\n\n![Image](file:///Users/x/.paseo/paseo-attachments/h.png)\nsee [log](file:///tmp/a.log) and file:///tmp/b\n\n${block({ role: "verifier", issue: 12, pr: 30, status: "pass", next: "maintainer", head: "a".repeat(40) })}`;

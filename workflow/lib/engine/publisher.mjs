@@ -18,6 +18,9 @@
 //   3b. for an implementer or planner report of `needs-user` or `failed`, moves its open issue to Blocked
 //      (states.md section 5) unless it is there already: a worker that stopped before claiming the issue left it in
 //      Ready, where the engine would start it again and again;
+//   3c. for an implementer's `awaiting-approval` or `design-review` report, the comment carries the phase marker
+//      (comment-body.mjs) and, once posted, the issue and the PR that are still Working move to PendingReview or
+//      PendingDesign: the label never shows before the marker that makes later maintainer input count;
 //   4. archives the agent when the role's policy says so (ARCHIVE), and then removes its outbox folder.
 // The engine then records `published`. Every GitHub write goes through the injected gh layer (github.mjs shape:
 // issueItems, comment, json, gh, list); tests pass a fake.
@@ -197,6 +200,24 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
         out.commentUrl = posted ? posted.url ?? null : commentUrl(g.comment(target, body));
         out.comment = posted ? "already posted" : "posted";
         const issue = run.ref?.issue ?? report.issue;
+        // After the marked comment, so a maintainer who sees the new label has a comment whose marker is older than
+        // theirs. Only a state that is still Working moves: a retry, or a worker that already moved it, changes nothing.
+        const handover = run.role === "implementer" ? { "awaiting-approval": "PendingReview", "design-review": "PendingDesign" }[report.status] : null;
+        if (handover) {
+          try {
+            const working = (n) => (g.json("api", `repos/{owner}/{repo}/issues/${n}`)?.labels || []).some((l) => (l.name ?? l) === "Working");
+            if (issue && working(issue)) {
+              g.setState(issue, STATES, handover); // lifecycle: publish-handover
+              out.state = handover;
+            }
+            if (pr && working(pr)) {
+              g.setState(pr, STATES, handover); // lifecycle: publish-handover-pr
+              syncVerdict(g, config, pr);
+            }
+          } catch (e) {
+            out.stateError = String(e?.stderr || e?.message || e).trim().split("\n")[0];
+          }
+        }
         if (planned && issue) {
           let splitting = false;
           try {
