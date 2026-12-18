@@ -621,9 +621,16 @@ export function webhookSetupCommand(repo: string, url: string, secret: string): 
 export type LiveUpdatesDraft = Pick<Settings["webhook"], "enabled" | "host" | "port" | "path" | "secret" | "publicUrl">;
 export const liveUpdatesDraft = (w: LiveUpdatesDraft): LiveUpdatesDraft =>
   ({ enabled: w.enabled, host: w.host, port: w.port, path: w.path, secret: w.secret, publicUrl: w.publicUrl });
-// The stored settings with only the Live updates keys replaced: every other key, `notify` included, stays as stored.
-export const withLiveUpdates = (saved: Settings, draft: LiveUpdatesDraft): Settings =>
-  ({ ...saved, webhook: { ...saved.webhook, ...liveUpdatesDraft(draft) } });
+// The keys of `draft` that differ from `base` (what the flow showed when it opened or last saved). Saving only these
+// keeps a change made elsewhere meanwhile (another window saving a port) from being written back.
+export function changedLiveUpdates(base: LiveUpdatesDraft, draft: LiveUpdatesDraft): Partial<LiveUpdatesDraft> {
+  const out: Partial<LiveUpdatesDraft> = {};
+  for (const k of ["enabled", "host", "port", "path", "secret", "publicUrl"] as const) if (draft[k] !== base[k]) Object.assign(out, { [k]: draft[k] });
+  return out;
+}
+// The stored settings with only the given Live updates keys replaced: every other key, `notify` included, stays as stored.
+export const withLiveUpdates = (saved: Settings, changes: Partial<LiveUpdatesDraft>): Settings =>
+  ({ ...saved, webhook: { ...saved.webhook, ...changes } });
 
 // The Payload URL rule of the Live updates flow (docs/board.md "Live updates"). The stored `publicUrl` is not checked
 // by settingsSchema (an older host-only value must still load), so the flow checks the raw text here: `new URL` would

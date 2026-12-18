@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import {
-  checkPayloadUrl, liveUpdatesDraft, liveUpdatesState, settingsSchema, webhookDirty, webhookNewSecret, webhookSetupCommand, webhookStatus, withLiveUpdates,
+  changedLiveUpdates, checkPayloadUrl, liveUpdatesDraft, liveUpdatesState, settingsSchema, webhookNewSecret, webhookSetupCommand, webhookStatus, withLiveUpdates,
   type LiveUpdatesDraft, type Settings,
 } from "../shared/contracts";
 import { age } from "./format";
@@ -42,7 +42,9 @@ export function LiveUpdatesFlow({ data, pad, onBack }: { data: ConfigData; pad: 
   const status = useWebhookStatus();
   const newSecret = useRpc(webhookNewSecret);
   const stored = data.settings.webhook;
-  const [draft, setDraft] = useState<LiveUpdatesDraft>(() => liveUpdatesDraft(stored));
+  // `base` is what the flow showed when it opened or last saved: Save writes only the keys the user changed from it.
+  const [base, setBase] = useState<LiveUpdatesDraft>(() => liveUpdatesDraft(stored));
+  const [draft, setDraft] = useState<LiveUpdatesDraft>(base);
   const [errors, setErrors] = useState<Errors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [advanced, setAdvanced] = useState(false);
@@ -52,7 +54,8 @@ export function LiveUpdatesFlow({ data, pad, onBack }: { data: ConfigData; pad: 
   const [sure, setSure] = useState(false);
   const patch = (p: Partial<LiveUpdatesDraft>) => { setDraft((d) => ({ ...d, ...p })); setSaveError(null); };
   const copy = (text: string) => void copyText(text).then(() => toast.show("Copied"), () => toast.error("Couldn't copy"));
-  const dirty = webhookDirty(stored, { ...stored, ...draft });
+  const changes = changedLiveUpdates(base, draft);
+  const dirty = Object.keys(changes).length > 0;
   const check = draft.publicUrl ? checkPayloadUrl(draft.publicUrl, draft.path) : null;
   const s = status.data;
   const rejected = !!s && s.lastRejected !== null && s.lastRejected > (s.lastDelivery ?? 0);
@@ -65,13 +68,17 @@ export function LiveUpdatesFlow({ data, pad, onBack }: { data: ConfigData; pad: 
   });
   const mut = useMutation({
     mutationFn: (next: Settings) => data.save(next),
-    onSuccess: async () => { setErrors({}); await qc.invalidateQueries({ queryKey: ["apm", "webhook-status"] }); toast.show("Live updates saved", { variant: "success" }); },
+    // Show what was stored (host and path are trimmed on save), so the flow is clean again and Save reads Saved.
+    onSuccess: async (_, next) => {
+      const now = liveUpdatesDraft(next.webhook);
+      setBase(now); setDraft(now); setNonce((n) => n + 1); setErrors({}); await qc.invalidateQueries({ queryKey: ["apm", "webhook-status"] }); toast.show("Live updates saved", { variant: "success" }); },
     onError: (e) => setSaveError(msg(e)),
   });
   const submit = () => {
     const next: Errors = {};
-    if (check && !check.ok) next.publicUrl = check.error;
-    const parsed = settingsSchema.safeParse(withLiveUpdates(data.settings, draft));
+    // A stored host-only address still loads: it is refused only when the user changes it here.
+    if (changes.publicUrl !== undefined && check && !check.ok) next.publicUrl = check.error;
+    const parsed = settingsSchema.safeParse(withLiveUpdates(data.settings, changes));
     if (!parsed.success) {
       for (const i of parsed.error.issues) {
         const f = i.path[0] === "webhook" ? FIELDS.find((x) => x === i.path[1]) : undefined;
@@ -88,7 +95,7 @@ export function LiveUpdatesFlow({ data, pad, onBack }: { data: ConfigData; pad: 
     setSaveError(null);
     mut.mutate(parsed.data);
   };
-  const discard = () => { setDraft(liveUpdatesDraft(stored)); setErrors({}); setSaveError(null); setSure(false); setNonce((n) => n + 1); mut.reset(); };
+  const discard = () => { const now = liveUpdatesDraft(stored); setBase(now); setDraft(now); setErrors({}); setSaveError(null); setSure(false); setNonce((n) => n + 1); mut.reset(); };
 
   const note = (t: string) => <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t}</Text>;
   const secretActions = (
@@ -100,7 +107,8 @@ export function LiveUpdatesFlow({ data, pad, onBack }: { data: ConfigData; pad: 
     </View>
   );
   const sureNote = sure ? note("Change the secret of the existing GitHub webhook too, or its deliveries get 401. Run the command in step 3 again after saving.") : null;
-  const noSetup = !stored.publicUrl ? "Save the Payload URL first" : !stored.secret ? "Save a secret first" : dirty ? "Save your changes first" : null;
+  const storedUrl = stored.publicUrl ? checkPayloadUrl(stored.publicUrl, stored.path) : null;
+  const noSetup = !stored.publicUrl ? "Save the Payload URL first" : storedUrl && !storedUrl.ok ? `The saved Payload URL is not complete. ${storedUrl.error}` : !stored.secret ? "Save a secret first" : dirty ? "Save your changes first" : null;
   const saved = mut.isSuccess && !dirty;
   const firstDelivery = !stored.enabled ? "Live updates are off"
     : !s ? "…"

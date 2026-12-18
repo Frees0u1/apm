@@ -1,7 +1,7 @@
 // The webhook settings helpers: the generated secret, the unsaved-changes check, the public URL and the setup command.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkPayloadUrl, liveUpdatesDraft, liveUpdatesState, settingsSchema, WEBHOOK_EVENTS, webhookDirty, webhookSetupCommand, withLiveUpdates } from "../shared/contracts.ts";
+import { changedLiveUpdates, checkPayloadUrl, liveUpdatesDraft, liveUpdatesState, settingsSchema, WEBHOOK_EVENTS, webhookDirty, webhookSetupCommand, withLiveUpdates } from "../shared/contracts.ts";
 import { newWebhookSecret, WATCHED_EVENTS } from "../server/webhook.ts";
 
 const base = () => settingsSchema.parse({}).webhook;
@@ -72,6 +72,17 @@ test("withLiveUpdates: changes only the Live updates webhook keys of the stored 
   const next = withLiveUpdates(saved, { enabled: true, host: "0.0.0.0", port: 9000, path: "/p", secret: "s", publicUrl: "https://a.example/p" });
   assert.deepEqual(next.webhook, { enabled: true, host: "0.0.0.0", port: 9000, path: "/p", secret: "s", publicUrl: "https://a.example/p", notify: true });
   assert.deepEqual({ ...next, webhook: null }, { ...saved, webhook: null });
+});
+
+test("changedLiveUpdates: only the keys the user changed are saved, so another window's change is not written back", () => {
+  const opened = settingsSchema.parse({ repos: ["a/b"], webhook: { enabled: true, port: 8787, secret: "old" } }).webhook;
+  const base = liveUpdatesDraft(opened);
+  assert.deepEqual(changedLiveUpdates(base, { ...base }), {});
+  const changes = changedLiveUpdates(base, { ...base, secret: "new" });
+  assert.deepEqual(changes, { secret: "new" });
+  // Meanwhile another window saved port 9100: applying the changes onto the latest settings keeps it.
+  const latest = settingsSchema.parse({ repos: ["a/b"], webhook: { enabled: true, port: 9100, secret: "old", notify: true } });
+  assert.deepEqual(withLiveUpdates(latest, changes).webhook, { ...latest.webhook, secret: "new" });
 });
 
 test("liveUpdatesState: the words and the one action of the Settings row", () => {
