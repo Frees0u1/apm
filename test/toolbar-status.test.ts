@@ -40,6 +40,13 @@ test("quota: the detail lists each provider's speed and red line, and says so fo
   assert.doesNotMatch(detail, /NaN|Infinity/);
 });
 
+test("quota: each pool of a provider is its own entry in the detail; the state uses the fastest speed and the worst band", () => {
+  const item = quotaStatus([speed(1.2, 0.25, "agy:gemini"), speed(0.1, 0.5, "agy:claude-gpt"), speed(0.2)]);
+  assert.match(item.detail, /agy:gemini Session 1\.2 %\/min \(red line 0\.25\) · agy:claude-gpt Session 0\.10 %\/min \(red line 0\.50\) · claude Session/);
+  assert.equal(item.state, "Over limit · 1.2 %/min");
+  assert.equal(item.short, "Quota over limit 1.2 %/min");
+});
+
 test("quota: a spent window (red line 0) and an unknown red line never print NaN or Infinity", () => {
   const spent = quotaStatus([speed(0.5, 0)]);
   assert.equal(spent.level, "danger");

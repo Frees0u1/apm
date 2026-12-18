@@ -53,6 +53,12 @@ export function memoryBackend({ kind = "memory" } = {}) {
       const a = get(h);
       return a?.turns.at(-1) ?? null;
     },
+    // The skills a test planted with setSkills(run, skills) ({ name, via, at }); a failSkills(run) makes the read throw.
+    skillsLoaded(h) {
+      const a = get(h);
+      if (a?.skillsError) throw new Error(a.skillsError);
+      return { skills: [...(a?.skills ?? [])], truncated: false };
+    },
     hasMessage(h, id) {
       return sent.some((message) => message.agentId === h.agentId && message.messageId === id);
     },
@@ -137,6 +143,12 @@ export function memoryBackend({ kind = "memory" } = {}) {
       a.status = "idle";
       a.lastError = null;
       a.lastFailure = null;
+    },
+    setSkills(run, skills) {
+      byRun(run).skills = skills;
+    },
+    failSkills(run, error = "timeline unavailable") {
+      byRun(run).skillsError = error;
     },
     fail(run, error = "backend failure", details = {}) {
       const a = byRun(run);

@@ -181,16 +181,60 @@ export function readableProblem(abs, home) {
   return null;
 }
 
-// The maintainer's `permissions.readable` entries, each as { entry, dirs: [written, real] }: `~` expanded, symlinks
-// resolved (both spellings stay, so either reads). Relative, missing and risky entries are skipped (readableProblem;
-// doctor reports each).
+export const SOURCE_BUILTIN = "built-in skills";
+export const SOURCE_CONFIG = "permissions.readable";
+
+// The skills directories every role may read whatever provider runs it (agents look up skills there; they are
+// instructions, no secrets): each built-in provider's user skills directory, the shared `~/.agents/skills`, and the
+// `skills` directory of each installed Claude plugin version (`~/.claude/plugins/cache/<marketplace>/<plugin>/<version>`,
+// listed one by one: the rest of the plugins directory stays closed). Paths only; missing ones are dropped by the caller.
+export function builtinSkillDirs(home = process.env.HOME || "") {
+  const xdg = (home === process.env.HOME && process.env.XDG_CONFIG_HOME) || path.join(home, ".config");
+  const out = [
+    path.join(home, ".claude", "skills"),
+    path.join(home, ".agents", "skills"),
+    path.join(home, ".gemini", "config", "skills"),
+    path.join(home, ".codebuddy", "skills"),
+    path.join(xdg, "opencode", "skills"),
+    path.join(xdg, "muse", "skills"),
+  ];
+  const subdirs = (dir) => {
+    try {
+      return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name));
+    } catch (e) {
+      ignore("no plugin cache here", e);
+      return [];
+    }
+  };
+  const cache = path.join(home, ".claude", "plugins", "cache");
+  for (const market of subdirs(cache)) for (const plugin of subdirs(market)) for (const version of subdirs(plugin)) out.push(path.join(version, "skills"));
+  return out;
+}
+
+// The directories every role may read outside the worktree, each as { entry, source, dirs: [written, real] }: the
+// built-in skills directories, then the maintainer's `permissions.readable` entries (`~` expanded, symlinks resolved;
+// both spellings stay, so either reads). Relative, missing and risky entries are skipped (readableProblem; doctor
+// reports each of the configured ones).
 export function readableDirs(config, home = process.env.HOME || "") {
   const out = [];
-  for (const entry of config?.permissions?.readable || []) {
-    const written = entry === "~" ? home : entry.startsWith("~/") ? path.join(home, entry.slice(2)) : entry;
-    if (!path.isAbsolute(written) || !fs.existsSync(written) || readableProblem(written, home)) continue;
-    out.push({ entry, dirs: forms(written) });
+  const add = (entry, written, source) => {
+    if (!path.isAbsolute(written) || !fs.existsSync(written) || readableProblem(written, home)) return;
+    out.push({ entry, source, dirs: forms(written) });
+  };
+  // A built-in skills directory is third-party content: a link that leaves a directory named `skills` (into a plugins
+  // directory, a provider home) is dropped, and the broker reads it only by real path (`checked`).
+  for (const dir of builtinSkillDirs(home)) {
+    const before = out.length;
+    add(dir, dir, SOURCE_BUILTIN);
+    if (out.length === before) continue;
+    const entry = out[before];
+    const real = entry.dirs.at(-1);
+    // A plugin's skills directory must stay inside its own version directory.
+    const plugin = within(dir, path.join(home, ".claude", "plugins", "cache"));
+    if (path.basename(real) !== "skills" || (plugin && !within(real, realOr(path.dirname(dir))))) out.pop();
+    else entry.checked = true;
   }
+  for (const entry of config?.permissions?.readable || []) add(entry, entry === "~" ? home : entry.startsWith("~/") ? path.join(home, entry.slice(2)) : entry, SOURCE_CONFIG);
   return out;
 }
 

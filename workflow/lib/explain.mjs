@@ -1,6 +1,6 @@
 // `apm-flow permissions explain` and `permissions replay` (design 7.5): what the broker would do with a request, and
 // what it would do today with the requests it saw before. Both call broker.decide, so they cannot disagree with it.
-import { decide, normalize, pathWords, patternFor, readableEntry, unitsOf } from "./broker.mjs";
+import { decide, normalize, pathWords, patternFor, readableMatch, unitsOf } from "./broker.mjs";
 import { parseCommand, simples } from "./parse-cmd.mjs";
 import { rolePolicy } from "./policy.mjs";
 import { readEvents } from "./engine/store.mjs";
@@ -29,7 +29,7 @@ export function explain({ config, grants = [], role, provider = "claude", comman
   const parsed = tree ? simples(tree).map((s) => `command ${s.words[0]} ${JSON.stringify(s.words.slice(1))}${s.env.length ? ` env ${s.env.map((e) => e.name).join(",")}` : ""}${s.hasSubstitution ? " (substitution)" : ""}`) : [`${req.kind}${req.path ? ` ${req.path}` : req.server ? ` ${req.server}/${req.tool}` : ""}`];
   const cap = d.cap ?? units.find((u) => u.cap)?.cap ?? null;
   const paths = req.kind === "read" ? [req.path ?? "."] : tree ? simples(tree).flatMap((s) => pathWords(s.words.join(" "), s.words)) : [];
-  const entries = [...new Set(paths.map((p) => readableEntry(p, ctx)).filter(Boolean))];
+  const entries = [...new Set(paths.map((p) => readableMatch(p, ctx)).filter(Boolean).map((r) => `${r.entry} (${r.source})`))];
   return {
     readable: entries.length ? entries.join(", ") : null,
     decision: d.decision === "approve" ? "allow" : d.decision === "pending" ? "ask" : "deny",
@@ -40,7 +40,7 @@ export function explain({ config, grants = [], role, provider = "claude", comman
 }
 
 export function formatExplain(e) {
-  const rows = [["decision", e.decision], ["tier", e.tier], ["rule", e.rule], ...e.parsed.map((p, i) => [i ? "" : "parsed", p]), ["capability", e.capability], ["readable", e.readable && `${e.readable} (permissions.readable)`], ["hint", e.hint]];
+  const rows = [["decision", e.decision], ["tier", e.tier], ["rule", e.rule], ...e.parsed.map((p, i) => [i ? "" : "parsed", p]), ["capability", e.capability], ["readable", e.readable], ["hint", e.hint]];
   return rows.filter(([, v]) => v).map(([k, v]) => `${k ? `${k}:`.padEnd(12) : " ".repeat(12)}${v}`).join("\n");
 }
 
