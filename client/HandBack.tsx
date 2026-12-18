@@ -4,7 +4,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { workHandback, workHandbackCheck, type HandbackCheck } from "../shared/contracts";
-import { applied } from "./applied";
 import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, msg, Press, Sheet, useUi } from "./kit";
 import { optical, radius, space, type } from "./tokens";
 
@@ -30,13 +29,15 @@ export function useHandBack({ onFallback }: { onFallback(target: HandBackTarget)
       (e) => { setChecking(false); toast.error(`Couldn't check #${target.number}. ${msg(e)}`); },
     );
   };
-  const sheet = <HandBackSheet state={open} onClose={() => setOpen(null)} />;
+  // After a refused write the facts may have changed since the check: read them again, so the Missing list and the button match.
+  const refresh = (target: HandBackTarget) => void check({ repo: target.repo, number: target.number }).then((r) => { if (r.engine) setOpen((o) => (o && o.target.number === target.number && o.target.repo === target.repo ? { target, check: r } : o)); }, () => undefined);
+  const sheet = <HandBackSheet state={open} onClose={() => setOpen(null)} onRefresh={refresh} />;
   return { begin, checking, sheet };
 }
 
 // The agent is optional: an empty field and no chip hands back with no agent. A refusal keeps the sheet open and the item Manual.
 // The field is uncontrolled and remounted by `resets` when a chip fills it (see Multiline in Screen.tsx for why).
-function HandBackSheet({ state, onClose }: { state: { target: HandBackTarget; check: HandbackCheck } | null; onClose(): void }) {
+function HandBackSheet({ state, onClose, onRefresh }: { state: { target: HandBackTarget; check: HandbackCheck } | null; onClose(): void; onRefresh(target: HandBackTarget): void }) {
   const { c, compact } = useUi();
   const toast = useToast();
   const qc = useQueryClient();
@@ -60,7 +61,8 @@ function HandBackSheet({ state, onClose }: { state: { target: HandBackTarget; ch
     if (!target || busy || problems.length) return;
     setBusy(true);
     setError(null);
-    const id = target.kind === "pr" ? applied.prManual(target, false) : applied.issueManual(target, false);
+    // No optimistic overlay: the write only queues the request, and the engine can still refuse the agent at its next tick,
+    // so the card shows Manual until the server stops saying so.
     write({ repo: target.repo, number: target.number, agent: agent.trim() || undefined, anyway: missing.length > 0 }).then(
       (r) => {
         setBusy(false);
@@ -69,7 +71,7 @@ function HandBackSheet({ state, onClose }: { state: { target: HandBackTarget; ch
         void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
         onClose();
       },
-      (e) => { applied.drop(id); setBusy(false); setError(msg(e)); },
+      (e) => { setBusy(false); setError(msg(e)); onRefresh(target); },
     );
   };
   const pick = (agentId: string) => { setAgent(agent === agentId ? "" : agentId); setResets((n) => n + 1); };
