@@ -365,12 +365,14 @@ const NAMED = {
   "read-outside": (u) => (u.kind === "command" || u.kind === "read") && !!u.outside,
   "git-read": (u) => u.kind === "command" && u.cap === "read" && u.words[0] === "git",
   "git-pin-head": (u) => u.kind === "command" && !!u.pin,
-  // `git fetch` and `git pull --ff-only`, each with at most `origin` and one plain branch word (no refspec, no option): brings the checkout up to date and nothing else.
+  // `git fetch [origin [branch]]` and `git pull --ff-only [origin]` (the branch word is plain: no refspec, no option): brings the checkout up to date and nothing else.
   "git-sync": (u) => {
     if (u.kind !== "command" || u.cap !== "git" || u.unsafe || u.words[0] !== "git") return false;
     const w = u.words.slice(1);
-    const rest = w[0] === "fetch" ? w.slice(1) : w[0] === "pull" && w[1] === "--ff-only" ? w.slice(2) : null;
-    if (!rest || rest.length > 2) return false;
+    const pull = w[0] === "pull" && w[1] === "--ff-only";
+    const rest = w[0] === "fetch" ? w.slice(1) : pull ? w.slice(2) : null;
+    // A pull names no branch: `pull --ff-only origin feature` would fast-forward the checkout's branch to it.
+    if (!rest || rest.length > (pull ? 1 : 2)) return false;
     if (rest.length === 0) return true;
     return rest[0] === "origin" && (rest.length === 1 || /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(rest[1]));
   },
