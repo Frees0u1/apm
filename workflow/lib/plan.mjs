@@ -182,5 +182,6 @@ export function planState(issue, config) {
 
 // The plan block as the planner writes it, for the skill and tests.
 export const planBlock = (plan) => "```" + PLAN_FENCE + "\n" + JSON.stringify(plan) + "\n```";
-// The plan comment's body as the publisher posts it: both markers lead (the report's and the plan's).
-export const withPlanMarker = (comment) => comment.replace(/^(<!-- apm:report -->\n)(?:<!-- apm:plan -->\n)?/, `$1${PLAN_MARKER}\n`);
+// A report comment's body as the publisher posts it: both markers lead (the report's, then the phase's). The caller
+// has taken any phase marker out of the worker's text.
+export const withPhaseMarker = (comment, phase) => comment.replace(/^(<!-- apm:report -->\n)/, `$1${marker(phase)}\n`);
