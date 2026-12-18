@@ -263,6 +263,7 @@ export const panelSchema = z.object({
   // The standby supervisor's last status (apm-flow supervisor say), the engine's watch facts and the report rates per
   // role x provider x model (workflow/lib/engine/watch.mjs).
   narrative: narrativeSchema.nullable().default(null),
+  outbox: z.array(narrativeSchema).default([]),
   watch: watchSchema.default({ at: null, digest: null, facts: [] }),
   models: z.array(modelRateSchema).default([]),
 });
@@ -275,7 +276,7 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, supervisorMode: true, supervisor: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, watch: true, models: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, supervisorMode: true, supervisor: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, outbox: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(), // only the decisions routed to the supervisor (notifySupervisor is not false)

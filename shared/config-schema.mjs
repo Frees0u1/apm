@@ -70,6 +70,7 @@ export const SCHEMA = obj({
   appSlug: str({ scope: "policy", default: "" }),
   agentPrefix: bool({ scope: "repo", default: true }),
   handoverPreflight: bool({ scope: "repo", default: false, doc: "Run the advisory handover preflight experiment" }),
+  skillPreflight: bool({ scope: "repo", default: false, doc: "Add the skill pre-check to the preflight arm of the handover experiment" }),
   promptLayoutExperiment: bool({ scope: "repo", default: false, doc: "Run the stable prompt prefix experiment" }),
   branchPrefix: str({ scope: "repo", default: "agent/issue-", min: 1 }),
   worktreeDir: str({ scope: "repo", default: ".worktrees" }),
