@@ -101,7 +101,28 @@ svg { display: block; flex: none; }
 .card dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font: 400 12px/16px var(--font); }
 .card dt { color: var(--mu); } .card dd { margin: 0; }
 .card .acts { display: flex; gap: 8px; margin-top: 12px; }
+/* Phone: the card fills the screen. It has a Close button and stacked 44 px buttons. */
+.card.full { position: fixed; inset: 0; width: auto !important; z-index: 20; border-radius: 0; box-shadow: none; background: var(--s0); padding: 12px 16px 16px; display: flex; flex-direction: column; left: 0 !important; top: 0 !important; }
+[data-theme="dark"] .card.full { background: var(--s0); }
+.card.full::before { display: none; }
+.card.full .top { min-height: 44px; }
+.card.full .top .av { width: 28px; height: 28px; font-size: 12px; }
+.card.full .title { font: 600 20px/26px var(--font); display: block; -webkit-line-clamp: unset; margin: 16px 0; }
+.card.full dl { font-size: 13px; line-height: 18px; gap: 8px 16px; }
+.card.full .acts { flex-direction: column; margin-top: auto; }
+.card.full .acts .btn { height: 44px; }
+.xbtn { width: 44px; height: 44px; margin-right: -12px; display: grid; place-items: center; border-radius: var(--r-ctl); color: var(--mu); }
 .card.enter { animation: cardin var(--glide-ms) var(--glide); }
+.card.full.enter { animation: fullin var(--glide-ms) var(--glide); }
+@keyframes fullin { from { transform: translateY(100%); } to { transform: none; } }
+.rm .card.full.enter { animation: fadein var(--glide-ms) linear; }
+.card.full.leave { animation: fullout calc(var(--glide-ms) * .65) var(--exit) forwards; }
+@keyframes fullout { to { transform: translateY(100%); } }
+.rm .card.full.leave { animation: fadeout calc(var(--glide-ms) * .65) var(--exit) forwards; }
+.card.leave { animation: cardout calc(var(--glide-ms) * .65) var(--exit) forwards; }
+@keyframes cardout { to { opacity: 0; transform: translateY(6px); } }
+.rm .card.leave { animation: fadeout calc(var(--glide-ms) * .65) var(--exit) forwards; }
+@keyframes fadeout { to { opacity: 0; } }
 @keyframes cardin { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .rm .card.enter { animation: fadein var(--glide-ms) linear; }
 @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
@@ -259,22 +280,28 @@ function openCard(key, animate) {
   const x = f.run, host = btn.closest('.role, .tail');
   btn.classList.add('sel'); btn.setAttribute('aria-expanded', 'true');
   const c = document.createElement('div');
-  c.className = 'card' + (animate ? ' enter' : ''); c.setAttribute('role', 'dialog'); c.setAttribute('aria-label', `Run ${x.id}: ${x.title}`);
-  c.innerHTML = `<div class="top">${av(x)}<span class="rid">${x.id}</span><span class="sp"></span>${pill(x.st)}</div>
+  const full = size === 'compact';
+  c.className = 'card' + (full ? ' full' : '') + (animate ? ' enter' : ''); c.setAttribute('role', 'dialog'); c.setAttribute('aria-label', `Run ${x.id}: ${x.title}`);
+  c.innerHTML = `<div class="top">${av(x)}<span class="rid">${x.id}</span><span class="sp"></span>${pill(x.st)}${full ? '<button class="xbtn" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>' : ''}</div>
     <div class="title">${x.title}</div>
     <dl><dt>Role</dt><dd>${f.slot ? `${f.role}, slot ${f.slot} of ${f.of}` : 'ended, holds no slot'}</dd><dt>Agent</dt><dd class="mono" style="font-size:12px">${x.prov} · ${x.model}</dd><dt>Started</dt><dd>${x.age} ago by ${x.who}</dd></dl>
     <div class="acts"><button class="btn line">Open run</button><button class="btn line">Open conversation</button></div>`;
   host.appendChild(c);
+  if (full) { c.querySelector('.xbtn').addEventListener('click', (e) => { e.stopPropagation(); closeCard(true); }); return; }
   const hr = host.getBoundingClientRect(), br = btn.getBoundingClientRect();
   const w = Math.min(320, hr.width - 24);
   c.style.width = w + 'px';
   let left = br.left - hr.left + br.width / 2 - 28; left = Math.max(12, Math.min(left, hr.width - w - 12));
   c.style.left = left + 'px'; c.style.top = (br.bottom - hr.top + 8) + 'px';
   c.style.setProperty('--caret', (br.left - hr.left + br.width / 2 - left - 5) + 'px');
-  const need = c.getBoundingClientRect().bottom - hr.top; host.style.minHeight = (need + 8) + 'px';
+  /* Only for the static screenshots (open= in the URL): pad the group so the card is in the shot. A live press moves no layout. */
+  if (!animate) { const need = c.getBoundingClientRect().bottom - hr.top; host.style.minHeight = (need + 8) + 'px'; }
 }
-function closeCard() {
-  document.querySelectorAll('.card').forEach((c) => { c.parentElement.style.minHeight = ''; c.remove(); });
+function closeCard(animate) {
+  document.querySelectorAll('.card').forEach((c) => {
+    c.parentElement.style.minHeight = '';
+    if (animate) { c.classList.remove('enter'); c.classList.add('leave'); c.addEventListener('animationend', () => c.remove()); } else c.remove();
+  });
   document.querySelectorAll('.cell.sel').forEach((b) => { b.classList.remove('sel'); b.setAttribute('aria-expanded', 'false'); });
 }
 
@@ -302,10 +329,10 @@ document.getElementById('root').innerHTML = view === 'config' ? renderConfig() :
 if (view !== 'config') {
   document.addEventListener('click', (e) => {
     const b = e.target.closest('.cell.fill');
-    if (b) { b.classList.contains('sel') ? closeCard() : openCard(b.dataset.key, true); return; }
-    if (!e.target.closest('.card')) closeCard();
+    if (b) { b.classList.contains('sel') ? closeCard(true) : openCard(b.dataset.key, true); return; }
+    if (!e.target.closest('.card')) closeCard(true);
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCard(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCard(true); });
   if (q.get('open')) openCard(q.get('open'), false);
 }
 </script>
