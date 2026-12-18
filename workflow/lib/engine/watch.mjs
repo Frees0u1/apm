@@ -20,6 +20,7 @@
 // watch.json { v: 1, at, digest, facts: [{ key, kind, issue, pr, text, since }] }. `digest` changes only when the set of
 // facts changes, so the supervisor's 30-minute check wakes it only when something is new (supervisor-agent.mjs).
 import crypto from "node:crypto";
+import { ignore } from "../../../shared/ignore.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
 import { runtimeGates } from "./admit.mjs";
@@ -189,5 +190,35 @@ export function writeNarrative(dir, { now: running, stuck, needs, by = null }, a
   for (const [k, v] of Object.entries({ now: running, stuck, needs })) if (!String(v ?? "").trim()) throw new Error(`supervisor say needs --${k} <text>`);
   const n = { v: 1, at: new Date(at).toISOString(), by, now: running.trim(), stuck: stuck.trim(), needs: needs.trim(), watch: readWatch(dir).digest ?? null };
   stateOf(dir).doc("narrative").set(n);
+  // The history comes second: a failed append cannot lose the latest status.
+  appendOutbox(dir, n);
   return n;
+}
+
+// Outbox: the newest messages of `supervisor say`, newest first, capped at OUTBOX_KEEP. A missing or malformed doc reads
+// as an empty list, and a malformed entry is dropped. Every entry has the shape of narrativeSchema (shared/panel.ts): a
+// missing or non-string `by` or `watch` reads as null, so the panel always parses.
+export const OUTBOX_KEEP = 50;
+const strOrNull = (v) => (typeof v === "string" ? v : null);
+const messageOf = (m) => (m && typeof m === "object" && typeof m.at === "string" && ["now", "stuck", "needs"].every((k) => typeof m[k] === "string")
+  ? { ...m, by: strOrNull(m.by), watch: strOrNull(m.watch) }
+  : null);
+const messagesOf = (doc) => (doc && doc.v === 1 && Array.isArray(doc.messages) ? doc.messages.map(messageOf).filter(Boolean) : []);
+
+export function readOutbox(dir) {
+  try {
+    return messagesOf(stateOf(dir).doc("supervisor-outbox").get(null));
+  } catch (e) {
+    ignore("an unreadable supervisor outbox reads as empty", e);
+    return [];
+  }
+}
+
+// One locked read-modify-write, so two `say` processes at the same time both keep their message.
+function appendOutbox(dir, message) {
+  try {
+    stateOf(dir).doc("supervisor-outbox").update((cur) => ({ v: 1, messages: [message, ...messagesOf(cur)].slice(0, OUTBOX_KEEP) }));
+  } catch (e) {
+    ignore("the outbox history is best effort; the latest narrative is already stored", e);
+  }
 }
