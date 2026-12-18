@@ -30,7 +30,7 @@ function setup(t) {
 
   let clock = Date.parse("2026-12-14T00:39:00Z");
   const now = () => clock;
-  const config = { ...base, root, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 2 } };
+  const config = { ...base, root, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 2 } } };
   const state = filesState(dir);
   const store = new ConfigStore({ root, slug: "acme/widgets", env: { XDG_CONFIG_HOME: path.join(root, "cfg"), XDG_STATE_HOME: path.join(root, "st") }, now });
 

@@ -6,14 +6,14 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { nodeAt, validateValue } from "../shared/config-schema.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
-import { admit, capacityFor, dependenciesOf, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
+import { admit, capacityFor, dependenciesOf, formatAdmit, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "../workflow/lib/engine/admit.mjs";
 import { balancing } from "../workflow/lib/engine/balancer.mjs";
 import { toPaseo } from "../workflow/lib/engine/models.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
-const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {}, maxImplementers: 2 } };
+const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {}, capacity: { implementer: 2 } } };
 const ok = () => ({ available: true, detail: "ok" });
 const ctxOf = (extra = {}) => ({ config, active: {}, activeRuns: [], providerStatus: ok, deferred: new Map(), held: [], issue: { labels: [], body: "" }, openIssues: new Set(), plan: { ok: true }, ...extra });
 
@@ -106,10 +106,12 @@ test("models: APM words map to Paseo ids (spike S4)", () => {
   assert.match(museDefault.notes[0], /default thinking/);
 });
 
-test("capacity per role comes from dispatch.capacity, then maxImplementers and the kit defaults", () => {
-  assert.equal(capacityFor({ dispatch: { capacity: { verifier: 7 }, maxImplementers: 2 } }, "verifier"), 7);
-  assert.equal(capacityFor({ dispatch: { maxImplementers: 2 } }, "implementer"), 2);
-  assert.equal(capacityFor({ dispatch: { capacity: { implementer: 1 }, maxImplementers: 2 } }, "implementer"), 1);
+test("capacity per role comes from dispatch.capacity, then the kit defaults", () => {
+  assert.equal(capacityFor({ dispatch: { capacity: { verifier: 7 } } }, "verifier"), 7);
+  assert.equal(capacityFor({ dispatch: {} }, "implementer"), 5);
+  assert.equal(capacityFor({ dispatch: { maxImplementers: 2 } }, "implementer"), 5, "the removed key is not read");
+  assert.equal(capacityFor({ dispatch: { capacity: { implementer: 1 } } }, "implementer"), 1);
+  assert.equal(maxOpenIssuesFor({ dispatch: { capacity: { implementer: 3 } } }), 6);
   assert.equal(capacityFor({ dispatch: {} }, "setup"), 1);
   const d = admit({ role: "verifier", issue: 1, pr: 2 }, ctxOf({ config: { ...config, dispatch: { ...config.dispatch, capacity: { verifier: 1 } } }, active: { verifier: 1 } }));
   assert.match(d.reasons.join(), /capacity: 1 of 1 verifier/);

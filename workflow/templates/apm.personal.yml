@@ -10,7 +10,7 @@
 #   providers: [agy, claude]
 #   roles: { planner: [claude, agy], implementer: [agy, claude], reviewer: [claude] }
 #   permissionMode: auto
-#   maxImplementers: 3
+#   capacity: { implementer: 3 }
 # quota:
 #   enabled: true
 #   pausePercent: 90
@@ -37,7 +37,7 @@
 # dispatch:
 #   provider: claude
 #   providers: [claude]
-#   maxImplementers: 2
+#   capacity: { implementer: 2 }
 # review:
 #   providers: [claude]
 #   maxReviewers: 1

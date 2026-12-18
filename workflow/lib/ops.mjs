@@ -4,7 +4,8 @@ import { branchFor, issueFromBranch, marker, queueOrder, PR_STATES, STATES, tick
 import { backlogOf } from "./status.mjs";
 import { syncVerdict } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
-import { quotaRejection, strictQuotaRejection } from "./engine/recovery.mjs";
+import { capacityFor } from "./engine/admit.mjs";
+import { quotaRejection,strictQuotaRejection } from "./engine/recovery.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { appendEvent } from "./engine/store.mjs";
 
@@ -215,7 +216,7 @@ export function pool(config, gh, budget) {
   const line = (i, extra = "") => `#${i.number} ${i.title}${extra}${sizeMark(i, config.labels)}`;
   const picks = [...queue.ready.map((r) => line(r.issue)), ...queue.waiting.map((w) => line(w.issue, ` (waiting on ${w.on.map((n) => `#${n}`).join(", ")})`))];
   const ready = queue.ready.length;
-  const cap = config.dispatch.maxImplementers;
+  const cap = capacityFor(config, "implementer");
   const working = issues.filter((i) => names(i).includes("Working")).length;
   const free = Math.max(0, cap - working);
   const notes = [`capacity: ${free} of ${cap} free (${working} Working)`];

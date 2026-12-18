@@ -23,10 +23,10 @@ const repo = () => {
 };
 
 test("config: the personal file merges mappings key by key and replaces lists and values", () => {
-  const base = { report: { language: "en" }, dispatch: { provider: "claude", maxImplementers: 5 }, notify: ["a"], labels: [{ name: "x" }] };
-  assert.deepEqual(overlay(base, { dispatch: { maxImplementers: 2 }, notify: [], report: { language: "zh-CN" } }), {
+  const base = { report: { language: "en" }, dispatch: { provider: "claude", maxOpenIssues: 5 }, notify: ["a"], labels: [{ name: "x" }] };
+  assert.deepEqual(overlay(base, { dispatch: { maxOpenIssues: 2 }, notify: [], report: { language: "zh-CN" } }), {
     report: { language: "zh-CN" },
-    dispatch: { provider: "claude", maxImplementers: 2 },
+    dispatch: { provider: "claude", maxOpenIssues: 2 },
     notify: [],
     labels: [{ name: "x" }],
   });
@@ -57,8 +57,10 @@ test("config: the repository config with the active local profile; a worktree sh
   assert.equal(t.report.language, "zh-CN", "a worktree uses the same local profile");
   assert.equal(t.files.example, path.join(tree, EXAMPLE_PATH));
 
-  fs.writeFileSync(store.profileFile("default"), "dispatch: {maxImplementers: 0}\n");
-  assert.throws(() => loadConfig(root), /\.github\/apm\.example\.yml \+ profile default is invalid:\n- profile default: dispatch\.maxImplementers: at least 1/);
+  fs.writeFileSync(store.profileFile("default"), "dispatch: {capacity: {implementer: 0}}\n");
+  assert.throws(() => loadConfig(root), /\.github\/apm\.example\.yml \+ profile default is invalid:\n- dispatch\.capacity\.implementer: a whole number of at least 1/);
+  fs.writeFileSync(store.profileFile("default"), "dispatch: {maxImplementers: 2}\n");
+  assert.throws(() => loadConfig(root), /profile default is invalid:\n- profile default: dispatch\.maxImplementers: removed; run `apm-flow migrate`/);
 });
 
 test("init: writes the shared example and creates and activates your local profile; never replaces it", () => {

@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { resolveConfig } from "../workflow/lib/config/resolve.mjs";
+import { upgradeProfiles } from "../workflow/lib/config/upgrade.mjs";
+import { applyCapacity, capacityIsEmpty, formatCapacity, planCapacity } from "../workflow/lib/config/migrate-capacity.mjs";
+import { migrate } from "../workflow/lib/config/commands.mjs";
+import { validateConfig } from "../workflow/lib/config.mjs";
+import { capacityFor, maxOpenIssuesFor } from "../workflow/lib/engine/admit.mjs";
+
+const NOW = Date.parse("2026-12-18T10:00:00Z");
+const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
+
+// A valid repository config: the kit's template.
+const TEMPLATE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]");
+const CAP = "capacity:\n    implementer: 5\n";
+const withOldKey = (value) => TEMPLATE.replace(CAP, `maxImplementers: ${value}\n`);
+
+function setup({ example = TEMPLATE } = {}) {
+  const root = tmp("apm-cap-repo-");
+  fs.mkdirSync(path.join(root, ".github"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), example);
+  const env = { APM_CONFIG_HOME: tmp("apm-cap-home-"), XDG_STATE_HOME: tmp("apm-cap-state-"), HOME: "/nonexistent" };
+  const store = new ConfigStore({ root, slug: "acme/widgets", env, now: () => NOW });
+  fs.mkdirSync(store.profilesDir, { recursive: true });
+  return { root, store };
+}
+const profile = (store, name, text) => fs.writeFileSync(store.profileFile(name), text);
+const read = (file) => fs.readFileSync(file, "utf8");
+// loadConfig for this fixture's store: the layers and the validation, as loadConfig runs them.
+function loadConfig(store) {
+  const r = resolveConfig(store, { includeKit: false });
+  const errors = [...r.errors, ...validateConfig(r.config).errors];
+  if (errors.length) throw new Error(`invalid:\n- ${errors.join("\n- ")}`);
+  return validateConfig(r.config).config;
+}
+
+test("capacity: every layer and runtime entry with dispatch.maxImplementers is an error that names apm-flow migrate", () => {
+  const { store } = setup({ example: withOldKey(3) });
+  profile(store, "p", "dispatch:\n  maxImplementers: 2\n");
+  const profileErrors = resolveConfig(store, { profile: "p", runtime: false }).errors;
+  assert.ok(profileErrors.some((e) => /^profile p: dispatch\.maxImplementers: removed; run `apm-flow migrate`/.test(e)), profileErrors.join());
+  assert.match(validateConfig({ maintainers: ["alice"], dispatch: { maxImplementers: 3 } }).errors.join(), /apm-flow migrate/, "the merged config (the repository layer) is refused");
+  assert.throws(() => store.writeProfileText("q", "dispatch:\n  maxImplementers: 2\n", { by: "alice" }), /apm-flow migrate/);
+  assert.throws(() => store.editProfile("p", "dispatch.maxImplementers", 2, { by: "alice" }), /apm-flow migrate/);
+  assert.throws(() => store.addRuntime({ kind: "override", key: "dispatch.maxImplementers", value: 1, reason: "x", by: "alice" }), /apm-flow migrate/);
+  // A runtime override already on disk makes the resolved config invalid.
+  fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries: [{ id: "o1", kind: "override", at: "2026-12-18T09:00:00Z", by: "alice", key: "dispatch.maxImplementers", value: 1 }] }));
+  store.use("p", "alice");
+  assert.ok(resolveConfig(store).errors.some((e) => /^runtime o1: dispatch\.maxImplementers: removed; run `apm-flow migrate`/.test(e)));
+  assert.throws(() => loadConfig(store), /apm-flow migrate/);
+});
+
+test("capacity: a profile that sets only capacity.implementer sets the cap everywhere; the default is 5 and other roles keep theirs", () => {
+  const { store } = setup();
+  profile(store, "p", "dispatch:\n  capacity:\n    verifier: 7\n");
+  store.use("p", "alice");
+  const kit = loadConfig(store);
+  assert.equal(kit.dispatch.capacity.implementer, 5, "the kit default merges per key with the profile's map");
+  assert.equal(kit.dispatch.capacity.verifier, 7);
+  assert.equal(capacityFor(kit, "implementer"), 5);
+  profile(store, "p", "dispatch:\n  capacity:\n    implementer: 3\n");
+  const cfg = loadConfig(store);
+  assert.equal(capacityFor(cfg, "implementer"), 3);
+  assert.equal(maxOpenIssuesFor(cfg), 6);
+  assert.equal(capacityFor(cfg, "planner"), 2);
+});
+
+test("capacity: loading a config never removes the old key (upgradeProfiles leaves it for migrate)", () => {
+  const { store } = setup();
+  profile(store, "p", "dispatch:\n  maxImplementers: 2\n");
+  store.use("p", "alice");
+  assert.deepEqual(upgradeProfiles(store, NOW), []);
+  assert.throws(() => loadConfig(store), /apm-flow migrate/);
+  assert.match(read(store.profileFile("p")), /maxImplementers: 2/);
+});
+
+test("capacity migrate: moves the value when the new key is unset, drops the old key when it is set, keeps comments and a backup, and is idempotent", () => {
+  const { root, store } = setup({ example: withOldKey("4 # four") });
+  profile(store, "moved", "# mine\ndispatch:\n  provider: claude\n  maxImplementers: 2 # two\nreport:\n  language: zh-CN\n");
+  profile(store, "dropped", "dispatch:\n  maxImplementers: 9\n  capacity:\n    implementer: 3\n");
+  profile(store, "clean", "dispatch:\n  capacity:\n    implementer: 1\n");
+  store.use("moved", "alice");
+  store.addRuntime({ kind: "pause", reason: "away", by: "alice" });
+  fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries: [{ id: "o1", kind: "override", at: "2026-12-18T09:00:00Z", by: "alice", key: "dispatch.maxImplementers", value: 1 }, { id: "p1", kind: "pause", at: "2026-12-18T09:00:00Z", by: "alice" }] }));
+  const plan = planCapacity(store);
+  assert.deepEqual(plan.files.map((f) => [path.basename(f.file), f.action]).sort(), [["apm.example.yml", "move"], ["dropped.yml", "drop"], ["moved.yml", "move"]]);
+  assert.deepEqual(plan.runtime, [{ id: "o1", value: 1 }]);
+  assert.match(formatCapacity(plan), /would move dispatch\.maxImplementers to dispatch\.capacity\.implementer in profile moved\.yml/);
+  // A dry run writes nothing.
+  assert.match(read(store.profileFile("moved")), /maxImplementers: 2/);
+
+  const done = applyCapacity(store, { now: () => NOW, by: "alice" });
+  assert.deepEqual(done, { files: 3, runtime: 1 });
+  const moved = read(store.profileFile("moved"));
+  assert.match(moved, /# mine/);
+  assert.match(moved, /implementer: 2 # two/, "the value's comment moves with it");
+  assert.doesNotMatch(moved, /maxImplementers/);
+  assert.doesNotMatch(read(store.profileFile("dropped")), /maxImplementers/);
+  assert.match(read(store.profileFile("dropped")), /implementer: 3/, "the set new key wins");
+  assert.equal(read(store.profileFile("clean")), "dispatch:\n  capacity:\n    implementer: 1\n");
+  assert.doesNotMatch(read(path.join(root, ".github", "apm.example.yml")), /maxImplementers/);
+  assert.match(read(path.join(root, ".github", "apm.example.yml")), /implementer: 4/);
+  const backups = fs.readdirSync(store.profilesDir).filter((f) => f.includes(".bak-"));
+  assert.deepEqual(backups.map((f) => f.split(".yml")[0]).sort(), ["dropped", "moved"]);
+  assert.match(read(path.join(store.profilesDir, backups.find((f) => f.startsWith("moved")))), /maxImplementers: 2 # two/);
+  assert.deepEqual(store.runtime().map((e) => e.id), ["p1"], "only the stale override is dropped");
+  assert.equal(resolveConfig(store).errors.length, 0);
+  assert.equal(loadConfig(store).dispatch.capacity.implementer, 2);
+
+  assert.equal(capacityIsEmpty(planCapacity(store)), true);
+  assert.deepEqual(applyCapacity(store, { now: () => NOW, by: "alice" }), { files: 0, runtime: 0 });
+});
+
+test("capacity migrate: apm-flow migrate lists the step in the dry run and applies it with --apply", () => {
+  const { store } = setup();
+  profile(store, "p", "dispatch:\n  maxImplementers: 2\n");
+  store.use("p", "alice");
+  const ghFor = () => null;
+  const dry = migrate(store, { ghFor, by: "alice" });
+  assert.match(dry.out, /acme\/widgets: would move dispatch\.maxImplementers to dispatch\.capacity\.implementer in profile p\.yml/);
+  assert.match(read(store.profileFile("p")), /maxImplementers/);
+  store.addRuntime({ kind: "pause", reason: "away", by: "alice" });
+  const applied = migrate(store, { ghFor, apply: true, by: "alice" });
+  assert.match(applied.out, /move dispatch\.maxImplementers to dispatch\.capacity\.implementer in profile p\.yml/);
+  assert.match(read(store.profileFile("p")), /implementer: 2/);
+  assert.match(migrate(store, { ghFor, by: "alice" }).out, /nothing to migrate for the implementer cap/);
+});
