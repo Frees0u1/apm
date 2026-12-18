@@ -16,12 +16,14 @@ import {
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 import { Banner, Btn, IconButton, MONO, Press, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
-import { exitTo, reduced, spring, springTo, useAnimatedValue, useCountPop, useEnter, useMeter } from "./motion";
+import { exitTo, reduced, spring, springTo, useAnimatedValue, useCountPop, useMeter, usePresence, useRowMotion } from "./motion";
 import { optical, radius, space, type } from "./tokens";
 
 export type ReplayProps = {
   range: string; events: ReplayEvent[]; now: number; at: number; playing: boolean; speed: number;
   onScrub(at: number): void; onPlay(): void; onSpeed(): void; onNext(): void; onNow(): void; onRange(): void;
+  // The console's controls are not pressable (the live tab, until the replay lands).
+  disabled?: boolean;
 };
 
 // The factory floor: dark steel, a hazard yellow for what needs you, kraft crates. The kit's tokens take the nearest
@@ -39,6 +41,7 @@ const FACTORY_C: C = {
 };
 const toneColor = (t: Tone) => (t === "ok" ? F.ok : t === "warn" ? F.warn : t === "danger" ? F.danger : F.steel);
 const useNativeDriver = Platform.OS !== "web";
+const NOOP = () => {};
 const SLAT = 10; // px between two slats of a belt
 const LOG_W = 280; // the log beside the line on wide
 // A spring leg ends once it is within half a pixel, not at Animated's default rest (0.001 px), which would hold the
@@ -78,7 +81,7 @@ function Line(p: { data: LineData | null; loading: boolean; error: string | null
         {live ? <ModeTag lamp={F.ok} label="Live" />
           : <ModeTag lamp={F.hazard} label={`Replay · ${atEvent?.clock ?? "start"}`} onNow={p.replay.onNow} />}
       </View>
-      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} loading={p.loading} error={!!p.error} />
+      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} loading={p.loading} error={!!p.error && !p.data} />
       {p.error ? <View style={{ paddingHorizontal: space[4], paddingBottom: space[2] }}><Banner text="Couldn't read the engine's records" detail={p.error} onRetry={p.onRetry} /></View> : null}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
@@ -359,7 +362,9 @@ function HandBack({ g, from, to }: { g: Geometry; from: Station; to: Station }) 
 
 // The crate at its station with its robots on it, on the lane's translateY.
 function CrateRider({ g, crate: c, y, freshRobots, onOpen }: { g: Geometry; crate: Crate; y: Animated.Value; freshRobots: ReadonlySet<string>; onOpen(): void }) {
-  const { shown: riders, hidden } = visibleAgents(c.agents);
+  const { shown: now, hidden } = visibleAgents(c.agents);
+  // A robot that left the crate stays on it until its fade-out ends; nothing leaves on the first render.
+  const { shown: riders, gone } = usePresence(now, (a) => a.id, false);
   const label = [`#${c.issue} ${c.title}`, `at ${c.station}`, ...(c.prs.length ? [`PR ${c.prs.join(", ")}`] : []), ...c.agents.map((a) => `${agentWho(a, `#${c.issue}`)}, ${stateWord(a)}`),
     ...(c.waitsOnYou ? ["waits on you"] : []), ...(c.paused ? ["waiting for quota"] : [])].join("; ");
   const riderH = Math.round(12 + 1.18 * g.robot);
@@ -367,8 +372,8 @@ function CrateRider({ g, crate: c, y, freshRobots, onOpen }: { g: Geometry; crat
   const body = (
     <View style={{ width: g.crateW, height: riderH + g.crateH }}>
       <View style={{ height: riderH, flexDirection: "row", alignItems: "flex-end", justifyContent: "center" }}>
-        {riders.map((a, n) => <Rider key={a.id} agent={a} size={g.robot} paused={!!c.paused} fresh={freshRobots.has(`${c.issue}/${a.id}`)} overlap={n > 0} />)}
-        {c.waitsOnYou && !riders.length ? <HoldTag /> : null}
+        {riders.map((e, n) => <Rider key={e.key} agent={e.item} size={g.robot} paused={!!c.paused} fresh={freshRobots.has(`${c.issue}/${e.key}`)} leaving={e.leaving} onGone={() => gone(e.key)} overlap={n > 0} />)}
+        {c.waitsOnYou && !now.length ? <HoldTag /> : null}
       </View>
       <CrateBox g={g} label={`#${c.issue}`} sub={c.prs.length ? `${c.prs[c.prs.length - 1]}${c.prs.length > 1 ? ` +${c.prs.length - 1}` : ""}` : null} />
       {hidden.length ? <Chip text={`+${hidden.length}`} style={{ position: "absolute", right: -6, top: riderH - 10 }} /> : null}
@@ -376,7 +381,7 @@ function CrateRider({ g, crate: c, y, freshRobots, onOpen }: { g: Geometry; crat
       {c.paused ? <View style={{ position: "absolute", left: -6, top: riderH - 10, width: 18, height: 18, borderRadius: 9, backgroundColor: F.panel, borderWidth: 1, borderColor: F.warn, alignItems: "center", justifyContent: "center" }}>
         <Icon name="Hourglass" size={10} color={F.warn} />
       </View> : null}
-      {c.waitsOnYou && riders.length ? <View style={{ position: "absolute", left: -4, top: riderH - 8 }}><HoldTag small /></View> : null}
+      {c.waitsOnYou && now.length ? <View style={{ position: "absolute", left: -4, top: riderH - 8 }}><HoldTag small /></View> : null}
     </View>
   );
   return (
@@ -464,12 +469,13 @@ function Chip({ text, style }: { text: string; style: object }) {
   );
 }
 
-// A robot that just stepped onto the crate rises onto it (`glide`); one already there stands still.
-function Rider({ agent, size, paused, fresh, overlap }: { agent: CardAgent; size: number; paused: boolean; fresh: boolean; overlap: boolean }) {
+// A robot that just stepped onto the crate rises onto it (`glide`); one already there stands still; one that left fades
+// out on the exit curve and is then removed (reduce motion keeps only the fade).
+function Rider({ agent, size, paused, fresh, leaving, onGone, overlap }: { agent: CardAgent; size: number; paused: boolean; fresh: boolean; leaving: boolean; onGone(): void; overlap: boolean }) {
   const { reduceMotion } = useUi();
-  const e = useEnter(true, { appear: fresh, reduceMotion, distance: 10 });
+  const style = useRowMotion({ leaving, fresh, reduceMotion, onGone, onSettled: NOOP });
   return (
-    <Animated.View style={[e.style, { marginLeft: overlap ? -6 : 0 }]}>
+    <Animated.View pointerEvents={leaving ? "none" : "auto"} style={[style, { marginLeft: overlap ? -6 : 0 }]}>
       <View style={{ opacity: paused && agent.status !== "attention" ? 0.55 : 1 }}><Robot agent={agent} size={size} /></View>
     </Animated.View>
   );
@@ -547,7 +553,7 @@ function ReplayBar(p: ReplayProps) {
   return (
     <View style={{ borderTopWidth: 1, borderColor: F.edge, backgroundColor: F.panel, paddingHorizontal: space[4], paddingTop: space[2], paddingBottom: compact ? space[4] : space[3], gap: space[2] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Btn kind="secondary" label={p.range} iconRight="ChevronDown" a11y={`Range: ${p.range}`} onPress={p.onRange} />
+        <Btn kind="secondary" label={p.range} iconRight="ChevronDown" a11y={`Range: ${p.range}`} disabled={p.disabled} onPress={p.onRange} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ textAlign: "right", fontSize: type.meta.fontSize, color: live ? F.muted : F.text, fontFamily: MONO }}>
             {live ? "Now" : event ? `${event.clock} · ${event.what}` : "Start"}
@@ -555,16 +561,16 @@ function ReplayBar(p: ReplayProps) {
         </View>
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? optical : space[2] }}>
-        <IconButton icon={p.playing ? "Pause" : "Play"} label={p.playing ? "Pause" : "Play"} onPress={p.onPlay} pressed={p.playing} />
+        <IconButton icon={p.playing ? "Pause" : "Play"} label={p.playing ? "Pause" : "Play"} onPress={p.onPlay} pressed={p.playing} disabled={p.disabled} />
         <View style={{ flex: 1, height: 32, justifyContent: "center", marginHorizontal: space[2] }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-          accessibilityRole="adjustable" accessibilityLabel="History" aria-valuetext={live ? "Now" : event?.clock ?? "Start"}>
+          accessibilityRole="adjustable" accessibilityLabel="History" aria-valuetext={live ? "Now" : event?.clock ?? "Start"} aria-disabled={p.disabled}>
           {x.map((at, n) => {
             const to = n + 1 < x.length ? x[n + 1] : 1;
             return <View key={n} style={{ position: "absolute", left: at * width, width: (to - at) * width, height: 0, borderTopWidth: 2, borderStyle: broken[n] ? "dashed" : "solid", borderColor: F.edge }} />;
           })}
           <Animated.View pointerEvents="none" style={{ position: "absolute", left: 0, width: 1, height: 2, backgroundColor: F.hazard, transformOrigin: "0% 50%", transform: [{ scaleX: k.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(1, width)] }) }] }} />
           {p.events.map((e, n) => (
-            <Press key={n} accessibilityRole="button" accessibilityLabel={`${e.clock} · ${e.what}`} title={`${e.clock} · ${e.what}`} hover={false} hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
+            <Press key={n} accessibilityRole="button" accessibilityLabel={`${e.clock} · ${e.what}`} title={`${e.clock} · ${e.what}`} hover={false} disabled={p.disabled} hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
               onPress={() => p.onScrub(e.at)} style={{ position: "absolute", left: x[n] * width - 4, width: 8, height: 16, alignItems: "center", justifyContent: "center" }}>
               <View style={{ width: 2, height: 10, borderRadius: radius.control, backgroundColor: n <= i || live ? F.text : F.steel }} />
             </Press>
@@ -573,9 +579,9 @@ function ReplayBar(p: ReplayProps) {
           <Animated.View pointerEvents="none" style={{ position: "absolute", left: -8, width: 16, height: 16, borderRadius: radius.control - optical, borderWidth: 2, borderColor: F.panel, backgroundColor: F.hazard,
             transform: [{ translateX: k.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(1, width)] }) }] }} />
         </View>
-        <IconButton icon="SkipForward" label="Next event" onPress={p.onNext} />
-        <Btn kind="quiet" label={`${p.speed}×`} a11y={`Speed ${p.speed} times`} onPress={p.onSpeed} />
-        {compact ? null : <Btn kind="secondary" label="Now" icon="Radio" a11y="Back to now" disabled={live} onPress={p.onNow} />}
+        <IconButton icon="SkipForward" label="Next event" onPress={p.onNext} disabled={p.disabled} />
+        <Btn kind="quiet" label={`${p.speed}×`} a11y={`Speed ${p.speed} times`} disabled={p.disabled} onPress={p.onSpeed} />
+        {compact ? null : <Btn kind="secondary" label="Now" icon="Radio" a11y="Back to now" disabled={live || p.disabled} onPress={p.onNow} />}
       </View>
     </View>
   );

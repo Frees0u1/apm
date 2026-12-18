@@ -32,9 +32,10 @@ const height = args.height ? Number(args.height) : null;
 const openText = args.open ?? null;
 // --scenarios loading,login,empty,error,onboarding,signedout renders those states instead of the happy path (files are <scenario>-<view>-...).
 const scenarios = list(args.scenarios, "");
-// The agents view is the Agents tab prototype (agents-harness.tsx), one picture per --states entry (default all),
-// named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own, not a tab of the board.
-const AGENT_STATES = ["live", "engine", "replay", "crowded", "many", "empty", "loading", "error"];
+// The agents view is the Agents tab container (agents-harness.tsx) on fake RPCs, one picture per --states entry (default
+// all), named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own; the board's other
+// views show the tab in their tab bar.
+const AGENT_STATES = ["live", "engine", "crowded", "many", "empty", "loading", "error", "stale"];
 const agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
 const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");
 if (agentStates.length && args.ref) { console.error("--views agents renders this checkout only; leave out --ref."); process.exit(1); }

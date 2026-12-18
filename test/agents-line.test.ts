@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arrivals, bandTop, crateTop, eventAt, handBacks, laneOrder, lanes, lineGeometry, queueCounts, stampAt, trackStops, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { arrivals, bandTop, crateTop, eventAt, handBacks, laneOrder, lanes, lineGeometry, queueCounts, replayEvents, stampAt, trackStops, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import type { AgentStatus, CardAgent } from "../shared/agents.ts";
 
 const agent = (id: string, status: AgentStatus = "running"): CardAgent =>
@@ -77,4 +78,21 @@ test("the scrubber caps a long quiet gap and marks it broken; now sits at the ri
   assert.deepEqual(x, [0, 0.25, 0.75]);
   assert.deepEqual(broken, [false, true, false]);
   assert.deepEqual(trackStops([], 5, 20), { x: [], broken: [] });
+});
+
+test("line events become replay events oldest first; an unreadable time is dropped", () => {
+  const ev = (at: string, text: string) => ({ at, kind: "k", issue: null, pr: null, role: null, station: null, run: null, outcome: null, provider: null, text });
+  const out = replayEvents([ev("2026-12-11T10:00:00Z", "b"), ev("nonsense", "x"), ev("2026-12-11T09:00:00Z", "a"), ev("2026-12-11T10:00:00Z", "c")]);
+  assert.deepEqual(out.map((e) => [e.at, e.what]), [[Date.parse("2026-12-11T09:00:00Z"), "a"], [Date.parse("2026-12-11T10:00:00Z"), "b"], [Date.parse("2026-12-11T10:00:00Z"), "c"]]);
+  assert.match(out[0].clock, /^\d\d:\d\d$/);
+  assert.deepEqual(replayEvents([]), []);
+});
+
+test("a robot that leaves a crate stays on it, leaving, until its exit ends; none leaves on the first render", () => {
+  const key = (a: CardAgent) => a.id;
+  const first = mergePresence([], [agent("a"), agent("b")], key, false);
+  assert.deepEqual(first.map((e) => e.leaving), [false, false]);
+  const next = mergePresence(first, [agent("a")], key, true);
+  assert.deepEqual(next.map((e) => [e.key, e.leaving]), [["a", false], ["b", true]]);
+  assert.deepEqual(dropLeaving(next, "b").map((e) => e.key), ["a"]);
 });

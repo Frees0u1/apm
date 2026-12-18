@@ -51,7 +51,7 @@ Press the toolbar's **APM** segment to open the APM panel ([design.md section 9]
 - **Providers, Runtime, Capacity:** Paseo usage (`usage.json`) with Pause/Resume; active pauses, holds, deferrals, and rules; per-role capacity meters with overrides marked.
 - **Supervisor, Relayed, Recent activity:** The supervisor's plain-language status (**Now**, **Stuck**, **Needs you**, from `apm-flow supervisor say`) and watch facts, each row opening on a press to show its full text and details and closing on a second press; recent `apm-flow say` relays; and newest webhook deliveries when Live updates is on.
 
-**Agents line RPCs.** The board server reads the Agents line through two typed RPCs. Both call the read-only `apm-flow engine line` in the checkout of the repository. They parse the output with the schemas in `shared/agents-line.ts`. A repository that is not in the board settings is refused. A CLI error, for example a bad time, goes to the caller. The RPCs have no UI yet.
+**Agents line RPCs.** The board server reads the Agents line through two typed RPCs. Both call the read-only `apm-flow engine line` in the checkout of the repository. They parse the output with the schemas in `shared/agents-line.ts`. A repository that is not in the board settings is refused. A CLI error, for example a bad time, goes to the caller. The **Agents** tab reads them (see "Agents tab").
 - `apm.line.at` takes `repo` and `at` (an ISO time). It returns the line at that time (`LineData`) with `at`, `range` and `truncated`.
 - `apm.line.events` takes `repo` and one range. It returns `{ events, range, truncated }`, oldest first. **Today** is `since` (the client's local midnight as an ISO time). **An issue's life** is `issue`. **Since a merge** is `sinceMerge` (the number of a merged PR). `since`, `issue` and `sinceMerge` map to `--since`, `--issue` and `--since-merge`.
 
@@ -193,6 +193,23 @@ On the **Needs you** hand-back card (an `ask` with `context.role` `handback`), t
   <source media="(prefers-color-scheme: light)" srcset="design/avatars-wide-light.png">
   <img alt="APM agent avatars by provider (Claude, Codex, AGY) and role badges in an earlier board layout and the Agents sheet" src="design/avatars-wide-light.png">
 </picture>
+
+### Agents tab
+
+The **Agents** tab, after **APM**, shows the production line of the repository that the title selects. It does not have a repository picker. Each work item is a crate on a lane. The crate moves down through the five stations (plan, implement, verify, review, merge). A robot on the crate is an agent that works on it. The tab always uses its own dark theme.
+
+The tab reads `apm.line.at` for now and `apm.line.events` for Today. It reads both again each time the engine status for the repository changes. It reads nothing while another tab is shown. A robot that leaves a crate fades out, and a robot that arrives rises onto it. With reduce motion, only the fade stays.
+
+The tab shows these states:
+
+- **Loading**: the first read is not finished.
+- **Error**: no line could be read. The banner gives the cause, and **Retry** reads again.
+- **Failed refresh**: the line that was read last stays on screen, and the banner shows over it.
+- **Empty**: the line shows **No work on the line**.
+- **Engine paused**: the belts stop.
+- **Many items**: when the lanes do not fit, the items that have no robot and do not wait for you fold into one queue lane.
+
+The Log (wide screens) and the track show the events of Today. The range button, **Play**, the scrubber, **Next event** and the speed button are not active yet. They show as disabled.
 
 ### Agent statistics
 

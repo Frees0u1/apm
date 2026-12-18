@@ -4,11 +4,11 @@
 // passed keeps a stamp, so a lane read top to bottom is the item's lifecycle and its hand-offs between roles. Pure:
 // sizes, where a crate stands, the order of the lanes and the queue, the hand-backs, what is new between two frames and
 // the replay track, so the view only animates between places this module computes, and the tests cover them.
-import { STATIONS, type Crate, type LineData, type ReplayEvent, type Station, type Stamp } from "../shared/agents-line.ts";
+import { STATIONS, type Crate, type LineData, type LineEvent, type ReplayEvent, type Station, type Stamp } from "../shared/agents-line.ts";
 
 // The line's data types and their schemas live in shared/agents-line.ts (the board RPCs parse with them).
 export { STATIONS };
-export type { Crate, EngineHead, LineData, ReplayEvent, Stamp, Station, StationState, Tone } from "../shared/agents-line.ts";
+export type { Crate, EngineHead, LineData, LineEvent, ReplayEvent, Stamp, Station, StationState, Tone } from "../shared/agents-line.ts";
 export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement: "Implement", verify: "Verify", review: "Review", merge: "Merge" };
 
 /* ---------- Geometry ---------- */
@@ -100,6 +100,18 @@ export function arrivals(prev: LineData | null, next: LineData): Arrivals {
 }
 
 /* ---------- Replay ---------- */
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+// The replay track's events from the engine's: oldest first (a stable sort, so events at one time keep their order),
+// `at` in epoch ms, `clock` the local HH:MM, `what` the engine's text. An event with an unreadable time is dropped.
+export function replayEvents(events: readonly LineEvent[]): ReplayEvent[] {
+  return events
+    .map((e) => ({ at: Date.parse(e.at), what: e.text }))
+    .filter((e) => !Number.isNaN(e.at))
+    .sort((a, b) => a.at - b.at)
+    .map((e) => { const d = new Date(e.at); return { at: e.at, clock: `${two(d.getHours())}:${two(d.getMinutes())}`, what: e.what }; });
+}
 
 // The index of the last event at or before `at`, or -1 before the first.
 export function eventAt(events: readonly ReplayEvent[], at: number): number {
