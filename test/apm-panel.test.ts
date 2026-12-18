@@ -652,7 +652,10 @@ test("holds: splitHolds, holdWho and holdRelease read what the hold records (#96
   const signal = runtimeEntrySchema.parse({ ...base, pr: 930, title: "T", decision: "d-245", release: { signal: "pr-merged", target: 951, since: iso(0) } });
   assert.equal(holdWho(signal), "by supervisor after decision d-245");
   assert.equal(holdRelease(signal, now), "Releasing lets the engine start work on PR #930 again. Lifts itself when pr-merged #951.");
-  assert.match(holdRelease({ ...base, issue: 4, until: "2026-12-18T14:00:00Z" }, now), /^Releasing lets the engine start work on #4 again\. Lifts itself until /);
+  const until = "2026-12-18T14:00:00Z";
+  assert.equal(holdRelease({ ...base, issue: 4, until }, now), `Releasing lets the engine start work on #4 again. Lifts itself at ${clock(until, now)}.`);
+  // A closing hold never resumes on its own, so its waitFor is not offered as a condition.
+  assert.equal(holdRelease({ ...base, issue: 4, paused: true, closing: true, waitFor: [7] }, now), "Releasing lets the engine start work on #4 again. No release condition recorded.");
   assert.equal(holdRelease({ ...base, issue: 4, paused: true, waitFor: [7, 8] }, now), "Releasing lets the engine start work on #4 again. Resumes when #7, #8 completes.");
   assert.equal(holdRelease({ ...base, issue: 4 }, now), "Releasing lets the engine start work on #4 again. No release condition recorded.");
   assert.equal(holdWho({ ...base, issue: 4 }), "by supervisor");
