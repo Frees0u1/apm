@@ -196,24 +196,28 @@ export function writeNarrative(dir, { now: running, stuck, needs, by = null }, a
 }
 
 // Outbox: the newest messages of `supervisor say`, newest first, capped at OUTBOX_KEEP. A missing or malformed doc reads
-// as an empty list, and a malformed entry is dropped.
+// as an empty list, and a malformed entry is dropped. Every entry has the shape of narrativeSchema (shared/panel.ts): a
+// missing or non-string `by` or `watch` reads as null, so the panel always parses.
 export const OUTBOX_KEEP = 50;
-const validMessage = (m) => !!m && typeof m === "object" && typeof m.at === "string" && ["now", "stuck", "needs"].every((k) => typeof m[k] === "string");
+const strOrNull = (v) => (typeof v === "string" ? v : null);
+const messageOf = (m) => (m && typeof m === "object" && typeof m.at === "string" && ["now", "stuck", "needs"].every((k) => typeof m[k] === "string")
+  ? { ...m, by: strOrNull(m.by), watch: strOrNull(m.watch) }
+  : null);
+const messagesOf = (doc) => (doc && doc.v === 1 && Array.isArray(doc.messages) ? doc.messages.map(messageOf).filter(Boolean) : []);
 
 export function readOutbox(dir) {
   try {
-    const doc = stateOf(dir).doc("supervisor-outbox").get(null);
-    return doc && doc.v === 1 && Array.isArray(doc.messages) ? doc.messages.filter(validMessage) : [];
+    return messagesOf(stateOf(dir).doc("supervisor-outbox").get(null));
   } catch (e) {
     ignore("an unreadable supervisor outbox reads as empty", e);
     return [];
   }
 }
 
+// One locked read-modify-write, so two `say` processes at the same time both keep their message.
 function appendOutbox(dir, message) {
   try {
-    const messages = [message, ...readOutbox(dir)].slice(0, OUTBOX_KEEP);
-    stateOf(dir).doc("supervisor-outbox").set({ v: 1, messages });
+    stateOf(dir).doc("supervisor-outbox").update((cur) => ({ v: 1, messages: [message, ...messagesOf(cur)].slice(0, OUTBOX_KEEP) }));
   } catch (e) {
     ignore("the outbox history is best effort; the latest narrative is already stored", e);
   }

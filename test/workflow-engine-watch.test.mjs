@@ -185,7 +185,7 @@ test("supervisor outbox: say appends newest first, keeps 50, and a malformed doc
   assert.equal(readNarrative(dir).now, `now ${OUTBOX_KEEP + 2}`, "narrative.json still holds the latest");
   const doc = filesState(dir).doc("supervisor-outbox");
   doc.set({ v: 1, messages: [{ at: "x", now: "a", stuck: "b", needs: "c" }, { nope: true }, null] });
-  assert.equal(readOutbox(dir).length, 1, "a malformed entry is dropped");
+  assert.deepEqual(readOutbox(dir), [{ at: "x", now: "a", stuck: "b", needs: "c", by: null, watch: null }], "a malformed entry is dropped and a missing by/watch reads null, so the panel schema parses");
   doc.set({ v: 2, messages: "garbage" });
   assert.deepEqual(readOutbox(dir), []);
   fs.writeFileSync(path.join(dir, "supervisor-outbox.json"), "{not json");
