@@ -81,6 +81,19 @@ Cost: the entry stays mounted, so rich mode reads `engine panel` for every board
 
 First content: the server keeps the last good panel read of each repository (a read without an error). A new subscription, on the open board or in the sidebar, gets it at once when it ended at most 10 minutes ago, and then gets the fresh read. An equal event is not pushed twice. A failed read is never kept, and a write to the repository drops the last read (also one that was still running), so an answered card does not come back. The rich sidebar pushes from the last reads only when every repository has a usable one; otherwise it waits for the fresh reads. After a plugin restart nothing is kept, so the first subscription waits as before.
 
+### GitHub connection
+
+The **GitHub** group in Settings → Board shows `Signed in as <login> via gh`. The board acts as the account `gh` has active, so one account needs no choice. Its state decides what else shows:
+
+- **Several accounts:** An **Account** row opens a list of the signed-in accounts (the active one is marked) with **Use the active gh account** first. That choice stores an empty account. The list comes from `gh auth status --hostname github.com --json hosts`. The board never asks for a token (no `--show-token`) and only the login and the active mark leave the server.
+- **Saved account signed out:** The saved account shows as selected with `<login> is not signed in to gh` beside it. Choose another account, or run `gh auth login` for it.
+- **Signed out:** The `gh auth login` command with **Copy** and **Check again**.
+- **`gh` missing:** An install hint, a **Path to gh** field and **Check again**. The path is tried with **Check again** before you save.
+- **`gh` without JSON output** (an older `gh`): the list cannot be read, so **Account** is a typed login (empty uses the active account).
+- **Advanced:** **gh path** is always here (`gh`, or the full path of a `gh` outside `PATH`). **Check** tries the path against the account list.
+
+**Save** checks the account and path against every board repository, as for repositories. An account that cannot read one is refused, and the error shows beside **Account** (or **gh path** when only the path changed). The draft stays. Values saved before the GitHub flow (`ghUser`, `ghPath`) keep working.
+
 ### Live updates and notifications (webhook)
 
 The board polls GitHub every minute by default. Turn on **Live updates** in Settings → Board to listen on this host (default `127.0.0.1:8787`, path `/apm/webhook`) for signed GitHub deliveries (`X-Hub-Signature-256`; unsigned deliveries return `401`).
