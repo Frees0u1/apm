@@ -20,3 +20,109 @@ export function sedPrint(words, scriptExpands) {
   return quiet && script !== null && !scriptExpands(script) && SED_PRINT.test(script.replace(ARITH_ZERO, "0"));
 }
 const ARITH_ZERO = /\$\(\([\w\s+\-*/%()<>=!&|^~?:,]*\)\)/g;
+
+// `sed -i` and friends: the script word of an editing `sed`, as an allowlist. The script is accepted only when it is made
+// of addresses (a number, `$`, `/re/` or `\cREc`, a range of two, `!`), the commands `d` and `p`, `s` and `y` (the `s` flags
+// are `g p i I` and digits only), `a\`, `i\` and `c\` with their text, and `{ … }` blocks, joined by `;` or newlines. Every
+// other command is refused: `w`, `W`, `r`, `R` and `e` write, read or run something, and `s///w` and `s///e` do the same.
+// An unescaped `[` in a regex or replacement is refused too: BSD sed reads a delimiter inside brackets as text and GNU sed
+// as the end, so the same script would mean two things. `sedScript` answers the index of the script word in `words`
+// (the first word that is not an option, after `-i`'s empty macOS suffix), or -1 when the options or the script are not
+// in the list. A script given with `-e` or `-f` is not answered here.
+const SED_FLAGS = /^[gpiI\d]*$/;
+// The text of a delimited part starting at `i` (after the opening delimiter): the index of the closing delimiter, or -1.
+function sedDelimited(s, i, delim, { allowNewline = false } = {}) {
+  for (; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\\") { i++; continue; }
+    if (c === delim) return i;
+    if (c === "[" || (c === "\n" && !allowNewline)) return -1;
+  }
+  return -1;
+}
+// Whether `script` is in the grammar above.
+export function sedScriptOk(script) {
+  let i = 0;
+  let depth = 0;
+  const n = script.length;
+  const skip = (re) => { while (i < n && re.test(script[i])) i++; };
+  while (true) {
+    skip(/[\s;]/);
+    if (i >= n) return depth === 0;
+    // Address.
+    for (let k = 0; k < 2; k++) {
+      let matched = true;
+      if (/\d/.test(script[i])) skip(/\d/);
+      else if (script[i] === "$") i++;
+      else if (script[i] === "/" || (script[i] === "\\" && i + 1 < n && !/[\\\n[]/.test(script[i + 1]))) {
+        const delim = script[i] === "/" ? "/" : script[i + 1];
+        const end = sedDelimited(script, i + (script[i] === "/" ? 1 : 2), delim);
+        if (end < 0) return false;
+        i = end + 1;
+        if (script[i] === "I") i++;
+      } else matched = false;
+      if (!matched) { if (k === 0) break; return false; }
+      skip(/ /);
+      if (k === 0 && script[i] === ",") { i++; skip(/ /); } else break;
+    }
+    skip(/ /);
+    if (script[i] === "!") { i++; skip(/ /); }
+    const cmd = script[i++];
+    if (cmd === "{") { depth++; continue; }
+    if (cmd === "}") { if (--depth < 0) return false; }
+    else if (cmd === "d" || cmd === "p") { /* no argument */ }
+    else if (cmd === "s" || cmd === "y") {
+      const delim = script[i];
+      if (delim == null || /[\s\\;]/.test(delim) || delim === "[") return false;
+      const mid = sedDelimited(script, i + 1, delim);
+      if (mid < 0) return false;
+      const end = sedDelimited(script, mid + 1, delim, { allowNewline: cmd === "s" });
+      if (end < 0) return false;
+      i = end + 1;
+      if (cmd === "s") {
+        const f = /^[gpiI\d]*/.exec(script.slice(i))[0];
+        if (!SED_FLAGS.test(f)) return false;
+        i += f.length;
+      }
+    } else if (cmd === "a" || cmd === "i" || cmd === "c") {
+      // `a\` and a newline, then the text up to a line that does not end in a backslash.
+      if (script[i] !== "\\" || script[i + 1] !== "\n") return false;
+      i += 2;
+      let text = false;
+      while (i < n) {
+        const eol = script.indexOf("\n", i);
+        const stop = eol < 0 ? n : eol;
+        const line = script.slice(i, stop);
+        if (line.length) text = true;
+        i = stop + 1;
+        if (!/(?:^|[^\\])(?:\\\\)*\\$/.test(line)) break;
+      }
+      if (!text) return false;
+      continue;
+    } else return false;
+    skip(/ /);
+    if (i < n && !/[;\n}]/.test(script[i])) return false;
+  }
+}
+// The script words of a `sed` line: { idx, bad }. `idx` lists the words that hold a script (each `-e` value, else the first
+// word that is not an option) and passed the grammar and `wordOk` (the caller's test that the shell leaves the word as it
+// is); `bad` says one such word did not. A line with `-f`, `--file` or any option not listed has no script words and is
+// not `bad`: the caller judges it as before.
+export function sedScripts(words, wordOk) {
+  const out = { idx: [], bad: false };
+  if (words[0] !== "sed") return out;
+  const take = (i) => { if (i < words.length && wordOk(i) && sedScriptOk(words[i])) out.idx.push(i); else out.bad = true; };
+  let eScript = false;
+  let i = 1;
+  for (; i < words.length; i++) {
+    const w = words[i];
+    if (w === "-i" && words[i + 1] === "") { i++; continue; }
+    if (/^-(?:i|[nEr]+|s|u|z)$/.test(w) || /^-i[\w.]*$/.test(w)) continue;
+    if (w === "--in-place" || w === "--quiet" || w === "--silent" || w === "--regexp-extended") continue;
+    if (w === "-e" || w === "--expression") { eScript = true; take(++i); continue; }
+    if (w.startsWith("-")) return { idx: [], bad: false };
+    break;
+  }
+  if (!eScript && i < words.length) take(i);
+  return out;
+}

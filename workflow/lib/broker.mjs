@@ -7,6 +7,8 @@
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
 import path from "node:path";
 import { awkRead as awkReadOf } from "./broker-awk.mjs";
+import { jqRead } from "./broker-jq.mjs";
+import { unquoted } from "./broker-text.mjs";
 import { LOADER_ENV, bareAssignment, fileUrlInTree, followPlain, isUrlWord, looseSafe, plainLine, unresolved, zshSuffix } from "./broker-vars.mjs";
 import { figmaUpload } from "./broker-figma.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
@@ -14,7 +16,7 @@ import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
-import { sedPrint as sedPrintOf } from "./broker-sed.mjs";
+import { sedPrint as sedPrintOf, sedScripts } from "./broker-sed.mjs";
 import { dotGlob, expandLoop, inDoubleQuotes, inside, unwrapShellC } from "./shell-loop.mjs";
 
 export { expandLoop };
@@ -53,44 +55,6 @@ function spawnText(line, units) {
   return SPAWN_AGENT_TEXT.test(data ? unquoted(line) : line.replace(/['"]/g, " ")) || SPAWN_IN_CODE.test(line);
 }
 
-// The line without quoted text, which is data (a sed replacement, a commit message), not a command word: single-quoted
-// text goes, and double-quoted text keeps only its `$(..)` and backtick parts, which run. An unterminated quote is kept.
-function unquoted(line) {
-  let out = "";
-  let i = 0;
-  while (i < line.length) {
-    const c = line[i];
-    if (c === "\\") { out += line.slice(i, i + 2); i += 2; continue; }
-    if (c === "'") {
-      const end = line.indexOf("'", i + 1);
-      if (end < 0) { out += line.slice(i); break; }
-      out += " "; i = end + 1; continue;
-    }
-    if (c !== '"') { out += c; i++; continue; }
-    let j = i + 1;
-    let kept = "";
-    while (j < line.length && line[j] !== '"') {
-      if (line[j] === "\\") { j += 2; continue; }
-      if (line.startsWith("$(", j)) {
-        let depth = 0;
-        const from = j;
-        for (; j < line.length; j++) {
-          if (line[j] === "(") depth++;
-          else if (line[j] === ")" && --depth === 0) { j++; break; }
-        }
-        kept += ` ${line.slice(from, j)} `;
-      } else if (line[j] === "`") {
-        const end = line.indexOf("`", j + 1);
-        const stop = end < 0 ? line.length : end + 1;
-        kept += ` ${line.slice(j, stop)} `;
-        j = stop;
-      } else j++;
-    }
-    if (j >= line.length) { out += line.slice(i); break; }
-    out += ` ${kept} `; i = j + 1;
-  }
-  return out;
-}
 const CLASSIFIERS = [
   [/^git (status|diff|log|show|rev-parse|merge-base|ls-files|ls-tree|ls-remote|diff-tree|blame|describe|cat-file|grep|rev-list|for-each-ref|name-rev|shortlog)\b/, "read"],
   // reflog reads unless it expires or deletes; branch, tag and worktree only in their listing forms.
@@ -119,6 +83,12 @@ const CLASSIFIERS = [
   [/^node( --[\w-]+(=\S+)?| --import \S+)* --test( \S+)+$/, "test"],
   [/^(npx vitest run|pytest|cargo test|go test)\b/, "test"],
   [/^(cat|head|tail|wc|ls|pwd|grep|rg|stat|file|diff|sort|cut|tr|echo|basename|dirname|which|true)\b/, "read"],
+  // A pause (no path); `uniq` with at most one path word (a second word is its output file); `cmp` and `md5` of readable
+  // files. `jq` has its own check (broker-jq.mjs).
+  [/^sleep \d+(?:\.\d+)?$/, "read"],
+  [/^uniq(?: -[cdui]+)*(?: [^\s-]\S*)?$/, "read"],
+  [/^cmp(?: -[slb]+)* [^\s-]\S* [^\s-]\S*$/, "read"],
+  [/^md5(?: -[qrs]+)*(?: [^\s-]\S*)*$/, "read"],
   [/^cd( |$)/, "read"], // to a readable directory (the paths check below); then npm's read-only questions
   [/^npm (ls|list|explain|why)\b/, "read"],
   [NPM_ROOT, "read"], [NPM_VIEW, "read"],
@@ -206,7 +176,7 @@ export const readableEntry = (p, ctx) => {
 export { pathWords };
 // The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
 // that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
-const TEXT_ONLY = /^(echo|printf|true|which|basename|dirname)\b/;
+const TEXT_ONLY = /^(echo|printf|true|which|basename|dirname|sleep)\b/;
 // The pattern of a search (`grep -nE "<re>" paths`, `rg`, `git grep`) is text, not a path: the first word that is not an
 // option, or the value of -e.
 const searchPattern = (words) => {
@@ -586,6 +556,7 @@ function classifyWords(cmd, ctx, words = null, literal = null) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
   if (words && /^(?:awk|gawk|mawk)$/.test(words[0])) return awkRead(words, literal, ctx) ?{ cap: "read" } : null;
+  if (words && words[0] === "jq") return jqRead(words, literal, (f) => readable(f, ctx)) ? { cap: "read" } : null;
   if (words && (words[0] === "[" || words[0] === "test")) return testRead(words, ctx);
   // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
   const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
@@ -685,12 +656,21 @@ function isLocal(part, all, ctx) {
   // A word that is exactly one single-quoted segment is text the shell leaves as it is (a sed script, a message): neither
   // `$PWD` nor a backtick or `$(` in it expands. `part.single` lines up with `part.words`; `words` is a suffix of them.
   const first = (part.single?.length ?? 0) - words.length;
-  const literal = words.map((_, i) => first >= 0 && !!part.single[first + i]);
-  // `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf).
-  if (ctx.staysPut) words = words.map((w, i) => (literal[i] ? w : w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree)));
+  const literal = words.map((_, i) => first >= 0 && (!!part.single[first + i] || !!part.plain?.[first + i]));
+  // `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf), and after a `cd` the
+  // directory the line is in at this part (ctx.cwd), when it is known and lies in the worktree.
+  const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
+  const pwd = ctx.staysPut ? ctx.worktree : base && inside(base, ctx.worktree) && !inGitDir(base, ctx) ? base : null;
+  if (pwd) words = words.map((w, i) => (literal[i] ? w : w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, pwd)));
   // The worktree's `.git` is not part of the tree here: a write into it changes the repository, not the work. A
-  // single-quoted word is not globbed either, so a `.*` in a sed script is text.
-  const tree = (w, lit = false) => (lit ? w === "/dev/null" || (!w.includes("~") && inside(path.resolve(ctx.worktree, w), ctx.worktree) && !inGitDir(path.resolve(ctx.worktree, w), ctx)) : inTree(w, ctx));
+  // quoted word is not globbed either, so a `.*` in a sed script is text. A relative path is taken from the directory
+  // the line is in at this part (ctx.cwd).
+  const tree = (w, lit = false) => (lit ? w === "/dev/null" || (!w.includes("~") && !!base && inside(path.resolve(base, w), ctx.worktree) && !inGitDir(path.resolve(base, w), ctx)) : inTree(w, ctx));
+  // The script of an editing sed (broker-sed.mjs) is text, not a path: its addresses hold `/`. A script outside the grammar
+  // (`w`, `r`, `e`, an `s` flag that writes or runs) makes the line not local. The word is quoted, or unquoted with nothing
+  // the shell expands or globs.
+  const sed = sedScripts(words, (i) => literal[i] || (!expands(words[i]) && !/[*?[~]/.test(words[i])));
+  if (sed.bad) return false;
   const script = INTERPRETER.test(path.basename(words[0])) ? words.slice(1).findIndex((w) => !w.startsWith("-")) + 1 : 0;
   for (const [i, w] of words.entries()) {
     if (i === 0) continue;
@@ -699,6 +679,7 @@ function isLocal(part, all, ctx) {
     if (skill && i > script && isUrlWord(w)) { if (fileUrlInTree(w, ctx.worktree)) continue; return false; }
     if (inlineCode(words, i) && !(skill && i > script)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it
     if (i === script && skill) continue;
+    if (sed.idx.includes(i)) continue;
     if (w.includes("~") || (!literal[i] && expands(w))) return false;
     if ((w.includes("/") || w.startsWith(".")) && !w.startsWith("-") && !tree(w, literal[i])) return false;
     // The value of `key=value` or `--opt=value` is a path too (`of=/etc/hosts`, `DESTDIR=/`).
@@ -712,7 +693,8 @@ function isLocal(part, all, ctx) {
 // what the rules and the invariants read (rules.mjs) and `c`, the broker's own classification (null: not known).
 // A path the broker knows lies outside every readable directory: nothing in it expands (`$VAR`, `~user`).
 const knownOutside = (p, ctx) => !!ctx.worktree && p !== "/dev/null" && !expands(p) && !(p.startsWith("~") && p !== "~" && !p.startsWith("~/")) && !readable(p, ctx);
-const PLAIN_READS = /^(cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed)$/;
+// (`uniq` is not here: with a second path word it writes it, and these checks only read path words.)
+const PLAIN_READS = /^(cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed|sleep|cmp|md5)$/;
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
 // not paths here: only the words that do not start with `-`.
 function outsideRead(words, ctx) {
@@ -796,10 +778,6 @@ export function unitsOf(req, ctx) {
     const figma = figmaUpload(prep.tree, prep.extras, ctx);
     // A `cd` out of the worktree (to home, `-`, a path outside, one that expands) makes every relative word of the line
     // name something else: no part of it is local or stays inside.
-    const leaves = parts.some((p) => {
-      const w = withoutWrappers(p.words);
-      return /^(?:cd|pushd|popd)$/.test(w[0]) && (w[0] === "popd" || !cdTarget(w) || !ctx.worktree || !inTree(cdTarget(w), ctx));
-    });
     const seq = prep.tree.kind === "simple" || (prep.tree.kind === "list" && prep.tree.ops.every((o) => o === ";" || o === "&&" || o === "\n"));
     const directSeq = new Set();
     if (seq) {
@@ -813,6 +791,20 @@ export function unitsOf(req, ctx) {
         }
       }
     }
+    // A `cd` that is a direct part of a `;`/`&&` list is read from the directory the line is in at that part, so `cd ..` back
+    // inside the worktree stays inside. Any other `cd` (in a pipeline, in a substitution) is read from the worktree root;
+    // `cd -`, a bare `cd`, `popd`, an expanding target and a target outside the worktree or in its `.git` leave.
+    let at = ctx.worktree || null;
+    const leaves = parts.some((p, idx) => {
+      const w = withoutWrappers(p.words);
+      if (!/^(?:cd|pushd|popd)$/.test(w[0])) return false;
+      const direct = w[0] === "cd" && seq && idx < prep.parts.length && directSeq.has(idx);
+      if (w[0] === "popd" || !cdTarget(w) || !ctx.worktree || (direct && !at)) return true;
+      const from = direct ? at : ctx.worktree;
+      if (!inTree(cdTarget(w), { ...ctx, cwd: from })) return true;
+      if (direct) at = path.resolve(from, cdTarget(w));
+      return false;
+    });
     let cwd = ctx.worktree || ctx.repo || ctx.state || null;
     const baseCtx = { ...ctx, staysPut: !parts.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0])), leaves };
     const units = parts.map((part, idx) => {
