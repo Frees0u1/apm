@@ -8,7 +8,7 @@ import {
   acceptDesign, agentStats, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workPause, workResume, webhookNewSecret, webhookStatus,
+  profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -210,6 +210,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(workPause, ({ repo, issue, reason }) => apm.pauseWork(repo, issue, reason));
   server.handle(workResume, ({ repo, issue }) => apm.resumeWork(repo, issue));
   server.handle(workClose, ({ repo, issue, reason }) => apm.closeWork(repo, issue, reason));
+  server.handle(workHandbackCheck, ({ repo, number }) => apm.handbackCheck(repo, number));
+  server.handle(workHandback, ({ repo, number, agent, anyway }) => apm.handback(repo, number, { agent, anyway }));
   server.handle(supervisorStart, ({ repo }) => apm.startSupervisor(repo));
   server.handle(supervisorMode, ({ repo, mode }) => apm.setSupervisorMode(repo, mode));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
