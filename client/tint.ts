@@ -176,3 +176,13 @@ export function hoverStep(bg: string, target: string, t = 0.12): string | null {
   const a = parse(bg), b = parse(target);
   return a && b ? hex(mix(a, b, t)) : null;
 }
+
+// `a` moved a share `t` (0 to 1) towards `b`. When either color cannot be read the nearer one is returned as given.
+export function mixColor(a: string, b: string, t: number): string {
+  const x = parse(a), y = parse(b);
+  return x && y ? hex(mix(x, y, Math.min(1, Math.max(0, t)))) : t < 0.5 ? a : b;
+}
+
+// The speed colour for a heat position of 0 to 2 (`speedHeat`): success to warning for 0 to 1, warning to danger for 1 to 2.
+export const heatColor = (heat: number, c: { statusSuccess: string; statusWarning: string; statusDanger: string }): string =>
+  heat <= 1 ? mixColor(c.statusSuccess, c.statusWarning, heat) : mixColor(c.statusWarning, c.statusDanger, heat - 1);

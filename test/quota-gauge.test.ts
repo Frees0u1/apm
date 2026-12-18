@@ -162,14 +162,19 @@ test("the panel contract takes windows with and without pool and blocked", () =>
   assert.doesNotThrow(() => parse([{ id: "5h", name: "5h", usedPercent: 1, resetsAt: null, pool: "gemini", blocked: true }]));
 });
 
-test("speed gauge: three zones and a marker for a ratio; a bare track with no ratio; a ratio past the scale stays on the ring", () => {
-  const colors = { track: "#t", success: "#s", warning: "#w", danger: "#d", unknown: "#u", marker: "#m" };
-  const some = speedGaugeSvg(0.7, colors);
-  for (const c of ["#s", "#w", "#d", "#m"]) assert.match(some, new RegExp(c));
-  assert.equal(speedGaugeSvg(null, colors).includes("<circle"), false);
-  assert.match(speedGaugeSvg(null, colors), /#t/);
-  for (const ratio of [Infinity, 99, -1, 0]) assert.doesNotMatch(speedGaugeSvg(ratio, colors), /NaN|Infinity/);
-  assert.equal(speedGaugeSvg(Infinity, colors), speedGaugeSvg(2, colors));
+test("speed gauge: one fill colour on the track, no zones and no marker; a bare track with no speed or heat 0; heat past the scale stays on the ring", () => {
+  const paths = (svg: string) => svg.match(/<path /g)?.length ?? 0;
+  const some = speedGaugeSvg(1, "#h", "#t");
+  assert.equal(paths(some), 2);
+  assert.match(some, /#t/);
+  assert.match(some, /#h/);
+  assert.equal(some.includes("<circle"), false);
+  for (const bare of [speedGaugeSvg(null, "#h", "#t"), speedGaugeSvg(0, "#h", "#t")]) {
+    assert.equal(paths(bare), 1);
+    assert.doesNotMatch(bare, /#h/);
+  }
+  for (const heat of [Infinity, 99, -1, 0, 2]) assert.doesNotMatch(speedGaugeSvg(heat, "#h", "#t"), /NaN|Infinity/);
+  assert.equal(speedGaugeSvg(Infinity, "#h", "#t"), speedGaugeSvg(2, "#h", "#t"));
 });
 
 test("a panel provider keeps the plan its quota reports", () => {

@@ -4,14 +4,14 @@
 // new report, so nothing animates.
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
-import { ARROW } from "./BurnRate";
 import { TABULAR, useUi } from "./kit";
+import { heatColor } from "./tint";
 import { space, type } from "./tokens";
-import { ratioText, speedLabel, speedText, windowSpeed } from "../shared/burn-rate.ts";
+import { speedHeat, speedLabel, speedText, windowSpeed } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
 import { DIAL_SIZE, dialCentre, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
 
-const METER_WIDTH = 76; // wide enough for "↻ 4d 23h" and "72 %/h ▲" under a 64 px ring; two pairs fit a phone's width
+const METER_WIDTH = 76; // wide enough for "↻ 4d 23h" and "line 0.18" under a 64 px ring; two pairs fit a phone's width
 
 const FABLE_METER_WIDTH = 108; // a dial with a Fable row is wider, so "fable: 100% left" fits on one line
 
@@ -42,11 +42,12 @@ export function QuotaMeters({ provider, now }: { provider: ProviderBlock; now: n
         const fable = fableText ? { text: fableText, color: d.fable?.tone === "danger" ? c.statusDanger : c.foregroundMuted } : null;
         const row = windowSpeed(provider.name, (provider.quota?.windows ?? []).filter((w) => (w.pool ?? "") === d.key), now);
         const s = row?.speed ?? null;
-        const hot = s?.band === "danger" ? c.statusDanger : s?.band === "warning" ? c.statusWarning : c.foreground;
+        const heat = s ? speedHeat(s.perMinute) : null;
+        const hot = heat == null ? c.foregroundMuted : heatColor(heat, c);
         return (
           <View key={d.key} style={{ flexDirection: "row", gap: space[1] }}>
             {face(dialLabel(provider.name, d, now), dialSvg(d, colors), low == null ? "–" : `${Math.round(low)}%`, worst, d.label ?? "left", reset ? `↻ ${reset}` : null, fable)}
-            {row ? face(speedLabel(row, now), speedGaugeSvg(s?.ratio ?? null, { ...colors, marker: c.foreground }), s ? speedText(s.perHour) : "–", s ? hot : c.foregroundMuted, s ? `%/h ${ARROW[s.trend]}` : "no speed", s?.ratio != null ? `${ratioText(s)} line` : null) : null}
+            {row ? face(speedLabel(row), speedGaugeSvg(heat, hot, colors.track), s ? speedText(s.perMinute) : "–", hot, s ? "%/min" : "no speed", s?.redline != null ? `line ${speedText(s.redline)}` : null) : null}
           </View>
         );
       })}

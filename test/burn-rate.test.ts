@@ -1,14 +1,15 @@
-// The quota pace the board's burn-rate chip draws from (shared/burn-rate.ts).
+// The quota speed the board's speed gauge draws from (shared/burn-rate.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BURN_BANDS, bandOf, currentSpeed, isFableWindow, isSessionWindow, poolName, providerSpeeds, ratioText, speedLabel, speedText, windowLengthMs, windowPace, windowSpeed, worstSpeedBand } from "../shared/burn-rate.ts";
+import * as burnRate from "../shared/burn-rate.ts";
+import { currentSpeed, isFableWindow, isSessionWindow, poolName, providerSpeeds, speedHeat, speedLabel, speedText, windowLengthMs, windowSpeed } from "../shared/burn-rate.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 const H = 3600_000;
 const NOW = Date.parse("2026-12-06T10:00:00Z");
 const at = (ms: number) => new Date(NOW + ms).toISOString();
-const win = (id: string | null, name: string, usedPercent: number | null, resetsAt: string | null) => ({ id, name, usedPercent, resetsAt });
-const block = (name: string, allowed: boolean, windows: ReturnType<typeof win>[]): ProviderBlock =>
+type Win = { id: string | null; name: string; usedPercent: number | null; resetsAt: string | null };
+const block = (name: string, allowed: boolean, windows: Win[]): ProviderBlock =>
   ({ name, allowed, running: [], pause: null, quota: { error: null, windows }, status: null });
 
 test("window length comes from the id or the name; unknown is null", () => {
@@ -20,38 +21,8 @@ test("window length comes from the id or the name; unknown is null", () => {
   assert.equal(windowLengthMs({ name: "5h" }), 5 * H);
 });
 
-test("bands: 70 and 100 are the limits, in one constant", () => {
-  assert.deepEqual(BURN_BANDS.map((b) => b.below), [70, 100, Infinity]);
-  assert.equal(bandOf(69.9), "success");
-  assert.equal(bandOf(70), "warning");
-  assert.equal(bandOf(99.9), "warning");
-  assert.equal(bandOf(100), "danger");
-});
-
-test("pace projects the use at reset for 5-hour and weekly windows", () => {
-  // 2 h of 5 gone (3 h left), 20% used: 20 / 0.4 = 50.
-  const p5 = windowPace(win("five_hour", "5h", 20, at(3 * H)), NOW)!;
-  assert.equal(Math.round(p5.projectedPercent), 50);
-  assert.equal(p5.band, "success");
-  // 3.5 of 7 days gone, 42% used: 84.
-  const p7 = windowPace(win("seven_day", "7d", 42, at(3.5 * 24 * H)), NOW)!;
-  assert.equal(Math.round(p7.projectedPercent), 84);
-  assert.equal(p7.band, "warning");
-  // 2.5 of 5 h gone, 60% used: 120.
-  assert.equal(windowPace(win("5h", "5h", 60, at(2.5 * H)), NOW)!.band, "danger");
-});
-
-test("pace is null for missing use, missing reset, unknown length and a window barely started", () => {
-  assert.equal(windowPace(win("5h", "5h", null, at(2 * H)), NOW), null);
-  assert.equal(windowPace(win("5h", "5h", 10, null), NOW), null);
-  assert.equal(windowPace(win("5h", "5h", 10, "not a date"), NOW), null);
-  assert.equal(windowPace(win("month", "Month", 10, at(2 * H)), NOW), null);
-  // Past its reset (a stuck feed): the window has reset, no pace.
-  assert.equal(windowPace(win("5h", "5h", 95, at(-5 * 60_000)), NOW), null);
-  assert.equal(windowPace(win("5h", "5h", 95, at(0)), NOW), null);
-  // 9% of the window gone: too early; 11% gone: a pace.
-  assert.equal(windowPace(win("5h", "5h", 10, at(5 * H * 0.91)), NOW), null);
-  assert.notEqual(windowPace(win("5h", "5h", 10, at(5 * H * 0.89)), NOW), null);
+test("the ratio, trend, band and projection of the old speed are gone", () => {
+  for (const name of ["BURN_BANDS", "bandOf", "windowPace", "ratioText", "worstSpeedBand", "MIN_ELAPSED"]) assert.equal(name in burnRate, false, name);
 });
 
 test("the panel parses a window with and without its id", () => {
@@ -67,29 +38,33 @@ test("the panel parses a window with and without history", () => {
   assert.deepEqual(w.parse({ ...base, history: [{ at: NOW, usedPercent: 10 }] }).history, [{ at: NOW, usedPercent: 10 }]);
 });
 
-// currentSpeed: the %/h rise over the recent readings against the red line (docs/design.md 9.2a).
+// currentSpeed: the %/min rise over the recent readings, and the red line (docs/design.md 9.2a).
 const MIN = 60_000;
 const near = (x: number | null | undefined) => (x == null ? x : Math.round(x * 1e6) / 1e6);
 const hist = (...rows: [number, number][]) => rows.map(([minAgo, usedPercent]) => ({ at: NOW - minAgo * MIN, usedPercent }));
 const speedWin = (usedPercent: number | null, history: { at: number; usedPercent: number }[], resetsAt: string | null = at(2 * H)) => ({ usedPercent, resetsAt, history });
 
-test("currentSpeed: the rise since the oldest reading of the last 15 minutes, against the red line", () => {
-  // 10 -> 40 over 10 minutes: 180 %/h. 60% left over 2 hours: red line 30 %/h.
+test("currentSpeed: the rise since the oldest reading of the last 15 minutes, in %/min, and the red line", () => {
+  // 10 -> 40 over 10 minutes: 3 %/min. 60% left over 120 minutes: red line 0.5 %/min.
   const s = currentSpeed(speedWin(40, hist([10, 10], [5, 25], [0, 40])), NOW)!;
-  assert.equal(near(s.perHour), 180);
-  assert.equal(near(s.redline), 30);
-  assert.equal(near(s.ratio), 6);
-  assert.equal(s.band, "danger");
+  assert.deepEqual(Object.keys(s).sort(), ["perMinute", "redline"]);
+  assert.equal(near(s.perMinute), 3);
+  assert.equal(near(s.redline), 0.5);
   // The 15 minutes count back from the newest reading: a reading 20 minutes before it is outside the span.
   const span = currentSpeed(speedWin(40, hist([20, 0], [10, 20], [0, 40])), NOW)!;
-  assert.equal(near(span.perHour), 120);
+  assert.equal(near(span.perMinute), 2);
 });
 
-test("currentSpeed: idle is 0 %/h; too few readings or a stale newest reading is null", () => {
+test("currentSpeed: the example from the live history, 17% to 23% in 11.6 minutes, is about 0.52 %/min", () => {
+  const s = currentSpeed(speedWin(23, hist([11.6, 17], [0, 23])), NOW)!;
+  assert.equal(Math.round(s.perMinute * 100) / 100, 0.52);
+  // a full window lasts about 3.2 h at this speed
+  assert.equal(Math.round((100 / s.perMinute / 60) * 10) / 10, 3.2);
+});
+
+test("currentSpeed: idle is 0; too few readings or a stale newest reading is null", () => {
   const idle = currentSpeed(speedWin(40, hist([10, 40], [0, 40])), NOW)!;
-  assert.equal(idle.perHour, 0);
-  assert.equal(idle.ratio, 0);
-  assert.equal(idle.band, "success");
+  assert.equal(idle.perMinute, 0);
   assert.equal(currentSpeed(speedWin(40, hist([0, 40])), NOW), null);
   assert.equal(currentSpeed(speedWin(40, []), NOW), null);
   assert.equal(currentSpeed({ usedPercent: 40, resetsAt: at(H) }, NOW), null);
@@ -99,38 +74,51 @@ test("currentSpeed: idle is 0 %/h; too few readings or a stale newest reading is
 
 test("currentSpeed: with no earlier reading in 15 minutes, the latest one up to 35 minutes before is the base", () => {
   const s = currentSpeed(speedWin(40, hist([30, 10], [10, 30])), NOW)!;
-  assert.equal(near(s.perHour), 60);
+  assert.equal(near(s.perMinute), 1);
   assert.equal(currentSpeed(speedWin(40, hist([46, 10], [10, 30])), NOW), null, "the earlier reading is 36 minutes before");
   assert.notEqual(currentSpeed(speedWin(40, hist([45, 10], [10, 30])), NOW), null, "35 minutes before is still used");
 });
 
 test("currentSpeed: only readings after the last drop count; the speed is never negative", () => {
   const s = currentSpeed(speedWin(10, hist([14, 90], [9, 95], [5, 2], [0, 10])), NOW)!;
-  assert.equal(near(s.perHour), 96);
+  assert.equal(near(s.perMinute), 1.6);
   assert.equal(currentSpeed(speedWin(2, hist([10, 90], [0, 2])), NOW), null, "a drop leaves one reading: no speed");
 });
 
 test("currentSpeed: the red line needs a reset time in the future; a full window has red line 0", () => {
   for (const resetsAt of [null, "not a time", at(-MIN), at(0)]) {
     const s = currentSpeed(speedWin(40, hist([10, 10], [0, 40]), resetsAt), NOW)!;
-    assert.deepEqual([near(s.perHour), s.redline, s.ratio, s.band], [180, null, null, null]);
+    assert.deepEqual([near(s.perMinute), s.redline], [3, null]);
   }
-  const full = currentSpeed(speedWin(100, hist([10, 90], [0, 100])), NOW)!;
-  assert.deepEqual([full.redline, full.ratio, full.band], [0, Infinity, "danger"]);
-  const fullIdle = currentSpeed(speedWin(100, hist([10, 100], [0, 100])), NOW)!;
-  assert.deepEqual([fullIdle.redline, fullIdle.ratio], [0, 0]);
+  assert.equal(currentSpeed(speedWin(null, hist([10, 10], [0, 40])), NOW)!.redline, null);
+  assert.equal(currentSpeed(speedWin(100, hist([10, 90], [0, 100])), NOW)!.redline, 0);
 });
 
-test("currentSpeed: trend compares the last step with the speed over the span", () => {
-  // 0 -> 10 -> 40 over 10 minutes: span 240 %/h, last step 360 %/h: up.
-  assert.equal(currentSpeed(speedWin(40, hist([10, 0], [5, 10], [0, 40])), NOW)!.trend, "up");
-  // 0 -> 30 -> 40: span 4, last step 2: down.
-  assert.equal(currentSpeed(speedWin(40, hist([10, 0], [5, 30], [0, 40])), NOW)!.trend, "down");
-  // 0 -> 20 -> 40: steady.
-  assert.equal(currentSpeed(speedWin(40, hist([10, 0], [5, 20], [0, 40])), NOW)!.trend, "flat");
-  // One step: flat. Idle: flat.
-  assert.equal(currentSpeed(speedWin(40, hist([5, 0], [0, 40])), NOW)!.trend, "flat");
-  assert.equal(currentSpeed(speedWin(40, hist([10, 5], [5, 5], [0, 5])), NOW)!.trend, "flat");
+test("speedHeat: 0 at 5 h or more, 1 at 1 h, 2 at 15 min or less, steady between", () => {
+  assert.equal(speedHeat(0), 0);
+  assert.equal(speedHeat(100 / 300), 0);
+  assert.equal(speedHeat(0.1), 0);
+  assert.equal(near(speedHeat(100 / 60)), 1);
+  assert.equal(speedHeat(100 / 15), 2);
+  assert.equal(speedHeat(50), 2);
+  let last = 0;
+  for (let v = 0.34; v < 6.7; v += 0.05) {
+    const h = speedHeat(v);
+    assert.ok(h >= last && h >= 0 && h <= 2, `heat at ${v}`);
+    last = h;
+  }
+  // the middle of a stop pair, in time: 5 h to 1 h is 2.24 h, 1 h to 15 min is 30 min
+  assert.equal(near(speedHeat(100 / (60 * Math.sqrt(5)))), 0.5);
+  assert.equal(near(speedHeat(100 / 30)), 1.5);
+  // the issue's example: about 3.2 h is green-yellow
+  const example = speedHeat(0.52);
+  assert.ok(example > 0 && example < 0.5);
+});
+
+test("speedHeat reads the speed only: the used percent and the reset do not change it", () => {
+  const heatOf = (used: number, resetsAt: string | null) => speedHeat(currentSpeed(speedWin(used, hist([10, 10], [0, 20]), resetsAt), NOW)!.perMinute);
+  const base = heatOf(20, at(2 * H));
+  for (const [used, resetsAt] of [[95, at(2 * H)], [20, at(10 * MIN)], [20, null], [100, at(H)]] as const) assert.equal(heatOf(used, resetsAt), base);
 });
 
 test("the Fable window is its own kind: it is weekly by length but never a session window", () => {
@@ -151,7 +139,7 @@ test("the speed comes from the session window only: a pool with a weekly window 
   const weeklyOnly = block("agy", true, [w("gemini_weekly", "Gemini · Weekly", fast, "gemini")] as never);
   const rows = providerSpeeds([claude, weeklyOnly], NOW);
   assert.deepEqual(rows.map((r) => [r.provider, r.window]), [["claude", "Session"]]);
-  assert.equal(near(rows[0].speed!.perHour), 60);
+  assert.equal(near(rows[0].speed!.perMinute), 1);
   assert.equal(windowSpeed("agy", [], NOW), null);
 });
 
@@ -166,10 +154,9 @@ test("providerSpeeds: the session window per allowed provider; a provider with n
   const rows = providerSpeeds(providers, NOW);
   assert.deepEqual(rows.map((r) => r.provider), ["claude", "codex"]);
   assert.equal(rows[0].window, "Session");
-  assert.equal(near(rows[0].speed!.perHour), 180);
-  // 40% used with 2 h of a 5 h window left is past a tenth gone, so a projection exists; a window with one reading has no speed.
+  assert.equal(near(rows[0].speed!.perMinute), 3);
+  // a window with one reading has no speed
   assert.equal(rows[1].speed, null);
-  assert.equal(rows[1].projectedPercent !== null, true);
   assert.equal(speedText(0), "0");
   assert.equal(speedText(0.826), "0.83");
   assert.equal(speedText(1.64), "1.6");
@@ -185,44 +172,34 @@ test("providerSpeeds: one row per pool, named provider:pool; a provider with no 
   ];
   const rows = providerSpeeds(providers, NOW);
   assert.deepEqual(rows.map((r) => r.provider), ["agy:gemini", "agy:claude-gpt", "claude"]);
-  assert.equal(near(rows[0].speed!.perHour), 180);
+  assert.equal(near(rows[0].speed!.perMinute), 3);
   assert.equal(rows[1].speed, null);
   assert.equal(poolName("agy", "gemini"), "agy:gemini");
   assert.equal(poolName("claude", null), "claude");
 });
 
-test("windowSpeed: a speed without a projection counts; no window is null; a spent window has an Infinity ratio; the worst band wins", () => {
+test("windowSpeed: a speed early in the window counts; no window is null", () => {
   const early = { id: "five_hour", name: "Session", usedPercent: 4, resetsAt: at(4.8 * H), history: hist([10, 1], [0, 4]) };
   const row = windowSpeed("claude", [early], NOW)!;
-  assert.equal(row.projectedPercent, null);
-  assert.equal(near(row.speed!.perHour), 18);
+  assert.equal(near(row.speed!.perMinute), 0.3);
   assert.equal(windowSpeed("claude", [], NOW), null);
-  const spent = windowSpeed("claude", [{ id: "five_hour", name: "Session", usedPercent: 100, resetsAt: at(H), history: hist([10, 90], [0, 100]) }], NOW)!;
-  assert.equal(spent.speed!.ratio, Infinity);
-  assert.equal(spent.speed!.band, "danger");
-  assert.equal(worstSpeedBand([row, spent]), "danger");
-  assert.equal(worstSpeedBand([{ ...row, speed: null }]), null);
 });
 
-test("speedLabel: the speed, the multiple of the red line, and the used and projected percent; unknown figures are left out, never made up", () => {
+test("speedLabel: the speed and the red line in percent per minute, and the used percent; no projection, no multiple, no NaN", () => {
   const w = (usedPercent: number | null, history: { at: number; usedPercent: number }[], resetsAt: string | null = at(2 * H)) => ({ id: "five_hour", name: "Session", usedPercent, resetsAt, history });
   const busy = windowSpeed("claude", [w(40, hist([10, 10], [0, 40]))], NOW)!;
-  const label = speedLabel(busy, NOW);
-  assert.match(label, /^claude Session: 180 percent per hour, red line 30, 6\.0× the red line; 40% used, 67% projected at reset /);
-  assert.equal(ratioText(busy.speed!), "6.0×");
-  // No speed, but a projection: the percent stay in the label.
+  assert.equal(speedLabel(busy), "claude Session: 3.0 percent per minute, red line 0.50 percent per minute; 40% used");
   const none = windowSpeed("agy", [w(40, hist([0, 40]))], NOW)!;
-  assert.match(speedLabel(none, NOW), /^agy Session: no speed yet; 40% used, 67% projected at reset /);
+  assert.equal(speedLabel(none), "agy Session: no speed yet; 40% used");
   // Unknown usage with a recent history: no "0% used".
   const unknown = windowSpeed("claude", [w(null, hist([10, 10], [0, 40]))], NOW)!;
-  assert.match(speedLabel(unknown, NOW), /percent per hour; usage unknown$/);
-  assert.doesNotMatch(speedLabel(unknown, NOW), /0% used/);
-  // No red line (reset unknown): no multiple. A spent window: "over", as the toolbar shows.
+  assert.match(speedLabel(unknown), /percent per minute; usage unknown$/);
+  assert.doesNotMatch(speedLabel(unknown), /0% used/);
+  // No red line (reset unknown): no red line text.
   const noLine = windowSpeed("claude", [w(40, hist([10, 10], [0, 40]), null)], NOW)!;
-  assert.doesNotMatch(speedLabel(noLine, NOW), /red line/);
-  assert.equal(ratioText(noLine.speed!), "");
+  assert.doesNotMatch(speedLabel(noLine), /red line/);
+  // A spent window has a red line of 0.
   const spent = windowSpeed("claude", [w(100, hist([10, 90], [0, 100]), at(H))], NOW)!;
-  assert.match(speedLabel(spent, NOW), /, over the red line; 100% used/);
-  assert.equal(ratioText(spent.speed!), "over");
-  for (const r of [busy, none, unknown, noLine, spent]) assert.doesNotMatch(speedLabel(r, NOW), /NaN|Infinity/);
+  assert.match(speedLabel(spent), /red line 0 percent per minute; 100% used$/);
+  for (const r of [busy, none, unknown, noLine, spent]) assert.doesNotMatch(speedLabel(r), /NaN|Infinity|projected|×|per hour/);
 });

@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_STATES } from "../shared/contracts.ts";
-import { boardFamilies, cachedTone, columnFamily, contrast, hoverStep, parse, stateFamily, tone } from "../client/tint.ts";
+import { boardFamilies, cachedTone, columnFamily, contrast, heatColor, hoverStep, mixColor, parse, stateFamily, tone } from "../client/tint.ts";
+
+test("heatColor: the stops are the status tokens, the gradient runs between them, and an unreadable token gives the nearer stop", () => {
+  const c = { statusSuccess: "#000000", statusWarning: "#646464", statusDanger: "#c8c8c8" };
+  assert.equal(heatColor(0, c), "#000000");
+  assert.equal(heatColor(1, c), "#646464");
+  assert.equal(heatColor(2, c), "#c8c8c8");
+  assert.equal(heatColor(0.5, c), "#323232");
+  assert.equal(heatColor(1.5, c), "#969696");
+  assert.equal(mixColor("hsl(1 2% 3%)", "#ffffff", 0.2), "hsl(1 2% 3%)");
+  assert.equal(mixColor("hsl(1 2% 3%)", "#ffffff", 0.8), "#ffffff");
+});
 
 // Paseo 0.18.2's built-in light theme and default dark theme (docs/design.md 1.1).
 const LIGHT = { surface0: "#ffffff", surface1: "#fafafa", surface2: "#f4f4f5", border: "#e4e4e7", foreground: "#1a1a1e", foregroundMuted: "#71717a",

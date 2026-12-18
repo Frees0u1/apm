@@ -213,11 +213,11 @@ const providers = [
     { id: "claude_gpt_weekly", name: "Claude and GPT · Weekly", usedPercent: 100, resetsAt: ago(-2 * 24 * 60 * minute), pool: "claude-gpt", blocked: true },
     { id: "flash_weekly", name: "Gemini Flash · Weekly", usedPercent: 52, resetsAt: ago(-5 * 24 * 60 * minute), pool: "flash", blocked: false },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
-  // 85% used with an hour left (projected 106% at reset: the old word reads "Over limit") and filling at 72 %/h against a 15 %/h red line
+  // 85% used with an hour left, filling at 1.2 %/min (a full window lasts about 80 min: yellow-orange) against a 0.25 %/min red line
   { name: "codebuddy", allowed: true, running: [], pause: null, quota: { error: null, windows: [
     { id: "five_hour", name: "Session", usedPercent: 85, resetsAt: ago(-60 * minute), pool: null, blocked: false, history: samples([67, 74, 80, 85]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
-  // one reading only: a projection (22% of a window 40% gone) but no speed
+  // one reading only: no speed
   { name: "codex", allowed: true, running: [], pause: null, quota: { error: null, plan: "plus", windows: [
     { id: "five_hour", name: "Session", usedPercent: 22, resetsAt: ago(-180 * minute), pool: null, blocked: false, history: samples([22]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
