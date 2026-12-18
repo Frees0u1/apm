@@ -167,6 +167,12 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
     await client.renameProject(id, name);
     return id;
   } : null;
+  // The id of the project whose root is the repository's primary checkout `root`; never one made here (ensureProject renames).
+  const primaryProjectIdOf = async (root) => {
+    const project = ((await api.projects.list()).projects ?? []).find((p) => p.projectRootPath && sameFolder(p.projectRootPath, root));
+    if (!project) throw new Error("Paseo has no project for the repository's primary checkout; open the repository in Paseo once");
+    return project.projectId;
+  };
   const watch = (agentId) => {
     if (subscriptions.has(agentId)) return;
     const timeline = api.agents.ref(agentId).timeline;
@@ -341,15 +347,26 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
         workspaceId = ws?.id ?? ws?.workspaceId ?? null;
         if (!workspaceId) throw new Error(`Paseo made no workspace for the checkout in ${spec.project.name}`);
       }
+      // The supervisor's own workspace: the repository root as a directory workspace of the project that already has it as
+      // its root (never one made here).
+      if (!workspaceId && !spec.worktree && !spec.project && spec.primaryProject) {
+        if (typeof api.workspaces?.create !== "function") throw new Error("Paseo cannot create a workspace before the agent; refusing an unconfined first turn");
+        const projectId = await primaryProjectIdOf(spec.cwd);
+        const ws = await api.workspaces.create({
+          source: { kind: "directory", path: spec.cwd, projectId },
+          ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
+        });
+        workspaceId = ws?.id ?? ws?.workspaceId ?? null;
+        if (!workspaceId) throw new Error("Paseo made no workspace for the supervisor");
+      }
       if (!preTargetDir && spec.worktree) {
         if (typeof api.workspaces?.create !== "function") throw new Error("Paseo cannot create a workspace before the agent; refusing an unconfined first turn");
         let source;
-        if (existing) {
-          // The project whose root is the repository's primary checkout; never one made here (ensureProject renames).
-          const project = ((await api.projects.list()).projects ?? []).find((p) => p.projectRootPath && sameFolder(p.projectRootPath, spec.cwd));
-          if (!project) throw new Error("Paseo has no project for the repository's primary checkout; open the repository in Paseo once");
-          source = { kind: "directory", path: existing.path, projectId: project.projectId };
-        } else source = workspaceSource(spec.worktree, spec.cwd);
+        // The repository's agents project holds the implementer's workspace; without a project in the spec (a backend
+        // call that names none) it falls back to the primary project, as before.
+        const agentsId = spec.project ? await (typeof ensureProject === "function" ? ensureProject(spec.project) : Promise.reject(new Error(`cannot place the worktree in ${spec.project.name}: the backend has no daemon client`))) : null;
+        if (existing) source = { kind: "directory", path: existing.path, projectId: agentsId ?? (await primaryProjectIdOf(spec.cwd)) };
+        else source = { ...workspaceSource(spec.worktree, spec.cwd), ...(agentsId ? { projectId: agentsId } : {}) };
         const ws = await api.workspaces.create({
           source,
           ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
@@ -381,7 +398,7 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
       const wsId = handle.workspaceId ?? workspaceId ?? null;
       const rawSessionId = handle.persistence?.sessionId ?? handle.runtimeInfo?.sessionId ?? refreshed?.agent?.persistence?.sessionId ?? refreshed?.agent?.runtimeInfo?.sessionId ?? null;
       const sessionKey = rawSessionId ? createHash("sha256").update(rawSessionId).digest("hex") : null;
-      // One workspace per issue, named after it (`No issue` for the rest). Set on every create, so a renamed issue
+      // One workspace per issue, named after it (`APM/Supervisor` for the supervisor). Set on every create, so a renamed issue
       // renames its workspace; a failure only costs the name.
       if (wsId && spec.workspaceTitle) await api.workspaces.ref(wsId).setTitle(spec.workspaceTitle).catch((e) => log(`workspace ${wsId}: could not set its title: ${e.message}`));
       return { kind: PASEO_KIND, agentId: handle.id, workspaceId: wsId, cwd, ...(sessionKey ? { sessionKey } : {}) };
