@@ -7,6 +7,9 @@
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
 import path from "node:path";
 import { awkRead as awkReadOf } from "./broker-awk.mjs";
+import { trackDirs } from "./broker-dirs.mjs";
+import { jqRead } from "./broker-jq.mjs";
+import { unquoted } from "./broker-text.mjs";
 import { LOADER_ENV, bareAssignment, fileUrlInTree, followPlain, isUrlWord, looseSafe, plainLine, unresolved, zshSuffix } from "./broker-vars.mjs";
 import { figmaUpload } from "./broker-figma.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
@@ -15,7 +18,7 @@ import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { grantCovers } from "./config/store.mjs";
 import { allows, lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
-import { sedPrint as sedPrintOf } from "./broker-sed.mjs";
+import { sedPrint as sedPrintOf, sedScripts } from "./broker-sed.mjs";
 import { dotGlob, expandLoop, inDoubleQuotes, inside, unwrapShellC } from "./shell-loop.mjs";
 
 export { expandLoop };
@@ -54,44 +57,6 @@ function spawnText(line, units) {
   return SPAWN_AGENT_TEXT.test(data ? unquoted(line) : line.replace(/['"]/g, " ")) || SPAWN_IN_CODE.test(line);
 }
 
-// The line without quoted text, which is data (a sed replacement, a commit message), not a command word: single-quoted
-// text goes, and double-quoted text keeps only its `$(..)` and backtick parts, which run. An unterminated quote is kept.
-function unquoted(line) {
-  let out = "";
-  let i = 0;
-  while (i < line.length) {
-    const c = line[i];
-    if (c === "\\") { out += line.slice(i, i + 2); i += 2; continue; }
-    if (c === "'") {
-      const end = line.indexOf("'", i + 1);
-      if (end < 0) { out += line.slice(i); break; }
-      out += " "; i = end + 1; continue;
-    }
-    if (c !== '"') { out += c; i++; continue; }
-    let j = i + 1;
-    let kept = "";
-    while (j < line.length && line[j] !== '"') {
-      if (line[j] === "\\") { j += 2; continue; }
-      if (line.startsWith("$(", j)) {
-        let depth = 0;
-        const from = j;
-        for (; j < line.length; j++) {
-          if (line[j] === "(") depth++;
-          else if (line[j] === ")" && --depth === 0) { j++; break; }
-        }
-        kept += ` ${line.slice(from, j)} `;
-      } else if (line[j] === "`") {
-        const end = line.indexOf("`", j + 1);
-        const stop = end < 0 ? line.length : end + 1;
-        kept += ` ${line.slice(j, stop)} `;
-        j = stop;
-      } else j++;
-    }
-    if (j >= line.length) { out += line.slice(i); break; }
-    out += ` ${kept} `; i = j + 1;
-  }
-  return out;
-}
 const CLASSIFIERS = [
   [/^git (status|diff|log|show|rev-parse|merge-base|ls-files|ls-tree|ls-remote|diff-tree|blame|describe|cat-file|grep|rev-list|for-each-ref|name-rev|shortlog)\b/, "read"],
   // reflog reads unless it expires or deletes; branch, tag and worktree only in their listing forms.
@@ -120,6 +85,12 @@ const CLASSIFIERS = [
   [/^node( --[\w-]+(=\S+)?| --import \S+)* --test( \S+)+$/, "test"],
   [/^(npx vitest run|pytest|cargo test|go test)\b/, "test"],
   [/^(cat|head|tail|wc|ls|pwd|grep|rg|stat|file|diff|sort|cut|tr|echo|basename|dirname|which|true)\b/, "read"],
+  // A pause (no path); `uniq` with at most one path word (a second word is its output file); `cmp` and `md5` of readable
+  // files. `jq` has its own check (broker-jq.mjs).
+  [/^sleep \d+(?:\.\d+)?$/, "read"],
+  [/^uniq(?: -[cdui]+)*(?: [^\s-]\S*)?$/, "read"],
+  [/^cmp(?: -[slb]+)* [^\s-]\S* [^\s-]\S*$/, "read"],
+  [/^md5(?: -[qrs]+)*(?: [^\s-]\S*)*$/, "read"],
   [/^cd( |$)/, "read"], // to a readable directory (the paths check below); then npm's read-only questions
   [/^npm (ls|list|explain|why)\b/, "read"],
   [NPM_ROOT, "read"], [NPM_VIEW, "read"],
@@ -207,7 +178,7 @@ export const readableEntry = (p, ctx) => {
 export { pathWords };
 // The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
 // that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
-const TEXT_ONLY = /^(echo|printf|true|which|basename|dirname)\b/;
+const TEXT_ONLY = /^(echo|printf|true|which|basename|dirname|sleep)\b/;
 // The pattern of a search (`grep -nE "<re>" paths`, `rg`, `git grep`) is text, not a path: the first word that is not an
 // option, or the value of -e.
 const searchPattern = (words) => {
@@ -587,6 +558,7 @@ function classifyWords(cmd, ctx, words = null, literal = null) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
   if (words && /^(?:awk|gawk|mawk)$/.test(words[0])) return awkRead(words, literal, ctx) ?{ cap: "read" } : null;
+  if (words && words[0] === "jq") return jqRead(words, literal, (f) => readable(f, ctx)) ? { cap: "read" } : null;
   if (words && (words[0] === "[" || words[0] === "test")) return testRead(words, ctx);
   // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
   const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
@@ -654,9 +626,10 @@ const kitScript = (w, ctx) => {
 };
 // The directory a `cd`/`pushd` goes to: its first word that is not an option or `--`; `-` (the previous directory) or none
 // (home) is not a known target, so null.
+// zsh's `cd old new` swaps `old` for `new` in the directory name: more than one such word is no known target.
 const cdTarget = (words) => {
-  const t = words.slice(1).find((w) => w !== "--" && !(w.startsWith("-") && w !== "-"));
-  return t && t !== "-" ? t : null;
+  const targets = words.slice(1).filter((w) => w !== "--" && !(w.startsWith("-") && w !== "-"));
+  return targets.length === 1 && targets[0] !== "-" ? targets[0] : null;
 };
 // A word that is the argument of an interpreter's `-c`/`-e`, or the program of `awk`/`jq`, is code, not a path: the
 // whole-line text scan reads it.
@@ -678,12 +651,21 @@ function isLocal(part, all, ctx) {
   // A word that is exactly one single-quoted segment is text the shell leaves as it is (a sed script, a message): neither
   // `$PWD` nor a backtick or `$(` in it expands. `part.single` lines up with `part.words`; `words` is a suffix of them.
   const first = (part.single?.length ?? 0) - words.length;
-  const literal = words.map((_, i) => first >= 0 && !!part.single[first + i]);
-  // `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf).
-  if (ctx.staysPut) words = words.map((w, i) => (literal[i] ? w : w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree)));
+  const literal = words.map((_, i) => first >= 0 && (!!part.single[first + i] || !!part.plain?.[first + i]));
+  // `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf), and after a `cd` the
+  // directory the line is in at this part (ctx.cwd), when it is known and lies in the worktree.
+  const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
+  const pwd = ctx.staysPut ? ctx.worktree : "cwd" in ctx && base && inside(base, ctx.worktree) && !inGitDir(base, ctx) ? base : null;
+  if (pwd) words = words.map((w, i) => (literal[i] ? w : w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, pwd)));
   // The worktree's `.git` is not part of the tree here: a write into it changes the repository, not the work. A
-  // single-quoted word is not globbed either, so a `.*` in a sed script is text.
-  const tree = (w, lit = false) => (lit ? w === "/dev/null" || (!w.includes("~") && inside(path.resolve(ctx.worktree, w), ctx.worktree) && !inGitDir(path.resolve(ctx.worktree, w), ctx)) : inTree(w, ctx));
+  // quoted word is not globbed either, so a `.*` in a sed script is text. A relative path is taken from the directory
+  // the line is in at this part (ctx.cwd).
+  const tree = (w, lit = false) => (lit ? w === "/dev/null" || (!w.includes("~") && !!base && inside(path.resolve(base, w), ctx.worktree) && !inGitDir(path.resolve(base, w), ctx)) : inTree(w, ctx));
+  // The script of an editing sed (broker-sed.mjs) is text, not a path: its addresses hold `/`. A script outside the grammar
+  // (`w`, `r`, `e`, an `s` flag that writes or runs) makes the line not local. The word is quoted, or unquoted with nothing
+  // the shell expands or globs.
+  const sed = sedScripts(words, (i) => literal[i] || (!expands(words[i]) && !/[*?[~]/.test(words[i])));
+  if (sed.bad) return false;
   const script = INTERPRETER.test(path.basename(words[0])) ? words.slice(1).findIndex((w) => !w.startsWith("-")) + 1 : 0;
   for (const [i, w] of words.entries()) {
     if (i === 0) continue;
@@ -692,6 +674,7 @@ function isLocal(part, all, ctx) {
     if (skill && i > script && isUrlWord(w)) { if (fileUrlInTree(w, ctx.worktree)) continue; return false; }
     if (inlineCode(words, i) && !(skill && i > script)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it
     if (i === script && skill) continue;
+    if (sed.idx.includes(i)) continue;
     if (w.includes("~") || (!literal[i] && expands(w))) return false;
     if ((w.includes("/") || w.startsWith(".")) && !w.startsWith("-") && !tree(w, literal[i])) return false;
     // The value of `key=value` or `--opt=value` is a path too (`of=/etc/hosts`, `DESTDIR=/`).
@@ -705,7 +688,8 @@ function isLocal(part, all, ctx) {
 // what the rules and the invariants read (rules.mjs) and `c`, the broker's own classification (null: not known).
 // A path the broker knows lies outside every readable directory: nothing in it expands (`$VAR`, `~user`).
 const knownOutside = (p, ctx) => !!ctx.worktree && p !== "/dev/null" && !expands(p) && !(p.startsWith("~") && p !== "~" && !p.startsWith("~/")) && !readable(p, ctx);
-const PLAIN_READS = /^(cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed)$/;
+// (`uniq` is not here: with a second path word it writes it, and these checks only read path words.)
+const PLAIN_READS = /^(cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed|sleep|cmp|md5)$/;
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
 // not paths here: only the words that do not start with `-`.
 function outsideRead(words, ctx) {
@@ -788,32 +772,29 @@ export function unitsOf(req, ctx) {
     const parts = [...prep.parts, ...prep.extras];
     const figma = figmaUpload(prep.tree, prep.extras, ctx);
     // A `cd` out of the worktree (to home, `-`, a path outside, one that expands) makes every relative word of the line
-    // name something else: no part of it is local or stays inside.
+    // name something else: no part of it is local or stays inside. Read from the worktree root, this is the answer for a line
+    // whose directories are not followed (below) and for the commands of its substitutions.
     const leaves = parts.some((p) => {
       const w = withoutWrappers(p.words);
       return /^(?:cd|pushd|popd)$/.test(w[0]) && (w[0] === "popd" || !cdTarget(w) || !ctx.worktree || !inTree(cdTarget(w), ctx));
     });
-    const seq = prep.tree.kind === "simple" || (prep.tree.kind === "list" && prep.tree.ops.every((o) => o === ";" || o === "&&" || o === "\n"));
-    const directSeq = new Set();
-    if (seq) {
-      if (prep.tree.kind === "simple") directSeq.add(0);
-      else {
-        let offset = 0;
-        for (const item of prep.tree.parts) {
-          const n = simples(item).length;
-          if (item.kind === "simple") directSeq.add(offset);
-          offset += n;
-        }
-      }
-    }
-    let cwd = ctx.worktree || ctx.repo || ctx.state || null;
+    // A list of `;`, `&&` and newlines is followed part by part (broker-dirs.mjs): each part gets the directory it runs in, and
+    // with a worktree it leaves when that directory is unknown, outside the worktree or in its `.git`.
+    const dirsOf = trackDirs(prep, ctx, req.command, { cdTarget, expands, inTree, simples, withoutWrappers });
     const baseCtx = { ...ctx, staysPut: !parts.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0])), leaves };
-    const units = parts.map((part, idx) => {
-      const partCtx = seq && idx < prep.parts.length ? { ...baseCtx, cwd, leaves: baseCtx.leaves || cwd === null } : baseCtx;
+    // A part that may run in several directories (after a `;` that follows a `cd`) is judged under each; the worst unit stands.
+    const unitIn = (part, idx, cand, cands) => {
+      const cwd = cand?.dir;
+      const lost = cand ? cwd === null || (!!ctx.worktree && !cand.ok) : false;
+      const partCtx = cand ? { ...baseCtx, cwd, leaves: ctx.worktree ? lost : leaves || cwd === null } : baseCtx;
       const bad = unsafePart(part, partCtx);
       const git = bad ? null : stripGitGlobals(part.words);
       const words = git ? git.words : part.words;
-      const c = classifyPart(part, partCtx);
+      // A `cd` after which nothing but `cd`s runs changes nothing a later word could read, whatever directory it started in.
+      // It still must lead somewhere readable from one of the places the line may be in (`cd /etc` last stays a question).
+      const target = cdTarget(part.words);
+      const lastCd = !bad && (cands.length > 1 || cwd === null) && !!dirsOf?.direct[idx] && dirsOf.direct.slice(idx + 1).every(Boolean) && !!target && !expands(target) && cands.some((x) => readable(target, { ...ctx, cwd: x.dir }));
+      const c = classifyPart(part, partCtx) ?? (lastCd ? { cap: "read" } : null);
       // mkdir and rm work inside the scratch directory; cp and mv write there (the last word) from a readable path.
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
       const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(partCtx.cwd || partCtx.worktree, w), dirs.scratch);
@@ -823,22 +804,16 @@ export function unitsOf(req, ctx) {
       const files = !bad && !partCtx.leaves && !c && !media && !opts.length && treeFiles(words, partCtx);
       const local = !c && !media && !part.braced && !opts.length && ((!!part.xargsOk && !!partCtx.worktree && !partCtx.leaves) || isLocal(part, withoutWrappers(part.words), partCtx));
       const outside = !bad && !!git && !c && !local && !media && !opts.length && outsideRead(withoutWrappers(words), partCtx);
-      if (seq && idx < prep.parts.length) {
-        const w0 = withoutWrappers(part.words);
-        if (w0[0] === "cd" && directSeq.has(idx)) {
-          const t = cdTarget(w0);
-          if (t && !expands(t)) {
-            if (t.startsWith("~")) cwd = ctx.home && (t === "~" || t.startsWith("~/")) ? path.join(ctx.home, t.slice(1)) : null;
-            else cwd = path.isAbsolute(t) ? path.resolve(t) : cwd ? path.resolve(cwd, t) : null;
-          } else cwd = null;
-        } else if (/^(?:cd|pushd|popd)$/.test(w0[0])) {
-          cwd = null;
-        }
-      }
       // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`
       // only. cap, unsafe and escapes stay as computed, so no other rule (a configured `command curl *`) and no other role
       // gets more than today's decision; decide() lets `figma-upload` alone past `unsafe`.
       return { kind: "command", escapes: escapes(part, partCtx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local || files ? "write" : undefined), pin: !!c?.pin, scratch: !!media, treeFiles: files, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
+    };
+    const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
+    const units = parts.map((part, idx) => {
+      const cands = dirsOf && idx < prep.parts.length ? dirsOf.cwd[idx] : [undefined];
+      const us = cands.map((cand) => unitIn(part, idx, cand, cands));
+      return us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), escapes: a.escapes || b.escapes, outside: a.outside || b.outside }));
     });
     const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&
       u.words.every((w) => !expands(w.replace(/\$\?|\$\{\?\}/g, "")));

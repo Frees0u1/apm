@@ -169,14 +169,17 @@ const mergeQueue = {
   ],
   merged: [{ pr: 58, issue: 580, sha: "5b7c129aa", at: ago(3 * minute) }],
 };
+// Usage history (5-minute samples, newest last): the claude session fills fast, agy's Gemini session sits idle, and the
+// claude weekly window has one reading so no speed.
+const samples = (used: number[]) => used.map((usedPercent, i) => ({ at: Date.now() - (used.length - 1 - i) * 5 * minute, usedPercent }));
 const providers = [
   { name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [
-    { id: "five_hour", name: "Session", usedPercent: 41, resetsAt: ago(-2 * 60 * minute), pool: null, blocked: false },
-    { id: "seven_day", name: "Weekly", usedPercent: 38, resetsAt: ago(-3 * 24 * 60 * minute), pool: null, blocked: false },
+    { id: "five_hour", name: "Session", usedPercent: 41, resetsAt: ago(-2 * 60 * minute), pool: null, blocked: false, history: samples([29, 32, 36, 41]) },
+    { id: "seven_day", name: "Weekly", usedPercent: 38, resetsAt: ago(-3 * 24 * 60 * minute), pool: null, blocked: false, history: samples([38]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
   // agy has two independent pools: one dial each; the claude-gpt weekly window is spent, so its ring is red
   { name: "agy", allowed: true, running: [], pause: null, quota: { error: null, windows: [
-    { id: "gemini_session", name: "Gemini · Session", usedPercent: 28, resetsAt: ago(-90 * minute), pool: "gemini", blocked: false },
+    { id: "gemini_session", name: "Gemini · Session", usedPercent: 28, resetsAt: ago(-90 * minute), pool: "gemini", blocked: false, history: samples([28, 28, 28, 28]) },
     { id: "gemini_weekly", name: "Gemini · Weekly", usedPercent: 35, resetsAt: ago(-4 * 24 * 60 * minute), pool: "gemini", blocked: false },
     { id: "claude_gpt_session", name: "Claude and GPT · Session", usedPercent: 64, resetsAt: ago(-3 * 60 * minute), pool: "claude-gpt", blocked: false },
     { id: "claude_gpt_weekly", name: "Claude and GPT · Weekly", usedPercent: 100, resetsAt: ago(-2 * 24 * 60 * minute), pool: "claude-gpt", blocked: true },
@@ -292,7 +295,10 @@ const apmEvents = {
     }],
   }),
   // One paused piece of work (the Blocked card 47): its card shows who paused it and why, with Resume.
-  "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [{ id: "h1", kind: "hold", at: ago(2 * 3600_000), by: "maintainer", reason: "release freeze", issue: 47, paused: true }], error: null }),
+  "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [
+    { id: "h1", kind: "hold", at: ago(2 * 3600_000), by: "maintainer", reason: "release freeze", issue: 47, paused: true },
+    { id: "h2", kind: "hold", at: ago(40 * minute), by: "supervisor", reason: "stall hold (decision d-245) held until pr-merged #951", pr: 930, title: "Board: show held PRs in their own section", decision: "d-245", release: { signal: "pr-merged", target: 951, since: ago(40 * minute) } },
+  ], error: null }),
   "apm.work.pause": { ok: true, message: "pause recorded; the engine stops its runs at its next tick" },
   "apm.work.resume": { ok: true, message: "resume recorded" },
   "apm.work.close": { ok: true, message: "close recorded" },

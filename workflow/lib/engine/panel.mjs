@@ -23,6 +23,7 @@ import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
 import { bindingRunId } from "./permissions.mjs";
+import { paseoProviderId } from "./models.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ciState, LOCAL_DAY_MS, readSnapshot } from "./snapshot.mjs";
 import { verifiedFor } from "../verdict.mjs";
@@ -33,7 +34,7 @@ import { engineStale, readHealth, readQueue } from "./tick.mjs";
 import { engineVersionCheck } from "../preflight.mjs";
 import { attentionRuns, queuedList, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
-import { isLongWindow, poolOfWindow, quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
+import { isLongWindow, poolOfWindow, quotaCheck, quotaSettingsFor, readUsage, readUsageHistory, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
 export const RECENT_MS = 24 * 3600_000;
@@ -67,12 +68,18 @@ export const newestFirst = (a, b) => String(b.times?.admitted).localeCompare(Str
 export const isPinned = (r) => ownsTarget(r) || attentionRuns([r]).length > 0;
 export const inWindow = (r, now) => isPinned(r) || now - Date.parse(r.times?.updated || r.times?.admitted) < RECENT_MS;
 
-function runtimeEntries(store, now) {
+// A hold's work title: the snapshot's issue or PR with that number (`apm-flow hold <n>` stores a PR number as `issue`).
+const holdTitle = (snap, e) => {
+  const n = e.pr ?? e.issue;
+  return (snap?.issues?.find((i) => i.number === n)?.title || snap?.prs?.find((p) => p.number === n)?.title) || null;
+};
+
+function runtimeEntries(store, now, snap = null) {
   if (!store) return { entries: [], error: null };
   try {
     const all = store.runtime({ includeExpired: true });
     const entries = all
-      .map((e) => ({ ...e, expired: typeof e.until === "string" && Date.parse(e.until) <= now }))
+      .map((e) => ({ ...e, ...(e.kind === "hold" ? { title: holdTitle(snap, e) } : {}), expired: typeof e.until === "string" && Date.parse(e.until) <= now }))
       .filter((e) => !e.expired || now - Date.parse(e.until) < EXPIRED_SHOWN_MS);
     return { entries, error: null };
   } catch (e) {
@@ -116,6 +123,7 @@ const windowBlock = (config, name, w, blocked) =>
 
 function providers(config, dir, runs, pauses, now) {
   const usage = readUsage(dir);
+  const history = readUsageHistory(dir).providers;
   const targets = allParticipatingTargets(config);
   const recoveryStatus = recoveryProviderStatus({ config, dir }, now);
   const allowed = [...new Set(targets.map((t) => parseTarget(t).provider))];
@@ -132,7 +140,7 @@ function providers(config, dir, runs, pauses, now) {
       allowed: allowed.includes(name),
       running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref })),
       pause,
-      quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => windowBlock(config, name, w, blocked)) } : null,
+      quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => ({ ...windowBlock(config, name, w, blocked), history: history[paseoProviderId(name)]?.windows?.[w.id] ?? [] })) } : null,
       status,
     };
   });
@@ -178,11 +186,11 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const lock = readSession(dir);
   const online = activeSession(dir, now);
   const preflight = stateOf(dir).doc("preflight").get();
-  const runtime = runtimeEntries(store, now);
+  const snap = readSnapshot(dir);
+  const runtime = runtimeEntries(store, now, snap);
   const live = runtime.entries.filter((e) => !e.expired);
   // The index (live and unrouted runs) and the last day folders; older finished runs are not read.
   const runs = listRuns(stateOf(dir), { since: now - 24 * 3600_000 });
-  const snap = readSnapshot(dir);
   const queued = readQueue(dir);
 
   const supMode = supervisorModeOf(config, dir);
