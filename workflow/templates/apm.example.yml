@@ -84,13 +84,15 @@ dispatch:
   roles: {}
   # Permission mode for headless runs: accept-edits (default), auto, plan.
   permissionMode: accept-edits
-  maxImplementers: 5
+  # Running agents allowed per role; implementer also bounds dispatch.backlog.maxPerRun.
+  capacity:
+    implementer: 5
   # Backlog issues `apm-flow pool` may offer when Ready is empty
   # (workflow/spec/states.md, section 1.1).
   backlog:
     enabled: true
     quotaPercent: 70   # only while every quota window is below this; keep it under quota.pausePercent
-    maxPerRun: null    # null: up to dispatch.maxImplementers
+    maxPerRun: null    # null: up to dispatch.capacity.implementer
     exclude: []        # label names kept out of the pick, e.g. [Area:Design]
 
 # Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): report, audit.

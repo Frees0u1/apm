@@ -156,7 +156,7 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
     ],
   });
   fs.mkdirSync(store.profilesDir, { recursive: true });
-  fs.writeFileSync(store.profileFile("fast"), "dispatch:\n  maxImplementers: 2\n");
+  fs.writeFileSync(store.profileFile("fast"), "dispatch:\n  capacity:\n    implementer: 2\n");
   store.use("fast", "alice");
   store.addRuntime({ kind: "override", key: "dispatch.capacity.implementer", value: 1, until: new Date(T0 + 3600_000).toISOString(), reason: "one at a time", by: "alice" });
   store.addRuntime({ kind: "rule", text: "S first", until: new Date(T0 - 5 * 60_000).toISOString(), by: "alice" });
@@ -431,16 +431,16 @@ test("control: cancel archives the agent and ends the run; retry queues the next
 test("config store: several profile keys in one validated write; runtime extend moves the expiry", (t) => {
   const { store } = setup(t);
   fs.mkdirSync(store.profilesDir, { recursive: true });
-  fs.writeFileSync(store.profileFile("p"), "# mine\ndispatch:\n  maxImplementers: 2\nquota:\n  enabled: true\n");
-  store.editProfileMany("p", { "dispatch.maxImplementers": 4, "quota.enabled": null, "engine.intervalSeconds": 60 }, { by: "alice" });
+  fs.writeFileSync(store.profileFile("p"), "# mine\ndispatch:\n  capacity:\n    implementer: 2\nquota:\n  enabled: true\n");
+  store.editProfileMany("p", { "dispatch.capacity.implementer": 4, "quota.enabled": null, "engine.intervalSeconds": 60 }, { by: "alice" });
   const text = fs.readFileSync(store.profileFile("p"), "utf8");
   assert.match(text, /# mine/);
-  assert.match(text, /maxImplementers: 4/);
+  assert.match(text, /implementer: 4/);
   assert.doesNotMatch(text, /enabled/);
   assert.match(text, /intervalSeconds: 60/);
   // An invalid value anywhere: nothing is written.
-  assert.throws(() => store.editProfileMany("p", { "dispatch.maxImplementers": 1, "engine.intervalSeconds": 1 }, { by: "alice" }), /not written/);
-  assert.match(fs.readFileSync(store.profileFile("p"), "utf8"), /maxImplementers: 4/);
+  assert.throws(() => store.editProfileMany("p", { "dispatch.capacity.implementer": 1, "engine.intervalSeconds": 1 }, { by: "alice" }), /not written/);
+  assert.match(fs.readFileSync(store.profileFile("p"), "utf8"), /implementer: 4/);
   assert.throws(() => store.editProfileMany("p", { "no.such": 1 }), /not a config key/);
   const e = store.addRuntime({ kind: "pause", until: new Date(T0 + 60_000).toISOString(), by: "alice" });
   const later = new Date(T0 + 3600_000).toISOString();

@@ -27,7 +27,7 @@ function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-watch-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let clock = T0;
-  const config = { ...base, root: dir, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1 } };
+  const config = { ...base, root: dir, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 1 } } };
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: path.join(dir, ".config"), XDG_STATE_HOME: path.join(dir, ".state") }, now: () => clock });
   const mem = memoryBackend();
   const engine = { dir, state: filesState(dir), config, store, repo: "acme/widgets", now: () => clock, backends: { memory: mem }, launcher: { backend: "memory", build: () => ({}) } };

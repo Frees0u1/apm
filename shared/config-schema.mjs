@@ -36,6 +36,14 @@ export const DEFAULT_DOMAINS = [
 // A plan whose likely paths touch one of these needs at least one reviewer (workflow/lib/plan.mjs).
 export const DEFAULT_CRITICAL_PATHS = ["workflow/lib/engine/**", "workflow/lib/permissions.mjs", "workflow/lib/rules.mjs", "shared/config-schema.mjs"];
 
+// Keys the schema no longer has, by the object that held them: validation refuses them with a pointer to the
+// migration (never a silent alias, never an unknown-key warning that an upgrade could delete).
+const staleMessage = (key, to) => `${key}: removed; run \`apm-flow migrate\` to move it to ${to}`;
+export const STALE_KEYS = { "dispatch.maxImplementers": staleMessage("dispatch.maxImplementers", "dispatch.capacity.implementer") };
+const REMOVED_KEYS = ["maxImplementers"];
+// The refusal for a key that is not in the schema: a removed key names its migration.
+export const notAKey = (key, hint = "") => STALE_KEYS[Array.isArray(key) ? key.join(".") : String(key)] ?? `${key}: not a config key${hint}`;
+
 const node = (t, o = {}) => ({ t, ...o });
 const str = (o) => node("string", o);
 const bool = (o) => node("boolean", o);
@@ -110,9 +118,8 @@ export const SCHEMA = obj({
       providers: list(str({ min: 1 }), { default: [] }),
       roles: map(strOrList, { keys: DISPATCH_ROLES, default: {} }),
       permissionMode: oneOf(PERMISSION_MODES, { default: "accept-edits" }),
-      maxImplementers: int({ default: 5, min: 1 }),
       maxOpenIssues: union([int({ min: 1 }), node("null")], { default: null, doc: "issues that may hold a bound implementer (running or standby) at once; null means twice the implementer cap" }),
-      capacity: map(int({ min: 0 }), { keys: DISPATCH_ROLES, doc: "running agents allowed per role" }),
+      capacity: map(int({ min: 0 }), { keys: DISPATCH_ROLES, default: { implementer: 5 }, doc: "running agents allowed per role; implementer also bounds the default dispatch.backlog.maxPerRun" }),
       backlog: obj({
         enabled: bool({ default: true }),
         quotaPercent: num({ default: 70, min: 0, exclusiveMin: true, max: 100 }),
@@ -120,7 +127,7 @@ export const SCHEMA = obj({
         exclude: list(str(), { default: [] }),
       }),
     },
-    { scope: "policy" },
+    { scope: "policy", removed: REMOVED_KEYS },
   ),
   balancer: obj(
     {
@@ -273,6 +280,7 @@ export function validateValue(value, n = SCHEMA, at = []) {
         for (const k of n.required || []) if (value[k] === undefined) errors.push(`${joinKey([...at, k])}: required`);
         for (const [k, v] of Object.entries(value)) {
           if (n.fields[k]) check(v, n.fields[k], [...at, k]);
+          else if (n.removed?.includes(k) && STALE_KEYS[joinKey([...at, k])]) errors.push(STALE_KEYS[joinKey([...at, k])]);
           else if (!n.open) {
             const s = suggest(k, Object.keys(n.fields));
             warnings.push(`${joinKey([...at, k])}: unknown key${s ? ` (did you mean ${joinKey([...at, s])}?)` : ""}`);
@@ -508,7 +516,8 @@ export function validateRuntimeEntry(e) {
   if (typeof e.until === "string" && Number.isNaN(Date.parse(e.until))) errors.push(`runtime.until: "${e.until}" is not a time`);
   if (e.kind === "override" && typeof e.key === "string") {
     const n = nodeAt(e.key);
-    if (!n) errors.push(`runtime override: "${e.key}" is not a config key`);
+    if (STALE_KEYS[joinKey(splitKey(e.key))]) errors.push(`runtime override: ${STALE_KEYS[joinKey(splitKey(e.key))]}`);
+    else if (!n) errors.push(`runtime override: "${e.key}" is not a config key`);
     else if (n.scope === "repo") errors.push(`runtime override: "${e.key}" is a repository fact; change it in .github/apm.example.yml by PR`);
     else errors.push(...validateValue(e.value, n, splitKey(e.key)).errors);
   }

@@ -20,7 +20,7 @@ import { normalizeIssue, snapshotQuery } from "../workflow/lib/engine/snapshot.m
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
-const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: ["claude"], roles: {}, maxImplementers: 2 } };
+const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: ["claude"], roles: {}, capacity: { implementer: 2 } } };
 const issue = (number, labels = ["Ready"], extra = {}) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), created_at: "2025-12-01T00:00:00Z", updated_at: "2025-12-01T00:00:00Z", items: [], complete: true, ...extra });
 
 test("plan: a valid block parses; every rule of the block is checked at once", () => {

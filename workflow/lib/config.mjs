@@ -6,7 +6,7 @@ import YAML from "yaml";
 import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
-import { DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS } from "../../shared/config-schema.mjs";
+import { DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS, STALE_KEYS } from "../../shared/config-schema.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { resolveConfig } from "./config/resolve.mjs";
 import { ConfigStore } from "./config/store.mjs";
@@ -62,7 +62,7 @@ const DEFAULTS = {
   report: { language: "en" },
   verifierMemory: ".github/apm/verifier-memory.md",
   board: { unblockTo: "Ready", verdictPattern: "verdict|review", blockedTemplate: "" },
-  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxImplementers: 5, maxOpenIssues: null, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
+  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxOpenIssues: null, capacity: { implementer: 5 }, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
   balancer: { enabled: false, loadWeight: 10, unknownHeadroom: 50 },
   quota: { enabled: false, pausePercent: 90, startWorkPercent: null, weeklyAskPercent: 98, providers: {} },
   // apm-flow stats: model id -> USD per million tokens, over the built-in Claude list (workflow/lib/stats.mjs).
@@ -112,6 +112,7 @@ export function validateConfig(raw) {
   for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "intake", "stats", "balancer"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   c.dispatch.roles = isObj(raw.dispatch?.roles) ? { ...raw.dispatch.roles } : {};
+  c.dispatch.capacity = { ...DEFAULTS.dispatch.capacity, ...(isObj(raw.dispatch?.capacity) ? raw.dispatch.capacity : {}) };
   c.quota.providers = isObj(raw.quota?.providers) ? { ...raw.quota.providers } : {};
   const errors = [];
   if (!strList(c.maintainers) || !c.maintainers.length) errors.push("maintainers: list at least one GitHub login");
@@ -155,8 +156,9 @@ export function validateConfig(raw) {
       }
     }
   }
-  const n = c.dispatch.maxImplementers;
-  if (!Number.isInteger(n) || n < 1) errors.push("dispatch.maxImplementers: a whole number of at least 1");
+  if (raw.dispatch?.maxImplementers !== undefined) errors.push(STALE_KEYS["dispatch.maxImplementers"]);
+  const cap = c.dispatch.capacity;
+  if (!isObj(cap) || Object.values(cap).some((n) => !Number.isInteger(n) || n < 0)) errors.push("dispatch.capacity: a mapping of role to a whole number of at least 0");
   const open = c.dispatch.maxOpenIssues;
   if (open != null && (!Number.isInteger(open) || open < 1)) errors.push("dispatch.maxOpenIssues: a whole number of at least 1, or null for twice the implementer cap");
   const b = c.dispatch.backlog;

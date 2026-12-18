@@ -41,7 +41,7 @@ const ok = (r) => {
 
 test("cli v2: migrate (dry run, then apply), then loadConfig reads the profile; .github/apm.yml is never read again", () => {
   const root = repo("migrate");
-  fs.writeFileSync(path.join(root, ".github", "apm.yml"), "dispatch:\n  maxImplementers: 2\nidentity: app\nappSlug: acme-bot\n");
+  fs.writeFileSync(path.join(root, ".github", "apm.yml"), "dispatch:\n  capacity:\n    implementer: 2\nidentity: app\nappSlug: acme-bot\n");
   assert.throws(() => loadConfig(root), /no active local profile[\s\S]*apm-flow migrate/);
   const refused = cli(root, "status");
   assert.equal(refused.status, 1);
@@ -52,9 +52,9 @@ test("cli v2: migrate (dry run, then apply), then loadConfig reads the profile; 
   // With a profile active the v1 import is skipped unless asked for with --force or another --name.
   assert.doesNotMatch(ok(cli(root, "migrate", "--apply")), /profile default/);
   assert.match(ok(cli(root, "migrate", "--apply", "--force")), /profile default: already there \(same content\)/);
-  fs.writeFileSync(path.join(root, ".github", "apm.yml"), "dispatch:\n  maxImplementers: 9\n");
+  fs.writeFileSync(path.join(root, ".github", "apm.yml"), "dispatch:\n  capacity:\n    implementer: 9\n");
   const c = loadConfig(root);
-  assert.equal(c.dispatch.maxImplementers, 2);
+  assert.equal(c.dispatch.capacity.implementer, 2);
   assert.match(c.files.profile, /profiles\/default\.yml$/);
   assert.equal(c.v2.profile.name, "default");
   assert.match(c.v2.revision, /^[0-9a-f]{12}$/);
@@ -65,7 +65,7 @@ test("cli v2: migrate (dry run, then apply), then loadConfig reads the profile; 
   assert.doesNotMatch(out.stderr, /apm\.yml/);
   const json = JSON.parse(ok(cli(root, "config", "--json")));
   assert.equal(json.profile.name, "default");
-  assert.equal(json.config.dispatch.maxImplementers, 2);
+  assert.equal(json.config.dispatch.capacity.implementer, 2);
 });
 
 test("cli v2: profile new --from a template copies it once; use, set, diff against the template, override, explain and sources", () => {
@@ -76,9 +76,15 @@ test("cli v2: profile new --from a template copies it once; use, set, diff again
   assert.match(noLocal.stderr, /copy the template first: apm-flow profile new claude-only --from repo:claude-only/);
   assert.match(ok(cli(root, "profile", "new", "claude-only", "--from", "repo:claude-only")), /wrote .*claude-only\.yml/);
   assert.match(ok(cli(root, "profile", "use", "claude-only")), /active profile: claude-only/);
-  ok(cli(root, "profile", "set", "claude-only", "dispatch.maxImplementers", "3"));
+  ok(cli(root, "profile", "set", "claude-only", "dispatch.capacity.implementer", "3"));
+  const stale = cli(root, "profile", "set", "claude-only", "dispatch.maxImplementers", "3");
+  assert.equal(stale.status, 1);
+  assert.match(stale.stderr, /apm-flow migrate/);
+  const staleOverride = cli(root, "override", "add", "dispatch.maxImplementers", "1", "--for", "2h", "--reason", "x");
+  assert.equal(staleOverride.status, 1);
+  assert.match(staleOverride.stderr, /apm-flow migrate/);
   const text = fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "profiles", "profiles", "claude-only.yml"), "utf8");
-  assert.match(text, /copied from the template repo:claude-only[\s\S]*maxImplementers: 3/);
+  assert.match(text, /copied from the template repo:claude-only[\s\S]*implementer: 3/);
   assert.doesNotMatch(text, /extends/);
   const refused = cli(root, "profile", "set", "claude-only", "labels", "[]");
   assert.equal(refused.status, 1);
@@ -88,21 +94,21 @@ test("cli v2: profile new --from a template copies it once; use, set, diff again
   fs.writeFileSync(path.join(root, ".github", "apm", "profiles", "claude-only.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "profiles", "claude-only.yml"), "utf8") + "\nnotify: [say, hi]\n");
   assert.deepEqual(loadConfig(root).notify, []);
   const diff = ok(cli(root, "profile", "diff", "claude-only", "repo:claude-only"));
-  assert.match(diff, /dispatch\.maxImplementers: 3 -> 2/);
+  assert.match(diff, /dispatch\.capacity\.implementer: 3 -> 2/);
   assert.match(diff, /notify: \[\] -> \["say","hi"\]/);
-  assert.match(ok(cli(root, "override", "add", "dispatch.maxImplementers", "1", "--for", "2h", "--reason", "land one at a time")), /override override-\w+: dispatch\.maxImplementers = 1 until/);
-  assert.equal(loadConfig(root).dispatch.maxImplementers, 1);
-  const explained = ok(cli(root, "config", "explain", "dispatch.maxImplementers"));
+  assert.match(ok(cli(root, "override", "add", "dispatch.capacity.implementer", "1", "--for", "2h", "--reason", "land one at a time")), /override override-\w+: dispatch\.capacity\.implementer = 1 until/);
+  assert.equal(loadConfig(root).dispatch.capacity.implementer, 1);
+  const explained = ok(cli(root, "config", "explain", "dispatch.capacity.implementer"));
   assert.match(explained, /kit\s+5[\s\S]*profile:claude-only\s+3[\s\S]*\* runtime\s+1 .* by alice until .*: land one at a time/);
   assert.match(explained, /layers: kit -> repo -> profile -> runtime/);
-  assert.match(ok(cli(root, "config", "--sources")), /dispatch\.maxImplementers\s+1\s+override until/);
+  assert.match(ok(cli(root, "config", "--sources")), /dispatch\.capacity\.implementer\s+1\s+override until/);
   assert.equal(ok(cli(root, "config", "get", "dispatch.providers", "--json")).trim().replace(/\s/g, ""), '["claude"]');
   const id = JSON.parse(ok(cli(root, "override", "ls", "--json")))[0].id;
   ok(cli(root, "override", "rm", id));
-  assert.equal(loadConfig(root).dispatch.maxImplementers, 3);
-  assert.match(ok(cli(root, "profile", "export", "claude-only")), /^# Profile template claude-only[\s\S]*maxImplementers: 3/);
+  assert.equal(loadConfig(root).dispatch.capacity.implementer, 3);
+  assert.match(ok(cli(root, "profile", "export", "claude-only")), /^# Profile template claude-only[\s\S]*implementer: 3/);
   ok(cli(root, "profile", "save", "snapshot"));
-  assert.match(ok(cli(root, "profile", "show", "snapshot")), /maxImplementers: 3/);
+  assert.match(ok(cli(root, "profile", "show", "snapshot")), /implementer: 3/);
   assert.match(ok(cli(root, "config", "check")), /config ok \(profile claude-only/);
   const schema = JSON.parse(ok(cli(root, "config", "schema")));
   assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
@@ -134,7 +140,7 @@ test("cli v2: every template makes a valid profile, and codebuddy-only routes no
   // Kit templates are available directly without copying them into the repository; a repo template of the same name overrides the kit's.
   assert.equal(fs.existsSync(path.join(root, ".github", "apm", "profiles")), false, "no repo templates directory needed");
   fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".github", "apm", "profiles", "frugal.yml"), "dispatch:\n  provider: codex\n  providers: [codex]\n  maxImplementers: 1\n");
+  fs.writeFileSync(path.join(root, ".github", "apm", "profiles", "frugal.yml"), "dispatch:\n  provider: codex\n  providers: [codex]\n  capacity: {implementer: 1}\n");
   ok(cli(root, "profile", "new", "frugal-override", "--from", "repo:frugal"));
   ok(cli(root, "profile", "use", "frugal-override"));
   assert.equal(loadConfig(root).dispatch.provider, "codex");
@@ -240,12 +246,12 @@ test("cli v2: a broken runtime.json leaves the config readable without its overr
   const root = repo("brokenruntime");
   ok(cli(root, "profile", "new", "default"));
   ok(cli(root, "profile", "use", "default"));
-  ok(cli(root, "override", "add", "dispatch.maxImplementers", "1", "--for", "2h", "--reason", "land one"));
-  assert.equal(ok(cli(root, "config", "get", "dispatch.maxImplementers")).trim(), "1");
-  assert.equal(loadConfig(root).dispatch.maxImplementers, 1);
+  ok(cli(root, "override", "add", "dispatch.capacity.implementer", "1", "--for", "2h", "--reason", "land one"));
+  assert.equal(ok(cli(root, "config", "get", "dispatch.capacity.implementer")).trim(), "1");
+  assert.equal(loadConfig(root).dispatch.capacity.implementer, 1);
   fs.writeFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "brokenruntime", "runtime.json"), "{broken");
   const c = loadConfig(root);
-  assert.equal(c.dispatch.maxImplementers, 5);
+  assert.equal(c.dispatch.capacity.implementer, 5);
   assert.ok(c.v2.warnings.some((w) => /runtime overrides not applied/.test(w)));
   const r = cli(root, "defer", "5", "--reason", "later");
   assert.notEqual(r.status, 0);

@@ -8,7 +8,7 @@ dispatch:
     implementer: [agy:gemini, agy:claude-gpt]
     verifier: [agy:gemini, agy:claude-gpt]
     reviewer: [agy:claude-gpt, agy:gemini]
-  maxImplementers: 2
+  capacity: { implementer: 2 }
 quota:
   enabled: true
   pausePercent: 90

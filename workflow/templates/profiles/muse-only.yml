@@ -4,7 +4,7 @@ dispatch:
   provider: muse
   providers: [muse]
   roles: {}
-  maxImplementers: 1
+  capacity: { implementer: 1 }
 quota:
   enabled: true
   pausePercent: 90

@@ -24,9 +24,9 @@ import { parseReviewCause, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "
 import { filesState } from "./state/index.mjs";
 import { isSplit, issueSize, planState } from "../plan.mjs";
 
-// Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the implementer cap is
-// dispatch.maxImplementers and the other roles take these kit defaults.
-export const DEFAULT_CAPACITY = { planner: 2, verifier: 3, reviewer: 4, setup: 1 };
+// Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the role takes these kit
+// defaults.
+export const DEFAULT_CAPACITY = { implementer: 5, planner: 2, verifier: 3, reviewer: 4, setup: 1 };
 // The roles that start work on an issue (dependencies, deferrals and no-new-work drain apply to them).
 const STARTS_WORK = ["implementer", "planner"];
 // A new-issue start (not a turn of a bound implementer, a PR-attached run, or a continuation of in-flight work).
@@ -34,7 +34,7 @@ export const isNewWork = (job) => STARTS_WORK.includes(job.role) && (job.phase ?
 
 // Capacity counts runs only: for implementers, the ones running a turn. A bound implementer waiting for its next turn
 // takes no slot; dispatch.maxOpenIssues bounds how many issues hold a binding (default twice the implementer cap).
-export const capacityFor = (config, role) => config.dispatch?.capacity?.[role] ?? (role === "implementer" ? config.dispatch?.maxImplementers ?? 5 : DEFAULT_CAPACITY[role] ?? 1);
+export const capacityFor = (config, role) => config.dispatch?.capacity?.[role] ?? DEFAULT_CAPACITY[role] ?? 1;
 export const maxOpenIssuesFor = (config) => config.dispatch?.maxOpenIssues ?? 2 * capacityFor(config, "implementer");
 
 // Checks the job's shape. Returns the problems (usage errors), empty when fine.

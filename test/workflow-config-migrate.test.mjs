@@ -72,7 +72,8 @@ test("migrate: apply writes a backup, the profile, activates it and records runt
   assert.equal(store.active(), "default");
   assert.equal(store.runtime().length, 3);
   const r = resolveConfig(store);
-  assert.equal(r.config.dispatch.maxImplementers, 2);
+  assert.equal(r.config.dispatch.capacity.implementer, 2, "a v1 dispatch.maxImplementers moves to dispatch.capacity.implementer");
+  assert.equal(r.config.dispatch.maxImplementers, undefined);
   assert.equal(r.config.branchPrefix, "agent/issue-", "the repository fact was left out of the profile");
   assert.equal(r.sources.get("report.language").at(-1).profile, "default");
   // The old files stay.
@@ -89,13 +90,13 @@ test("migrate: apply writes a backup, the profile, activates it and records runt
 
 test("migrate: a profile of the same name with other content needs --force, and is backed up", () => {
   const { store } = setup();
-  store.writeProfileText("default", "dispatch:\n  maxImplementers: 9\n", { by: "alice" });
+  store.writeProfileText("default", "dispatch:\n  capacity:\n    implementer: 9\n", { by: "alice" });
   const plan = planMigration(store);
   assert.equal(plan.profile.exists, true);
   assert.equal(plan.profile.same, false);
   assert.throws(() => applyMigration(store, plan, { by: "alice" }), /--force/);
   applyMigration(store, plan, { by: "alice", force: true });
-  assert.match(fs.readFileSync(store.profileFile("default"), "utf8"), /maxImplementers: 2/);
+  assert.match(fs.readFileSync(store.profileFile("default"), "utf8"), /implementer: 2/);
   assert.ok(fs.readdirSync(path.join(store.dir, "backup")).some((f) => f.startsWith("default.yml.")));
 });
 
@@ -182,7 +183,7 @@ test("migrate: a v1 scheduled dispatcher (dispatch in schedule.jobs, its timeout
   assert.deepEqual(plan.blockers, []);
   const profile = YAML.parse(plan.profile.text);
   assert.deepEqual(profile.schedule, { jobs: ["report"], intervalMinutes: 10 });
-  assert.deepEqual(profile.dispatch, { provider: "claude", maxImplementers: 2 });
+  assert.deepEqual(profile.dispatch, { provider: "claude", capacity: { implementer: 2 } });
   const note = plan.notes.find((n) => n.startsWith("dispatch.timeoutMinutes"));
   assert.match(note, /^dispatch\.timeoutMinutes, dispatch\.cooldownMinutes, dispatch in schedule\.jobs dropped: the APM engine starts every worker/);
   assert.match(note, /apm-flow\.acme-widgets\.dispatch/, "names the v1 unit to remove by hand");
