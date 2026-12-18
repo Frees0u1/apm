@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Local hot update after a merge: puts this checkout on a clean, up-to-date main, packs it with local git, reinstalls
-// the global apm-flow, updates every installed skill set, syncs labels, and runs the Paseo plugin from a stamped local copy of main, so the engine and the CLI report one version.
+// Local hot update after a merge: puts this checkout on a clean, up-to-date main, packs it with local git, builds the
+// stamped Paseo plugin copy, and only then quiets the engine (`apm-flow engine quiesce --wait`: no tick runs a step, the
+// running one ends) while it reinstalls the global apm-flow, updates every installed skill set, syncs labels and reloads
+// the plugin, so the engine and the CLI report one version. Running agents live in the Paseo daemon and are not touched.
 // It follows .github/apm/post-merge.md and never merges anything itself.
 //
 //   node scripts/hot-update.mjs [--pr <number>] [--dry-run]
@@ -19,8 +21,24 @@ const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..")
 const { values } = parseArgs({ options: { pr: { type: "string" }, "dry-run": { type: "boolean" } } });
 const dry = Boolean(values["dry-run"]);
 
+// The quiesce marker is lifted on every way out once it is set: the marker also expires by itself (--for).
+let quiet = null; // a function that lifts the marker, while it is set
+const lift = () => {
+  const off = quiet;
+  quiet = null;
+  if (!off) return;
+  try {
+    off();
+  } catch (e) {
+    console.error(`hot-update: could not remove the quiesce marker (${e.message}); it expires on its own`);
+  }
+};
+process.on("exit", lift); // also an uncaught error
+// Node emits no "exit" for a signal: Ctrl-C or a kill lifts the marker too.
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { lift(); process.exit(130); });
 const fail = (msg) => {
   console.error(`hot-update: ${msg}`);
+  lift();
   process.exit(1);
 };
 const step = (n, title) => console.log(`\n[${n}] ${title}`);
@@ -70,40 +88,13 @@ else {
   console.log(describeRefresh(base));
 }
 
-// 2. The CLI: a local pack of main, installed globally.
-step(2, "apm-flow: pack main and install globally");
+// 2. The slow builds, before the quiet window: a local pack of main (installed later) and the stamped plugin copy.
+step(2, "build: pack main and stage the plugin copy (the engine keeps ticking)");
 let archive = "<archive>";
 if (dry) console.log("$ node scripts/pack-main.mjs");
 else archive = text("node", ["scripts/pack-main.mjs"]).split("\n").at(-1);
-if (ok("npm", ["ls", "-g", "paseo-apm", "--depth", "0"])) run("npm", ["uninstall", "-g", "paseo-apm"]);
-run("npm", ["install", "-g", archive]);
-if (!dry) {
-  console.log(`apm-flow ${text("apm-flow", ["version"])}`);
-  const dir = path.dirname(path.dirname(archive));
-  if (path.basename(dir).startsWith("apm-pack-")) fs.rmSync(dir, { recursive: true, force: true });
-}
 
-// 3. Every skill set installed in a user directory, restamped by the new CLI.
-step(3, "skills: update every provider installed at user scope");
 const home = os.homedir();
-const installed = dry ? discoverableProviders() : discoverableProviders().filter((p) => {
-  try {
-    return text("apm-flow", ["skills", "list", "--provider", p]).split("\n").some((l) => l.split("\t")[1]?.startsWith(home));
-  } catch {
-    return false;
-  }
-});
-if (!installed.length) console.log("no provider has user-scope skills installed");
-for (const p of installed) run("apm-flow", ["skills", "update", "--provider", p, "--scope", "user", "--force"]);
-
-// 4. Labels.
-step(4, "labels");
-run("apm-flow", ["labels", "sync"]);
-
-// 5. The Paseo plugin runs from a stamped copy of main, built here, so the engine (the plugin's bundled CLI) and the
-// global CLI report one version. Paseo's own Git install is not used: its package.json keeps the unstamped base version,
-// which makes `doctor` fail engine.version for good.
-step(5, "Paseo plugin: stamped local copy of main, installed as a directory plugin");
 const plugin = (() => {
   try {
     return JSON.parse(text("paseo", ["plugin", "ls", "apm", "--json"])).find((p) => p.id === "apm") ?? null;
@@ -115,9 +106,15 @@ const pluginDir = path.join(home, ".cache", "apm", "plugin");
 const staging = `${pluginDir}.next`;
 const settingsDir = path.join(home, ".paseo", "plugin-settings", "apm");
 const settingsKept = path.join(home, ".cache", "apm", "plugin-settings.kept");
-if (!plugin || !plugin.enabled) console.log("the apm plugin is absent or disabled; skipped");
+const pluginOn = Boolean(plugin?.enabled);
+// The plugin is a stamped copy of main, built here, so the engine (the plugin's bundled CLI) and the global CLI report
+// one version. Paseo's own Git install is not used: its package.json keeps the unstamped base version, which makes
+// `doctor` fail engine.version for good.
+let version = "<version>";
+if (!pluginOn) console.log("the apm plugin is absent or disabled; no plugin copy is built");
 else {
-  const version = dry ? "<version>" : text("apm-flow", ["version"]);
+  // The stamp is the packed archive's version, which the global CLI reports once installed.
+  if (!dry) version = JSON.parse(text("tar", ["-xOf", archive, "package/package.json"])).version;
   console.log(`$ build ${staging} from main, stamped ${version}`);
   if (!dry) {
     fs.rmSync(staging, { recursive: true, force: true });
@@ -135,6 +132,60 @@ else {
     }
   }
   run("npm", ["ci", "--include=dev", "--ignore-scripts"], staging);
+}
+
+// 3. The quiet window. The new CLI from the staged copy runs the command: the installed CLI may predate it.
+// `engine quiesce` needs the plugin's engine: without the plugin nothing here ticks.
+const cliOf = (dir) => path.join(dir, "bin", "apm-flow.mjs");
+const quiesce = (args) => {
+  const bin = [staging, pluginDir].map(cliOf).find((f) => fs.existsSync(f));
+  if (!bin) throw new Error("no staged apm-flow to run `engine quiesce` with");
+  execFileSync("node", [bin, "engine", "quiesce", ...args], { cwd: root, stdio: "inherit" });
+};
+step(3, "quiesce the engine: no tick runs a step, the running one ends");
+if (!pluginOn) console.log("skipped: no plugin, no engine host");
+else {
+  console.log("$ apm-flow engine quiesce --for 15m --reason hot-update --wait");
+  if (!dry) {
+    try {
+      quiesce(["--for", "15m", "--reason", "hot-update", "--wait"]);
+    } catch (e) {
+      fail(`could not quiesce the engine (${e.message}); nothing was changed`);
+    }
+    quiet = () => quiesce(["--off"]);
+  }
+}
+
+// 4. The CLI: the local pack of main, installed globally.
+step(4, "apm-flow: install globally");
+if (ok("npm", ["ls", "-g", "paseo-apm", "--depth", "0"])) run("npm", ["uninstall", "-g", "paseo-apm"]);
+run("npm", ["install", "-g", archive]);
+if (!dry) {
+  console.log(`apm-flow ${text("apm-flow", ["version"])}`);
+  const dir = path.dirname(path.dirname(archive));
+  if (path.basename(dir).startsWith("apm-pack-")) fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// 5. Every skill set installed in a user directory, restamped by the new CLI.
+step(5, "skills: update every provider installed at user scope");
+const installed = dry ? discoverableProviders() : discoverableProviders().filter((p) => {
+  try {
+    return text("apm-flow", ["skills", "list", "--provider", p]).split("\n").some((l) => l.split("\t")[1]?.startsWith(home));
+  } catch {
+    return false;
+  }
+});
+if (!installed.length) console.log("no provider has user-scope skills installed");
+for (const p of installed) run("apm-flow", ["skills", "update", "--provider", p, "--scope", "user", "--force"]);
+
+// 6. Labels.
+step(6, "labels");
+run("apm-flow", ["labels", "sync"]);
+
+// 7. The plugin: swap the directory for the staged copy, then reload (the reload stops the old engine host gracefully).
+step(7, "Paseo plugin: swap in the staged copy and reload");
+if (!pluginOn) console.log("skipped");
+else {
   const installedHere = path.resolve(plugin.path) === pluginDir;
   if (!installedHere) {
     // Switching from another source (the Git install): Paseo's config entry is replaced, so keep a copy of it first.
@@ -172,9 +223,17 @@ else {
   }
 }
 
-// 6. The check every agent's preflight also runs, last: it compares the running engine with the installed CLI, so it
+// 8. The engine ticks again.
+step(8, "lift the quiesce marker");
+if (!pluginOn) console.log("skipped");
+else {
+  console.log("$ apm-flow engine quiesce --off");
+  lift();
+}
+
+// 9. The check every agent's preflight also runs, last: it compares the running engine with the installed CLI, so it
 // can only pass once the plugin is updated. A failure is reported, not fatal: the update itself is done.
-step(6, "doctor");
+step(9, "doctor");
 let doctorOk = true;
 console.log("$ apm-flow doctor --offline");
 if (!dry) {
@@ -192,7 +251,7 @@ if (!dry) {
   doctorOk = doctor("inherit");
 }
 
-// 7. main must still be clean (nothing above writes to it).
+// main must still be clean (nothing above writes to it).
 if (!dry && git("status", "--porcelain")) fail("main is no longer clean");
 console.log(`\nhot-update: updated${dry ? " (dry run)" : ""}${doctorOk ? "" : ", but doctor reported failures above"}. Restart running agent sessions (the supervisor) to load the new skills.`);
 process.exitCode = doctorOk ? 0 : 1;

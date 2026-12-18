@@ -184,7 +184,7 @@ const FLAGS = {
   "webhook setup": { "--url": true, "--repo": true, "--secret-stdin": false },
   "webhook status": { "--url": true, "--repo": true, "--json": false },
   "engine broker": { "--paseo": false, "--agent": true, "--json": false },
-  "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false },
+  "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false }, "engine quiesce": { "--for": true, "--reason": true, "--wait": false, "--timeout": true, "--off": false },
   "engine status": { "--json": false },
   "engine runs": { "--all": false, "--range": false, "--state": true, "--json": false, "--rows": false, "--since": true, "--before": true, "--limit": true },
   "engine asks": { "--json": false },
@@ -1349,7 +1349,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
@@ -1398,7 +1398,7 @@ async function main() {
           await paseo?.close();
         }
         if (flag("--json")) console.log(JSON.stringify(r, null, 2));
-        else if (r.skipped) console.log(`tick skipped: another engine holds the lease (${r.holder.host} pid ${r.holder.pid} since ${r.holder.at})`);
+        else if (r.skipped) console.log(r.skipped === "quiesced" ? `tick skipped: the engine is quiesced until ${r.until}${r.reason ? ` (${r.reason})` : ""}` : `tick skipped: another engine holds the lease (${r.holder.host} pid ${r.holder.pid} since ${r.holder.at})`);
         else {
           const prom = r.promoted?.length ? ` · promoted ${r.promoted.length}` : "";
           console.log(`tick ${r.durationMs} ms · snapshot ${r.snapshot ? `${r.snapshot.issues} issues, ${r.snapshot.prs} PRs` : "none"} · reconciled ${r.reconciled.length} · collected ${r.collected.length} · routed ${r.routed.length} · admitted ${r.admitted.length}${prom} · new signals ${r.signals.length}`);
