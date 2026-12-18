@@ -58,7 +58,33 @@ export function ringText(r: Ring): string {
   return `${word} ${left}`;
 }
 
-export const dialLabel = (provider: string, d: Dial): string => `${d.label ? `${provider} ${d.label}` : provider}: ${d.rings.map(ringText).join(", ")}`;
+// Time left to a reset in the shortest form: "2d 3h", "4h 20m", "35min". Rounded up to whole minutes, at least 1min.
+// null when there is no time or it cannot be read.
+export function resetIn(iso: string | null, now: number): string | null {
+  const at = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(at)) return null;
+  const minutes = Math.max(1, Math.ceil((at - now) / 60_000));
+  if (minutes >= 1440) return `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`;
+  if (minutes >= 60) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  return `${minutes}min`;
+}
+
+// The tile title: the provider as the engine names it, with the pool when it has one ("agy:gemini", "claude").
+export const dialTitle = (provider: string, d: Dial): string => (d.label ? `${provider}:${d.label}` : provider);
+
+// The ring whose reset the subtitle shows: a blocked ring first, else the lowest remaining percent (the centre figure's ring),
+// the first ring on a tie. Its reset time, or null when it has none.
+export function dialReset(d: Dial): string | null {
+  const blocked = d.rings.find((r) => r.tone === "danger");
+  if (blocked) return blocked.resetsAt;
+  let pick: Ring | undefined;
+  for (const r of d.rings) if (r.remainingPercent != null && (!pick || r.remainingPercent < pick.remainingPercent!)) pick = r;
+  return (pick ?? d.rings[0])?.resetsAt ?? null;
+}
+
+// "agy gemini: Session 72% left, resets in 1h 30m; Weekly 65% left, resets in 4d 0h"; a blocked ring keeps "unusable".
+export const dialLabel = (provider: string, d: Dial, now: number): string =>
+  `${d.label ? `${provider} ${d.label}` : provider}: ${d.rings.map((r) => { const t = resetIn(r.resetsAt, now); return t ? `${ringText(r)}, resets in ${t}` : ringText(r); }).join("; ")}`;
 
 export type DialColors = { track: string; success: string; warning: string; danger: string; unknown: string };
 export const DIAL_SIZE = 64;
