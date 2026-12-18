@@ -269,11 +269,18 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
         })
         : () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]),
     );
-    // A design draft's wait counts from its newest apm:design-review marker, not from the last update.
-    const designSince = p.isDraft && p.labels.some((l) => l.name === "PendingDesign")
+    // A design draft's wait counts from its newest apm:design-review marker, not from the last update. It shows only
+    // while the draft really waits for the maintainer: not Blocked, no engine work on it (a live or queued run, a bound
+    // turn, a queued message) and no maintainer comment after the marker (the revision is on its way).
+    const mentions = (ref: { issue?: number | null; pr?: number | null } | null | undefined) => ref?.pr === p.number || (ref?.issue != null && issues.includes(ref.issue));
+    const engineBusy = engine.runs.some((r) => ["starting", "running", "waiting-permission", "awaiting-decision", "suspended"].includes(r.state) && mentions(r.ref))
+      || engine.queued.some((j) => mentions((j as { job?: typeof j }).job ?? j))
+      || Boolean(binding?.turn || binding?.wait || binding?.inbox?.length);
+    const designSince = p.isDraft && !isBlocked && !engineBusy && p.labels.some((l) => l.name === "PendingDesign")
       ? designSinceOf(sp?.complete
-        ? sp.comments.map((c) => ({ body: c.body, createdAt: c.at }))
-        : await ghJson<{ comments: { body: string; createdAt: string }[] }>(["pr", "view", String(p.number), "-R", repo, "--json", "comments"]).then((v) => v.comments).catch(() => []))
+        ? sp.comments.map((c) => ({ body: c.body, createdAt: c.at, login: c.login }))
+        : await ghJson<{ comments: { body: string; createdAt: string; author?: { login: string } | null }[] }>(["pr", "view", String(p.number), "-R", repo, "--json", "comments"]).then((v) => v.comments.map((c) => ({ ...c, login: c.author?.login }))).catch(() => []),
+      (login) => trusted(login))
       : null;
     // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
     // blocked has none (an older comment there would be stale); `apm-flow audit` flags that mismatch.

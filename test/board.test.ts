@@ -782,3 +782,11 @@ test("designSinceOf: the newest apm:design-review marker's time; none once anoth
   assert.equal(designSinceOf([review, c("<!-- apm:awaiting-approval -->", "2026-12-18T09:00:00Z")]), null);
   assert.equal(designSinceOf([]), null);
 });
+
+test("designSinceOf: a maintainer comment after the marker means the draft no longer waits for them", () => {
+  const review = { body: "<!-- apm:design-review -->", createdAt: "2026-12-18T08:00:00Z", login: "bot" };
+  const isMaintainer = (l: string) => l === "alice";
+  assert.equal(designSinceOf([review, { body: "ok but change X", createdAt: "2026-12-18T09:00:00Z", login: "alice" }], isMaintainer), null);
+  assert.equal(designSinceOf([review, { body: "note", createdAt: "2026-12-18T09:00:00Z", login: "bot" }], isMaintainer), "2026-12-18T08:00:00Z");
+  assert.equal(designSinceOf([{ body: "early", createdAt: "2026-12-18T07:00:00Z", login: "alice" }, review], isMaintainer), "2026-12-18T08:00:00Z");
+});

@@ -23,7 +23,7 @@ import crypto from "node:crypto";
 import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
 import { runtimeGates } from "./admit.mjs";
-import { phaseOf } from "../protocol.mjs";
+import { isMaintainer, phaseOf } from "../protocol.mjs";
 import { outsideBlock } from "./outside-blocked.mjs";
 import { bindingRunId } from "./permissions.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
@@ -126,14 +126,21 @@ export function computeWatch(engine, snap, now = engine.now()) {
     // marker is design-review (a revised draft gives a new key; an accepted or non-draft PR gives none).
     for (const p of snap.prs) {
       if (!p.isDraft || !labelsOf(p).includes("PendingDesign") || covered(null, p.number)) continue;
-      const marks = (p.comments || []).filter((c) => phaseOf(c.body));
-      const read = p.complete !== false; // an unread tail of comments: fall back to the PR's update time
-      if (read && phaseOf(marks.at(-1)?.body) !== "design-review") continue;
-      if (!read && marks.length && phaseOf(marks.at(-1).body) !== "design-review") continue;
-      const at = Date.parse(marks.at(-1)?.at ?? p.updated_at ?? p.updatedAt ?? "");
+      // The marker time is the only clock: no marker among the comments read (a cut list, or none) gives no fact, so the
+      // key never follows updated_at.
+      const comments = p.comments || [];
+      const mark = comments.filter((c) => phaseOf(c.body)).at(-1);
+      if (!mark || phaseOf(mark.body) !== "design-review") continue;
+      const at = Date.parse(mark.at);
       if (!at || now - at < lim.designHours * HOUR) continue;
-      const issue = bindings.find((b) => b.pr === p.number)?.issue ?? null;
-      add({ key: `design-wait:${p.number}:${new Date(at).toISOString()}`, kind: "design-wait", issue, pr: p.number, text: `the design draft PR #${p.number}${issue ? ` (#${issue}${p.title ? ` ${p.title}` : ""})` : p.title ? ` (${p.title})` : ""} has waited ${ago(now - at)} for the maintainer: convert the draft to Ready for review to accept, or comment to change it`, since: new Date(at).toISOString() });
+      // The maintainer already answered (a comment after the marker), or the bound implementer has work for it.
+      if (comments.some((c) => c.at > mark.at && isMaintainer(c.login, engine.config.maintainers))) continue;
+      const b = bindings.find((x) => x.pr === p.number);
+      if (b && (b.turn || b.wait || b.inbox?.length)) continue;
+      if (runs.some((r) => r.state === "suspended" && r.ref?.pr === p.number)) continue;
+      const issue = b?.issue ?? null;
+      const title = issue ? snap.issues.find((i) => i.number === issue)?.title : p.title;
+      add({ key: `design-wait:${p.number}:${new Date(at).toISOString()}`, kind: "design-wait", issue, pr: p.number, text: `the design draft PR #${p.number}${issue ? ` (#${issue}${title ? ` ${title}` : ""})` : title ? ` (${title})` : ""} has waited ${ago(now - at)} for the maintainer: convert the draft to Ready for review to accept, or comment to change it`, since: new Date(at).toISOString() });
     }
     const held = engine.store ? runtimeGates(engine.store).held : [];
     for (const p of snap.prs) {

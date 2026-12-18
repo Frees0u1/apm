@@ -98,8 +98,20 @@ test("watch: a design draft waiting for the maintainer is a design-wait fact; ac
   assert.deepEqual(waits(draft(63, { comments: [note("<!-- apm:design-review -->", 3 * H), note("<!-- apm:awaiting-approval -->", 2 * H)] })), []);
   assert.deepEqual(waits(draft(64, { labels: [{ name: "Working" }] })), []);
   assert.deepEqual(waits(draft(65, { comments: [note("LGTM. No change requested.", 2 * H)] })), [], "a plain comment is no marker");
-  // Unread comments: the PR's update time stands in.
-  assert.equal(waits(draft(66, { complete: false, comments: [], updated_at: at(5 * H) }))[0].since, at(5 * H));
+  // No marker among the comments read (a cut list): no fact, so the key never follows updated_at.
+  assert.deepEqual(waits(draft(66, { complete: false, comments: [], updated_at: at(5 * H) })), []);
+  // The marker is read though the list is incomplete (older comments cut): the marker time is still the clock.
+  assert.equal(waits(draft(67, { complete: false }))[0].since, at(3 * H));
+  // The maintainer commented after the marker: the draft no longer waits for them.
+  assert.deepEqual(waits(draft(68, { comments: [note("<!-- apm:design-review -->", 3 * H), { body: "please change X", at: at(2 * H), login: "alice", bot: false }] })), []);
+  // The bound implementer has a turn or queued message for it, or a quota-suspended run.
+  postEvent(filesState(dir), 14, { key: "s", kind: "revise", source: "engine" }, T0);
+  editBinding(filesState(dir), 14, (b) => { b.pr = 69; return b; }, T0);
+  assert.deepEqual(waits(draft(69)), []);
+  // The text names the linked issue's title, not the PR's.
+  editBinding(filesState(dir), 14, (b) => { b.pr = 70; b.inbox = []; b.turn = null; b.wait = null; return b; }, T0);
+  const titled = computeWatch(engine, { issues: [{ number: 14, title: "Issue title", labels: [] }], prs: [draft(70, { title: "[claude] PR title" })] }, now()).find((x) => x.kind === "design-wait");
+  assert.match(titled.text, /\(#14 Issue title\)/);
   // A revised draft is a new key; an aging draft keeps its key.
   const revised = waits(draft(60, { comments: [note("<!-- apm:design-review -->", 3 * H), note("<!-- apm:design-review -->", 2 * H)] }));
   assert.notEqual(revised[0].key, f.key);

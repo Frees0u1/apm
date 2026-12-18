@@ -274,10 +274,11 @@ export const newestPhase = (comments: { body: string }[]) =>
 
 // Since when a design draft waits for the maintainer: the time of its newest apm:design-review marker, or null when the
 // newest phase marker is another one (or none), so an accepted or revised-over design shows no wait.
-export function designSinceOf(comments: { body: string; createdAt: string }[]): string | null {
-  const marked = comments.filter((c) => phaseOf(c.body));
-  const last = marked.at(-1);
-  return last && phaseOf(last.body) === "design-review" ? last.createdAt : null;
+// A maintainer comment after that marker means the maintainer already answered, so the draft no longer waits for them.
+export function designSinceOf(comments: { body: string; createdAt: string; login?: string }[], isMaintainer: (login: string) => boolean = () => false): string | null {
+  const last = comments.filter((c) => phaseOf(c.body)).at(-1);
+  if (!last || phaseOf(last.body) !== "design-review") return null;
+  return comments.some((c) => c.createdAt > last.createdAt && c.login && isMaintainer(c.login)) ? null : last.createdAt;
 }
 
 // Why Accept on a design review is refused, or null (board.ts acceptDesign). Accepting is marking the draft Ready for
