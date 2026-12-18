@@ -142,4 +142,4 @@ A command that would only match one exact line is never recorded as a grant:
 - Joined commands.
 - Literal lines of more than two words (`grep -n "x" a.ts`).
 
-`apm-flow doctor` warns (`permissions.grants`) about grants that never match or no longer apply; remove them with `apm-flow permissions revoke <id>`. The board offers **Deny** and **Allow once** for one-off commands; edit files with the Edit and Write tools instead of one-off scripts.
+`apm-flow doctor` warns (`permissions.grants`) about grants that never match or no longer apply; remove them with `apm-flow permissions revoke <id>`. The board offers **Deny** and **Allow once** for one-off commands; agents must edit files with the Edit and Write tools and never with a script, and must run tests, checks and artifacts only with the commands `apm-flow config` names, one command per shell call, with no `cd`, loop or `$(...)` chain. Each other line waits for the maintainer, and the run holds its implementer slot until the maintainer answers.
