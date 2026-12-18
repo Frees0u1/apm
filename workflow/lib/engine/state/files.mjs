@@ -21,6 +21,7 @@ const SINGLE_FILES = {
   watch: "watch.json",
   narrative: "narrative.json",
   usage: "usage.json",
+  "usage-history": "usage-history.json",
   "quota-rejections": "quota-rejections.json",
   preflight: "preflight.json",
   seen: "blocked-seen.json",

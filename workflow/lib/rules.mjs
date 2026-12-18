@@ -365,6 +365,17 @@ const NAMED = {
   "read-outside": (u) => (u.kind === "command" || u.kind === "read") && !!u.outside,
   "git-read": (u) => u.kind === "command" && u.cap === "read" && u.words[0] === "git",
   "git-pin-head": (u) => u.kind === "command" && !!u.pin,
+  // `git fetch [origin [branch]]` and `git pull --ff-only [origin]` (the branch word is plain: no refspec, no option): brings the checkout up to date and nothing else.
+  "git-sync": (u) => {
+    if (u.kind !== "command" || u.cap !== "git" || u.unsafe || u.words[0] !== "git") return false;
+    const w = u.words.slice(1);
+    const pull = w[0] === "pull" && w[1] === "--ff-only";
+    const rest = w[0] === "fetch" ? w.slice(1) : pull ? w.slice(2) : null;
+    // A pull names no branch: `pull --ff-only origin feature` would fast-forward the checkout's branch to it.
+    if (!rest || rest.length > (pull ? 1 : 2)) return false;
+    if (rest.length === 0) return true;
+    return rest[0] === "origin" && (rest.length === 1 || /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(rest[1]));
+  },
   "git-worktree": (u) => u.kind === "command" && u.cap === "git",
   "git-push agent-branch": (u) => u.kind === "command" && u.cap === "push",
   "gh-read": (u) => u.kind === "command" && u.cap === "gh-read",
@@ -446,5 +457,5 @@ export const KIT_RULES = {
   reviewer: [...deny(...BAD_FORMS), ...allow(...READ, "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],
   // The planner only reads: the engine files a split's children from its plan (publisher.mjs).
   planner: [...deny(...BAD_FORMS), ...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
-  supervisor: [...deny(...BAD_FORMS), ...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree", "spawn-agent")],
+  supervisor: [...deny(...BAD_FORMS), ...allow(...READ, "gh-write"), { match: "git-sync", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };
