@@ -18,6 +18,7 @@ import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
 import { COMMIT, installed, readableProblem, VERSION } from "./skills.mjs";
+import { skillAllowOverridden } from "./skill-names.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
@@ -26,7 +27,7 @@ import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
 import { FORBIDDEN, MANDATED, promptCommandDrift } from "./named-commands.mjs";
 import { rolePrompt } from "./engine/launcher.mjs";
-import { BYPASS_MODES } from "./providers/index.mjs";
+import { BYPASS_MODES, providerFor } from "./providers/index.mjs";
 import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { preflight, providerCapabilitiesCheck } from "./preflight.mjs";
 import { ignore } from "../../shared/ignore.mjs";
@@ -106,6 +107,22 @@ export function docSkillsCheck(provider, entries, find) {
     !missing.length,
     missing.length ? `recommended writing skills not installed for ${provider}: ${missing.map(label).join(", ")}${note}` : `writing skills installed for ${provider}: ${list.filter((e) => !unknown.includes(e)).map(label).join(", ") || "none checked"}${note}`,
     `optional: install them for ${provider} (user or repository skills), or change docSkills in your local profile (apm-flow profile set); writing runs without them`,
+    "warn",
+  );
+}
+
+// A configured skill that is installed but has no allow rule makes every load wait for the maintainer: a warning.
+// names: the configured skills; find(name) -> true when installed; allow: the allow rules in force (compiled policy and
+// settings files). A rule covers a skill when it is `Skill`, `Skill(*)` or `Skill(<name>)`.
+export function skillPermissionCheck(provider, names, find, allow) {
+  const covers = (n) => (allow || []).some((r) => r === "Skill" || r === "Skill(*)" || r === `Skill(${n})`);
+  const missing = names.filter((n) => find(n) === true && !covers(n));
+  if (!names.length) return null;
+  return check(
+    `skills.permission.${provider}`,
+    !missing.length,
+    missing.length ? `installed skills with no allow rule for ${provider}, so loading them waits for the maintainer: ${missing.join(", ")}` : `configured skills load with no wait for ${provider}`,
+    `add "Skill(<name>)" to permissions.allow in the ${provider} settings, or run apm-flow permissions init`,
     "warn",
   );
 }
@@ -335,6 +352,20 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   add(designSkillsCheck(dispatcher, [ds.primary, ...ds.secondary].filter(Boolean), (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
   const docEntries = Object.entries(config.docSkills || {}).map(([language, skill]) => ({ language, skill })).filter((e) => e.skill);
   add(docSkillsCheck(dispatcher, docEntries, (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
+  // The kit's own skills are installed by the skills.<provider> checks; only the configured design and writing skills are looked up here.
+  const configuredNames = [...new Set([ds.primary, ...ds.secondary, ...docEntries.map((e) => e.skill)].filter(Boolean))];
+  for (const name of allParticipatingProviders(config).filter((x) => COMPILED_PROVIDERS.includes(x) && providerFor(x)?.settingsFiles && !skillAllowOverridden(config, "implementer"))) {
+    const compiledAllow = compile(config, "implementer", name, {}).settings?.permissions?.allow || [];
+    const fileAllow = providerFor(name).settingsFiles(root, os.homedir()).flatMap((f) => {
+      try {
+        const allow = JSON.parse(read(f) || "{}").permissions?.allow;
+        return Array.isArray(allow) ? allow : [];
+      } catch {
+        return [];
+      }
+    });
+    add(skillPermissionCheck(name, configuredNames, (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md")))), [...compiledAllow, ...fileAllow]));
+  }
 
   // Check the actual dispatch targets, including their fallbacks. Review commands stay read-only.
   const implementerTargets = new Set(roleProviders(config, "implementer"));

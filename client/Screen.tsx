@@ -10,7 +10,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, draftingChoice, isAutomatic, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
+  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, draftingChoice, isRepoSwitch, keepCheckouts, isAutomatic, boardColumns, boardIssues, boardPrs, canMoveTo, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
   requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, workPause, workResume, webhookScopes, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { APPLIED_TTL_MS, applied, prActKey, type IssueList, type PrAct, type PrList } from "./applied";
@@ -19,12 +19,12 @@ import { type AlreadyRunningTarget } from "./startWorkFlow";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
-import { Banner, Btn, Chip, GhBanner, HAIRLINE, IconButton, INPUT_FONT_COMPACT, InlineError, LoadError, MONO, MoreLink, msg, open, PickRow, Segmented, SettingGroup, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, useLastValue, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
+import { Banner, Btn, Chip, GhBanner, HAIRLINE, IconButton, INPUT_FONT_COMPACT, InlineError, LoadError, MONO, MoreLink, msg, open, PickRow, SettingGroup, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, useLastValue, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { DropGlow, Meta, StateMark } from "./Marks";
 import { About } from "./About";
 import { GitHubGroup } from "./GitHubFlow";
 import { refusedField } from "./github-flow";
-import { ApmSettingsTab } from "./ApmSettings";
+import { ApmConfigPage, DiscardEditsDialog } from "./ApmSettings";
 import { useLegacyImport } from "./useLegacyImport";
 import { ApmView } from "./Apm";
 import { RepoTitle } from "./RepoTitle";
@@ -40,7 +40,7 @@ import { useHandBack } from "./HandBack";
 
 import { boardGate, loginState, type ConfigData } from "./login";
 import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS, SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
-import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
+import { PrAgents, refreshStats, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
@@ -123,11 +123,24 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   );
   const c = ui.c;
   const [view, setView] = useState<BoardView>("reviews");
-  // Settings is one view with two panes (docs/design.md 9.1): null when closed.
-  const [panel, setPanel] = useState<{ pane: SettingsPane } | null>(null);
-  const settingsOpen = panel !== null;
+  // Settings (host preferences) and the APM configuration page of the selected repository replace the view while open (docs/design.md 9.1): null when closed.
+  const [panel, setPanel] = useState<"settings" | "apm-config" | null>(null);
+  const settingsOpen = panel === "settings";
   const closeSettings = () => setPanel(null);
-  const openSettings = (pane: SettingsPane) => setPanel({ pane });
+  // Unsaved profile edits on the configuration page: every way off the page goes through `guard`, which asks first.
+  const dirtyRef = useRef(0);
+  const reportDirty = useCallback((n: number) => { dirtyRef.current = n; }, []);
+  const [leaving, setLeaving] = useState<{ n: number; go(): void } | null>(null);
+  const guard = (go: () => void) => {
+    if (dirtyRef.current > 0) setLeaving({ n: dirtyRef.current, go });
+    else go();
+  };
+  const discardAndGo = () => {
+    const go = leaving?.go;
+    dirtyRef.current = 0;
+    setLeaving(null);
+    go?.();
+  };
   // The compact column picked per board, kept across board switches.
   const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined, stats: undefined, apm: undefined });
   // The Stats view's window, kept across view switches (docs/design.md 8.2).
@@ -137,26 +150,24 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [focusPr, setFocusPr] = useState<{ key: string; nonce: number } | null>(null);
   const focusValue = useMemo(() => ({ focus: focusPr, consume: () => setFocusPr(null) }), [focusPr]);
   const [needsNonce, setNeedsNonce] = useState(0);
-  const needsValue = useMemo(() => ({ nonce: needsNonce, open: () => { setView("reviews"); setPanel(null); setNeedsNonce((n) => n + 1); } }), [needsNonce]);
+  const needsValue = useMemo(() => ({ nonce: needsNonce, open: () => guard(() => { setView("reviews"); setPanel(null); setNeedsNonce((n) => n + 1); }) }), [needsNonce]);
   // A configured repository named by a link, a notification or a chip is selected first; its name is the one in the list.
   // A switch drops the requests aimed at the old repository (a Review focus, a run to open), so they cannot fire when it is chosen again.
-  const switchRepo = (name: string) => {
-    if (name !== repo) { setFocusPr(null); setApmRun(null); }
-    choose(name);
-  };
+  // Choosing the repository already selected moves nothing, so it asks about no edits (the page would stay mounted with them).
+  const switchRepo = (name: string) => (isRepoSwitch(name, repo) ? guard(() => { setFocusPr(null); setApmRun(null); choose(name); }) : choose(name));
   const select = (name: string | undefined) => {
     const own = name ? repos.find((r) => r.toLowerCase() === name.toLowerCase()) : undefined;
     if (own) switchRepo(own);
     return own;
   };
-  const openApm = (name?: string, runId?: string) => {
+  const openApm = (name?: string, runId?: string) => guard(() => {
     select(name);
     setApmRun((prev) => (runId ? { run: runId, nonce: (prev?.nonce ?? 0) + 1 } : null));
     setView("apm");
     closeSettings();
-  };
-  const enter = useViewEnter(settingsOpen ? "settings" : view, VIEW_ORDER, reduceMotion);
-  const openReview = (pr: Pr | null) => {
+  });
+  const enter = useViewEnter(panel ? "settings" : view, VIEW_ORDER, reduceMotion);
+  const openReview = (pr: Pr | null) => guard(() => {
     setView("reviews");
     closeSettings();
     if (pr) {
@@ -164,7 +175,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
       setHighlight(k);
       setFocusPr((prev) => ({ key: k, nonce: (prev?.nonce ?? 0) + 1 }));
     }
-  };
+  });
   // GitHub webhook deliveries (settings: Webhook): refetch only when the delivery version advances, and only the
   // lists the burst's events can change (an issue-only burst skips the PR lists, a check-only burst the issue list).
   const [live, setLive] = useState(false);
@@ -197,14 +208,14 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const retry = () => { void store.reload(); void who.refetch(); };
   const openAgent = useMemo(() => (navigation ? (agentId: string) => navigation.openAgent({ agentId }) : undefined), [navigation]);
   // Show a filed issue: the Tasks board, the card outlined, the list fetched again so the card is there.
-  const showIssue = (name: string, number: number) => {
+  const showIssue = (name: string, number: number) => guard(() => {
     const own = select(name);
     if (!own) return;
     setView("tasks");
     closeSettings();
     setHighlight(`${own}#${number}`);
     void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
-  };
+  });
   useEffect(() => {
     if (!highlight) return;
     const t = setTimeout(() => setHighlight(null), 2000);
@@ -215,9 +226,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   useEffect(() => {
     // The repositories come with the settings: until they are read, a repository named by the params cannot be matched, so the command waits.
     if (!configured) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
-    else { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.(); }
+    else guard(() => { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.(); });
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
     if (params?.compose) setCompose((x) => ({ ...x, open: x.open + 1 }));
@@ -245,7 +256,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         <RepoEnginesProvider repos={repos}>
         <OpenRequests signal={compose} />
         <Toolbar view={settingsOpen ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen} live={live} liveFailed={changes.status === "error"} onOpenApm={() => openApm()}
-          onView={(v) => { setView(v); closeSettings(); }} onSettings={() => (settingsOpen ? closeSettings() : openSettings("board"))} />
+          onView={(v) => guard(() => { setView(v); closeSettings(); })} onSettings={() => guard(() => setPanel(settingsOpen ? null : "settings"))} />
+        <DiscardEditsDialog leaving={leaving} onKeep={() => setLeaving(null)} onDiscard={discardAndGo} />
         <HighlightContext.Provider value={highlight}>
           <LiveContext.Provider value={live}>
           <ReposContext.Provider value={scope}>
@@ -253,11 +265,13 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           <FocusPrContext.Provider value={focusValue}>
           <OpenNeedsContext.Provider value={needsValue}>
           <Animated.View style={[{ flex: 1 }, enter]}>
-          {panel ? <SettingsView data={data} onRetry={retry} pane={panel.pane} onPane={(pane) => openSettings(pane)} repo={repo} />
+          {panel === "settings" ? <SettingsView data={data} onRetry={retry} repo={repo} />
+            // The page of one repository: a switch remounts it, and the guard has asked about its edits before that.
+            : panel === "apm-config" ? <ApmConfigPage key={repo} repo={repo} onBack={() => guard(closeSettings)} onDirty={reportDirty} />
             // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
             : view === "tasks" ? <TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
-            : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} onOpenSettings={() => openSettings("board")} />
-            : view === "apm" ? <ApmView repo={repo} onSettings={() => openSettings("apm")} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
+            : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
+            : view === "apm" ? <ApmView repo={repo} onSettings={() => setPanel("apm-config")} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
             : <ReviewBoard key={repo} q={prs} openAgent={openAgent} />}
           </Animated.View>
           </OpenNeedsContext.Provider>
@@ -266,7 +280,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           </ReposContext.Provider>
           </LiveContext.Provider>
         </HighlightContext.Provider>
-        {ui.compact && !settingsOpen ? <RequestFab /> : null}
+        {ui.compact && !panel ? <RequestFab /> : null}
         </RepoEnginesProvider>
       </RequestsProvider>
     );
@@ -1363,16 +1377,12 @@ function Identity({ user }: { user: string }) {
 }
 
 const FIELDS = ["repos", "ghUser", "ghPath"] as const;
-const CHECKOUT_ERROR = "Check the checkout paths under Agent statistics";
 type Field = (typeof FIELDS)[number];
-type SettingsPane = "board" | "apm";
 
-// Settings (docs/design.md 9.1): one view, two panes. Board is the plugin's own settings, saved together; APM is the run
-// settings of one repository, saved per profile (ApmSettingsTab).
-// The APM pane shows the repository the Board title has selected (docs/design.md 9.1): it has no picker of its own.
-function SettingsView({ data, onRetry, pane, onPane, repo }: { data: ConfigData; onRetry(): void; pane: SettingsPane; onPane(p: SettingsPane): void; repo: string }) {
+// Settings (docs/design.md 9.1): the host's preferences, saved together. What belongs to one repository lives with it: the
+// checkout in Stats, the run configuration on the APM configuration page.
+function SettingsView({ data, onRetry, repo }: { data: ConfigData; onRetry(): void; repo: string }) {
   const { c, compact } = useUi();
-  const toast = useToast();
   const pad = compact ? space[3] : space[6];
   // About (docs/design.md 2.4.2) replaces the panes while open; they stay mounted, so a draft survives.
   const [about, setAbout] = useState(false);
@@ -1381,21 +1391,16 @@ function SettingsView({ data, onRetry, pane, onPane, repo }: { data: ConfigData;
   const away = about || live;
   return (
     <View style={{ flex: 1 }}>
-      {about ? <View style={{ flex: 1 }}><About pad={pad} onBack={() => setAbout(false)} /></View> : null}
+      {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} /></View> : null}
       {live ? <View style={{ flex: 1 }}><LiveUpdatesFlow data={data} pad={pad} onBack={() => setLive(false)} /></View> : null}
       <View style={{ flex: away ? 0 : 1, display: away ? "none" : "flex" }}>
       <View style={{ width: "100%", maxWidth: 760 + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>Settings</Text>
           <Btn kind="quiet" icon="Info" label="About" a11y="Open About" onPress={() => setAbout(true)} />
-          <View style={{ width: compact ? 180 : 200 }}>
-            <Segmented a11y="Settings pane" value={pane} onChange={onPane} options={[{ value: "board", label: "Board" }, { value: "apm", label: "APM" }]} />
-          </View>
         </View>
       </View>
-      {/* Both panes stay mounted: switching panes must not drop an unsaved draft. */}
-      <View style={{ flex: 1, display: pane === "board" ? "flex" : "none" }}><BoardSettings data={data} onRetry={onRetry} pad={pad} onLive={() => setLive(true)} /></View>
-      <View style={{ flex: 1, display: pane === "apm" ? "flex" : "none" }}><ApmSettingsTab key={repo} repo={repo} toast={toast} /></View>
+      <View style={{ flex: 1 }}><BoardSettings data={data} onRetry={onRetry} pad={pad} onLive={() => setLive(true)} /></View>
       </View>
     </View>
   );
@@ -1414,33 +1419,23 @@ function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRet
   const [requests, setRequests] = useState(data.settings.requests);
   // Only Notifications of the webhook keys: the rest belong to the Live updates flow, which saves them on its own.
   const [notify, setNotify] = useState(data.settings.webhook.notify);
-  const [checkouts, setCheckouts] = useState(data.settings.statsCheckouts);
   const [sidebar, setSidebar] = useState(data.settings.sidebar);
   // Bumped by Discard: the text fields are uncontrolled, so a new key shows the saved values again.
   const [gen, setGen] = useState(0);
-  const [checkoutErrors, setCheckoutErrors] = useState<Record<string, string>>({});
-  const checkPaths = useRpc(checkCheckouts);
   const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
   const webhook = { ...data.settings.webhook, notify };
-  const draft = { repos, ghUser, ghPath, requests, webhook, statsCheckouts: checkouts, sidebar };
+  const draft = { repos, ghUser, ghPath, requests, webhook, sidebar };
   const dirty = boardSettingsDirty(data.settings, draft);
   const mut = useMutation({
-    // Checkout paths for agent statistics are checked first, like repositories (docs/design.md 8.6).
-    mutationFn: async (next: Settings) => {
-      const { errors: bad } = await checkPaths({ checkouts: next.statsCheckouts });
-      setCheckoutErrors(bad);
-      if (Object.keys(bad).length) throw new Error(CHECKOUT_ERROR);
-      await save(next);
-    },
+    mutationFn: save,
     onSuccess: async (_, saved) => {
-      // Saving normalizes (trimmed webhook text, no checkout paths of removed repositories, no duplicate repositories): show
-      // what was stored, so the form is clean again and Save reads Saved.
+      // Saving normalizes (trimmed webhook text, no duplicate repositories): show what was stored, so the form is clean
+      // again and Save reads Saved.
       setGhUser(saved.ghUser);
       setGhPath(saved.ghPath);
       setRepos(saved.repos);
       setRequests(saved.requests);
       setNotify(saved.webhook.notify);
-      setCheckouts(saved.statsCheckouts);
       setSidebar(saved.sidebar);
       setGen((g) => g + 1);
       // A new repository must not show the old one's cards while it loads: reset boards to their loading state.
@@ -1455,7 +1450,9 @@ function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRet
   });
   const saved = mut.isSuccess && !dirty;
   const submit = () => {
-    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, sidebar, statsCheckouts: cleanCheckouts(checkouts, repos) });
+    // The live settings are the base, so a checkout path Stats saved meanwhile is kept, not written back as it was.
+    // A removed repository leaves no checkout path behind.
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, sidebar, statsCheckouts: keepCheckouts(data.settings.statsCheckouts, repos) });
     if (!parsed.success) {
       const next: typeof errors = {};
       for (const i of parsed.error.issues) next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
@@ -1471,9 +1468,7 @@ function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRet
     setRepos(data.settings.repos);
     setRequests(data.settings.requests);
     setNotify(data.settings.webhook.notify);
-    setCheckouts(data.settings.statsCheckouts);
     setSidebar(data.settings.sidebar);
-    setCheckoutErrors({});
     setErrors({});
     setGen((g) => g + 1);
     mut.reset();
@@ -1505,7 +1500,6 @@ function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRet
           <GitHubGroup data={data} ghUser={ghUser} ghPath={ghPath} gen={gen} errors={errors}
             onUser={(v) => { setGhUser(v); setErrors((e) => ({ ...e, ghUser: undefined })); }}
             onPath={(v) => { setGhPath(v); setErrors((e) => ({ ...e, ghPath: undefined })); }} onRetry={onRetry} />
-          <StatsSettings repos={repos} value={checkouts} errors={checkoutErrors} gen={gen} onChange={(v) => { setCheckouts(v); setCheckoutErrors({}); }} />
         </View>
       </ScrollView>
       <View style={{ borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: pad, paddingVertical: space[3] }}>

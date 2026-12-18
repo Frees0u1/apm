@@ -18,7 +18,7 @@ The supervisor has three live modes.
 
 The mode is runtime state. The file is `${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/supervisor-mode.json` with `{ mode, by, at }` (`MODE_FILE` in `workflow/lib/supervisor-mode.mjs`).
 
-- The maintainer sets the mode from the board (the **Engine** header or **APM Settings → Supervisor**), the RPC `apm.supervisor.mode`, or `apm-flow supervisor mode <idle|copilot|autopilot>`. An agent session cannot set the mode, but may read it: `apm-flow supervisor mode [--json]` without a mode argument. Flags and the value of `--by` are not read as a mode.
+- The maintainer sets the mode from the board (the **Engine** header of the APM view), the RPC `apm.supervisor.mode`, or `apm-flow supervisor mode <idle|copilot|autopilot>`. An agent session cannot set the mode, but may read it: `apm-flow supervisor mode [--json]` without a mode argument. Flags and the value of `--by` are not read as a mode.
 - A switch writes `supervisor-mode.json`, appends a `supervisor.mode` event and nudges the engine. It needs no profile save and no restart.
 - `idle`: the next tick stops event delivery and archives the supervisor agent the engine created. `apm-flow decide` and `apm-flow decide recommend` from an agent fail at once with the error code `SUPERVISOR_MODE`.
 - Leaving `idle` starts delivery at the next tick.
