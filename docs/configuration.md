@@ -164,7 +164,7 @@ balancer:
 Configure role rules and timeouts in your local profile or in `.github/apm.example.yml` (see [headless-permissions.md](headless-permissions.md)):
 
 - `permissions.rules.<role>`: adds allow, ask, or deny rules for a role.
-- `permissions.readable`: lists extra directories every role may read.
+- `permissions.readable`: lists extra directories every role may read. The skills directories of the built-in providers and of installed Claude plugins are always readable, with no entry.
 - `permissions.askTimeout` (default `5m`): notifies you once about an unanswered permission request.
 - `permissions.askTimeoutFatal` (default `60m`): notifies you a second time while the run keeps waiting.
 - `permissions.repeatedDenials` (`threshold`, default `2`; `window`, default `"24h"` or `null` to disable): opens one maintainer-only `rule-gap` decision card with **Allow** and **Ignore** when the same role hits the same non-Tier-0 denial repeatedly.

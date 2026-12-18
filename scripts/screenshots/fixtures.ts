@@ -84,6 +84,26 @@ const out = {
   [requestProviders.name]: { providers: [{ id: "claude", label: "Claude", mode: "plan", available: true, usedPct: 20, suggested: true }, { id: "codex", label: "Codex", mode: "plan", available: true, usedPct: 55, suggested: false }], current: "claude", suggestion: { provider: "claude", model: "haiku", modelLabel: "Haiku", thinking: "low" }, models: [{ id: "opus", label: "Opus" }] },
   [repoFormats.name]: { formats: [{ repo: REPO, source: "kit", names: ["Bug", "Feature", "Task"], error: null }] },
   [webhookStatus.name]: { listening: true, address: "127.0.0.1:8787", error: null, lastDelivery: null, lastRejected: null, repos: [{ repo: REPO, lastDelivery: null, lastEvent: null }], recent: [] },
+  "apm.about": ({
+    github: { ok: true, error: null, rows: [
+      { label: "Account", value: "maintainer", copy: "signed in", source: "detected", problem: null, repair: null },
+      { label: "gh command", value: "gh", copy: "default", source: "default", problem: null, repair: null },
+    ] },
+    live: { ok: true, error: null, rows: [
+      { label: "Live updates", value: "Off", copy: "off", source: "default", problem: null, repair: null },
+      { label: "Listener address", value: "127.0.0.1:8787/apm/webhook", copy: "default", source: "default", problem: null, repair: null },
+      { label: "Delivery", value: "Off", copy: "off", source: null, problem: null, repair: null },
+      { label: "Secret", value: "Not set", copy: "not set", source: "default", problem: null, repair: null },
+      { label: "Payload URL", value: "Not set", copy: "not set", source: "default", problem: null, repair: null },
+    ] },
+    repository: { ok: true, error: null, rows: [
+      { label: `${REPO} checkout`, value: "/work/widgets", copy: "found (workspace)", source: "detected", problem: null, repair: null },
+      { label: `${REPO} workflow file`, value: "Not configured, using defaults", copy: "defaults", source: "default", problem: null, repair: null },
+    ] },
+    apm: { ok: true, error: null, rows: [{ label: "Board plugin and apm-flow", value: "0.7.1", copy: "0.7.1", source: "detected", problem: null, repair: null }] },
+    secretSet: false,
+    text: "APM board diagnostics",
+  }),
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
   [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
