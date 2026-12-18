@@ -130,7 +130,7 @@ export function computeWatch(engine, snap, now = engine.now()) {
       const read = p.complete !== false; // an unread tail of comments: fall back to the PR's update time
       if (read && phaseOf(marks.at(-1)?.body) !== "design-review") continue;
       if (!read && marks.length && phaseOf(marks.at(-1).body) !== "design-review") continue;
-      const at = Date.parse((read ? marks.at(-1).at : null) ?? p.updated_at ?? p.updatedAt ?? "");
+      const at = Date.parse(marks.at(-1)?.at ?? p.updated_at ?? p.updatedAt ?? "");
       if (!at || now - at < lim.designHours * HOUR) continue;
       const issue = bindings.find((b) => b.pr === p.number)?.issue ?? null;
       add({ key: `design-wait:${p.number}:${new Date(at).toISOString()}`, kind: "design-wait", issue, pr: p.number, text: `the design draft PR #${p.number}${issue ? ` (#${issue}${p.title ? ` ${p.title}` : ""})` : p.title ? ` (${p.title})` : ""} has waited ${ago(now - at)} for the maintainer: convert the draft to Ready for review to accept, or comment to change it`, since: new Date(at).toISOString() });
