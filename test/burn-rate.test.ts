@@ -1,7 +1,7 @@
 // The quota pace the board's burn-rate chip draws from (shared/burn-rate.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BURN_BANDS, bandOf, currentSpeed, providerSpeeds, ratioText, speedLabel, speedText, windowLengthMs, windowPace, windowSpeed, worstSpeedBand } from "../shared/burn-rate.ts";
+import { BURN_BANDS, bandOf, currentSpeed, poolName, providerSpeeds, ratioText, speedLabel, speedText, windowLengthMs, windowPace, windowSpeed, worstSpeedBand } from "../shared/burn-rate.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 const H = 3600_000;
@@ -151,6 +151,21 @@ test("providerSpeeds: the window with the highest ratio per allowed provider; a 
   assert.equal(speedText(0.826), "0.83");
   assert.equal(speedText(1.64), "1.6");
   assert.equal(speedText(12.4), "12");
+});
+
+test("providerSpeeds: one row per pool, named provider:pool; a provider with no pool keeps its name; a pool with no speed stays", () => {
+  const w = (pool: string | undefined, usedPercent: number, history: { at: number; usedPercent: number }[]) => ({ id: "five_hour", name: "Session", pool, usedPercent, resetsAt: at(2 * H), history });
+  const providers = [
+    block("agy", true, [w("gemini", 40, hist([10, 10], [0, 40])), w("claude-gpt", 20, hist([0, 20])), w("gemini", 40, hist([10, 38], [0, 40]))] as never),
+    block("claude", true, [w(undefined, 40, hist([10, 10], [0, 40]))] as never),
+    block("other", false, [w("gemini", 20, hist([10, 10], [0, 20]))] as never),
+  ];
+  const rows = providerSpeeds(providers, NOW);
+  assert.deepEqual(rows.map((r) => r.provider), ["agy:gemini", "agy:claude-gpt", "claude"]);
+  assert.equal(rows[0].speed!.perMin, 3);
+  assert.equal(rows[1].speed, null);
+  assert.equal(poolName("agy", "gemini"), "agy:gemini");
+  assert.equal(poolName("claude", null), "claude");
 });
 
 test("windowSpeed: a speed without a projection counts; no window is null; a spent window has an Infinity ratio; the worst band wins", () => {

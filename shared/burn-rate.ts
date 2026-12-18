@@ -76,14 +76,23 @@ export function currentSpeed(w: { usedPercent: number | null; resetsAt: string |
 }
 
 export type ProviderSpeed = { provider: string; window: string; usedPercent: number | null; resetsAt: string | null; projectedPercent: number | null; speed: CurrentSpeed | null };
-// For each provider of the active profile (allowed) with a quota window: the window with the highest speed ratio and its
-// speed. A window with a speed but no projection counts (the projection needs a tenth of the window gone, the speed does not);
-// a provider whose windows have no speed stays, with `speed: null`, so the board can say "no speed" instead of guessing.
+// The provider as the engine names it, with the pool when it has one ("agy:gemini", "claude"). The Providers tile title and
+// the speed rows both use it, so the two never name a pool differently.
+export const poolName = (provider: string, pool: string | null | undefined): string => (pool ? `${provider}:${pool}` : provider);
+// For each provider of the active profile (allowed) with a quota window: one row per pool (none: one row), named
+// `provider:pool`, holding the window with the highest speed ratio and its speed. A window with a speed but no projection
+// counts (the projection needs a tenth of the window gone, the speed does not); a pool whose windows have no speed stays,
+// with `speed: null`, so the board can say "no speed" instead of guessing.
 export function providerSpeeds(providers: ProviderBlock[], now: number): ProviderSpeed[] {
   const out: ProviderSpeed[] = [];
   for (const p of providers) {
-    const best = p.allowed ? windowSpeed(p.name, p.quota?.windows ?? [], now) : null;
-    if (best) out.push(best);
+    if (!p.allowed) continue;
+    const byPool = new Map<string, QuotaWindow[]>();
+    for (const w of p.quota?.windows ?? []) byPool.set(w.pool ?? "", [...(byPool.get(w.pool ?? "") ?? []), w]);
+    for (const [pool, windows] of byPool) {
+      const best = windowSpeed(poolName(p.name, pool), windows, now);
+      if (best) out.push(best);
+    }
   }
   return out;
 }
