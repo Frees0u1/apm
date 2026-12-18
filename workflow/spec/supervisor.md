@@ -38,6 +38,7 @@ Every tick the engine computes the facts the supervisor watches (`workflow/lib/e
 | `quota-wait` | A run suspended on quota for more than 1 hour. |
 | `idle` | An open issue or PR in `Working` or `PendingReview` with no change on GitHub for 24 hours and no live run. |
 | `decision`, `permission` | An open decision or a permission request that waits more than 1 hour. |
+| `design-wait` | An open draft PR in `PendingDesign` whose newest phase marker is `apm:design-review` and that waits more than 1 hour for the maintainer, with no live run on it. The key holds the marker time: a revised draft is a new fact. A draft with no design-review marker among the comments read gives no fact. A maintainer comment after the marker, or work for the bound implementer (a turn, a queued message or a quota-suspended run), also ends the fact. |
 | `ci-red` | A PR head with failed checks and no implementer turn running, queued or waiting. A PR parked on `main-green` is not one. |
 | `conflict` | An open outside-APM PR in `PendingReview` (or approved) that conflicts with the default branch; nobody syncs it ([merge.md](merge.md#a-pr-outside-the-agent-branch-scheme)). |
 | `no-report` | A role × provider × model whose runs ended without a report (`no_report` or `lost`) at least one third of the time, over at least 4 runs in 7 days. |

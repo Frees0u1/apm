@@ -1,0 +1,17 @@
+// Pure part of the focus return (useFocusReturn.ts): which element gets focus when a sub-page closes. No React, so node tests cover every branch.
+export type Focusable = { focus(): void; isConnected?: boolean; getAttribute?(name: string): string | null };
+export type Opener = { el: Focusable; label: string | null };
+export type FocusDoc = { activeElement: Focusable | null; querySelector(selector: string): Focusable | null };
+
+// What to remember when a control opens a sub-page: the focused element and its accessible name.
+export const noteOpener = (doc: FocusDoc | undefined): Opener | null => {
+  const el = doc?.activeElement;
+  return el ? { el, label: el.getAttribute?.("aria-label") ?? null } : null;
+};
+
+// The remembered element while it is still on the page; otherwise the element now carrying its accessible name (the view was remounted); else null.
+export function resolveOpener(o: Opener | null, doc: FocusDoc | undefined, escape: (s: string) => string): Focusable | null {
+  if (!o) return null;
+  if (o.el.isConnected !== false) return o.el;
+  return o.label && doc ? doc.querySelector(`[aria-label="${escape(o.label)}"]`) : null;
+}

@@ -34,7 +34,7 @@ To add a feature:
 
 ### Engine chip and APM panel
 
-The title names the repository the board shows. With several repositories it is a button: press it to pick another from the list. Each row shows how many items wait for you in that repository, and a dot on the title says another repository has some. Tasks, Reviews (with **Needs you** and the merge queue), Stats, APM, the Requests chip and list, and the APM configuration page all show that one repository. Your choice is remembered, and each open board keeps its own. A link or notification that names a configured repository selects it first. The list of repositories stays in Settings › Board. The toolbar shows the **engine chip** for it:
+The title names the repository the board shows. With several repositories it is a button: press it to pick another from the list. Each row shows how many items wait for you in that repository, and a dot on the title says another repository has some. Tasks, Reviews (with **Needs you** and the merge queue), Stats, APM, the Requests chip and list, and the APM configuration page all show that one repository. Your choice is remembered, and each open board keeps its own. A link or notification that names a configured repository selects it first. The list of repositories stays in Settings. The toolbar shows the **engine chip** for it:
 
 - Engine state on this host: **Running**, **No new work**, **Draining (N left)**, **Paused**, **Paused (quota)**, **Off**, **Error**, **Supervisor missing** (in copilot mode only when an open decision is routed to the supervisor; maintainer-only quota prompts do not count), or **Not set up**.
 - Active profile, live run count, and how many items wait on you.
@@ -62,10 +62,10 @@ Press the engine chip or the toolbar's **APM** segment to open the APM panel ([d
 
 ### Sidebar
 
-The board adds one entry to the Paseo sidebar. Settings → Board → **Sidebar** sets its mode:
+The board adds one entry to the Paseo sidebar. Settings → **Sidebar** sets its mode:
 
 - **Lite (default):** One icon row that opens the board. It reads no data.
-- **Rich:** The icon row and one panel below it, totalled over every repository in the Board settings. Each part opens its view.
+- **Rich:** The icon row and one panel below it, totalled over every repository in Settings. Each part opens its view.
   - **Engine** (chip icon) and **supervisor** (robot icon); open the APM page. The icon is green, gray or red. The engine is `On` when every repository's engine takes work, `n/m on` or `Off` when an all-provider pause is set, and `n errors` when a panel read or an engine fails. The supervisor shows its mode (`Idle`, `Copilot`, `Autopilot`), or `Offline` when the mode needs its agent now and none is online. When repositories differ, `n/m` counts those in the state shown.
   - **Decide:** Open decision cards; opens Needs you.
   - **Approve:** PRs that wait only for your approval; opens Reviews.
@@ -83,7 +83,7 @@ First content: the server keeps the last good panel read of each repository (a r
 
 ### GitHub connection
 
-The **GitHub** group in Settings → Board shows `Signed in as <login> via gh`. The board acts as the account `gh` has active, so one account needs no choice. Its state decides what else shows:
+The **GitHub** group in Settings shows `Signed in as <login> via gh`. The board acts as the account `gh` has active, so one account needs no choice. Its state decides what else shows:
 
 - **Several accounts:** An **Account** row opens a list of the signed-in accounts (the active one is marked) with **Use the active gh account** first. That choice stores an empty account. The list comes from `gh auth status --hostname github.com --json hosts`. The board never asks for a token (no `--show-token`) and only the login and the active mark leave the server.
 - **Saved account signed out:** The saved account shows as selected with `<login> is not signed in to gh` beside it. Choose another account, or run `gh auth login` for it.
@@ -97,7 +97,7 @@ The **GitHub** group in Settings → Board shows `Signed in as <login> via gh`. 
 
 ### Live updates and notifications (webhook)
 
-The board polls GitHub every minute by default. Turn on **Live updates** in Settings → Board to listen on this host (default `127.0.0.1:8787`, path `/apm/webhook`) for signed GitHub deliveries (`X-Hub-Signature-256`; unsigned deliveries return `401`).
+The board polls GitHub every minute by default. Turn on **Live updates** in Settings to listen on this host (default `127.0.0.1:8787`, path `/apm/webhook`) for signed GitHub deliveries (`X-Hub-Signature-256`; unsigned deliveries return `401`).
 
 - **Polling and rate limits:** After a repository receives a verified delivery, routine engine ticks reuse the cached read for up to 10 minutes (2 minutes between deliveries for the engine snapshot). A delivery triggers a fresh read on the nudged tick and once more at least 10 seconds later, rate-limited to one fresh read per minute per repository (10 seconds for deliveries that can clear a recorded wait).
 - **Selective list refresh:** Check/status and PR events refetch only the PR list; `issues` assignment/milestone/pin/lock actions refetch only the issue list; other `issues`, `issue_comment`, and `label` edit/delete events refetch both; `label` created refetches nothing. Bursts are coalesced into one refresh per list, and lists fetched within 30 seconds are reused on tab switch or window focus.
@@ -108,14 +108,14 @@ The board polls GitHub every minute by default. Turn on **Live updates** in Sett
   - `apm-flow webhook secret` prints a random secret.
   - `APM_WEBHOOK_SECRET=<secret> apm-flow webhook setup --url <url> [--repo owner/name]...` creates or updates hooks with `application/json` and the required events (`--secret-stdin` reads from stdin).
   - `apm-flow webhook status [--url <url>] [--repo owner/name]... [--json]` checks hook health and exits 1 on missing or misconfigured hooks.
-- **Live updates flow:** Settings → Board has one **Live updates** row. It shows the state in words (`Off`, `Set up`, `Waiting for first delivery`, `Receiving` or `Needs repair`; `Checking` while the status loads) and one button: **Set up**, **Repair** or **Manage**. The button opens a flow with a **Settings** button to go back. The flow has an on/off switch and four steps:
+- **Live updates flow:** Settings has one **Live updates** row. It shows the state in words (`Off`, `Set up`, `Waiting for first delivery`, `Receiving` or `Needs repair`; `Checking` while the status loads) and one button: **Set up**, **Repair** or **Manage**. The button opens a flow with a **Settings** button to go back. The flow has an on/off switch and four steps:
   1. **Reach this machine:** The **Payload URL**, the address that GitHub posts to. A bare host (`https://proxy.example.com`, no path) is refused, and **Add the path** adds the listener path (`https://proxy.example.com/apm/webhook`). An address with a path is accepted, also when the path differs from the local path: a proxy can rewrite it. An address that ends with `/` is accepted as a root path. Text that is not an `http://` or `https://` address is refused. The check runs in the flow only; the stored `publicUrl` (the last address used for setup) is not checked when settings load.
   2. **Secret:** **Generate** (**Replace** when a secret is saved), **Copy**. Replacing a saved secret asks once, because the GitHub webhook must get the new secret too.
   3. **GitHub webhook:** One **Copy command** per repository, with the full destination URL next to it. The command is `APM_WEBHOOK_SECRET=<secret> apm-flow webhook setup --url <url> --repo owner/name`. It creates the hook, or updates the hook that has this URL, so it also repairs a hook. It runs outside a git checkout. It does not delete an old hook that has a different URL: remove that hook on GitHub when you change the Payload URL.
   4. **First delivery:** `Waiting for the first delivery` or `Receiving`, with the age of the last delivery. Two repairs show here: `GitHub deliveries are refused with 401` (the hook signs with another secret) offers **Replace secret**, and a listener error such as a port in use offers **Change port**.
 
   **Advanced** (folded) holds **Listen address**, **Port** and **Path**, with the defaults above. **Save** in the flow writes only the webhook keys you changed (never **Notifications**) onto the stored settings, so a change made in another window meanwhile is kept; a save error shows beside it. A saved host-only Payload URL still loads: the flow warns about it, blocks **Copy command** until it is corrected, and refuses it only when you change it. A proxy can forward `https://proxy.example.com/hooks/apm` to the local path: the Payload URL path and the **Path** setting need not match.
-- **Notifications:** Off by default; enable **Notifications** in Settings → Board. The row says `Needs live updates` while Live updates is off. Each delivery burst triggers one fresh GitHub read and sends a Paseo push notification for three transitions only: a PR becomes ready for approval, a PR is confirmed `MERGED`, or an issue enters `Blocked`.
+- **Notifications:** Off by default; enable **Notifications** in Settings. The row says `Needs live updates` while Live updates is off. Each delivery burst triggers one fresh GitHub read and sends a Paseo push notification for three transitions only: a PR becomes ready for approval, a PR is confirmed `MERGED`, or an issue enters `Blocked`.
 
 ### Optimistic writes and Revise
 
@@ -184,7 +184,7 @@ On the **Needs you** hand-back card (an `ask` with `context.role` `handback`), t
   - `Working` → **Open agent**; `PendingDesign` → **Review design**; `PendingReview` → **Review**; `Blocked` → **Answer** (or **Ready** if nothing waits).
   - A `Blocked` split parent (reason `task breakdown`, set by the engine after a planner's split) stays in the `Blocked` column with a **Task breakdown** chip and `done/total` child progress read from its tracker checklist, and has no primary button and no push notification. The engine closes it when the last child closes.
   - Paused work → **Resume** (ahead of other buttons). **Pause** and **Close** sit before the primary button and call `apm.work.pause|resume|close` (`apm-flow work pause|resume|close`, see [workflow.md](workflow.md#session-recovery)); closing shows `Closing, asked by …` with no action buttons.
-- **Progress and queued jobs:** Managed PRs show a muted pipeline line (`Plan ✓ · Reviewer 1/2 · Handover #2 (self-review ✓) · Ready to approve`) with hover details; CI and the verdict are the row's own chips. Why nothing runs on a card or row is one chip, never a prose line: `Waiting for CI`, `Waiting for capacity`, `Waiting for quota`, `Held`, `Paused` (also for a bound implementer's waiting turn that admission refused), `Closing`, `Conflict` (`Conflict · queued` with an engine job waiting), `Queued`. Each has an icon and the status color, and its tooltip and accessibility label carry the full reasons (`shared/waiting.ts`; a PR conflict beats a queued job, which beats CI, and a paused or closing issue beats a queued job, which beats the Start now refusal). The chip springs in and fades out on `glide`, replays when the reason changes, and keeps only the fade under reduce motion.
+- **Progress and queued jobs:** Managed PRs show a muted pipeline line (`Plan ✓ · Reviewer 1/2 · Handover #2 (self-review ✓) · Ready to approve`) with hover details; CI and the verdict are the row's own chips. Why nothing runs on a card or row is one chip, never a prose line: `Waiting for CI`, `Waiting for capacity`, `Waiting for quota`, `Held`, `Paused` (also for a bound implementer's waiting turn that admission refused), `Closing`, `Conflict` (`Conflict · queued` with an engine job waiting), `Queued`, and on a design draft that waits for you `Design waits for you · <age>` (the age counts from its newest design-review comment, not from the last update; it shows only while that comment is the newest phase marker, the PR is not Blocked, no agent work runs or waits on it and you have not commented since). Each has an icon and the status color, and its tooltip and accessibility label carry the full reasons (`shared/waiting.ts`; a PR conflict beats a queued job, which beats a waiting design draft, which beats CI, and a paused or closing issue beats a queued job, which beats the Start now refusal). The chip springs in and fades out on `glide`, replays when the reason changes, and keeps only the fade under reduce motion.
 - **Agent avatars:** PR cards and active/Working Tasks cards show provider avatars (Claude, Codex, agy, or neutral) with role badges, Docker-style names, pulsing rings while running, and dashed rings when waiting for input. Tapping an avatar opens its profile and **Open conversation** (falling back to the supervisor if the conversation is gone).
 
 <picture>

@@ -15,7 +15,7 @@ export function useLegacyImport(state: ReturnType<typeof useSettings<typeof sett
     void (async () => {
       const r = await read({});
       // An unreadable file is reported once and not tried again; the user sets the repositories by hand.
-      if (r.error) toast.error(`${r.error}. Choose your repositories in Board settings.`);
+      if (r.error) toast.error(`${r.error}. Choose your repositories in Settings.`);
       if (await state.save(importLegacy(state.values, r.found), state.revision) && r.found?.repos.length) toast.show(`Imported settings from ${r.path}`);
     })().catch((e) => toast.error(`Couldn't import the old settings: ${msg(e)}`));
   }, [state.status]); // eslint-disable-line react-hooks/exhaustive-deps -- once the settings are ready

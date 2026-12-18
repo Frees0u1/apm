@@ -219,7 +219,7 @@ export const GROUPS = [
     view: "Settings", file: "Screen.tsx", component: "SettingsView",
     controls: [["Open About", "Open About"]],
   },
-  { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
+  { view: "Settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
   {
     view: "GitHub settings", file: "GitHubFlow.tsx", component: "GitHubGroup", sheets: [["Account sheet", "GitHub account"]],
     controls: [

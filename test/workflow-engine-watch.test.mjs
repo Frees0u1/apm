@@ -78,6 +78,59 @@ test("watch: a PR parked on main-green raises no ci-red fact", (t) => {
   assert.deepEqual(computeWatch(engine, snap, now()).filter((f) => f.kind === "ci-red"), []);
 });
 
+test("watch: a design draft waiting for the maintainer is a design-wait fact; accepted, young, revised-over and covered drafts are not", async (t) => {
+  const { dir, mem, engine, now } = setup(t);
+  const at = (ms) => new Date(T0 - ms).toISOString();
+  const note = (body, ms) => ({ body, at: at(ms), login: "bot", bot: true });
+  const draft = (number, over = {}) => ({
+    number, title: "Draft", isDraft: true, labels: [{ name: "PendingDesign" }], updated_at: at(0), complete: true,
+    comments: [note("<!-- apm:design-review -->\n[claude] Design", 3 * H)], ...over,
+  });
+  const snap = (...prs) => ({ issues: [], prs });
+  const waits = (...prs) => computeWatch(engine, snap(...prs), now()).filter((f) => f.kind === "design-wait");
+  const [f] = waits(draft(60));
+  assert.equal(f.pr, 60);
+  assert.equal(f.key, `design-wait:60:${at(3 * H)}`);
+  assert.match(f.text, /PR #60.*3 h.*convert the draft to Ready for review to accept, or comment to change it/);
+  // Younger than the threshold, not a draft, the design was revised over by another phase, another label.
+  assert.deepEqual(waits(draft(61, { comments: [note("<!-- apm:design-review -->", 10 * 60_000)] })), []);
+  assert.deepEqual(waits(draft(62, { isDraft: false })), []);
+  assert.deepEqual(waits(draft(63, { comments: [note("<!-- apm:design-review -->", 3 * H), note("<!-- apm:awaiting-approval -->", 2 * H)] })), []);
+  assert.deepEqual(waits(draft(64, { labels: [{ name: "Working" }] })), []);
+  assert.deepEqual(waits(draft(65, { comments: [note("LGTM. No change requested.", 2 * H)] })), [], "a plain comment is no marker");
+  // No marker among the comments read (a cut list): no fact, so the key never follows updated_at.
+  assert.deepEqual(waits(draft(66, { complete: false, comments: [], updated_at: at(5 * H) })), []);
+  // The marker is read though the list is incomplete (older comments cut): the marker time is still the clock.
+  assert.equal(waits(draft(67, { complete: false }))[0].since, at(3 * H));
+  // The maintainer commented after the marker: the draft no longer waits for them.
+  assert.deepEqual(waits(draft(68, { comments: [note("<!-- apm:design-review -->", 3 * H), { body: "please change X", at: at(2 * H), login: "alice", bot: false }] })), []);
+  // The bound implementer has a turn or queued message for it, or a quota-suspended run.
+  postEvent(filesState(dir), 14, { key: "s", kind: "revise", source: "engine" }, T0);
+  editBinding(filesState(dir), 14, (b) => { b.pr = 69; return b; }, T0);
+  assert.deepEqual(waits(draft(69)), []);
+  // The text names the linked issue's title, not the PR's.
+  editBinding(filesState(dir), 14, (b) => { b.pr = 70; b.inbox = []; b.turn = null; b.wait = null; return b; }, T0);
+  const titled = computeWatch(engine, { issues: [{ number: 14, title: "Issue title", labels: [] }], prs: [draft(70, { title: "[claude] PR title" })] }, now()).find((x) => x.kind === "design-wait");
+  assert.match(titled.text, /\(#14 Issue title\)/);
+  // A revised draft is a new key; an aging draft keeps its key.
+  const revised = waits(draft(60, { comments: [note("<!-- apm:design-review -->", 3 * H), note("<!-- apm:design-review -->", 2 * H)] }));
+  assert.notEqual(revised[0].key, f.key);
+  assert.equal(computeWatch(engine, snap(draft(60)), now() + 5 * H).find((x) => x.kind === "design-wait").key, f.key);
+  // A live run on the PR suppresses it.
+  run(dir, "rev", { issue: 12, pr: 60 });
+  assert.deepEqual(waits(draft(60)), []);
+  runs.transition(dir, "rev", "cancelled", {}, T0);
+  // A quota-suspended run on the PR suppresses it too (a suspended run is not live).
+  run(dir, "sus", { issue: 15, pr: 60, state: "suspended" });
+  assert.deepEqual(waits(draft(60)), []);
+  runs.transition(dir, "sus", "cancelled", {}, T0);
+  // The brief names the PR next to the supervisor say line.
+  updateWatch(engine, snap(draft(60)));
+  const brief = await briefSupervisor(engine);
+  assert.match(mem.agents.get(brief.agentId).spec.prompt, /\* the design draft PR #60/);
+  assert.match(mem.agents.get(brief.agentId).spec.prompt, /apm-flow supervisor say --now/);
+});
+
 test("watch: the supervisor wakes for a new fact, not for the same facts, and re-checks changed facts every 30 minutes", async (t) => {
   const { dir, mem, engine, advance } = setup(t);
   updateWatch(engine, null);
