@@ -85,7 +85,8 @@ export function windowSpeed(provider: string, windows: QuotaWindow[], now: numbe
   return { provider, window: w.name, usedPercent: w.usedPercent, speed: currentSpeed(w, now) };
 }
 // The speed in words: "0.52", "1.6", "12" (percent of the window per minute).
-export const speedText = (perMinute: number): string => (perMinute <= 0 ? "0" : perMinute >= 10 ? `${Math.round(perMinute)}` : perMinute >= 1 ? perMinute.toFixed(1) : perMinute.toFixed(2));
+// A positive value under 0.01 reads "<0.01", never "0.00" (a red line of 0 reads "0").
+export const speedText = (perMinute: number): string => (perMinute <= 0 ? "0" : perMinute < 0.01 ? "<0.01" : perMinute >= 10 ? `${Math.round(perMinute)}` : perMinute >= 1 ? perMinute.toFixed(1) : perMinute.toFixed(2));
 // The accessible name of a provider's speed. It holds every visible number (the speed, the red line) and keeps what the
 // visible text leaves out: the used percent. A figure that is unknown is left out or said so, never made up.
 export function speedLabel(r: ProviderSpeed): string {

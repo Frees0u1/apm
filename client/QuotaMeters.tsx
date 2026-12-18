@@ -5,7 +5,7 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { TABULAR, useUi } from "./kit";
-import { heatColor } from "./tint";
+import { heatColor, mutedOn } from "./tint";
 import { space, type } from "./tokens";
 import { speedHeat, speedLabel, speedText, windowSpeed } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
@@ -44,10 +44,12 @@ export function QuotaMeters({ provider, now }: { provider: ProviderBlock; now: n
         const s = row?.speed ?? null;
         const heat = s ? speedHeat(s.perMinute) : null;
         const hot = heat == null ? c.foregroundMuted : heatColor(heat, c);
+        // the ring keeps the raw gradient colour; the number is moved towards the foreground until it reads at 4.5:1 on the tile
+        const hotText = heat == null ? hot : mutedOn(hot, c.foreground, [c.surface1]);
         return (
           <View key={d.key} style={{ flexDirection: "row", gap: space[1] }}>
             {face(dialLabel(provider.name, d, now), dialSvg(d, colors), low == null ? "–" : `${Math.round(low)}%`, worst, d.label ?? "left", reset ? `↻ ${reset}` : null, fable)}
-            {row ? face(speedLabel(row), speedGaugeSvg(heat, hot, colors.track), s ? speedText(s.perMinute) : "–", hot, s ? "%/min" : "no speed", s?.redline != null ? `line ${speedText(s.redline)}` : null) : null}
+            {row ? face(speedLabel(row), speedGaugeSvg(heat, hot, colors.track), s ? speedText(s.perMinute) : "–", hotText, s ? "%/min" : "no speed", s?.redline != null ? `line ${speedText(s.redline)}` : null) : null}
           </View>
         );
       })}

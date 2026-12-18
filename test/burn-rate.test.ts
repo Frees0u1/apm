@@ -161,6 +161,12 @@ test("providerSpeeds: the session window per allowed provider; a provider with n
   assert.equal(speedText(0.826), "0.83");
   assert.equal(speedText(1.64), "1.6");
   assert.equal(speedText(12.4), "12");
+  // a small positive red line never reads "0.00": 99% used with 4 h to reset is 1/240 %/min
+  assert.equal(speedText(1 / 240), "<0.01");
+  assert.equal(speedText(0.01), "0.01");
+  const nearlyFull = currentSpeed(speedWin(99, hist([10, 98], [0, 99]), at(4 * H)), NOW)!;
+  assert.equal(speedText(nearlyFull.redline!), "<0.01");
+  assert.match(speedLabel({ provider: "claude", window: "Session", usedPercent: 99, speed: nearlyFull }), /red line <0\.01 percent per minute/);
 });
 
 test("providerSpeeds: one row per pool, named provider:pool; a provider with no pool keeps its name; a pool with no speed stays", () => {
