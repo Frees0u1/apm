@@ -690,7 +690,7 @@ export function RequestsIndicator() {
   }
   return (
     <Press accessibilityRole="button" accessibilityLabel={`Requests: ${words}`} onPress={ctl.openList}
-      style={{ height: 28, paddingHorizontal: space[2] + optical, borderRadius: radius.pill, borderWidth: 1, borderColor: preview ? c.accent : c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical,
+      style={{ height: 32, paddingHorizontal: space[2] + optical, borderRadius: radius.pill, borderWidth: 1, borderColor: preview ? c.accent : c.border, flexDirection: "row", alignItems: "center", gap: space[1] + optical,
 }}>
       {failed ? <Icon name="AlertCircle" size={14} color={c.statusDanger} />
         : preview ? <Icon name="FileText" size={14} color={c.accent} />
