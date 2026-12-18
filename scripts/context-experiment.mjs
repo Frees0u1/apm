@@ -246,6 +246,9 @@ async function main(args) {
     report.usage = { excludedTurns: sample.rows.filter((r) => r.excluded).length, invalidLines: sample.errors.invalidLines };
     if (values.json) return console.log(JSON.stringify(report, null, 2));
     console.log(`Handover and prompt layout experiments · ${report.asOf} · ${report.followUpHours}-hour follow-up per issue`);
+    console.log(`Target: ${report.target.perCell} mature issues in each cell`);
+    for (const [cell, n] of Object.entries(report.target.cells)) console.log(`  ${cell}: ${n}/${report.target.perCell} mature`);
+    console.log(report.target.reached ? "Every cell has reached the target." : "Not every cell has reached the target. Looks are descriptive only.");
     const pair = (m, med) => `${m?.toFixed(0) ?? "—"} / ${med?.toFixed(0) ?? "—"}`;
     const displayBands = (arms, label, keys) => {
       const rows = {};
@@ -273,6 +276,7 @@ async function main(args) {
       enrolled: row.enrolled, pending: row.pending, mature: row.mature, mixed: row.mixed, merged: row.merged,
       revisePerIssue: row.revisePerIssue?.toFixed(2) ?? "—",
       handoverRevisesPerIssue: row.handoverRevisesPerIssue?.toFixed(2) ?? "—",
+      handoverRevisesSd: row.handoverRevisesSd?.toFixed(2) ?? "—",
       firstVerifier: `${row.firstPass}/${row.firstVerdicts}`,
       meanMergeHours: row.hoursToMerge?.toFixed(1) ?? "—",
       usdPerMergedPr: row.implementerUsdPerMergedPr?.toFixed(2) ?? "—",

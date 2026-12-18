@@ -6,13 +6,15 @@ const HANDOVER_SALT = "018b8a4d7615f3d8b51ec56a103dd20e";
 const LAYOUT_SALT = "f7da2272989b2559d0df6baef81354c5";
 const FOLLOW_UP_HOURS = 48;
 const FOLLOW_UP_MS = FOLLOW_UP_HOURS * 36e5;
+// Minimum mature issues in each of the four cells. See "Sample size and stopping" in workflow/spec/context-experiment.md.
+export const MATURE_TARGET_PER_CELL = 22;
 const ARMS = ["control", "preflight"];
 const LAYOUT_ARMS = ["control", "stable-prefix"];
 const CELLS = ARMS.flatMap((handover) => LAYOUT_ARMS.map((layout) => `${handover} / ${layout}`));
 const time = (run) => Date.parse(run.times?.started);
 const empty = () => ({
   enrolled: 0, pending: 0, mature: 0, mixed: 0, merged: 0, turns: 0, revise: 0,
-  handoverRevises: 0, firstPass: 0, firstVerdicts: 0, mergeHours: 0, completeCostPrs: 0, completeCostUsd: 0,
+  handoverRevises: 0, handoverRevisesSq: 0, firstPass: 0, firstVerdicts: 0, mergeHours: 0, completeCostPrs: 0, completeCostUsd: 0,
   measuredCacheTurns: 0, firstWriteTokens: 0, firstReadTokens: 0,
   measuredFollowupCacheTurns: 0, followupWriteTokens: 0, followupReadTokens: 0,
   samples: { initial: bandLists(), followup: bandLists(), initialSession: bandLists(SESSION_BANDS), followupSession: bandLists(SESSION_BANDS) },
@@ -28,6 +30,8 @@ const bandOf = (gap) => !Number.isFinite(gap) || gap < 0 ? "unknown" : gap < 360
 const sessionBandOf = (s) => !Number.isFinite(s) || s < 0 ? "none" : s < 300 ? "<5m" : s < 3600 ? "5m-1h" : ">=1h";
 const ratio = (n, d) => d ? n / d : null;
 const mean = (xs) => xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null;
+// Sample standard deviation from a sum and a sum of squares; needs two issues.
+const sampleSd = (sum, sumSq, n) => n < 2 ? null : Math.sqrt(Math.max(0, (sumSq - sum * sum / n) / (n - 1)));
 const median = (xs) => {
   if (!xs.length) return null;
   const s = [...xs].sort((a, b) => a - b), mid = s.length >> 1;
@@ -83,6 +87,7 @@ const summarize = (group) => Object.fromEntries(Object.entries(group).map(([arm,
   medianFollowupWriteTokens: median(allOf(samples.followup, "writes")),
   medianFollowupReadTokens: median(allOf(samples.followup, "reads")),
   revisePerIssue: ratio(a.revise, a.mature),
+  handoverRevisesSd: sampleSd(a.handoverRevises, a.handoverRevisesSq, a.mature),
   handoverRevisesPerIssue: ratio(a.handoverRevises, a.mature),
   mergeRate: ratio(a.merged, a.mature),
   firstPassRate: ratio(a.firstPass, a.firstVerdicts),
@@ -110,6 +115,14 @@ function summarizeGroups(groups) {
   }));
   return { arms: summarize(groups.arms), layoutArms: summarize(groups.layoutArms), cells, effects };
 }
+
+const targetStatus = (groups) => {
+  const cells = Object.fromEntries(CELLS.map((cell) => [cell, groups.cells[cell].mature]));
+  return {
+    perCell: MATURE_TARGET_PER_CELL, cells,
+    reached: Object.values(cells).every((n) => n >= MATURE_TARGET_PER_CELL),
+  };
+};
 
 // An approximation from the verifier's summary. The inbox can mix verifier feedback with other work.
 const handoverFinding = /\b(self-review|ponytail|must\/should\/nit|screenshots?|state[- ]chart|engine[- ]trace|local[- ]tests?|local checks?|test record|corrections table|check column)\b/i;
@@ -188,6 +201,7 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
       counts.turns += eligible.length;
       counts.revise += revise.length;
       counts.handoverRevises += handoverRevises.length;
+      counts.handoverRevisesSq += handoverRevises.length ** 2;
       counts.firstVerdicts += Number(Boolean(firstVerdict));
       counts.firstPass += Number(firstVerdict?.result.status === "pass");
       counts.measuredCacheTurns += Number(Boolean(initialCache));
@@ -215,7 +229,7 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
   }
   return {
     version: VERSION, layoutVersion: LAYOUT_VERSION, since: new Date(since).toISOString(),
-    asOf: new Date(now).toISOString(), followUpHours: FOLLOW_UP_HOURS, ...summarizeGroups(groups),
+    asOf: new Date(now).toISOString(), followUpHours: FOLLOW_UP_HOURS, target: targetStatus(groups), ...summarizeGroups(groups),
     strata: [...strata].map(([key, group]) => ({ configuration: JSON.parse(key), ...summarizeGroups(group) })),
   };
 }

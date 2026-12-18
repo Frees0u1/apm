@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handoverAssignment, handoverReport, layoutAssignment } from "../workflow/lib/handover-experiment.mjs";
+import { handoverAssignment, handoverReport, layoutAssignment, MATURE_TARGET_PER_CELL } from "../workflow/lib/handover-experiment.mjs";
 
 const HOUR = 36e5;
 const base = Date.UTC(2026, 11, 1);
@@ -73,6 +73,13 @@ test("the report separates pending and mixed issues, and prices only fully obser
   assert.equal(a.mature, 2);
   assert.equal(a.mergeRate, 0.5);
   assert.equal(a.handoverRevisesPerIssue, 0.5);
+  assert.equal(a.handoverRevisesSd, Math.sqrt(0.5));
+  assert.equal(b.handoverRevisesSd, null);
+  assert.equal(report.target.perCell, MATURE_TARGET_PER_CELL);
+  assert.equal(MATURE_TARGET_PER_CELL, 22);
+  assert.equal(report.target.reached, false);
+  assert.deepEqual(Object.keys(report.target.cells), Object.keys(report.cells));
+  assert.deepEqual(Object.values(report.target.cells), Object.values(report.cells).map((c) => c.mature));
   assert.equal(a.revise, 0);
   assert.equal(a.firstPassRate, 0);
   assert.equal(a.implementerUsdPerMergedPr, 1.5);
