@@ -147,12 +147,19 @@ const readableIn = (file, p, ctx) => [...(ctx.readOnly || []), ...(ctx.worktrees
   const root = ctx.realpath(d);
   return !!real && !!root && inside(real, root);
 });
+// The built-in skills directories hold third-party content (plugins), which may hold symlinks to anywhere: like
+// ctx.readOnly, a path there has no `..` and resolves, by ctx.realpath, to a file inside the directory's real path.
+const skillsIn = (file, p, ctx) => (ctx.readable || []).some((r) => {
+  if (!r.checked || !inside(file, r.dirs[0]) || !ctx.realpath || p.split("/").includes("..")) return false;
+  const real = ctx.realpath(file);
+  return !!real && inside(real, r.dirs.at(-1));
+});
 const readable = (p, ctx, { readOnly = true } = {}) => {
   const own = ownProjectDir(ctx);
   // The maintainer's `permissions.readable` directories are read-only like ctx.readOnly: a NODE_PATH may not load from them.
   // The state directory is also readable by its real path (engine.dir may be a symlink).
-  const dirs = [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath?.(ctx.state), own, ...(ctx.kit || []), ...(readOnly ? (ctx.readable || []).flatMap((r) => r.dirs) : [])].filter(Boolean);
-  if (!dirs.length && !(readOnly && (ctx.readOnly?.length || ctx.worktrees?.length))) return false;
+  const dirs = [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath?.(ctx.state), own, ...(ctx.kit || []), ...(readOnly ? (ctx.readable || []).filter((r) => !r.checked).flatMap((r) => r.dirs) : [])].filter(Boolean);
+  if (!dirs.length && !(readOnly && (ctx.readOnly?.length || ctx.worktrees?.length || ctx.readable?.length))) return false;
   if (expands(p)) return false;
   // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
   const raw = p;
@@ -163,18 +170,19 @@ const readable = (p, ctx, { readOnly = true } = {}) => {
   const base = "cwd" in ctx ? ctx.cwd : (ctx.worktree || ctx.repo || ctx.state);
   if (!path.isAbsolute(p) && !base) return false;
   const file = path.isAbsolute(p) ? path.resolve(p) : path.resolve(base, p);
-  return dirs.some((d) => inside(file, d)) || (readOnly && readableIn(file, raw, ctx));
+  return dirs.some((d) => inside(file, d)) || (readOnly && (readableIn(file, raw, ctx) || skillsIn(file, raw, ctx)));
 };
-// The `permissions.readable` entry that makes `p` readable, or null (for `permissions explain`).
-export const readableEntry = (p, ctx) => {
+// The readable entry ({ entry, source, dirs }) that makes `p` readable, or null (for `permissions explain`).
+export const readableMatch = (p, ctx) => {
   if (!ctx.readable?.length || expands(p)) return null;
   if (p.startsWith("~")) {
     if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return null;
     p = path.join(ctx.home, p.slice(1));
   }
   const file = path.resolve(ctx.worktree || ctx.repo || ctx.state || "/", p);
-  return ctx.readable.find((r) => r.dirs.some((d) => inside(file, d)))?.entry ?? null;
+  return ctx.readable.find((r) => r.dirs.some((d) => inside(file, d))) ?? null;
 };
+export const readableEntry = (p, ctx) => readableMatch(p, ctx)?.entry ?? null;
 export { pathWords };
 // The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
 // that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
