@@ -9,8 +9,11 @@
 //                               worktreeKey? (worktree.mode "existing", path: a folder that already holds the branch:
 //                               start there, request no checkout), provider, model, thinking, mode, prompt, attachments?, outputSchema?,
 //                               labels, metadata, idempotencyKey, project? } (idempotencyKey = run id: a retried create returns the same agent;
-//                               project: { name, root }, set for a role's own checkout (planner, reviewer, verifier): the backend
-//                               attaches `cwd` to that project as a workspace and never registers it as a project of its own)
+//                               project: { name, root }, the repository's agents project: a role's own checkout (planner, reviewer,
+//                               verifier) is attached to it as a workspace, and the implementer's new or existing worktree is made
+//                               in it; the backend never registers the checkout as a project of its own.
+//                               primaryProject: true, set for the supervisor: `cwd` (the repository root) is attached as a
+//                               directory workspace of the project that already has it as its root, never one made here)
 //                               preConfine?: a callback the backend MUST invoke with the agent's worktree directory
 //                               BEFORE the agent starts (the engine passes it on every create; a backend that makes
 //                               the worktree calls it with the directory it just created, a backend that does not
@@ -81,12 +84,14 @@ export function runTitle(run) {
 }
 
 // The workspace's name: one workspace per issue, `#183 <issue title>`; a PR without an issue `PR #198 <title>`; the rest
-// (the supervisor, a run for neither) `No issue`. A title that changed upstream is set again on the next run.
-export const NO_ISSUE_KEY = "no-issue";
+// (a run for neither) an empty name. The supervisor has its own workspace, `APM/Supervisor`. A title that changed
+// upstream is set again on the next run.
+export const SUPERVISOR_KEY = "supervisor";
+export const SUPERVISOR_WORKSPACE_TITLE = "APM/Supervisor";
 export function workspaceTitle({ issue = null, pr = null, title = "" } = {}) {
   if (issue) return `#${issue}${title ? ` ${title}` : ""}`;
   if (pr) return `PR #${pr}${title ? ` ${title}` : ""}`;
-  return "No issue";
+  return "";
 }
 
 // The run state an agent's status implies for a run that is starting, running or waiting; null: no change.

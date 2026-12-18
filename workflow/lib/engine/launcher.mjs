@@ -299,10 +299,12 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       // they are about to judge (the reviewer's slot head, else the PR's current head) or the default branch.
       if (job.role !== "implementer") {
         // They share one project, so the workspace title names the role (and the reviewer's slot) after the issue.
-        common.workspaceTitle += ` · ${job.role}${job.role === "reviewer" && job.review ? ` ${job.review.slot + 1}` : ""}`;
+        const suffix = `${job.role}${job.role === "reviewer" && job.review ? ` ${job.review.slot + 1}` : ""}`;
+        common.workspaceTitle = common.workspaceTitle ? `${common.workspaceTitle} · ${suffix}` : suffix;
         return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo) };
       }
-      return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, ...(wt.blocked ? { blocked: wt.blocked } : {}) };
+      // The implementer's worktree workspace joins the repository's agents project too, like every other role's.
+      return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, project: agentProject(dir, snap?.repo ?? run.repo), ...(wt.blocked ? { blocked: wt.blocked } : {}) };
     },
     // A new agent is about to start in `built`'s existing worktree: reads what the folder holds (or takes `stored`, the
     // read of an earlier attempt, which the first attempt's own writes would change) and tells the session. Returns
