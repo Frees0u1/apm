@@ -117,6 +117,7 @@ export function validateConfig(raw) {
   if (!strList(c.maintainers) || !c.maintainers.length) errors.push("maintainers: list at least one GitHub login");
   if (typeof c.handoverPreflight !== "boolean") errors.push("handoverPreflight: use true or false");
   if (typeof c.skillPreflight !== "boolean") errors.push("skillPreflight: use true or false");
+  else if (c.skillPreflight && c.handoverPreflight !== true) errors.push("skillPreflight: has no effect without handoverPreflight: true");
   if (typeof c.promptLayoutExperiment !== "boolean") errors.push("promptLayoutExperiment: use true or false");
   if (!["human", "app"].includes(c.identity)) errors.push("identity: use human or app");
   if (c.identity === "app" && (typeof c.appSlug !== "string" || !/^[a-z0-9][a-z0-9-]*$/i.test(c.appSlug))) errors.push("appSlug: the GitHub App's slug (its bot login is <appSlug>[bot]), required with identity: app");

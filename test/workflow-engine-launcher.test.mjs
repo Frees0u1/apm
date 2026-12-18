@@ -217,7 +217,8 @@ test("skillPreflight off keeps the prompt hashes and experimentVersion at their 
 test("skillPreflight is a boolean that defaults to false", () => {
   const withKey = (line) => parseConfig(template.replace("[octocat]", "[alice]") + `\n${line}\n`);
   assert.equal(base.skillPreflight, false);
-  assert.equal(withKey("skillPreflight: true").config.skillPreflight, true);
+  assert.match(withKey("handoverPreflight: false\nskillPreflight: true").errors.join("\n"), /skillPreflight: has no effect without handoverPreflight/);
+  assert.equal(withKey("handoverPreflight: true\nskillPreflight: true").config.skillPreflight, true);
   assert.match(withKey("skillPreflight: maybe").errors.join("\n"), /skillPreflight: use true or false/);
 });
 
