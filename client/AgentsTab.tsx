@@ -87,14 +87,15 @@ export function AgentsTab({ repo }: { repo: string }) {
   // The scheduler follows `at`: a time to read the frame for, or null to drop what it wants.
   useEffect(() => { if (at === null) sched.current?.idle(); else sched.current?.want(at); }, [at]);
   const go = setAt;
-  const goLive = useCallback(() => { setAt(null); setPlaying(false); setFrame(null); setFrameError(null); }, []);
+  // `idle` here, not only in the effect above: a read that ends before that effect runs must not set a frame.
+  const goLive = useCallback(() => { sched.current?.idle(); setAt(null); setPlaying(false); setFrame(null); setFrameError(null); }, []);
 
   const replaying = at !== null;
   // The line before the one shown, so what is new between the two (a crate, a robot, a stamp, a shipped item) animates.
-  // A failed refresh keeps the line already shown; in replay, until the first frame arrives, the line already shown stays.
-  const [frames, setFrames] = useState<{ prev: LineData | null; cur: LineData | null }>({ prev: null, cur: null });
+  // A failed refresh keeps the line already shown; in replay, until the first frame arrives, nothing is shown (loading), and the first frame does not animate against the live line.
+  const [frames, setFrames] = useState<{ prev: LineData | null; cur: LineData | null; replay: boolean }>({ prev: null, cur: null, replay: false });
   const data = replaying ? frame?.data ?? null : line.data ?? null;
-  if (data && data !== frames.cur) setFrames({ prev: frames.cur, cur: data });
+  if (data && data !== frames.cur) setFrames({ prev: frames.replay === replaying ? frames.cur : null, cur: data, replay: replaying });
   // The plates and the booth are the engine's words now (the history keeps its own until the status feed speaks).
   const clockNow = useNow(5000);
   const webhook = useRpc(webhookStatus);
@@ -107,8 +108,8 @@ export function AgentsTab({ repo }: { repo: string }) {
   const { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime } = snap;
   // The snapshot object is new on each render; its feeds change only on an event, so the line is rebuilt on those and on the clock.
   const shown = useMemo(
-    () => (!frames.cur ? null : replaying ? frames.cur : liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, live, clockNow)),
-    [frames.cur, replaying, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow],
+    () => (!frames.cur ? null : replaying ? (frame ? frames.cur : null) : liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, live, clockNow)),
+    [frames.cur, replaying, frame, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow],
   );
   const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA), [frames.prev, shown]);
 
@@ -140,7 +141,7 @@ export function AgentsTab({ repo }: { repo: string }) {
     ...todayList.filter((e) => e.kind === "merge" && e.pr).reverse().map((e) => ({ key: `merge:${e.pr}`, group: "Since a merge", label: `PR ${e.pr} merged`, sub: e.clock })),
   ], [line.data, todayList]);
   const replay: ReplayProps = {
-    range: rangeLabel(rangeKey), rangeKey, choices, rangeOpen, events: list, now, at: at ?? now, playing, speed,
+    range: rangeLabel(rangeKey), rangeKey, choices, rangeOpen, events: list, now, at: at ?? now, live: !replaying, playing, speed,
     onScrub: go,
     onPlay: () => {
       if (playing) { setPlaying(false); return; }
@@ -169,6 +170,6 @@ export function AgentsTab({ repo }: { repo: string }) {
     if (at !== null) { setFrameError(null); sched.current?.want(at); }
   };
   return (
-    <AgentsLine data={shown} loading={!shown && line.isLoading} error={failed ? message(failed) : null} onRetry={retry} fresh={fresh} replay={replay} />
+    <AgentsLine data={shown} loading={!shown && (replaying ? !failed : line.isLoading)} error={failed ? message(failed) : null} onRetry={retry} fresh={fresh} replay={replay} />
   );
 }

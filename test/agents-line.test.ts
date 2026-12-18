@@ -162,6 +162,16 @@ test("a failed read keeps the frame shown and is not retried until asked again",
   assert.deepEqual(shown, [[1, "a"], [2, "b"]]);
 });
 
+test("a read that fails after a newer time was asked for is not reported, and the newer time is read", async () => {
+  const { reads, shown, failed, s } = harness();
+  s.want(1); s.want(2);
+  reads[0].no(new Error("boom")); await tick();
+  assert.deepEqual(failed, []);
+  assert.deepEqual(reads.map((r) => r.at), [1, 2]);
+  reads[1].ok("b"); await tick();
+  assert.deepEqual(shown, [[2, "b"]]);
+});
+
 test("a robot that leaves a crate stays on it, leaving, until its exit ends; none leaves on the first render", () => {
   const key = (a: CardAgent) => a.id;
   const first = mergePresence([], [agent("a"), agent("b")], key, false);

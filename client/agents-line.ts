@@ -160,7 +160,8 @@ export function frameScheduler<T>(read: (at: number) => Promise<T>, show: (at: n
     busy = true;
     read(at).then(
       (frame) => { busy = false; if (mine !== gen) return pump(); shown = at; show(at, frame); pump(); },
-      (e) => { busy = false; if (mine === gen) fail(e); else pump(); },
+      // A failure is reported only while it is the time still wanted; otherwise the newer time is read now.
+      (e) => { busy = false; if (mine === gen && wanted === at) fail(e); else pump(); },
     );
   };
   return {

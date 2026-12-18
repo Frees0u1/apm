@@ -22,7 +22,7 @@ import { optical, radius, space, type } from "./tokens";
 // One choice in the range sheet; `key` names it (`today`, `issue:212`, `merge:228`).
 export type RangeChoice = { key: string; group: string; label: string; sub?: string };
 export type ReplayProps = {
-  range: string; rangeKey: string; choices: RangeChoice[]; rangeOpen: boolean; events: ReplayEvent[]; now: number; at: number; playing: boolean; speed: number;
+  range: string; rangeKey: string; live: boolean; choices: RangeChoice[]; rangeOpen: boolean; events: ReplayEvent[]; now: number; at: number; playing: boolean; speed: number;
   onScrub(at: number): void; onPlay(): void; onSpeed(): void; onNext(): void; onNow(): void; onRangeOpen(open: boolean): void; onPick(key: string): void;
 };
 
@@ -61,7 +61,7 @@ export function AgentsLine(p: { data: LineData | null; loading: boolean; error: 
 function Line(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
-  const live = p.replay.at >= p.replay.now;
+  const live = p.replay.live;
   const atEvent = p.replay.events[eventAt(p.replay.events, p.replay.at)];
   const running = !!p.data?.engine.running && !p.loading;
   // The one ambient loop of the tab: the belts' slats run down while the engine runs, and stand still when it pauses.
@@ -548,7 +548,7 @@ function ReplayBar(p: ReplayProps) {
   const [width, setWidth] = useState(0);
   // The track's fraction (0..1) while a finger drags the knob; the frame is read when it lifts.
   const [drag, setDrag] = useState<number | null>(null);
-  const live = p.at >= p.now;
+  const live = p.live;
   const i = eventAt(p.events, p.at);
   const { x, broken } = trackStops(p.events, p.now, 30 * 60_000);
   const shownI = drag === null ? i : nearestEvent(x, drag);
