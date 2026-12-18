@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arrivals, bandTop, crateTop, eventAt, handBacks, laneOrder, lanes, lineGeometry, queueCounts, stampAt, trackStops, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
-import type { AgentStatus, CardAgent } from "../shared/agents.ts";
+import { arrivals, bandTop, crateTop, drawnCrew, eventAt, handBacks, laneOrder, lanes, lineGeometry, queueCounts, replayEvents, stampAt, trackStops, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
+import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
 const agent = (id: string, status: AgentStatus = "running"): CardAgent =>
   ({ id, name: id, role: "implementer", provider: "claude", model: null, status, since: null, open: "self" });
@@ -77,4 +78,34 @@ test("the scrubber caps a long quiet gap and marks it broken; now sits at the ri
   assert.deepEqual(x, [0, 0.25, 0.75]);
   assert.deepEqual(broken, [false, true, false]);
   assert.deepEqual(trackStops([], 5, 20), { x: [], broken: [] });
+});
+
+test("line events become replay events oldest first; an unreadable time is dropped", () => {
+  const ev = (at: string, text: string) => ({ at, kind: "k", issue: null, pr: null, role: null, station: null, run: null, outcome: null, provider: null, text });
+  const out = replayEvents([ev("2026-12-11T10:00:00Z", "b"), ev("nonsense", "x"), ev("2026-12-11T09:00:00Z", "a"), ev("2026-12-11T10:00:00Z", "c")]);
+  assert.deepEqual(out.map((e) => [e.at, e.what]), [[Date.parse("2026-12-11T09:00:00Z"), "a"], [Date.parse("2026-12-11T10:00:00Z"), "b"], [Date.parse("2026-12-11T10:00:00Z"), "c"]]);
+  assert.match(out[0].clock, /^\d\d:\d\d$/);
+  assert.deepEqual(replayEvents([]), []);
+});
+
+test("a robot that leaves a crate stays on it, leaving, until its exit ends; none leaves on the first render", () => {
+  const key = (a: CardAgent) => a.id;
+  const first = mergePresence([], [agent("a"), agent("b")], key, false);
+  assert.deepEqual(first.map((e) => e.leaving), [false, false]);
+  const next = mergePresence(first, [agent("a")], key, true);
+  assert.deepEqual(next.map((e) => [e.key, e.leaving]), [["a", false], ["b", true]]);
+  assert.deepEqual(dropLeaving(next, "b").map((e) => e.key), ["a"]);
+});
+
+test("a robot that moves into the +N chip is not leaving: presence runs on the whole crew, the first two are drawn", () => {
+  const key = (a: CardAgent) => a.id;
+  const three = [agent("a"), agent("b"), agent("c")];
+  const four = [...three, agent("d")];
+  const grown = mergePresence(mergePresence([], three, key, false), four, key, true);
+  assert.deepEqual(grown.map((e) => e.leaving), [false, false, false, false]);
+  // Of the whole crew only the first two are drawn; "c" moved into the chip and neither draws nor fades.
+  assert.deepEqual(drawnCrew(grown, visibleAgents(four).shown).map((e) => e.key), ["a", "b"]);
+  // A robot that really left is still drawn while it fades.
+  const left = mergePresence(grown, [agent("a"), agent("b"), agent("d")], key, true);
+  assert.deepEqual(drawnCrew(left, visibleAgents([agent("a"), agent("b"), agent("d")]).shown).map((e) => [e.key, e.leaving]), [["a", false], ["b", false], ["c", true], ["d", false]]);
 });
