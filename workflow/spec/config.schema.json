@@ -928,10 +928,22 @@
             "xhigh",
             "max"
           ]
+        },
+        "rotateAfterBriefs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "briefs after which the engine replaces its supervisor agent with a fresh one; 0 turns this trigger off",
+          "default": 20
+        },
+        "rotateAfterHours": {
+          "type": "number",
+          "minimum": 0,
+          "description": "hours of age after which the engine replaces its supervisor agent with a fresh one; 0 turns this trigger off",
+          "default": 12
         }
       },
       "x-apm-scope": "policy",
-      "description": "the supervisor agent's provider, model and reasoning effort; the live mode (idle, copilot, autopilot) lives in runtime state (supervisor-mode.json)"
+      "description": "the supervisor agent's provider, model (default: the provider's middle tier) and reasoning effort, and when the engine replaces its agent with a fresh one; the live mode (idle, copilot, autopilot) lives in runtime state (supervisor-mode.json)"
     },
     "permissions": {
       "type": "object",

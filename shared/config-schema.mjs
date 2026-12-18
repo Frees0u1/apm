@@ -153,7 +153,11 @@ export const SCHEMA = obj({
   engine: obj({ intervalSeconds: int({ default: 30, min: 5 }) }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
   verifier: obj({ timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }) }, { scope: "policy" }),
-  supervisor: obj({ provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS) }, { scope: "policy", doc: "the supervisor agent's provider, model and reasoning effort; the live mode (idle, copilot, autopilot) lives in runtime state (supervisor-mode.json)" }),
+  supervisor: obj({
+    provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS),
+    rotateAfterBriefs: int({ default: 20, min: 0, doc: "briefs after which the engine replaces its supervisor agent with a fresh one; 0 turns this trigger off" }),
+    rotateAfterHours: num({ default: 12, min: 0, doc: "hours of age after which the engine replaces its supervisor agent with a fresh one; 0 turns this trigger off" }),
+  }, { scope: "policy", doc: "the supervisor agent's provider, model (default: the provider's middle tier) and reasoning effort, and when the engine replaces its agent with a fresh one; the live mode (idle, copilot, autopilot) lives in runtime state (supervisor-mode.json)" }),
   permissions: obj(
     {
       rules: map(list(obj({ match: str({ min: 1 }), decision: oneOf(RULE_DECISIONS) }, { required: ["match", "decision"] }), { prepend: true }), { keys: RULE_ROLES, default: {}, doc: "ordered rules per role, first match wins; a later layer's rules come first and the kit's defaults last (workflow/spec/permissions.md)" }),
