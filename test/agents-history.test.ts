@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { handBacks, stampAt, type Crate, type EngineHead, type LineData, type Stamp, type StationState } from "../client/agents-line.ts";
 import type { CardAgent } from "../shared/agents.ts";
-import { lineAtSchema, lineEventsSchema } from "../shared/agents-line.ts";
+import { isoTimeSchema, lineAtSchema, lineEventsSchema } from "../shared/agents-line.ts";
 
 // The engine is plain JavaScript with no declarations: its modules come in as `any`, and the types below are the client's.
 const load = async (file: string) => import(file);
@@ -72,4 +72,10 @@ test("the shared schemas parse the real lineAt and lineEvents output of the engi
   assert.equal(empty.from, null);
   assert.match(empty.to, /^\d{4}-\d{2}-\d{2}$/);
   assert.match(at.range.to, /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test("isoTimeSchema accepts a time and refuses a value that could be read as a CLI flag (#1030)", () => {
+  assert.equal(isoTimeSchema.safeParse("2026-12-18T00:00:00.000Z").success, true);
+  assert.equal(isoTimeSchema.safeParse("--issue").success, false);
+  assert.equal(isoTimeSchema.safeParse("").success, false);
 });

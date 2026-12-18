@@ -5,6 +5,9 @@
 import { z } from "zod";
 import { AGENT_PROVIDERS, AGENT_ROLES } from "./agents.ts";
 
+// A time the board sends to `engine line`: it parses as a date, so a value such as `--issue` never becomes a CLI flag.
+export const isoTimeSchema = z.string().refine((s) => !Number.isNaN(Date.parse(s)), "not an ISO time");
+
 export const STATIONS = ["plan", "implement", "verify", "review", "merge"] as const;
 export type Station = (typeof STATIONS)[number];
 const stationSchema = z.enum(STATIONS);
