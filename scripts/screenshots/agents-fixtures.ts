@@ -79,7 +79,8 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
     overrides: [], openDecisions: 0, counts: { runs: state === "warnings" ? 0 : 4, waits: 1 },
   };
   const entry = (over: object) => ({ pr: 240, issue: 220, title: "Docs: setup guide", head: "a", approvedHead: null, stage: "waiting", why: "", needsYou: false, ...over });
-  const mergeQueue = { snapshotAt: null, prs: [quota ? entry({ stage: "next", position: 1 }) : entry({ needsYou: true, stage: "held" })], holds: [], merged: [] };
+  // The engine queues a PR it can merge and writes one that waits on the maintainer to `holds`.
+  const mergeQueue = { snapshotAt: null, prs: quota ? [entry({ stage: "next", position: 1 })] : [], holds: quota ? [] : [entry({ needsYou: true, stage: "awaiting-approval" })], merged: [] };
   const permission = { run: "r-rev", request: "q1", role: "reviewer", provider: "claude", model: null, ref: { pr: 242 }, agentId: null, subject: "git fetch", rule: null, pattern: null, at: iso(now - 3 * min) };
   const run = (role: string, runState: string, over: object = {}) => ({ run: `r-${role}-${runState}`, role, state: runState, attempt: 1, ref: { issue: 219 }, provider: "claude", model: null, startedBy: null, times: {}, note: null, agentId: null, result: null, delivery: null, routed: null, ...over });
   const quotaReason = { substate: "queued: quota", kind: "quota", pool: "claude", provider: "claude", retryAt: iso(now + 10 * min) };

@@ -25,6 +25,8 @@ const snap = (over: { status?: unknown; inbox?: unknown; runs?: unknown[]; queue
 const word = (s: never, station: string) => plates(s, NOW).find((p) => p.station === station)!;
 const entry = (over: object) => ({ pr: 240, head: "a", approvedHead: null, stage: "waiting", why: "", needsYou: false, ...over });
 const queue = (...prs: object[]) => inbox({ mergeQueue: { snapshotAt: null, prs, holds: [], merged: [] } });
+// PRs outside the queue, as the engine writes them (merge-queue.mjs `holds`).
+const holds = (...hs: object[]) => inbox({ mergeQueue: { snapshotAt: null, prs: [], holds: hs, merged: [] } });
 const pause = (over: object = {}) => ({ id: "p1", kind: "pause", at: at(-10), by: "maintainer", ...over });
 
 test("plates: one per station, idle when nothing happens, slots from capacity", () => {
@@ -55,10 +57,37 @@ test("plates: Admitted needs a free slot and no refusal, Queued otherwise", () =
   assert.equal(word(snap({ queued: [job("verifier", { reasons: ["capacity"] })] }), "verify").word, "Queued");
   assert.equal(word(snap({ queued: [job("reviewer")] }), "review").word, "Queued"); // 2 of 2: no free slot
   assert.equal(word(snap({ queued: [job("verifier")] }), "plan").word, "Idle");
+  // The panel has no capacity row for a planner while none runs; admission still gives it a slot.
+  const noRow = status({ panel: { capacity: capacity.filter((c) => c.role !== "planner") } });
+  const planner = word(snap({ status: noRow, queued: [job("planner")] }), "plan");
+  assert.deepEqual([planner.word, planner.slots], ["Admitted", null]);
+});
+
+test("plates: a quota refusal on a queued job is a Quota wait", () => {
+  for (const reason of ["quota: claude unavailable (5h 92%)", "paused: claude (quota: 5h 92%)", "no verifier provider available (claude quota 5h 92%)"]) {
+    const w = word(snap({ queued: [job("verifier", { reasons: [reason] })] }), "verify");
+    assert.deepEqual([w.word, w.tone], ["Quota wait", "warn"], reason);
+  }
+  // Another refusal stays Queued.
+  assert.equal(word(snap({ queued: [job("verifier", { reasons: ["capacity: 2 of 2"] })] }), "verify").word, "Queued");
+});
+
+test("plates: a no-new-work pause shows at Plan only", () => {
+  const s = snap({ status: status({ pauses: [pause({ noNew: true })] }), runs: [run("verifier", "running")], inbox: queue(entry({ stage: "next" })) });
+  assert.deepEqual(plates(s, NOW).map((p) => p.word), ["Paused", "Idle", "Running", "Idle", "Next: PR 240"]);
+  // A hard or draining pause (no noNew) stops every station.
+  assert.ok(plates(snap({ status: status({ pauses: [pause({ hard: true })] }) }), NOW).every((p) => p.word === "Paused"));
 });
 
 test("plates: merge words", () => {
   assert.equal(word(snap({ inbox: queue(entry({ needsYou: true })) }), "merge").word, "Needs approval");
+  // The engine writes a PR that waits on the maintainer to `holds`: needsYou, or an approval wait without it.
+  assert.equal(word(snap({ inbox: holds(entry({ stage: "unknown", needsYou: true })) }), "merge").word, "Needs approval");
+  assert.equal(word(snap({ inbox: holds(entry({ stage: "awaiting-approval" })) }), "merge").word, "Needs approval");
+  assert.equal(word(snap({ inbox: holds(entry({ stage: "stale-approval" })) }), "merge").word, "Needs approval");
+  assert.equal(word(snap({ inbox: holds(entry({ stage: "waiting" })) }), "merge").word, "Idle");
+  // A held entry is queued but the engine does not merge it: not "Next".
+  assert.deepEqual([word(snap({ inbox: queue(entry({ stage: "held", position: 1 })) }), "merge").word], ["Queued"]);
   const back = word(snap({ inbox: queue(entry({ stage: "backing-off", until: at(4) })) }), "merge");
   assert.deepEqual([back.word, back.tone], ["Backing off 4m", "warn"]);
   assert.equal(word(snap({ inbox: queue(entry({ stage: "merging" })) }), "merge").word, "Running");

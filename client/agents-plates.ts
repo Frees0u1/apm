@@ -3,13 +3,14 @@
 // rebuild for a past time. Pure: no React and no RPC, so the tests cover each word.
 //
 // A plate's word is the first rule that matches, in this order:
-//   1. Paused        an engine-wide or role pause (a runtime pause that is not a provider pause, not a quota pause, not expired)
+//   1. Paused        an engine-wide or role pause (a runtime pause that is not a provider pause, not a quota pause, not expired;
+//                    a `no new work` pause shows at Plan only)
 //   2. Permission ask a run of the role waits on a permission request
-//   3. Needs approval (merge) an entry of the merge queue needs the maintainer
+//   3. Needs approval (merge) a PR in the queue or in `holds` needs the maintainer, or waits for its approval
 //   4. Backing off Nm the engine's GitHub rate-limit back-off (`health.rateLimitBackoff.until`) is ahead; (merge) an entry in stage `backing-off`
-//   5. Quota wait    a run of the role is suspended for quota
+//   5. Quota wait    a run of the role is suspended for quota, or a queued job of the role was refused for quota
 //   6. Running       a run of the role starts, runs or waits; (merge) an entry merges or syncs
-//   7. Next: PR n    (merge) the entry in stage `next`, or first in the queue
+//   7. Next: PR n    (merge) the entry in stage `next`, or the first in the queue when it is not held
 //   8. Admitted      queued jobs of the role that admission has not refused, with a free slot
 //   9. Queued        queued jobs of the role that admission refused, or with no free slot
 //  10. Idle
@@ -33,10 +34,19 @@ const mergeEntries = (snap: RepoEngineSnapshot): MergeEntry[] => {
   const q = snap.inbox?.mergeQueue;
   return q ? [...q.prs].sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity)) : [];
 };
+// A PR outside the queue that waits on the maintainer: the engine writes it to `holds` (merge-queue.mjs), with `needsYou`
+// for the holds the maintainer answers, and the approval waits (awaiting-approval, stale-approval) without it.
+const WAITS_ON_YOU = new Set(["awaiting-approval", "stale-approval"]);
+const needsYou = (snap: RepoEngineSnapshot) =>
+  mergeEntries(snap).some((e) => e.needsYou) || (snap.inbox?.mergeQueue?.holds ?? []).some((e) => e.needsYou || WAITS_ON_YOU.has(e.stage));
+// A quota refusal on a queued job (admit.mjs): `quota: <p> unavailable (...)`, `paused: <p> (quota: ...)`, `no <role> provider available (... quota ...)`.
+const quotaRefused = (reasons: readonly string[]) => reasons.some((r) => /quota/i.test(r));
 
+// `no new work` pauses only new starts, so only the planner station (every plan is new work) shows it; the other roles and
+// the merge queue keep going (admit.mjs isNewWork; merge-queue.mjs holds on `paused.all` only). Hard and drain pauses stop all.
 function pausedFor(status: EngineStatus, role: string | null, now: number): boolean {
   return status.pauses.some((e) => e.kind === "pause" && !e.expired && !e.provider && !isQuotaPause(e) && (!e.role || e.role === role)
-    && (typeof e.until !== "string" || Date.parse(e.until) > now));
+    && (!e.noNew || role === "planner") && (typeof e.until !== "string" || Date.parse(e.until) > now));
 }
 
 function plate(station: Station, snap: RepoEngineSnapshot, status: EngineStatus, now: number): StationState {
@@ -50,11 +60,12 @@ function plate(station: Station, snap: RepoEngineSnapshot, status: EngineStatus,
 
   if (station === "merge") {
     const entries = mergeEntries(snap);
-    if (entries.some((e) => e.needsYou)) return out("Needs approval", "warn");
+    if (needsYou(snap)) return out("Needs approval", "warn");
     const back = engineBack ?? entries.map((e) => (e.stage === "backing-off" ? future(e.until, now) : null)).find((t) => t !== null);
     if (back) return out(`Backing off ${minutes(back, now)}m`, "warn");
     if (entries.some((e) => e.stage === "merging" || e.stage === "syncing")) return out("Running", "ok");
-    const next = entries.find((e) => e.stage === "next") ?? entries.find((e) => e.position === 1);
+    // A held entry is queued but not merged (a runtime hold, a label blocker): never "next".
+    const next = entries.find((e) => e.stage === "next") ?? entries.find((e) => e.position === 1 && e.stage !== "held");
     if (next) return out(`Next: PR ${next.pr}`, "ok");
     return out(entries.length ? "Queued" : "Idle", "muted");
   }
@@ -63,10 +74,11 @@ function plate(station: Station, snap: RepoEngineSnapshot, status: EngineStatus,
   const asks = (snap.inbox?.permissions ?? []).filter((a) => a.role === role);
   if (asks.length) return out("Permission ask", "warn");
   if (engineBack) return out(`Backing off ${minutes(engineBack, now)}m`, "warn");
-  if (runs.some((r) => r.state === "suspended")) return out("Quota wait", "warn");
-  if (runs.some((r) => LIVE_RUN.has(r.state))) return out("Running", "ok");
   const queued = (snap.queued ?? []).filter((j) => j.role === role);
-  if (queued.length) return cap && cap.active < cap.max && queued.some((j) => !j.reasons.length) ? out("Admitted", "ok") : out("Queued", "muted");
+  if (runs.some((r) => r.state === "suspended") || queued.some((j) => quotaRefused(j.reasons))) return out("Quota wait", "warn");
+  if (runs.some((r) => LIVE_RUN.has(r.state))) return out("Running", "ok");
+  // The panel lists no capacity row for a role without runs (the planner), but admission still gives it a slot.
+  if (queued.length) return (!cap || cap.active < cap.max) && queued.some((j) => !j.reasons.length) ? out("Admitted", "ok") : out("Queued", "muted");
   return out("Idle", "muted");
 }
 
