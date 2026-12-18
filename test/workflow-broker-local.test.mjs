@@ -44,6 +44,9 @@ test("broker: a sed script word is not a path, and a double-quoted script with a
     "sed -i '' '76a\\\ntext here' docs/x.md",
     "sed -i '' '/a/{s/x/y/;d}' f.mjs",
     "sed -i '' 's/x/y/g' f.mjs",
+    "sed -i '' 's/[0-9]*$//' f.mjs",
+    "sed -i '' 's/[[:space:]]*$//' f.mjs",
+    "sed -i '' '/^[^#]/d' f.mjs",
   ]);
   notApproved([
     "sed -i '' '/a/w /etc/hosts' f.mjs",
@@ -54,6 +57,9 @@ test("broker: a sed script word is not a path, and a double-quoted script with a
     "sed -i '' 'R /etc/passwd' f.mjs",
     "sed -i '' 'W /etc/x' f.mjs",
     "sed -i '' -f /etc/x f.mjs",
+    "sed -i '' 's/[/]/x/;w /etc/hosts' f.mjs",
+    "sed -i '' 's/[[:alpha:]/]/x/;w /etc/hosts' f.mjs",
+    "sed -i '' 's/[a/x/' f.mjs",
     "sed -i '' '/a/d' /etc/hosts",
     "sed -i '' '/a/d' ../x",
     "sed -i '' '/a/d' .git/config",
@@ -72,6 +78,7 @@ test("broker: $PWD follows the tracked directory after a cd (AC-3)", () => {
     'cd /tmp && ln -s "$PWD/node_modules" .apm/tmp/base/node_modules',
     'cd .. && ln -s "$PWD/node_modules" x',
     'cd docs; cd -; ln -s "$PWD/x" y',
+    'cd docs | ln -s "$PWD/x" y',
   ]);
 });
 

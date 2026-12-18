@@ -25,10 +25,8 @@ const ARITH_ZERO = /\$\(\([\w\s+\-*/%()<>=!&|^~?:,]*\)\)/g;
 // of addresses (a number, `$`, `/re/` or `\cREc`, a range of two, `!`), the commands `d` and `p`, `s` and `y` (the `s` flags
 // are `g p i I` and digits only), `a\`, `i\` and `c\` with their text, and `{ … }` blocks, joined by `;` or newlines. Every
 // other command is refused: `w`, `W`, `r`, `R` and `e` write, read or run something, and `s///w` and `s///e` do the same.
-// An unescaped `[` in a regex or replacement is refused too: BSD sed reads a delimiter inside brackets as text and GNU sed
-// as the end, so the same script would mean two things. `sedScript` answers the index of the script word in `words`
-// (the first word that is not an option, after `-i`'s empty macOS suffix), or -1 when the options or the script are not
-// in the list. A script given with `-e` or `-f` is not answered here.
+// A bracket expression that holds the delimiter is refused: BSD sed reads a delimiter inside brackets as text and GNU sed
+// as the end, so the same script would mean two things.
 const SED_FLAGS = /^[gpiI\d]*$/;
 // The text of a delimited part starting at `i` (after the opening delimiter): the index of the closing delimiter, or -1.
 function sedDelimited(s, i, delim, { allowNewline = false } = {}) {
@@ -36,7 +34,22 @@ function sedDelimited(s, i, delim, { allowNewline = false } = {}) {
     const c = s[i];
     if (c === "\\") { i++; continue; }
     if (c === delim) return i;
-    if (c === "[" || (c === "\n" && !allowNewline)) return -1;
+    if (c === "\n" && !allowNewline) return -1;
+    if (c === "[") {
+      // A bracket expression: skip it whole, and refuse one that holds the delimiter or a newline, or is not closed.
+      let j = i + 1;
+      if (s[j] === "^") j++;
+      if (s[j] === "]") j++;
+      for (; j < s.length && s[j] !== "]"; j++) {
+        if (s[j] === "[" && /[:.=]/.test(s[j + 1] ?? "")) {
+          const close = s.indexOf(`${s[j + 1]}]`, j + 2);
+          if (close < 0) return -1;
+          j = close + 1;
+        } else if (s[j] === delim || s[j] === "\n") return -1;
+      }
+      if (j >= s.length) return -1;
+      i = j;
+    }
   }
   return -1;
 }

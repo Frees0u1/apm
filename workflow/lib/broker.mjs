@@ -660,7 +660,7 @@ function isLocal(part, all, ctx) {
   // `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf), and after a `cd` the
   // directory the line is in at this part (ctx.cwd), when it is known and lies in the worktree.
   const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
-  const pwd = ctx.staysPut ? ctx.worktree : base && inside(base, ctx.worktree) && !inGitDir(base, ctx) ? base : null;
+  const pwd = ctx.staysPut ? ctx.worktree : "cwd" in ctx && base && inside(base, ctx.worktree) && !inGitDir(base, ctx) ? base : null;
   if (pwd) words = words.map((w, i) => (literal[i] ? w : w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, pwd)));
   // The worktree's `.git` is not part of the tree here: a write into it changes the repository, not the work. A
   // quoted word is not globbed either, so a `.*` in a sed script is text. A relative path is taken from the directory
