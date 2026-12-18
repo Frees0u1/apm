@@ -34,7 +34,12 @@
             "Bash(gh issue list:*)",
             "Bash(gh run view:*)",
             "Bash(gh run list:*)",
-            "Bash(gh repo view:*)"
+            "Bash(gh repo view:*)",
+            "Skill(apm-plan-issue)",
+            "Skill(apm-polish-pr)",
+            "Skill(apm-setup)",
+            "Skill(apm-supervisor)",
+            "Skill(apm-work-issue)"
           ],
           "deny": [
             "Bash(git push origin main:*)",
@@ -136,7 +141,12 @@
             "Bash(gh issue list:*)",
             "Bash(gh run view:*)",
             "Bash(gh run list:*)",
-            "Bash(gh repo view:*)"
+            "Bash(gh repo view:*)",
+            "Skill(apm-plan-issue)",
+            "Skill(apm-polish-pr)",
+            "Skill(apm-setup)",
+            "Skill(apm-supervisor)",
+            "Skill(apm-work-issue)"
           ],
           "deny": [
             "Bash(git push origin main:*)",
@@ -238,7 +248,12 @@
             "Bash(gh issue list:*)",
             "Bash(gh run view:*)",
             "Bash(gh run list:*)",
-            "Bash(gh repo view:*)"
+            "Bash(gh repo view:*)",
+            "Skill(apm-plan-issue)",
+            "Skill(apm-polish-pr)",
+            "Skill(apm-setup)",
+            "Skill(apm-supervisor)",
+            "Skill(apm-work-issue)"
           ],
           "deny": [
             "Bash(git push origin main:*)",
@@ -373,7 +388,12 @@
             "Bash(gh pr edit:*)",
             "Bash(gh pr comment:*)",
             "Bash(gh issue comment:*)",
-            "Bash(gh run rerun:*)"
+            "Bash(gh run rerun:*)",
+            "Skill(apm-plan-issue)",
+            "Skill(apm-polish-pr)",
+            "Skill(apm-setup)",
+            "Skill(apm-supervisor)",
+            "Skill(apm-work-issue)"
           ],
           "deny": [
             "Bash(git push origin main:*)",
@@ -497,7 +517,12 @@
             "Bash(gh pr edit:*)",
             "Bash(gh pr comment:*)",
             "Bash(gh issue comment:*)",
-            "Bash(gh run rerun:*)"
+            "Bash(gh run rerun:*)",
+            "Skill(apm-plan-issue)",
+            "Skill(apm-polish-pr)",
+            "Skill(apm-setup)",
+            "Skill(apm-supervisor)",
+            "Skill(apm-work-issue)"
           ],
           "deny": [
             "Bash(git push origin main:*)",
@@ -601,7 +626,12 @@
             "Bash(gh pr edit:*)",
             "Bash(gh pr comment:*)",
             "Bash(gh issue comment:*)",
-            "Bash(gh run rerun:*)"
+            "Bash(gh run rerun:*)",
+            "Skill(apm-plan-issue)",
+            "Skill(apm-polish-pr)",
+            "Skill(apm-setup)",
+            "Skill(apm-supervisor)",
+            "Skill(apm-work-issue)"
           ],
           "deny": [
             "Bash(git push origin main:*)",
@@ -1177,7 +1207,12 @@
             "Bash(gh issue list:*)",
             "Bash(gh run view:*)",
             "Bash(gh run list:*)",
-            "Bash(gh repo view:*)"
+            "Bash(gh repo view:*)",
+            "Skill(apm-plan-issue)",
+            "Skill(apm-polish-pr)",
+            "Skill(apm-setup)",
+            "Skill(apm-supervisor)",
+            "Skill(apm-work-issue)"
           ],
           "deny": [
             "Bash(git push origin main:*)",
@@ -1279,7 +1314,12 @@
             "Bash(gh issue list:*)",
             "Bash(gh run view:*)",
             "Bash(gh run list:*)",
-            "Bash(gh repo view:*)"
+            "Bash(gh repo view:*)",
+            "Skill(apm-plan-issue)",
+            "Skill(apm-polish-pr)",
+            "Skill(apm-setup)",
+            "Skill(apm-supervisor)",
+            "Skill(apm-work-issue)"
           ],
           "deny": [
             "Bash(git push origin main:*)",
@@ -1381,7 +1421,12 @@
             "Bash(gh issue list:*)",
             "Bash(gh run view:*)",
             "Bash(gh run list:*)",
-            "Bash(gh repo view:*)"
+            "Bash(gh repo view:*)",
+            "Skill(apm-plan-issue)",
+            "Skill(apm-polish-pr)",
+            "Skill(apm-setup)",
+            "Skill(apm-supervisor)",
+            "Skill(apm-work-issue)"
           ],
           "deny": [
             "Bash(git push origin main:*)",
@@ -1516,7 +1561,12 @@
             "Bash(gh pr edit:*)",
             "Bash(gh pr comment:*)",
             "Bash(gh issue comment:*)",
-            "Bash(gh run rerun:*)"
+            "Bash(gh run rerun:*)",
+            "Skill(apm-plan-issue)",
+            "Skill(apm-polish-pr)",
+            "Skill(apm-setup)",
+            "Skill(apm-supervisor)",
+            "Skill(apm-work-issue)"
           ],
           "deny": [
             "Bash(git push origin main:*)",
@@ -1640,7 +1690,12 @@
             "Bash(gh pr edit:*)",
             "Bash(gh pr comment:*)",
             "Bash(gh issue comment:*)",
-            "Bash(gh run rerun:*)"
+            "Bash(gh run rerun:*)",
+            "Skill(apm-plan-issue)",
+            "Skill(apm-polish-pr)",
+            "Skill(apm-setup)",
+            "Skill(apm-supervisor)",
+            "Skill(apm-work-issue)"
           ],
           "deny": [
             "Bash(git push origin main:*)",
@@ -1744,7 +1799,12 @@
             "Bash(gh pr edit:*)",
             "Bash(gh pr comment:*)",
             "Bash(gh issue comment:*)",
-            "Bash(gh run rerun:*)"
+            "Bash(gh run rerun:*)",
+            "Skill(apm-plan-issue)",
+            "Skill(apm-polish-pr)",
+            "Skill(apm-setup)",
+            "Skill(apm-supervisor)",
+            "Skill(apm-work-issue)"
           ],
           "deny": [
             "Bash(git push origin main:*)",

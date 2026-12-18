@@ -6,6 +6,7 @@
 // every file read (Grep, Glob, LS) against Read(path) rules only; a path rule on another tool never matches and warns at
 // every start. So the tables below name Edit and Read only for a path.
 import path from "node:path";
+import { configuredSkills } from "../skill-names.mjs";
 import { bash, checkCommands, hasOption, ruleLists } from "./common.mjs";
 
 const TOOL_RULES = {
@@ -59,6 +60,8 @@ export function compileToolRules({ caps, config, apm, tier0 }) {
     allow: [
       ...caps.flatMap((c) => [...(TOOL_RULES[c] || []), ...(c === "test" ? bash(...checkCommands(config)) : [])]),
       ...apm.allow.filter((c) => !BROKER_JUDGED_APM.includes(c)).map(apmRule),
+      // One exact-name rule per configured or kit skill; never a bare `Skill` or `Skill(*)`.
+      ...configuredSkills(config).map((n) => `Skill(${n})`),
     ],
     deny: [...tier0, ...Object.entries(TOOL_DENY).filter(([c]) => !caps.includes(c)).flatMap(([, r]) => r), ...apm.deny.map(apmRule)],
   };
