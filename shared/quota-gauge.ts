@@ -1,6 +1,6 @@
 // Quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per provider, one per agy pool, nested rings (session
 // outside, weekly inside it, any other window innermost). Pure steps over the panel's provider block; the board draws them.
-import { BURN_BANDS, windowLengthMs } from "./burn-rate.ts";
+import { BURN_BANDS, poolName, windowLengthMs } from "./burn-rate.ts";
 import type { BurnTone } from "./burn-rate.ts";
 import type { ProviderBlock } from "./panel.ts";
 
@@ -70,7 +70,7 @@ export function resetIn(iso: string | null, now: number): string | null {
 }
 
 // The tile title: the provider as the engine names it, with the pool when it has one ("agy:gemini", "claude").
-export const dialTitle = (provider: string, d: Dial): string => (d.label ? `${provider}:${d.label}` : provider);
+export const dialTitle = (provider: string, d: Dial): string => poolName(provider, d.label);
 
 // The ring whose reset the subtitle shows: a blocked ring first, else the lowest remaining percent (the centre figure's ring),
 // the first ring on a tie. Its reset time, or null when it has none.
