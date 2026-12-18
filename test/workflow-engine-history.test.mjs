@@ -1,0 +1,190 @@
+// The line history (engine/history.mjs): lineAt and lineEvents over memoryState and fixture files. No port, no socket.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { handBacks } from "../client/agents-line.ts";
+import { lineAt, lineEvents } from "../workflow/lib/engine/history.mjs";
+import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
+import { readOnlyState } from "../workflow/lib/engine/state/files.mjs";
+import { memoryState } from "../workflow/lib/engine/state/index.mjs";
+import { engineRead } from "../workflow/lib/engine/reads.mjs";
+
+const T0 = Date.parse("2026-12-10T10:00:00Z");
+const min = (n) => T0 + n * 60_000;
+const handle = { kind: "memory", agentId: "a" };
+
+// One run walked through its states: steps are [state, minute, patch].
+function walk(state, { run, role, issue = null, pr = null, provider = "claude", steps }) {
+  createRun(state, newRun({ run, role, issue, pr, provider, startedBy: { kind: "engine" } }, min(steps[0][1])), min(steps[0][1]));
+  for (const [to, m, patch = {}] of steps.slice(1)) transition(state, run, to, { backend: handle, ...patch }, min(m));
+}
+const finish = (run, role, issue, pr, from, result) => ({
+  run, role, issue, pr,
+  steps: [["queued", from], ["starting", from], ["running", from + 1], ["ended", from + 5], ["reported", from + 6, { result }], ["recorded", from + 7]],
+});
+
+// Issue 7: planned, implemented (PR 30), the verifier fails it, a second implementer run waits for quota and resumes,
+// the verifier passes it, PR 30 merges.
+function history() {
+  const state = memoryState();
+  walk(state, finish("p1", "planner", 7, null, 0, { status: "planned" }));
+  walk(state, finish("i1", "implementer", 7, 30, 10, { status: "awaiting-approval" }));
+  walk(state, finish("v1", "verifier", 7, 30, 20, { status: "fail" }));
+  walk(state, { run: "i2", role: "implementer", issue: 7, pr: 30, steps: [["queued", 30], ["starting", 31], ["suspended", 33, { suspension: { pool: "claude" } }], ["running", 50], ["ended", 55], ["reported", 56, { result: { status: "awaiting-approval" } }], ["recorded", 57]] });
+  state.events.append({ kind: "run.suspended", run: "i2", pool: "claude" }, min(33));
+  state.events.append({ kind: "run.resumed", run: "i2", pool: "claude" }, min(50));
+  walk(state, finish("v2", "verifier", 7, 30, 60, { status: "pass" }));
+  walk(state, finish("r0", "reviewer", 7, 30, 62, { status: "reviewed", findings: [] }));
+  state.events.append({ kind: "merged", pr: 30, issue: 7, title: "Seven", base: "main", sha: "abc" }, min(70));
+  // A reviewer on another item reports findings.
+  walk(state, finish("r1", "reviewer", 8, 31, 5, { status: "reviewed", findings: [{ file: "a", scenario: "s", suggestion: "x" }] }));
+  return state;
+}
+
+const stationsOf = (line, issue) => line.crates.find((c) => c.issue === issue);
+
+test("lineAt: a verifier fail followed by a new implementer run is a verify to implement hand-back", () => {
+  const state = history();
+  const line = lineAt(state, iso(min(40)));
+  const crate = stationsOf(line, 7);
+  assert.equal(crate.station, "implement");
+  assert.deepEqual(crate.trail.map((s) => [s.station, s.outcome]), [["plan", "done"], ["implement", "done"], ["verify", "fail"]]);
+  assert.deepEqual(handBacks(crate), [{ from: "verify", to: "implement" }]);
+  assert.equal(crate.title, "#7");
+});
+
+test("lineAt: the trail holds only the stamps at or before t; before the work it is empty", () => {
+  const state = history();
+  assert.deepEqual(stationsOf(lineAt(state, iso(min(17))), 7).trail.map((s) => s.station), ["plan", "implement"]);
+  assert.equal(stationsOf(lineAt(state, iso(min(17))), 7).station, "verify");
+  assert.equal(stationsOf(lineAt(state, iso(min(-5))), 7), undefined);
+});
+
+test("lineAt: a quota wait shows the run paused and the station and engine as Quota wait, then running again", () => {
+  const state = history();
+  const during = lineAt(state, iso(min(40)));
+  assert.equal(stationsOf(during, 7).paused, true);
+  assert.equal(during.stations.find((s) => s.station === "implement").word, "Quota wait");
+  assert.equal(during.engine.word, "Quota wait");
+  const after = lineAt(state, iso(min(52)));
+  assert.equal(stationsOf(after, 7).paused, undefined);
+  assert.equal(after.stations.find((s) => s.station === "implement").word, "Running");
+});
+
+test("lineAt: a merge moves the crate to shipped and counts it; a reviewer finding is a fail stamp", () => {
+  const state = history();
+  const before = lineAt(state, iso(min(69)));
+  assert.equal(before.shipped, 0);
+  assert.equal(stationsOf(before, 7).station, "merge");
+  assert.equal(stationsOf(before, 7).waitsOnYou, true);
+  const after = lineAt(state, iso(min(71)));
+  assert.equal(after.shipped, 1);
+  assert.equal(stationsOf(after, 7).station, "shipped");
+  assert.equal(stationsOf(after, 7).title, "Seven");
+  assert.equal(stationsOf(after, 7).trail.at(-1).outcome, "done");
+  // Issue 8 (a reviewer run): the finding is a fail stamp, so the crate goes back to implement.
+  assert.deepEqual(stationsOf(after, 8).trail.map((s) => [s.station, s.outcome]), [["review", "fail"]]);
+  assert.equal(stationsOf(after, 8).station, "implement");
+});
+
+test("lineEvents: the events come back in time order, with each filter", () => {
+  const state = history();
+  const all = lineEvents(state, {});
+  const times = all.events.map((e) => Date.parse(e.at));
+  assert.deepEqual(times, [...times].sort((a, b) => a - b));
+  assert.ok(["run.start", "run.end", "bind", "handover", "verdict", "merge", "quota.wait", "quota.resumed"].every((k) => all.events.some((e) => e.kind === k)), "every kind is there");
+  const verdicts = all.events.filter((e) => e.kind === "verdict" && e.role === "verifier");
+  assert.deepEqual(verdicts.map((e) => [e.outcome, e.text]), [["fail", "verifier failed PR 30"], ["done", "verifier passed PR 30"]]);
+  assert.ok(all.events.some((e) => e.kind === "handover" && e.text === "verify handed #7 to implement"));
+  assert.ok(all.events.every((e) => !e.issue || e.issue === 7 || e.issue === 8));
+  assert.equal(lineEvents(state, { issue: 8 }).events.every((e) => e.issue === 8), true);
+  const since = lineEvents(state, { since: iso(min(45)) }).events;
+  assert.ok(since.length && since.every((e) => Date.parse(e.at) >= min(45)));
+  const afterMerge = lineEvents(state, { sinceMerge: 30 }).events;
+  assert.deepEqual(afterMerge.map((e) => e.kind), []);
+  assert.throws(() => lineEvents(state, { sinceMerge: 99 }), /no merge of PR 99/);
+});
+
+test("lineEvents: a hold and its release come from the config store's runtime entries", () => {
+  const state = memoryState();
+  state.events.append({ type: "runtime.add", entry: { id: "hold-1", kind: "hold", issue: 12, reason: "wait for #5", by: "alice" } }, min(1));
+  state.events.append({ type: "runtime.remove", id: "hold-1", kind: "hold", by: "alice", reason: "released" }, min(9));
+  state.events.append({ type: "runtime.add", entry: { id: "pause-1", kind: "pause", provider: "claude" } }, min(2));
+  const { events } = lineEvents(state, {});
+  assert.deepEqual(events.map((e) => [e.kind, e.issue, e.text]), [["hold", 12, "held #12: wait for #5"], ["hold.cleared", 12, "#12 released"]]);
+});
+
+test("truncated: a time before the first day kept says so; inside retention it does not", () => {
+  const state = history();
+  assert.equal(lineAt(state, iso(min(40))).truncated, false);
+  assert.equal(lineAt(state, "2026-12-01T00:00:00Z").truncated, true);
+  assert.equal(lineEvents(state, { since: "2026-12-01T00:00:00Z" }).truncated, true);
+  assert.equal(lineEvents(state, { since: iso(min(20)) }).truncated, false);
+  assert.equal(lineEvents(state, {}).truncated, false);
+});
+
+// The files: a scratch state directory with day files, a legacy event file and a run record, hashed before and after.
+function fixtureDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-history-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "events"));
+  fs.mkdirSync(path.join(dir, "runs", "2026-12-10"), { recursive: true });
+  const ev = (m, e) => JSON.stringify({ at: iso(min(m)), ...e });
+  fs.writeFileSync(path.join(dir, "events", "2026-12-10.jsonl"), `${ev(1, { kind: "run", run: "i1", from: null, to: "queued", role: "implementer", ref: { issue: 7, pr: null } })}\n${ev(2, { kind: "run", run: "i1", from: "queued", to: "running", role: "implementer", ref: { issue: 7, pr: null } })}\n`);
+  // A pre-day event file: still unmigrated, and a read must leave it where it is.
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${ev(3, { kind: "merged", pr: 30, issue: 7, title: "Seven", sha: "abc" })}\n`);
+  const run = newRun({ run: "i1", role: "implementer", issue: 7, provider: "claude", startedBy: { kind: "engine" } }, min(1));
+  fs.writeFileSync(path.join(dir, "runs", "2026-12-10", "i1.json"), JSON.stringify({ ...run, state: "running" }));
+  fs.writeFileSync(path.join(dir, "runs", "active.json"), JSON.stringify({ i1: "2026-12-10" }));
+  return dir;
+}
+const tree = (dir) => {
+  const out = {};
+  const walkDir = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) walkDir(f);
+      else out[path.relative(dir, f)] = fs.readFileSync(f, "utf8");
+    }
+  };
+  walkDir(dir);
+  return out;
+};
+
+test("a read leaves the state directory as it was, with a legacy events.jsonl and an unindexed layout present", (t) => {
+  const dir = fixtureDir(t);
+  const before = tree(dir);
+  const source = readOnlyState(dir);
+  const line = lineAt(source, iso(min(4)));
+  assert.equal(line.shipped, 1, "the legacy line is read where it lies");
+  assert.equal(line.crates[0].agents[0].id, "i1");
+  assert.equal(lineEvents(source, {}).events.some((e) => e.kind === "merge"), true);
+  assert.deepEqual(tree(dir), before);
+  // The command reads the same way, and prints what the fold returns.
+  const out = JSON.parse(cli(dir, "--at", iso(min(4))).out);
+  assert.equal(out.shipped, 1);
+  assert.equal(JSON.parse(cli(dir, "--events", "--issue", "7").out).events.length > 0, true);
+  assert.deepEqual(tree(dir), before);
+});
+
+// `apm-flow engine line` with its arguments, as bin/apm-flow.mjs hands them to engineRead.
+function cli(dir, ...args) {
+  const flag = (name) => args.includes(name);
+  const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
+  return engineRead("line", dir, { flag, option, positional: () => [] }, "line --at <ISO> | line --events");
+}
+
+test("engine line: a bad argument is a usage error (exit 2) and prints nothing", (t) => {
+  const dir = fixtureDir(t);
+  for (const args of [[], ["--at", "soon"], ["--events", "--issue", "x"], ["--events", "--since", "soon"], ["--events", "--at", iso(min(1))], ["--at", iso(min(1)), "--issue", "7"]]) {
+    assert.throws(() => cli(dir, ...args), (e) => e.usage === true, args.join(" "));
+  }
+  // A PR that never merged is not a usage error: there is nothing to start after.
+  assert.throws(() => cli(dir, "--events", "--since-merge", "99"), (e) => e.usage === true);
+});
+
+function iso(t) {
+  return new Date(t).toISOString();
+}
