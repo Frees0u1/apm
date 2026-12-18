@@ -1,7 +1,7 @@
 import type { GhAccountsResult } from "../shared/contracts";
 import type { LoginState } from "./login";
 
-// What the GitHub group of Settings → Board shows (docs/design.md 2.4.2). Pure, so node tests cover every branch.
+// What the GitHub group of Settings shows (docs/design.md 2.4.2). Pure, so node tests cover every branch.
 //   loading: the account list has not answered. single: one account, nothing to choose. choose: an Account picker.
 //   typed: this gh cannot list accounts as JSON, so a typed login. signed-out: no account. missing: no gh at the path.
 export type GithubKind = "loading" | "single" | "choose" | "typed" | "signed-out" | "missing";

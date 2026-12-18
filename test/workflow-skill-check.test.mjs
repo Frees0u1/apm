@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { skillCheck } from "../workflow/lib/skill-check.mjs";
+import { skillCheck, skillHints, skillsOf } from "../workflow/lib/skill-check.mjs";
 
 const config = { docSkills: { en: "asd-ste100", "zh-CN": "zh-writer" }, designSkills: { primary: "oil-ui", secondary: [] }, intake: { language: "en" } };
 const check = (o) => skillCheck({ config, files: ["docs/workflow.md"], skills: [], installed: () => true, ...o });
@@ -47,4 +47,25 @@ test("skillCheck: an unknown record (null) is neither loaded nor missing", () =>
   const r = check({ skills: null });
   assert.deepEqual([r.loaded, r.missing], [[], []]);
   assert.match(r.reasons["asd-ste100"], /no record/);
+});
+
+test("skillsOf: no implementer run is no record, not missing; a truncated record leaves unlisted skills out of missing", () => {
+  const files = ["docs/workflow.md"];
+  const none = skillsOf({ config, files, runs: [] });
+  assert.deepEqual([none.required, none.loaded, none.missing], [["asd-ste100"], [], []]);
+  assert.match(none.reasons["asd-ste100"], /no record/);
+  const full = skillsOf({ config, files, runs: [{ run: "r1", provider: "claude", skills: { skills: [] } }] });
+  assert.deepEqual(full.missing, ["asd-ste100"]);
+  const cut = skillsOf({ config, files, runs: [{ run: "r1", provider: "claude", skills: { skills: [], truncated: true } }] });
+  assert.deepEqual(cut.missing, []);
+  assert.match(cut.reasons["asd-ste100"], /truncated/);
+  const loaded = skillsOf({ config, files, runs: [{ run: "r1", provider: "claude", skills: { skills: [{ name: "asd-ste100" }], truncated: true } }] });
+  assert.deepEqual(loaded.loaded, ["asd-ste100"]);
+});
+
+test("skillHints: a plugin skill (unknown install state) is named; a skill known to be missing is not", () => {
+  const cfg = { ...config, root: "/nonexistent-root-1027", designSkills: { primary: "figma:figma-use", secondary: [] }, docSkills: { en: "zz-missing-1027" } };
+  const h = skillHints({ config: cfg, provider: "claude", design: true });
+  assert.equal(h.design, "figma:figma-use");
+  assert.deepEqual(h.docs, {});
 });

@@ -100,6 +100,24 @@ test("liveUpdatesState: the words and the one action of the Settings row", () =>
   assert.deepEqual(liveUpdatesState(on, { ...up, lastDelivery: 9, lastRejected: 5 }), { state: "Receiving", action: "Manage" });
 });
 
+test("upgrade: stored settings with a custom listener and a proxy path rewrite load unchanged, with the same state", () => {
+  // Placeholder values: the proxy maps /apm/webhook on the public host to /hooks/apm on the listener.
+  const stored = { repos: ["acme/app"], webhook: { enabled: true, host: "192.0.2.10", port: 9100, path: "/hooks/apm", secret: "placeholder-secret", publicUrl: "https://proxy.example.com/apm/webhook", notify: true } };
+  const first = settingsSchema.parse(stored);
+  const reloaded = settingsSchema.parse(JSON.parse(JSON.stringify(first)));
+  assert.deepEqual(first.webhook, stored.webhook);
+  assert.deepEqual(reloaded, first);
+  // The payload URL path differs from the local path and is accepted as it is.
+  assert.deepEqual(checkPayloadUrl(first.webhook.publicUrl, first.webhook.path), { ok: true, url: first.webhook.publicUrl });
+  // The Live updates flow saving nothing changes no listener key.
+  assert.deepEqual(withLiveUpdates(first, {}).webhook, first.webhook);
+  assert.equal(webhookDirty(first.webhook, reloaded.webhook), false);
+  // The delivery state is the same before and after the reload.
+  const up = { listening: true, error: null, lastDelivery: 5, lastRejected: null };
+  assert.deepEqual(liveUpdatesState(reloaded.webhook, up), liveUpdatesState(first.webhook, up));
+  assert.deepEqual(liveUpdatesState(reloaded.webhook, up), { state: "Receiving", action: "Manage" });
+});
+
 test("the listener and the setup command share one event list", () => {
   assert.deepEqual([...WATCHED_EVENTS].sort(), [...WEBHOOK_EVENTS].sort());
 });

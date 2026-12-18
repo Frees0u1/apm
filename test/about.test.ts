@@ -105,6 +105,17 @@ test("the same stored settings give the same view from fresh deps, as after a re
   assert.deepEqual(await buildAbout(make(), HOME), await buildAbout(make(), HOME));
 });
 
+test("upgrade: a stored custom listener and proxy path give the same Listener address row after a fresh load", async () => {
+  const stored = JSON.stringify(seeded({ webhook: { ...seeded().webhook, host: "192.0.2.10", port: 9100, path: "/hooks/apm", publicUrl: "https://proxy.example.com/apm/webhook" } }));
+  const load = () => buildAbout(deps({ settings: async () => settingsSchema.parse(JSON.parse(stored)) }), HOME);
+  const before = await load();
+  const after = await load();
+  const row = (v: typeof before) => v.live.rows.find((r) => r.label === "Listener address")!;
+  assert.equal(row(before).source, "user");
+  assert.deepEqual(row(after), row(before));
+  assert.deepEqual(after.live, before.live);
+});
+
 test("each row names its source, and a problem row has one repair", async () => {
   const defaults = settingsSchema.parse({});
   const view = await buildAbout(deps({
