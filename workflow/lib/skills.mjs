@@ -1,21 +1,24 @@
 // Installs the kit's skills and agents for a provider. One set of sources serves every provider: installing binds
-// the `[<agent>]` placeholder, stamps `metadata.version` with the CLI version (doctor compares base versions), and translates
+// the `[<agent>]` placeholder, stamps `metadata.version` and `metadata.contract` (the kit contract), and translates
 // agents into the provider's format (Markdown for Claude Code, TOML for Codex, a skill where there is none).
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { ignore } from "../../shared/ignore.mjs";
 import path from "node:path";
 import YAML from "yaml";
 import { KIT_ROOT } from "./config.mjs";
 import { buildCommit } from "./devversion.mjs";
+import { STATE_VERSION } from "./engine/state/version.mjs";
+import { MANIFEST } from "./manifest.mjs";
 import { providerNames, resolveProvider } from "./providers.mjs";
 import { providerFor } from "./providers/index.mjs";
 
 export const PACKAGE_ROOT = path.dirname(KIT_ROOT);
 export const VERSION = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8")).version;
 
-// The commit this code runs at: HEAD of a git checkout (the engine runs from the Paseo plugin's checkout), else the
-// one named in a CI or dev version (the global CLI's tarball has no .git). null when neither is known.
+// The commit this code runs at: HEAD of a git checkout (a development checkout, or a plugin installed from Git), else
+// the one named in a CI or dev version (the global CLI's tarball has no .git). null when neither is known.
 function runningCommit() {
   if (fs.existsSync(path.join(PACKAGE_ROOT, ".git"))) {
     try {
@@ -29,6 +32,29 @@ function runningCommit() {
 export const COMMIT = runningCommit();
 export const SKILLS_SRC = path.join(PACKAGE_ROOT, "skills");
 export const AGENTS_SRC = path.join(PACKAGE_ROOT, "agents");
+
+// The shipped skill and agent sources as [{ name, text }], by path from the package root, sorted. Dotfiles are left out,
+// as npm pack leaves them out (.DS_Store, editor swap files), so a checkout and its packed build hash the same files.
+export function kitSources(root = PACKAGE_ROOT) {
+  const walk = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => !n.startsWith(".")).flatMap((n) => {
+    const f = path.join(dir, n);
+    return fs.statSync(f).isDirectory() ? walk(f) : [f];
+  }) : []);
+  return [...walk(path.join(root, "skills")), ...walk(path.join(root, "agents"))]
+    .map((f) => ({ name: path.relative(root, f).split(path.sep).join("/"), text: fs.readFileSync(f, "utf8") }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+// The kit contract: a hash of what the engine, the CLI and the installed skills must agree on. That is the
+// skill and agent texts, the CLI command table and the state layout version. Two builds with one contract work
+// together whatever their commits, so a merge that changes none of these (a board change, say) holds no run.
+export function kitContract({ sources = kitSources(), manifest = MANIFEST, stateVersion = STATE_VERSION } = {}) {
+  const h = crypto.createHash("sha256");
+  h.update(`state ${stateVersion}\0${JSON.stringify(manifest)}`);
+  for (const { name, text } of sources) h.update(`\0${name}\0${text.replace(/\r\n/g, "\n")}`);
+  return h.digest("hex").slice(0, 12);
+}
+export const CONTRACT = kitContract();
 
 export function splitFrontmatter(text) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
@@ -59,7 +85,7 @@ export function renderMarkdown(text, providers, keep, omit = []) {
   const owners = normalizeProviders(providers);
   const out = keep ? Object.fromEntries(Object.entries(data).filter(([k]) => keep.includes(k))) : { ...data };
   for (const k of omit) delete out[k];
-  out.metadata = { ...(data.metadata || {}), version: VERSION, ...(owners.length ? { providers: owners.join(",") } : {}) };
+  out.metadata = { ...(data.metadata || {}), version: VERSION, contract: CONTRACT, ...(owners.length ? { providers: owners.join(",") } : {}) };
   return joinFrontmatter(out, binding(owners) + body);
 }
 
@@ -69,18 +95,22 @@ export function renderToml(text, providers) {
   const { data, body } = splitFrontmatter(text);
   const owners = normalizeProviders(providers);
   const providersLine = owners.length ? `# metadata.providers = "${owners.join(",")}"\n` : "";
-  return `# metadata.version = "${VERSION}" (installed by apm-flow)\n${providersLine}name = ${tomlString(data.name)}\ndescription = ${tomlString(data.description)}\ndeveloper_instructions = ${tomlString((binding(owners) + body).trim())}\n`;
+  return `# metadata.version = "${VERSION}" (installed by apm-flow)\n# metadata.contract = "${CONTRACT}"\n${providersLine}name = ${tomlString(data.name)}\ndescription = ${tomlString(data.description)}\ndeveloper_instructions = ${tomlString((binding(owners) + body).trim())}\n`;
 }
 
-export function stampOf(text) {
-  const toml = /^# metadata\.version = "([^"]+)"/m.exec(text);
+// One stamp field of an installed unit: a `# metadata.<key> = "..."` line (Codex TOML), else frontmatter metadata.
+function stampField(text, key) {
+  const toml = new RegExp(`^# metadata\\.${key} = "([^"]+)"`, "m").exec(text);
   if (toml) return toml[1];
   try {
-    return splitFrontmatter(text).data?.metadata?.version ?? null;
+    return splitFrontmatter(text).data?.metadata?.[key] ?? null;
   } catch {
     return null;
   }
 }
+export const stampOf = (text) => stampField(text, "version");
+// The kit contract a unit was installed with; null for a unit stamped before the contract existed.
+export const contractOf = (text) => stampField(text, "contract");
 
 export function ownersOf(text) {
   const toml = /^# metadata\.providers = "([^"]*)"/m.exec(text);
@@ -356,7 +386,7 @@ export function formatUninstall({ removed, updated }) {
   return [...removed.map((e) => `removed ${e}`), ...updated.map((e) => `updated ${e}`)];
 }
 
-// [{ entry, version, providers, conflict?, unreadable? }]: version null when the unit is missing.
+// [{ entry, version, contract, providers, conflict?, unreadable? }]: version null when the unit is missing.
 // An agent sandbox may deny reads of a skills directory (Muse denies its own ~/.config/muse/skills) while the
 // install is fine. A denied read is unknown, never absent: callers that only count versions keep working.
 const blocked = (e) => e?.code === "EPERM" || e?.code === "EACCES";
@@ -368,7 +398,7 @@ export function installed(config, providerName, scope, root) {
       const version = stampOf(text);
       const providers = version ? ownersOf(text) : [];
       const conflict = Boolean(version && providers.length > 0 && !providers.includes(providerName));
-      return { entry: u.entry, version, providers, ...(conflict ? { conflict: true } : {}) };
+      return { entry: u.entry, version, contract: version ? contractOf(text) : null, providers, ...(conflict ? { conflict: true } : {}) };
     } catch (e) {
       return { entry: u.entry, version: null, providers: [], unreadable: blocked(e) ? true : undefined };
     }

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { baseVersion, buildCommit, ciVersion, devVersion, sameBuild, SEMVER } from "../workflow/lib/devversion.mjs";
+import { baseVersion, buildCommit, ciVersion, compat, devVersion, SEMVER } from "../workflow/lib/devversion.mjs";
 
 test("CI version preserves the patch, run number and hash in both formats", () => {
   const input = { packageVersion: "1.2.4", runNumber: "128", hash: "0123456" };
@@ -96,17 +96,26 @@ test("pack-main: stamps a copy of HEAD and leaves the working tree and package.j
   }
 });
 
-test("build commit and same build: commits decide when both are known, release bases otherwise", () => {
+test("build commit and compat: the kit contract decides when both sides carry one, the build otherwise", () => {
   assert.equal(buildCommit("0.7.1-ci.1336.g57bf59e"), "57bf59e");
   assert.equal(buildCommit("0.7.1-23.gabc1234"), "abc1234");
   assert.equal(buildCommit("0.7.1-23.abc1234"), "abc1234");
   assert.equal(buildCommit("0.7.1"), null);
   assert.equal(buildCommit(null), null);
   const ci = "0.7.1-ci.1336.g57bf59e";
-  assert.equal(sameBuild(ci, { version: "0.7.1", commit: "57bf59e" }), true);
-  assert.equal(sameBuild(ci, { version: "0.7.1", commit: "57bf59e1234" }), true);
-  assert.equal(sameBuild(ci, { version: "0.7.1", commit: "8d3b3e3" }), false);
-  assert.equal(sameBuild("0.7.1", { version: "0.7.1-ci.9.g8d3b3e3", commit: "8d3b3e3" }), true);
-  assert.equal(sameBuild("0.7.1", { version: "0.7.2" }), false);
-  assert.equal(sameBuild(ci, { version: "0.7.1" }), true);
+  // No contract on a side (a stamp from before the contract): only the same build works; commits decide, else bases.
+  assert.equal(compat({ version: ci }, { version: "0.7.1", commit: "57bf59e" }), "same");
+  assert.equal(compat({ version: ci }, { version: "0.7.1", commit: "57bf59e1234" }), "same");
+  assert.equal(compat({ version: ci }, { version: "0.7.1", commit: "8d3b3e3" }), "contract");
+  assert.equal(compat({ version: "0.7.1" }, { version: "0.7.1-ci.9.g8d3b3e3", commit: "8d3b3e3" }), "same");
+  assert.equal(compat({ version: "0.7.1" }, { version: "0.7.2" }), "contract");
+  assert.equal(compat({ version: ci }, { version: "0.7.1" }), "same");
+  assert.equal(compat({ version: ci, contract: "aaa" }, { version: "0.7.1", commit: "8d3b3e3" }), "contract");
+  // Both carry a contract: another commit of one contract works together; another contract does not, even at one commit.
+  assert.equal(compat({ version: ci, contract: "aaa" }, { version: "0.7.1", commit: "8d3b3e3", contract: "aaa" }), "build");
+  assert.equal(compat({ version: "0.7.0", contract: "aaa" }, { version: "0.7.1", contract: "aaa" }), "build");
+  assert.equal(compat({ version: ci, contract: "aaa" }, { version: "0.7.1", commit: "57bf59e", contract: "aaa" }), "same");
+  assert.equal(compat({ version: ci, contract: "aaa" }, { version: "0.7.1", commit: "57bf59e", contract: "bbb" }), "contract");
+  // A stamp may name its commit apart from its version (engine.json: a checkout engine's plain version and HEAD).
+  assert.equal(compat({ version: "0.7.1", commit: "57bf59e", contract: "aaa" }, { version: ci, commit: "57bf59e", contract: "aaa" }), "same");
 });

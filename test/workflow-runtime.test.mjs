@@ -71,6 +71,7 @@ test("skills: install binds the agent, stamps the version, translates agents per
     const claude = skills.install(config, "claude", "project", root);
     const work = fs.readFileSync(path.join(root, ".claude/skills/apm-work-issue/SKILL.md"), "utf8");
     assert.equal(skills.stampOf(work), skills.VERSION);
+    assert.equal(skills.contractOf(work), skills.CONTRACT);
     assert.match(work, /means `\[claude\]`/);
     assert.ok(fs.existsSync(path.join(root, ".claude/agents/apm-verifier.md")));
     assert.equal(claude.length, skills.sourceSkills().length + 1);
@@ -80,6 +81,7 @@ test("skills: install binds the agent, stamps the version, translates agents per
     assert.match(toml, /^name = "apm-verifier"$/m);
     assert.match(toml, /^developer_instructions = ".*\[codex\]/m);
     assert.equal(skills.stampOf(toml), skills.VERSION);
+    assert.equal(skills.contractOf(toml), skills.CONTRACT);
     assert.ok(fs.existsSync(path.join(root, ".agents/skills/apm-supervisor/SKILL.md")));
 
     // CodeBuddy Code keeps the Markdown agent but drops the Claude model alias from its frontmatter.
@@ -105,6 +107,37 @@ test("skills: install binds the agent, stamps the version, translates agents per
     assert.ok(!removed.some((r) => r.endsWith("apm-setup")));
     assert.ok(fs.existsSync(path.join(root, ".claude/skills/apm-setup/SKILL.md")));
     assert.ok(!fs.existsSync(path.join(root, ".claude/agents/apm-verifier.md")));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("kit contract: changes with a skill text, a CLI command or the state version, and with nothing else", () => {
+  const sources = [{ name: "skills/a/SKILL.md", text: "a\n" }, { name: "agents/v.md", text: "v\n" }];
+  const manifest = { help: { caps: [], roles: ["implementer"] } };
+  const base = skills.kitContract({ sources, manifest, stateVersion: 5 });
+  assert.match(base, /^[0-9a-f]{12}$/);
+  assert.equal(skills.kitContract({ sources: sources.map((f) => ({ ...f, text: f.text.replace(/\n/g, "\r\n") })), manifest, stateVersion: 5 }), base, "line endings are no change");
+  assert.notEqual(skills.kitContract({ sources: [{ ...sources[0], text: "a2\n" }, sources[1]], manifest, stateVersion: 5 }), base);
+  assert.notEqual(skills.kitContract({ sources, manifest: { ...manifest, merge: { caps: [], roles: [] } }, stateVersion: 5 }), base);
+  assert.notEqual(skills.kitContract({ sources, manifest: { helper: manifest.help }, stateVersion: 5 }), base, "a renamed command is a change");
+  assert.notEqual(skills.kitContract({ sources, manifest, stateVersion: 6 }), base);
+  // This build's contract covers its shipped skills and agents, and nothing outside them (a board file, say).
+  assert.equal(skills.CONTRACT, skills.kitContract());
+  // Dotfiles (left out by npm pack) are not hashed, so a checkout and its packed build agree; nested files are.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-kit-"));
+  try {
+    fs.mkdirSync(path.join(root, "skills", "a", "references"), { recursive: true });
+    fs.mkdirSync(path.join(root, "agents"));
+    fs.writeFileSync(path.join(root, "skills", "a", "SKILL.md"), "a");
+    fs.writeFileSync(path.join(root, "skills", "a", "references", "r.md"), "r");
+    fs.writeFileSync(path.join(root, "agents", "v.md"), "v");
+    const clean = skills.kitSources(root).map((f) => f.name);
+    fs.writeFileSync(path.join(root, "skills", "a", ".DS_Store"), "x");
+    fs.mkdirSync(path.join(root, "skills", ".cache"));
+    fs.writeFileSync(path.join(root, "skills", ".cache", "y.md"), "y");
+    assert.deepEqual(skills.kitSources(root).map((f) => f.name), clean);
+    assert.deepEqual(clean, ["agents/v.md", "skills/a/SKILL.md", "skills/a/references/r.md"]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -327,14 +360,14 @@ test("doctor: versions and skill drift evaluation", () => {
     installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u("0.1.0-ci.4.g1111111")] : [u(null)]),
   });
   assert.equal(baseDrift.length, 1);
-  // The engine at another commit than the CLI's stamps is drift even at one base, and the detail names the pin.
+  // The engine at another commit than the CLI's stamps is drift even at one base, and the detail names the fix.
   const commitDrift = skillsDrift(driftCfg, "/tmp/repo", {
     version: "0.2.0",
     commit: "8d3b3e3",
     installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [u("0.2.0-ci.5.gabcdef1")] : [u(null)]),
   });
   assert.equal(commitDrift.length, 1);
-  assert.match(commitDrift[0].detail, /paseo plugin update apm --ref abcdef1/);
+  assert.match(commitDrift[0].detail, /fix: apm-flow skills update --provider claude --scope user, run with the apm-flow the engine uses/);
   const sameCommit = skillsDrift(driftCfg, "/tmp/repo", {
     version: "0.2.0",
     commit: "abcdef1",
@@ -343,6 +376,24 @@ test("doctor: versions and skill drift evaluation", () => {
   assert.deepEqual(sameCommit, []);
   const cliCommit = evaluateSkills("claude", [{ scope: "user", units: [u("0.2.0-ci.5.gabcdef1")] }, { scope: "project", units: [u(null)] }], "0.2.0", true, "1111111");
   assert.ok(!cliCommit.ok);
+  // units stamped with the engine's kit contract are no drift at another commit; another contract is.
+  const k = (version, contract) => ({ ...u(version), contract });
+  const sameContract = skillsDrift(driftCfg, "/tmp/repo", {
+    version: "0.2.0",
+    commit: "8d3b3e3",
+    contract: "c1",
+    installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [k("0.2.0-ci.5.gabcdef1", "c1")] : [u(null)]),
+  });
+  assert.deepEqual(sameContract, []);
+  const otherContract = skillsDrift(driftCfg, "/tmp/repo", {
+    version: "0.2.0",
+    commit: "abcdef1",
+    contract: "c2",
+    installedFn: (_cfg, name, scope) => (name === "claude" && scope === "user" ? [k("0.2.0-ci.5.gabcdef1", "c1")] : [u(null)]),
+  });
+  assert.equal(otherContract.length, 1);
+  assert.ok(evaluateSkills("claude", [{ scope: "user", units: [k("0.2.0-ci.5.gabcdef1", "c1")] }, { scope: "project", units: [u(null)] }], "0.2.0", true, "1111111", "c1").ok);
+  assert.ok(!evaluateSkills("claude", [{ scope: "user", units: [k("0.2.0-ci.5.gabcdef1", "c1")] }, { scope: "project", units: [u(null)] }], "0.2.0", true, "abcdef1", "c2").ok);
 });
 
 test("status: design accepted, buried replies, unanswered comments", () => {

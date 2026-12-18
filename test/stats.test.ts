@@ -1,5 +1,6 @@
 // Agent statistics in the board (docs/design.md section 7): the pure view, the formats and the server with fakes.
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -239,6 +240,35 @@ test("stats: the bundled CLI is found without a module URL, as in Paseo's in-mem
   // Bundled: the installed plugin's directory from `paseo plugin ls apm`, then kept for later requests.
   assert.equal(await locateCli({ url: undefined, pluginDir: async () => repo }), cli);
   assert.equal(await locateCli({ url: undefined, pluginDir: fail }), cli);
+});
+
+test("engine CLI: the global apm-flow when it speaks the board's protocol, else the bundled one; APM_ENGINE_CLI overrides", async () => {
+  const { ENGINE_HOST_PROTOCOL, locateEngineCli } = await import("../server/stats.ts");
+  // package.json declares the protocol this board speaks: the two must change together.
+  const pkg = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "..", "package.json"), "utf8"));
+  assert.equal(pkg.apm?.engineHost, ENGINE_HOST_PROTOCOL);
+  const global = "/g/apm/bin/apm-flow.mjs";
+  const exists = (f: string) => f === global || f === "/custom/apm-flow.mjs";
+  const speaks = (f: string) => (f === "/g/apm/package.json" ? JSON.stringify({ name: "apm", apm: { engineHost: ENGINE_HOST_PROTOCOL } }) : null);
+  const bundled = async () => "/plugin/bin/apm-flow.mjs";
+  const logs: string[] = [];
+  const base = { npmRoot: async () => "/g", exists, read: speaks, bundled, env: {}, log: (l: string) => logs.push(l) };
+  assert.equal(await locateEngineCli(base), global);
+  // An older APM (no protocol, or another one), an unrelated package named apm, no npm, or no global install: the bundled copy.
+  assert.equal(await locateEngineCli({ ...base, read: () => JSON.stringify({ name: "apm" }) }), "/plugin/bin/apm-flow.mjs");
+  assert.equal(await locateEngineCli({ ...base, read: () => JSON.stringify({ name: "apm", apm: { engineHost: ENGINE_HOST_PROTOCOL + 1 } }) }), "/plugin/bin/apm-flow.mjs");
+  assert.equal(await locateEngineCli({ ...base, read: () => "not json" }), "/plugin/bin/apm-flow.mjs");
+  assert.equal(await locateEngineCli({ ...base, npmRoot: async () => { throw new Error("no npm"); } }), "/plugin/bin/apm-flow.mjs");
+  assert.equal(await locateEngineCli({ ...base, npmRoot: async () => "/elsewhere" }), "/plugin/bin/apm-flow.mjs");
+  // The override: the bundled copy (npm is not asked), or a given file.
+  assert.equal(await locateEngineCli({ ...base, env: { APM_ENGINE_CLI: "bundled" }, npmRoot: async () => { throw new Error("must not ask npm"); } }), "/plugin/bin/apm-flow.mjs");
+  assert.equal(await locateEngineCli({ ...base, env: { APM_ENGINE_CLI: "/custom/apm-flow.mjs" } }), "/custom/apm-flow.mjs");
+  // Each change of choice is logged once.
+  assert.ok(logs.some((l) => l.includes(global)));
+  assert.ok(logs.some((l) => l.includes("APM_ENGINE_CLI=/custom/apm-flow.mjs")));
+  const n = logs.length;
+  await locateEngineCli({ ...base, env: { APM_ENGINE_CLI: "/custom/apm-flow.mjs" } });
+  assert.equal(logs.length, n);
 });
 
 test("stats server: the machine's repository registry finds the checkout without a Paseo workspace (live acceptance)", async () => {

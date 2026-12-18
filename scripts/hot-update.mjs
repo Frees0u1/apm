@@ -2,7 +2,9 @@
 // Local hot update after a merge: puts this checkout on a clean, up-to-date main, packs it with local git, builds the
 // stamped Paseo plugin copy, and only then quiets the engine (`apm-flow engine quiesce --wait`: no tick runs a step, the
 // running one ends) while it reinstalls the global apm-flow, updates every installed skill set, syncs labels and reloads
-// the plugin, so the engine and the CLI report one version. Running agents live in the Paseo daemon and are not touched.
+// the plugin. The engine ticks with the global apm-flow, so the install is what updates it; the quiet window keeps a
+// tick from loading a half-installed package or running before the skills are restamped. Running agents live in the
+// Paseo daemon and are not touched.
 // It follows .github/apm/post-merge.md and never merges anything itself.
 //
 //   node scripts/hot-update.mjs [--pr <number>] [--dry-run]
@@ -107,9 +109,9 @@ const staging = `${pluginDir}.next`;
 const settingsDir = path.join(home, ".paseo", "plugin-settings", "apm");
 const settingsKept = path.join(home, ".cache", "apm", "plugin-settings.kept");
 const pluginOn = Boolean(plugin?.enabled);
-// The plugin is a stamped copy of main, built here, so the engine (the plugin's bundled CLI) and the global CLI report
-// one version. Paseo's own Git install is not used: its package.json keeps the unstamped base version, which makes
-// `doctor` fail engine.version for good.
+// The plugin is a stamped copy of main, built here, so the board and the global CLI report one version, and the staged
+// copy can run the new CLI before it is installed (the config check and the quiesce below). The engine itself ticks
+// with the global CLI; it uses the plugin's bundled copy only when no global install is found.
 let version = "<version>";
 if (!pluginOn) console.log("the apm plugin is absent or disabled; no plugin copy is built");
 else {
@@ -246,8 +248,8 @@ else {
   lift();
 }
 
-// 9. The check every agent's preflight also runs, last: it compares the running engine with the installed CLI, so it
-// can only pass once the plugin is updated. A failure is reported, not fatal: the update itself is done.
+// 9. The check every agent's preflight also runs, last: it compares the engine's last tick with the installed CLI, so it
+// passes once a tick has run after the quiet window. A failure is reported, not fatal: the update itself is done.
 step(9, "doctor");
 let doctorOk = true;
 console.log("$ apm-flow doctor --offline");
@@ -260,8 +262,8 @@ if (!dry) {
       return false;
     }
   };
-  // The engine writes its version once per tick (every 30 s), so right after the plugin restarts doctor still reads the
-  // old engine's. Give it up to two minutes.
+  // The engine writes its version once per tick (every 30 s), so right after the quiet window doctor still reads the
+  // last tick before it. Give it up to two minutes.
   for (let i = 0; i < 6 && !doctor("ignore"); i++) execFileSync("sleep", ["20"]);
   doctorOk = doctor("inherit");
 }
