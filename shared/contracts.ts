@@ -575,7 +575,7 @@ export const webhookStatus = defineRpc({
   name: "apm.webhook.status",
   input: z.object({}),
   output: z.object({
-    listening: z.boolean(), address: z.string().nullable(), error: z.string().nullable(), lastDelivery: z.number().nullable(),
+    listening: z.boolean(), address: z.string().nullable(), error: z.string().nullable(), lastDelivery: z.number().nullable(), lastRejected: z.number().nullable(),
     repos: z.array(z.object({ repo: z.string(), lastDelivery: z.number().nullable(), lastEvent: z.string().nullable() })),
     recent: z.array(z.object({ repo: z.string(), event: z.string(), target: z.number().nullable(), at: z.number() })),
   }),
@@ -611,10 +611,47 @@ export function boardSettingsDirty(saved: BoardDraft, draft: BoardDraft): boolea
     || paths(saved.statsCheckouts) !== paths(draft.statsCheckouts) || saved.webhook.notify !== draft.webhook.notify || webhookDirty(saved.webhook, draft.webhook);
 }
 const shellQuote = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
-// A gh command that adds this listener as a webhook of one repository. It carries the secret: it is only copied.
+// The command that creates the webhook of one repository, or updates the one with this URL (`apm-flow webhook setup`).
+// It carries the secret in the environment, never in argv, and it is only copied.
 export function webhookSetupCommand(repo: string, url: string, secret: string): string {
-  const fields = [`name=web`, ...WEBHOOK_EVENTS.map((e) => `events[]=${e}`), `config[url]=${url}`, `config[content_type]=json`, `config[secret]=${secret}`];
-  return `gh api -X POST repos/${repo}/hooks ${fields.map((f) => `-f ${shellQuote(f)}`).join(" ")}`;
+  return `APM_WEBHOOK_SECRET=${shellQuote(secret)} apm-flow webhook setup --url ${shellQuote(url)} --repo ${shellQuote(repo)}`;
+}
+
+// The webhook keys the Live updates flow edits. `notify` stays with the Notifications switch of the Board form.
+export type LiveUpdatesDraft = Pick<Settings["webhook"], "enabled" | "host" | "port" | "path" | "secret" | "publicUrl">;
+export const liveUpdatesDraft = (w: LiveUpdatesDraft): LiveUpdatesDraft =>
+  ({ enabled: w.enabled, host: w.host, port: w.port, path: w.path, secret: w.secret, publicUrl: w.publicUrl });
+// The stored settings with only the Live updates keys replaced: every other key, `notify` included, stays as stored.
+export const withLiveUpdates = (saved: Settings, draft: LiveUpdatesDraft): Settings =>
+  ({ ...saved, webhook: { ...saved.webhook, ...liveUpdatesDraft(draft) } });
+
+// The Payload URL rule of the Live updates flow (docs/board.md "Live updates"). The stored `publicUrl` is not checked
+// by settingsSchema (an older host-only value must still load), so the flow checks the raw text here: `new URL` would
+// turn `https://a.example` into `https://a.example/`, hiding the missing path. A path is accepted whatever it is (a
+// proxy may rewrite it to the local path); an explicit final `/` is a root path; a bare host gets a one-press `fix`.
+export type PayloadUrlCheck = { ok: true; url: string } | { ok: false; error: string; fix: string | null };
+export function checkPayloadUrl(text: string, localPath: string): PayloadUrlCheck {
+  const url = text.trim();
+  const m = /^(https?:\/\/[^\s/?#]+)([^?#]*)(.*)$/.exec(url);
+  if (!m || /\s/.test(url)) return { ok: false, error: "Use an http:// or https:// address", fix: null };
+  try {
+    new URL(url);
+  } catch {
+    return { ok: false, error: "Use an http:// or https:// address", fix: null };
+  }
+  if (m[2] === "") return { ok: false, error: `Add the path: GitHub posts to exactly this address. Use ${m[1]}${localPath}, or end with / for the root`, fix: `${m[1]}${localPath}${m[3]}` };
+  return { ok: true, url };
+}
+
+// What the Live updates row of Settings says, and its one action.
+export type LiveUpdatesState = { state: "Off" | "Set up" | "Checking" | "Waiting for first delivery" | "Receiving" | "Needs repair"; action: "Set up" | "Repair" | "Manage" };
+export type LiveUpdatesStatus = { listening: boolean; error: string | null; lastDelivery: number | null; lastRejected: number | null };
+export function liveUpdatesState(w: Pick<Settings["webhook"], "enabled" | "secret" | "publicUrl">, s: LiveUpdatesStatus | undefined): LiveUpdatesState {
+  if (!w.enabled) return { state: "Off", action: "Set up" };
+  if (!w.secret || !w.publicUrl) return { state: "Set up", action: "Set up" };
+  if (!s) return { state: "Checking", action: "Manage" };
+  if (s.error || !s.listening || (s.lastRejected !== null && s.lastRejected > (s.lastDelivery ?? 0))) return { state: "Needs repair", action: "Repair" };
+  return { state: s.lastDelivery !== null ? "Receiving" : "Waiting for first delivery", action: "Manage" };
 }
 
 // Which board lists a burst of webhook deliveries may have changed. Each entry of `events` is `event.action` (just

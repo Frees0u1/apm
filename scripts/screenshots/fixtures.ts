@@ -79,7 +79,7 @@ const out = {
   // Settings: the Board pane's status reads and the APM pane's configuration of one repository.
   [requestProviders.name]: { providers: [{ id: "claude", label: "Claude", mode: "plan", available: true, usedPct: 20, suggested: true }, { id: "codex", label: "Codex", mode: "plan", available: true, usedPct: 55, suggested: false }], current: "claude", suggestion: { provider: "claude", model: "haiku", modelLabel: "Haiku", thinking: "low" }, models: [{ id: "opus", label: "Opus" }] },
   [repoFormats.name]: { formats: [{ repo: REPO, source: "kit", names: ["Bug", "Feature", "Task"], error: null }] },
-  [webhookStatus.name]: { listening: true, address: "127.0.0.1:8787", error: null, lastDelivery: null, repos: [{ repo: REPO, lastDelivery: null, lastEvent: null }], recent: [] },
+  [webhookStatus.name]: { listening: true, address: "127.0.0.1:8787", error: null, lastDelivery: null, lastRejected: null, repos: [{ repo: REPO, lastDelivery: null, lastEvent: null }], recent: [] },
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
   [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
@@ -316,7 +316,7 @@ out["apm.run.get"] = {
     { at: ago(5 * minute - 9_000), kind: "run", from: "starting", to: "running" },
   ],
 };
-out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: null, lastDelivery: Date.now() - 20_000, repos: [{ repo: REPO, lastDelivery: Date.now() - 20_000, lastEvent: "pull_request" }], recent: [] };
+out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: null, lastDelivery: Date.now() - 20_000, lastRejected: null, repos: [{ repo: REPO, lastDelivery: Date.now() - 20_000, lastEvent: "pull_request" }], recent: [] };
 
 export const fixtureFor = (method: string): unknown => {
   if (!(method in out)) throw new Error(`No screenshot fixture for ${method}`);

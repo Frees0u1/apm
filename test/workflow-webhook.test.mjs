@@ -1,6 +1,11 @@
 // apm-flow webhook: a fake gh stands in for GitHub, so no test touches the network.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { WATCHED_EVENT_LIST } from "../shared/webhook-events.mjs";
 import { WATCHED_EVENTS } from "../server/webhook.ts";
 import { formatStatus, generateSecret, hookStatus, setupHook, statusOk } from "../workflow/lib/webhook.mjs";
@@ -119,5 +124,17 @@ test("webhook: a 403 or 404 names the admin:repo_hook scope", () => {
     const { gh } = fakeGh({ fail: msg });
     assert.throws(() => hookStatus(gh, "o/r", { url: URL }), /maintainer.*admin:repo_hook/);
     assert.throws(() => setupHook(gh, "o/r", { url: URL, secret: SECRET }), /admin:repo_hook/);
+  }
+});
+
+test("webhook setup --repo runs outside a git checkout (it stops at the missing --url, before any gh call)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-no-git-"));
+  try {
+    const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "apm-flow.mjs");
+    const r = spawnSync(process.execPath, [bin, "webhook", "setup", "--repo", "o/r"], { cwd: dir, encoding: "utf8" });
+    assert.doesNotMatch(r.stderr, /Not inside a git repository/);
+    assert.match(r.stderr, /setup needs --url/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
