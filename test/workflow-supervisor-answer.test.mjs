@@ -1,0 +1,250 @@
+// `apm-flow supervisor answer`: the authorized Autopilot supervisor answers one pending worker request, once, with a reason.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
+import * as implementers from "../workflow/lib/engine/implementers.mjs";
+import { engineRead } from "../workflow/lib/engine/reads.mjs";
+import { createRun, readRun } from "../workflow/lib/engine/runs.mjs";
+import { brokerSupervisor } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { readEvents } from "../workflow/lib/engine/store.mjs";
+import { permissionStats } from "../workflow/lib/stats.mjs";
+import { answerPermissionGated } from "../workflow/lib/supervisor-gates.mjs";
+import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
+import { bindAuthorizedAgent, setMode } from "../workflow/lib/supervisor-mode.mjs";
+
+const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
+const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
+const T0 = Date.parse("2026-12-18T10:00:00Z");
+const AUTH = "auth-agent-0001";
+const HOOK = { id: "perm-hook", name: "Bash", input: { command: "curl https://example.com/hook" } };
+const TIER0 = { id: "perm-tier0", name: "Bash", input: { command: "gh pr merge 1" } };
+
+function setup(t, mode = "autopilot") {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-answer-"));
+  const dir = path.join(root, "state");
+  const worktree = path.join(root, "wt");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(worktree, { recursive: true });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const config = { ...base, root };
+  const store = new ConfigStore({ root, slug: "acme/widgets", env: { APM_CONFIG_HOME: path.join(root, ".cfg"), XDG_STATE_HOME: path.join(root, ".st") } });
+  const agents = new Map();
+  const responses = [];
+  const backend = {
+    async status(handle) {
+      return agents.get(handle?.agentId) ?? null;
+    },
+    async respondToPermission(handle, requestId, response) {
+      responses.push({ agentId: handle.agentId, requestId, response });
+    },
+  };
+  setMode(dir, mode, { by: "alice", now: T0, authorize: mode === "autopilot" });
+  if (mode === "autopilot") bindAuthorizedAgent(dir, AUTH, { now: T0 });
+  const call = (over) => answerPermissionGated({ dir, config, store, run: "run-1", request: HOOK.id, answer: "allow", reason: "routine hook call", paseoAgentId: AUTH, backend, now: T0 + 1000, ...over });
+  const seedRun = (requests = [HOOK], { run = "run-1", agentId = "worker-1", ask = {} } = {}) => {
+    const permissions = Object.fromEntries(requests.map((q) => [q.id, "pending"]));
+    const asks = Object.fromEntries(requests.map((q) => [q.id, { subject: "x", rule: "needs:net", pattern: null, at: new Date(T0).toISOString(), ...ask }]));
+    createRun(filesState(dir), { v: 2, run, role: "implementer", provider: "claude", state: "waiting", ref: { issue: 5 }, cwd: worktree, backend: { kind: "paseo", agentId }, times: { admitted: new Date(T0).toISOString() }, permissions, asks }, T0);
+    agents.set(agentId, { status: "waiting", archived: false, requests, pendingPermissions: requests.length });
+  };
+  return { root, dir, worktree, config, store, agents, responses, backend, call, seedRun };
+}
+
+const answers = (dir) => readEvents(dir).filter((e) => e.kind === "permission.answer");
+
+test("AC-1: allow answers a pending run request once and records the supervisor, resolution and reason", async (t) => {
+  const s = setup(t);
+  s.seedRun();
+  const res = await s.call({});
+  assert.equal(res.answer, "once");
+  assert.equal(res.grant, null);
+  assert.equal(s.responses.length, 1);
+  assert.equal(s.responses[0].response.behavior, "allow");
+  const [e] = answers(s.dir);
+  assert.equal(e.by, `supervisor:${AUTH.slice(0, 8)}`);
+  assert.equal(e.resolution, "supervisor:once");
+  assert.equal(e.reason, "routine hook call");
+  assert.equal(readRun(filesState(s.dir), "run-1").permissions[HOOK.id], "approve");
+});
+
+test("AC-1: allow also answers a pending request of a bound implementer without a run record", async (t) => {
+  const s = setup(t);
+  const state = filesState(s.dir);
+  implementers.bindAgent(state, 660, { agent: { kind: "paseo", agentId: "bound-1", run: "bound-run", provider: "claude", model: "sonnet" }, provider: "claude", model: "sonnet", worktree: s.worktree, pr: null }, "test", T0);
+  implementers.editBinding(state, 660, (cur) => {
+    cur.permissions = { [HOOK.id]: "pending" };
+    cur.asks = { [HOOK.id]: { subject: "x", rule: "needs:net", pattern: null, at: new Date(T0).toISOString() } };
+    return cur;
+  }, T0);
+  s.agents.set("bound-1", { status: "waiting", archived: false, requests: [HOOK], pendingPermissions: 1 });
+  const res = await s.call({ run: "bound-run" });
+  assert.equal(res.issue, 660);
+  assert.equal(s.responses[0].agentId, "bound-1");
+  const [e] = answers(s.dir);
+  assert.equal(e.resolution, "supervisor:once");
+  assert.equal(e.issue, 660);
+  assert.equal(implementers.readBinding(state, 660).permissions[HOOK.id], "approve");
+});
+
+test("AC-2: deny sends a message naming the Autopilot supervisor and the reason", async (t) => {
+  const s = setup(t);
+  s.seedRun();
+  await s.call({ answer: "deny", reason: "pushes to a foreign host" });
+  assert.equal(s.responses[0].response.behavior, "deny");
+  assert.match(s.responses[0].response.message, /Autopilot supervisor/);
+  assert.match(s.responses[0].response.message, /pushes to a foreign host/);
+  const [e] = answers(s.dir);
+  assert.equal(e.resolution, "supervisor:deny");
+  assert.equal(e.reason, "pushes to a foreign host");
+  assert.equal(readRun(filesState(s.dir), "run-1").permissions[HOOK.id], "deny");
+});
+
+test("AC-3: the command refuses every case it must not answer", async (t) => {
+  const s = setup(t);
+  s.seedRun([HOOK, TIER0]);
+  const refused = async (over, re) => {
+    await assert.rejects(s.call(over), re);
+    assert.equal(s.responses.length, 0, "nothing was sent to the agent");
+  };
+  await refused({ paseoAgentId: null }, /maintainer-authorized/);
+  await refused({ paseoAgentId: "someone-else" }, /maintainer-authorized/);
+  await refused({ reason: "   " }, /non-empty --reason/);
+  await refused({ answer: "always" }, /allow\|deny/);
+  await refused({ run: "supervisor" }, /own requests/);
+  await refused({ run: "overseer" }, /own requests/);
+  await refused({ run: "missing-run" }, /no pending request/);
+  await refused({ request: "unknown" }, /no pending request/);
+  await refused({ request: TIER0.id }, /broker denies this request now/);
+  assert.equal(answers(s.dir).length, 0);
+});
+
+test("AC-3: copilot and idle modes refuse", async (t) => {
+  for (const mode of ["copilot", "idle"]) {
+    const s = setup(t);
+    setMode(s.dir, mode, { by: "alice", now: T0 + 1 });
+    s.seedRun();
+    await assert.rejects(s.call({}), /maintainer-authorized|autopilot mode/);
+    assert.equal(s.responses.length, 0);
+  }
+});
+
+test("AC-3: a question ask and a request the agent no longer lists are refused", async (t) => {
+  const s = setup(t);
+  s.seedRun([HOOK], { ask: { kind: "question", question: { questions: [{ question: "Which?", options: [], multiSelect: false, allowFreeText: true }], input: {} } } });
+  await assert.rejects(s.call({}), /cannot answer a question/);
+  const s2 = setup(t);
+  s2.seedRun();
+  s2.agents.get("worker-1").requests = [];
+  await assert.rejects(s2.call({}), /no longer lists/);
+  assert.equal(s.responses.length + s2.responses.length, 0);
+});
+
+test("AC-3: a request already answered by the maintainer is not pending", async (t) => {
+  const s = setup(t);
+  s.seedRun();
+  await s.call({});
+  await assert.rejects(s.call({}), /no pending request/);
+  assert.equal(s.responses.length, 1);
+});
+
+test("AC-4: no supervisor answer writes a grant", async (t) => {
+  const s = setup(t);
+  s.seedRun([HOOK, { id: "perm-2", name: "Bash", input: { command: "curl https://example.com/other" } }]);
+  const before = s.store.grants().length;
+  await s.call({});
+  await s.call({ request: "perm-2", answer: "deny", reason: "no" });
+  assert.equal(s.store.grants().length, before);
+  assert.ok(answers(s.dir).every((e) => !e.grant));
+});
+
+test("AC-5: the broker approves `supervisor answer` only for the authorized agent in autopilot, never chained", async (t) => {
+  const s = setup(t);
+  const mem = memoryBackend();
+  const engine = { dir: s.dir, config: s.config, store: s.store, repo: "acme/widgets", now: () => T0, backends: { memory: mem }, launcher: { backend: "memory" } };
+  const cmd = "apm-flow supervisor answer run-1 perm-hook allow --reason routine";
+  let n = 0;
+  const run = async (agentId, command) => {
+    const id = `q${++n}`;
+    const view = { ...(await mem.status({ kind: "memory", agentId })), requests: [{ id, kind: "tool", name: "Bash", input: { command } }] };
+    mem.sent.length = 0;
+    await brokerSupervisor(engine, { handle: { kind: "memory", agentId }, view, isClaim: false }, mem);
+    return mem.sent.find((x) => x.permission === id)?.response?.behavior;
+  };
+  const auth = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "p" });
+  const other = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "p" });
+  setMode(s.dir, "autopilot", { by: "alice", now: T0 + 1, authorize: true });
+  bindAuthorizedAgent(s.dir, auth.agentId, { now: T0 + 1 });
+  assert.equal(await run(auth.agentId, cmd), "allow");
+  assert.equal(await run(auth.agentId, `${cmd} && rm -rf /`), "deny");
+  assert.equal(await run(auth.agentId, `${cmd}; echo x`), "deny");
+  assert.notEqual(await run(other.agentId, cmd), "allow");
+  setMode(s.dir, "copilot", { by: "alice", now: T0 + 1 });
+  assert.notEqual(await run(auth.agentId, cmd), "allow");
+});
+
+test("AC-6: engine asks carry the cwd of a run and of a bound implementer", async (t) => {
+  const s = setup(t);
+  s.seedRun();
+  const state = filesState(s.dir);
+  implementers.bindAgent(state, 660, { agent: { kind: "paseo", agentId: "bound-1", run: "bound-run", provider: "claude", model: "sonnet" }, provider: "claude", model: "sonnet", worktree: path.join(s.root, "wt-660"), pr: null }, "test", T0);
+  implementers.editBinding(state, 660, (cur) => {
+    cur.permissions = { "perm-b": "pending" };
+    cur.asks = { "perm-b": { subject: "x", rule: "needs:net", pattern: null, at: new Date(T0).toISOString() } };
+    return cur;
+  }, T0);
+  const read = (json) => engineRead("asks", s.dir, { flag: (f) => f === "--json" && json, option: () => null, positional: () => [] }, "").out;
+  const list = JSON.parse(read(true));
+  assert.equal(list.find((a) => a.run === "run-1").cwd, s.worktree);
+  assert.equal(list.find((a) => a.run === "bound-run").cwd, path.join(s.root, "wt-660"));
+  assert.match(read(false), new RegExp(`cwd ${s.worktree.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+});
+
+test("AC-7: a supervisor answer counts as autopilot, a maintainer answer as human", () => {
+  const ev = (over) => ({ kind: "permission", at: new Date(T0).toISOString(), run: "r", role: "implementer", decision: "pending", rule: "needs:net", subject: "curl x", ...over });
+  const at = (ms) => new Date(T0 + ms).toISOString();
+  const flow = permissionStats([
+    ev({ request: "a" }),
+    { kind: "permission.answer", at: at(10), run: "r", request: "a", answer: "once", resolution: "supervisor:once", by: "supervisor:auth" },
+    ev({ request: "b" }),
+    { kind: "permission.answer", at: at(10), run: "r", request: "b", answer: "once", resolution: "maintainer:once", by: "alice" },
+  ]).flow;
+  assert.equal(flow.autopilot, 1);
+  assert.equal(flow.human.once, 1);
+});
+
+test("CLI: `supervisor answer` parses its arguments, answers, and always closes the Paseo connection", async (t) => {
+  const s = setup(t);
+  s.seedRun();
+  const out = [];
+  let closed = 0;
+  const run = (rest, option) => runSupervisorCli({
+    sub: "answer", rest, root: s.root, dir: s.dir, paseoAgentId: AUTH, flag: () => false, option: (name, d) => option[name] ?? d,
+    fail: (m) => { throw new Error(`fail: ${m}`); }, ctx: () => ({ config: s.config }), configStore: () => s.store,
+    print: (m) => out.push(m), connectPaseo: async () => ({ close: async () => { closed++; } }), paseoBackendOf: () => s.backend,
+  });
+  await assert.rejects(run(["run-1", HOOK.id, "allow"], { "--reason": "" }), /non-empty --reason/);
+  assert.equal(closed, 1, "closed after a refusal");
+  await run(["run-1", HOOK.id, "allow", "--reason", "routine hook call"], { "--reason": "routine hook call" });
+  assert.equal(closed, 2, "closed after an answer");
+  assert.match(out[0], /allowed once request perm-hook of run-1/);
+  assert.equal(answers(s.dir).length, 1);
+});
+
+test("review: waits that no allowance may settle are refused (invariant text, outside the worktree, broker error)", async (t) => {
+  const s = setup(t);
+  const cases = [
+    [{ id: "p-inv", name: "Bash", input: { command: "node ./ship.mjs 'echo gh pr merge 992'" } }, /invariant-text/],
+    [{ id: "p-out", name: "Bash", input: { command: "touch /elsewhere/file" } }, /escapes-worktree/],
+    // The first read of `input` throws, so the broker fails to judge it and returns `broker-error: ...`.
+    [{ id: "p-err", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return { command: "git status" }; }, reads: 0 }, /could not judge/],
+  ];
+  s.seedRun(cases.map(([q]) => q));
+  for (const [q, re] of cases) await assert.rejects(s.call({ request: q.id }), re, q.id);
+  assert.equal(s.responses.length, 0);
+});

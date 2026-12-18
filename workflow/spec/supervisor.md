@@ -78,7 +78,20 @@ Autopilot rights belong to one `agentId`: the agent that the maintainer's click 
 - The authorized agent keeps its rights while its Paseo agent exists. Paseo status `closed` means "not running": a message wakes the agent, so the engine briefs it and keeps `authorizedAgentId`. The agent is gone only when it is archived or confirmed missing. A failed status lookup throws and changes nothing.
 - On every tick in `autopilot` (not in hard off, not while `authorizePending` is set), before the "nothing to brief" return, the engine looks up `authorizedAgentId` first. If the agent found is not the bound agent, or none is found, the rights are lost. `clearAuthorizedAgent` changes nothing while the record on disk has `authorizePending`, so a click during the lookup is never lost.
 - When the rights are lost, the engine does not create a replacement. It clears `authorizedAgentId` (`clearAuthorizedAgent`, which acts only in `autopilot`), sends one notification with `sendNotify`, appends one `supervisor.reauth-needed` event `{ previousAgentId }`, and waits for the maintainer to authorize again with one click. The handshake appends a `supervisor.authorized` event when it binds an agent.
-- Among agents, only that `agentId` can run the two gated commands. The broker and the CLI refuse every other agent session, including an agent session that has no `PASEO_AGENT_ID`. A human terminal session (no `PASEO_AGENT_ID` and not an agent session) can also run them; the `allow` entry then records `by: maintainer` (`assertAutopilotAuthorized`).
+- Among agents, only that `agentId` can run the three gated commands. The broker and the CLI refuse every other agent session, including an agent session that has no `PASEO_AGENT_ID`. A human terminal session (no `PASEO_AGENT_ID` and not an agent session) can also run `approve` and `allow`; the `allow` entry then records `by: maintainer` (`assertAutopilotAuthorized`). `answer` refuses a human terminal too: the maintainer answers with `apm-flow engine permission`.
+
+**`apm-flow supervisor answer <run> <request> allow|deny --reason <text>`.** The command answers one pending permission request of a worker run or bound implementer, once (`answerPermissionGated`, [permissions.md](permissions.md) section 4). It needs a Paseo connection, which it always closes. It refuses, each time with an error and without sending anything:
+
+1. The caller is not the bound authorized agent, or the mode is not `autopilot`.
+2. The `--reason` is empty after trimming, or the answer is not `allow` or `deny`.
+3. The target is `supervisor` or `overseer`.
+4. No run or bound implementer holds the request as pending (`NOT_PENDING`), including a request the maintainer answered first.
+5. The ask is a native question.
+6. The agent no longer lists the request on the backend (`NOT_PENDING`).
+7. The broker decides `deny` for the live request now, such as a Tier 0 or rule deny.
+8. The broker could not judge the request (`broker-error`), or its wait is one that no standing allowance may settle. `decide` marks such a wait `held`: `invariant-text` (a local command whose line names a Tier 0 invariant), `agent-spawn` or `escapes-worktree`. These are the waits `unattended-allow` also leaves to the maintainer.
+
+`allow` sends one allow (`once`). `deny` sends a deny whose message names the Autopilot supervisor and the reason. The command writes no grant and appends a `permission.answer` event with `by: supervisor:<agent>`, `resolution: supervisor:once|deny` and `reason`; `apm-flow stats` counts it as `autopilot`.
 
 **`apm-flow supervisor allow --role <implementer|planner|reviewer|verifier> --for <dur> [--reason <text>]`.** The command adds a worktree-scoped permission allowance for a worker role (`allowWorkerGated`). The role list is `WORKER_ALLOW_ROLES`. The maximum duration is 6 hours (`MAX_ALLOW_MS`); the default is `6h`. The role `supervisor` is not allowed. The Tier-0 hard denies and the worktree boundary still apply ([permissions.md](permissions.md)). The command appends a `supervisor.allow` event.
 
@@ -116,7 +129,7 @@ The engine briefs one supervisor Paseo agent for each repository. It picks the a
 |---|---|
 | `idle` | The broker handles no request. |
 | `copilot` | The policy keeps only the capabilities `read` and `gh-read`. Two commands keep the full policy: `apm-flow decide recommend` and `apm-flow supervisor say`, with no shell metacharacters. Other requests, such as `apm-flow rules add`, stay pending for the maintainer. |
-| `autopilot` | The full policy applies. For the authorized agent, `apm-flow supervisor approve` and `apm-flow supervisor allow` are approved under the rule `autopilot-authorized`. |
+| `autopilot` | The full policy applies. For the authorized agent, `apm-flow supervisor approve`, `apm-flow supervisor allow` and `apm-flow supervisor answer` are approved under the rule `autopilot-authorized`. |
 
 The broker queues a `permission` signal for each request it leaves pending. A maintainer's claiming session is the maintainer's chat and the broker does not handle it.
 
@@ -146,7 +159,7 @@ The broker queues a `permission` signal for each request it leaves pending. A ma
 |---|---|
 | `start [--force]`, `claim [--id <yours>] [--force]`, `release <id>`, `status`, `checkpoint` | The session claim. |
 | `mode [idle\|copilot\|autopilot] [--authorize]` | Read or set the mode (section 2). |
-| `allow`, `approve` | The gated commands (section 5). |
+| `allow`, `approve`, `answer <run> <request> allow\|deny --reason <t>` | The gated commands (section 5). |
 | `say --now <t> --stuck <t> --needs <t>`, `watch [--json]` | Status and the watch. |
 
 The command `apm-flow overseer` no longer exists. `apm-flow engine permission <run|supervisor> …` also accepts the word `overseer` for the supervisor.
@@ -167,6 +180,6 @@ These readers accept the old name so that old data and old input still work. Not
 | `overseer-guard.mjs`, `apm-overseer` | `workflow/lib/hooks.mjs`, `workflow/lib/doctor.mjs` | An old installed hook or skill is still recognised and cleaned up. |
 | `engine permission overseer` | `apm-flow` | The word `overseer` still names the supervisor. |
 
-The agent role label is `supervisor`: `apm.role=supervisor`, agent title `Supervisor · <owner/name>`, policy `supervisor` (`ROLE_POLICY` in `workflow/lib/policy.mjs`). The engine events are `supervisor.mode`, `supervisor.off`, `supervisor.handoff`, `supervisor.confine`, `supervisor.authorized`, `supervisor.reauth-needed`, `supervisor.retired`, `supervisor.escalate`, `supervisor.reverify`, `supervisor.allow` and `supervisor.approve`.
+The agent role label is `supervisor`: `apm.role=supervisor`, agent title `Supervisor · <owner/name>`, policy `supervisor` (`ROLE_POLICY` in `workflow/lib/policy.mjs`). The engine events are `supervisor.mode`, `supervisor.off`, `supervisor.handoff`, `supervisor.confine`, `supervisor.authorized`, `supervisor.reauth-needed`, `supervisor.retired`, `supervisor.escalate`, `supervisor.reverify`, `supervisor.allow` and `supervisor.approve`. A supervisor answer to a permission request is a `permission.answer` event, not a `supervisor.*` event.
 
 The board contract uses the supervisor names: the RPC `apm.supervisor.start`, the list field `supervisors`, the agent `open: "supervisor"` and the engine state `supervisor-missing`.

@@ -111,8 +111,9 @@ export function isQuestionAsk(ask) {
 
 // The text a maintainer Deny sends the agent. A request no rule matched (`needs:<capability>`) also names the capability
 // and the grant pattern, and tells the agent to report it instead of sending a similar request.
-export function denialMessage(by, ask, tail) {
-  const base = `The maintainer (${by}) denied this. ${tail}`;
+// `supervisor` (a reason) names the Autopilot supervisor and its reason instead of the maintainer.
+export function denialMessage(by, ask, tail, { supervisor = false, reason = null } = {}) {
+  const base = supervisor ? `The Autopilot supervisor (${by}) denied this. Reason: ${reason}. ${tail}` : `The maintainer (${by}) denied this. ${tail}`;
   const m = /^needs:([\w./+-]{1,120})$/.exec(String(ask?.rule ?? ""));
   if (!m) return base;
   // A request of kind `other` (needs:tool) has no grant: the broker never matches one, so no pattern is offered.
@@ -365,18 +366,24 @@ export function findBindingForPermission(state, target, requestId = null) {
 
 // Brokers pending permission requests on a bound, unarchived implementer session that has no LIVE run record.
 // Uses the implementer's role policy and the binding's worktree, preserving Tier 0 invariants and human-only gates.
+// The synthetic implementer run a binding is brokered as.
+export const bindingRun = (b) => ({
+  run: bindingRunId(b),
+  role: "implementer",
+  provider: b.provider ?? b.agent?.provider ?? null,
+  model: b.model ?? b.agent?.model ?? null,
+  ref: { issue: b.issue, pr: b.pr ?? null },
+  cwd: b.worktree ?? null,
+  backend: bindingHandle(b),
+});
+
+// The broker's decision for a request now, with no side effects: `r` is a run record or a bindingRun().
+export const freshDecision = (engine, r, request) => decideFor(engine, r, request, { worktree: r.cwd ?? null, repo: engine.config?.root ?? null });
+
 export async function brokerBindingRequests(engine, b, agent, backend) {
   const handle = bindingHandle(b);
   if (!handle) return 0;
-  const r = {
-    run: bindingRunId(b),
-    role: "implementer",
-    provider: b.provider ?? b.agent?.provider ?? null,
-    model: b.model ?? b.agent?.model ?? null,
-    ref: { issue: b.issue, pr: b.pr ?? null },
-    cwd: b.worktree ?? null,
-    backend: handle,
-  };
+  const r = bindingRun(b);
   const listed = Array.isArray(agent?.requests) ? agent.requests.filter((q) => q?.id) : null;
   const requests = listed ?? [];
   const ids = new Set(requests.map((q) => q.id));
@@ -552,8 +559,13 @@ export async function reconcileBoundSessions(engine, kind, backend, coveredAgent
 // "always" first writes a grant for the run's role (alwaysAllow, applied under every profile), then the request is
 // answered on the backend, recorded on the run (or bound implementer) and logged with who answered. Throws when the
 // request is not pending.
-export async function answerPermission(engine, run, requestId, answer, { by, backend, answers = null }) {
+// `resolutionBy` is "maintainer" or "supervisor" (the Autopilot supervisor, with a `reason`): it never writes a grant,
+// so only deny and once are accepted from it.
+export async function answerPermission(engine, run, requestId, answer, { by, backend, answers = null, reason = null, resolutionBy = "maintainer" }) {
   if (!PERMISSION_ANSWERS.includes(answer) && answer !== "answer") throw new Error(`answer is one of ${PERMISSION_ANSWERS.join(", ")}, answer`);
+  if (resolutionBy === "supervisor" && answer !== "deny" && answer !== "once") {
+    throw Object.assign(new Error("the supervisor may only answer deny or once, never always or a question"), { code: "INVALID_ANSWER" });
+  }
   const r = readRun(engineState(engine), run);
   if (r && r.permissions?.[requestId] === "pending") {
     const ask = r.asks?.[requestId] ?? null;
@@ -585,14 +597,14 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
     }
     // A script-like command has no pattern (patternFor returns null): "always" is answered once and no grant is written.
     const grant = answer === "always" && ask?.pattern !== null ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
-    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.") } : { behavior: "allow" };
+    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason }) } : { behavior: "allow" };
     await backend.respondToPermission(r.backend, requestId, response);
     // Merged inside the run's mutex: a broker tick writing other requests meanwhile keeps them, and this answer.
     updateRun(engineState(engine), run, (cur) => {
       const { [requestId]: _answered, ...asks } = cur.asks || {};
       return { permissions: { ...(cur.permissions || {}), [requestId]: answer === "deny" ? "deny" : "approve" }, asks };
     }, engine.now());
-    engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `maintainer:${answer}`, ...(grant ? { grant: grant.id } : {}) }, engine.now());
+    engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `${resolutionBy}:${answer}`, ...(reason ? { reason } : {}), ...(grant ? { grant: grant.id } : {}) }, engine.now());
     return { run, request: requestId, answer, grant };
   }
   const b = findBindingForPermission(engineState(engine), run, requestId);
@@ -636,7 +648,7 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
       const pattern = ask?.pattern || patternFor({ id: requestId }, b.provider ?? b.agent?.provider ?? null);
       grant = engine.store.addGrant({ role: "implementer", pattern, by, reason: `always allowed from bound issue #${b.issue}` });
     }
-    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.") } : { behavior: "allow" };
+    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason }) } : { behavior: "allow" };
     await backend.respondToPermission(handle, requestId, response);
     editBinding(engineState(engine), b.issue, (cur, raw) => {
       if (!raw) return null;
@@ -645,7 +657,7 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
       cur.asks = asks;
       return cur;
     }, engine.now());
-    engineState(engine).events.append({ kind: "permission.answer", run, issue: b.issue, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `maintainer:${answer}`, ...(grant ? { grant: grant.id } : {}) }, engine.now());
+    engineState(engine).events.append({ kind: "permission.answer", run, issue: b.issue, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `${resolutionBy}:${answer}`, ...(reason ? { reason } : {}), ...(grant ? { grant: grant.id } : {}) }, engine.now());
     return { run, request: requestId, answer, grant, issue: b.issue };
   }
   if (!r && !b) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
