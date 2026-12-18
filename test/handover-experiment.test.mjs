@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { handoverAssignment, handoverReport, layoutAssignment } from "../workflow/lib/handover-experiment.mjs";
 
-const day = (n) => new Date(Date.UTC(2026, 11, n)).toISOString();
+const HOUR = 36e5;
+const base = Date.UTC(2026, 11, 1);
+// One tick is 12 hours, so the 48-hour follow-up window is four ticks.
+const day = (n) => new Date(base + n * 12 * HOUR).toISOString();
 const makeRun = (run, issue, n, phase, handoverExperiment, extra = {}) => ({
   run, role: "implementer", phase, ref: { issue, pr: n === 1 ? null : issue + 100 },
   times: { started: day(n), ended: day(n) },
@@ -76,7 +79,7 @@ test("the report separates pending and mixed issues, and prices only fully obser
   assert.equal(b.mixed, 1);
   assert.equal(b.revise, 0);
   assert.equal(b.firstPassRate, 1);
-  assert.equal(b.hoursToMerge, 96);
+  assert.equal(b.hoursToMerge, 48);
   assert.equal(b.implementerUsdPerMergedPr, null);
   assert.equal(report.strata.length, 1);
   assert.doesNotMatch(JSON.stringify(report), /Self-review range/);
@@ -153,4 +156,29 @@ test("a turn with a negative or missing gap counts as unknown, an even count giv
   assert.equal(a.initialCacheBands["<1h"].turns, 1);
   assert.equal(a.followupCacheBands.unknown.turns, 2);
   assert.equal(a.followupCacheBands.unknown.medianWrite, 6);
+});
+
+test("the follow-up window is 48 hours: pending before, mature at the deadline, merged only inside it", () => {
+  const control = { ...handoverAssignment("acme/project", 1), arm: "control" };
+  const start = base;
+  const runs = [{ ...makeRun("a", 1, 0, "implement", control), times: { started: new Date(start).toISOString(), ended: new Date(start).toISOString() } }];
+  const merged = [{ issue: 1, pr: 101, at: new Date(start + HOUR).toISOString() }];
+  const arm = (events, now) => {
+    const report = handoverReport(runs, events, [], { now });
+    return { report, a: report.arms.control };
+  };
+  assert.equal(arm(merged, start + 48 * HOUR - 1).a.pending, 1);
+  assert.equal(arm(merged, start + 48 * HOUR - 1).a.mature, 0);
+  const atDeadline = arm(merged, start + 48 * HOUR).a;
+  assert.equal(atDeadline.pending, 0);
+  assert.equal(atDeadline.mature, 1);
+  assert.equal(atDeadline.mergeRate, 1);
+  assert.equal(atDeadline.hoursToMerge, 1);
+  assert.equal(arm(merged, start + 48 * HOUR).report.followUpHours, 48);
+  const none = arm([], start + 48 * HOUR).a;
+  assert.equal(none.mature, 1);
+  assert.equal(none.mergeRate, 0);
+  const late = arm([{ issue: 1, pr: 101, at: new Date(start + 49 * HOUR).toISOString() }], start + 72 * HOUR).a;
+  assert.equal(late.mature, 1);
+  assert.equal(late.mergeRate, 0);
 });
