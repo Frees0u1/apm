@@ -183,7 +183,7 @@ A `/approve` older than the head is stale and ignored. Feedback newer than the n
 
 An approval covers only the exact commit it was given on: the commit GitHub records for an Approve review, or the head commit a `/approve` comment is newer than. An Approve review on an older commit or without a recorded commit is stale (neither approval nor feedback). Code: `userSignal` in [`workflow/lib/protocol.mjs`](../lib/protocol.mjs), and the board's Merging section.
 
-Approval does not carry over to any new head (catch-up merge, CI fix, or review fix). The engine merges only the approved head ([merge.md](merge.md)). After any push, the implementer posts `<!-- apm:awaiting-approval -->` and the PR goes through verification and approval again. An unresolvable conflict ends in `needs-user`.
+Approval does not carry over to any new head (catch-up merge, CI fix, or review fix). The engine merges only the approved head ([merge.md](merge.md)). After any push, the implementer hands back `awaiting-approval`, the engine publisher adds `<!-- apm:awaiting-approval -->` to the posted report, and the PR goes through verification and approval again. An unresolvable conflict ends in `needs-user`.
 
 ### 3.2 Engine signal handling
 
