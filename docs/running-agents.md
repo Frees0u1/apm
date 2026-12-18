@@ -40,6 +40,20 @@ Run `apm-flow work pause <issue> --reason "<why>"` to stop runs on an issue and 
 
 Run `apm-flow work resume <issue>` to resume it. Only a maintainer can resume paused work. `apm-flow status` lists paused work under **Paused work**, separate from **Blocked**.
 
+### Handing manual work back
+
+Run `apm-flow work handback <issue|pr> --agent <agent id>` to give work you did by hand (the `Manual` label) back to APM and name the session that continues. Run it from your own shell as a maintainer, or from the agent session itself (it then names itself and `--agent` is optional). Use `--no-agent` to name nobody. A session with an APM role cannot run it.
+
+The command checks everything first and, if any check fails, prints each problem, exits with a non-zero code and changes nothing:
+
+- The agent: it must exist, be a live session in this repository that APM did not start, run a provider the profile uses for implementers, not be in a bypass mode, and not be the implementer of another issue. The engine checks again before it binds.
+- The PR body: the evidence sections that `apm-flow artifacts` asks for. `--anyway` goes on without them.
+- The state: the issue must be open, not `Blocked`, and its PR open.
+
+At its next tick the engine binds the agent, so a later verifier fail or red CI goes to that session and opens no hand-back card. If the newest verifier verdict on the current head is a fail, the engine drops that fail's waiting event and queues one verifier job for the same head, so a fail that only asked for evidence is checked again. An open PR that is not a draft moves with its issue to `PendingReview`. A `Working` issue with no PR gets an `implement` turn for the agent; with `--no-agent` the engine opens the hand-back card instead and starts no agent. `Manual` is removed last, from the issue and its PR, and one `apm:handback` comment says what happened.
+
+`apm-flow work handback <issue|pr> --check --json` writes nothing and prints `{ ok, agent, refused, missing, state, actions, suggestions }`: the problems, the facts it read, what the engine would do, and the sessions in the issue's worktree that could take the work.
+
 ## Quota from Paseo
 
 Paseo reports each provider account's usage windows. On every tick, the engine caches them in `usage.json`.

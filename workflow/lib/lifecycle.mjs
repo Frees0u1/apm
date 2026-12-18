@@ -38,6 +38,8 @@ export const ENGINE_MOVES = {
   },
   "work-pause": { from: [ANY], to: ["Blocked"], note: "apm-flow work pause" },
   "work-resume": { from: ["Blocked"], to: ["PendingReview", "Ready"], note: "apm-flow work resume" },
+  "work-handback": { from: ["Working"], to: ["PendingReview"], note: "apm-flow work handback, manual work with an open PR goes back to APM" },
+  "work-handback-pr": { pr: true, note: "apm-flow work handback labels the PR PendingReview" },
   "work-close": { from: [ANY], to: [START], note: "apm-flow work close" },
   "work-close-pr": { pr: true, note: "apm-flow work close clears the PR's label" },
   "tracker-close": { from: [ANY], to: [START], note: "a tracker whose children are closed" },
