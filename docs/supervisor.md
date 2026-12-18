@@ -8,15 +8,19 @@ Switch modes live at any time from the **APM panel (Engine → Supervisor)** or 
 
 - **Idle**: Does nothing. No event reaches an agent (zero cost). Use this mode while you work with APM directly.
 - **Copilot**: Advises only. The supervisor listens to APM events and signals, writes advice onto each decision card in `report.language`, and takes no action.
-- **Autopilot**: Runs unattended under strict gates. Selecting **Autopilot** archives any previous supervisor chat and creates a fresh Autopilot agent bound to your authorization (`authorizedAgentId`). Only that authorized agent can run `apm-flow supervisor answer` (one waiting worker permission request, once, or a note when it cannot decide), `apm-flow supervisor approve` (qualified PR approval through your authenticated `gh` account after live CI and verifier checks) and `apm-flow supervisor allow` (worktree-scoped worker permissions for at most 6 hours). A stopped (`closed`) agent keeps its rights and is woken by the next brief. If the agent is archived, or another agent runs without the rights, the engine notifies you once and the board shows the banner "Supervisor has no autopilot rights" with **Create new supervisor** (one click archives the old agent and creates and binds a new one); it never creates a privileged replacement automatically.
+- **Autopilot**: Runs unattended under strict gates. Selecting **Autopilot** archives any previous supervisor chat and creates a fresh Autopilot agent bound to your authorization (`authorizedAgentId`). Only that authorized agent can run `apm-flow supervisor answer` (one waiting worker permission request, once, or a note when it cannot decide), `apm-flow supervisor approve` (qualified PR approval through your authenticated `gh` account after live CI and verifier checks) and `apm-flow supervisor allow` (worktree-scoped worker permissions for at most 6 hours). A stopped (`closed`) agent keeps its rights and is woken by the next brief. If the agent is archived, or another agent runs without the rights, the engine notifies you once and the board shows the banner "Supervisor has no autopilot rights" with **Create new supervisor** (one click archives the old agent and creates and binds a new one); it never creates a privileged replacement automatically. One exception exists. When the engine itself replaces the bound agent because of its age or brief count (see Configuration), the rights move to the replacement with no click.
 
 ## Configuration
 
 Set the supervisor's provider, model, and reasoning effort in your local profile under `supervisor`:
 
 - `supervisor.provider`: provider id (for example `claude`, `codex`, or `agy:gemini`).
-- `supervisor.model`: model name for the supervisor agent.
-- `supervisor.effort`: reasoning effort level.
+- `supervisor.model`: model name for the supervisor agent. Default: the middle tier of the provider (`tiers.standard`).
+- `supervisor.effort`: reasoning effort level. Default: `efforts.standard` of the provider.
+- `supervisor.rotateAfterBriefs`: briefs after which the engine replaces its supervisor agent with a fresh one. Default `20`. `0` turns this limit off.
+- `supervisor.rotateAfterHours`: age in hours after which the engine does the same. Default `12`. `0` turns this limit off.
+
+When a brief is due and the engine's own agent is idle and over a limit, the engine archives the agent and starts a new one on the same provider. The new agent has an empty conversation. Its first prompt holds the rules, all open decisions, and the current watch facts. The engine does not replace a busy agent or your own claiming session. A `supervisor.handoff` event with `reason: "rotated"` records each replacement.
 
 The live mode (`idle`, `copilot`, `autopilot`) is stored in runtime state rather than in the profile file.
 

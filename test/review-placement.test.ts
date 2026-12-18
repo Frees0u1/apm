@@ -119,6 +119,41 @@ test("AC-2 table-driven placement matrix: queued/running, stale records, conflic
       section: "waits", column: "review", ready: true, inQueue: false,
     },
     {
+      name: "#1062: design draft with a live implementer run -> Agents revising",
+      input: { pr: 1062, headSha: H1, isDraft: true, states: ["PendingDesign"], checks: "none", verdict: "none", engine: { runs: [{ state: "running", role: "implementer", ref: { pr: 1062 } }] } },
+      section: "revising", column: "revise", ready: false, inQueue: false,
+    },
+    {
+      name: "design draft with a binding turn -> Agents revising",
+      input: { pr: 1062, headSha: H1, isDraft: true, states: ["PendingDesign"], checks: "none", verdict: "none", engine: { binding: { turn: { kind: "revise" } } } },
+      section: "revising", column: "revise", ready: false, inQueue: false,
+    },
+    {
+      name: "design draft with a queued implementer job -> Agents revising",
+      input: { pr: 1062, headSha: H1, isDraft: true, states: ["PendingDesign"], checks: "none", verdict: "none", engine: { queued: [{ role: "implementer", pr: 1062 }] } },
+      section: "revising", column: "revise", ready: false, inQueue: false,
+    },
+    {
+      name: "design draft with a queued inbox item -> Agents revising",
+      input: { pr: 1062, headSha: H1, isDraft: true, states: ["PendingDesign"], checks: "none", verdict: "none", engine: { binding: { inbox: [{ kind: "revise" }] } } },
+      section: "revising", column: "revise", ready: false, inQueue: false,
+    },
+    {
+      name: "first-pass draft (Working) with a live implementer run keeps working / Designing",
+      input: { pr: 1062, headSha: H1, isDraft: true, states: ["Working"], checks: "none", verdict: "none", engine: { runs: [{ state: "running", role: "implementer", ref: { pr: 1062 } }] } },
+      section: "revising", column: "working", ready: false, inQueue: false,
+    },
+    {
+      name: "design draft with only a live verifier stays in To review",
+      input: { pr: 1062, headSha: H1, isDraft: true, states: ["PendingDesign"], checks: "none", verdict: "none", engine: { runs: [{ state: "running", role: "verifier", ref: { pr: 1062 } }], queued: [{ role: "verifier", pr: 1062 }] } },
+      section: "waits", column: "review", ready: true, inQueue: false,
+    },
+    {
+      name: "blocked design draft with live rework stays Blocked",
+      input: { pr: 1062, headSha: H1, isDraft: true, blocked: true, states: ["PendingDesign"], checks: "none", verdict: "none", engine: { runs: [{ state: "running", role: "implementer", ref: { pr: 1062 } }] } },
+      section: "revising", column: "working", ready: false, inQueue: false,
+    },
+    {
       name: "merge queue membership: merging",
       input: {
         pr: 18, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true,

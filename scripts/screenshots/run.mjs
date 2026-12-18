@@ -32,9 +32,10 @@ const height = args.height ? Number(args.height) : null;
 const openText = args.open ?? null;
 // --scenarios loading,login,empty,error,onboarding,signedout renders those states instead of the happy path (files are <scenario>-<view>-...).
 const scenarios = list(args.scenarios, "");
-// The agents view is the Agents tab prototype (agents-harness.tsx), one picture per --states entry (default all),
-// named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own, not a tab of the board.
-const AGENT_STATES = ["live", "engine", "replay", "crowded", "many", "empty", "loading", "error"];
+// The agents view is the Agents tab container (agents-harness.tsx) on fake RPCs, one picture per --states entry (default
+// all), named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own; the board's other
+// views show the tab in their tab bar.
+const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy"];
 const agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
 const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");
 if (agentStates.length && args.ref) { console.error("--views agents renders this checkout only; leave out --ref."); process.exit(1); }
@@ -234,6 +235,11 @@ try {
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
     await page.goto(`file://${path.join(tmp, "agents.html")}?state=${state}${s.compact ? "&compact=1" : ""}`);
     await page.waitForTimeout(800);
+    // replay: press the tick of the failed verdict, so the picture shows the line as it stood at 09:42.
+    if (state === "replay") {
+      await page.getByRole("button", { name: /verifier failed PR 230/ }).first().click();
+      await page.waitForTimeout(1200);
+    }
     const file = path.join(out, `agents-${state}-${size}.png`);
     await page.screenshot({ path: file });
     console.log(file);

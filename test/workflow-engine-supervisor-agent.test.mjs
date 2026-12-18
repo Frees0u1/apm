@@ -22,7 +22,7 @@ import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engin
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { claimSession, editSession, readSession, releaseSession } from "../workflow/lib/supervisor-session.mjs";
-import { setMode } from "../workflow/lib/supervisor-mode.mjs";
+import { bindAuthorizedAgent, readMode, setMode, transferAuthorizedAgent } from "../workflow/lib/supervisor-mode.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -39,7 +39,7 @@ function setup(t, { quota = {}, issues = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ov-engine-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let clock = T0;
-  const config = { ...base, root: dir, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, maxImplementers: 1 }, quota: { ...base.quota, ...quota } };
+  const config = { ...base, root: dir, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 1 } }, quota: { ...base.quota, ...quota } };
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: path.join(dir, ".config"), XDG_STATE_HOME: path.join(dir, ".state") }, now: () => clock });
   const mem = memoryBackend();
   const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues, prs: [] };
@@ -71,7 +71,7 @@ test("supervisor: created without an approval when a decision is open, then brie
   assert.match(spec.prompt, /Never land on Fridays/);
   assert.match(spec.prompt, /apm-flow decide d-1 <retry\|hold>/);
   assert.match(spec.prompt, /apm-flow decide recommend/);
-  assert.deepEqual(readSession(dir).agent, { kind: "memory", agentId: agent.handle.agentId, provider: "claude", at: new Date(T0).toISOString() });
+  assert.deepEqual(readSession(dir).agent, { kind: "memory", agentId: agent.handle.agentId, provider: "claude", at: new Date(T0).toISOString(), briefs: 1 });
   assert.equal(decisions.readDecision(dir, d1.id).briefed.agentId, agent.handle.agentId);
   assert.equal(await briefSupervisor(engine), null, "a decision is briefed once");
 
@@ -738,4 +738,199 @@ test("supervisor: when pinned provider is paused and no live agent exists, brief
   assert.equal(fallback.created, true);
   assert.equal(fallback.handoff.fromProvider, "claude");
   assert.equal(fallback.handoff.toProvider, "codex");
+});
+
+const withSupervisor = (engine, supervisor) => { engine.config = { ...engine.config, supervisor: { ...engine.config.supervisor, ...supervisor } }; };
+const idle = (mem, id) => { const a = mem.agents.get(id); a.status = "idle"; a.activeTurn = false; };
+
+test("supervisorChoice: without supervisor.model the supervisor runs on the provider's middle tier, pooled or not; explicit settings win (#1064 AC-1)", () => {
+  const plain = supervisorChoice(base);
+  assert.deepEqual([plain.provider, plain.model, plain.effort], ["claude", "sonnet", "medium"]);
+  const agy = { ...base, dispatch: { provider: "agy:gemini", providers: ["agy:gemini", "agy:claude-gpt"], roles: { planner: ["agy:gemini", "agy:claude-gpt"] } } };
+  const pooled = supervisorChoice(agy);
+  assert.deepEqual([pooled.provider, pooled.model, pooled.effort], ["agy:gemini", "gemini-4-neon-medium", "medium"]);
+  const pinned = pinnedChoice(agy, "agy:claude-gpt");
+  assert.deepEqual([pinned.model, pinned.effort], ["claude-sonnet-5-5-high", "medium"]);
+  const explicit = supervisorChoice({ ...agy, supervisor: { model: "m1", effort: "high" } });
+  assert.deepEqual([explicit.model, explicit.effort], ["m1", "high"]);
+});
+
+test("supervisor: after rotateAfterBriefs briefs the next due brief starts a fresh agent with no forked context (#1064 AC-3, AC-4)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 2, rotateAfterHours: 0 });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  assert.equal(readSession(dir).agent.briefs, 1);
+  idle(mem, first.agentId);
+  ask(dir, "run:r2:lost");
+  const second = await briefSupervisor(engine);
+  assert.equal(second.agentId, first.agentId);
+  assert.equal(readSession(dir).agent.briefs, 2);
+  idle(mem, first.agentId);
+  const d3 = ask(dir, "run:r3:lost");
+  const third = await briefSupervisor(engine);
+  assert.equal(third.created, true);
+  assert.notEqual(third.agentId, first.agentId);
+  assert.equal(mem.agents.get(first.agentId).archived, true);
+  const spec = mem.agents.get(third.agentId).spec;
+  assert.equal(spec.attachments, undefined, "no forked conversation");
+  for (const id of ["d-1", "d-2", d3.id]) assert.match(spec.prompt, new RegExp(`Decision ${id} `));
+  assert.equal(readSession(dir).agent.briefs, 1);
+  assert.equal(readSession(dir).previousAgent, null);
+  const handoff = engine.state.events.read({ kind: "supervisor.handoff" }).at(-1);
+  assert.deepEqual([handoff.reason, handoff.hasContext, handoff.fromAgentId, handoff.toAgentId], ["rotated", false, first.agentId, third.agentId]);
+});
+
+test("supervisor: an agent older than rotateAfterHours is replaced by the next due brief (#1064 AC-3)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 0, rotateAfterHours: 1 });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  idle(mem, first.agentId);
+  advance(30 * 60_000);
+  ask(dir, "run:r2:lost");
+  assert.equal((await briefSupervisor(engine)).agentId, first.agentId, "under the age limit");
+  idle(mem, first.agentId);
+  advance(31 * 60_000);
+  ask(dir, "run:r3:lost");
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.notEqual(next.agentId, first.agentId);
+});
+
+test("supervisor: no rotation without a due brief, with both triggers off, for a busy agent or a claiming session (#1064 AC-5)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  idle(mem, first.agentId);
+  assert.equal(await briefSupervisor(engine), null, "over the limit but nothing to brief: no rotation");
+  assert.equal(mem.agents.get(first.agentId).archived, false);
+  ask(dir, "run:r2:lost");
+  mem.agents.get(first.agentId).status = "running";
+  assert.deepEqual(await briefSupervisor(engine), { waiting: first.agentId });
+  assert.equal(mem.agents.get(first.agentId).archived, false, "a busy agent waits");
+  idle(mem, first.agentId);
+  withSupervisor(engine, { rotateAfterBriefs: 0, rotateAfterHours: 0 });
+  assert.equal((await briefSupervisor(engine)).agentId, first.agentId, "both triggers off");
+
+  const claimed = setup(t);
+  withSupervisor(claimed.engine, { rotateAfterBriefs: 1, rotateAfterHours: 1 });
+  const session = claimed.mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "a maintainer's chat" });
+  idle(claimed.mem, session.agentId);
+  claimSession(claimed.dir, { now: claimed.now(), paseoAgentId: session.agentId });
+  editSession(claimed.dir, (cur) => ({ ...cur, agent: { kind: "memory", agentId: "engine-old", provider: "claude", at: new Date(T0 - 24 * 3600_000).toISOString(), briefs: 50 } }), T0);
+  ask(claimed.dir, "run:r1:lost");
+  const r = await briefSupervisor(claimed.engine);
+  assert.deepEqual([r.created, r.agentId], [false, session.agentId], "the claiming session is briefed, never rotated");
+  assert.equal(readSession(claimed.dir).agent.agentId, "engine-old");
+});
+
+test("supervisor: rotating the autopilot-bound agent moves the binding to its replacement (#1064 AC-6)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  assert.equal(readMode(dir).authorizedAgentId, first.agentId);
+  idle(mem, first.agentId);
+  ask(dir, "run:r2:lost");
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  const rec = readMode(dir);
+  assert.equal(rec.authorizedAgentId, next.agentId);
+  assert.equal(rec.reauthNotified, false);
+  const authorized = engine.state.events.read({ kind: "supervisor.authorized" }).at(-1);
+  assert.deepEqual([authorized.agentId, authorized.reason], [next.agentId, "rotation"]);
+  assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0);
+});
+
+test("supervisor: a rotation whose create failed is finished on the next tick, keeping the autopilot binding (#1064 AC-6)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  // The state a rotation leaves when the replacement could not be created: old agent archived, none recorded.
+  mem.agents.get(first.agentId).archived = true;
+  editSession(dir, (cur) => ({ ...cur, agent: null, previousAgent: { ...cur.agent, rotated: true } }), T0);
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.equal(mem.agents.get(next.agentId).spec.attachments, undefined, "no forked conversation");
+  assert.equal(readMode(dir).authorizedAgentId, next.agentId);
+  assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0);
+  assert.equal(engine.state.events.read({ kind: "supervisor.handoff" }).at(-1).reason, "rotated");
+});
+
+test("supervisor: a rotation whose archive failed is recorded first and finished on the next tick, keeping the autopilot binding (#1064 review 1)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  idle(mem, first.agentId);
+  ask(dir, "run:r2:lost");
+  const archive = mem.archive;
+  mem.archive = () => { throw new Error("paseo is down"); };
+  await assert.rejects(briefSupervisor(engine), /paseo is down/);
+  const lock = readSession(dir);
+  assert.equal(lock.agent, null, "the record is written before the archive");
+  assert.equal(lock.previousAgent.agentId, first.agentId);
+  assert.equal(lock.previousAgent.rotated, true);
+  assert.equal(readMode(dir).authorizedAgentId, first.agentId);
+  mem.archive = archive;
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.equal(mem.agents.get(first.agentId).archived, true, "the old agent is archived on the retry");
+  assert.equal(mem.agents.get(next.agentId).spec.attachments, undefined, "no forked conversation");
+  assert.equal(readMode(dir).authorizedAgentId, next.agentId);
+  assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0);
+});
+
+test("supervisor: a refused session write after a rotation's create keeps the binding on the replacement (#1064 review 2)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  idle(mem, first.agentId);
+  ask(dir, "run:r2:lost");
+  // The session lock becomes busy once the replacement exists, so the write that records it is refused.
+  const create = mem.create;
+  const mutex = path.join(dir, "supervisor.claiming");
+  mem.create = (...args) => { const h = create(...args); fs.writeFileSync(mutex, `${T0} 1 busy`); return h; };
+  assert.deepEqual(await briefSupervisor(engine), { waiting: null });
+  mem.create = create;
+  fs.rmSync(mutex);
+  const second = supervisors(mem).find((a) => a.handle.agentId !== first.agentId);
+  assert.equal(readMode(dir).authorizedAgentId, second.handle.agentId, "the binding already follows the replacement");
+  idle(mem, second.handle.agentId);
+  await briefSupervisor(engine);
+  assert.equal(readMode(dir).authorizedAgentId, second.handle.agentId, "the next tick does not clear it");
+  assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0);
+});
+
+test("supervisor: in autopilot an agent with no authorization is never rotated (#1064 review 3)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  idle(mem, first.agentId);
+  setMode(dir, "autopilot", { by: "alice", now: T0 });
+  ask(dir, "run:r2:lost");
+  const next = await briefSupervisor(engine);
+  assert.deepEqual([next.created, next.agentId], [false, first.agentId]);
+  assert.equal(mem.agents.get(first.agentId).archived, false);
+  assert.equal(supervisors(mem).length, 1, "no new agent without the maintainer's click");
+});
+
+test("transferAuthorizedAgent: moves the binding only from the named agent, in autopilot, with no click pending (#1064 AC-6)", (t) => {
+  const { dir } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  assert.equal(transferAuthorizedAgent(dir, "a1", "a2", { now: T0 }), null, "a click is pending");
+  bindAuthorizedAgent(dir, "a1", { now: T0 });
+  assert.equal(transferAuthorizedAgent(dir, "other", "a2", { now: T0 }), null, "the binding names another agent");
+  assert.equal(readMode(dir).authorizedAgentId, "a1");
+  assert.equal(transferAuthorizedAgent(dir, "a1", "a2", { now: T0 }).authorizedAgentId, "a2");
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  assert.equal(transferAuthorizedAgent(dir, "a2", "a3", { now: T0 }), null, "not autopilot");
 });

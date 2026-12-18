@@ -3,6 +3,7 @@ import { z } from "zod";
 import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
+import { isoTimeSchema, lineAtSchema, lineEventsSchema } from "./agents-line.ts";
 import { configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
 
@@ -199,6 +200,14 @@ export const configExplain = defineRpc({ name: "apm.config.explain", input: repo
 export const runGet = defineRpc({ name: "apm.run.get", input: repoIn.extend({ run: z.string() }), output: z.object({ run: z.record(z.string(), z.unknown()), events: z.array(z.record(z.string(), z.unknown())) }) });
 // The next page of the Runs list's All filter, older than `before` (the feed's runsCursor, then the last page's cursor).
 export const runsPage = defineRpc({ name: "apm.runs.page", input: repoIn.extend({ before: z.string() }), output: runsPageSchema });
+// The Agents line (docs/design.md section 10): the line as it stood at `at` (ISO), and the events of a range. A range is
+// `since` (Today: the client's local midnight), `issue` (one item's life) or `sinceMerge` (after that PR's merge).
+export const lineAt = defineRpc({ name: "apm.line.at", input: repoIn.extend({ at: isoTimeSchema }), output: lineAtSchema });
+export const lineEvents = defineRpc({
+  name: "apm.line.events",
+  input: repoIn.extend({ since: isoTimeSchema.optional(), issue: z.number().int().positive().optional(), sinceMerge: z.number().int().positive().optional() }),
+  output: lineEventsSchema,
+});
 export const profileDiff =defineRpc({ name: "apm.profile.diff", input: repoIn.extend({ a: z.string().min(1), b: z.string().optional() }), output: z.object({ a: z.string(), b: z.string(), diff: z.array(z.object({ key: z.string(), a: z.unknown().optional(), b: z.unknown().optional() })) }) });
 export const profileExport = defineRpc({ name: "apm.profile.export", input: repoIn.extend({ name: z.string().min(1) }), output: z.object({ text: z.string() }) });
 // Writes: each checks the repository is selected in board settings, validates with the shared schema, and is recorded

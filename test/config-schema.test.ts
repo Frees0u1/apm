@@ -19,10 +19,10 @@ test("config schema: kit defaults equal the defaults the old validator fills in"
 });
 
 test("config schema: unknown keys are warnings with a suggestion, wrong types are errors", () => {
-  const r = validateValue({ dispatch: { maxImplementer: 2, maxImplementers: "2" }, quota: { pausePercent: 120 }, reprot: {} });
-  assert.ok(r.warnings.includes("dispatch.maxImplementer: unknown key (did you mean dispatch.maxImplementers?)"), r.warnings.join());
+  const r = validateValue({ dispatch: { maxOpenIssue: 2, capacity: { implementer: "2" } }, quota: { pausePercent: 120 }, reprot: {} });
+  assert.ok(r.warnings.includes("dispatch.maxOpenIssue: unknown key (did you mean dispatch.maxOpenIssues?)"), r.warnings.join());
   assert.ok(r.warnings.some((w) => w.startsWith("reprot: unknown key (did you mean report?)")));
-  assert.ok(r.errors.some((e) => e.startsWith("dispatch.maxImplementers: a whole number")));
+  assert.ok(r.errors.some((e) => e.startsWith("dispatch.capacity.implementer: a whole number")));
   assert.ok(r.errors.includes("quota.pausePercent: at most 100"));
   assert.deepEqual(validateValue({ dispatch: { roles: { implementor: "claude" } } }).errors, ['dispatch.roles.implementor: "implementor" is not one of implementer, planner, verifier, reviewer, setup (did you mean implementer?)']);
   assert.equal(suggest("zzz", ["report"]), null);
@@ -67,10 +67,19 @@ test("config schema: coherence keeps roles and reviewers inside the allowed prov
   assert.deepEqual(coherence({ dispatch: { provider: "claude", roles: { reviewer: ["codex"] } } }), []);
 });
 
+test("config schema: dispatch.maxImplementers is a stale-key error that names apm-flow migrate", () => {
+  const r = validateValue({ dispatch: { maxImplementers: 2 } });
+  assert.deepEqual(r.warnings, []);
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /^dispatch\.maxImplementers: removed; run `apm-flow migrate` .* dispatch\.capacity\.implementer$/);
+  assert.equal((kitDefaults().dispatch as { capacity: { implementer: number } }).capacity.implementer, 5);
+});
+
 test("config schema: runtime entries are typed by kind", () => {
   const base = { id: "x", at: "2026-12-06T10:00:00Z", by: "alice" };
-  assert.deepEqual(validateRuntimeEntry({ ...base, kind: "override", key: "dispatch.maxImplementers", value: 1, until: "2026-12-06T18:00:00Z" }), []);
-  assert.ok(validateRuntimeEntry({ ...base, kind: "override", key: "dispatch.maxImplementers", value: "one" })[0].includes("whole number"));
+  assert.deepEqual(validateRuntimeEntry({ ...base, kind: "override", key: "dispatch.capacity.implementer", value: 1, until: "2026-12-06T18:00:00Z" }), []);
+  assert.ok(validateRuntimeEntry({ ...base, kind: "override", key: "dispatch.capacity.implementer", value: "one" })[0].includes("whole number"));
+  assert.ok(validateRuntimeEntry({ ...base, kind: "override", key: "dispatch.maxImplementers", value: 1 })[0].includes("apm-flow migrate"));
   assert.ok(validateRuntimeEntry({ ...base, kind: "override", key: "maintainers", value: [] })[0].includes("repository fact"));
   assert.ok(validateRuntimeEntry({ ...base, kind: "defer" }).some((e) => e.includes("issue is required")));
   assert.deepEqual(validateRuntimeEntry({ ...base, kind: "defer", issue: 3, until: { labelled: "Size:*" } }), []);
@@ -105,6 +114,13 @@ test("config schema: worktreeSeeds validates string and object entries and rejec
     assert.ok(coherence({ worktreeSeeds: [{ path: bad }] }).length > 0, `object.path ${bad}`);
     assert.ok(coherence({ worktreeSeeds: [{ path: "deps", lockfiles: [bad] }] }).length > 0, `lockfile ${bad}`);
   }
+});
+
+test("config schema: supervisor rotation keys default to 20 briefs and 12 hours, accept 0, reject non-numbers (#1064)", () => {
+  const supervisor = kitDefaults().supervisor as { rotateAfterBriefs: number; rotateAfterHours: number };
+  assert.deepEqual([supervisor.rotateAfterBriefs, supervisor.rotateAfterHours], [20, 12]);
+  assert.deepEqual(validateValue({ supervisor: { rotateAfterBriefs: 0, rotateAfterHours: 0.5 } }), { errors: [], warnings: [] });
+  assert.equal(validateValue({ supervisor: { rotateAfterBriefs: "5", rotateAfterHours: "soon" } }).errors.length, 2);
 });
 
 test("config schema: workflow/spec/config.schema.json is generated from the schema", () => {

@@ -1,7 +1,33 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_STATES } from "../shared/contracts.ts";
-import { boardFamilies, cachedTone, columnFamily, contrast, hoverStep, parse, stateFamily, tone } from "../client/tint.ts";
+import { boardFamilies, cachedTone, columnFamily, contrast, heatColor, hoverStep, mixColor, mutedOn, parse, stateFamily, tone } from "../client/tint.ts";
+
+test("the speed number: every heat colour moves to 4.5:1 on a light and a dark tile, and the ring colour itself is left as mixed", () => {
+  const themes = [
+    { c: { statusSuccess: "#16a34a", statusWarning: "#f59e0b", statusDanger: "#dc2626" }, surface: "#ffffff", fg: "#111111" },
+    { c: { statusSuccess: "#22c55e", statusWarning: "#fbbf24", statusDanger: "#ef4444" }, surface: "#1a1a1a", fg: "#f5f5f5" },
+  ];
+  for (const { c, surface, fg } of themes) {
+    for (const heat of [0, 0.5, 1, 1.5, 2]) {
+      const ring = heatColor(heat, c);
+      const text = mutedOn(ring, fg, [surface]);
+      assert.ok(contrast(parse(text)!, parse(surface)!) >= 4.5, `${heat} on ${surface}: ${text}`);
+    }
+  }
+  assert.equal(mutedOn("not a colour", "#111111", ["#ffffff"]), "not a colour");
+});
+
+test("heatColor: the stops are the status tokens, the gradient runs between them, and an unreadable token gives the nearer stop", () => {
+  const c = { statusSuccess: "#000000", statusWarning: "#646464", statusDanger: "#c8c8c8" };
+  assert.equal(heatColor(0, c), "#000000");
+  assert.equal(heatColor(1, c), "#646464");
+  assert.equal(heatColor(2, c), "#c8c8c8");
+  assert.equal(heatColor(0.5, c), "#323232");
+  assert.equal(heatColor(1.5, c), "#969696");
+  assert.equal(mixColor("hsl(1 2% 3%)", "#ffffff", 0.2), "hsl(1 2% 3%)");
+  assert.equal(mixColor("hsl(1 2% 3%)", "#ffffff", 0.8), "#ffffff");
+});
 
 // Paseo 0.18.2's built-in light theme and default dark theme (docs/design.md 1.1).
 const LIGHT = { surface0: "#ffffff", surface1: "#fafafa", surface2: "#f4f4f5", border: "#e4e4e7", foreground: "#1a1a1e", foregroundMuted: "#71717a",

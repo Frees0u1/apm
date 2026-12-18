@@ -36,6 +36,7 @@ const SINGLE_FILES = {
   "decision-seq": "decision-seq.json",
   retention: "retention.json",
   supervisor: "supervisor.json",
+  quiesce: "quiesce.json",
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },
@@ -208,6 +209,8 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
       return dedupe([...recordsIn(Object.entries(index()).map(([id, d]) => dayFile(d, id))), ...legacyRecords()]);
     },
     migrate,
+    // Every record as it lies, with no migration: a read that must leave the directory as it is.
+    peek: () => dedupe([...days().flatMap((d) => recordsIn(dayRecords(d))), ...legacyRecords()]),
     // Removes the empty day folders before `first`, under the index lock: a writer holds it between making a folder and
     // writing into it, so it never loses a folder it just made.
     sweep: (first) => withIndex(() => {
@@ -245,6 +248,23 @@ function pruneLogs(dir, ms) {
     ignore("no logs folder", e);
   }
   return n;
+}
+
+// A read-only view of a state directory for the line history (engine/history.mjs): events, run records and the days they
+// cover. It folds, migrates, locks and creates nothing, so reading never changes the directory (a legacy event file or
+// an unmigrated run record is read where it lies). Refuses a directory of a newer layout like every other reader.
+export function readOnlyState(dir) {
+  assertStateVersion(dir, { maxVersion: STATE_VERSION });
+  const runs = runsStore(dir);
+  return {
+    events: (filter = {}) => readEvents(dir, filter, { migrate: false }),
+    runs: () => runs.peek().filter((r) => r.v === 2 && r.run),
+    snapshot: () => readJson(path.join(dir, SINGLE_FILES.snapshot), null),
+    range: () => {
+      const days = [...eventDayFiles(dir).map((n) => n.slice(0, 10)), ...runs.peek().map(runDay)].filter((d) => DAY.test(d ?? "")).sort();
+      return { from: days[0] ?? null, to: new Date().toISOString().slice(0, 10) };
+    },
+  };
 }
 
 export function filesState(dir, { store = null, now = () => Date.now(), lockTries = 40, maxVersion = STATE_VERSION } = {}) {

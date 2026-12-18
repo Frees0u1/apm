@@ -11,7 +11,7 @@ import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { conditionMet, deferredIssues, dispatchPause } from "../workflow/lib/config/runtime.mjs";
 
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
-const setup = ({ example = "maintainers: [alice]\ndispatch:\n  maxImplementers: 4\nlabels: []\n", personal } = {}) => {
+const setup = ({ example = "maintainers: [alice]\ndispatch:\n  capacity:\n    implementer: 4\nlabels: []\n", personal } = {}) => {
   const root = tmp("apm-v2-repo-");
   const env = { APM_CONFIG_HOME: tmp("apm-v2-home-"), XDG_STATE_HOME: tmp("apm-v2-state-"), HOME: "/nonexistent" };
   fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
@@ -35,10 +35,10 @@ test("config paths: APM_CONFIG_HOME, else XDG_CONFIG_HOME/apm, keyed by owner/re
 
 test("store: profiles are validated before writing, comments are kept, the switch is recorded", () => {
   const { store, env } = setup();
-  store.writeProfileText("fast", "# mine\ndispatch:\n  maxImplementers: 3 # three at once\n", { by: "alice" });
+  store.writeProfileText("fast", "# mine\ndispatch:\n  capacity:\n    implementer: 3 # three at once\n", { by: "alice" });
   assert.throws(() => store.writeProfileText("fast", "dispatch: {}\n", { by: "alice" }), /exists/);
   assert.throws(() => store.writeProfileText("bad", "maintainers: [bob]\n", { by: "alice" }), /maintainers is a repository fact/);
-  assert.throws(() => store.writeProfileText("bad", "dispatch:\n  maxImplementers: lots\n", { by: "alice" }), /whole number/);
+  assert.throws(() => store.writeProfileText("bad", "dispatch:\n  capacity:\n    implementer: lots\n", { by: "alice" }), /whole number/);
   assert.throws(() => store.writeProfileText("bad", "extends: repo:balanced\n", { by: "alice" }), /extends is not supported; a profile is complete on its own/);
   assert.throws(() => store.profileFile("../x"), /profile name/);
   assert.equal(store.hasProfile("bad"), false);
@@ -63,7 +63,7 @@ test("store: profiles are validated before writing, comments are kept, the switc
 
 test("store: runtime entries are typed, expire, and prune records the expiry", () => {
   const { store, clock } = setup();
-  const o = store.addRuntime({ kind: "override", key: "dispatch.maxImplementers", value: 1, until: parseUntil("2h", clock.now()), reason: "land one", by: "alice" });
+  const o = store.addRuntime({ kind: "override", key: "dispatch.capacity.implementer", value: 1, until: parseUntil("2h", clock.now()), reason: "land one", by: "alice" });
   assert.match(o.id, /^override-/);
   assert.equal(o.until, "2026-12-06T12:00:00.000Z");
   store.addRuntime({ kind: "defer", issue: 7, until: { labelled: "Size:*" }, reason: "no size", by: "alice" });
@@ -122,16 +122,16 @@ test("resolve: kit -> repo -> local profile -> runtime, with a source per value;
   recommend(root, "claude-only", "dispatch:\n  provider: claude\n  providers: [claude]\nreview:\n  providers: [claude]\n");
   store.writeProfileText("mine", "report:\n  language: zh-CN\n", { by: "alice" });
   store.use("mine", "alice");
-  store.addRuntime({ kind: "override", key: "dispatch.maxImplementers", value: 1, until: "2026-12-06T18:00:00Z", reason: "land one", by: "alice" });
+  store.addRuntime({ kind: "override", key: "dispatch.capacity.implementer", value: 1, until: "2026-12-06T18:00:00Z", reason: "land one", by: "alice" });
   const r = resolveConfig(store);
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.profile, { name: "mine" });
   assert.deepEqual(r.layers.map((l) => l.layer), ["kit", "repo", "profile", "runtime"]);
-  assert.equal(r.config.dispatch.maxImplementers, 1);
+  assert.equal(r.config.dispatch.capacity.implementer, 1);
   assert.equal(r.config.verifier.timeoutMinutes, 20);
   assert.equal(r.config.report.language, "zh-CN");
   assert.deepEqual(r.config.review.providers, [], "the template's values do not apply");
-  const e = explain(r, "dispatch.maxImplementers");
+  const e = explain(r, "dispatch.capacity.implementer");
   assert.deepEqual(e.chain.map((s) => [s.layer, s.value]), [["kit", 5], ["repo", 4], ["runtime", 1]]);
   assert.equal(badge(e.chain.at(-1)), "override until 2026-12-06T18:00:00Z");
   assert.equal(badge(r.sources.get("report.language").at(-1)), "profile:mine");
@@ -140,20 +140,20 @@ test("resolve: kit -> repo -> local profile -> runtime, with a source per value;
   // A template resolves on its own (profile diff <name> repo:<template>).
   assert.deepEqual(resolveConfig(store, { profile: "repo:claude-only", runtime: false }).config.review.providers, ["claude"]);
   // Another profile, without runtime, for diffs.
-  assert.equal(resolveConfig(store, { profile: "mine", runtime: false }).config.dispatch.maxImplementers, 4);
+  assert.equal(resolveConfig(store, { profile: "mine", runtime: false }).config.dispatch.capacity.implementer, 4);
   assert.notEqual(resolveConfig(store).revision, resolveConfig(store, { runtime: false }).revision);
   assert.equal(resolveConfig(store).revision, r.revision, "the revision is stable");
 });
 
 test("resolve: .github/apm.yml is never read; without an active profile only the kit and repository layers apply", () => {
-  const { store } = setup({ personal: "dispatch:\n  maxImplementers: 2\n" });
+  const { store } = setup({ personal: "dispatch:\n  capacity:\n    implementer: 2\n" });
   const r = resolveConfig(store);
-  assert.equal(r.config.dispatch.maxImplementers, 4);
+  assert.equal(r.config.dispatch.capacity.implementer, 4);
   assert.equal(r.profile, null);
   assert.ok(!r.layers.some((l) => l.layer === "legacy"));
-  store.writeProfileText("p", "dispatch:\n  maxImplementers: 3\n", { by: "alice" });
+  store.writeProfileText("p", "dispatch:\n  capacity:\n    implementer: 3\n", { by: "alice" });
   store.use("p", "alice");
-  assert.equal(resolveConfig(store).config.dispatch.maxImplementers, 3);
+  assert.equal(resolveConfig(store).config.dispatch.capacity.implementer, 3);
 });
 
 test("resolve: a profile with extends (from before v2) and an incoherent profile are errors", () => {
@@ -208,7 +208,7 @@ test("store: a corrupt runtime.json is never overwritten; writes refuse and reco
   assert.ok(events.filter((e) => e.type === "runtime.corrupt").length >= 2);
   // The effective config still resolves, without the overrides, and says why.
   const r = resolveConfig(store);
-  assert.equal(r.config.dispatch.maxImplementers, 4);
+  assert.equal(r.config.dispatch.capacity.implementer, 4);
   assert.ok(r.warnings.some((w) => /runtime overrides not applied/.test(w)));
   // A missing file is simply empty.
   fs.rmSync(store.runtimeFile);
@@ -228,7 +228,7 @@ test("store: addRuntime with replace swaps entries in one locked step", () => {
 
 test("store: concurrent profile edits from several processes all land", async () => {
   const { env, store } = setup();
-  store.writeProfileText("fast", "# mine\ndispatch:\n  maxImplementers: 3\n", { by: "alice" });
+  store.writeProfileText("fast", "# mine\ndispatch:\n  capacity:\n    implementer: 3\n", { by: "alice" });
   const storeUrl = new URL("../workflow/lib/config/store.mjs", import.meta.url).href;
   const edits = [["verifier.timeoutMinutes", 30], ["dispatch.backlog.quotaPercent", 60], ["quota.enabled", true], ["quota.pausePercent", 80], ["report.language", "zh-CN"], ["schedule.intervalMinutes", 7]];
   const { spawn } = await import("node:child_process");
@@ -243,7 +243,7 @@ test("store: concurrent profile edits from several processes all land", async ()
   await Promise.all(edits.map(run));
   const text = fs.readFileSync(store.profileFile("fast"), "utf8");
   assert.match(text, /# mine/);
-  assert.match(text, /maxImplementers: 3/);
+  assert.match(text, /implementer: 3/);
   for (const [key] of edits) assert.match(text, new RegExp(`${key.split(".").at(-1)}:`), `${key} kept`);
 });
 

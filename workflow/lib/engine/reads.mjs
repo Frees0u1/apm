@@ -2,6 +2,7 @@
 // `usage: true` exits 2) when there is nothing to show, so the CLI only prints. The supervisor works from these
 // instead of reading the state directory by hand.
 import { readSession } from "../supervisor-session.mjs";
+import { quiesceCommand } from "../quiesce-cli.mjs";
 import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRun, queuedList } from "./cli.mjs";
 import * as decisions from "./decisions.mjs";
 import { isPinned, newestFirst, pendingPermissions, slimRun } from "./panel.mjs";
@@ -10,9 +11,12 @@ import { listBindings } from "./implementers.mjs";
 import * as signals from "./signals.mjs";
 import { stateOf } from "./state/index.mjs";
 import { formatRange } from "./state/common.mjs";
+import { readOnlyState } from "./state/files.mjs";
+import { lineAt, lineEvents } from "./history.mjs";
 
 
-export const ENGINE_READS = ["status", "runs", "asks", "run", "signals"];
+// `quiesce` is no read: it is here so the CLI prints and exits like the others (the marker, quiesce-cli.mjs).
+export const ENGINE_READS = ["status", "runs", "asks", "run", "signals", "line", "quiesce"];
 const ENDED = ["recorded", "cancelled", "failed"];
 const json = (v) => JSON.stringify(v, null, 2);
 const fail = (message, usage = false) => Object.assign(new Error(message), { usage });
@@ -45,6 +49,7 @@ export function runRows(runs, { since, before, limit, now }) {
 
 // `engine status|runs|asks|run|signals` (no subcommand is status). args: { flag, option, positional }.
 export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
+  if (sub === "quiesce") return quiesceCommand(dir, { flag, option });
   if (sub === "runs") {
     const all = flag("--all");
     const states = option("--state", null)?.split(",").map((s) => s.trim()).filter(Boolean) ?? null;
@@ -71,6 +76,29 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     const events = stateOf(dir).events.read({ run: id });
     if (flag("--json")) return { out: json({ run: r, events }) };
     return { out: `${formatRun(r)}\n${events.map((e) => `  ${e.at} ${e.kind}${e.to ? ` ${e.from ?? "-"} -> ${e.to}` : ""}${e.note ? ` (${e.note})` : ""}${e.by ? ` by ${e.by}` : ""}`).join("\n")}` };
+  }
+  // `engine line --at <iso>` the line at a time; `engine line --events [--since <iso>] [--issue <n>] [--since-merge <pr>]` its events.
+  // Both read through the read-only state, so the directory is left as it is. Always JSON.
+  if (sub === "line") {
+    const num = (name) => {
+      const v = option(name, null);
+      if (v === null) return null;
+      if (!/^[1-9]\d*$/.test(v)) throw fail(`${name}: not a positive integer: ${v}`, true);
+      return Number(v);
+    };
+    const time = (name) => {
+      const v = option(name, null);
+      if (v !== null && Number.isNaN(Date.parse(v))) throw fail(`${name}: not an ISO time: ${v}`, true);
+      return v;
+    };
+    const source = readOnlyState(dir);
+    if (flag("--events")) {
+      if (option("--at", null) !== null) throw fail(usageLine, true);
+      return { out: json(lineEvents(source, { since: time("--since"), issue: num("--issue"), sinceMerge: num("--since-merge") })) };
+    }
+    const at = time("--at");
+    if (at === null || option("--since", null) !== null || option("--issue", null) !== null || option("--since-merge", null) !== null) throw fail(usageLine, true);
+    return { out: json(lineAt(source, at)) };
   }
   if (sub === "signals") {
     const sigs = flag("--all") ? signals.allSignals(stateOf(dir)) : signals.pendingSignals(stateOf(dir));

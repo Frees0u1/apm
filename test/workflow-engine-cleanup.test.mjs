@@ -23,7 +23,7 @@ const PREFIX = "agent/issue-";
 const NOW = Date.parse("2026-12-12T10:00:00Z");
 
 function world(t, { gh = {}, store = null } = {}) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-cleanup-"));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-cleanup-issue-1-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const remote = path.join(tmp, "remote.git");
   const root = path.join(tmp, "root");
@@ -75,10 +75,14 @@ function world(t, { gh = {}, store = null } = {}) {
 }
 
 const listed = (root) => git(root, "worktree", "list", "--porcelain");
+// Exact path match on the `worktree <path>` lines; `dir` is a realpath (git reports realpaths).
+const listsWorktree = (root, dir) => listed(root).split("\n").includes(`worktree ${dir}`);
 
 test("a closed issue with a clean pushed worktree: agents and every workspace archived, folder removed, one event", async (t) => {
   const w = world(t, { gh: { closed: [1] } });
   const wt = w.tree(1);
+  const real = fs.realpathSync(wt);
+  assert.ok(listsWorktree(w.root, real), "listed before cleanup");
   w.run(1, "implementer", { agentId: "i1", workspaceId: "ws-1" });
   w.run(1, "verifier", { agentId: "v1", workspaceId: "ws-v", archivedAt: "2026-12-12T09:00:00Z" });
   const out = await cleanClosedIssues(w.engine, w.snap());
@@ -86,7 +90,7 @@ test("a closed issue with a clean pushed worktree: agents and every workspace ar
   assert.deepEqual(w.archived, ["i1"]);
   assert.deepEqual(w.spaces.sort(), ["ws-1", "ws-v"]);
   assert.equal(fs.existsSync(wt), false);
-  assert.doesNotMatch(listed(w.root), /issue-1/);
+  assert.equal(listsWorktree(w.root, real), false);
   const events = readEvents(w.dir, { kind: "issue.cleaned" });
   assert.equal(events.length, 1);
   assert.deepEqual([events[0].issue, events[0].workspaces.sort(), events[0].worktrees], [1, ["ws-1", "ws-v"], [wt]]);
@@ -238,10 +242,12 @@ test("a dispatch-wide pause, unreadable runtime state and a hold on the issue's 
 test("a worktree folder deleted by hand is pruned, not kept", async (t) => {
   const w = world(t, { gh: { closed: [17] } });
   const wt = w.tree(17);
+  const real = fs.realpathSync(wt);
+  assert.ok(listsWorktree(w.root, real), "listed before cleanup");
   fs.rmSync(wt, { recursive: true, force: true });
   const out = await cleanClosedIssues(w.engine, w.snap());
   assert.equal(out.length, 1);
-  assert.doesNotMatch(listed(w.root), /issue-17/);
+  assert.equal(listsWorktree(w.root, real), false);
   assert.equal(allSignals(w.dir).filter((s) => s.key.startsWith("cleanup:")).length, 0);
 });
 

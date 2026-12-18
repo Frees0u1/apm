@@ -40,7 +40,7 @@ labels:                           # apm-flow init writes the full default list
 ```yaml
 # ~/.config/apm/repos/<owner>/<repo>/profiles/default.yml (yours, outside the checkout)
 report: {language: zh-CN}
-dispatch: {provider: codex, maxImplementers: 3}
+dispatch: {provider: codex, capacity: {implementer: 3}}
 designSkills: {primary: oil-ui, secondary: [oil-motion-effect]}
 docSkills: {en: asd-ste100, zh-CN: my-zh-writing-skill}
 ```
@@ -81,6 +81,15 @@ The state `PendingPick` is called `Ready` now. `apm-flow migrate` changes the re
 
 The steps and the reasons are in [the config spec](../workflow/spec/config.md#migration-of-the-state-name). The rollout order is in `.github/apm/post-merge.md`.
 
+### Migrating the implementer cap
+
+The key `dispatch.maxImplementers` is removed. Use `dispatch.capacity.implementer`; the default is 5. A config layer or a runtime override that still has the old key is invalid, and the error names `apm-flow migrate`. Run it as a dry run first, then with `--apply`:
+
+- It moves the value to `dispatch.capacity.implementer` in every local profile and in `.github/apm.example.yml`. The v1 import does the same for a v1 `.github/apm.yml` when it copies the file into a profile, and never edits that file. The step drops the old key when the new key is set. Comments stay.
+- It keeps a `.bak-<stamp>` copy of each changed file, except the tracked example file.
+- It drops a runtime override on the old key. Add a new override on `dispatch.capacity.implementer` if you still need one.
+- A second run changes nothing. `--apply` for this step needs no pause.
+
 ## Profiles, overrides and the runtime layer
 
 Exactly one local profile is active at a time, and each profile is complete on its own (no `extends`). The kit ships six built-in **templates** (`agy-only`, `balanced`, `claude-only`, `codebuddy-only`, `frugal`, `muse-only`) available in every repository without copying. A repository may override or add templates under `.github/apm/profiles/`. Templates are starting points you copy, never runtime layers.
@@ -91,10 +100,10 @@ apm-flow profile new claude-only --from repo:claude-only   # copy a template int
 apm-flow profile use claude-only            # switch in one step; providers it drops are turned off
 apm-flow profile use claude-only --drain    # ... or let them finish their remaining work (no new work)
 apm-flow profile drain codex --yes          # later: let one finish (without --yes it only explains)
-apm-flow profile set claude-only dispatch.maxImplementers 3
+apm-flow profile set claude-only dispatch.capacity.implementer 3
 apm-flow profile diff claude-only repo:frugal
-apm-flow override add dispatch.maxImplementers 1 --for 2h --reason "one issue at a time"
-apm-flow config explain dispatch.maxImplementers   # kit -> repo -> profile -> runtime, the winner marked
+apm-flow override add dispatch.capacity.implementer 1 --for 2h --reason "one issue at a time"
+apm-flow config explain dispatch.capacity.implementer   # kit -> repo -> profile -> runtime, the winner marked
 apm-flow config --sources                   # every value with the layer it came from
 apm-flow pause --no-new --reason "wind down" # no new issues from Ready/Backlog; in-flight PRs finish revise and verify, and approved ones merge
 apm-flow pause --reason "away" --for 3h     # graceful off (drain): live runs finish and report; nothing new starts
@@ -119,7 +128,7 @@ If Claude is your only worker provider, start with two concurrent implementers a
 dispatch:
   provider: claude
   providers: [claude]
-  maxImplementers: 2
+  capacity: {implementer: 2}
 review:
   providers: [claude]
   maxReviewers: 1
@@ -143,7 +152,9 @@ How `startWorkPercent` works:
 - Automatic Backlog promotion must also meet its own quota threshold. It counts only Ready issues that can start: issues that are held, deferred, or waiting on a maintainer answer to a planner question reserve no slot. Each tick lists skipped Ready issues with the reason (`readySkipped`), and answering a planner question triggers one re-plan.
 - Omit `startWorkPercent` or set it to `null` to use the general quota threshold for new work.
 
-The supervisor only advises or handles routine decisions, so a small model is enough. Set `supervisor.provider`, `supervisor.model`, and `supervisor.effort` in your profile (for example Haiku with low effort), or choose the model in your own Paseo session.
+The supervisor only advises or handles routine decisions. When you set no `supervisor.model` and no `supervisor.effort`, it runs on the middle tier of its provider (`tiers.standard` with `efforts.standard`) in every mode. For example, `claude` gives `sonnet` with `medium` effort. To change this, set `supervisor.provider`, `supervisor.model`, and `supervisor.effort` in your profile, or choose the model in your own Paseo session.
+
+A long conversation makes the supervisor slow and costly. The engine therefore replaces its own supervisor agent with a fresh one. It does this when a brief is due and the agent is idle and over a limit. `supervisor.rotateAfterBriefs` (default `20`) counts the briefs the agent received. `supervisor.rotateAfterHours` (default `12`) is the age of the agent. Set a key to `0` to turn that limit off. The fresh agent starts with an empty conversation. Its first prompt holds the rules, all open decisions, and the current watch facts. The engine never replaces your claiming session.
 
 ## Balancing providers
 

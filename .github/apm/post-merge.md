@@ -2,7 +2,19 @@
 
 Maintainer checklists for upgrading this machine after a PR merges to `main`. The engine does not run these steps: its merge only merges, cleans up, and records a `merged` event (`workflow/spec/merge.md`). Choose the checklist that matches your deployment track and run one command per shell call.
 
-On the maintainer's own machine, `node scripts/hot-update.mjs [--pr <number>] [--dry-run]` automates the local hot-update flow from a clean checkout: it switches to `main`, fast-forwards to `origin/main`, packs `main` locally, reinstalls the global `apm-flow` CLI, updates user-scope skills for every installed provider, syncs labels, runs `doctor`, and updates the Paseo directory plugin at `~/.cache/apm/plugin` to the same stamped commit. Running agent sessions keep the version they started with until restarted.
+On the maintainer's own machine, `node scripts/hot-update.mjs [--pr <number>] [--dry-run]` automates the local hot-update flow from a clean checkout. The script does these steps in order:
+
+1. Switch to `main` and fast-forward to `origin/main`.
+2. Record that commit as the repository config base, so label sync and `doctor` read the new `main`.
+3. Pack `main` locally and build the stamped plugin copy. The engine keeps ticking during these slow steps.
+4. Check the config with the staged copy: run `labels sync` from it. If `main` made a config key invalid, the script stops here, before any install, skill or plugin change. The sync only adds or updates labels. The message names `apm-flow migrate` when a migration is due.
+5. Run `apm-flow engine quiesce --for 15m --reason hot-update --wait`. No tick of any repository on this machine runs a step. The script waits for the running ticks to end. If they do not end in 10 minutes, the script stops and changes nothing.
+6. Inside that quiet window, reinstall the global `apm-flow` CLI and update user-scope skills for every installed provider. Without the plugin, sync labels here.
+7. Replace the Paseo directory plugin at `~/.cache/apm/plugin` with the staged copy, then reload it.
+8. Run `apm-flow engine quiesce --off`. The script also runs this command after a failure or a SIGINT or SIGTERM signal.
+9. Run `doctor`.
+
+Running agent sessions keep the version they started with until you restart them. The update does not interrupt them. The restarted engine continues their runs from the state on disk. If the script dies, the marker expires after 15 minutes. You can also run `apm-flow engine quiesce --off`.
 
 ## 1. Hot-Update (Paseo git-checkout plugin)
 

@@ -51,6 +51,10 @@ Press the toolbar's **APM** segment to open the APM panel ([design.md section 9]
 - **Providers, Runtime, Capacity:** Paseo usage (`usage.json`) with Pause/Resume; active pauses, holds, deferrals, and rules; per-role capacity meters with overrides marked.
 - **Supervisor, Relayed, Recent activity:** The supervisor's plain-language status (**Now**, **Stuck**, **Needs you**, from `apm-flow supervisor say`) and watch facts, each row opening on a press to show its full text and details and closing on a second press; recent `apm-flow say` relays; and newest webhook deliveries when Live updates is on.
 
+**Agents line RPCs.** The board server reads the Agents line through two typed RPCs. Both call the read-only `apm-flow engine line` in the checkout of the repository. They parse the output with the schemas in `shared/agents-line.ts`. A repository that is not in the board settings is refused. A CLI error, for example a bad time, goes to the caller. The **Agents** tab reads them (see "Agents tab").
+- `apm.line.at` takes `repo` and `at` (an ISO time). It returns the line at that time (`LineData`) with `at`, `range` and `truncated`.
+- `apm.line.events` takes `repo` and one range. It returns `{ events, range, truncated }`, oldest first. **Today** is `since` (the client's local midnight as an ISO time). **An issue's life** is `issue`. **Since a merge** is `sinceMerge` (the number of a merged PR). `since`, `issue` and `sinceMerge` map to `--since`, `--issue` and `--since-merge`.
+
 **Settings** (the gear) holds the preferences of this host: repositories, sidebar, notifications, the default drafting agent, then `gh` account and live updates. What belongs to one repository is not in Settings. The checkout path is in **Stats** ([Agent statistics](#agent-statistics)). The run configuration is on the **APM configuration page**: press the **Profile** row of the Engine panel, or **Change** in Capacity. The page shows the active profile, overrides, effective values with layer provenance, Explain, and grants. It has a **Back** control. With unsaved profile edits, **Back**, a switch to another view, **Settings**, another repository, or a link or notification that moves the board first asks **Discard N changes?**. Supervisor mode is set only in the Engine header. The **About** button beside the Settings heading opens a read-only view of what is in effect on this host. It has four groups: **GitHub** (the account and the `gh` command), **Live updates** (on or off, the listener address, the delivery state, and whether a secret and a Payload URL are set), **Repository** (for each board repository, the checkout found and how, and the workflow file) and **APM** (the version of the board plugin and its bundled `apm-flow`). Each value has a badge for its source: **Default**, **Detected** or **Set by you**. A problem shows beside its value with one button that opens the flow that repairs it: **Fix in Settings** (GitHub), **Open Live updates** or **Set in Stats** (no checkout). Each group is read on its own, so a failed read shows its own error with **Retry** and the other groups still show. **Copy diagnostics** copies a text you can paste in public. The server builds it from an allowlist: a path shows as found or not found, a custom listener address as `custom`, the secret and the Payload URL as set or not set, and an error text has its home paths, hostnames, local addresses and tokens removed. The About read never returns the secret, only whether one is set. Below the groups About shows each repository's workflow (file, states, unblock target, self-approval, verdict pattern, issue formats, where new requests land, issue language) and, for the selected repository, the values its shared config sets (**From the repository**, each with a source badge; change them by PR). **Settings** returns from About; an unsaved draft in Settings stays. Every action runs bundled `apm-flow` with `--by <your gh login>`.
 
 **Board-only mode.** Without an engine, the board reads each repository's `.github/apm.example.yml` (or a committed legacy `.github/apm.yml`) and uses defaults otherwise. On a PR already Ready for review, **Accept** is refused so it never relabels a code review (except an accepted design whose move to `Working` failed, which retries the label move).
@@ -162,7 +166,7 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
 - **Agents revising** wins whenever automated work is active or queued, CI failed, a merge conflict exists, verification failed, or a managed PR has pending CI or no verdict outside the merge queue.
 - **Merging** applies when the PR is in `mergeQueue.prs` for its current head (without engine queue data, an approved non-failing PR falls back to Merging).
 - **To review** applies when maintainer approval or design acceptance is the next action (green checks, no conflict, passing verdict when enabled, no active/queued work).
-- Drafts, `Blocked`, and accepted designs keep their columns. A PR whose branch or `Closes #n` links to a `Blocked` issue stays in **Working** with a **Waiting on maintainer** chip.
+- Drafts, `Blocked`, and accepted designs keep their columns. A design draft with active or queued agent work (a live run, a turn, a queued job or a queued item) shows in **Agents revising**, not in **To review**, whatever its state label is. A verifier alone does not move it. A PR whose branch or `Closes #n` links to a `Blocked` issue stays in **Working** with a **Waiting on maintainer** chip.
 
 **Verifier chips and No-verdict confirmation.** Code reviews show **Verifier** (**Pass**, **Fail**, **None**) and checks (**Passed**, **Failed**, **Running**) with icon and word. Approving a code PR with **No verdict** shows a warning confirmation ("No verifier verdict for this commit", short SHA, **Cancel**, **Approve anyway**).
 
@@ -189,6 +193,32 @@ On the **Needs you** hand-back card (an `ask` with `context.role` `handback`), t
   <source media="(prefers-color-scheme: light)" srcset="design/avatars-wide-light.png">
   <img alt="APM agent avatars by provider (Claude, Codex, AGY) and role badges in an earlier board layout and the Agents sheet" src="design/avatars-wide-light.png">
 </picture>
+
+### Agents tab
+
+The **Agents** tab, after **APM**, shows the production line of the repository that the title selects. It does not have a repository picker. Each work item is a crate on a lane. The crate moves down through the five stations (plan, implement, verify, review, merge). A robot on the crate is an agent that works on it. The tab always uses its own dark theme.
+
+The tab reads `apm.line.at` for now and `apm.line.events` for Today. It reads both again each time the engine status for the repository changes. It reads nothing while another tab is shown. A robot that leaves a crate fades out, and a robot that arrives rises onto it. With reduce motion, only the fade stays.
+
+Each station has a plate with one word, for example **Running**, **Quota wait** or **Needs approval**, and its slots (`2 of 3`). The control booth above the line shows the engine state in the words of the Engine panel header, for example **Paused (quota)**. The booth then gives the tick age, the holds and whether live updates are on. For a quota pause, it also gives the provider usage and the time that the engine resumes. The tab builds both from the same engine feeds as the **APM** tab. The history gives the words only until the first engine status arrives.
+
+The tab shows these states:
+
+- **Loading**: the first read is not finished.
+- **Error**: no line could be read. The banner gives the cause, and **Retry** reads again.
+- **Failed refresh**: the line that was read last stays on screen, and the banner shows over it.
+- **Empty**: the line shows **No work on the line**.
+- **Engine paused**: the belts stop.
+- **Many items**: when the lanes do not fit, the items that have no robot and do not wait for you fold into one queue lane.
+
+The Log (wide screens) and the track show the events of the range. The range starts as Today. The console under the line replays the history:
+
+- **Range** opens a sheet with three groups: **Today**, **An issue's life** (the items on the line) and **Since a merge** (the merges of Today). A new range loads its events and shows the line at its first event.
+- **The track** has one tick for each event. Ticks less than 8 px apart share one tick. A shared tick jumps to its last event. Press a tick, or drag the knob and lift your finger, to show the line at that event. While you drag, only the knob and the label move.
+- **Play** steps from event to event at 1.6 s for each event. The speed button cycles 1×, 4× and 16×. **Next event** jumps one event. At the last event, Play goes back to live on Today and stops on another range.
+- **Replay** is shown in the title row as `Replay · 09:42`. **Now** (wide screens) or the × of that tag goes back to live and stops Play.
+
+A frame read takes seconds. The tab runs one read at a time. The line shows the newest frame that loaded, so at 4× and 16× some frames do not show. The knob, the label and the Log keep the pace. A failed frame read keeps the frame on screen under the banner. **Retry** reads again. The live line keeps updating while you replay.
 
 ### Agent statistics
 

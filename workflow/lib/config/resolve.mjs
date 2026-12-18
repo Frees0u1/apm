@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
-import { coherence, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, validateValue } from "../../../shared/config-schema.mjs";
+import { coherence, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, STALE_KEYS, validateValue } from "../../../shared/config-schema.mjs";
 import { stateDirOf } from "./paths.mjs";
 import { readRepoBase } from "./repo-base.mjs";
 import { parseYamlFile, validateProfile } from "./store.mjs";
@@ -160,7 +160,7 @@ export function resolveConfig(store, { includeKit = true, profile, runtime = tru
     profileInfo = { name: active };
   }
 
-  if (runtime) applyOverrides(store, config, { sources, layers, warnings });
+  if (runtime) applyOverrides(store, config, { sources, layers, warnings, errors });
 
   const effective = validateValue(config);
   warnings.push(...effective.warnings.filter((w) => !warnings.some((x) => x.endsWith(w))));
@@ -170,7 +170,7 @@ export function resolveConfig(store, { includeKit = true, profile, runtime = tru
 
 // Applies the active runtime overrides to config in place (the last layer). An unreadable runtime.json and a key that
 // cannot be overridden become warnings, so a broken file never stops a command that only reads the config.
-export function applyOverrides(store, config, { sources = new Map(), layers = [], warnings = [] } = {}) {
+export function applyOverrides(store, config, { sources = new Map(), layers = [], warnings = [], errors = [] } = {}) {
   let entries = [];
   try {
     entries = store.runtime({ kind: "override" });
@@ -178,6 +178,11 @@ export function applyOverrides(store, config, { sources = new Map(), layers = []
     warnings.push(`runtime overrides not applied: ${e.message}`);
   }
   for (const e of entries) {
+    const stale = STALE_KEYS[joinKey(splitKey(e.key))];
+    if (stale) {
+      errors.push(`runtime ${e.id}: ${stale}`);
+      continue;
+    }
     const n = nodeAt(e.key);
     if (!n || n.scope === "repo") {
       warnings.push(`runtime ${e.id}: ${e.key} cannot be overridden; ignored`);

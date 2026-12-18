@@ -3,7 +3,7 @@ dispatch:
   provider: codebuddy
   providers: [codebuddy]
   roles: {}
-  maxImplementers: 2
+  capacity: { implementer: 2 }
 quota:
   enabled: true
   pausePercent: 90
