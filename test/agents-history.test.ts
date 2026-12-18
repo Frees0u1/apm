@@ -68,5 +68,8 @@ test("the shared schemas parse the real lineAt and lineEvents output of the engi
   assert.equal(at.crates[0].trail[0].station, "implement");
   const events = lineEventsSchema.parse(JSON.parse(JSON.stringify(lineEvents(state, { issue: 7 }))));
   assert.ok(events.events.length > 0 && events.events.every((e) => e.issue === 7));
-  assert.equal(lineEventsSchema.parse(JSON.parse(JSON.stringify(lineEvents(memoryState())))).range.from, null);
+  const empty = lineEventsSchema.parse(JSON.parse(JSON.stringify(lineEvents(memoryState())))).range;
+  assert.equal(empty.from, null);
+  assert.match(empty.to, /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(at.range.to, /^\d{4}-\d{2}-\d{2}$/);
 });

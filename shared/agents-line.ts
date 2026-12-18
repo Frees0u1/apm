@@ -43,8 +43,10 @@ export const lineDataSchema = z.object({
 });
 export type LineData = z.infer<typeof lineDataSchema>;
 
-// The first and last day the history holds (ISO times); null when it is empty.
-export const lineRangeSchema = z.object({ from: z.string().nullable(), to: z.string().nullable() });
+// What the history holds, as UTC days (YYYY-MM-DD): `from` is the first day kept, null when the history is empty; `to` is
+// today's day, never null.
+const daySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+export const lineRangeSchema = z.object({ from: daySchema.nullable(), to: daySchema });
 // `truncated`: the time asked for lies before the first day kept.
 export const lineAtSchema = lineDataSchema.extend({ at: z.string(), range: lineRangeSchema, truncated: z.boolean() });
 export type LineAt = z.infer<typeof lineAtSchema>;

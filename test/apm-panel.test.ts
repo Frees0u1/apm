@@ -204,7 +204,7 @@ test("apm server: runsPage reads the next page of the window through engine runs
   await assert.rejects(createApm(f.deps).runsPage("evil/repo", "f49"), /not one of/);
 });
 
-const LINE_RANGE = { from: "2026-12-10T00:00:00.000Z", to: "2026-12-18T00:00:00.000Z" };
+const LINE_RANGE = { from: "2026-12-10", to: "2026-12-18" };
 
 test("apm server: lineAt and lineEvents read engine line through the read-only CLI and parse with the shared schemas (#1030)", async () => {
   const f = fakes();
@@ -215,12 +215,12 @@ test("apm server: lineAt and lineEvents read engine line through the read-only C
   const events = { events: [ev], range: LINE_RANGE, truncated: true };
   f.outputs["engine line --events --since 2026-12-18T00:00:00.000Z"] = events;
   f.outputs["engine line --events --issue 7"] = events;
-  f.outputs["engine line --events --since-merge 30"] = { events: [], range: { from: null, to: null }, truncated: false };
+  f.outputs["engine line --events --since-merge 30"] = { events: [], range: { from: null, to: "2026-12-18" }, truncated: false };
   const apm = createApm(f.deps);
   assert.equal((await apm.lineAt("acme/widgets", at)).at, at);
   assert.deepEqual((await apm.lineEvents("acme/widgets", { since: "2026-12-18T00:00:00.000Z" })).events, [ev]);
   assert.equal((await apm.lineEvents("acme/widgets", { issue: 7 })).truncated, true);
-  assert.deepEqual((await apm.lineEvents("acme/widgets", { sinceMerge: 30 })).range, { from: null, to: null });
+  assert.deepEqual((await apm.lineEvents("acme/widgets", { sinceMerge: 30 })).range, { from: null, to: "2026-12-18" });
   assert.deepEqual(f.calls.map((c) => c.args.join(" ")), [`engine line --at ${at}`, "engine line --events --since 2026-12-18T00:00:00.000Z", "engine line --events --issue 7", "engine line --events --since-merge 30"]);
   await assert.rejects(apm.lineAt("evil/repo", at), /not one of/);
   await assert.rejects(apm.lineEvents("evil/repo", { issue: 7 }), /not one of/);
