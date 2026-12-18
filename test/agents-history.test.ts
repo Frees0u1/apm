@@ -76,6 +76,6 @@ test("the shared schemas parse the real lineAt and lineEvents output of the engi
 
 test("isoTimeSchema accepts a time and refuses a value that could be read as a CLI flag (#1030)", () => {
   assert.equal(isoTimeSchema.safeParse("2026-12-18T00:00:00.000Z").success, true);
-  assert.equal(isoTimeSchema.safeParse("--issue").success, false);
+  for (const bad of ["--issue", "-1", "--since-merge 1", "2026-13-45x"]) assert.equal(isoTimeSchema.safeParse(bad).success, false, bad);
   assert.equal(isoTimeSchema.safeParse("").success, false);
 });
