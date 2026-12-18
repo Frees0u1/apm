@@ -474,9 +474,8 @@ export async function launch(engine, job, decision, snap = null, { rateLimited =
   const targetPr = job.pr ? snap?.prs.find((pr) => pr.number === job.pr) : null;
   // A planner's issue type comes from the snapshot, whichever path built the job, so the Bug rule on `check` always applies.
   if (job.role === "planner" && job.issue) {
-    const issueType = job.issueType ?? typeOf(snap?.issues.find((i) => i.number === job.issue) ?? {}) ?? null;
-    job = { ...job, issueType };
-    const patch = plannerStartFields(snap, job.issue, issueType, engine.config);
+    job = { ...job, issueType: job.issueType ?? typeOf(snap?.issues.find((i) => i.number === job.issue) ?? {}) ?? null };
+    const patch = plannerStartFields(snap, job.issue, job.issueType, engine.config);
     if (patch) record = updateRun(engineState(engine), record.run, patch, now);
   }
   if (targetPr) record = updateRun(engineState(engine), record.run, { targetHead: targetPr.headRefOid ?? null }, now);
@@ -487,6 +486,7 @@ export async function launch(engine, job, decision, snap = null, { rateLimited =
   try {
     if (turnOf) ({ job, record } = prepareImplementerTurn(engine.state, job, record, phase, targetPr?.headRefOid, engine.config, now));
     const built = await engine.launcher.build(job, decision, record);
+    if (built.experimentVersion) record = updateRun(engineState(engine), record.run, { experimentVersion: built.experimentVersion }, now);
     if (turnOf) return await launchTurn(engine, job, decision, record, built, backend);
     const policy = sessionPolicy(engine.config, decision, record.role);
     const provenance = { sessionPolicy: policy, worktreeKey: built.worktreeKey ?? null };

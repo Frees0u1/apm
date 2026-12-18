@@ -5,6 +5,26 @@ const LAYOUT_VERSION = "prompt-layout-v1";
 const HANDOVER_SALT = "018b8a4d7615f3d8b51ec56a103dd20e";
 const LAYOUT_SALT = "f7da2272989b2559d0df6baef81354c5";
 const FOLLOW_UP_MS = 7 * 864e5;
+
+// The advisory preflight the preflight arm adds to an implementer prompt. Lives here so the version hash covers it.
+export const PREFLIGHT_LINES = (reviewerFindings) => [
+  "",
+  "Before reporting `awaiting-approval`, run this advisory preflight on the PR you are handing over:",
+  "- Run `apm-flow artifacts <pr>` and `apm-flow corrections <pr>` separately. Fix reported omissions in this turn.",
+  ...(reviewerFindings ? ["- Use the reviewer findings already read to check that each one has a row in the PR's Reviewer findings table. The corrections command can pass when the table is absent or empty."] : []),
+  "- Match the PR's full head SHA to your handover report. Check the latest Self-review entry covers the range from the previous handover, or the whole PR on the first handover, and quotes the actual Must fix, Should fix and Nit verdict.",
+  "- Check the required local check commands, results and tested commit SHAs in the PR body against the final handover head. Fix missing or stale evidence before handing over.",
+  "- If a preflight check cannot run, briefly describe the failure in your handover details and follow the usual handover rules. The verifier still makes the verdict.",
+];
+
+const sha = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+// What a run record keeps of the engine and prompt version: the commit, the kit version and three hashes of text that
+// holds no task content (the role prompt of a placeholder job, its layout without the preflight, and the preflight).
+export const experimentVersion = ({ commit, version, template, layout }) => ({
+  commit: commit ?? null, version: version ?? null, template, layout,
+  preflight: sha(JSON.stringify([PREFLIGHT_LINES(false), PREFLIGHT_LINES(true)])),
+});
+export const hashText = sha;
 const ARMS = ["control", "preflight"];
 const LAYOUT_ARMS = ["control", "stable-prefix"];
 const CELLS = ARMS.flatMap((handover) => LAYOUT_ARMS.map((layout) => `${handover} / ${layout}`));
@@ -15,7 +35,15 @@ const empty = () => ({
   measuredCacheTurns: 0, firstWriteTokens: 0, firstReadTokens: 0,
   measuredFollowupCacheTurns: 0, followupWriteTokens: 0, followupReadTokens: 0,
   samples: { initial: bandLists(), followup: bandLists() },
+  versions: Object.fromEntries(VERSION_KEYS.map((key) => [key, new Set()])),
 });
+// Run records without experimentVersion count as "unknown" and never raise a warning.
+const VERSION_KEYS = ["commit", "template", "layout", "preflight"];
+const addVersions = (group, runs) => {
+  for (const r of runs) for (const key of VERSION_KEYS) group.versions[key].add(r.experimentVersion?.[key] ?? "unknown");
+};
+const versionLists = (versions) => Object.fromEntries(VERSION_KEYS.map((key) => [`${key}s`, [...versions[key]].sort()]));
+const known = (list) => list.filter((v) => v !== "unknown");
 const BANDS = ["<1h", ">=1h", "unknown"];
 function bandLists() {
   return Object.fromEntries(BANDS.map((band) => [band, { writes: [], reads: [] }]));
@@ -69,8 +97,9 @@ const emptyGroups = () => ({ arms: groupFor(ARMS), layoutArms: groupFor(LAYOUT_A
 const counters = (groups, handover, layout) =>
   [groups.arms[handover], groups.layoutArms[layout], groups.cells[`${handover} / ${layout}`]].filter(Boolean);
 
-const summarize = (group) => Object.fromEntries(Object.entries(group).map(([arm, { samples, ...a }]) => [arm, {
+const summarize = (group) => Object.fromEntries(Object.entries(group).map(([arm, { samples, versions, ...a }]) => [arm, {
   ...a,
+  versions: versionLists(versions),
   initialCacheBands: bandSummary(samples.initial),
   followupCacheBands: bandSummary(samples.followup),
   medianFirstWriteTokens: median(allOf(samples.initial, "writes")),
@@ -146,7 +175,10 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
     if (!strata.has(key)) strata.set(key, emptyGroups());
     const totals = [...counters(groups, handover, layout), ...counters(strata.get(key), handover, layout)];
     const deadline = time(first) + FOLLOW_UP_MS;
-    for (const counts of totals) counts.enrolled++;
+    for (const counts of totals) {
+      counts.enrolled++;
+      addVersions(counts, impl);
+    }
     if (deadline > now) {
       for (const counts of totals) counts.pending++;
       continue;
@@ -202,9 +234,18 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
       }
     }
   }
+  // The treatment text must not change during the study: the preflight text inside the preflight arm, the layout
+  // inside each layout arm.
+  const warnings = [];
+  const drift = (label, key, set) => {
+    const seen = known([...set].sort());
+    if (seen.length > 1) warnings.push(`${label} changed during the study: ${seen.length} ${key} hashes (${seen.join(", ")})`);
+  };
+  drift("The preflight text in the preflight arm", "preflight", groups.arms.preflight.versions.preflight);
+  for (const arm of LAYOUT_ARMS) drift(`The prompt layout in the ${arm} layout arm`, "layout", groups.layoutArms[arm].versions.layout);
   return {
     version: VERSION, layoutVersion: LAYOUT_VERSION, since: new Date(since).toISOString(),
-    asOf: new Date(now).toISOString(), followUpDays: 7, ...summarizeGroups(groups),
+    asOf: new Date(now).toISOString(), followUpDays: 7, warnings, ...summarizeGroups(groups),
     strata: [...strata].map(([key, group]) => ({ configuration: JSON.parse(key), ...summarizeGroups(group) })),
   };
 }

@@ -264,10 +264,15 @@ async function main(args) {
     }])));
     console.log("Cache figures show mean / median tokens. Bands split turns by the gap before them: <1h, >=1h, unknown.");
     console.log("The initial first request is mostly the provider's own prompt, so it may not separate the arms.");
+    const displayVersions = (arms) => console.table(Object.fromEntries(Object.entries(arms).map(([arm, row]) =>
+      [arm, Object.fromEntries(Object.entries(row.versions).map(([key, list]) => [key, list.join(", ") || "—"]))])));
+    for (const warning of report.warnings) console.log(`WARNING: ${warning}`);
     console.log("Handover assignment");
     displayArms(report.arms);
+    displayVersions(report.arms);
     console.log("Prompt layout assignment");
     displayArms(report.layoutArms);
+    displayVersions(report.layoutArms);
     const showCells = ({ cells, effects }) => {
       if (!Object.values(cells).some((row) => row.enrolled)) return false;
       console.log("Handover / layout");

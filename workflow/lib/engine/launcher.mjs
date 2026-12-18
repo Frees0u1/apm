@@ -12,6 +12,8 @@ import { OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SUBSCRIBE_ROLES } from 
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
+import { experimentVersion, hashText, PREFLIGHT_LINES } from "../handover-experiment.mjs";
+import { COMMIT, VERSION } from "../skills.mjs";
 import { handoverRange, readBinding, turnText } from "./implementers.mjs";
 import { readReview, reviewSummary } from "./reviews.mjs";
 import { SIGNALS } from "./subscription.mjs";
@@ -125,15 +127,7 @@ function taskLines(job, config) {
         `Use the apm-work-issue skill and run its "${(job.phase ?? "implement") === "implement" ? "implement" : "revise"}" phase for ${target(job)}.`,
         `You are in this issue's worktree${branch ? ` on branch ${job.heldBranch ?? branch}` : ""}. Do not switch the branch of the primary checkout.`,
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
-        ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? [
-          "",
-          "Before reporting `awaiting-approval`, run this advisory preflight on the PR you are handing over:",
-          "- Run `apm-flow artifacts <pr>` and `apm-flow corrections <pr>` separately. Fix reported omissions in this turn.",
-          ...(reviewerFindings ? ["- Use the reviewer findings already read to check that each one has a row in the PR's Reviewer findings table. The corrections command can pass when the table is absent or empty."] : []),
-          "- Match the PR's full head SHA to your handover report. Check the latest Self-review entry covers the range from the previous handover, or the whole PR on the first handover, and quotes the actual Must fix, Should fix and Nit verdict.",
-          "- Check the required local check commands, results and tested commit SHAs in the PR body against the final handover head. Fix missing or stale evidence before handing over.",
-          "- If a preflight check cannot run, briefly describe the failure in your handover details and follow the usual handover rules. The verifier still makes the verdict.",
-        ] : []),
+        ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? PREFLIGHT_LINES(reviewerFindings) : []),
       ];
     }
     case "verifier": {
@@ -261,6 +255,15 @@ export function rolePrompt(job, run, config) {
   return [...task(job, config), ...identity, "", commands, "", reportContract(job, run)].join("\n");
 }
 
+// Hashes of the implementer prompt without task content: rolePrompt run on a fixed placeholder job, so an issue, title,
+// event or path never reaches them. `template` follows the run's arms (preflight, layout); `layout` has the preflight off,
+// so it moves only when the layout or the report contract changes.
+const PLACEHOLDER = { role: "implementer", issue: 1, phase: "implement", provider: "claude" };
+export function promptHashes(config, { handoverPreflight = false, stablePromptPrefix = false } = {}) {
+  const hash = (preflight) => hashText(rolePrompt({ ...PLACEHOLDER, handoverPreflight: preflight, stablePromptPrefix }, "run", config));
+  return { template: hash(handoverPreflight), layout: hash(false) };
+}
+
 // The launcher the engine host plugs into the engine: { backend, build(job, decision, run) }. deps: branchExists
 // (default: git in config.root), snapshot() (default: the engine's cached snapshot, for the title).
 export function createLauncher(config, dir, { state = filesState(dir), backend = "paseo", branchExists = gitBranchExists(config.root), findWorktree = (issue) => findIssueWorktree(defaultGit, config.root, config.branchPrefix, issue), readLeftovers = (folder) => worktreeLeftovers(defaultGit, folder), snapshot = () => readSnapshot(dir), checkout = ensureCheckout } = {}) {
@@ -304,6 +307,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo) };
       }
       // The implementer's worktree workspace joins the repository's agents project too, like every other role's.
+      common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, ...promptHashes(config, { handoverPreflight: run?.handoverExperiment?.arm === "preflight", stablePromptPrefix: run?.promptLayoutExperiment?.arm === "stable-prefix" }) });
       return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, project: agentProject(dir, snap?.repo ?? run.repo), ...(wt.blocked ? { blocked: wt.blocked } : {}) };
     },
     // A new agent is about to start in `built`'s existing worktree: reads what the folder holds (or takes `stored`, the

@@ -154,3 +154,22 @@ test("a turn with a negative or missing gap counts as unknown, an even count giv
   assert.equal(a.followupCacheBands.unknown.turns, 2);
   assert.equal(a.followupCacheBands.unknown.medianWrite, 6);
 });
+
+test("the report lists versions per arm, warns when the preflight text changes, and old records stay valid (AC-3, AC-4)", () => {
+  const treatment = { ...handoverAssignment("acme/project", 1), arm: "preflight" };
+  const layout = { ...layoutAssignment("acme/project", 1), arm: "control" };
+  const version = (preflight, commit = "abc1234") => ({ commit, version: "1.0.0", template: "t1", layout: "l1", preflight });
+  const same = [
+    makeRun("a", 1, 1, "implement", treatment, { promptLayoutExperiment: layout, experimentVersion: version("p1") }),
+    makeRun("b", 1, 2, "revise", treatment, { promptLayoutExperiment: layout }),
+  ];
+  const calm = handoverReport(same, [], [], { now: Date.parse(day(10)) });
+  assert.deepEqual(calm.warnings, []);
+  assert.deepEqual(calm.arms.preflight.versions, { commits: ["abc1234", "unknown"], templates: ["t1", "unknown"], layouts: ["l1", "unknown"], preflights: ["p1", "unknown"] });
+  const drifted = [...same, makeRun("c", 1, 3, "revise", treatment, { promptLayoutExperiment: layout, experimentVersion: version("p2", "def5678") })];
+  const report = handoverReport(drifted, [], [], { now: Date.parse(day(10)) });
+  assert.equal(report.warnings.length, 1);
+  assert.match(report.warnings[0], /preflight text.*2 preflight hashes \(p1, p2\)/);
+  assert.deepEqual(report.arms.preflight.versions.commits, ["abc1234", "def5678", "unknown"]);
+  assert.deepEqual(report.arms.control.versions.commits, []);
+});
