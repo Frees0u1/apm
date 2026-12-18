@@ -173,10 +173,10 @@ test("checkCaller: a non-maintainer, an APM role and another agent are refused; 
   assert.match(checkCaller(config, { login: "alice", role: "implementer" }, { agent: "a1" }).reason, /role implementer/);
   assert.match(checkCaller(config, { agentId: "self" }, { agent: "other" }).reason, /only itself/);
   assert.match(checkCaller(config, { agentId: "self" }, { noAgent: true }).reason, /itself/);
-  assert.deepEqual(checkCaller(config, { agentId: "self" }, {}), { agent: "self" });
-  assert.deepEqual(checkCaller(config, { agentId: "self" }, { agent: "self" }), { agent: "self" });
-  assert.deepEqual(checkCaller(config, { login: "alice" }, { agent: "a1" }), { agent: "a1" });
-  assert.deepEqual(checkCaller(config, { login: "alice" }, { noAgent: true }), { agent: null });
+  assert.deepEqual(checkCaller(config, { agentId: "self" }, {}), { agent: "self", maintainer: false });
+  assert.deepEqual(checkCaller(config, { agentId: "self", login: "alice" }, { agent: "self" }), { agent: "self", maintainer: true });
+  assert.deepEqual(checkCaller(config, { login: "alice" }, { agent: "a1" }), { agent: "a1", maintainer: true });
+  assert.deepEqual(checkCaller(config, { login: "alice" }, { noAgent: true }), { agent: null, maintainer: true });
   assert.match(checkCaller(config, { login: "alice" }, {}).reason, /--agent <id>, or --no-agent/);
   assert.match(checkCaller(config, { login: "alice" }, { agent: "a1", noAgent: true }).reason, /not both/);
 });
@@ -279,4 +279,50 @@ test("handbackCli: refusal exits 1 and records nothing, --check writes nothing, 
   assert.equal(ok.code, 0);
   assert.deepEqual(readWorks(s.dir).map((w) => [w.action, w.issue, w.pr, w.by, w.agent]), [["handback", 12, 30, "alice", agent.agentId]]);
   assert.match(ok.out[0], /recorded/);
+});
+
+test("handback: the verifier job queued by the request is admitted in the same tick, though the snapshot showed Manual (finding 1)", async (t) => {
+  const s = setup(t, { issues: [issue(12, ["PendingReview", "Manual"])], prs: [pr(30, 12, ["PendingReview", "Manual"])], verdict: true });
+  request(s, { agent: agentIn(s).agentId });
+  const t1 = await tick(s.engine);
+  assert.ok(t1.started.some((x) => x.job.role === "verifier" && x.job.pr === 30), JSON.stringify({ started: t1.started, refused: t1.refused }));
+  assert.ok(!readQueue(s.dir).some((q) => q.job.role === "verifier"), "the job left the queue because it started, not because it was refused");
+});
+
+test("handback: --no-agent on a Working issue APM worked on before still opens the card and sends no turn (finding 2)", async (t) => {
+  const s = setup(t, { issues: [issue(12, ["Working", "Manual"])], prs: [] });
+  const old = agentIn(s, { labels: { "apm.run": "old" } });
+  impl.bindAgent(s.state, 12, { agent: { kind: "memory", agentId: old.agentId }, provider: "claude", model: "opus", thinking: null, worktree: s.wt }, "create", T0);
+  request(s, { pr: null, agent: null });
+  await workStep(s.engine, s.snapshot);
+  const t1 = await tick(s.engine);
+  assert.deepEqual(t1.started.filter((x) => x.job.role === "implementer"), []);
+  assert.equal(decisions.openDecisions(s.dir).filter(isHandbackCard).length, 1);
+  assert.deepEqual(s.mem.sent.filter((m) => m.agentId === old.agentId), [], "the old session got no turn");
+});
+
+test("handback: --no-agent on a Working issue with a draft PR posts the event, so no orphan run is made (finding 3)", async (t) => {
+  const s = setup(t, { issues: [issue(12, ["Working", "Manual"])], prs: [pr(30, 12, ["Manual"], { isDraft: true })] });
+  request(s, { agent: null });
+  await workStep(s.engine, s.snapshot);
+  assert.deepEqual(impl.readBinding(s.state, 12).inbox.map((e) => e.kind), ["revise"]);
+  assert.equal(impl.readBinding(s.state, 12).pr, 30);
+  const t1 = await tick(s.engine);
+  assert.deepEqual(listRuns(s.dir).filter((r) => r.startedBy?.kind === "orphan"), []);
+  assert.equal(decisions.openDecisions(s.dir).filter(isHandbackCard).length, 1);
+  assert.deepEqual(t1.started.filter((x) => x.job.role === "implementer"), []);
+});
+
+test("handbackCheck: an agent session whose gh login is not a maintainer's can hand back only from the issue's own worktree (finding 4)", async (t) => {
+  const s = setup(t, manualItems());
+  const inside = agentIn(s);
+  const elsewhere = agentIn(s, { cwd: path.dirname(s.wt) });
+  const args = (a) => ({ target: 30, agent: a.agentId, caller: { login: null, agentId: a.agentId }, readInputs: () => ({ body: "", files: [], verification: [] }) });
+  assert.equal((await handbackCheck(s.engine, readGh(), args(inside))).ok, true);
+  const spoof = await handbackCheck(s.engine, readGh(), args(elsewhere));
+  assert.equal(spoof.ok, false);
+  assert.match(spoof.refused[0], /does not work in #12's worktree/);
+  // A maintainer's own gh login in an agent session needs no worktree match.
+  const own = await handbackCheck(s.engine, readGh(), { ...args(elsewhere), caller: { login: "alice", agentId: elsewhere.agentId } });
+  assert.equal(own.ok, true);
 });

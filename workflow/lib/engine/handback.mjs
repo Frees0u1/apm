@@ -19,7 +19,10 @@ const MINE = "mine";
 const MAX_SUGGESTED = 4;
 // Whether a binding was handed back by a maintainer (work handback): a session of theirs is bound, or the event waits.
 export const handedBack = (b) => b?.agent?.external === true || Boolean(b?.inbox?.some((e) => String(e.key).startsWith(HANDBACK_EVENT)));
-export const isHandbackCard =(d) => d.kind === "ask" && d.context?.role === HANDBACK_ROLE;
+// Whether a `work handback --no-agent` event waits and nobody was chosen yet: no external session, no approved replacement.
+// The maintainer's word is then needed even when APM worked on the issue before.
+export const handbackWaits = (b) => Boolean(b?.inbox?.some((e) => String(e.key).startsWith(HANDBACK_EVENT))) && b.agent?.external !== true && !b.replaceApproved;
+export const isHandbackCard = (d) => d.kind === "ask" && d.context?.role === HANDBACK_ROLE;
 export const handbackKey = (issue, firstEvent) => `ask:handback:issue-${issue}@${firstEvent}`;
 
 const firstLine = (text) => {
@@ -123,8 +126,8 @@ export async function holdForHandback(engine, b, prObj, events, now = engine.now
 // so in out.refused). Not for a PR or issue that is Manual (admit refuses those itself), nor without an open PR, except
 // for the event `work handback --no-agent` posts for a Working issue with no PR.
 export async function handbackHold(engine, snap, out, b, prObj, plan, now) {
-  if (!needsHandbackConsent(b, listRuns(engineState(engine)))) return false;
-  const noPr = plan.events.some((e) => String(e.key).startsWith(HANDBACK_EVENT));
+  const noPr = handbackWaits(b) && plan.events.some((e) => String(e.key).startsWith(HANDBACK_EVENT));
+  if (!noPr && !needsHandbackConsent(b, listRuns(engineState(engine)))) return false;
   // No snapshot: fail closed for a PR-bound binding (no card, no agent); the card opens once the snapshot shows the open PR.
   if (!snap) return Boolean(b.pr) || noPr;
   if ((!prObj && !noPr) || hasManualLabel(prObj) || hasManualLabel(snap.issues.find((i) => i.number === b.issue))) return false;
@@ -154,7 +157,7 @@ export function dismissHandbackCards(engine, snap, now = engine.now()) {
     const pr = d.ref?.pr ? snap.prs.find((p) => p.number === d.ref.pr) : null;
     if (d.ref?.pr && (!pr || hasManualLabel(pr))) return true;
     const b = readBinding(engine.state, d.ref.issue);
-    if (!needsHandbackConsent(b, runs)) return true; // consent stands (a start, a retry, a bound agent)
+    if (!needsHandbackConsent(b, runs) && !handbackWaits(b)) return true; // consent stands (a start, a retry, a bound agent)
     const waiting = new Set((b ? planTurn(b, pr?.headRefOid ?? null).events : []).map((e) => e.key));
     return !(d.context?.events ?? []).some((k) => waiting.has(k));
   }, "the handed-back events no longer wait, consent stands, or the work is Manual or closed", now);

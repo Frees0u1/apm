@@ -6,6 +6,7 @@ import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { readPrInputs } from "../prbody.mjs";
 import { verdictFor } from "../verdict.mjs";
 import { checkExternal, suggestAgents } from "./handback.mjs";
+import { defaultGit, findIssueWorktree, sameFolder } from "./worktrees.mjs";
 import { requestWork } from "./work.mjs";
 
 const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l?.name));
@@ -16,15 +17,18 @@ const firstLine = (e) => String(e?.message || e).split("\n")[0];
 export function checkCaller(config, { login = null, role = null, agentId = null }, { agent = null, noAgent = false } = {}) {
   if (agent && noAgent) return { reason: "name --agent <id> or --no-agent, not both" };
   if (role) return { reason: `a session with role ${role} cannot hand work back; only a maintainer or their own session can` };
+  const maintainer = Boolean(login) && (config.maintainers || []).includes(login);
   if (agentId) {
     if (noAgent) return { reason: "an agent session hands work back to itself: leave out --no-agent" };
     if (agent && agent !== agentId) return { reason: `an agent session can name only itself (${agentId}), not ${agent}` };
-  } else if (!login || !(config.maintainers || []).includes(login)) {
+  } else if (!maintainer) {
     return { reason: `${login ?? "the signed-in user"} is not a maintainer (${(config.maintainers || []).join(", ") || "none listed"})` };
   }
   const named = agent ?? (agentId || null);
   if (!named && !noAgent) return { reason: "name the agent that continues with --agent <id>, or --no-agent" };
-  return { agent: named };
+  // `maintainer: false` with an agent session: its gh login is not a maintainer's (the bot's), so handbackCheck also
+  // requires the session to work in the issue's own worktree.
+  return { agent: named, maintainer };
 }
 
 // The issue and PR a number names: { issue, pr } (pr is the open PR facts or null). A PR number resolves to its issue by
@@ -57,7 +61,7 @@ function plan({ issue, pr }, verdict, agent) {
   if (pr && verdict === "fail") actions.push(`drop the verifier fail on PR #${pr.number}'s head and queue one verifier job for the same head`);
   if (pr && !pr.isDraft && !(issue.labels.includes("PendingReview") && pr.labels.includes("PendingReview"))) actions.push(`set PendingReview on #${issue.number} and PR #${pr.number}`);
   if (pr?.isDraft) actions.push(`PR #${pr.number} is a draft: no state change`);
-  if (!pr && issue.labels.includes("Working")) actions.push(agent ? `send agent ${agent} an implement turn for #${issue.number}` : `a decision card asks the maintainer who takes #${issue.number} (no agent starts by itself)`);
+  if ((!pr || pr.isDraft) && issue.labels.includes("Working")) actions.push(agent ? `send agent ${agent} a ${pr ? "revise" : "implement"} turn for #${issue.number}` : `a decision card asks the maintainer who takes #${issue.number} (no agent starts by itself)`);
   if (hasManualLabel({ labels: issue.labels }) || hasManualLabel(pr)) actions.push("remove Manual from the issue and its PR");
   return actions;
 }
@@ -90,7 +94,9 @@ export async function handbackCheck(engine, gh, { target, agent = null, noAgent 
   if (who.agent) {
     const checked = await checkExternal(engine, who.agent, issue.number);
     if (checked.reason) out.refused.push(checked.reason);
-    else out.agent = who.agent;
+    else if (caller.agentId && !who.maintainer && !sameFolder(checked.view.handle?.cwd, findIssueWorktree(engine.git ?? defaultGit, config.root, config.branchPrefix, issue.number)?.path)) {
+      out.refused.push(`agent ${who.agent} does not work in #${issue.number}'s worktree, and ${caller.login ?? "its gh login"} is not a maintainer: only the session of the issue's own worktree can hand it back`);
+    } else out.agent = who.agent;
   }
   if (pr) {
     try {
@@ -137,7 +143,7 @@ export async function handbackCli({ target: raw, flag, option, fail, ctx, dirOf,
   const { config, gh } = ctx();
   const dir = dirOf(config);
   const agentId = env.PASEO_AGENT_ID || null;
-  const who = agentId ? null : login();
+  const who = login();
   const paseo = await connectPaseo();
   let r;
   try {

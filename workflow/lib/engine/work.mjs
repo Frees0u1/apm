@@ -371,8 +371,10 @@ async function handback(engine, snap, req, { rateLimited }) {
       gh.setState(issue, STATES, "PendingReview"); // lifecycle: work-handback
       gh.setState(prObj.number, STATES, "PendingReview"); // lifecycle: work-handback-pr
     }
-  } else if (labels.includes("Working")) {
-    postEvent(state, issue, { key: `${HANDBACK_EVENT}${issue}`, kind: "implement", source: "maintainer", pr: null, text: `${req.by} handed #${issue} back: continue from the issue's current GitHub state.` }, now);
+  }
+  // Work the PR hand-over does not move on (no PR, or a draft) gets a turn for the agent; with no agent the event waits for the card.
+  if (labels.includes("Working") && (!prObj || prObj.isDraft)) {
+    postEvent(state, issue, { key: `${HANDBACK_EVENT}${issue}`, kind: prObj ? "revise" : "implement", source: "maintainer", pr: prObj?.number ?? null, text: `${req.by} handed #${issue} back: continue from the issue's current GitHub state.` }, now);
   }
   for (const [n, item] of [[issue, issueObj], [prObj?.number, prObj]]) {
     if (!n || !hasManualLabel(item)) continue;
@@ -381,6 +383,8 @@ async function handback(engine, snap, req, { rateLimited }) {
     } catch (e) {
       if (!MANUAL_GONE.test(firstLine(e))) throw e;
     }
+    // The tick's snapshot shows it too: the steps below it (the queued verifier job, the turns) must not meet a stale Manual.
+    item.labels = item.labels.filter((l) => (typeof l === "string" ? l : l?.name) !== "Manual");
   }
   if (!gh.issueItems(issue).some((c) => (c.body || "").includes(`handback:${req.at}`))) {
     gh.comment(issue, `${marker("handback")}\nhanded back to APM by ${req.by}${req.agent ? `; agent ${req.agent} is the implementer` : "; no agent named, a card will ask who takes the work"} (handback:${req.at})`);
