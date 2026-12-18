@@ -119,10 +119,10 @@ export function memoryBackend({ kind = "memory" } = {}) {
     },
     byRun,
     // An agent that no run record names, as the daemon would list it: labels, status, cwd and workspace.
-    plantAgent({ labels = {}, status = "idle", cwd = null, workspaceId = null, archived = false, provider = null, model = null, metadata = {} }) {
+    plantAgent({ labels = {}, status = "idle", cwd = null, workspaceId = null, archived = false, provider = null, model = null, metadata = {}, modeId = null }) {
       const agentId = `mem-${++seq}`;
       const handle = { kind, agentId, workspaceId, cwd };
-      agents.set(agentId, { handle, spec: {}, launch: null, provider, model, metadata: { ...metadata }, labels: { ...labels }, idempotencyKey: null, status, pendingPermissions: 0, requests: [], archived, turns: [], modeId: null });
+      agents.set(agentId, { handle, spec: {}, launch: null, provider, model, metadata: { ...metadata }, labels: { ...labels }, idempotencyKey: null, status, pendingPermissions: 0, requests: [], archived, turns: [], modeId });
       return handle;
     },
     plantWorkspace(w) {

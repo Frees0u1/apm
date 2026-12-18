@@ -5,6 +5,7 @@
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, marker } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
+import { apmProviderId, BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { allDecisions, dismissDecisions, markApplied, markStep, readDecision, reopenDecision, requestDecision } from "./decisions.mjs";
 import { approveReplacement, bindAgent, dropStale, eventFromJob, listBindings, planTurn, postEvent, readBinding, sourceOf } from "./implementers.mjs";
 import { defaultGit, findIssueWorktree, inside, listWorktrees, sameFolder } from "./worktrees.mjs";
@@ -32,7 +33,8 @@ export function needsHandbackConsent(b, runs = []) {
   return !runs.some((r) => r.role === "implementer" && r.ref?.issue === b.issue && hasHandle(r.backend));
 }
 
-const isApmAgent = (a) => Boolean(a.labels?.["apm.run"] || a.metadata?.["apm.run"]);
+// An agent APM started: a run's agent (apm.run) or the supervisor's (apm.role, apm.repo), in labels or metadata.
+const isApmAgent = (a) => ["apm.run", "apm.role", "apm.repo"].some((k) => a.labels?.[k] || a.metadata?.[k]);
 const backendOf = (engine) => engine.backends?.[engine.launcher?.backend];
 const gitOf = (engine) => engine.git ?? defaultGit;
 
@@ -67,7 +69,7 @@ export async function checkExternal(engine, agentId, issue) {
   }
   if (!view) return { reason: `agent ${agentId} was not found` };
   if (view.archived) return { reason: `agent ${agentId} is archived` };
-  if (isApmAgent(view)) return { reason: `agent ${agentId} was started by APM (it carries an apm.run label)` };
+  if (isApmAgent(view)) return { reason: `agent ${agentId} was started by APM (it carries an apm.* label or metadata)` };
   const cwd = view.handle?.cwd ?? null;
   let trees = [];
   try {
@@ -77,10 +79,14 @@ export async function checkExternal(engine, agentId, issue) {
   }
   if (!cwd || !(inside(cwd, engine.config.root) || trees.some((t) => !t.prunable && inside(cwd, t.path)))) return { reason: `agent ${agentId} works outside this repository (${cwd ?? "no folder"})` };
   const allowed = roleProviders(engine.config, "implementer").map((t) => parseTarget(t).provider);
-  if (!view.provider || !allowed.includes(parseTarget(view.provider).provider)) return { reason: `agent ${agentId} runs ${view.provider ?? "an unknown provider"}, which the active profile does not use for implementers (${allowed.join(", ")})` };
+  // Paseo names some providers differently from APM (antigravity is agy): the check and the pin use the APM id.
+  const provider = view.provider ? apmProviderId(view.provider) : null;
+  if (!provider || !allowed.includes(provider)) return { reason: `agent ${agentId} runs ${view.provider ?? "an unknown provider"}, which the active profile does not use for implementers (${allowed.join(", ")})` };
+  if (providerFor(provider)?.launchOptions) return { reason: `agent ${agentId} runs ${provider}, whose sandbox is set when a session is created: the engine cannot confirm the sandbox of a session it did not create` };
+  if (BYPASS_MODES.has(view.modeId)) return { reason: `agent ${agentId} is in the bypass mode ${view.modeId}: switch it to a mode that asks for approval first` };
   const other = listBindings(engine.state).find((x) => x.agent?.agentId === agentId && x.issue !== issue);
   if (other) return { reason: `agent ${agentId} is already the implementer of #${other.issue}` };
-  return { view };
+  return { view: { ...view, provider } };
 }
 
 // Opens the card for the waiting events (once per issue while one is open). Returns the decision.
@@ -165,6 +171,13 @@ export async function applyHandbackAnswer(engine, gh, d, o, now) {
       reopenDecision(st, d.id, checked.reason, now);
       return;
     }
+    // Bound before the comment: a refusal on a retry never leaves a comment that says the agent became the implementer.
+    const { view } = checked;
+    bindAgent(engine.state, issue, {
+      agent: { kind: backendOf(engine).kind, agentId: view.handle.agentId, sessionKey: view.sessionKey ?? null, ...(view.handle.workspaceId ? { workspaceId: view.handle.workspaceId } : {}), external: true, launch: null },
+      provider: view.provider, model: view.model ?? null, thinking: null, worktree: view.handle.cwd, pr: d.context.pr ?? null,
+    }, "external", now);
+    markStep(st, d.id, "bind", now);
   }
   if (!done.has("comment")) {
     const note = d.answer.note ? `\n\n> ${String(d.answer.note).trim().replace(/\n/g, "\n> ")}` : "";
@@ -186,14 +199,6 @@ export async function applyHandbackAnswer(engine, gh, d, o, now) {
   } else if (o.id === "new" && !steps.has("approve")) {
     approveReplacement(engine.state, issue, by, now);
     markStep(st, d.id, "approve", now);
-  } else if (external && !steps.has("bind")) {
-    const { view } = checked;
-    const backend = backendOf(engine);
-    bindAgent(engine.state, issue, {
-      agent: { kind: backend.kind, agentId: view.handle.agentId, sessionKey: view.sessionKey ?? null, ...(view.handle.workspaceId ? { workspaceId: view.handle.workspaceId } : {}), external: true, launch: null },
-      provider: view.provider, model: view.model ?? null, thinking: null, worktree: view.handle.cwd, pr: d.context.pr ?? null,
-    }, "external", now);
-    markStep(st, d.id, "bind", now);
   }
   markApplied(st, d.id, o.id, now);
 }

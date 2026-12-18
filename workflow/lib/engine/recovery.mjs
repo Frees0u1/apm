@@ -668,6 +668,7 @@ export async function liveSession(engine, b, backend) {
   }
   // A session APM did not create takes a turn only in the issue's own linked worktree, where its folder is today.
   const foreign = b.agent.external === true ? externalUnusable(engine.git ?? defaultGit, engine.config.root, engine.config.branchPrefix, b.issue, agent.handle?.cwd) : null;
+  if (!foreign && b.agent.external === true && BYPASS_MODES.has(agent.modeId)) return { why: `its session is in the bypass mode ${agent.modeId}` };
   return foreign ? { why: foreign } : { agent };
 }
 

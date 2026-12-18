@@ -14,6 +14,7 @@ import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { retryStall } from "../workflow/lib/engine/stalled.mjs";
 import { handbackHold, holdForHandback, needsHandbackConsent } from "../workflow/lib/engine/handback.mjs";
 import { applyHandbackAnswer, isHandbackCard } from "../workflow/lib/engine/handback.mjs";
+import { liveSession } from "../workflow/lib/engine/recovery.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { planItem } from "./plan-helper.mjs";
@@ -306,11 +307,14 @@ test("handback: each invalid agent binds nothing, reopens the card with the reas
   const apmLabel = own(s.mem, { cwd: s.wt, labels: { "apm.run": "r1" } });
   const apmMeta = own(s.mem, { cwd: s.wt, metadata: { "apm.run": "r1" } });
   const taken = own(s.mem, { cwd: s.wt });
+  const supervisor = own(s.mem, { cwd: s.root, labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, metadata: { "apm.role": "supervisor" } });
+  const bypass = own(s.mem, { cwd: s.wt, modeId: "bypassPermissions" });
   impl.bindAgent(s.state, 99, { agent: { kind: "memory", agentId: taken.agentId }, provider: "claude", model: null }, "create", T0);
   await tick(s.engine);
   const cases = [
     ["mem-nope", /not found/], [archived.agentId, /archived/], [outside.agentId, /outside this repository/], [foreign.agentId, /does not use for implementers/],
     [apmLabel.agentId, /started by APM/], [apmMeta.agentId, /started by APM/], [taken.agentId, /already the implementer of #99/],
+    [supervisor.agentId, /started by APM/], [bypass.agentId, /bypass mode bypassPermissions/],
   ];
   for (const [id, reason] of cases) {
     const { d } = await answerMine(s, id);
@@ -322,6 +326,43 @@ test("handback: each invalid agent binds nothing, reopens the card with the reas
     assert.match(shown.question, /\nLast answer refused: /);
     assert.match(shown.question, reason);
   }
+});
+
+test("handback: Paseo's provider id maps to the APM id; a provider with create-time options is refused", async (t) => {
+  const s = ownSetup(t);
+  s.engine.config = { ...s.engine.config, dispatch: { ...s.engine.config.dispatch, roles: { implementer: ["agy", "codex"] } } };
+  const agy = own(s.mem, { cwd: s.wt, provider: "antigravity" });
+  const codex = own(s.mem, { cwd: s.wt, provider: "codex" });
+  await tick(s.engine);
+  const refused = await answerMine(s, codex.agentId);
+  assert.match(decisions.readDecision(s.dir, refused.d.id).voided.reason, /sandbox of a session it did not create/);
+  await answerMine(s, agy.agentId);
+  const b = impl.readBinding(s.state, 12);
+  assert.equal(b.agent.agentId, agy.agentId);
+  assert.equal(b.provider, "agy", "the pin is the APM id");
+});
+
+test("handback: a bound external session that moves into a bypass mode gets no turn", async (t) => {
+  const s = ownSetup(t);
+  const agent = own(s.mem, { cwd: s.wt });
+  await tick(s.engine);
+  await answerMine(s, agent.agentId);
+  s.mem.agents.get(agent.agentId).modeId = "bypassPermissions";
+  const live = await liveSession(s.engine, impl.readBinding(s.state, 12), s.mem);
+  assert.match(live.why, /bypass mode bypassPermissions/);
+  assert.equal(live.agent, undefined);
+});
+
+test("handback: a refused answer leaves no decision comment on the issue", async (t) => {
+  const s = ownSetup(t);
+  await tick(s.engine);
+  const [d] = cards(s.dir);
+  decisions.decide(s.dir, d.id, "mine", { by: "alice", note: "mem-nope" });
+  const posted = [];
+  const answered = decisions.readDecision(s.dir, d.id);
+  await applyHandbackAnswer(s.engine, { issueItems: () => [], comment: (n, body) => posted.push(body), gh: () => "" }, answered, answered.options.find((o) => o.id === "mine"), T0);
+  assert.deepEqual(posted, []);
+  assert.equal(decisions.readDecision(s.dir, d.id).status, "open");
 });
 
 test("handback: a bound external session in the primary checkout or a foreign folder gets no turn (AC-3)", async (t) => {
