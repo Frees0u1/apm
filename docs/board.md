@@ -162,7 +162,7 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
 - **Agents revising** wins whenever automated work is active or queued, CI failed, a merge conflict exists, verification failed, or a managed PR has pending CI or no verdict outside the merge queue.
 - **Merging** applies when the PR is in `mergeQueue.prs` for its current head (without engine queue data, an approved non-failing PR falls back to Merging).
 - **To review** applies when maintainer approval or design acceptance is the next action (green checks, no conflict, passing verdict when enabled, no active/queued work).
-- Drafts, `Blocked`, and accepted designs keep their columns. A PR whose branch or `Closes #n` links to a `Blocked` issue stays in **Working** with a **Waiting on maintainer** chip.
+- Drafts, `Blocked`, and accepted designs keep their columns. A design draft with active or queued agent work (a live run, a turn, a queued job or a queued item) shows in **Agents revising**, not in **To review**, whatever its state label is. A verifier alone does not move it. A PR whose branch or `Closes #n` links to a `Blocked` issue stays in **Working** with a **Waiting on maintainer** chip.
 
 **Verifier chips and No-verdict confirmation.** Code reviews show **Verifier** (**Pass**, **Fail**, **None**) and checks (**Passed**, **Failed**, **Running**) with icon and word. Approving a code PR with **No verdict** shows a warning confirmation ("No verifier verdict for this commit", short SHA, **Cancel**, **Approve anyway**).
 

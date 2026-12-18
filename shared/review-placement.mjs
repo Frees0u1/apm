@@ -50,13 +50,49 @@ function queueReason(entry, checks) {
   return "Merging";
 }
 
+// Active or queued agent rework for a PR: a live non-verifier run, a binding turn, a queued
+// non-verifier job or a queued inbox item. `rework` is the reason text, or null. Verifier
+// activity is reported separately and never counts as rework.
+function detectRework(engine, pr, issues) {
+  const matchingRuns = (engine?.runs ?? []).filter((r) => LIVE_RUN_STATES.has(r.state) && matchesPrOrIssue(r.ref, pr, issues));
+  const reworkRun = matchingRuns.find((r) => r.role !== "verifier") ?? null;
+  const verifierLive = matchingRuns.some((r) => r.role === "verifier");
+
+  const queued = (engine?.queued ?? []).map((j) => j?.job ?? j);
+  const matchingQueued = queued.filter((j) => matchesPrOrIssue(j, pr, issues));
+  const reworkQueued = matchingQueued.find((j) => j.role !== "verifier") ?? null;
+  const verifierQueued = matchingQueued.some((j) => j.role === "verifier");
+
+  const binding = engine?.binding ?? null;
+  const queuedInbox = binding?.inbox?.length ? binding.inbox[0] : null;
+
+  let rework = null;
+  if (reworkRun) {
+    rework = reworkRun.role === "reviewer" ? "Reviewing" : "Agent revising";
+  } else if (binding?.turn) {
+    rework = "Agent revising";
+  } else if (reworkQueued) {
+    rework = reworkQueued.phase === "ci-fix" ? "CI fix queued"
+      : reworkQueued.phase === "sync-main" ? "Sync queued"
+      : reworkQueued.role === "reviewer" ? "Review queued"
+      : "Fix queued";
+  } else if (queuedInbox) {
+    rework = queuedInbox.kind === "ci-fix" ? "CI fix queued"
+      : queuedInbox.kind === "sync-main" ? "Sync queued"
+      : queuedInbox.kind === "review-fix" ? "Review fix queued"
+      : "Fix queued";
+  }
+  return { rework, verifierLive, verifierQueued };
+}
+
 /**
  * Classify an open PR into its Reviews column, section, next-action reason,
  * readiness for maintainer review, and merge-queue membership.
  *
  * Precedence (when sources disagree):
  * 1. Head-SHA staleness guard: mergeQueue entries only apply when their head matches headSha.
- * 2. Drafts: design drafts awaiting acceptance -> To review; other drafts -> Agents revising.
+ * 2. Drafts: active or queued agent rework -> Agents revising; else design drafts awaiting
+ *    acceptance -> To review; other drafts -> Agents revising.
  * 3. Blocked: Blocked state -> Agents revising (Needs you is independent).
  * 4. Automated work / failures (managed non-manual PRs): live/queued runs, binding turn/inbox,
  *    open reviewer gate, red CI, merge conflict, verifier failure -> Agents revising (wins over
@@ -97,9 +133,12 @@ export function placePrReview(input) {
     verifying,
   });
 
-  // 1. Draft PRs: design drafts awaiting acceptance stay actionable in To review.
+  // 1. Draft PRs: design drafts awaiting acceptance stay actionable in To review,
+  // unless an agent is revising them (live run, binding turn, queued job or inbox item).
   if (isDraft) {
     if (isBlocked) return result("working", "Blocked");
+    const draftRework = detectRework(engine, pr, issues).rework;
+    if (draftRework) return result("revise", draftRework);
     const awaitingDesign = states.includes(DESIGN_STATE) || states.includes(REVIEW_STATE) || phase === "design-review";
     if (awaitingDesign) return result("review", "Design review", { readyForReview: true });
     return result("working", "Designing");
@@ -130,42 +169,11 @@ export function placePrReview(input) {
   ) ?? null;
 
   // 4. Active or queued automated work wins over PendingReview and over a current approval.
-  const runs = engine?.runs ?? [];
-  const matchingRuns = runs.filter((r) => LIVE_RUN_STATES.has(r.state) && matchesPrOrIssue(r.ref, pr, issues));
-  const reworkRun = matchingRuns.find((r) => r.role !== "verifier") ?? null;
-  const verifierLive = matchingRuns.some((r) => r.role === "verifier");
-
-  const queued = (engine?.queued ?? []).map((j) => j?.job ?? j);
-  const matchingQueued = queued.filter((j) => matchesPrOrIssue(j, pr, issues));
-  const reworkQueued = matchingQueued.find((j) => j.role !== "verifier") ?? null;
-  const verifierQueued = matchingQueued.some((j) => j.role === "verifier");
-
-  const binding = engine?.binding ?? null;
-  const hasBindingTurn = Boolean(binding?.turn);
-  const queuedInbox = binding?.inbox?.length ? binding.inbox[0] : null;
+  const { rework, verifierLive, verifierQueued } = detectRework(engine, pr, issues);
   const hasReviewGate = reviewerGateActive(engine?.review);
 
   // Active rework (implementer or reviewer) always takes precedence.
-  if (reworkRun) {
-    return result("revise", reworkRun.role === "reviewer" ? "Reviewing" : "Agent revising");
-  }
-  if (hasBindingTurn) {
-    return result("revise", "Agent revising");
-  }
-  if (reworkQueued) {
-    const why = reworkQueued.phase === "ci-fix" ? "CI fix queued"
-      : reworkQueued.phase === "sync-main" ? "Sync queued"
-      : reworkQueued.role === "reviewer" ? "Review queued"
-      : "Fix queued";
-    return result("revise", why);
-  }
-  if (queuedInbox) {
-    const why = queuedInbox.kind === "ci-fix" ? "CI fix queued"
-      : queuedInbox.kind === "sync-main" ? "Sync queued"
-      : queuedInbox.kind === "review-fix" ? "Review fix queued"
-      : "Fix queued";
-    return result("revise", why);
-  }
+  if (rework) return result("revise", rework);
   if (hasReviewGate) {
     return result("revise", "Review findings pending");
   }
