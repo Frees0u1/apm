@@ -15,14 +15,17 @@ const empty = () => ({
   handoverRevises: 0, firstPass: 0, firstVerdicts: 0, mergeHours: 0, completeCostPrs: 0, completeCostUsd: 0,
   measuredCacheTurns: 0, firstWriteTokens: 0, firstReadTokens: 0,
   measuredFollowupCacheTurns: 0, followupWriteTokens: 0, followupReadTokens: 0,
-  samples: { initial: bandLists(), followup: bandLists() },
+  samples: { initial: bandLists(), followup: bandLists(), initialSession: bandLists(SESSION_BANDS), followupSession: bandLists(SESSION_BANDS) },
 });
 const BANDS = ["<1h", ">=1h", "unknown"];
-function bandLists() {
-  return Object.fromEntries(BANDS.map((band) => [band, { writes: [], reads: [] }]));
+const SESSION_BANDS = ["<5m", "5m-1h", ">=1h", "none"];
+function bandLists(bands = BANDS) {
+  return Object.fromEntries(bands.map((band) => [band, { writes: [], reads: [] }]));
 }
 // Same rules as the gap groups in scripts/context-experiment.mjs.
 const bandOf = (gap) => !Number.isFinite(gap) || gap < 0 ? "unknown" : gap < 3600 ? "<1h" : ">=1h";
+// Analysis stratum only: time since another session last sent a request. It does not predict a cache hit.
+const sessionBandOf = (s) => !Number.isFinite(s) || s < 0 ? "none" : s < 300 ? "<5m" : s < 3600 ? "5m-1h" : ">=1h";
 const ratio = (n, d) => d ? n / d : null;
 const mean = (xs) => xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null;
 const median = (xs) => {
@@ -30,12 +33,11 @@ const median = (xs) => {
   const s = [...xs].sort((a, b) => a - b), mid = s.length >> 1;
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 };
-const addSample = (lists, u) => {
-  const band = lists[bandOf(u.gapSeconds)];
-  band.writes.push(u.firstWrite);
-  band.reads.push(u.firstRead);
+const addSample = (lists, u, band = bandOf(u.gapSeconds)) => {
+  lists[band].writes.push(u.firstWrite);
+  lists[band].reads.push(u.firstRead);
 };
-const bandSummary = (lists) => Object.fromEntries(BANDS.map((band) => {
+const bandSummary = (lists, bands = BANDS) => Object.fromEntries(bands.map((band) => {
   const { writes, reads } = lists[band];
   return [band, {
     turns: writes.length, meanWrite: mean(writes), medianWrite: median(writes),
@@ -74,6 +76,8 @@ const summarize = (group) => Object.fromEntries(Object.entries(group).map(([arm,
   ...a,
   initialCacheBands: bandSummary(samples.initial),
   followupCacheBands: bandSummary(samples.followup),
+  initialSessionBands: bandSummary(samples.initialSession, SESSION_BANDS),
+  followupSessionBands: bandSummary(samples.followupSession, SESSION_BANDS),
   medianFirstWriteTokens: median(allOf(samples.initial, "writes")),
   medianFirstReadTokens: median(allOf(samples.initial, "reads")),
   medianFollowupWriteTokens: median(allOf(samples.followup, "writes")),
@@ -192,8 +196,14 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
       counts.measuredFollowupCacheTurns += followupCache.length;
       counts.followupWriteTokens += followupWrite;
       counts.followupReadTokens += followupRead;
-      if (initialCache) addSample(counts.samples.initial, initialCache);
-      for (const u of followupCache) addSample(counts.samples.followup, u);
+      if (initialCache) {
+        addSample(counts.samples.initial, initialCache);
+        addSample(counts.samples.initialSession, initialCache, sessionBandOf(initialCache.otherSessionSeconds));
+      }
+      for (const u of followupCache) {
+        addSample(counts.samples.followup, u);
+        addSample(counts.samples.followupSession, u, sessionBandOf(u.otherSessionSeconds));
+      }
       if (!merged) continue;
       counts.merged++;
       counts.mergeHours += (merge.at - time(first)) / 36e5;
