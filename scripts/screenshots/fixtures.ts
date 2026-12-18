@@ -1,7 +1,7 @@
 // What the board shows in a screenshot: a small, fixed set of cards, checked against the real contracts so the data
 // cannot drift from what the server sends.
 import { acceptDesign, approvePr, requestChangesPr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
-// The GitHub group of Settings → Board. Method names are strings, so a --ref run still builds against a base without the RPC.
+// The GitHub group of Settings. Method names are strings, so a --ref run still builds against a base without the RPC.
 const GH_ACCOUNTS = "apm.gh.accounts";
 import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts";
 import { inboxItems } from "../../shared/panel.ts";
@@ -70,7 +70,7 @@ function statsFixture() {
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
 // login (the gh login read never answers, the board reads do), login-slow (it answers after LOGIN_DELAY_MS), quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both),
-// gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings → Board; use with --views settings).
+// gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
 export const LOGIN_DELAY_MS = 3000;
 export const REPO2 = "acme/docs-site";

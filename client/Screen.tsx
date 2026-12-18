@@ -126,6 +126,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [view, setView] = useState<BoardView>("reviews");
   // Settings (host preferences) and the APM configuration page of the selected repository replace the view while open (docs/design.md 9.1): null when closed.
   const [panel, setPanel] = useState<"settings" | "apm-config" | null>(null);
+  const rememberApmOpener = useFocusReturn(panel === "apm-config"); // Back from the APM configuration page refocuses the Profile row or Change button
   const settingsOpen = panel === "settings";
   const closeSettings = () => setPanel(null);
   // Unsaved profile edits on the configuration page: every way off the page goes through `guard`, which asks first.
@@ -272,7 +273,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
             : view === "tasks" ? <TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
-            : view === "apm" ? <ApmView repo={repo} onSettings={() => setPanel("apm-config")} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
+            : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
             : <ReviewBoard key={repo} q={prs} openAgent={openAgent} />}
           </Animated.View>
           </OpenNeedsContext.Provider>
@@ -1387,8 +1388,7 @@ function SettingsView({ data, onRetry, repo, onStats }: { data: ConfigData; onRe
   const pad = compact ? space[3] : space[6];
   // About and the Live updates flow (docs/design.md 2.4.2) replace the form while open; it stays mounted, so a draft survives. Back returns focus to the opener.
   const [about, setAbout] = useState(false); const [live, setLive] = useState(false);
-  const away = about || live;
-  const remember = useFocusReturn(away);
+  const away = about || live; const remember = useFocusReturn(away);
   return (
     <View style={{ flex: 1 }}>
       {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} /></View> : null}

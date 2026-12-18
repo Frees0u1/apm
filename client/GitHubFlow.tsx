@@ -9,7 +9,7 @@ import type { ConfigData } from "./login";
 import { Btn, GhBanner, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, useUi } from "./kit";
 import { optical, radius, space, type } from "./tokens";
 
-// The GitHub group of Settings → Board (docs/design.md 2.4.2): the detected account by default, a choice only when there is one, and
+// The GitHub group of Settings (docs/design.md 2.4.2): the detected account by default, a choice only when there is one, and
 // sign-in and repair beside the connection status. The draft values live in the Board form; Save checks them against the repositories.
 export function GitHubGroup(p: {
   data: ConfigData; ghUser: string; ghPath: string; gen: number; errors: { ghUser?: string; ghPath?: string };

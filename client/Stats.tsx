@@ -10,6 +10,7 @@ import {
   type AgentStats, type DeliveryStats, type PermissionFlow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
 import { useUserRefresh } from "./refresh";
+import { useFocusReturn } from "./useFocusReturn";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format";
 import { Banner, Btn, Empty, InlineError, MONO, msg, SettingInput, Segmented, Skeleton, TABULAR, useUi } from "./kit";
@@ -51,6 +52,8 @@ const WINDOW_OPTIONS: { value: StatsWindow; label: string }[] = [
 export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: StatsWindow): void }) {
   const { c, compact } = useUi();
   const [choosing, setChoosing] = useState(false);
+  // Opening the editor replaces the Choose checkout button; closing it returns focus to the button.
+  const remember = useFocusReturn(choosing);
   const fetch = useRpc(agentStats);
   const repo = p.repo;
   const q = useQuery({
@@ -78,7 +81,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
     content = (
       <Empty title={`No checkout of ${repo} on this host`}
         text={`Agent statistics come from the agent transcripts on the machine that ran the agents. Open a checkout of ${repo} as a Paseo workspace on this host, or choose its path.`}>
-        {choosing ? null : <Btn kind="secondary" label="Choose checkout" a11y="Choose checkout" onPress={() => setChoosing(true)} />}
+        {choosing ? null : <Btn kind="secondary" label="Choose checkout" a11y="Choose checkout" onPress={() => { remember(); setChoosing(true); }} />}
       </Empty>
     );
   } else {
@@ -131,7 +134,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
               <Text aria-live="polite" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{updating ? "Updating…" : `Updated ${age(shown!.computedAt)} ago`}</Text>
             ) : null}
           </View>
-          <CheckoutRow repo={repo} editing={choosing} onEditing={setChoosing} />
+          <CheckoutRow repo={repo} editing={choosing} onEditing={(on) => { if (on) remember(); setChoosing(on); }} />
           {content}
         </View>
       </ScrollView>
@@ -429,7 +432,7 @@ function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: bool
       </View>
       {editing ? (
         <View style={{ gap: space[2] }}>
-          <SettingInput label={`Checkout path of ${repo}`} value={text} resetKey={repo} placeholder="Found automatically" mono invalid={!!error} onChangeText={(t) => { setText(t); setError(null); }} />
+          <SettingInput label={`Checkout path of ${repo}`} value={text} resetKey={repo} placeholder="Found automatically" mono autoFocus invalid={!!error} onChangeText={(t) => { setText(t); setError(null); }} />
           {error ? <InlineError text={error} /> : null}
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexWrap: "wrap" }}>
             <Btn kind="accent" label={busy ? "Saving" : "Save"} a11y="Save the checkout path" disabled={busy || store.status !== "ready" || !text.trim()} onPress={() => void save(text)} />
