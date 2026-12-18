@@ -13,8 +13,8 @@ The offline script in [the guide](../../docs/development.md#measuring-claude-imp
 
 With `handoverPreflight: true`, a stable hash of the experiment's salt, repository and issue assigns the issue to control or preflight. In the preflight arm, the launcher adds the preflight on implementation turns and turns carrying reviewer findings, including when a conflict or CI failure supplies the turn's phase. Before returning `awaiting-approval`, the implementer runs the existing PR artifact and corrections checks and reconciles the current head, self-review range and local test evidence. For reviewer findings, the implementer uses the findings already read to check that each has a row in the PR body. The implementer addresses omissions in the same turn and records checks it cannot run. The verifier still judges the handover. Each experimental turn records its assignment and any verifier run IDs in its inbox.
 
-- `node scripts/context-experiment.mjs handover [--since DATE] [--json]` uses the registry's first started implementation for enrollment. An issue already running when the experiment starts does not enter the comparison. Each issue has seven days from that first start, with pending and mixed-assignment issues counted separately. The overall results and the breakdown by initial profile, provider, model and effort use the same eligibility rules.
-- The primary measure is turns per eligible issue that carry a verifier failure whose summary mentions self-review, corrections, checks or handover artifacts. The classifier is an approximation and also counts work bundled into a CI fix or branch sync. The report counts all revise-phase turns separately. It uses the first definitive verifier outcome that the engine has not marked as a head mismatch. It also reports merges recorded by the engine within seven days and mean start-to-merge hours.
+- `node scripts/context-experiment.mjs handover [--since DATE] [--json]` uses the registry's first started implementation for enrollment. An issue already running when the experiment starts does not enter the comparison. Each issue has 48 hours from that first start, with pending and mixed-assignment issues counted separately. The overall results and the breakdown by initial profile, provider, model and effort use the same eligibility rules.
+- The primary measure is turns per eligible issue that carry a verifier failure whose summary mentions self-review, corrections, checks or handover artifacts. The classifier is an approximation and also counts work bundled into a CI fix or branch sync. The report counts all revise-phase turns separately. It uses the first definitive verifier outcome that the engine has not marked as a head mismatch. It also reports merges recorded by the engine within 48 hours and mean start-to-merge hours.
 - API-equivalent implementer cost per merged PR uses PRs with priced usage for every started implementation turn up to merge. The report shows that coverage separately. Unsupported models and providers, incomplete usage and missing transcripts leave that PR out of the cost mean. Verifier cost and subscription billing are outside this measure. Keep the registry, events and transcripts until the report runs.
 
 ## Prompt layout
@@ -37,7 +37,7 @@ The handover report shows each assignment on its own and the four combinations f
 |---|---|
 | Source | handover-revise counts per issue in the local run records, all enrolled issues, counted as if each had its full follow-up |
 | Date | 2026-12-18 |
-| Issues | 58 (no issue was mature yet, so follow-up is truncated and σ may be low) |
+| Issues | 58 (no issue was mature yet, so follow-up is truncated and σ may be low; every issue was counted over all its recorded turns, whatever the follow-up window) |
 | σ, pooled within cells | 0.494 handover revises per issue (σ² = 0.2439) |
 | Observed mean | 0.31 pooled over all issues; 0.48 with the handover flow as before, 0.18 with the preflight |
 | α, two-sided | 0.05 (z = 1.96) |
@@ -55,6 +55,6 @@ The target is the larger of 20 and this number, so 22. Δ is large next to the o
 - At the target, the maintainer picks one: (a) continue to a new, larger target recorded here: the final test then uses α = 0.0294 (`|z| > 2.18`) for two looks, so continuing does not raise the false-positive rate above 5%; (b) stop with a null result; (c) stop with an adoption decision for one or both factors.
 - No automatic action happens at the target.
 
-**Freeze.** `handoverPreflight`, `promptLayoutExperiment`, `VERSION`, `LAYOUT_VERSION`, both salts, the preflight and layout prompt text, the `handoverFinding` classifier and `FOLLOW_UP_MS` (the 7-day window that decides maturity) stay fixed until the target is reached. A change needs a new version and a new enrollment count.
+**Freeze.** `handoverPreflight`, `promptLayoutExperiment`, `VERSION`, `LAYOUT_VERSION`, both salts, the preflight and layout prompt text, the `handoverFinding` classifier and `FOLLOW_UP_HOURS` (the 48-hour window that decides maturity) stay fixed until the target is reached. A change needs a new version and a new enrollment count.
 
 The `handover` report prints `<cell>: <mature>/<target> mature` for each cell and whether every cell has reached the target. `--json` carries `target` (`perCell`, `cells`, `reached`) and, for each cell, `handoverRevisesSd`.

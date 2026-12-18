@@ -261,6 +261,8 @@ test("an unsigned or wrongly signed delivery is refused and reports nothing", as
     assert.equal((await t.post(body, "issues", null)).status, 401);
     assert.equal((await t.post(body, "issues", "wrong")).status, 401);
     assert.deepEqual(t.changes, []);
+    assert.equal(t.hook.status().lastDelivery, null);
+    assert.equal(typeof t.hook.status().lastRejected, "number", "the Live updates flow shows the 401 repair from this");
   } finally { await t.hook.stop(); }
 });
 
@@ -293,7 +295,7 @@ test("the listener follows the settings: off stops it, a new port moves it, a ta
     t.set(settingsSchema.parse({ repos: ["Acme/Web"] }));
     await t.hook.apply();
     assert.deepEqual(t.hook.status(), {
-      listening: false, address: null, error: null, lastDelivery: null,
+      listening: false, address: null, error: null, lastDelivery: null, lastRejected: null,
       repos: [{ repo: "Acme/Web", lastDelivery: null, lastEvent: null }], recent: [],
     });
   } finally { await t.hook.stop(); }

@@ -1515,8 +1515,8 @@ async function main() {
       // The maintainer's own gh identity: hooks need admin rights (see workflow/lib/webhook.mjs).
       if (sub === "secret") return console.log(webhook.generateSecret());
       if (sub !== "setup" && sub !== "status") fail(usage(cmd));
-      const wgh = webhook.makeWebhookGh(repoRoot());
       const given = options("--repo");
+      const wgh = webhook.makeWebhookGh(given.length ? process.cwd() : repoRoot());
       const repoList = given.length ? given : [wgh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])];
       const url = option("--url", undefined);
       try {

@@ -1,7 +1,7 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { useRpc, useSettings, useSubscription } from "@getpaseo/plugin/client";
 import {
-  copyText, FlatList, Icon, Loading, Markdown, ScrollView, TextInput, useToast,
+  FlatList, Icon, Loading, Markdown, ScrollView, TextInput, useToast,
 } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import {
   acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, draftingChoice, isAutomatic, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
-  requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, workPause, workResume, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
+  requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, workPause, workResume, webhookScopes, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { APPLIED_TTL_MS, applied, prActKey, type IssueList, type PrAct, type PrList } from "./applied";
 import { clearActErrors, isStale, usePrAct } from "./usePrAct";
@@ -47,6 +47,7 @@ import { progressDetail, progressParts } from "../shared/progress";
 import { ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, hoverStep, MANUAL_FAMILY, mutedOn, stateFamily, type Family, type Tone } from "./tint";
 import { columnTitle, stateShape, type StateShape } from "./state-icon";
+import { LiveUpdatesFlow, LiveUpdatesRow } from "./LiveUpdates";
 import { boardSurfaces, optical, radius, space, type } from "./tokens";
 
 type BoardView = "tasks" | "reviews" | "stats" | "apm";
@@ -1360,11 +1361,8 @@ function Identity({ user }: { user: string }) {
 }
 
 const FIELDS = ["repos", "ghUser", "ghPath"] as const;
-const WEBHOOK_FIELDS = ["host", "port", "path", "secret", "publicUrl"] as const;
 const CHECKOUT_ERROR = "Check the checkout paths under Agent statistics";
 type Field = (typeof FIELDS)[number];
-type WebhookField = (typeof WEBHOOK_FIELDS)[number];
-type WebhookErrors = Partial<Record<WebhookField, string>>;
 type SettingsPane = "board" | "apm";
 
 // Settings (docs/design.md 9.1): one view, two panes. Board is the plugin's own settings, saved together; APM is the run
@@ -1376,10 +1374,14 @@ function SettingsView({ data, onRetry, pane, onPane, repo }: { data: ConfigData;
   const pad = compact ? space[3] : space[6];
   // About (docs/design.md 2.4.2) replaces the panes while open; they stay mounted, so a draft survives.
   const [about, setAbout] = useState(false);
+  // The Live updates flow (docs/design.md 2.4.2) opens the same way.
+  const [live, setLive] = useState(false);
+  const away = about || live;
   return (
     <View style={{ flex: 1 }}>
       {about ? <View style={{ flex: 1 }}><About pad={pad} onBack={() => setAbout(false)} /></View> : null}
-      <View style={{ flex: about ? 0 : 1, display: about ? "none" : "flex" }}>
+      {live ? <View style={{ flex: 1 }}><LiveUpdatesFlow data={data} pad={pad} onBack={() => setLive(false)} /></View> : null}
+      <View style={{ flex: away ? 0 : 1, display: away ? "none" : "flex" }}>
       <View style={{ width: "100%", maxWidth: 760 + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>Settings</Text>
@@ -1390,7 +1392,7 @@ function SettingsView({ data, onRetry, pane, onPane, repo }: { data: ConfigData;
         </View>
       </View>
       {/* Both panes stay mounted: switching panes must not drop an unsaved draft. */}
-      <View style={{ flex: 1, display: pane === "board" ? "flex" : "none" }}><BoardSettings data={data} onRetry={onRetry} pad={pad} /></View>
+      <View style={{ flex: 1, display: pane === "board" ? "flex" : "none" }}><BoardSettings data={data} onRetry={onRetry} pad={pad} onLive={() => setLive(true)} /></View>
       <View style={{ flex: 1, display: pane === "apm" ? "flex" : "none" }}><ApmSettingsTab key={repo} repo={repo} toast={toast} /></View>
       </View>
     </View>
@@ -1399,7 +1401,7 @@ function SettingsView({ data, onRetry, pane, onPane, repo }: { data: ConfigData;
 
 // Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
 // Save is off until something differs from what is saved; it shows Saving, then Saved, and the pane stays open.
-function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): void; pad: number }) {
+function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRetry(): void; pad: number; onLive(): void }) {
   const { c } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
@@ -1408,7 +1410,8 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
   const [ghPath, setGhPath] = useState(data.settings.ghPath);
   const [repos, setRepos] = useState(data.settings.repos);
   const [requests, setRequests] = useState(data.settings.requests);
-  const [webhook, setWebhook] = useState(data.settings.webhook);
+  // Only Notifications of the webhook keys: the rest belong to the Live updates flow, which saves them on its own.
+  const [notify, setNotify] = useState(data.settings.webhook.notify);
   const [checkouts, setCheckouts] = useState(data.settings.statsCheckouts);
   const [sidebar, setSidebar] = useState(data.settings.sidebar);
   // Bumped by Discard: the text fields are uncontrolled, so a new key shows the saved values again.
@@ -1416,7 +1419,7 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
   const [checkoutErrors, setCheckoutErrors] = useState<Record<string, string>>({});
   const checkPaths = useRpc(checkCheckouts);
   const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
-  const [webhookErrors, setWebhookErrors] = useState<WebhookErrors>({});
+  const webhook = { ...data.settings.webhook, notify };
   const draft = { repos, ghUser, ghPath, requests, webhook, statsCheckouts: checkouts, sidebar };
   const dirty = boardSettingsDirty(data.settings, draft);
   const mut = useMutation({
@@ -1434,7 +1437,7 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
       setGhPath(saved.ghPath);
       setRepos(saved.repos);
       setRequests(saved.requests);
-      setWebhook(saved.webhook);
+      setNotify(saved.webhook.notify);
       setCheckouts(saved.statsCheckouts);
       setSidebar(saved.sidebar);
       setGen((g) => g + 1);
@@ -1452,22 +1455,11 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
     const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, sidebar, statsCheckouts: cleanCheckouts(checkouts, repos) });
     if (!parsed.success) {
       const next: typeof errors = {};
-      const nextWebhook: WebhookErrors = {};
-      for (const i of parsed.error.issues) {
-        if (i.path[0] === "webhook") {
-          const sub = WEBHOOK_FIELDS.find((f) => f === i.path[1]);
-          if (sub) nextWebhook[sub] ??= i.message;
-          else next.other ??= i.message;
-        } else {
-          next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
-        }
-      }
-      setWebhookErrors(nextWebhook);
+      for (const i of parsed.error.issues) next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
       return setErrors(next);
     }
     if (!parsed.data.repos.length) return setErrors({ repos: "Choose at least one repository" });
     setErrors({});
-    setWebhookErrors({});
     mut.mutate(parsed.data);
   };
   const discard = () => {
@@ -1475,12 +1467,11 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
     setGhPath(data.settings.ghPath);
     setRepos(data.settings.repos);
     setRequests(data.settings.requests);
-    setWebhook(data.settings.webhook);
+    setNotify(data.settings.webhook.notify);
     setCheckouts(data.settings.statsCheckouts);
     setSidebar(data.settings.sidebar);
     setCheckoutErrors({});
     setErrors({});
-    setWebhookErrors({});
     setGen((g) => g + 1);
     mut.reset();
   };
@@ -1499,9 +1490,12 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
               <Switch label="Rich sidebar" value={sidebar === "rich"} onValueChange={(v) => setSidebar(v ? "rich" : "lite")} />
             </SettingRow>
           </SettingGroup>
+          <SettingGroup title="Live updates">
+            <LiveUpdatesRow webhook={data.settings.webhook} onOpen={onLive} />
+          </SettingGroup>
           <SettingGroup title="Notifications">
-            <SettingRow label="Notifications" inline>
-              <Switch label="Notifications" value={webhook.notify} onValueChange={(v) => setWebhook({ ...webhook, notify: v })} />
+            <SettingRow label="Notifications" inline note={data.settings.webhook.enabled ? null : <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>Needs live updates</Text>}>
+              <Switch label="Notifications" value={notify} onValueChange={setNotify} />
             </SettingRow>
           </SettingGroup>
           <RequestSettings value={requests} onChange={setRequests} />
@@ -1521,7 +1515,6 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
               <SettingInput label="gh path" value={ghPath} resetKey={gen} placeholder="gh" invalid={!!errors.ghPath} onChangeText={setGhPath} />
             </SettingRow>
           </SettingGroup>
-          <WebhookSettings value={webhook} saved={data.settings.webhook} repos={data.settings.repos} errors={webhookErrors} gen={gen} onChange={setWebhook} />
           <StatsSettings repos={repos} value={checkouts} errors={checkoutErrors} gen={gen} onChange={(v) => { setCheckouts(v); setCheckoutErrors({}); }} />
         </View>
       </ScrollView>
@@ -1533,79 +1526,6 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
         </View>
       </View>
     </View>
-  );
-}
-
-// GitHub webhooks: where the listener on this host binds, the signing secret, and whether GitHub has reached it.
-function WebhookSettings({ value, saved, repos, errors, gen, onChange }: {
-  value: Settings["webhook"]; saved: Settings["webhook"]; repos: string[]; errors: WebhookErrors; gen: number; onChange(v: Settings["webhook"]): void;
-}) {
-  const { c } = useUi();
-  const toast = useToast();
-  const read = useRpc(webhookStatus);
-  const newSecret = useRpc(webhookNewSecret);
-  const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 5_000 });
-  const s = q.data;
-  // Bumped by Generate: the inputs are uncontrolled, so a new key remounts the Secret field with the new value.
-  const [nonce, setNonce] = useState(0);
-  // Replacing a saved secret breaks the GitHub webhook that still signs with the old one (its deliveries get 401): ask once, in place.
-  const [sure, setSure] = useState(false);
-  const fresh = (patch: Partial<Settings["webhook"]>) => onChange({ ...value, ...patch });
-  const copy = (text: string) => void copyText(text).then(() => toast.show("Copied"), () => toast.error("Couldn't copy"));
-  const generate = useMutation({
-    mutationFn: () => newSecret({}),
-    onSuccess: ({ secret }) => { fresh({ secret }); setNonce((n) => n + 1); setSure(false); },
-    onError: (e) => toast.error(`Couldn't generate a secret. ${msg(e)}`),
-  });
-  const dirty = webhookDirty(saved, value);
-  const state = !s ? "…" : s.error ? s.error : s.listening ? `Listening on ${s.address}` : "Not listening";
-  const noSetup = !saved.publicUrl ? "Set and save the public URL first" : !saved.secret ? "Set and save a secret first" : dirty ? "Save your changes first" : null;
-  const key = `${gen}:${nonce}`;
-  const note = (t: string) => <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t}</Text>;
-  return (
-    <SettingGroup title="Live updates">
-      <SettingRow label="Live updates" inline>
-        <Switch label="Live updates" value={value.enabled} onValueChange={(v) => fresh({ enabled: v })} />
-      </SettingRow>
-      <SettingRow label="Listen address" error={errors.host}>
-        <SettingInput label="Listen address" value={value.host} resetKey={gen} placeholder="127.0.0.1" invalid={!!errors.host} onChangeText={(v) => fresh({ host: v })} />
-      </SettingRow>
-      <SettingRow label="Port" error={errors.port}>
-        <SettingInput label="Port" value={String(value.port)} resetKey={gen} placeholder="8787" invalid={!!errors.port} onChangeText={(v) => fresh({ port: Number(v) || 0 })} />
-      </SettingRow>
-      <SettingRow label="Path" error={errors.path}>
-        <SettingInput label="Path" value={value.path} resetKey={gen} placeholder="/apm/webhook" invalid={!!errors.path} onChangeText={(v) => fresh({ path: v })} />
-      </SettingRow>
-      <SettingRow label="Public URL" error={errors.publicUrl}>
-        <SettingInput label="Public URL" value={value.publicUrl} resetKey={gen} placeholder="https://proxy.example.com/apm/webhook" invalid={!!errors.publicUrl} onChangeText={(v) => fresh({ publicUrl: v })} />
-      </SettingRow>
-      <SettingRow label="Secret" error={errors.secret}>
-        <SettingInput label="Secret" value={value.secret} resetKey={key} secure placeholder="The same secret you give GitHub" invalid={!!errors.secret} onChangeText={(v) => fresh({ secret: v })} />
-      </SettingRow>
-      <SettingRow label="Secret actions" note={sure ? note("Change the secret of the existing GitHub webhook too, or its deliveries get 401.") : null}>
-        <View style={{ flexDirection: "row", gap: space[2] }}>
-          <Btn kind={sure ? "warning" : "secondary"} label={generate.isPending ? "Generating…" : sure ? "Replace secret" : "Generate"} a11y={sure ? "Replace the saved secret with a new one" : "Generate a new secret"} disabled={generate.isPending}
-            onPress={() => { if (saved.secret && !sure) return setSure(true); generate.mutate(); }} />
-          {sure ? <Btn kind="quiet" label="Cancel" a11y="Keep the saved secret" onPress={() => setSure(false)} /> : null}
-          <Btn kind="secondary" label="Copy" a11y="Copy the secret" disabled={!value.secret} onPress={() => copy(value.secret)} />
-        </View>
-      </SettingRow>
-      <SettingRow label="Status">
-        <Text style={{ flexShrink: 1, fontSize: type.body.fontSize, color: s?.error ? c.statusDanger : c.foregroundMuted }}>{state}</Text>
-      </SettingRow>
-      {s?.listening ? repos.map((repo) => {
-        const last = s.repos.find((r) => r.repo === repo)?.lastDelivery ?? null;
-        return (
-          <SettingRow key={repo} label={repo} note={noSetup ? note(noSetup) : null}>
-            <View style={{ alignItems: "flex-start", gap: space[1] + optical }}>
-              <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{last ? `Live · last delivery ${age(new Date(last).toISOString())} ago` : "No delivery yet"}</Text>
-              <Btn kind="secondary" label="Copy setup command" a11y={`Copy the GitHub webhook setup command for ${repo}`} disabled={!!noSetup}
-                onPress={() => copy(webhookSetupCommand(repo, saved.publicUrl, saved.secret))} />
-            </View>
-          </SettingRow>
-        );
-      }) : null}
-    </SettingGroup>
   );
 }
 

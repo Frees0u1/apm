@@ -4,7 +4,8 @@ const VERSION = "handover-preflight-v2";
 const LAYOUT_VERSION = "prompt-layout-v1";
 const HANDOVER_SALT = "018b8a4d7615f3d8b51ec56a103dd20e";
 const LAYOUT_SALT = "f7da2272989b2559d0df6baef81354c5";
-const FOLLOW_UP_MS = 7 * 864e5;
+const FOLLOW_UP_HOURS = 48;
+const FOLLOW_UP_MS = FOLLOW_UP_HOURS * 36e5;
 // Minimum mature issues in each of the four cells. See "Sample size and stopping" in workflow/spec/context-experiment.md.
 export const MATURE_TARGET_PER_CELL = 22;
 const ARMS = ["control", "preflight"];
@@ -218,7 +219,7 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
   }
   return {
     version: VERSION, layoutVersion: LAYOUT_VERSION, since: new Date(since).toISOString(),
-    asOf: new Date(now).toISOString(), followUpDays: 7, target: targetStatus(groups), ...summarizeGroups(groups),
+    asOf: new Date(now).toISOString(), followUpHours: FOLLOW_UP_HOURS, target: targetStatus(groups), ...summarizeGroups(groups),
     strata: [...strata].map(([key, group]) => ({ configuration: JSON.parse(key), ...summarizeGroups(group) })),
   };
 }

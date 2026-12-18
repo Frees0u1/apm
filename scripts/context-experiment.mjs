@@ -227,7 +227,7 @@ async function main(args) {
     const report = handoverReport(runs, readEvents(state, { kind: "merged", since: start }), sample.rows, { since: start, now });
     report.usage = { excludedTurns: sample.rows.filter((r) => r.excluded).length, invalidLines: sample.errors.invalidLines };
     if (values.json) return console.log(JSON.stringify(report, null, 2));
-    console.log(`Handover and prompt layout experiments · ${report.asOf} · ${report.followUpDays}-day follow-up per issue`);
+    console.log(`Handover and prompt layout experiments · ${report.asOf} · ${report.followUpHours}-hour follow-up per issue`);
     console.log(`Target: ${report.target.perCell} mature issues in each cell`);
     for (const [cell, n] of Object.entries(report.target.cells)) console.log(`  ${cell}: ${n}/${report.target.perCell} mature`);
     console.log(report.target.reached ? "Every cell has reached the target." : "Not every cell has reached the target. Looks are descriptive only.");
