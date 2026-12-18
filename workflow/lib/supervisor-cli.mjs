@@ -3,7 +3,7 @@ import { ignore } from "../../shared/ignore.mjs";
 import { isAgentSession } from "./identity.mjs";
 import * as sessionLock from "./supervisor-session.mjs";
 import * as supervisorMode from "./supervisor-mode.mjs";
-import { allowWorkerGated, approvePrGated } from "./supervisor-gates.mjs";
+import { allowWorkerGated, answerPermissionGated, approvePrGated } from "./supervisor-gates.mjs";
 import { checkpoint, supervisorStart } from "./engine/session.mjs";
 import { readNarrative, readWatch, writeNarrative } from "./engine/watch.mjs";
 
@@ -16,7 +16,7 @@ function readConfigSafe(ctx) {
   }
 }
 
-export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = process.env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint }) {
+export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = process.env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, connectPaseo, paseoBackendOf }) {
   if (sub === "mode") {
     // The wanted mode is the first argument that is neither a flag nor the value of --by; none means a read.
     let want = null;
@@ -54,6 +54,22 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     } catch (e) {
       return fail(e.message);
     }
+  }
+  if (sub === "answer") {
+    // Async: the answer goes to the agent over the engine's Paseo connection, always closed afterwards.
+    return (async () => {
+      const [run, request, answer] = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason");
+      let paseo = null;
+      try {
+        paseo = await connectPaseo();
+        const res = await answerPermissionGated({ dir, config: ctx().config, store: configStore(root), run, request, answer, reason: option("--reason", ""), paseoAgentId, backend: paseoBackendOf(paseo) });
+        return print(`${res.answer === "deny" ? "denied" : "allowed once"} request ${res.request} of ${run}`);
+      } catch (e) {
+        return fail(e.message);
+      } finally {
+        await paseo?.close();
+      }
+    })();
   }
   const refused = (r) => {
     if (r.busy) fail("another supervisor is claiming right now; run apm-flow supervisor status");
@@ -109,5 +125,5 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     if (flag("--json")) return print(JSON.stringify({ ...w, narrative: readNarrative(dir) }, null, 2));
     return print(w.facts.length ? w.facts.map((f) => `- ${f.text}`).join("\n") : `nothing stuck${w.at ? ` (as of ${w.at})` : " (the engine has not ticked yet)"}`);
   }
-  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | checkpoint | claim [--id <yours>] [--force] | release <id> | status | say --now <t> --stuck <t> --needs <t> | watch [--json]");
+  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | say --now <t> --stuck <t> --needs <t> | watch [--json]");
 }

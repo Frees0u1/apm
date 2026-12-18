@@ -170,7 +170,7 @@ const FLAGS = {
   "supervisor watch": { "--json": false },
   "supervisor mode": { "--by": true, "--json": false, "--authorize": false },
   "supervisor approve": { "--head": true, "--reason": true },
-  "supervisor allow": { "--role": true, "--for": true, "--reason": true },
+  "supervisor allow": { "--role": true, "--for": true, "--reason": true }, "supervisor answer": { "--reason": true },
   merge: { "--paseo": false, "--json": false },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
   decide: { "--note": true, "--by": true, "--on": true },
@@ -1146,7 +1146,7 @@ async function main() {
     case "supervisor": {
       const root = repoRoot();
       const dir = stateDir(primaryRoot(root));
-      return runSupervisorCli({ sub, rest, root, dir, paseoAgentId: process.env.PASEO_AGENT_ID || null, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print: console.log, errPrint: console.error });
+      return runSupervisorCli({ sub, rest, root, dir, paseoAgentId: process.env.PASEO_AGENT_ID || null, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print: console.log, errPrint: console.error, connectPaseo: paseoOrFail, paseoBackendOf: (paseo) => paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
     }
     case "merge": {
       // The engine's merge for one PR, by hand (workflow/spec/merge.md): the same gate (the maintainer approved the
