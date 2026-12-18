@@ -136,7 +136,7 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
   const word = error ? "No records" : loading ? "Starting" : head?.word ?? "Idle";
   const facts = head?.facts.join(" · ") ?? "";
   return (
-    <View style={{ marginHorizontal: space[4], marginBottom: space[2], paddingVertical: space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
+    <View accessibilityLabel={`Engine, ${word}${facts ? `, ${facts}` : ""}`} style={{ marginHorizontal: space[4], marginBottom: space[2], paddingVertical: space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
       flexDirection: "row", alignItems: "center", gap: space[3] }}>
       <Rivets />
       <View style={{ flex: 1, minWidth: 0, gap: optical, flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", columnGap: space[3] }}>
@@ -145,7 +145,7 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
           <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>ENGINE</Text>
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "700", color: toneColor(tone) }}>{word}</Text>
         </View>
-        {facts ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted, fontFamily: MONO }}>{facts}</Text> : null}
+        {facts ? <Text numberOfLines={compact ? 3 : 1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted, fontFamily: MONO }}>{facts}</Text> : null}
       </View>
       {repo.length ? (
         <View style={{ flexDirection: "row", gap: space[1] + optical }}>
@@ -235,7 +235,7 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
         const st = stations.get(s);
         const tone = st?.tone ?? "muted";
         return (
-          <View key={s} style={{ height: g.bandH, paddingHorizontal: space[2], paddingVertical: space[2], gap: 3, borderTopWidth: 1, borderColor: F.edge }}>
+          <View key={s} accessibilityLabel={loading ? STATION_LABEL[s] : `${STATION_LABEL[s]}, ${st?.word ?? "no state"}${st?.slots ? `, ${st.slots}` : ""}`} style={{ height: g.bandH, paddingHorizontal: space[2], paddingVertical: space[2], gap: 3, borderTopWidth: 1, borderColor: F.edge }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
               <Lamp color={toneColor(tone)} size={8} glow={tone !== "muted"} />
               <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.compact ? 10 : type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: g.compact ? 0.2 : 1 }}>{STATION_LABEL[s].toUpperCase()}</Text>

@@ -1432,7 +1432,9 @@ Per station, two or three words in the station's tone, and the slots (`2 of 3`):
 | Needs approval | warning | Merge: an item waits on the maintainer |
 | Next: PR 240 | success | The PR that is next (its next start, or next in the merge queue) |
 
-The booth is the engine's own state, with the words of the APM chip (9.2): Running, Paused · quota, Paused, Stopped, Error, Supervisor missing; then the facts: tick age, holds, live updates on or off, and for a quota pause the provider, its usage and when it resumes (`claude 5h 92% · resumes 17:20`). The supervisor has no robot: there is one per repository and it is never on an item, so the booth's facts name it when it matters (Supervisor missing).
+On the live line (built, #916) the plates come from the engine feeds the board already keeps open (status, inbox, runs, runtime), in `client/agents-plates.ts`; the first rule that matches sets the word, in this order: Paused, Permission ask, Needs approval, Backing off, Quota wait, Running, Next, Admitted, Queued, Idle. A replayed frame keeps the words of the run history, because a panel shows only now.
+
+The booth is the engine's own state, with the words of the Engine panel header (9.2, the `ENGINE` table): Running, No new work, Draining, Paused, Paused (quota), Off, Engine error, Supervisor missing, Not set up; then the facts: tick age, holds, live updates on or off, and for a quota pause the provider, its usage and when it resumes (`claude 5h 92% · resumes 17:20`). The supervisor has no robot: there is one per repository and it is never on an item, so the booth's facts name it when it matters (Supervisor missing).
 
 ### 10.5 Replay
 
@@ -1450,7 +1452,7 @@ The replay is the line's run history: the same line as it stood at an earlier ti
 | Empty | The rows and plates stand with no lane; `No work on the line` across the plan row; the Shipped count stays |
 | Loading | The rows and plates with a blank bar for each word, no lanes, the booth `Starting` |
 | Error | The booth's lamp red, `No records`; the kit `Banner` under it: "Couldn't read the engine's records" with the cause and **Retry**. The floor stands empty with `—` on its plates; the console stays |
-| Engine paused | The booth `Paused · quota` in amber with the provider's usage and resume time; the belts stop; the paused robots dim with an hourglass |
+| Engine paused | The booth `Paused (quota)` in amber with the provider's usage and resume time; the belts stop; the paused robots dim with an hourglass |
 | Several robots on a crate | Two, then `+N` (10.3); setup robots in the booth |
 | 30+ items | Once the lanes outnumber what fits (three on a phone, eight wide), the quiet crates fold into the queue lane with a pile per station; crates with robots and crates that need you always keep a lane, scrolling sideways if they must |
 
@@ -1496,5 +1498,5 @@ Checked with the skill's `motion_check.mjs` on the prototype page, phone (390x84
 1. **History read model:** a time-indexed record of the run lifecycle (runs with start and end, bindings, handovers and verdicts per station, which make the stamps, merges, holds, quota waits) from the engine's state directory, its retention, and an RPC that returns the line at t (`LineData` of `client/agents-line.ts`) and the events of a range.
 2. **Live line (built, #914):** the Agents tab in the tab bar, `AgentsLine` on the live reads, the robot exit of 10.7. The console's controls show as disabled until slice 3. `npm run screenshots -- --views agents` renders the tab container on fake RPCs in the states live, engine, crowded, many, empty, loading, error and stale.
 3. **Replay console:** the range picker, the pan gesture, Play over fetched events.
-4. **Plates and booth:** the 10.4 words from `engine panel --json`.
+4. **Plates and booth (built, #916):** the 10.4 words from the engine feeds that `engine panel --json` fills (`client/agents-plates.ts`, tested in `test/agents-plates.test.ts`); the booth uses the `ENGINE` words of the Engine panel header. The screenshot state `warnings` shows the warning words.
 5. **Docs and screenshots:** README, the reference views, the motion pass on a device.
