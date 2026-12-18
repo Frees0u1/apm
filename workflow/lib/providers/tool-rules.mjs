@@ -6,7 +6,7 @@
 // every file read (Grep, Glob, LS) against Read(path) rules only; a path rule on another tool never matches and warns at
 // every start. So the tables below name Edit and Read only for a path.
 import path from "node:path";
-import { configuredSkills } from "../skill-names.mjs";
+import { configuredSkills, skillAllowOverridden } from "../skill-names.mjs";
 import { bash, checkCommands, hasOption, ruleLists } from "./common.mjs";
 
 const TOOL_RULES = {
@@ -54,14 +54,15 @@ export const tier0ToolDeny = (protectedFiles) => [
 
 // The raw (placeholders unfilled) allow and deny rules of a role. c: { caps, config, apm, tier0 } (tier0: the Tier 0 deny
 // list; apm: the role's apm-flow commands from the manifest).
-export function compileToolRules({ caps, config, apm, tier0 }) {
+export function compileToolRules({ role, caps, config, apm, tier0 }) {
   const apmRule = (c) => `Bash(apm-flow ${c}:*)`;
   return {
     allow: [
       ...caps.flatMap((c) => [...(TOOL_RULES[c] || []), ...(c === "test" ? bash(...checkCommands(config)) : [])]),
       ...apm.allow.filter((c) => !BROKER_JUDGED_APM.includes(c)).map(apmRule),
       // One exact-name rule per configured or kit skill; never a bare `Skill` or `Skill(*)`.
-      ...configuredSkills(config).map((n) => `Skill(${n})`),
+      // A maintainer rule that denies or asks for `skill configured` removes them: the provider would otherwise load the skill before the broker is asked.
+      ...(skillAllowOverridden(config, role) ? [] : configuredSkills(config).map((n) => `Skill(${n})`)),
     ],
     deny: [...tier0, ...Object.entries(TOOL_DENY).filter(([c]) => !caps.includes(c)).flatMap(([, r]) => r), ...apm.deny.map(apmRule)],
   };

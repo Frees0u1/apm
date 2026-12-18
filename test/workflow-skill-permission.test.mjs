@@ -28,6 +28,19 @@ test("compiled Claude and CodeBuddy policies of every role allow Skill(<name>) a
   }
 });
 
+test("a maintainer rule that denies or asks for `skill configured` removes the Skill allow rules of that role only", () => {
+  for (const decision of ["deny", "ask"]) {
+    const narrowed = { ...config, permissions: { rules: { reviewer: [{ match: "skill configured", decision }] } } };
+    for (const provider of ["claude", "codebuddy"]) {
+      const skillRules = (role) => compile(narrowed, role, provider, { worktree: "/w", repo: "/r", home: "/h" }).settings.permissions.allow.filter((r) => r.startsWith("Skill"));
+      assert.deepEqual(skillRules("reviewer"), [], `${decision}/${provider}`);
+      assert.ok(skillRules("implementer").includes("Skill(oil-ui)"), `${decision}/${provider}: other roles keep them`);
+    }
+  }
+  const allowed = { ...config, permissions: { rules: { reviewer: [{ match: "skill configured", decision: "allow" }] } } };
+  assert.ok(compile(allowed, "reviewer", "claude", { worktree: "/w", repo: "/r", home: "/h" }).settings.permissions.allow.includes("Skill(oil-ui)"));
+});
+
 test("broker: a configured skill is approved for every role, any other waits as needs:tool/Skill", () => {
   for (const role of POLICY_ROLES) {
     const d = ask(role, "oil-ui");

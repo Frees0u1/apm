@@ -18,6 +18,7 @@ import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
 import { COMMIT, installed, readableProblem, VERSION } from "./skills.mjs";
+import { skillAllowOverridden } from "./skill-names.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
@@ -353,7 +354,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   add(docSkillsCheck(dispatcher, docEntries, (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
   // The kit's own skills are installed by the skills.<provider> checks; only the configured design and writing skills are looked up here.
   const configuredNames = [...new Set([ds.primary, ...ds.secondary, ...docEntries.map((e) => e.skill)].filter(Boolean))];
-  for (const name of allParticipatingProviders(config).filter((x) => COMPILED_PROVIDERS.includes(x) && providerFor(x)?.settingsFiles)) {
+  for (const name of allParticipatingProviders(config).filter((x) => COMPILED_PROVIDERS.includes(x) && providerFor(x)?.settingsFiles && !skillAllowOverridden(config, "implementer"))) {
     const compiledAllow = compile(config, "implementer", name, {}).settings?.permissions?.allow || [];
     const fileAllow = providerFor(name).settingsFiles(root, os.homedir()).flatMap((f) => {
       try {

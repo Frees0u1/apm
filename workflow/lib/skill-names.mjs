@@ -28,3 +28,7 @@ export function configuredSkills(config) {
   const names = [ds.primary, ...(Array.isArray(ds.secondary) ? ds.secondary : []), ...doc, ...kitSkills()];
   return [...new Set(names.filter((n) => typeof n === "string" && n.trim() !== "").map((n) => n.trim()))];
 }
+
+// A maintainer rule `skill configured` that is not an allow (deny or ask) for the role: the compiled policy must then
+// leave out the Skill allow rules, or the provider would load the skill before the broker is asked.
+export const skillAllowOverridden = (config, role) => (config?.permissions?.rules?.[role] || []).some((r) => r?.match === "skill configured" && r.decision !== "allow");
