@@ -7,23 +7,23 @@
 // Display only: it takes the line as props; agents-line.ts computes every place, so this file only draws and animates.
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, Platform, Text, View } from "react-native";
+import { Animated, Easing, PanResponder, Platform, Text, View } from "react-native";
 import { AGENT_COLORS, agentWho, ROLE_ICON, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
 import { AgentProfile, AgentsSheet, Face, providerRadius, VendorMark } from "./Agents";
 import { vendorIcon } from "./vendor-icons";
 import {
-  bandTop, crateTop, drawnCrew, eventAt, handBacks, lanes, lineGeometry, queueCounts, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, visitsNow,
+  bandTop, crateTop, drawnCrew, eventAt, handBacks, lanes, lineGeometry, nearestEvent, queueCounts, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
-import { Banner, Btn, IconButton, MONO, Press, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
+import { Banner, Btn, IconButton, MONO, PickRow, Press, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
 import { exitTo, reduced, spring, springTo, useAnimatedValue, useCountPop, useMeter, usePresence, useRowMotion } from "./motion";
 import { optical, radius, space, type } from "./tokens";
 
+// One choice in the range sheet; `key` names it (`today`, `issue:212`, `merge:228`).
+export type RangeChoice = { key: string; group: string; label: string; sub?: string };
 export type ReplayProps = {
-  range: string; events: ReplayEvent[]; now: number; at: number; playing: boolean; speed: number;
-  onScrub(at: number): void; onPlay(): void; onSpeed(): void; onNext(): void; onNow(): void; onRange(): void;
-  // The console's controls are not pressable (the live tab, until the replay lands).
-  disabled?: boolean;
+  range: string; rangeKey: string; choices: RangeChoice[]; rangeOpen: boolean; events: ReplayEvent[]; now: number; at: number; playing: boolean; speed: number;
+  onScrub(at: number): void; onPlay(): void; onSpeed(): void; onNext(): void; onNow(): void; onRangeOpen(open: boolean): void; onPick(key: string): void;
 };
 
 // The factory floor: dark steel, a hazard yellow for what needs you, kraft crates. The kit's tokens take the nearest
@@ -546,45 +546,95 @@ function Log({ events, at }: { events: ReplayEvent[]; at: number }) {
 function ReplayBar(p: ReplayProps) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
+  // The track's fraction (0..1) while a finger drags the knob; the frame is read when it lifts.
+  const [drag, setDrag] = useState<number | null>(null);
   const live = p.at >= p.now;
   const i = eventAt(p.events, p.at);
   const { x, broken } = trackStops(p.events, p.now, 30 * 60_000);
-  const fraction = live ? 1 : i < 0 ? 0 : x[i];
+  const shownI = drag === null ? i : nearestEvent(x, drag);
+  const showLive = live && drag === null;
+  const fraction = drag !== null ? drag : live ? 1 : i < 0 ? 0 : x[i];
   const k = useMeter(fraction, reduceMotion);
-  const event = p.events[i];
+  const event = p.events[shownI];
+  const ticks = trackTicks(x, width, 8);
+  // The responder is made once, so it reads the newest track through a ref.
+  const [pan] = useState(() => {
+    const g = { node: null as View | null, left: 0, x: [] as number[], width: 0, events: [] as ReplayEvent[], onScrub: (_at: number) => {} };
+    const measure = () => g.node?.measureInWindow((px: number) => { g.left = px; });
+    const fractionOf = (pageX: number) => Math.min(1, Math.max(0, (pageX - g.left) / Math.max(1, g.width)));
+    return {
+      g,
+      measure,
+      handlers: PanResponder.create({
+        // A tap stays with the tick under it; only a mostly sideways move of 4 px or more takes the gesture.
+        onMoveShouldSetPanResponder: (_, s) => Math.abs(s.dx) > 4 && Math.abs(s.dx) > Math.abs(s.dy),
+        onPanResponderGrant: () => measure(),
+        onPanResponderMove: (e) => setDrag(fractionOf(e.nativeEvent.pageX)),
+        onPanResponderRelease: (e) => {
+          const n = nearestEvent(g.x, fractionOf(e.nativeEvent.pageX));
+          setDrag(null);
+          if (n >= 0) g.onScrub(g.events[n].at);
+        },
+        onPanResponderTerminate: () => setDrag(null),
+      }).panHandlers,
+    };
+  });
+  useEffect(() => { Object.assign(pan.g, { x, width, events: p.events, onScrub: p.onScrub }); });
   return (
     <View style={{ borderTopWidth: 1, borderColor: F.edge, backgroundColor: F.panel, paddingHorizontal: space[4], paddingTop: space[2], paddingBottom: compact ? space[4] : space[3], gap: space[2] }}>
+      <RangeSheet {...p} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Btn kind="secondary" label={p.range} iconRight="ChevronDown" a11y={`Range: ${p.range}`} disabled={p.disabled} onPress={p.onRange} />
+        <Btn kind="secondary" label={p.range} iconRight="ChevronDown" a11y={`Range: ${p.range}`} onPress={() => p.onRangeOpen(true)} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ textAlign: "right", fontSize: type.meta.fontSize, color: live ? F.muted : F.text, fontFamily: MONO }}>
-            {live ? "Now" : event ? `${event.clock} · ${event.what}` : "Start"}
+          <Text numberOfLines={1} style={{ textAlign: "right", fontSize: type.meta.fontSize, color: showLive ? F.muted : F.text, fontFamily: MONO }}>
+            {showLive ? "Now" : event ? `${event.clock} · ${event.what}` : "Start"}
           </Text>
         </View>
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? optical : space[2] }}>
-        <IconButton icon={p.playing ? "Pause" : "Play"} label={p.playing ? "Pause" : "Play"} onPress={p.onPlay} pressed={p.playing} disabled={p.disabled} />
-        <View style={{ flex: 1, height: 32, justifyContent: "center", marginHorizontal: space[2] }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-          accessibilityRole="adjustable" accessibilityLabel="History" aria-valuetext={live ? "Now" : event?.clock ?? "Start"} aria-disabled={p.disabled}>
+        <IconButton icon={p.playing ? "Pause" : "Play"} label={p.playing ? "Pause" : "Play"} onPress={p.onPlay} pressed={p.playing} />
+        <View ref={(n) => { pan.g.node = n; }} {...pan.handlers} style={{ flex: 1, height: 32, justifyContent: "center", marginHorizontal: space[2] }} onLayout={(e) => { setWidth(e.nativeEvent.layout.width); pan.measure(); }}
+          accessibilityRole="adjustable" accessibilityLabel="History" aria-valuetext={showLive ? "Now" : event?.clock ?? "Start"}>
           {x.map((at, n) => {
             const to = n + 1 < x.length ? x[n + 1] : 1;
             return <View key={n} style={{ position: "absolute", left: at * width, width: (to - at) * width, height: 0, borderTopWidth: 2, borderStyle: broken[n] ? "dashed" : "solid", borderColor: F.edge }} />;
           })}
           <Animated.View pointerEvents="none" style={{ position: "absolute", left: 0, width: 1, height: 2, backgroundColor: F.hazard, transformOrigin: "0% 50%", transform: [{ scaleX: k.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(1, width)] }) }] }} />
-          {p.events.map((e, n) => (
-            <Press key={n} accessibilityRole="button" accessibilityLabel={`${e.clock} · ${e.what}`} title={`${e.clock} · ${e.what}`} hover={false} disabled={p.disabled} hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
-              onPress={() => p.onScrub(e.at)} style={{ position: "absolute", left: x[n] * width - 4, width: 8, height: 16, alignItems: "center", justifyContent: "center" }}>
-              <View style={{ width: 2, height: 10, borderRadius: radius.control, backgroundColor: n <= i || live ? F.text : F.steel }} />
-            </Press>
-          ))}
+          {ticks.map((t) => {
+            const e = p.events[t.last];
+            const label = t.count > 1 ? `${t.count} events, the last ${e.clock} · ${e.what}` : `${e.clock} · ${e.what}`;
+            return (
+              <Press key={t.last} accessibilityRole="button" accessibilityLabel={label} title={label} hover={false} hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
+                onPress={() => p.onScrub(e.at)} style={{ position: "absolute", left: t.left - 4, width: 8, height: 16, alignItems: "center", justifyContent: "center" }}>
+                <View style={{ width: 2, height: 10, borderRadius: radius.control, backgroundColor: t.last <= shownI || showLive ? F.text : F.steel }} />
+              </Press>
+            );
+          })}
           <View style={{ position: "absolute", right: -4, width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: F.ok }} />
           <Animated.View pointerEvents="none" style={{ position: "absolute", left: -8, width: 16, height: 16, borderRadius: radius.control - optical, borderWidth: 2, borderColor: F.panel, backgroundColor: F.hazard,
             transform: [{ translateX: k.interpolate({ inputRange: [0, 1], outputRange: [0, Math.max(1, width)] }) }] }} />
         </View>
-        <IconButton icon="SkipForward" label="Next event" onPress={p.onNext} disabled={p.disabled} />
-        <Btn kind="quiet" label={`${p.speed}×`} a11y={`Speed ${p.speed} times`} disabled={p.disabled} onPress={p.onSpeed} />
-        {compact ? null : <Btn kind="secondary" label="Now" icon="Radio" a11y="Back to now" disabled={live || p.disabled} onPress={p.onNow} />}
+        <IconButton icon="SkipForward" label="Next event" onPress={p.onNext} />
+        <Btn kind="quiet" label={`${p.speed}×`} a11y={`Speed ${p.speed} times`} onPress={p.onSpeed} />
+        {compact ? null : <Btn kind="secondary" label="Now" icon="Radio" a11y="Back to now" disabled={live} onPress={p.onNow} />}
       </View>
     </View>
+  );
+}
+
+// The range choices, grouped: Today, the issues on the line, and the merges of Today. The current one is checked.
+function RangeSheet(p: ReplayProps) {
+  const groups = [...new Set(p.choices.map((c) => c.group))];
+  return (
+    <Sheet title="Range" open={p.rangeOpen} onOpenChange={p.onRangeOpen}>
+      {groups.map((g) => (
+        <View key={g}>
+          <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1, paddingHorizontal: space[4], paddingVertical: space[1] }}>{g.toUpperCase()}</Text>
+          {p.choices.filter((c) => c.group === g).map((c) => (
+            <PickRow key={c.key} label={c.label} sub={c.sub} current={c.key === p.rangeKey} onPress={() => p.onPick(c.key)} />
+          ))}
+        </View>
+      ))}
+    </Sheet>
   );
 }

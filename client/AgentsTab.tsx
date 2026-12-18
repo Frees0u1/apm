@@ -1,22 +1,25 @@
-// The Agents tab (docs/design.md section 10): the production line of the repository chosen in the title, read live. The
-// line is `apm.line.at` at now and the track's events are `apm.line.events` for Today; both are read again whenever the
-// engine pushes a new `apm.engine.status` for the repository, so the line moves as runs start, end, hand on and merge.
-// The view mounts only while its tab is shown, so nothing is read or subscribed otherwise. The console's controls wait
-// for the replay: they are shown, and not pressable.
+// The Agents tab (docs/design.md section 10): the production line of the repository chosen in the title, live or replayed.
+// Live, the line is `apm.line.at` at now and the track's events are `apm.line.events` for the range (Today at first);
+// both are read again whenever the engine pushes a new `apm.engine.status` for the repository, so the line moves as runs
+// start, end, hand on and merge. In replay the console sets a time `at`; the line is the frame read for it. A frame read
+// takes seconds, so the frame scheduler runs one read at a time and the line shows the newest frame that loaded (10.5).
+// The view mounts only while its tab is shown, so nothing is read or subscribed otherwise.
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { lineAt, lineEvents, webhookStatus } from "../shared/contracts";
 import { useRepoEngineSnapshot } from "./Apm";
-import { AgentsLine, type ReplayProps } from "./AgentsLine";
-import { arrivals, replayEvents, type LineData } from "./agents-line";
+import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
+import { arrivals, frameScheduler, nextEventAt, replayEvents, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
 
 export const LINE_KEY = ["apm", "line"] as const;
 const NO_DATA: LineData = { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, repo: [] };
-const NOOP = () => {};
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const STEP_MS = 1600; // one event at 1x
+const SPEEDS = [1, 4, 16];
+const MAX_ISSUES = 30; // issues offered in the range sheet
 
 // The client's local midnight, as the start of Today.
 function dayStart(now: number): string {
@@ -25,30 +28,72 @@ function dayStart(now: number): string {
   return d.toISOString();
 }
 
+// The range a key names: Today, one issue's life (`issue:212`) or what followed a merge (`merge:228`).
+const rangeQuery = (key: string) => {
+  const [kind, n] = key.split(":");
+  return kind === "issue" ? { issue: Number(n) } : { sinceMerge: Number(n) };
+};
+const rangeLabel = (key: string) => (key === "today" ? "Today" : key.startsWith("issue:") ? `#${key.slice(6)}` : `Since PR ${key.slice(6)} merged`);
+
 // The repository comes from the Board title: this view has no picker of its own, and a switch remounts it (`key={repo}`).
 export function AgentsTab({ repo }: { repo: string }) {
   const fetchLine = useRpc(lineAt);
   const fetchEvents = useRpc(lineEvents);
+  const [rangeKey, setRangeKey] = useState("today");
+  const [rangeOpen, setRangeOpen] = useState(false);
+  // `at` is the replayed time (epoch ms), null when live.
+  const [at, setAt] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [frame, setFrame] = useState<{ at: number; data: LineData } | null>(null);
+  const [frameError, setFrameError] = useState<string | null>(null);
   const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => fetchLine({ repo, at: new Date().toISOString() }), staleTime: 0 });
-  const events = useQuery({ queryKey: [...LINE_KEY, repo, "events"], queryFn: () => fetchEvents({ repo, since: dayStart(Date.now()) }), staleTime: 0 });
+  const today = useQuery({ queryKey: [...LINE_KEY, repo, "events", "today"], queryFn: () => fetchEvents({ repo, since: dayStart(Date.now()) }), staleTime: 0 });
+  const other = rangeKey !== "today";
+  const picked = useQuery({ queryKey: [...LINE_KEY, repo, "events", rangeKey], queryFn: () => fetchEvents({ repo, ...rangeQuery(rangeKey) }), staleTime: 0, enabled: other });
+  const events = other ? picked : today;
   // A new engine event is a reason to read again. The first one only says the feed is open; the reads above are already running.
   const snap = useRepoEngineSnapshot(repo);
   const status = snap.status;
   const seen = useRef<unknown>(null);
   const { refetch: refetchLine } = line;
-  const { refetch: refetchEvents } = events;
+  const { refetch: refetchToday } = today;
+  const { refetch: refetchPicked } = picked;
   useEffect(() => {
     if (!status) return;
     const first = seen.current === null;
     seen.current = status;
     // A read in progress is not cancelled (its CLI command would still run): the next event reads again after it.
-    if (!first) { void refetchLine({ cancelRefetch: false }); void refetchEvents({ cancelRefetch: false }); }
-  }, [status, refetchLine, refetchEvents]);
+    if (!first) {
+      void refetchLine({ cancelRefetch: false });
+      void refetchToday({ cancelRefetch: false });
+      if (other) void refetchPicked({ cancelRefetch: false });
+    }
+  }, [status, other, refetchLine, refetchToday, refetchPicked]);
 
+  // The frame scheduler of the replay. The read goes through a ref: the rpc function is new every render.
+  const readLine = useRef(fetchLine);
+  useEffect(() => { readLine.current = fetchLine; });
+  const sched = useRef<FrameScheduler | null>(null);
+  useEffect(() => {
+    const s = frameScheduler(
+      (t: number) => readLine.current({ repo, at: new Date(t).toISOString() }),
+      (t, data) => { setFrame({ at: t, data }); setFrameError(null); },
+      (e) => setFrameError(message(e)),
+    );
+    sched.current = s;
+    return () => s.stop();
+  }, [repo]);
+  // The scheduler follows `at`: a time to read the frame for, or null to drop what it wants.
+  useEffect(() => { if (at === null) sched.current?.idle(); else sched.current?.want(at); }, [at]);
+  const go = setAt;
+  const goLive = useCallback(() => { setAt(null); setPlaying(false); setFrame(null); setFrameError(null); }, []);
+
+  const replaying = at !== null;
   // The line before the one shown, so what is new between the two (a crate, a robot, a stamp, a shipped item) animates.
-  // A failed refresh keeps the line already shown.
+  // A failed refresh keeps the line already shown; in replay, until the first frame arrives, the line already shown stays.
   const [frames, setFrames] = useState<{ prev: LineData | null; cur: LineData | null }>({ prev: null, cur: null });
-  const data = line.data ?? null;
+  const data = replaying ? frame?.data ?? null : line.data ?? null;
   if (data && data !== frames.cur) setFrames({ prev: frames.cur, cur: data });
   // The plates and the booth are the engine's words now (the history keeps its own until the status feed speaks).
   const clockNow = useNow(5000);
@@ -62,19 +107,67 @@ export function AgentsTab({ repo }: { repo: string }) {
   const { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime } = snap;
   // The snapshot object is new on each render; its feeds change only on an event, so the line is rebuilt on those and on the clock.
   const shown = useMemo(
-    () => (frames.cur ? liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, live, clockNow) : null),
-    [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow],
+    () => (!frames.cur ? null : replaying ? frames.cur : liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, live, clockNow)),
+    [frames.cur, replaying, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow],
   );
   const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA), [frames.prev, shown]);
 
   const list = useMemo(() => replayEvents(events.data?.events ?? []), [events.data]);
-  const now = Math.max(line.dataUpdatedAt, events.dataUpdatedAt);
+  const todayList = useMemo(() => replayEvents(today.data?.events ?? []), [today.data]);
+  const now = Math.max(line.dataUpdatedAt, today.dataUpdatedAt);
+
+  // A range that was just picked enters the replay at its first event once its events arrive.
+  const [enter, setEnter] = useState(false);
+  if (enter && events.data) {
+    setEnter(false);
+    if (list.length) go(list[0].at);
+  }
+  // Play: one event at a time at the design's pace. At the last event it goes live on Today and stops on another range.
+  useEffect(() => {
+    if (!playing || at === null) return;
+    const id = setTimeout(() => {
+      const t = nextEventAt(list, at);
+      if (t !== null) go(t);
+      else if (rangeKey === "today") goLive();
+      else setPlaying(false);
+    }, STEP_MS / speed);
+    return () => clearTimeout(id);
+  }, [playing, at, speed, list, rangeKey, go, goLive]);
+
+  const choices = useMemo<RangeChoice[]>(() => [
+    { key: "today", group: "Today", label: "Today" },
+    ...[...(line.data?.crates ?? [])].sort((a, b) => b.issue - a.issue).slice(0, MAX_ISSUES).map((c) => ({ key: `issue:${c.issue}`, group: "An issue's life", label: `#${c.issue}`, sub: c.title })),
+    ...todayList.filter((e) => e.kind === "merge" && e.pr).reverse().map((e) => ({ key: `merge:${e.pr}`, group: "Since a merge", label: `PR ${e.pr} merged`, sub: e.clock })),
+  ], [line.data, todayList]);
   const replay: ReplayProps = {
-    range: "Today", events: list, now, at: now, playing: false, speed: 1, disabled: true,
-    onScrub: NOOP, onPlay: NOOP, onSpeed: NOOP, onNext: NOOP, onNow: NOOP, onRange: NOOP,
+    range: rangeLabel(rangeKey), rangeKey, choices, rangeOpen, events: list, now, at: at ?? now, playing, speed,
+    onScrub: go,
+    onPlay: () => {
+      if (playing) { setPlaying(false); return; }
+      if (!list.length) return;
+      if (at === null || nextEventAt(list, at) === null) go(list[0].at);
+      setPlaying(true);
+    },
+    onSpeed: () => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]),
+    onNext: () => {
+      const t = at === null ? list[0]?.at ?? null : nextEventAt(list, at);
+      if (t !== null) go(t);
+    },
+    onNow: goLive,
+    onRangeOpen: setRangeOpen,
+    onPick: (key) => {
+      setRangeOpen(false);
+      if (key === rangeKey) return;
+      goLive();
+      setRangeKey(key);
+      setEnter(true);
+    },
   };
-  const failed = line.error ?? events.error;
-  const retry = () => { void line.refetch(); void events.refetch(); };
+  const failed = frameError ?? line.error ?? events.error;
+  const retry = () => {
+    void line.refetch(); void events.refetch();
+    if (at !== null) { setFrameError(null); sched.current?.want(at); }
+  };
   return (
     <AgentsLine data={shown} loading={!shown && line.isLoading} error={failed ? message(failed) : null} onRetry={retry} fresh={fresh} replay={replay} />
   );

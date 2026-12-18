@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arrivals, bandTop, crateTop, drawnCrew, eventAt, handBacks, laneOrder, lanes, lineGeometry, queueCounts, replayEvents, stampAt, trackStops, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -86,6 +86,80 @@ test("line events become replay events oldest first; an unreadable time is dropp
   assert.deepEqual(out.map((e) => [e.at, e.what]), [[Date.parse("2026-12-11T09:00:00Z"), "a"], [Date.parse("2026-12-11T10:00:00Z"), "b"], [Date.parse("2026-12-11T10:00:00Z"), "c"]]);
   assert.match(out[0].clock, /^\d\d:\d\d$/);
   assert.deepEqual(replayEvents([]), []);
+});
+
+test("a replay event keeps its kind, issue and PR, and the next event is the first one after a time", () => {
+  const ev = { at: "2026-12-11T09:00:00Z", kind: "merge", issue: 212, pr: 230, role: null, station: null, run: null, outcome: null, provider: null, text: "PR 230 merged" };
+  const [e] = replayEvents([ev]);
+  assert.deepEqual([e.kind, e.issue, e.pr], ["merge", 212, 230]);
+  const events = [10, 20, 30].map((at) => ({ at, clock: "", what: "" }));
+  assert.deepEqual([nextEventAt(events, 5), nextEventAt(events, 10), nextEventAt(events, 29), nextEventAt(events, 30)], [10, 20, 30, null]);
+});
+
+test("a busy day merges into a bounded number of ticks; each jumps to its last event", () => {
+  const events = Array.from({ length: 1700 }, (_, n) => ({ at: n * 1000, clock: "", what: "" }));
+  const { x } = trackStops(events, 1700 * 1000, 30 * 60_000);
+  const ticks = trackTicks(x, 300, 8);
+  assert.ok(ticks.length <= Math.ceil(300 / 8) + 1, `${ticks.length} ticks`);
+  assert.equal(ticks.reduce((s, t) => s + t.count, 0), 1700);
+  assert.equal(ticks[ticks.length - 1].last, 1699);
+  // Events far apart stay single ticks.
+  assert.deepEqual(trackTicks([0, 0.5, 1], 300, 8).map((t) => t.count), [1, 1, 1]);
+  assert.deepEqual(trackTicks([], 300, 8), []);
+});
+
+test("the knob snaps to the nearest event", () => {
+  assert.equal(nearestEvent([0, 0.25, 0.75], 0.3), 1);
+  assert.equal(nearestEvent([0, 0.25, 0.75], 0.9), 2);
+  assert.equal(nearestEvent([], 0.5), -1);
+});
+
+// A read the test finishes by hand: `reads` holds each asked time with its resolver.
+function harness() {
+  const reads: { at: number; ok(v: string): void; no(e: Error): void }[] = [];
+  const shown: [number, string][] = [];
+  const failed: string[] = [];
+  const s = frameScheduler<string>(
+    (at) => new Promise((ok, no) => { reads.push({ at, ok, no }); }),
+    (at, f) => shown.push([at, f]),
+    (e) => failed.push((e as Error).message),
+  );
+  return { reads, shown, failed, s };
+}
+const tick = () => new Promise((r) => setImmediate(r));
+
+test("the scheduler runs one read at a time and then reads the newest time asked for", async () => {
+  const { reads, shown, s } = harness();
+  s.want(1); s.want(2); s.want(3);
+  assert.deepEqual(reads.map((r) => r.at), [1]);
+  reads[0].ok("a"); await tick();
+  assert.deepEqual(reads.map((r) => r.at), [1, 3]);
+  assert.deepEqual(shown, [[1, "a"]]);
+  reads[1].ok("c"); await tick();
+  assert.deepEqual(shown, [[1, "a"], [3, "c"]]);
+  assert.equal(reads.length, 2);
+  s.want(3); assert.equal(reads.length, 2);
+});
+
+test("a read that ends after idle is not shown, and what was wanted is dropped", async () => {
+  const { reads, shown, s } = harness();
+  s.want(1); s.want(2); s.idle();
+  reads[0].ok("a"); await tick();
+  assert.deepEqual(shown, []);
+  assert.equal(reads.length, 1);
+  s.want(1); await tick();
+  assert.deepEqual(reads.map((r) => r.at), [1, 1]);
+});
+
+test("a failed read keeps the frame shown and is not retried until asked again", async () => {
+  const { reads, shown, failed, s } = harness();
+  s.want(1); reads[0].ok("a"); await tick();
+  s.want(2); reads[1].no(new Error("boom")); await tick();
+  assert.deepEqual(failed, ["boom"]);
+  assert.equal(reads.length, 2);
+  s.want(2); assert.equal(reads.length, 3);
+  reads[2].ok("b"); await tick();
+  assert.deepEqual(shown, [[1, "a"], [2, "b"]]);
 });
 
 test("a robot that leaves a crate stays on it, leaving, until its exit ends; none leaves on the first render", () => {

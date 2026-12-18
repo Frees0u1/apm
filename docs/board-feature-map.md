@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-85 views, 289 sites.
+86 views, 291 sites.
 
 ## Board
 
@@ -568,6 +568,15 @@ Component `ReplayBar` in `client/AgentsLine.tsx`.
 | Replay bar › Next event | control |
 | Replay bar › Speed | control |
 | Replay bar › Back to now | control |
+
+## Range sheet
+
+Component `RangeSheet` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Range sheet | view |
+| Range sheet › Range choice | control |
 
 ## Already-running dialog
 
