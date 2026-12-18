@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-81 views, 261 sites.
+82 views, 264 sites.
 
 ## Board
 
@@ -730,6 +730,7 @@ Component `SettingsView` in `client/Screen.tsx`.
 | Name | Kind |
 |---|---|
 | Settings › Pane tabs | control |
+| Settings › Open About | control |
 
 ## Board settings
 
@@ -740,6 +741,7 @@ Component `BoardSettings` in `client/Screen.tsx`.
 | Board settings › Account | control |
 | Board settings › gh path | control |
 | Board settings › Rich sidebar | control |
+| Board settings › Notifications | control |
 | Board settings › Discard | control |
 | Board settings › Save | control |
 
@@ -758,7 +760,6 @@ Component `WebhookSettings` in `client/Screen.tsx`.
 | Webhook settings › Generate or replace secret | control |
 | Webhook settings › Keep secret | control |
 | Webhook settings › Copy secret | control |
-| Webhook settings › Webhook notifications | control |
 | Webhook settings › Copy setup command | control |
 
 ## Request settings
@@ -768,15 +769,24 @@ Component `RequestSettings` in `client/Screen.tsx`.
 | Name | Kind |
 |---|---|
 | Drafting choice sheet | view |
+| Request settings › Automatic | control |
 | Request settings › Drafting agent | control |
 | Request settings › Drafting model | control |
 | Request settings › Agent choice | control |
 | Request settings › Provider default | control |
 | Request settings › Model choice | control |
 
+## About
+
+Component `About` in `client/About.tsx`.
+
+| Name | Kind |
+|---|---|
+| About › Back | control |
+
 ## Workflows
 
-Component `Workflows` in `client/Screen.tsx`.
+Component `Workflows` in `client/About.tsx`.
 
 | Name | Kind |
 |---|---|
