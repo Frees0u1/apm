@@ -82,7 +82,7 @@ Repository layout:
 
 Who runs which local checks is defined in [AGENTS.md](../AGENTS.md). `test/setup.mjs` keeps tests sandbox-safe using `.apm/tmp/test-*`, an empty git config, and isolated APM config/state homes ([permissions.md](../workflow/spec/permissions.md) section 1a).
 
-CI runs an `npm audit --omit=dev --audit-level=moderate` check of production dependencies (dev-only advisories are an accepted risk, see [CONTRIBUTING.md](../CONTRIBUTING.md#develop)), typecheck, tests, lint, and a Git-source board install check (`.github/scripts/plugin-git-install.sh`, installing into a throwaway Paseo daemon and asserting `apm` reaches `running`) on every PR and push to `main`. `apm-flow labels check` audits live issues and labels on `main` daily and on demand; its findings are warnings and do not fail PR CI.
+CI runs an `npm audit --omit=dev --audit-level=moderate` check of production dependencies (dev-only advisories are an accepted risk, see [CONTRIBUTING.md](../CONTRIBUTING.md#develop)), typecheck, tests, lint, and a Git-source board install check (`.github/scripts/plugin-git-install.sh`, installing into a throwaway Paseo daemon and asserting `apm` reaches `running`) on every PR and push to `main`. `apm-flow labels check` audits live issues and labels on `main` daily and on demand; its findings are warnings and do not fail PR CI. Every CI job has a `timeout-minutes` limit (`check` and `git-install` 15, `prerelease` and `issues` 10, and the `release` job in `release.yml` 20), so GitHub ends a hung job as timed out and the engine counts it as red CI. `npm test` passes `--test-timeout=120000`, so one stuck test fails with its name and does not hang the suite.
 
 ## Measuring Claude implementer context costs
 

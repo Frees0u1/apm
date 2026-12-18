@@ -117,12 +117,7 @@ export const GROUPS = [
   { view: "Image thumbnails", file: "images.tsx", component: "Thumb", controls: [["Remove image", "Remove image "]] },
 
   // ── APM ──────────────────────────────────────────────────────
-  {
-    view: "Toolbar status", file: "ToolbarStatus.tsx", component: "CompactSheet",
-    controls: [["Status button", "{`${worst.word}. Open the status of live updates, quota and the APM engine`}"]], sheets: [["Status sheet", "Status"]],
-  },
-  { view: "Status row", file: "ToolbarStatus.tsx", component: "StatusRow", controls: [["APM engine", "{`${item.name}: ${item.state}. ${hint ?? \"\"}`}"]] },
-  { view: "Engine chip", file: "Apm.tsx", component: "EngineChip", controls: [["APM status", "APM status of "], ["APM engine", "APM engine of "]] },
+  { view: "Supervisor outbox", file: "SupervisorOutbox.tsx", component: "SupervisorOutbox", controls: [["Outbox button", "{label}"]], sheets: [["Outbox sheet", "Outbox"]] },
   { view: "APM row", file: "Apm.tsx", component: "Row", controls: [["Row", "{label}"]] },
   { view: "Engine banners", file: "EngineBanners.tsx", component: "EngineBanners", controls: [["Copy the fix", "Copy the fix"], ["Create new supervisor", "Create a new supervisor with autopilot rights"]] },
   {
