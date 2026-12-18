@@ -9,6 +9,7 @@ import { makeGh } from "../github.mjs";
 import { readRegistry } from "../repos.mjs";
 import { repoSlug } from "../state.mjs";
 import { applyReady, formatReady, planReady } from "./migrate-ready.mjs";
+import { describeRefresh, refreshRepoBase } from "./repo-base.mjs";
 import { badge, checkAll, explain, getIn, resolveConfig, setIn } from "./resolve.mjs";
 import { allParticipatingProviders } from "../providers.mjs";
 import { describeEntry } from "./runtime.mjs";
@@ -345,9 +346,14 @@ export function pause(store, { provider, by, reason, now = false, noNew = false,
   return { entry: e, out: `${label} (${e.id})${e.until ? ` until ${e.until}` : " until apm-flow resume"}${tail}` };
 }
 
-export function resume(store, { provider, all = false, by } = {}) {
+// A dispatch-wide resume (no provider) first moves the recorded base of the repository config to the default branch's
+// tip: after a rename, the PR with the new example file has merged by now. `refresh` is the caller's recorder (the CLI
+// passes the primary checkout); a failed fetch only adds a warning line.
+export function resume(store, { provider, all = false, by, refresh = null } = {}) {
+  const base = !provider && refresh ? describeRefresh(refresh()) : null;
   const removed = store.removeRuntime((e) => e.kind === "pause" && (all || (e.provider || null) === (provider || null)), { by, reason: "resumed" });
-  return { removed, out: removed.length ? `resumed: ${removed.map((e) => (e.provider ? e.provider : "dispatch")).join(", ")}` : `nothing to resume${provider ? ` for ${provider}` : ""}` };
+  const out = removed.length ? `resumed: ${removed.map((e) => (e.provider ? e.provider : "dispatch")).join(", ")}` : `nothing to resume${provider ? ` for ${provider}` : ""}`;
+  return { removed, out: base ? `${out}\n${base}` : out };
 }
 
 export function defer(store, issue, opts = {}) {
@@ -434,13 +440,13 @@ export function migrate(store, { apply = false, force = false, name = "default",
   // The v1 import runs when no profile is active, or when asked for with --name or --force: with a profile active it
   // would change the active run policy.
   const wantV1 = !store.active() || explicit;
-  const targets = all ? (repos ?? readRegistry().repos.filter((r) => githubFor(r.path))).map((r) => ({ store: storeFor(r), root: r.path })) : [{ store, root: store.root }];
+  const targets = all ? (repos ?? readRegistry().repos.filter((r) => githubFor(r.path))).map((r) => ({ store: storeFor(r), root: r.path })) : [{ store, root: primary || store.root }]; // the primary checkout: a linked worktree's git dir is writable by its agent
   const ready = targets.map((t) => {
     const ctx = { store: t.store, stateDir: t.store.stateDir, gh: ghFor(t.root) };
     try {
-      return { ctx, plan: planReady(ctx) };
+      return { ctx, root: t.root, plan: planReady(ctx) };
     } catch (e) {
-      return { ctx, plan: { repo: t.store.slug, label: null, items: [], markers: [], state: [], config: [], version: null, notes: [], blockers: [String(e.message).split("\n")[0]] } };
+      return { ctx, root: t.root, plan: { repo: t.store.slug, label: null, items: [], markers: [], state: [], config: [], version: null, notes: [], blockers: [String(e.message).split("\n")[0]] } };
     }
   });
   if (!apply) {
@@ -466,6 +472,8 @@ export function migrate(store, { apply = false, force = false, name = "default",
     try {
       results.push({ repo: r.plan.repo, ...applyReady(r.plan, { ...r.ctx, by }) });
       lines.push(formatReady(r.plan, { applied: true }));
+      // The primary checkout reads the repository config from the recorded default-branch commit: move it to the tip.
+      lines.push(`${r.plan.repo}: ${describeRefresh(refreshRepoBase(r.root, r.ctx.stateDir, { gh: r.ctx.gh }))}`);
     } catch (e) {
       failed.push(String(e.message));
     }
