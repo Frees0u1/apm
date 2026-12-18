@@ -21,13 +21,12 @@ import { normalizeDenialShape } from "../denial-shape.mjs";
 import { brokerContext, buildAskRecord, denialMessage, buildQuestionResponse, isQuestionAsk, permissionSignalText, unattendedFor, validateQuestionAnswers } from "./permissions.mjs";
 import { activeSession, editSession, readSession } from "../supervisor-session.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
-import { modelForRole } from "../protocol.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { loadOf, pickProvider } from "./balancer.mjs";
 import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
 import { sendNotify } from "../notify.mjs";
-import { bindAuthorizedAgent, clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf } from "../supervisor-mode.mjs";
+import { bindAuthorizedAgent, clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf, transferAuthorizedAgent } from "../supervisor-mode.mjs";
 import { buildSupervisorPanel, commitSupervisorDelivery, evaluateSupervisor, formatEventLines } from "./supervisor.mjs";
 import { engineState } from "./state/index.mjs";
 import { readWatch } from "./watch.mjs";
@@ -65,20 +64,22 @@ export function supervisorAvailability(engine, now = engine.now()) {
   return (target) => !pauseOf(target) && statusOf(target).available;
 }
 
-function defaultPoolModel(config, provider) {
-  if (!parseTarget(provider).pool) return "";
+// The model and effort the supervisor runs on when `supervisor.model` / `supervisor.effort` are not set: the provider's
+// middle tier (`tiers.standard`, `efforts.standard`), in every mode, pooled target or not. A provider with no such tier
+// gives "" and Paseo picks its own default.
+function middleTier(config, provider) {
   try {
     const p = resolveProvider(config, provider);
-    return modelForRole(p, "planner") || p.tiers?.standard || "";
+    return { model: p.tiers?.standard || "", effort: p.efforts?.standard || "" };
   } catch {
-    return "";
+    return { model: "", effort: "" };
   }
 }
 
 // The provider, model and thinking the supervisor agent runs with: the first available candidate (when `available` is
 // passed), else `supervisor.*` / planner's first provider. When falling back to a different provider, the original
-// provider's model and effort are dropped so Paseo uses the fallback provider's default (or the pool's own planner
-// model for pooled targets like `agy:claude-gpt`, so Paseo does not fall back to another pool's default model).
+// provider's model and effort are dropped for the fallback provider's own middle tier (`middleTier`), which is also the
+// default when `supervisor.model` / `supervisor.effort` are not set.
 //
 // With `balance` ({ usage, load, now }) the balancer picks among the available candidates (the planner's providers, and
 // the profile's other providers only when none of those is available) when `balancer.enabled` is on and
@@ -107,8 +108,9 @@ export function supervisorChoice(config, { available, balance } = {}) {
   provider ||= primary;
   const switched = provider !== primary;
   if (!why && switched) why = `fallback to ${provider}: ${primary} unavailable`;
-  const model = switched ? defaultPoolModel(config, provider) : (config.supervisor?.model || defaultPoolModel(config, provider));
-  const effort = switched ? "" : (config.supervisor?.effort || "");
+  const tier = middleTier(config, provider);
+  const model = switched ? tier.model : (config.supervisor?.model || tier.model);
+  const effort = switched ? tier.effort : (config.supervisor?.effort || tier.effort);
   const caps = rolePolicy(config, "supervisor").caps;
   return { provider, model, effort, switched, why, paseo: toPaseo(provider, model, effort), mode: modeFor(caps) };
 }
@@ -119,8 +121,8 @@ export function pinnedChoice(config, provider) {
   const primary = supervisorChoice(config);
   if (!provider || provider === primary.provider || !supervisorCandidates(config).includes(provider)) return primary;
   const caps = rolePolicy(config, "supervisor").caps;
-  const model = defaultPoolModel(config, provider);
-  return { provider, model, effort: "", switched: true, why: null, paseo: toPaseo(provider, model, ""), mode: modeFor(caps) };
+  const { model, effort } = middleTier(config, provider);
+  return { provider, model, effort, switched: true, why: null, paseo: toPaseo(provider, model, effort), mode: modeFor(caps) };
 }
 
 // The maintainer's standing rules (runtime `rule` entries). An unreadable runtime layer gives none here; admission
@@ -361,11 +363,7 @@ export async function answerSupervisorPermission(engine, requestId, answer, { by
   return { request: requestId, answer, grant };
 }
 
-// The supervisor's idle mode: no brief, no new agent. The agent the engine created is archived once; the maintainer's claiming
-// session (paseoAgentId) is their chat and is never archived. A busy lock is retried next tick.
-async function switchOff(engine, backend, lock, now) {
-  const agent = lock?.agent;
-  if (!agent?.agentId) return { off: true };
+async function archiveAgent(engine, backend, agent) {
   try {
     await backend.archive(agent);
   } catch (error) {
@@ -373,6 +371,23 @@ async function switchOff(engine, backend, lock, now) {
     const listed = await backend.list({ labels: supervisorLabels(engine.repo) });
     if (listed.some((v) => v.handle?.agentId === agent.agentId && !v.archived)) throw error;
   }
+}
+
+// True when the engine's own agent is over a rotation limit: `rotateAfterBriefs` briefs delivered, or `rotateAfterHours`
+// of age. 0 turns a trigger off.
+function rotationDue(config, agent, now) {
+  const maxBriefs = config.supervisor?.rotateAfterBriefs ?? 0;
+  const maxHours = config.supervisor?.rotateAfterHours ?? 0;
+  const age = Date.parse(agent.at);
+  return (maxBriefs > 0 && (agent.briefs ?? 0) >= maxBriefs) || (maxHours > 0 && Number.isFinite(age) && now - age >= maxHours * 3600_000);
+}
+
+// The supervisor's idle mode: no brief, no new agent. The agent the engine created is archived once; the maintainer's claiming
+// session (paseoAgentId) is their chat and is never archived. A busy lock is retried next tick.
+async function switchOff(engine, backend, lock, now) {
+  const agent = lock?.agent;
+  if (!agent?.agentId) return { off: true };
+  await archiveAgent(engine, backend, agent);
   // previousAgent is the archived agent: its id keeps a later replacement's idempotency key unique and its conversation can be forked.
   if (editSession(engine.dir, (cur) => ({ ...(cur || {}), agent: null, previousAgent: agent, briefIntent: null }), now)?.ok === false) return { off: true, waiting: agent.agentId };
   engineState(engine).events.append({ kind: "supervisor.off", agentId: agent.agentId }, now);
@@ -417,7 +432,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   const open = openDecisions(engineState(engine)).filter((decision) => (decision.notifySupervisor ?? decision.notifyOverseer) !== false);
   const watch = readWatch(engineState(engine));
   const seen = new Set(lock?.watch?.keys || []);
-  const fresh = watch.facts.filter((f) => !seen.has(f.key)).map((f) => f.key);
+  let fresh = watch.facts.filter((f) => !seen.has(f.key)).map((f) => f.key);
   const watchDue = Boolean(watch.at) && watch.digest !== (lock?.watch?.digest ?? null)
     && (fresh.length > 0 || (Boolean(lock?.watch?.at) && now - Date.parse(lock.watch.at) >= SUPERVISOR_CHECK_MS));
   const supEval = (snap || panel)
@@ -427,11 +442,15 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     ? supEval.fresh.filter((x) => x.kind !== "decision" && !(x.kind === "review" && supEval.queuedReverify.includes(x.fact?.pr)))
     : [];
   const supEventLines = supEval ? formatEventLines(supFresh, supEval.state.items) : [];
+  // A rotation archived the bound agent but its replacement is not created yet: the rights move to that replacement.
+  let rotatedFrom = supMode === "autopilot" && !authorizePending && !lock?.agent && lock?.previousAgent?.rotated && modeRec?.authorizedAgentId === lock.previousAgent.agentId
+    ? lock.previousAgent.agentId
+    : null;
   // Autopilot rights follow the bound agent: look it up first. Another live agent, or none, means the rights are lost.
   let found = null;
   if (supMode === "autopilot" && !authorizePending) {
     found = await findSupervisor(engine, backend, now);
-    if (found?.handle.agentId !== (modeRec?.authorizedAgentId ?? null) && !(modeRec?.reauthNotified && !modeRec.authorizedAgentId)) {
+    if (found?.handle.agentId !== (modeRec?.authorizedAgentId ?? null) && !(modeRec?.reauthNotified && !modeRec.authorizedAgentId) && !(rotatedFrom && !found)) {
       const cleared = clearAuthorizedAgent(engine.dir, { notified: true, now });
       if (cleared && !modeRec?.reauthNotified) {
         sendNotify(engine.config, `${engine.repo}: Autopilot supervisor has no autopilot rights`, "The Autopilot supervisor agent is archived or is not the one you authorized. Open the APM board and click Create new supervisor.");
@@ -439,12 +458,30 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     }
   }
   if (!open.length && !watchDue && !supFresh.length && !authorizePending) return null;
-  const watchMark = watchDue ? { digest: watch.digest, keys: watch.facts.map((f) => f.key), at: new Date(now).toISOString() } : null;
+  let watchMark = watchDue ? { digest: watch.digest, keys: watch.facts.map((f) => f.key), at: new Date(now).toISOString() } : null;
   if (supMode !== "autopilot" && !authorizePending) found = await findSupervisor(engine, backend, now);
   // In Autopilot mode, never auto-create a replacement agent without explicit maintainer authorization: wait (the
   // maintainer was told above).
-  if (supMode === "autopilot" && !found && !authorizePending) return { waiting: null, needsReauth: true };
+  if (supMode === "autopilot" && !found && !authorizePending && !rotatedFrom) return { waiting: null, needsReauth: true };
   if (found) found.view = { ...found.view, pendingPermissions: await brokerSupervisor(engine, found, backend) };
+  // Rotation: the engine's own idle agent, over a limit, is replaced by a fresh one when a brief is due. A maintainer's
+  // claiming session, a busy agent and an unavailable provider keep the agent as it is.
+  const own = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent : null;
+  if (own && !busy(found.view) && lock.briefIntent?.agentId !== own.agentId && rotationDue(engine.config, own, now)
+    && (open.some((d) => d.briefed?.agentId !== own.agentId) || watchDue || supFresh.length > 0)
+    && supervisorAvailability(engine, now)(pinnedChoice(engine.config, own.provider ?? null).provider)) {
+    await archiveAgent(engine, backend, own);
+    if (editSession(engine.dir, (cur) => ({ ...(cur || {}), agent: null, previousAgent: { ...own, rotated: true }, briefIntent: null }), now)?.ok === false) return { waiting: own.agentId };
+    lock = readSession(engine.dir);
+    found = null;
+    if (supMode === "autopilot" && modeRec?.authorizedAgentId === own.agentId) rotatedFrom = own.agentId;
+  }
+  // A replacement made by a rotation starts empty: the watch facts always go in its first prompt, all of them new to it.
+  const rotatedBrief = !found && Boolean(lock?.previousAgent?.rotated) && !lock?.agent;
+  if (rotatedBrief) {
+    watchMark ??= { digest: watch.digest ?? null, keys: watch.facts.map((f) => f.key), at: new Date(now).toISOString() };
+    fresh = watch.facts.map((f) => f.key);
+  }
   const currentProvider = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent.provider ?? null : null;
   const priorQuota = lock?.quota?.agentId === found?.handle.agentId ? lock?.quota : null;
   let quota = priorQuota;
@@ -522,9 +559,10 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     if (!stored((cur) => ({ ...(cur || {}) }))) return { waiting: null };
     const prior = lock?.agent ?? lock?.previousAgent ?? null;
     const previous = prior?.agentId ?? "none";
-    // A gone supervisor's conversation goes to its replacement where the backend can fork it.
+    // A gone supervisor's conversation goes to its replacement where the backend can fork it. A rotated one's does not:
+    // the rotation exists to start with an empty conversation.
     let attachments;
-    if (prior?.agentId && prior.kind === backend.kind && typeof backend.forkContext === "function") {
+    if (prior?.agentId && !prior.rotated && prior.kind === backend.kind && typeof backend.forkContext === "function") {
       try {
         const attachment = await backend.forkContext(prior);
         if (attachment) attachments = [attachment];
@@ -555,17 +593,20 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     created = true;
     // Recorded before the session write, which a busy lock can refuse: the next tick only finds this agent by its label.
     engineState(engine).events.append({ kind: "supervisor.created", agentId, provider: choice.provider, ...(choice.why ? { why: choice.why } : {}) }, now);
-    if (!stored((cur) => ({ ...cur, briefIntent: null, quota: null, previousAgent: null, agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString() } }))) return { waiting: null };
+    if (!stored((cur) => ({ ...cur, briefIntent: null, quota: null, previousAgent: null, agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString(), briefs: 1 } }))) return { waiting: null };
     if (authorizePending) bindAuthorizedAgent(engine.dir, agentId, { now });
+    else if (rotatedFrom) transferAuthorizedAgent(engine.dir, rotatedFrom, agentId, { now });
     if (previous !== "none") {
       const fromProvider = prior.provider ?? null;
       handoff = { from: previous, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments) };
-      engineState(engine).events.append({ kind: "supervisor.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments), reason: "original gone" }, now);
+      engineState(engine).events.append({ kind: "supervisor.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments), reason: prior.rotated ? "rotated" : "original gone" }, now);
     }
   }
   const briefed = markBriefed(engineState(engine), pending.map((d) => d.id), agentId, now);
   if (supEval && supFresh.length) commitSupervisorDelivery(engine, supEval.state, supFresh, now);
-  if ((found || watchMark) && !stored((cur) => ({ ...cur, ...(found ? { briefIntent: null } : {}), ...(watchMark ? { watch: watchMark } : {}) }))) return { waiting: agentId };
+  // A brief delivered to the engine's own agent counts toward its rotation.
+  const counted = (cur) => (found && cur?.agent?.agentId === agentId ? { agent: { ...cur.agent, briefs: (cur.agent.briefs ?? 0) + 1 } } : {});
+  if ((found || watchMark) && !stored((cur) => ({ ...cur, ...counted(cur), ...(found ? { briefIntent: null } : {}), ...(watchMark ? { watch: watchMark } : {}) }))) return { waiting: agentId };
   return { agentId, briefed, created, ...(watchMark ? { watch: watchMark.digest } : {}), ...(supFresh.length ? { events: supFresh.map((x) => x.key) } : {}), ...(handoff ? { handoff } : {}) };
 }
 

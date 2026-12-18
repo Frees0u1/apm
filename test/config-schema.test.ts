@@ -116,6 +116,13 @@ test("config schema: worktreeSeeds validates string and object entries and rejec
   }
 });
 
+test("config schema: supervisor rotation keys default to 20 briefs and 12 hours, accept 0, reject non-numbers (#1064)", () => {
+  const supervisor = kitDefaults().supervisor as { rotateAfterBriefs: number; rotateAfterHours: number };
+  assert.deepEqual([supervisor.rotateAfterBriefs, supervisor.rotateAfterHours], [20, 12]);
+  assert.deepEqual(validateValue({ supervisor: { rotateAfterBriefs: 0, rotateAfterHours: 0.5 } }), { errors: [], warnings: [] });
+  assert.equal(validateValue({ supervisor: { rotateAfterBriefs: "5", rotateAfterHours: "soon" } }).errors.length, 2);
+});
+
 test("config schema: workflow/spec/config.schema.json is generated from the schema", () => {
   const file = JSON.parse(fs.readFileSync(path.join(ROOT, "workflow", "spec", "config.schema.json"), "utf8")) as { properties: Record<string, Record<string, unknown>> };
   assert.deepEqual(file, toJsonSchema(), "regenerate workflow/spec/config.schema.json from toJsonSchema()");
