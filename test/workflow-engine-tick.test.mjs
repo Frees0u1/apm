@@ -72,7 +72,7 @@ test("backend: the interface is checked; labels, title and agent status mapping"
   assert.equal(runTitle({ role: "planner", ref: { issue: 88 } }), "Planner");
   assert.equal(workspaceTitle({ issue: 12, pr: 30, title: "Add export" }), "#12 Add export");
   assert.equal(workspaceTitle({ pr: 198, title: "Release 0.7.0" }), "PR #198 Release 0.7.0");
-  assert.equal(workspaceTitle(), "No issue");
+  assert.equal(workspaceTitle(), "");
   assert.equal(stateFromAgent(null), "lost");
   assert.equal(stateFromAgent({ status: "running", pendingPermissions: 1 }), "waiting");
   assert.equal(stateFromAgent({ status: "idle", pendingPermissions: 0 }), "ended");

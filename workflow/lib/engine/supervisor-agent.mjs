@@ -31,7 +31,7 @@ import { bindAuthorizedAgent, clearAuthorizedAgent, isAuthorizedAgent, readMode,
 import { buildSupervisorPanel, commitSupervisorDelivery, evaluateSupervisor, formatEventLines } from "./supervisor.mjs";
 import { engineState } from "./state/index.mjs";
 import { readWatch } from "./watch.mjs";
-import { NO_ISSUE_KEY, workspaceTitle } from "./backend.mjs";
+import { SUPERVISOR_KEY, SUPERVISOR_WORKSPACE_TITLE } from "./backend.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { toPaseo } from "./models.mjs";
 import { profileProviders, readUsage } from "./quota.mjs";
@@ -542,7 +542,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       return confined?.launch ?? null;
     };
     const handle = await backend.create({
-      run: null, title: `Supervisor · ${engine.repo}`, workspaceTitle: workspaceTitle(), cwd: engine.config.root, worktree: null, worktreeKey: NO_ISSUE_KEY,
+      run: null, title: `Supervisor · ${engine.repo}`, workspaceTitle: SUPERVISOR_WORKSPACE_TITLE, cwd: engine.config.root, worktree: null, worktreeKey: SUPERVISOR_KEY, primaryProject: true,
       prompt: supervisorPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, language: engine.config.report?.language ?? "en" }),
       ...(attachments ? { attachments } : {}),
       outputSchema: null,
