@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boardSettingsDirty, checkoutPatch, checkoutSourceText, draftingChoice, isAutomatic, settingsSchema, type BoardDraft } from "../shared/contracts.ts";
+import { boardSettingsDirty, checkoutPatch, checkoutSourceText, draftingChoice, keepCheckouts, isAutomatic, settingsSchema, type BoardDraft } from "../shared/contracts.ts";
 import { menuPlacement } from "../client/tokens.ts";
 
 const saved = settingsSchema.parse({ repos: ["a/b"], ghUser: "me", statsCheckouts: { "a/b": "/x" } });
@@ -52,6 +52,13 @@ test("a Board save writes back the latest checkouts: its settings come from the 
   const live = settingsSchema.parse({ ...saved, statsCheckouts: checkoutPatch(saved.statsCheckouts, "a/b", "/new") });
   const next = settingsSchema.parse({ ...live, sidebar: "rich" });
   assert.deepEqual(next.statsCheckouts, { "a/b": "/new" });
+});
+
+test("keepCheckouts: drops removed repositories only, and matches names without regard to case (#936)", () => {
+  const all = { "Owner/Repo": "/x", "gone/repo": "/z" };
+  assert.deepEqual(keepCheckouts(all, ["owner/repo"]), { "Owner/Repo": "/x" }, "renaming the list entry's case keeps the override");
+  assert.deepEqual(keepCheckouts(all, []), {});
+  assert.deepEqual(keepCheckouts(all, ["Owner/Repo", "gone/repo"]), all);
 });
 
 test("checkoutSourceText: says how the checkout was found", () => {

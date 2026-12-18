@@ -632,6 +632,12 @@ export function checkoutPatch(saved: Record<string, string>, repo: string, path:
   const p = path.trim();
   return p ? { ...next, [repo]: p } : next;
 }
+// The saved paths of the repositories that are still on the board. A Board save writes these back, so a removed repository
+// leaves nothing behind. Keys match without regard to case, like checkoutPatch and the server lookup.
+export function keepCheckouts(saved: Record<string, string>, repos: string[]): Record<string, string> {
+  const names = repos.map((r) => r.toLowerCase());
+  return Object.fromEntries(Object.entries(saved).filter(([r]) => names.includes(r.toLowerCase())));
+}
 // The line under a repository's checkout in Stats: which checkout is in use and how it was found.
 export function checkoutSourceText(found: { path: string | null; source: "settings" | "registry" | "workspace" | null } | undefined): string {
   if (!found?.path) return "No checkout found on this host";

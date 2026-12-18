@@ -10,7 +10,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, draftingChoice, isAutomatic, boardColumns, boardIssues, boardPrs, canMoveTo, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
+  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, boardColumns, boardIssues, boardPrs, canMoveTo, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
   requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, workPause, workResume, webhookScopes, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { APPLIED_TTL_MS, applied, prActKey, type IssueList, type PrAct, type PrList } from "./applied";
@@ -153,10 +153,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const needsValue = useMemo(() => ({ nonce: needsNonce, open: () => guard(() => { setView("reviews"); setPanel(null); setNeedsNonce((n) => n + 1); }) }), [needsNonce]);
   // A configured repository named by a link, a notification or a chip is selected first; its name is the one in the list.
   // A switch drops the requests aimed at the old repository (a Review focus, a run to open), so they cannot fire when it is chosen again.
-  const switchRepo = (name: string) => guard(() => {
-    if (name !== repo) { setFocusPr(null); setApmRun(null); }
-    choose(name);
-  });
+  // Choosing the repository already selected moves nothing, so it asks about no edits (the page would stay mounted with them).
+  const switchRepo = (name: string) => (name === repo ? choose(name) : guard(() => { setFocusPr(null); setApmRun(null); choose(name); }));
   const select = (name: string | undefined) => {
     const own = name ? repos.find((r) => r.toLowerCase() === name.toLowerCase()) : undefined;
     if (own) switchRepo(own);
@@ -1454,8 +1452,7 @@ function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRet
   const submit = () => {
     // The live settings are the base, so a checkout path Stats saved meanwhile is kept, not written back as it was.
     // A removed repository leaves no checkout path behind.
-    const statsCheckouts = Object.fromEntries(Object.entries(data.settings.statsCheckouts).filter(([r]) => repos.includes(r)));
-    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, sidebar, statsCheckouts });
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, sidebar, statsCheckouts: keepCheckouts(data.settings.statsCheckouts, repos) });
     if (!parsed.success) {
       const next: typeof errors = {};
       for (const i of parsed.error.issues) next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
