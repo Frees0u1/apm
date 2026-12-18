@@ -48,6 +48,15 @@ export function skillCheck({ config = {}, files = [], skills = [], installed = (
 // `apm-flow skills check <pr>`: the text (or JSON) report. gh: the repository's gh adapter; runsOf(config): the engine's run
 // records. Every implementer run of the issue counts, so a skill loaded in an earlier turn is still loaded; a run with no
 // record adds nothing, and when no run has one the record is unknown (null).
+// skillsOf({ config, files, labels, runs }): the check for one issue, shared by the CLI and the engine's verifier prompt.
+// runs: the issue's implementer runs (the caller filters them).
+export function skillsOf({ config, files, labels = [], runs = [] }) {
+  const known = runs.filter((r) => Array.isArray(r.skills?.skills));
+  const skills = runs.length && !known.length ? null : known.flatMap((r) => r.skills.skills);
+  const dirs = [...new Set(runs.flatMap((r) => skillDirs(config, r.provider, config.root)))];
+  return { ...skillCheck({ config, files, skills, installed: installedIn(dirs), design: labels.includes("Design") }), runs: runs.map((r) => r.run) };
+}
+
 export function skillsReport({ config, gh, pr, json = false, runsOf }) {
   if (!/^\d+$/.test(pr || "")) throw new Error("skills check <pr> [--json]");
   const head = gh.json("pr", "view", pr, "--json", "headRefName");
@@ -55,13 +64,20 @@ export function skillsReport({ config, gh, pr, json = false, runsOf }) {
   const issue = issueFromBranch(config.branchPrefix, head.headRefName);
   const labels = issue ? (gh.json("issue", "view", String(issue), "--json", "labels").labels ?? []).map((l) => l.name) : [];
   const runs = issue ? runsOf(config).filter((r) => r.role === "implementer" && r.ref?.issue === issue) : [];
-  const known = runs.filter((r) => Array.isArray(r.skills?.skills));
-  const skills = runs.length && !known.length ? null : known.flatMap((r) => r.skills.skills);
-  const dirs = [...new Set(runs.flatMap((r) => skillDirs(config, r.provider, config.root)))];
-  const result = { ...skillCheck({ config, files, skills, installed: installedIn(dirs), design: labels.includes("Design") }), runs: runs.map((r) => r.run) };
+  const result = skillsOf({ config, files, labels, runs });
   if (json) return JSON.stringify(result, null, 2);
   const list = (name, v) => `${name}: ${v.length ? v.join(", ") : "none"}`;
   return [list("required", result.required), list("loaded", result.loaded), list("missing", result.missing), ...Object.entries(result.reasons).map(([s, why]) => `  ${s}: ${why}`)].join("\n");
+}
+
+// The skills an implementer is told to load: the design primary skill (Design issues) and each configured doc skill,
+// each only when it is configured and installed (true) for the provider. { design, docs: { language: skill } }.
+export function skillHints({ config, provider, design = false, root = config.root }) {
+  const installed = installedIn(skillDirs(config, provider, root));
+  const keep = (name) => (name && installed(name) === true ? name : null);
+  const docs = {};
+  for (const [language, name] of Object.entries(config.docSkills ?? {})) if (keep(name)) docs[language] = name;
+  return { design: design ? keep(config.designSkills?.primary) : null, docs };
 }
 
 // The skill folders of one dispatch target (`agy:gemini`, `claude`): user, project and extra, as doctor reads them.

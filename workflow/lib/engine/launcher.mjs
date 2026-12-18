@@ -16,6 +16,8 @@ import { experimentVersion, hashText, PREFLIGHT_LINES } from "../handover-experi
 import { COMMIT, VERSION } from "../skills.mjs";
 import { handoverRange, readBinding, turnText } from "./implementers.mjs";
 import { readReview, reviewSummary } from "./reviews.mjs";
+import { listRuns } from "./runs.mjs";
+import { skillHints, skillsOf } from "../skill-check.mjs";
 import { SIGNALS } from "./subscription.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs, readQueue } from "./tick.mjs";
@@ -100,6 +102,12 @@ export function gitBranchExists(root) {
   };
 }
 
+// The files a PR changes: git diff base...head in the detached checkout.
+export function gitChangedFiles(cwd, base, head) {
+  const out = execFileSync("git", ["diff", "--name-only", `${base}...${head}`], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return out.split("\n").filter(Boolean);
+}
+
 // The verifier's fixed rules: the body of agents/apm-verifier.md, without its front matter.
 export function verifierRules(file = path.join(KIT_ROOT, "..", "agents", "apm-verifier.md")) {
   try {
@@ -127,6 +135,7 @@ function taskLines(job, config) {
         `Use the apm-work-issue skill and run its "${(job.phase ?? "implement") === "implement" ? "implement" : "revise"}" phase for ${target(job)}.`,
         `You are in this issue's worktree${branch ? ` on branch ${job.heldBranch ?? branch}` : ""}. Do not switch the branch of the primary checkout.`,
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
+        ...skillLines(job.skillHints, phase === "implement" || job.skillHints?.isDesign),
         ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? PREFLIGHT_LINES(reviewerFindings) : []),
       ];
     }
@@ -163,6 +172,19 @@ function taskLines(job, config) {
   }
 }
 
+// The skill line of an implementer turn: which configured, installed skill to load for which kind of change, before the
+// first edit. hints: { design, docs } from skillHints (null or empty: no line). A turn that has no skill to name gets none.
+function skillLines(hints, wanted) {
+  if (!hints || !wanted) return [];
+  const docs = Object.entries(hints.docs ?? {});
+  if (!hints.design && !docs.length) return [];
+  const parts = [
+    ...(hints.design ? [`for design work, the \`${hints.design}\` skill`] : []),
+    ...docs.map(([language, name]) => `for a repository document (docs/, workflow/spec/, README*, CONTRIBUTING.md, skills and agents files) in ${language}, the \`${name}\` skill`),
+  ];
+  return ["", `Load before the first edit: ${parts.join("; ")}. A change with no repository document and no design work needs no skill. Name the skill you used for each kind of work, or the reason there was none, in your handover.`];
+}
+
 // The engine's facts for the verifier's process checks: the handover range the latest self-review must cover and the
 // reviewers planned for the PR against those that returned.
 function verifyFacts(v) {
@@ -175,6 +197,13 @@ function verifyFacts(v) {
   const r = v.reviews;
   if (!r || !r.planned) lines.push("- The plan asks for no independent reviewer.");
   else lines.push(`- Reviewers: ${r.returned}/${r.planned} returned${r.skipped ? `, ${r.skipped} skipped by a maintainer approval` : ""}${r.missing ? `, ${r.missing} never reported` : ""}; they reviewed ${r.head}. Every finding they posted must be fixed by a commit or rejected with factual evidence.`);
+  const s = v.skills;
+  if (s?.unavailable) lines.push("- Skill check unavailable; run `apm-flow skills check <pr>`.");
+  else if (s) {
+    const list = (items) => (items.length ? items.map((x) => `\`${x}\``).join(", ") : "none");
+    lines.push(`- Skills: required ${list(s.required)}; loaded ${list(s.loaded)}; missing ${list(s.missing)}. A missing skill is a blocking issue naming it.`);
+    for (const [name, why] of Object.entries(s.reasons ?? {})) lines.push(`  - \`${name}\`: ${why}`);
+  }
   return lines;
 }
 
@@ -266,7 +295,19 @@ export function promptHashes(config, { handoverPreflight = false, stablePromptPr
 
 // The launcher the engine host plugs into the engine: { backend, build(job, decision, run) }. deps: branchExists
 // (default: git in config.root), snapshot() (default: the engine's cached snapshot, for the title).
-export function createLauncher(config, dir, { state = filesState(dir), backend = "paseo", branchExists = gitBranchExists(config.root), findWorktree = (issue) => findIssueWorktree(defaultGit, config.root, config.branchPrefix, issue), readLeftovers = (folder) => worktreeLeftovers(defaultGit, folder), snapshot = () => readSnapshot(dir), checkout = ensureCheckout } = {}) {
+export function createLauncher(config, dir, { state = filesState(dir), backend = "paseo", branchExists = gitBranchExists(config.root), findWorktree = (issue) => findIssueWorktree(defaultGit, config.root, config.branchPrefix, issue), readLeftovers = (folder) => worktreeLeftovers(defaultGit, folder), snapshot = () => readSnapshot(dir), checkout = ensureCheckout, changedFiles = gitChangedFiles, runsOf = (issue) => listRuns(state).filter((r) => r.role === "implementer" && r.ref?.issue === issue) } = {}) {
+  // The skill check for the verifier's prompt: the PR's changed files (base...head, read in the detached checkout), the
+  // issue's labels and its implementer runs. A read error never stops the verifier: it gives { unavailable: true }.
+  const verifierSkills = (job, cwd, snap, labels, head) => {
+    try {
+      const files = changedFiles(cwd, `origin/${snap?.defaultBranch || "main"}`, head);
+      const runs = job.issue ? runsOf(job.issue) : [];
+      const { required, loaded, missing, reasons } = skillsOf({ config, files, labels, runs });
+      return { required, loaded, missing, reasons };
+    } catch {
+      return { unavailable: true };
+    }
+  };
   return {
     backend,
     build(job, decision, run) {
@@ -287,10 +328,13 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         const stored = run?.startIntent?.worktree;
         wt = stored ? { key: stored.key, spec: stored.spec } : worktreeFor(job, config, { branchExists, findWorktree });
       }
-      const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)) } : null;
+      const issueLabels = ((job.issue && snap?.issues?.find((i) => i.number === job.issue)) || item)?.labels?.map((l) => l.name) ?? [];
+      const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)), skills: verifierSkills(job, cwd, snap, issueLabels, expectedHead) } : null;
+      const isDesign = issueLabels.includes("Design");
+      const hints = job.role === "implementer" && provider ? skillHints({ config, provider, design: isDesign }) : null;
       const common = {
         prompt: rolePrompt({
-          ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
+          ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
           handoverPreflight: run?.handoverExperiment?.arm === "preflight",
           stablePromptPrefix: run?.promptLayoutExperiment?.arm === "stable-prefix",
         }, run.run, config),
