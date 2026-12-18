@@ -10,7 +10,7 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, boardColumns, boardIssues, boardPrs, canMoveTo, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
+  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, draftingChoice, isRepoSwitch, keepCheckouts, isAutomatic, boardColumns, boardIssues, boardPrs, canMoveTo, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
   requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, workPause, workResume, webhookScopes, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { APPLIED_TTL_MS, applied, prActKey, type IssueList, type PrAct, type PrList } from "./applied";
@@ -154,7 +154,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // A configured repository named by a link, a notification or a chip is selected first; its name is the one in the list.
   // A switch drops the requests aimed at the old repository (a Review focus, a run to open), so they cannot fire when it is chosen again.
   // Choosing the repository already selected moves nothing, so it asks about no edits (the page would stay mounted with them).
-  const switchRepo = (name: string) => (name === repo ? choose(name) : guard(() => { setFocusPr(null); setApmRun(null); choose(name); }));
+  const switchRepo = (name: string) => (isRepoSwitch(name, repo) ? guard(() => { setFocusPr(null); setApmRun(null); choose(name); }) : choose(name));
   const select = (name: string | undefined) => {
     const own = name ? repos.find((r) => r.toLowerCase() === name.toLowerCase()) : undefined;
     if (own) switchRepo(own);

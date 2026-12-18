@@ -632,6 +632,9 @@ export function checkoutPatch(saved: Record<string, string>, repo: string, path:
   const p = path.trim();
   return p ? { ...next, [repo]: p } : next;
 }
+// A choice in the repository sheet moves the board only when it names another repository (the sheet also offers the current
+// one). Only a move asks about unsaved edits; names match without regard to case, like the other repository lookups.
+export const isRepoSwitch = (name: string, current: string): boolean => name.toLowerCase() !== current.toLowerCase();
 // The saved paths of the repositories that are still on the board. A Board save writes these back, so a removed repository
 // leaves nothing behind. Keys match without regard to case, like checkoutPatch and the server lookup.
 export function keepCheckouts(saved: Record<string, string>, repos: string[]): Record<string, string> {

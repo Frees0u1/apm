@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boardSettingsDirty, checkoutPatch, checkoutSourceText, draftingChoice, keepCheckouts, isAutomatic, settingsSchema, type BoardDraft } from "../shared/contracts.ts";
+import { boardSettingsDirty, checkoutPatch, checkoutSourceText, draftingChoice, isRepoSwitch, keepCheckouts, isAutomatic, settingsSchema, type BoardDraft } from "../shared/contracts.ts";
 import { menuPlacement } from "../client/tokens.ts";
 
 const saved = settingsSchema.parse({ repos: ["a/b"], ghUser: "me", statsCheckouts: { "a/b": "/x" } });
@@ -59,6 +59,12 @@ test("keepCheckouts: drops removed repositories only, and matches names without 
   assert.deepEqual(keepCheckouts(all, ["owner/repo"]), { "Owner/Repo": "/x" }, "renaming the list entry's case keeps the override");
   assert.deepEqual(keepCheckouts(all, []), {});
   assert.deepEqual(keepCheckouts(all, ["Owner/Repo", "gone/repo"]), all);
+});
+
+test("isRepoSwitch: only a choice of another repository moves the board, so only it asks about edits (#936)", () => {
+  assert.equal(isRepoSwitch("a/b", "a/b"), false, "the sheet offers the current repository too");
+  assert.equal(isRepoSwitch("A/B", "a/b"), false, "names match without regard to case");
+  assert.equal(isRepoSwitch("c/d", "a/b"), true);
 });
 
 test("checkoutSourceText: says how the checkout was found", () => {
