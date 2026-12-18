@@ -23,6 +23,7 @@ import { RunWorkButtons } from "./WorkClose";
 import { RunDiagnostics } from "./RunDenials";
 import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
+import { DIAL_SIZE, dialLabel, dialSvg, lowestRemaining, quotaDials, ringText, unknownDialSvg, type DialColors } from "../shared/quota-gauge";
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { RunsMore } from "./RunsMore";
@@ -748,8 +749,6 @@ function RunSheet(p: { repo: string; run: RunRow | null; runtime: RuntimeEntry[]
   );
 }
 
-const pct = (w: { usedPercent: number | null }) => (w.usedPercent == null ? "–" : `${Math.round(w.usedPercent)}%`);
-
 // Providers (9.3.4): one block per provider in the active profile, plus any provider with running agents.
 function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string; a: Act }) {
   const { c } = useUi();
@@ -785,21 +784,59 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
               <Row key={x.name} first={i === 0} icon="Cpu" vendor={vendorOf(x.name)} title={x.name} tag={w.t} tagColor={w.col} meta={meta}
                 right={<Btn kind="quiet" label={x.pause ? "Resume" : "Pause"} a11y={`${x.pause ? "Resume" : "Pause"} ${x.name}`} disabled={!!a.busy}
                   onPress={() => { const id = !x.pause || x.pause.provider === x.name ? answered.pause(repo, x.name, !x.pause) : undefined; /* a pool-level pause (agy:gemini under agy) is not lifted by this Resume: wait for the snapshot */ void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }), undefined, () => answered.drop(id)); }} />}>
-                {(x.quota?.windows ?? []).map((q) => (
-                  <View key={q.name} style={{ gap: space[1] }}>
-                    <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>
-                      <Text style={{ fontWeight: "600", color: c.foreground }}>{q.name} </Text>
-                      <Text style={{ fontWeight: "600", color: (q.usedPercent ?? 0) >= 90 ? c.statusWarning : c.foreground }}>{pct(q)}</Text>
-                      {q.resetsAt ? ` · resets ${clock(q.resetsAt, now)}` : ""}
-                    </Text>
-                    <Meter fraction={meterFraction(q.usedPercent, 100)} label={`${q.name} ${pct(q)} used`} color={c.foregroundMuted} />
-                  </View>
-                ))}
+                <QuotaDials provider={x} now={now} />
               </Row>
             );
           })}
         </Group>
       )}
+    </View>
+  );
+}
+
+// A provider's quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per agy pool, rings session > weekly > other,
+// each filled by what is left. Static: the figures only change with a new usage report, so nothing animates on mount.
+function QuotaDials({ provider, now }: { provider: ProviderBlock; now: number }) {
+  const { c } = useUi();
+  const colors: DialColors = { track: c.surface2, success: c.statusSuccess, warning: c.statusWarning, danger: c.statusDanger, unknown: c.foregroundMuted };
+  const dials = quotaDials(provider);
+  if (!dials.length) {
+    return (
+      <View accessibilityLabel={`${provider.name}: usage unknown`} style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+        <DialFace svg={unknownDialSvg(colors)} centre="–" color={c.foregroundMuted} />
+        <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>usage unknown</Text>
+      </View>
+    );
+  }
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4] }}>
+      {dials.map((d) => {
+        const low = lowestRemaining(d);
+        const worst = d.rings.some((r) => r.tone === "danger") ? c.statusDanger : low == null ? c.foregroundMuted : c.foreground;
+        return (
+          <View key={d.key} accessibilityLabel={dialLabel(provider.name, d)} style={{ flexDirection: "row", alignItems: "center", gap: space[3], minWidth: 0, maxWidth: "100%" }}>
+            <DialFace svg={dialSvg(d, colors)} centre={low == null ? "–" : `${Math.round(low)}`} color={worst} />
+            <View style={{ gap: space[1], minWidth: 0, flexShrink: 1 }}>
+              {d.label ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{d.label}</Text> : null}
+              {d.rings.map((r) => (
+                <Text key={r.kind + r.name} style={{ fontSize: type.meta.fontSize, color: r.tone === "danger" ? c.statusDanger : c.foregroundMuted, fontVariant: TABULAR }}>
+                  {ringText(r)}{r.resetsAt ? ` · resets ${clock(r.resetsAt, now)}` : ""}
+                </Text>
+              ))}
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+// The dial: the ring SVG through the host Icon (like Stats' Trend), the lowest remaining percent in its centre.
+function DialFace({ svg, centre, color }: { svg: string; centre: string; color: string }) {
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: DIAL_SIZE, height: DIAL_SIZE, alignItems: "center", justifyContent: "center" }}>
+      <Icon icon={{ svg }} size={DIAL_SIZE} />
+      <Text style={{ position: "absolute", fontSize: type.meta.fontSize, fontWeight: "600", color, fontVariant: TABULAR }}>{centre}</Text>
     </View>
   );
 }

@@ -13,7 +13,7 @@
 // has no usage source for (CodeBuddy, OpenCode, Muse), or a failed fetch (status error, or no measured window) counts as unknown:
 // available, and never clears a quota pause.
 import { ignore } from "../../../shared/ignore.mjs";
-import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
+import { PROVIDERS, parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
 import { requeueStoppedRuns } from "./control.mjs";
 import { paseoProviderId } from "./models.mjs";
@@ -68,6 +68,27 @@ export function providerFetchedAt(usage, target) {
   return usage?.providers?.[paseoProviderId(base)]?.fetchedAt ?? null;
 }
 
+// Whether a usage window ({ id, label }) belongs to a quotaGroup: its id or label names one of the group's words.
+export function groupMatcher(group) {
+  const words = String(group).toLowerCase().split("-");
+  return (w) => words.some((g) => `${w.id} ${w.label}`.toLowerCase().includes(g));
+}
+
+// The pool of provider `name` whose quotaGroup a window belongs to (the first match), or null when the provider has no pool for it.
+export function poolOfWindow(config, name, w) {
+  const pools = Object.keys({ ...(PROVIDERS[name]?.pools || {}), ...(config.providers?.[name]?.pools || {}) });
+  for (const pool of pools) {
+    let group = null;
+    try {
+      group = resolveProvider(config, `${name}:${pool}`).quotaGroup ?? null;
+    } catch (e) {
+      ignore("a pool that does not resolve has no quota group", e);
+    }
+    if (group && groupMatcher(group)(w)) return pool;
+  }
+  return null;
+}
+
 // The windows that apply to one APM target ("claude", "agy:gemini"): its Paseo provider's, narrowed for a pool with a
 // quotaGroup to the windows naming it. null when unknown (no report, no source, a failed fetch, no measured window, or
 // too old).
@@ -87,8 +108,7 @@ export function usageFor(config, usage, target, now = Date.now()) {
     ignore("an unknown provider has no quota group: all measured windows apply", e);
   }
   if (group) {
-    const words = String(group).toLowerCase().split("-");
-    const matchesGroup = (w) => words.some((g) => `${w.id} ${w.label}`.toLowerCase().includes(g));
+    const matchesGroup = groupMatcher(group);
     const mine = windows.filter(matchesGroup);
     if (mine.length || measured.some(matchesGroup)) windows = mine;
     else if (u.windows.some(matchesGroup)) return null;
