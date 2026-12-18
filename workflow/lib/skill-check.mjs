@@ -1,0 +1,80 @@
+// Skills evidence: which writing and design skills a change requires, and which of them a run loaded.
+// skillCheck is pure; skillDirs and installedIn read the provider's skill folders for the callers that have a root.
+import fs from "node:fs";
+import path from "node:path";
+import { docSkillFor } from "./config.mjs";
+import { issueFromBranch } from "./protocol.mjs";
+import { resolveProvider } from "./providers.mjs";
+
+// A repository document (the files the docSkills rule covers) and its language tag: README.zh-CN.md -> zh-CN.
+const DOC = [/^docs\//, /^workflow\/spec\//, /^README[^/]*$/i, /^CONTRIBUTING[^/]*\.md$/i, /^skills\/[^/]+\/SKILL\.md$/, /^agents\/[^/]+\.md$/];
+export const isRepositoryDocument = (file) => DOC.some((re) => re.test(file));
+export function languageOf(file, fallback) {
+  const m = /\.([a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)\.(?:md|mdx|txt)$/.exec(path.posix.basename(file));
+  return m ? m[1] : fallback;
+}
+
+// skillCheck({ config, files, skills, installed, design }) -> { required, loaded, missing, reasons }.
+// files: changed file paths. skills: the names the runs loaded (strings or { name }); null when unknown.
+// installed(name): true, false or null (unknown). A skill that is not installed (false) never counts as missing.
+export function skillCheck({ config = {}, files = [], skills = [], installed = () => null, design = false } = {}) {
+  const need = new Map(); // skill -> reason
+  const add = (skill, reason) => {
+    if (skill && !need.has(skill)) need.set(skill, reason);
+  };
+  if (design) add(config.designSkills?.primary, "Design work requires the design primary skill");
+  const fallback = config.intake?.language ?? "";
+  for (const file of files.filter(isRepositoryDocument)) {
+    const language = languageOf(file, fallback);
+    add(docSkillFor(config.docSkills, language), `${file} is a repository document (${language || "no language"})`);
+  }
+  const have = new Set((skills ?? []).map((s) => (typeof s === "string" ? s : s?.name)).filter(Boolean));
+  const required = [...need.keys()];
+  const loaded = required.filter((s) => have.has(s));
+  const reasons = {};
+  const missing = [];
+  for (const s of required) {
+    if (have.has(s)) reasons[s] = `${need.get(s)}; loaded`;
+    else if (installed(s) === false) reasons[s] = `${need.get(s)}; not installed, so not missing`;
+    else if (skills === null) reasons[s] = `${need.get(s)}; no record of the loaded skills`;
+    else {
+      reasons[s] = need.get(s);
+      missing.push(s);
+    }
+  }
+  return { required, loaded, missing, reasons };
+}
+
+// `apm-flow skills check <pr>`: the text (or JSON) report. gh: the repository's gh adapter; runsOf(config): the engine's run
+// records. Every implementer run of the issue counts, so a skill loaded in an earlier turn is still loaded; a run with no
+// record adds nothing, and when no run has one the record is unknown (null).
+export function skillsReport({ config, gh, pr, json = false, runsOf }) {
+  if (!/^\d+$/.test(pr || "")) throw new Error("skills check <pr> [--json]");
+  const head = gh.json("pr", "view", pr, "--json", "headRefName");
+  const files = gh.list(`repos/{owner}/{repo}/pulls/${pr}/files?per_page=100`).map((f) => f.filename);
+  const issue = issueFromBranch(config.branchPrefix, head.headRefName);
+  const labels = issue ? (gh.json("issue", "view", String(issue), "--json", "labels").labels ?? []).map((l) => l.name) : [];
+  const runs = issue ? runsOf(config).filter((r) => r.role === "implementer" && r.ref?.issue === issue) : [];
+  const known = runs.filter((r) => Array.isArray(r.skills?.skills));
+  const skills = runs.length && !known.length ? null : known.flatMap((r) => r.skills.skills);
+  const dirs = [...new Set(runs.flatMap((r) => skillDirs(config, r.provider, config.root)))];
+  const result = { ...skillCheck({ config, files, skills, installed: installedIn(dirs), design: labels.includes("Design") }), runs: runs.map((r) => r.run) };
+  if (json) return JSON.stringify(result, null, 2);
+  const list = (name, v) => `${name}: ${v.length ? v.join(", ") : "none"}`;
+  return [list("required", result.required), list("loaded", result.loaded), list("missing", result.missing), ...Object.entries(result.reasons).map(([s, why]) => `  ${s}: ${why}`)].join("\n");
+}
+
+// The skill folders of one dispatch target (`agy:gemini`, `claude`): user, project and extra, as doctor reads them.
+export function skillDirs(config, target, root) {
+  try {
+    const prov = resolveProvider(config, target);
+    const sd = prov.skillsDir;
+    const extra = typeof prov.extraSkillsDirs === "function" ? prov.extraSkillsDirs() : Array.isArray(prov.extraSkillsDirs) ? prov.extraSkillsDirs : [];
+    return [...(sd ? [typeof sd.user === "function" ? sd.user() : sd.user, sd.project && path.join(root, sd.project)] : []), ...extra].filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+// installed(name) for skillCheck: null for a plugin skill (`a:b`) or when no folder is known, else whether a SKILL.md exists.
+export const installedIn = (dirs) => (name) => (String(name).includes(":") || !dirs.length ? null : dirs.some((d) => fs.existsSync(path.join(d, name, "SKILL.md"))));

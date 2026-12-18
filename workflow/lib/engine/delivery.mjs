@@ -37,6 +37,7 @@ import { clearStall, readStalls, recordStall } from "./stalls.mjs";
 
 import { withEvidence } from "./evidence.mjs";
 import { stopAgent } from "./stop.mjs";
+import { skillDirs } from "../skill-check.mjs";
 
 export const OUTBOX = path.join(".apm", "outbox");
 export const outboxDir = (cwd, run) => path.join(cwd, OUTBOX, run);
@@ -146,6 +147,23 @@ export function excludeOutbox(cwd) {
 // A turn's identity: its id when the backend has one, else its time.
 const turnKey = (turn) => String(turn.id ?? turn.at ?? "");
 
+// The skills the run loaded since its dispatch, for the run record: { skills, truncated? }, or `null` (unknown) when the
+// backend cannot read them or the read failed. Never throws: evidence must not change how a run is collected.
+async function readSkills(engine, backend, r) {
+  if (typeof backend.skillsLoaded !== "function") return null;
+  try {
+    const res = await backend.skillsLoaded(r.backend, { since: r.delivery?.dispatchedAt ?? r.times?.started ?? null, skillsDirs: skillDirs(engine.config, r.provider, r.cwd ?? "") });
+    return { skills: res.skills, ...(res.truncated ? { truncated: true } : {}) };
+  } catch (e) {
+    try {
+      engineState(engine).events.append({ kind: "run.skills-unreadable", run: r.run, error: String(e?.message || e).split("\n")[0] }, engine.now());
+    } catch (noteError) {
+      ignore("the note of an unreadable skills record is best effort", noteError);
+    }
+    return null;
+  }
+}
+
 // Collect: for each ended run, the last message, then the outbox file; re-ask up to `engine.reasks` (2) times; then
 // no_report with the sources checked.
 export async function collect(engine, runs) {
@@ -208,7 +226,7 @@ export async function collect(engine, runs) {
       // A privacy-refused report is never recorded as reported: it is re-asked, and past the budget the run is no_report.
       if (!privacyRefusal) {
         if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
-        transition(engineState(engine), r.run, "reported", { result: found.report, quotaProbe: null, delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
+        transition(engineState(engine), r.run, "reported", { result: found.report, quotaProbe: null, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
         out.push({ run: r.run, to: "reported", source });
         continue;
       }
@@ -246,7 +264,7 @@ export async function collect(engine, runs) {
       transition(engineState(engine), r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
       out.push({ run: r.run, to: "running", ...(privacyRefusal ? { sanitize: asks + 1 } : { reask: asks + 1 }) });
     } else {
-      transition(engineState(engine), r.run, "no_report", { note: `no report: ${lastError}`, delivery: { ...(r.delivery || {}), checked, lastError, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now) } }, now);
+      transition(engineState(engine), r.run, "no_report", { note: `no report: ${lastError}`, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), checked, lastError, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now) } }, now);
       out.push({ run: r.run, to: "no_report", checked });
     }
   }

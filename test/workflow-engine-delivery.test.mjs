@@ -1163,3 +1163,34 @@ test("reconcile: verifier failed report reconciles against live PR head even whe
   const rescheduled = t1.started.map((x) => runs.readRun(s.dir, x.run)).find((x) => x?.role === "verifier");
   assert.ok(rescheduled, "reschedules verifier for the moved live head");
 });
+
+test("collect: the skills the run loaded are stored on a reported run; a failed read stores null and changes nothing (#1026)", async (t) => {
+  for (const fail of [false, true]) {
+    const s = setup(t);
+    const r = await verifierRun(s, fail ? "v-fail" : "v-ok");
+    const skills = [{ name: "asd-ste100", via: "skill-tool", at: "2026-12-06T10:01:00Z" }];
+    if (fail) s.mem.failSkills(r.run);
+    else s.mem.setSkills(r.run, skills);
+    s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }));
+    s.advance(30_000);
+    await tick(s.engine);
+    const got = runs.readRun(s.dir, r.run);
+    assert.equal(got.state, "reported");
+    assert.equal(got.result.status, "pass");
+    assert.deepEqual(got.skills, fail ? null : { skills });
+  }
+});
+
+test("collect: a no_report run also records its skills (#1026)", async (t) => {
+  const s = setup(t);
+  const r = await verifierRun(s);
+  s.mem.setSkills(r.run, [{ name: "oil-ui", via: "skill-file", at: "2026-12-06T10:01:00Z" }]);
+  for (let i = 1; i <= 3; i++) {
+    s.mem.finish(r.run, "no block");
+    s.advance(30_000);
+    await tick(s.engine);
+  }
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "no_report");
+  assert.deepEqual(got.skills.skills.map((x) => x.name), ["oil-ui"]);
+});

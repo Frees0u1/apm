@@ -112,6 +112,42 @@ export function finalTurn(entries = []) {
   return { id, text: said.slice(from).map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
 }
 
+// The skills a run loaded, from timeline entries ({ item, timestamp }): a `Skill` tool call (Claude, CodeBuddy; the name is
+// in the call's input, whose key differs by provider build) or a read of `<skillsDir>/<name>/SKILL.md` (agy). Entries
+// before `since` are ignored. One result per name, the first load. [{ name, via, at }].
+export function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
+  const from = since ? Date.parse(since) : NaN;
+  const dirs = skillsDirs.filter(Boolean).map((d) => String(d).replace(/\\/g, "/").replace(/\/+$/, ""));
+  const found = new Map();
+  for (const e of entries) {
+    const item = e?.item;
+    if (item?.type !== "tool_call") continue;
+    const at = e.timestamp ?? null;
+    if (Number.isFinite(from) && at && Date.parse(at) < from) continue;
+    let name = null;
+    let via = null;
+    if (/^skill$/i.test(item.name ?? "")) {
+      const input = item.detail?.input ?? item.input ?? {};
+      const value = input.skill ?? input.name ?? input.command;
+      if (typeof value === "string" && value.trim()) {
+        name = value.trim().replace(/^\//, "");
+        via = "skill-tool";
+      }
+    } else if (item.detail?.type === "read" && typeof item.detail.filePath === "string") {
+      const file = item.detail.filePath.replace(/\\/g, "/");
+      const m = /\/([^/]+)\/SKILL\.md$/.exec(file);
+      if (m && dirs.some((d) => file.startsWith(`${d}/`))) {
+        name = m[1];
+        via = "skill-file";
+      }
+    }
+    if (name && !found.has(name)) found.set(name, { name, via, at });
+  }
+  return [...found.values()];
+}
+
+const SKILL_PAGES = 20;
+
 // An APM permission mode word (accept-edits, auto, plan) to one of the provider's Paseo mode ids, or null for the
 // provider's default (mode ids are provider-specific).
 export function pickMode(modes = [], wanted) {
@@ -474,6 +510,26 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
     async lastTurn(handle) {
       const page = await api.agents.ref(handle.agentId).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
       return finalTurn(page.entries ?? []);
+    },
+    // The skills the run loaded since `since`: reads the timeline backward page by page, until an entry older than `since`,
+    // the start, or SKILL_PAGES pages (then `truncated: true`). { skills, truncated }.
+    async skillsLoaded(handle, { since = null, skillsDirs = [] } = {}) {
+      const timeline = api.agents.ref(handle.agentId).timeline;
+      const from = since ? Date.parse(since) : NaN;
+      const entries = [];
+      let cursor = null;
+      let truncated = false;
+      for (let page = 0; ; page++) {
+        if (page >= SKILL_PAGES) { truncated = true; break; }
+        const res = await timeline.refetch({ direction: cursor ? "before" : "tail", ...(cursor ? { cursor } : {}), limit: 200 });
+        const got = res.entries ?? [];
+        entries.push(...got);
+        const oldest = got.find((e) => e.timestamp)?.timestamp;
+        if (!res.hasOlder || !res.startCursor || got.length === 0) break;
+        if (Number.isFinite(from) && oldest && Date.parse(oldest) < from) break;
+        cursor = res.startCursor;
+      }
+      return { skills: skillsIn(entries, { since, skillsDirs }), truncated };
     },
     async hasMessage(handle, id) {
       const page = await api.agents.ref(handle.agentId).timeline.refetch({ direction: "tail", limit: 25, wholeTurns: true });

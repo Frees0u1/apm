@@ -704,3 +704,40 @@ test("paseo: status is null when the daemon says the agent is not found, and eve
   assert.equal(await paseoBackend(fail("no such agent a1")).status({ agentId: "a1" }), null);
   await assert.rejects(paseoBackend(fail("request timed out")).status({ agentId: "a1" }), /request timed out/);
 });
+
+test("paseo skillsLoaded: a Skill call and an agy SKILL.md read are loads; older entries, other reads and duplicates are not (#1026)", async () => {
+  const dirs = ["/home/u/.gemini/config/skills", "/repo/.agents/skills"];
+  const entries = [
+    { turnId: "t0", item: { type: "tool_call", name: "Skill", detail: { type: "unknown", input: { skill: "old-skill" } } }, timestamp: "2026-12-06T09:00:00Z" },
+    { turnId: "t1", item: { type: "tool_call", name: "Skill", detail: { type: "unknown", input: { skill: "apm-work-issue" } } }, timestamp: "2026-12-06T10:00:01Z" },
+    { turnId: "t1", item: { type: "tool_call", name: "Read", detail: { type: "read", filePath: "/home/u/.gemini/config/skills/asd-ste100/SKILL.md" } }, timestamp: "2026-12-06T10:00:02Z" },
+    { turnId: "t1", item: { type: "tool_call", name: "Read", detail: { type: "read", filePath: "/elsewhere/skills/other/SKILL.md" } }, timestamp: "2026-12-06T10:00:03Z" },
+    { turnId: "t1", item: { type: "tool_call", name: "Read", detail: { type: "read", filePath: "/repo/README.md" } }, timestamp: "2026-12-06T10:00:04Z" },
+    { turnId: "t1", item: { type: "tool_call", name: "Skill", detail: { type: "unknown", input: { skill: "apm-work-issue" } } }, timestamp: "2026-12-06T10:00:05Z" },
+  ];
+  const api = fakeApi({ agents: [{ id: "a1", labels: {}, status: "idle", pendingPermissions: [] }] });
+  api.setTimeline("a1", entries);
+  const got = await paseoBackend(api).skillsLoaded({ agentId: "a1" }, { since: "2026-12-06T10:00:00Z", skillsDirs: dirs });
+  assert.deepEqual(got.skills, [
+    { name: "apm-work-issue", via: "skill-tool", at: "2026-12-06T10:00:01Z" },
+    { name: "asd-ste100", via: "skill-file", at: "2026-12-06T10:00:02Z" },
+  ]);
+  assert.equal(got.truncated, false);
+});
+
+test("paseo skillsLoaded: pages backward until an entry older than since, and marks a read that hits the page cap truncated (#1026)", async () => {
+  const pages = [
+    { entries: [{ item: { type: "tool_call", name: "Skill", detail: { input: { skill: "b" } } }, timestamp: "2026-12-06T10:05:00Z" }], hasOlder: true, startCursor: { seq: 2 } },
+    { entries: [{ item: { type: "tool_call", name: "Skill", detail: { input: { skill: "a" } } }, timestamp: "2026-12-06T10:01:00Z" }], hasOlder: true, startCursor: { seq: 1 } },
+    { entries: [{ item: { type: "tool_call", name: "Skill", detail: { input: { skill: "too-old" } } }, timestamp: "2026-12-06T08:00:00Z" }], hasOlder: false, startCursor: null },
+  ];
+  const seen = [];
+  const mk = (list) => ({ agents: { ref: () => ({ timeline: { refetch: async (o) => (seen.push(o), list(seen.length - 1)) } }) } });
+  const b = paseoBackend({ ...fakeApi(), ...mk((i) => pages[i]) });
+  const got = await b.skillsLoaded({ agentId: "a1" }, { since: "2026-12-06T10:03:00Z" });
+  assert.deepEqual(got.skills.map((s) => s.name), ["b"]);
+  assert.deepEqual(seen.map((o) => [o.direction, o.cursor?.seq ?? null]), [["tail", null], ["before", 2]], "stops at the page whose oldest entry is before since");
+  seen.length = 0;
+  const endless = paseoBackend({ ...fakeApi(), ...mk(() => ({ entries: [{ item: { type: "assistant_message", text: "x" }, timestamp: "2026-12-06T10:30:00Z" }], hasOlder: true, startCursor: { seq: 1 } })) });
+  assert.equal((await endless.skillsLoaded({ agentId: "a1" }, { since: "2026-12-06T10:00:00Z" })).truncated, true);
+});
