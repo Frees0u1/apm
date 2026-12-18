@@ -10,8 +10,8 @@ import {
   type ScrollView as NativeScrollView, type TextInput as NativeTextInput, type ViewStyle,
 } from "react-native";
 import {
-  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
-  repoFormats, repoWorkflows, requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, unblockTarget, workPause, workResume, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
+  acceptDesign, apmSettings, approvePr, requestChangesPr, boardChanges, boardSettingsDirty, draftingChoice, isAutomatic, boardColumns, boardIssues, boardPrs, canMoveTo, checkCheckouts, checkRepos, DEFAULT_STATES, DEFAULT_WINDOW, columnOf, commentIssue, createScopeMerger, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, listRepos, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, prSummary, repoName,
+  requestProviders, selfApprovePr, settingsSchema, STALE_DESIGN, STALE_HEAD, startWork, toggleManual, workPause, workResume, webhookDirty, webhookNewSecret, webhookScopes, webhookSetupCommand, webhookStatus, whoami, workingRunForIssue, type Issue, type Pr, type Settings, type StatsWindow,
 } from "../shared/contracts";
 import { APPLIED_TTL_MS, applied, prActKey, type IssueList, type PrAct, type PrList } from "./applied";
 import { clearActErrors, isStale, usePrAct } from "./usePrAct";
@@ -19,8 +19,9 @@ import { type AlreadyRunningTarget } from "./startWorkFlow";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel, reduced, springTo, useAnimatedValue, useCardMotion, useEnter, useFlowScroll, usePresence, useReduceMotion, useViewEnter, type Entry } from "./motion";
-import { Banner, Btn, Chip, GhBanner, HAIRLINE, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, MoreLink, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, useLastValue, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
+import { Banner, Btn, Chip, GhBanner, HAIRLINE, IconButton, INPUT_FONT_COMPACT, InlineError, LoadError, MONO, MoreLink, msg, open, PickRow, Segmented, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, Tabs, TABULAR, useLastValue, UiContext, useUi, type Ui, Press, Card, Skeleton, Empty, Slot } from "./kit";
 import { DropGlow, Meta, StateMark } from "./Marks";
+import { About } from "./About";
 import { ApmSettingsTab } from "./ApmSettings";
 import { useLegacyImport } from "./useLegacyImport";
 import { ApmView } from "./Apm";
@@ -1369,11 +1370,16 @@ function SettingsView({ data, onRetry, pane, onPane, repo }: { data: ConfigData;
   const { c, compact } = useUi();
   const toast = useToast();
   const pad = compact ? space[3] : space[6];
+  // About (docs/design.md 2.4.2) replaces the panes while open; they stay mounted, so a draft survives.
+  const [about, setAbout] = useState(false);
   return (
     <View style={{ flex: 1 }}>
+      {about ? <View style={{ flex: 1 }}><About pad={pad} onBack={() => setAbout(false)} /></View> : null}
+      <View style={{ flex: about ? 0 : 1, display: about ? "none" : "flex" }}>
       <View style={{ width: "100%", maxWidth: 760 + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>Settings</Text>
+          <Btn kind="quiet" icon="Info" label="About" a11y="Open About" onPress={() => setAbout(true)} />
           <View style={{ width: compact ? 180 : 200 }}>
             <Segmented a11y="Settings pane" value={pane} onChange={onPane} options={[{ value: "board", label: "Board" }, { value: "apm", label: "APM" }]} />
           </View>
@@ -1382,6 +1388,7 @@ function SettingsView({ data, onRetry, pane, onPane, repo }: { data: ConfigData;
       {/* Both panes stay mounted: switching panes must not drop an unsaved draft. */}
       <View style={{ flex: 1, display: pane === "board" ? "flex" : "none" }}><BoardSettings data={data} onRetry={onRetry} pad={pad} /></View>
       <View style={{ flex: 1, display: pane === "apm" ? "flex" : "none" }}><ApmSettingsTab key={repo} repo={repo} toast={toast} /></View>
+      </View>
     </View>
   );
 }
@@ -1478,10 +1485,23 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
       <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
         <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
           {data.error ? <Banner text={data.error} onRetry={onRetry} /> : data.login === "signed-out" ? <GhBanner toast={toast} onRetry={onRetry} /> : null}
-          <SettingGroup title="GitHub">
+          <SettingGroup title="Repositories">
             <SettingRow label="Repositories" error={errors.repos}>
               <RepoField value={repos} invalid={!!errors.repos} onChange={setRepos} />
             </SettingRow>
+          </SettingGroup>
+          <SettingGroup title="Sidebar">
+            <SettingRow label="Rich sidebar" inline>
+              <Switch label="Rich sidebar" value={sidebar === "rich"} onValueChange={(v) => setSidebar(v ? "rich" : "lite")} />
+            </SettingRow>
+          </SettingGroup>
+          <SettingGroup title="Notifications">
+            <SettingRow label="Notifications" inline>
+              <Switch label="Notifications" value={webhook.notify} onValueChange={(v) => setWebhook({ ...webhook, notify: v })} />
+            </SettingRow>
+          </SettingGroup>
+          <RequestSettings value={requests} onChange={setRequests} />
+          <SettingGroup title="GitHub">
             <SettingRow label="Signed in as">
               {data.user ? (
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
@@ -1497,15 +1517,8 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
               <SettingInput label="gh path" value={ghPath} resetKey={gen} placeholder="gh" invalid={!!errors.ghPath} onChangeText={setGhPath} />
             </SettingRow>
           </SettingGroup>
-          <SettingGroup title="Sidebar">
-            <SettingRow label="Rich sidebar" inline>
-              <Switch label="Rich sidebar" value={sidebar === "rich"} onValueChange={(v) => setSidebar(v ? "rich" : "lite")} />
-            </SettingRow>
-          </SettingGroup>
-          <RequestSettings value={requests} onChange={setRequests} />
           <WebhookSettings value={webhook} saved={data.settings.webhook} repos={data.settings.repos} errors={webhookErrors} gen={gen} onChange={setWebhook} />
           <StatsSettings repos={repos} value={checkouts} errors={checkoutErrors} gen={gen} onChange={(v) => { setCheckouts(v); setCheckoutErrors({}); }} />
-          <Workflows />
         </View>
       </ScrollView>
       <View style={{ borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: pad, paddingVertical: space[3] }}>
@@ -1573,9 +1586,6 @@ function WebhookSettings({ value, saved, repos, errors, gen, onChange }: {
           <Btn kind="secondary" label="Copy" a11y="Copy the secret" disabled={!value.secret} onPress={() => copy(value.secret)} />
         </View>
       </SettingRow>
-      <SettingRow label="Notifications" inline>
-        <Switch label="Webhook notifications" value={value.notify} onValueChange={(v) => fresh({ notify: v })} />
-      </SettingRow>
       <SettingRow label="Status">
         <Text style={{ flexShrink: 1, fontSize: type.body.fontSize, color: s?.error ? c.statusDanger : c.foregroundMuted }}>{state}</Text>
       </SettingRow>
@@ -1602,71 +1612,37 @@ function RequestSettings({ value, onChange }: { value: Settings["requests"]; onC
   const [picking, setPicking] = useState<"provider" | "model" | null>(null);
   const q = useQuery({ queryKey: ["apm", "request-providers", value.provider], queryFn: () => list({ provider: value.provider || undefined }) });
   const providers = q.data?.providers ?? [];
-  const shown = value.provider || q.data?.current || "";
+  const automatic = isAutomatic(value);
+  const shown = value.provider;
   const label = (id: string) => providers.find((x) => x.id === id)?.label ?? id;
-  const modelLabel = value.model ? q.data?.models.find((m) => m.id === value.model)?.label ?? value.model : "Provider default";
+  const modelLabel = automatic ? "Chosen with the agent" : value.model ? q.data?.models.find((m) => m.id === value.model)?.label ?? value.model : "Provider default";
   const text = (t: string, muted?: boolean) => <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.body.fontSize, color: muted ? c.foregroundMuted : c.foreground }}>{t}</Text>;
   return (
     <>
-      <SettingGroup title="Requests">
-        <SettingRow label="Drafting agent" error={q.error ? `Couldn't list the host's agents: ${msg(q.error)}` : null}>
-          <Btn kind="secondary" label={q.isLoading ? "…" : shown ? label(shown) : "None available"} iconRight="ChevronDown" a11y="Choose the drafting agent" onPress={() => setPicking("provider")} />
+      <SettingGroup title="Default drafting agent">
+        <SettingRow label="Agent" error={q.error ? `Couldn't list the host's agents: ${msg(q.error)}` : null}>
+          <Btn kind="secondary" label={automatic ? "Automatic" : q.isLoading ? "…" : label(shown)} iconRight="ChevronDown" a11y="Choose the drafting agent" onPress={() => setPicking("provider")} />
         </SettingRow>
         <SettingRow label="Model">
-          <Btn kind="secondary" label={modelLabel} iconRight="ChevronDown" a11y="Choose the drafting model" disabled={!shown} onPress={() => setPicking("model")} />
+          <Btn kind="secondary" label={modelLabel} iconRight="ChevronDown" a11y="Choose the drafting model" disabled={automatic} onPress={() => setPicking("model")} />
         </SettingRow>
       </SettingGroup>
       <Sheet title={picking === "model" ? "Model" : "Drafting agent"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: space[2] }}>
-        {picking === "provider" ? providers.map((x) => (
-          <PickRow key={x.id} label={x.label} current={x.id === shown} disabled={!x.available || !x.mode}
-            detail={!x.available ? text("Not available", true) : !x.mode ? text("No restricted mode", true) : null}
-            onPress={() => { onChange({ provider: x.id, model: "" }); setPicking(null); }} />
-        )) : [
-          <PickRow key="" label="Provider default" current={!value.model} onPress={() => { onChange({ provider: shown, model: "" }); setPicking(null); }} />,
+        {picking === "provider" ? [
+          // Automatic needs no provider list: it shows even while the list loads or fails.
+          <PickRow key="" label="Automatic" current={automatic} onPress={() => { onChange(draftingChoice(value, { kind: "automatic" })); setPicking(null); }} />,
+          ...providers.map((x) => (
+            <PickRow key={x.id} label={x.label} current={x.id === shown} disabled={!x.available || !x.mode}
+              detail={!x.available ? text("Not available", true) : !x.mode ? text("No restricted mode", true) : null}
+              onPress={() => { onChange(draftingChoice(value, { kind: "provider", provider: x.id })); setPicking(null); }} />
+          )),
+        ] : [
+          <PickRow key="" label="Provider default" current={!value.model} onPress={() => { onChange(draftingChoice(value, { kind: "model", model: "" })); setPicking(null); }} />,
           ...(q.data?.models ?? []).map((m) => (
-            <PickRow key={m.id} label={m.label} current={m.id === value.model} onPress={() => { onChange({ provider: shown, model: m.id }); setPicking(null); }} />
+            <PickRow key={m.id} label={m.label} current={m.id === value.model} onPress={() => { onChange(draftingChoice(value, { kind: "model", model: m.id })); setPicking(null); }} />
           )),
         ]}
       </Sheet>
-    </>
-  );
-}
-
-// Read-only: the workflow values in effect per repository, and where they come from.
-function Workflows() {
-  const { c } = useUi();
-  const fetch = useRpc(repoWorkflows);
-  const fetchFormats = useRpc(repoFormats);
-  const q = useQuery({ queryKey: ["apm", "workflows"], queryFn: () => fetch({}) });
-  const formats = useQuery({ queryKey: ["apm", "workflows", "formats"], queryFn: () => fetchFormats({}) });
-  const value = (text: string) => <Text selectable style={{ flexShrink: 1, fontSize: type.body.fontSize, color: c.foreground, fontFamily: MONO }}>{text}</Text>;
-  const note = (t: string) => <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t}</Text>;
-  if (q.isLoading) return <Skeleton h={56} />;
-  if (!q.data) return <LoadError what="the workflow files" error={q.error} onRetry={() => void q.refetch()} />;
-  return (
-    <>
-      {q.data.workflows.map((w) => {
-        const f = formats.data?.formats.find((x) => x.repo === w.repo);
-        const source = f ? (f.source === "repository" ? ".github/ISSUE_TEMPLATE" : "the kit's forms") : undefined;
-        return (
-          <SettingGroup key={w.repo} title={q.data.workflows.length > 1 ? `Workflow · ${w.repo}` : "Workflow"}>
-            <SettingRow label="File" error={w.error} trailing={w.file ? <Btn kind="secondary" label="Open" a11y={`Open ${w.file} of ${w.repo}`} onPress={() => open(w.url)} /> : null}>
-              {value(w.file ?? "Not configured, using defaults")}
-            </SettingRow>
-            <SettingRow label="States">{value(w.workflow.stateLabels.join(", "))}</SettingRow>
-            <SettingRow label="Unblock to">{value(unblockTarget(w.workflow) ?? "None")}</SettingRow>
-            <SettingRow label="Approve own PRs with">{value(w.workflow.selfApprove || "Off")}</SettingRow>
-            <SettingRow label="Verdict pattern">{value(w.workflow.verdictPattern)}</SettingRow>
-            <SettingRow label="Issue formats" error={f?.error} note={source ? note(`From ${source}`) : null}>
-              {value(f ? f.names.join(", ") || "None" : formats.isLoading ? "…" : "Unknown")}
-            </SettingRow>
-            <SettingRow label="New requests land in" note={w.workflow.intake.state === "Backlog" ? note("Agents may pick these up without a review") : null}>
-              {value(w.workflow.intake.state)}
-            </SettingRow>
-            <SettingRow label="Issue language">{value(w.workflow.intake.language || "Same as the request")}</SettingRow>
-          </SettingGroup>
-        );
-      })}
     </>
   );
 }
@@ -2093,11 +2069,6 @@ function ManualBadge() {
 
 // A card's lane names its repository; with several, screen readers still hear owner/name with the number.
 const refOf = (x: { repo: string; number: number }, multi: boolean) => (multi ? `${x.repo}#${x.number}` : `#${x.number}`);
-
-function LoadError({ what, error, onRetry }: { what: string; error: unknown; onRetry(): void }) {
-  const toast = useToast();
-  return signedOut(error) ? <GhBanner toast={toast} onRetry={onRetry} /> : <Banner text={`Couldn't load ${what}`} detail={msg(error)} onRetry={onRetry} />;
-}
 
 // The cards of one wide cell, with presence (a card a refresh removes stays until its exit ends), and the drop slot above
 // them. The slot's own mount state lives here, so the cards render again, and measure their new place, when it opens or closes.
