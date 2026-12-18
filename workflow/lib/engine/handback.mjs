@@ -2,13 +2,19 @@
 // turn: a verifier fail, a red CI, a conflict or maintainer feedback. The engine starts no agent for it by itself. It
 // opens one maintainer-only ask card per issue: "start a new agent" or "I do it myself" (Manual again). asks.mjs carries
 // the answer out; tick.mjs dispatchTurns holds the events while the card is open (spec: workflow/spec/engine.md).
+import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, marker } from "../protocol.mjs";
-import { allDecisions, dismissDecisions, markApplied, markStep, readDecision, requestDecision } from "./decisions.mjs";
-import { approveReplacement, dropStale, eventFromJob, planTurn, postEvent, readBinding, sourceOf } from "./implementers.mjs";
+import { parseTarget, roleProviders } from "../providers.mjs";
+import { apmProviderId, BYPASS_MODES, providerFor } from "../providers/index.mjs";
+import { allDecisions, dismissDecisions, markApplied, markStep, readDecision, reopenDecision, requestDecision } from "./decisions.mjs";
+import { approveReplacement, bindAgent, dropStale, eventFromJob, listBindings, planTurn, postEvent, readBinding, sourceOf } from "./implementers.mjs";
+import { defaultGit, findIssueWorktree, inside, listWorktrees, sameFolder } from "./worktrees.mjs";
 import { hasHandle, listRuns } from "./runs.mjs";
 import { engineState } from "./state/index.mjs";
 
 export const HANDBACK_ROLE = "handback";
+const MINE = "mine";
+const MAX_SUGGESTED = 4;
 export const isHandbackCard = (d) => d.kind === "ask" && d.context?.role === HANDBACK_ROLE;
 export const handbackKey = (issue, firstEvent) => `ask:handback:issue-${issue}@${firstEvent}`;
 
@@ -27,35 +33,97 @@ export function needsHandbackConsent(b, runs = []) {
   return !runs.some((r) => r.role === "implementer" && r.ref?.issue === b.issue && hasHandle(r.backend));
 }
 
+// An agent APM started: a run's agent (apm.run) or the supervisor's (apm.role, apm.repo), in labels or metadata.
+const isApmAgent = (a) => ["apm.run", "apm.role", "apm.repo"].some((k) => a.labels?.[k] || a.metadata?.[k]);
+const backendOf = (engine) => engine.backends?.[engine.launcher?.backend];
+const gitOf = (engine) => engine.git ?? defaultGit;
+
+// The agents the card offers: not archived, not started by APM, working in the issue's linked worktree. A list that
+// fails gives none (the card keeps new, manual and mine).
+async function suggestAgents(engine, issue) {
+  const backend = backendOf(engine);
+  if (!backend || typeof backend.list !== "function") return [];
+  try {
+    const wt = findIssueWorktree(gitOf(engine), engine.config.root, engine.config.branchPrefix, issue);
+    if (wt?.kind !== "linked") return [];
+    const agents = await backend.list({ labels: {} });
+    return agents.filter((a) => !a.archived && !isApmAgent(a) && a.handle?.agentId && sameFolder(a.handle.cwd, wt.path)).slice(0, MAX_SUGGESTED)
+      .map((a) => ({ option: `agent-${a.handle.agentId}`, agentId: a.handle.agentId, title: a.title ?? null }));
+  } catch (e) {
+    ignore("the agent list failed: the card has no suggestions", e);
+    return [];
+  }
+}
+
+// Why the engine refuses agent `agentId` as the implementer of `issue`, or null when it takes it (and the agent's view).
+// Every check fails closed: a person typed the ID.
+export async function checkExternal(engine, agentId, issue) {
+  const backend = backendOf(engine);
+  if (!backend) return { reason: "no agent backend is configured" };
+  if (!agentId) return { reason: "no agent ID was given" };
+  let view;
+  try {
+    view = await backend.status({ kind: backend.kind, agentId });
+  } catch (e) {
+    return { reason: `the backend could not look up agent ${agentId}: ${String(e?.message || e).split("\n")[0]}` };
+  }
+  if (!view) return { reason: `agent ${agentId} was not found` };
+  if (view.archived) return { reason: `agent ${agentId} is archived` };
+  if (isApmAgent(view)) return { reason: `agent ${agentId} was started by APM (it carries an apm.* label or metadata)` };
+  const cwd = view.handle?.cwd ?? null;
+  let trees = [];
+  try {
+    trees = listWorktrees(gitOf(engine), engine.config.root);
+  } catch (e) {
+    ignore("git cannot list the worktrees: only the repository root counts", e);
+  }
+  if (!cwd || !(inside(cwd, engine.config.root) || trees.some((t) => !t.prunable && inside(cwd, t.path)))) return { reason: `agent ${agentId} works outside this repository (${cwd ?? "no folder"})` };
+  const allowed = roleProviders(engine.config, "implementer").map((t) => parseTarget(t).provider);
+  // Paseo names some providers differently from APM (antigravity is agy): the check and the pin use the APM id.
+  const provider = view.provider ? apmProviderId(view.provider) : null;
+  if (!provider || !allowed.includes(provider)) return { reason: `agent ${agentId} runs ${view.provider ?? "an unknown provider"}, which the active profile does not use for implementers (${allowed.join(", ")})` };
+  if (providerFor(provider)?.launchOptions) return { reason: `agent ${agentId} runs ${provider}, whose sandbox is set when a session is created: the engine cannot confirm the sandbox of a session it did not create` };
+  if (BYPASS_MODES.has(view.modeId)) return { reason: `agent ${agentId} is in the bypass mode ${view.modeId}: switch it to a mode that asks for approval first` };
+  const other = listBindings(engine.state).find((x) => x.agent?.agentId === agentId && x.issue !== issue);
+  if (other) return { reason: `agent ${agentId} is already the implementer of #${other.issue}` };
+  return { view: { ...view, provider } };
+}
+
 // Opens the card for the waiting events (once per issue while one is open). Returns the decision.
-export function holdForHandback(engine, b, prObj, events, now = engine.now()) {
+export async function holdForHandback(engine, b, prObj, events, now = engine.now()) {
   const st = engineState(engine);
   // An answered card not yet applied still stands: a failed apply is retried next tick, and no second card opens.
   const open = allDecisions(st).find((d) => isHandbackCard(d) && d.ref?.issue === b.issue && ["open", "answered"].includes(d.status));
   if (open) return open;
   const list = events.map((e) => `- ${e.kind} (${e.source}): ${firstLine(e.text) || "no text"}`).join("\n");
   const pr = prObj?.number ?? b.pr ?? null;
+  const suggestions = await suggestAgents(engine, b.issue);
+  // Another tick may have opened the card while the list was read.
+  const raced = allDecisions(st).find((d) => isHandbackCard(d) && d.ref?.issue === b.issue && ["open", "answered"].includes(d.status));
+  if (raced) return raced;
   const { decision } = requestDecision(st, {
     kind: "ask", key: handbackKey(b.issue, events[0].key), target: `issue-${b.issue}`, ref: { issue: b.issue, pr }, maintainerOnly: true,
     question: `${pr ? `PR #${pr}` : `Issue #${b.issue}`} was handed back and has no implementer agent from APM. These events wait:\n${list}\nWho takes them?`,
     options: [
       { id: "new", label: "Start a new agent", effect: `a new implementer agent takes the waiting events of #${b.issue} on its next turn` },
       { id: "manual", label: "I do it myself", effect: `adds Manual to #${b.issue} and drops the waiting events; no agent starts` },
+      { id: MINE, label: "Use my session", needsNote: true, effect: `the agent whose ID is in your note becomes the implementer of #${b.issue} and takes the waiting events; the engine refuses an agent it cannot check and asks again` },
+      ...suggestions.map((s) => ({ id: s.option, label: `Use agent ${s.agentId}${s.title ? ` (${s.title})` : ""}`, effect: `agent ${s.agentId}, working in the worktree of #${b.issue}, becomes the implementer and takes the waiting events` })),
     ],
-    context: { role: HANDBACK_ROLE, issue: b.issue, pr, events: events.map((e) => e.key) },
+    context: { role: HANDBACK_ROLE, issue: b.issue, pr, events: events.map((e) => e.key), suggestions },
   }, now);
   return decision;
 }
 
 // dispatchTurns: whether the waiting events of binding b are held for the maintainer. Opens the card (a dry run only says
 // so in out.refused). Not for a PR or issue that is Manual (admit refuses those itself), nor without an open PR.
-export function handbackHold(engine, snap, out, b, prObj, plan, now) {
+export async function handbackHold(engine, snap, out, b, prObj, plan, now) {
   if (!needsHandbackConsent(b, listRuns(engineState(engine)))) return false;
   // No snapshot: fail closed for a PR-bound binding (no card, no agent); the card opens once the snapshot shows the open PR.
   if (!snap) return Boolean(b.pr);
   if (!prObj || hasManualLabel(prObj) || hasManualLabel(snap.issues.find((i) => i.number === b.issue))) return false;
   if (engine.dryRun) out.refused.push({ job: { role: "implementer", issue: b.issue, pr: prObj.number, phase: plan.kind }, reasons: ["handback: no implementer agent from APM; a new one needs the maintainer"] });
-  else holdForHandback(engine, b, prObj, plan.events, now);
+  else await holdForHandback(engine, b, prObj, plan.events, now);
   return true;
 }
 
@@ -93,6 +161,24 @@ export async function applyHandbackAnswer(engine, gh, d, o, now) {
   const issue = d.context.issue;
   const done = new Set(d.answer.steps ?? []);
   const by = d.answer.by || "the maintainer";
+  // Their own session: check the agent first. A refusal binds nothing and opens the card again with the reason.
+  const ownAgent = o.id === MINE ? String(d.answer.note ?? "").trim().split(/\s+/)[0] : d.context.suggestions?.find((s) => s.option === o.id)?.agentId ?? null;
+  const external = o.id === MINE || o.id.startsWith("agent-");
+  let checked = null;
+  if (external && !done.has("bind")) {
+    checked = await checkExternal(engine, ownAgent, issue);
+    if (checked.reason) {
+      reopenDecision(st, d.id, checked.reason, now);
+      return;
+    }
+    // Bound before the comment: a refusal on a retry never leaves a comment that says the agent became the implementer.
+    const { view } = checked;
+    bindAgent(engine.state, issue, {
+      agent: { kind: backendOf(engine).kind, agentId: view.handle.agentId, sessionKey: view.sessionKey ?? null, ...(view.handle.workspaceId ? { workspaceId: view.handle.workspaceId } : {}), external: true, launch: null },
+      provider: view.provider, model: view.model ?? null, thinking: null, worktree: view.handle.cwd, pr: d.context.pr ?? null,
+    }, "external", now);
+    markStep(st, d.id, "bind", now);
+  }
   if (!done.has("comment")) {
     const note = d.answer.note ? `\n\n> ${String(d.answer.note).trim().replace(/\n/g, "\n> ")}` : "";
     const text = `${marker("decision")}\nMaintainer decision ${d.id} (by ${by}): ${o.label} — ${o.effect}.${note}\n`;

@@ -15,7 +15,8 @@ import {
 import { answered } from "./answered";
 import { useEngineWaits } from "./RepoEngines";
 import { RunningRing, VendorMark } from "./Agents";
-import { vendorOf, type Vendor } from "./vendor-icons";
+import { ringColor, vendorOf, type Vendor } from "./vendor-icons";
+import { providerOf } from "../shared/agents";
 import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
 import { EngineBanners } from "./EngineBanners";
 import { SupervisorModeSwitch } from "./SupervisorMode";
@@ -24,7 +25,7 @@ import { RunDiagnostics } from "./RunDenials";
 import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
 import { DIAL_SIZE, dialLabel, dialSvg, lowestRemaining, quotaDials, ringText, unknownDialSvg, type DialColors } from "../shared/quota-gauge";
-import { cachedTone, stateFamily } from "./tint";
+import { cachedTone, isDarkSurface, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { RunsMore } from "./RunsMore";
 import { useRunsPaging } from "./useRunsPaging";
@@ -571,7 +572,7 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
 // A provider's initials in a circle, outlined by the run's state (lost runs dashed), as the agent avatars (2.6). Only a running
 // run gets the breathing ring (the same RunningRing as the agents), which is static under reduce motion.
 function RunAvatar({ r }: { r: RunRow }) {
-  const { c } = useUi();
+  const { c, base } = useUi();
   const name = (r.provider ?? "?").split(":")[0];
   const initials = name === "codebuddy" ? "CB" : name === "claude" ? "CL" : name === "agy" ? "AG" : name === "codex" ? "CX" : name === "opencode" ? "OC" : name === "muse" ? "MU" : name.slice(0, 2).toUpperCase();
   const vendor = vendorOf(name);
@@ -579,7 +580,7 @@ function RunAvatar({ r }: { r: RunRow }) {
   const color = pill.outline ? c[pill.outline] : pill.family === "blocked" ? c.statusDanger : pill.family === "working" ? c.statusSuccess : c.border;
   return (
     <View style={{ width: 28, height: 28, margin: space[1] }}>
-      {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: radius.pill, borderTopRightRadius: radius.pill, borderBottomLeftRadius: radius.pill, borderBottomRightRadius: radius.pill }} color={color} /> : null}
+      {r.state === "running" ? <RunningRing size={28} radius={{ borderTopLeftRadius: radius.pill, borderTopRightRadius: radius.pill, borderBottomLeftRadius: radius.pill, borderBottomRightRadius: radius.pill }} color={ringColor(providerOf(name), isDarkSurface(base.surface0))} /> : null}
       <View style={{ width: 28, height: 28, borderRadius: radius.pill, borderWidth: 1.5, borderStyle: r.state === "lost" ? "dashed" : "solid", borderColor: color, alignItems: "center", justifyContent: "center", backgroundColor: c.surface0 }}>
         {vendor ? <VendorMark vendor={vendor} size={16} /> : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{initials}</Text>}
       </View>
