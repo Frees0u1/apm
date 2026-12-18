@@ -1,7 +1,7 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices.ts";
 import { blockedLabel, breakdownOf, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
+import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
 import { listWorkflow, repoWorkflow } from "./workflow.ts";
 import { issueChips } from "../shared/chips.ts";
@@ -269,6 +269,15 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
         })
         : () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]),
     );
+    // A design draft's wait counts from its newest apm:design-review marker, not from the last update. It shows only
+    // while the draft really waits for the maintainer: not Blocked, no engine work on it (a live or queued run, a bound
+    // turn, a queued message) and no maintainer comment after the marker (the revision is on its way).
+    const designSince = designMayWait({ isDraft: p.isDraft, blocked: isBlocked, labels: p.labels.map((l) => l.name), pr: p.number, issues, runs: engine.runs, queued: engine.queued, binding })
+      ? designSinceOf(sp?.complete
+        ? sp.comments.map((c) => ({ body: c.body, createdAt: c.at, login: c.login }))
+        : await ghJson<{ comments: { body: string; createdAt: string; author?: { login: string } | null }[] }>(["pr", "view", String(p.number), "-R", repo, "--json", "comments"]).then((v) => v.comments.map((c) => ({ ...c, login: c.author?.login }))).catch(() => []),
+      (login) => trusted(login))
+      : null;
     // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
     // blocked has none (an older comment there would be stale); `apm-flow audit` flags that mismatch.
     const reasonOf = blockingIssue;
@@ -299,6 +308,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       agents: [],
       manual: isManual,
       conflicting: sp?.mergeable === "CONFLICTING",
+      designSince,
     };
   }));
 }

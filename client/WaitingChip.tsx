@@ -43,9 +43,9 @@ export function useIssueWaiting(
 }
 
 // A PR row's wait: its conflict, queued engine jobs and CI (shared/waiting.ts).
-export function usePrWaiting(pr: Pick<Pr, "repo" | "number" | "checks" | "conflicting">): Waiting | null {
+export function usePrWaiting(pr: Pick<Pr, "repo" | "number" | "checks" | "conflicting" | "designSince">): Waiting | null {
   const jobs = queuedJobsFor(useContext(RepoEnginesContext).get(pr.repo.toLowerCase())?.queued, { pr: pr.number });
-  return prWaiting({ conflicting: pr.conflicting, checks: pr.checks, jobs });
+  return prWaiting({ conflicting: pr.conflicting, checks: pr.checks, jobs, designAge: pr.designSince ? age(pr.designSince) : null });
 }
 
 // A Blocked task-breakdown parent's card line: the "Task breakdown" chip and how many of its child issues are closed.
