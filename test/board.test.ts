@@ -538,6 +538,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
       promotions: [],
       relays: [],
       narrative: null,
+      outbox: [],
       watch: { at: null, digest: null, facts: [] },
       models: [],
     },

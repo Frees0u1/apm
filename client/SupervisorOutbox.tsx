@@ -1,0 +1,59 @@
+// The Supervisor outbox in the toolbar's title row (docs/design.md 9.2a): the messages the supervisor sent with
+// `apm-flow supervisor say`, newest first, in a sheet. Wide: an outlined button with the age of the newest message. Compact:
+// an icon button. It only reads; a message has no unread state and opens nothing.
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { useState } from "react";
+import { Text, View } from "react-native";
+import { ago, type Narrative } from "../shared/contracts";
+import { useEngineStatus } from "./Apm";
+import { Press, Sheet, TABULAR, useUi } from "./kit";
+import { optical, radius, space, type } from "./tokens";
+import { useNow } from "./useNow";
+
+export function SupervisorOutbox({ repo }: { repo: string }) {
+  const { c, compact } = useUi();
+  const { data } = useEngineStatus(repo);
+  const now = useNow();
+  const [open, setOpen] = useState(false);
+  const messages = data?.panel?.outbox ?? [];
+  const newest = messages[0];
+  const label = newest ? `Supervisor outbox, ${messages.length} message${messages.length === 1 ? "" : "s"}, newest ${ago(newest.at, now)}` : "Supervisor outbox, no messages";
+  return (
+    <>
+      <Press accessibilityRole="button" accessibilityLabel={label} onPress={() => setOpen(true)} hitSlop={6} style={{ minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" }}>
+        {compact ? <Icon name="Inbox" size={20} color={c.foreground} /> : (
+          <View style={{ height: 32, paddingHorizontal: space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
+            <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>Outbox</Text>
+            {newest ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(newest.at, now)}</Text> : null}
+            <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+          </View>
+        )}
+      </Press>
+      <Sheet title="Outbox" open={open} onOpenChange={setOpen} contentContainerStyle={{ padding: space[4], gap: space[2] }}>
+        {messages.length ? messages.map((m) => <Message key={m.at} m={m} now={now} />) : (
+          <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No messages from the supervisor</Text>
+        )}
+      </Sheet>
+    </>
+  );
+}
+
+function Message({ m, now }: { m: Narrative; now: number }) {
+  const { c } = useUi();
+  const parts = [["Now", m.now], ["Stuck", m.stuck], ["Needs you", m.needs]] as const;
+  return (
+    <View accessible accessibilityLabel={`${ago(m.at, now)}${m.by ? ` by ${m.by}` : ""}. ${parts.map(([k, v]) => `${k}: ${v}`).join(". ")}`}
+      style={{ padding: space[3], gap: space[2], borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
+      <View style={{ flexDirection: "row", gap: space[2] }}>
+        <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{ago(m.at, now)}</Text>
+        {m.by ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{m.by}</Text> : null}
+      </View>
+      {parts.map(([k, v]) => (
+        <View key={k} style={{ gap: space[1] }}>
+          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{k}</Text>
+          <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{v}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}

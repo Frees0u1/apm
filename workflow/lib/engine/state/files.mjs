@@ -20,6 +20,7 @@ const SINGLE_FILES = {
   works: "works.json",
   watch: "watch.json",
   narrative: "narrative.json",
+  "supervisor-outbox": "supervisor-outbox.json",
   usage: "usage.json",
   "usage-history": "usage-history.json",
   "quota-rejections": "quota-rejections.json",
