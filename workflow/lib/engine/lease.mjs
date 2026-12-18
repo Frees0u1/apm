@@ -5,6 +5,8 @@ import { pidAlive } from "../report.mjs";
 import { stateOf } from "./state/index.mjs";
 import { assertStateMigrated } from "./state/version.mjs";
 
+// A tick checks the quiesce marker right after it takes the lease (quiesce.mjs).
+export { quiescedTick } from "./quiesce.mjs";
 export const LEASE = "engine.lease";
 export const LEASE_MS = 10 * 60_000;
 

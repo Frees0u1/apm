@@ -69,6 +69,22 @@ export function bindAuthorizedAgent(dir, agentId, { now = Date.now() } = {}) {
   return next;
 }
 
+// Moves the Autopilot binding from the agent the engine just archived to its replacement (a rotation, not a maintainer's
+// click). It acts only in autopilot, with no click pending, when the binding names exactly `fromId`: any other state keeps
+// the reauth path.
+export function transferAuthorizedAgent(dir, fromId, toId, { now = Date.now() } = {}) {
+  const cur = readMode(dir);
+  if (!cur || cur.mode !== "autopilot" || cur.authorizePending || !fromId || !toId || cur.authorizedAgentId !== fromId) return null;
+  const next = { ...cur, authorizedAgentId: toId, reauthNotified: false, authorizedAt: new Date(now).toISOString() };
+  writeJson(path.join(dir, MODE_FILE), next);
+  try {
+    stateOf(dir).events.append({ kind: "supervisor.authorized", agentId: toId, by: cur.by ?? null, reason: "rotation", from: fromId }, now);
+  } catch (e) {
+    ignore("transferAuthorizedAgent outside an initialized engine state directory: no event appended", e);
+  }
+  return next;
+}
+
 // Clears the bound Autopilot agent when it is gone/archived so no replacement inherits its authority.
 export function clearAuthorizedAgent(dir, { notified = false, now = Date.now() } = {}) {
   const cur = readMode(dir);

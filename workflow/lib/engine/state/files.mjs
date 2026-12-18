@@ -36,6 +36,7 @@ const SINGLE_FILES = {
   "decision-seq": "decision-seq.json",
   retention: "retention.json",
   supervisor: "supervisor.json",
+  quiesce: "quiesce.json",
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },

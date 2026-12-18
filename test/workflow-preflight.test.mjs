@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { identityChecks } from "../workflow/lib/doctor.mjs";
+import { quiesced, startQuiesce } from "../workflow/lib/engine/quiesce.mjs";
 import { commandPaths, engineCheck, engineVersionCheck, hooksCheck, paseoRequirement, paseoVersionCheck, policiesCheck, preflight, PREFLIGHT, staleHooks } from "../workflow/lib/preflight.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { hardOffTick } from "../workflow/lib/engine/control.mjs";
@@ -147,4 +148,21 @@ test("hardOffTick returns health with cliVersion and skillsDrift", async () => {
   assert.equal(typeof res.health.cliVersion, "string");
   assert.deepEqual(res.health.skillsDrift, ["agy: drift"]);
   assert.equal(res.durationMs, 5000);
+});
+
+test("preflight: during a hot update (quiesce marker) the engine checks warn instead of failing", () => {
+  const dir = tmp("apm-preflight-quiesce-");
+  const now = Date.parse("2026-12-06T10:00:00Z");
+  writeJson(path.join(dir, "engine.json"), { lastTick: "2026-12-06T09:00:00Z", host: "h", intervalSeconds: 30 });
+  assert.equal(engineCheck(dir, now).level, "error");
+  startQuiesce(dir, { reason: "hot-update", forMs: 15 * 60_000, now });
+  const stale = engineCheck(dir, now);
+  assert.deepEqual([stale.ok, stale.level], [false, "warn"]);
+  assert.match(stale.detail, /hot update in progress/);
+  const drift = engineVersionCheck({ cliVersion: "0.7.0" }, "0.7.1", quiesced(dir, now));
+  assert.deepEqual([drift.ok, drift.level], [false, "warn"]);
+  assert.match(drift.detail, /hot update in progress.*running engine is 0\.7\.0/);
+  // An expired marker is no excuse.
+  assert.equal(engineCheck(dir, now + 20 * 60_000).level, "error");
+  assert.equal(engineVersionCheck({ cliVersion: "0.7.0" }, "0.7.1", quiesced(dir, now + 20 * 60_000)).level, "error");
 });

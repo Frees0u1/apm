@@ -152,7 +152,9 @@ How `startWorkPercent` works:
 - Automatic Backlog promotion must also meet its own quota threshold. It counts only Ready issues that can start: issues that are held, deferred, or waiting on a maintainer answer to a planner question reserve no slot. Each tick lists skipped Ready issues with the reason (`readySkipped`), and answering a planner question triggers one re-plan.
 - Omit `startWorkPercent` or set it to `null` to use the general quota threshold for new work.
 
-The supervisor only advises or handles routine decisions, so a small model is enough. Set `supervisor.provider`, `supervisor.model`, and `supervisor.effort` in your profile (for example Haiku with low effort), or choose the model in your own Paseo session.
+The supervisor only advises or handles routine decisions. When you set no `supervisor.model` and no `supervisor.effort`, it runs on the middle tier of its provider (`tiers.standard` with `efforts.standard`) in every mode. For example, `claude` gives `sonnet` with `medium` effort. To change this, set `supervisor.provider`, `supervisor.model`, and `supervisor.effort` in your profile, or choose the model in your own Paseo session.
+
+A long conversation makes the supervisor slow and costly. The engine therefore replaces its own supervisor agent with a fresh one. It does this when a brief is due and the agent is idle and over a limit. `supervisor.rotateAfterBriefs` (default `20`) counts the briefs the agent received. `supervisor.rotateAfterHours` (default `12`) is the age of the agent. Set a key to `0` to turn that limit off. The fresh agent starts with an empty conversation. Its first prompt holds the rules, all open decisions, and the current watch facts. The engine never replaces your claiming session.
 
 ## Balancing providers
 
