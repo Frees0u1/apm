@@ -27,10 +27,33 @@ export function parseVerificationSections(body) {
   return out;
 }
 
-// One line per problem: an unnamed entry that matches, or a matching entry whose section is missing or empty.
-export function missingArtifacts(entries, changedFiles, body) {
+const CAPTURE_LINE = /^\s*(?:[-*]\s*)?\**\s*Capture\s*:\**\s*(.*)$/im;
+const FIGMA_URL = /^<?https:\/\/www\.figma\.com\/(?:design|file|make)\/\S+>?\s*$/i;
+// A `Capture: none` reason must name the path tried (and so its failure) or say Figma is not set up.
+const PATH_TRIED = /send_code_to_figma|generate_figma_design|html import|\bcapture\b/i;
+const NOT_SET_UP = /not (?:set up|configured|installed|connected)|no figma/i;
+
+// Problems with the design draft's `Capture:` line (workflow/spec/design-review.md, section 1 item 4). Without a line
+// it reports only when `required` is set (a design draft); with a line it always checks the line.
+export function captureProblems(body, { required = false } = {}) {
+  const m = String(body || "").match(CAPTURE_LINE);
+  if (!m) return required ? ["the design draft has no `Capture:` line: give a Figma link (`Capture: https://www.figma.com/design/…`) or `Capture: none. <path tried> failed: <reason>`"] : [];
+  const value = m[1].trim();
+  if (FIGMA_URL.test(value)) return [];
+  const none = /^none\b\.?\s*(.*)$/i.exec(value);
+  if (!none) return [`the \`Capture:\` line is neither a Figma design URL nor \`none. <reason>\`: "${value.slice(0, 80)}"`];
+  const reason = none[1].replace(/;?\s*review from the screenshots.*$/i, "").trim();
+  const names = PATH_TRIED.test(reason);
+  if (!names && !NOT_SET_UP.test(reason)) return [`\`Capture: none\` names no path tried and no "not set up" reason: "${reason.slice(0, 80)}"; write the path (HTML import with send_code_to_figma) and why it failed, or that Figma is not set up`];
+  if (names && !NOT_SET_UP.test(reason) && /generate_figma_design/i.test(reason) && !/send_code_to_figma|html import/i.test(reason)) return ["`Capture: none` gives only a missing `generate_figma_design` as the reason; try the HTML import (send_code_to_figma) and name its failure"];
+  return [];
+}
+
+// One line per problem: an unnamed entry that matches, or a matching entry whose section is missing or empty; with
+// `design` set, or whenever the body has a `Capture:` line, the `Capture:` line problems too.
+export function missingArtifacts(entries, changedFiles, body, { design = false } = {}) {
   const sections = parseVerificationSections(body);
-  const problems = [];
+  const problems = captureProblems(body, { required: design });
   for (const entry of entries || []) {
     const paths = Array.isArray(entry?.paths) ? entry.paths : [];
     const hit = (changedFiles || []).find((f) => paths.some((g) => path.matchesGlob(f, g)));

@@ -98,9 +98,9 @@ test("broker: a request no rule matches waits under a rule that names the capabi
   const cmd = ask("implementer", bash("npm pack puppeteer"));
   assert.deepEqual([cmd.decision, cmd.rule, cmd.cap], ["pending", "needs:command/npm", null]);
   const fetchReq = { id: "w", name: "WebFetch", kind: "tool", input: { url: "https://secret.example/x?token=1" } };
-  const mcpReq = { id: "m", name: "mcp__figma__whoami", kind: "tool", input: {} };
+  const mcpReq = { id: "m", name: "mcp__figma__get_design_context", kind: "tool", input: {} };
   assert.deepEqual([ask("implementer", fetchReq).decision, ask("implementer", fetchReq).rule], ["pending", "needs:fetch"]);
-  assert.deepEqual([ask("implementer", mcpReq).decision, ask("implementer", mcpReq).rule], ["pending", "needs:mcp/figma/whoami"]);
+  assert.deepEqual([ask("implementer", mcpReq).decision, ask("implementer", mcpReq).rule], ["pending", "needs:mcp/figma/get_design_context"]);
   assert.equal(ask("implementer", { id: "o", name: "Frobnicate", kind: "tool", input: {} }).rule, "needs:tool/Frobnicate");
   assert.equal(ask("implementer", bash("apm-flow no-such-command")).rule, "needs:command/apm-flow");
   // A program given by path, a NAME=value prefix and an unparsed line never put their text in the rule.
@@ -115,7 +115,7 @@ test("broker: a request no rule matches waits under a rule that names the capabi
   assert.match(unparsed.rule, /^needs:/);
   for (const r of [cmd, unparsed]) assert.doesNotMatch(r.rule, /[ =$()"'?]|https?:/);
   // A grant from patternFor still approves each of the requests.
-  for (const [req, expected] of [[bash("npm pack puppeteer"), "npm pack *"], [fetchReq, "WebFetch https://secret.example/x?token=1"], [mcpReq, "mcp figma/whoami"]]) {
+  for (const [req, expected] of [[bash("npm pack puppeteer"), "npm pack *"], [fetchReq, "WebFetch https://secret.example/x?token=1"], [mcpReq, "mcp figma/get_design_context"]]) {
     const pattern = patternFor(req);
     assert.equal(pattern, expected);
     const res = ask("implementer", req, [{ id: "g1", role: "*", pattern, by: "a", at: "T" }]);
@@ -1479,6 +1479,20 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
   for (const cmd of [`cat "$(gh pr view 1 --json body)"`, `cat $(gh pr view 1 --json body)`, `rm $(gh pr view 1 --json body)`, `grep x "$(gh pr view 1 --json body)"`]) assert.notEqual(d(cmd).decision, "approve", cmd);
   const noGh = { role: "supervisor", policy: "supervisor", caps: ["read", "state"] };
   assert.notEqual(d(loop, "supervisor", noGh).decision, "approve");
+});
+
+test("figma free tools: the implementer may call the four free tools on any Figma server; generative, metered tools and other roles are unchanged", () => {
+  const req = (server, tool) => ({ id: "m", name: `mcp__${server}__${tool}`, kind: "tool", input: {} });
+  for (const server of ["figma", "claude_ai_Figma"]) {
+    for (const tool of ["whoami", "generate_figma_design", "send_code_to_figma", "create_new_file"]) {
+      assert.equal(ask("implementer", req(server, tool)).decision, "approve", `${server}/${tool}`);
+    }
+    for (const tool of ["generate_image", "send_prompt", "get_design_context", "get_screenshot", "get_metadata"]) {
+      assert.equal(ask("implementer", req(server, tool)).decision, "pending", `${server}/${tool}`);
+    }
+  }
+  assert.equal(ask("implementer", req("other_server", "whoami")).decision, "pending");
+  assert.equal(ask("planner", req("claude_ai_Figma", "send_code_to_figma")).decision, "pending");
 });
 
 test("figma-upload: only the presigned bundle upload to blobs.figma.com of a file in .apm/tmp is approved, for the implementer", () => {
