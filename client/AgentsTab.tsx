@@ -38,7 +38,8 @@ export function AgentsTab({ repo }: { repo: string }) {
     if (!status) return;
     const first = seen.current === null;
     seen.current = status;
-    if (!first) { void refetchLine(); void refetchEvents(); }
+    // A read in progress is not cancelled (its CLI command would still run): the next event reads again after it.
+    if (!first) { void refetchLine({ cancelRefetch: false }); void refetchEvents({ cancelRefetch: false }); }
   }, [status, refetchLine, refetchEvents]);
 
   // The line before the one shown, so what is new between the two (a crate, a robot, a stamp, a shipped item) animates.

@@ -363,8 +363,11 @@ function HandBack({ g, from, to }: { g: Geometry; from: Station; to: Station }) 
 // The crate at its station with its robots on it, on the lane's translateY.
 function CrateRider({ g, crate: c, y, freshRobots, onOpen }: { g: Geometry; crate: Crate; y: Animated.Value; freshRobots: ReadonlySet<string>; onOpen(): void }) {
   const { shown: now, hidden } = visibleAgents(c.agents);
-  // A robot that left the crate stays on it until its fade-out ends; nothing leaves on the first render.
-  const { shown: riders, gone } = usePresence(now, (a) => a.id, false);
+  // A robot that left the crate stays on it until its fade-out ends; nothing leaves on the first render. Presence follows
+  // the crate's whole crew: a robot that only moved into the +N chip is not drawn, and does not fade.
+  const { shown: crew, gone } = usePresence(c.agents, (a) => a.id, false);
+  const drawn = new Set(now.map((a) => a.id));
+  const riders = crew.filter((e) => e.leaving || drawn.has(e.key));
   const label = [`#${c.issue} ${c.title}`, `at ${c.station}`, ...(c.prs.length ? [`PR ${c.prs.join(", ")}`] : []), ...c.agents.map((a) => `${agentWho(a, `#${c.issue}`)}, ${stateWord(a)}`),
     ...(c.waitsOnYou ? ["waits on you"] : []), ...(c.paused ? ["waiting for quota"] : [])].join("; ");
   const riderH = Math.round(12 + 1.18 * g.robot);

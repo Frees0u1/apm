@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { arrivals, bandTop, crateTop, eventAt, handBacks, laneOrder, lanes, lineGeometry, queueCounts, replayEvents, stampAt, trackStops, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
-import type { AgentStatus, CardAgent } from "../shared/agents.ts";
+import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
 const agent = (id: string, status: AgentStatus = "running"): CardAgent =>
   ({ id, name: id, role: "implementer", provider: "claude", model: null, status, since: null, open: "self" });
@@ -95,4 +95,14 @@ test("a robot that leaves a crate stays on it, leaving, until its exit ends; non
   const next = mergePresence(first, [agent("a")], key, true);
   assert.deepEqual(next.map((e) => [e.key, e.leaving]), [["a", false], ["b", true]]);
   assert.deepEqual(dropLeaving(next, "b").map((e) => e.key), ["a"]);
+});
+
+test("a robot that moves into the +N chip is not leaving: presence runs on the whole crew, the first two are drawn", () => {
+  const key = (a: CardAgent) => a.id;
+  const three = [agent("a"), agent("b"), agent("c")];
+  const four = [...three, agent("d")];
+  const grown = mergePresence(mergePresence([], three, key, false), four, key, true);
+  assert.deepEqual(grown.map((e) => e.leaving), [false, false, false, false]);
+  assert.deepEqual(visibleAgents(four).shown.map(key), ["a", "b"]);
+  assert.deepEqual(visibleAgents(four).hidden.map(key), ["c", "d"]);
 });
