@@ -66,7 +66,7 @@ console.log(`main at ${head.slice(0, 7)}`);
 if (dry) console.log("$ record origin/main as the base of the repository config");
 else {
   const base = refreshRepoBase(root);
-  if (base.error) fail(describeRefresh(base));
+  if (base.error) fail(`could not record origin/main as the base of the repository config: ${base.error}`);
   console.log(describeRefresh(base));
 }
 
