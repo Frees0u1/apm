@@ -47,6 +47,7 @@ import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededP
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
 import { MergeSummaries, useMergeQueueView } from "./MergeQueueView";
 import { progressDetail, progressParts } from "../shared/progress";
+import { cardTags } from "../shared/chips";
 import { ApmLockup } from "./brand";
 import { boardFamilies, cachedTone, hoverStep, MANUAL_FAMILY, mutedOn, stateFamily, type Family, type Tone } from "./tint";
 import { columnTitle, stateShape, type StateShape } from "./state-icon";
@@ -721,10 +722,9 @@ function IssueCard(p: {
   );
 }
 
-// The tags under the title (docs/design.md "Design direction", Copy): only what changes how the maintainer reads the card,
-// the two highest priorities and Design, then Manual. Size, issue type and the rest of the labels stay off the card.
+// The tags under the title (docs/design.md "Design direction", Copy): Manual, every priority, the size and Design; no type or other labels.
 function IssueTags({ issue }: { issue: Issue }) {
-  const tags = [...issue.chips.shown, ...issue.chips.more].filter((x) => (x.kind === "priority" && x.emphasis !== null) || (x.kind === "mode" && x.text === "Design"));
+  const tags = cardTags(issue.chips);
   if (!issue.manual && !tags.length) return null;
   return (
     <View accessible accessibilityLabel={[...tags.map((x) => `${x.kind} ${x.text}`), ...(issue.manual ? ["Manual mode: maintainer-managed"] : [])].join(", ")}

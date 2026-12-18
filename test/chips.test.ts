@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chipText, issueChips } from "../shared/chips.ts";
+import { cardTags, chipText, issueChips } from "../shared/chips.ts";
 import type { RepoLabel } from "../shared/request.ts";
 
 const L = (name: string, group: RepoLabel["group"]): RepoLabel => ({ name, group, description: "" });
@@ -57,4 +57,11 @@ test("Manual mode label is excluded from issueChips because cards show a dedicat
   const c = issueChips(["Priority:P1", "Size:M", "Design", "Manual"], "Feature", withManual, null, 9);
   assert.deepEqual(text(c.shown), ["P1", "Size M", "Feature", "Design"]);
   assert.deepEqual(c.more, []);
+});
+
+test("the card shows every priority, the size and Design, but no type or other mode", () => {
+  const c = issueChips(["Priority:P2", "Size:M", "Design", "Explore"], "Bug", repo, null, 2);
+  assert.deepEqual(text(cardTags(c)), ["P2", "Size M", "Design"]);
+  assert.deepEqual(text(cardTags(issueChips(["Priority:P0"], "Task", repo))), ["P0"]);
+  assert.deepEqual(cardTags(issueChips([], "Task", repo)), []);
 });
