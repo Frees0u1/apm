@@ -137,10 +137,12 @@ export function placePrReview(input) {
   // unless an agent is revising them (live run, binding turn, queued job or inbox item).
   if (isDraft) {
     if (isBlocked) return result("working", "Blocked");
-    const draftRework = detectRework(engine, pr, issues).rework;
-    if (draftRework) return result("revise", draftRework);
     const awaitingDesign = states.includes(DESIGN_STATE) || states.includes(REVIEW_STATE) || phase === "design-review";
-    if (awaitingDesign) return result("review", "Design review", { readyForReview: true });
+    if (awaitingDesign) {
+      const draftRework = detectRework(engine, pr, issues).rework;
+      if (draftRework) return result("revise", draftRework);
+      return result("review", "Design review", { readyForReview: true });
+    }
     return result("working", "Designing");
   }
 

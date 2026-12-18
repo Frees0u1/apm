@@ -139,6 +139,11 @@ test("AC-2 table-driven placement matrix: queued/running, stale records, conflic
       section: "revising", column: "revise", ready: false, inQueue: false,
     },
     {
+      name: "first-pass draft (Working) with a live implementer run keeps working / Designing",
+      input: { pr: 1062, headSha: H1, isDraft: true, states: ["Working"], checks: "none", verdict: "none", engine: { runs: [{ state: "running", role: "implementer", ref: { pr: 1062 } }] } },
+      section: "revising", column: "working", ready: false, inQueue: false,
+    },
+    {
       name: "design draft with only a live verifier stays in To review",
       input: { pr: 1062, headSha: H1, isDraft: true, states: ["PendingDesign"], checks: "none", verdict: "none", engine: { runs: [{ state: "running", role: "verifier", ref: { pr: 1062 } }], queued: [{ role: "verifier", pr: 1062 }] } },
       section: "waits", column: "review", ready: true, inQueue: false,
