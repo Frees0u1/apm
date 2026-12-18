@@ -217,7 +217,7 @@ The states every control shares (press, hover, focus, disabled) are in section 1
 | Copy | `copyText` for `gh auth login` | — |
 | Text input | Host `TextInput` (integrates with modal keyboard positioning) | RN `TextInput` |
 | Scroll | Host `ScrollView` / `FlatList` (sheet gestures) | RN `ScrollView` |
-| First config load | `Loading` | `"Loading…"` text |
+| First config load | `Loading` (with no repository configured, until the login is known too; with one, the board draws as soon as the settings are read) | `"Loading…"` text |
 
 ### 1.4 Layout modes
 
@@ -516,7 +516,8 @@ Frames: `redesign/states-wide-light.png`, `redesign/states-wide-dark.png`, `rede
 
 | State | Treatment |
 | --- | --- |
-| First config load | Host `Loading`. |
+| First config load | Host `Loading`. With repositories configured it lasts only until the settings are read: the toolbar, tabs and list area (skeleton or cached cards) draw while the gh login read is pending. Onboarding still waits for the login. |
+| gh login pending | Not signed out and not signed in: no gh banner anywhere (New request, Preview request, Settings › Board), Settings › Board shows `…` for Signed in as, and **Send** and **Confirm & file** are disabled. Typed text stays. A login read that fails with no answer replaces the board with the load error and **Retry**. |
 | Loading | Real column headers with count `–`, plus 2 kit `Skeleton` blocks per column (76 and 56 high, card surface and border). The Reviews list, the APM panels, ApmSettings, the Summary and the repository list use the same block. No shimmer, so nothing to disable for reduced motion. |
 | Board error | Banner at the top of the content: `surface1`, 1px `statusDanger` outline, radius 8, padding 10×12. `AlertCircle` in `statusDanger`, message 13 `foreground` ("Couldn't load issues") with the cause muted after it (`· GitHub returned 502`), secondary **Retry** in place. Stale data, if any, stays visible below. |
 | gh not signed in | The same banner with "gh is not signed in", a mono row `gh auth login` on `surface2` with a Copy icon button (`copyText`, label "Copy command") and a secondary **Check again**. Shown on boards, onboarding and Settings. |
@@ -741,7 +742,7 @@ Everything stays inside `client/`; `shared/contracts.ts` changes are marked as s
     - Repo link (wide only), Refresh with an in-flight spinner, and a Settings icon button that toggles the Settings view.
     - Remove the `repo · as user` text.
 12. Compact (`layout.compact`): a column-pill switcher with the selected pill scrolled into view, a full-width `FlatList` for the selected column, `RefreshControl`, and per-column empty text.
-13. Loading: host `Loading` for config. Skeleton columns for both boards.
+13. Loading: host `Loading` for config (the board does not wait for the gh login when repositories are configured). Skeleton columns for both boards.
 14. Error banner with `AlertCircle` and Retry. A dedicated "gh is not signed in" banner with a copyable `gh auth login` (`copyText`). This needs the server to report the not-signed-in case distinctly: an `error` code or `user: null` already works for config.
 15. Onboarding: a single-field Choose a repository screen with Connect and the identity line, replacing the forced Settings tab.
 16. Settings:
