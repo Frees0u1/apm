@@ -23,6 +23,8 @@ export const ENGINE_MOVES = {
   "cli-issue-state-reject": { from: ["PendingReview", "Working"], to: ["Triage"], note: "apm-flow issue-state after /reject" },
   "cli-issue-state-block": { from: [ANY], to: ["Blocked"], note: "apm-flow issue-state, the maintainer's manual block" },
   "cli-pr-label": { pr: true, note: "apm-flow pr-label" },
+  "publish-handover": { from: ["Working"], to: ["PendingReview", "PendingDesign"], note: "the publisher after it posts an implementer's awaiting-approval or design-review report" },
+  "publish-handover-pr": { pr: true, note: "the publisher labels the PR the same way" },
   "planner-unblock": { from: ["Blocked"], to: ["Ready"], note: "a plan arrives on a Blocked issue" },
   "planner-split-block": { from: ["Backlog", "Triage", "Ready"], to: ["Blocked"], note: "a planner's split filed its children: the parent waits as a task breakdown" },
   "ask-restore": {

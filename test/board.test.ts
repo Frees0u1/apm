@@ -8,6 +8,10 @@ import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkF
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
 
+// The publisher module has no type declarations; only commentBody is needed here.
+const publisherModule: string = "../workflow/lib/engine/comment-body.mjs";
+const { commentBody } = (await import(publisherModule)) as { commentBody: (text: string, report: object) => string };
+
 const S = ["Backlog", "Todo", "Doing"];
 
 test("moving swaps only the state label and keeps the others", () => {
@@ -408,6 +412,10 @@ test("Accept: only a design draft, or an accepted design whose label move failed
   const both = { body: "<!-- apm:report -->\n<!-- apm:design-review -->\n[claude] Revised: x" };
   assert.equal(acceptRefusal(pr({ comments: [marker("plan"), both] }), head), null);
   assert.equal(newestPhase([marker("plan"), both]), "design-review");
+  // A comment the engine publisher produced for an implementer's design-review report.
+  const report = { v: 1, run: "r1", role: "implementer", issue: 7, pr: 7, status: "design-review", next: "maintainer", needs: null, summary: "draft" } as const;
+  const published = { body: commentBody("[claude] Design.", report) };
+  assert.equal(acceptRefusal(pr({ comments: [marker("plan"), published] }), head), null);
 });
 
 test("Reviews placement: a failed read of a PR's comments leaves the card where its labels put it", async () => {
@@ -530,6 +538,7 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
       promotions: [],
       relays: [],
       narrative: null,
+      outbox: [],
       watch: { at: null, digest: null, facts: [] },
       models: [],
     },

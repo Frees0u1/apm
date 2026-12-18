@@ -17,7 +17,7 @@ import { readMerges } from "./merge.mjs";
 import { readMergeQueue, recentMerges } from "./merge-queue.mjs";
 import { filesState } from "./state/index.mjs";
 import { readStalls } from "./stalls.mjs";
-import { readNarrative, readWatch, reportRates } from "./watch.mjs";
+import { readNarrative, readOutbox, readWatch, reportRates } from "./watch.mjs";
 import { pendingReviewJobs } from "./delivery.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
@@ -327,6 +327,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     // The standby supervisor's last status for the maintainer (apm-flow supervisor say), the engine's watch facts and the
     // per role x provider x model report rates (watch.mjs).
     narrative: readNarrative(dir),
+    outbox: readOutbox(dir),
     watch: readWatch(dir),
     stalls: readStalls(state),
     models: reportRates(runs, now),

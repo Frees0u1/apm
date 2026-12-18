@@ -23,7 +23,7 @@ const panel = (over: Partial<Panel> = {}): Panel => ({
   supervisor: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
   decisions: [], permissions: [], noVerdict: [], toApprove: [], mergeQueue: null, runs: [run()], runsTotal: 1, runsMore: 0, runsCursor: null, day: { opened: [], merged: [] }, attention: 0,
-  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, queued: [], signals: 0, promotions: [], relays: [], narrative: null, watch: { at: null, digest: null, facts: [] }, models: [], ...over,
+  capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, queued: [], signals: 0, promotions: [], relays: [], narrative: null, outbox: [], watch: { at: null, digest: null, facts: [] }, models: [], ...over,
 });
 
 function fakes(over: Partial<ApmDeps> = {}) {
@@ -413,6 +413,13 @@ test("relays: the panel schema keeps them and defaults to none for an older CLI 
   assert.deepEqual(panelSchema.parse(panel({ relays })).relays, relays);
   const { relays: _drop, ...older } = panel();
   assert.deepEqual(panelSchema.parse(older).relays, []);
+});
+
+test("outbox: the panel schema keeps the supervisor messages and defaults to none for an older engine (#1023)", () => {
+  const outbox = [{ at: iso(60_000), by: "supervisor:ab", now: "two run", stuck: "nothing", needs: "nothing", watch: null }];
+  assert.deepEqual(panelSchema.parse(panel({ outbox })).outbox, outbox);
+  const { outbox: _drop, ...older } = panel();
+  assert.deepEqual(panelSchema.parse(older).outbox, []);
 });
 
 test("queued jobs: the schema keeps them and defaults to none for an older CLI; cards match by issue or PR and word the line (#251)", () => {

@@ -14,7 +14,6 @@ import {
 } from "../shared/contracts";
 import { answered } from "./answered";
 import { QuotaMeters } from "./QuotaMeters";
-import { useEngineWaits } from "./RepoEngines";
 import { ProviderAvatar, VendorMark } from "./Agents";
 import { vendorOf, type Vendor } from "./vendor-icons";
 import { providerOf } from "../shared/agents";
@@ -89,59 +88,6 @@ function useMe(): string | null {
     return () => { live = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- run once on mount; the rpc function is new every render
   return me;
-}
-
-/* ---------- Lane chip (9.1) ---------- */
-
-// Engine [state] · profile | N runs · M wait [chevron]. Compact drops the profile; the panel has it.
-// With cards waiting, the chip opens them (Reviews, at Needs you); otherwise the APM panel.
-export function EngineChip({ repo, onOpen, onOpenNeeds }: { repo: string; onOpen(): void; onOpenNeeds?(): void }) {
-  const { c, compact, touch } = useUi();
-  const { data, state } = useEngineStatus(repo);
-  const height = compact ? 32 : 28;
-  const now = useNow();
-  const waits = useEngineWaits(repo, data);
-  if (!data) {
-    if (state.status === "error") {
-      return (
-        <Press accessibilityRole="button" accessibilityLabel={`APM status of ${repo} unavailable. Open the APM panel`} onPress={onOpen} hitSlop={touch ? 8 : 2}
-          style={{ height, paddingHorizontal: compact ? space[2] + optical : space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: compact ? space[1] + optical : space[2] }}>
-          <Icon name="AlertCircle" size={14} color={c.foregroundMuted} />
-          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Status unavailable</Text>
-          <Icon name="ChevronRight" size={14} color={c.foregroundMuted} />
-        </Press>
-      );
-    }
-    return <View accessibilityLabel={`Loading the APM status of ${repo}`} aria-busy style={{ width: 120, height, borderRadius: radius.pill, backgroundColor: c.surface2 }} />;
-  }
-  const h = engineHeader(data, now);
-  const s = ENGINE[h.state];
-  const word = h.state === "draining" ? `Draining (${data.counts.runs} left)` : s.word;
-  const profile = compact ? null : data.panel?.profile.name;
-  const needs = waits > 0 && !!onOpenNeeds;
-  return (
-    <Press accessibilityRole="button" onPress={needs ? onOpenNeeds : onOpen} hitSlop={touch ? 8 : 2}
-      accessibilityLabel={`APM engine of ${repo}: ${word}${profile ? `, profile ${profile}` : ""}, ${plural(data.counts.runs, "run")}, ${waits} waiting on you. ${needs ? "Open what waits on you in Reviews" : "Open the APM panel"}`}
-      style={(st) => ({
-        height, paddingHorizontal: compact ? space[2] + optical : space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: compact ? space[1] + optical : space[2],
-        backgroundColor: st.hovered || st.pressed ? c.surface2 : c.surface0,
-      })}>
-      <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: c[s.color] }} />
-      {compact ? null : <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Engine</Text>}
-      <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c[s.color] }}>{word}</Text>
-      {profile ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>· {profile}</Text> : null}
-      <View style={{ width: 1, height: 14, backgroundColor: c.border }} />
-      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{data.counts.runs}</Text>
-      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, marginLeft: -optical }}>{data.counts.runs === 1 ? "run" : "runs"}</Text>
-      {waits ? (
-        <>
-          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.statusDanger, fontVariant: TABULAR }}>· {waits}</Text>
-          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, marginLeft: -optical }}>wait</Text>
-        </>
-      ) : null}
-      <Icon name="ChevronRight" size={14} color={c.foregroundMuted} />
-    </Press>
-  );
 }
 
 /* ---------- The APM view (9.2) ---------- */
@@ -228,8 +174,8 @@ export function Group({ children, outline }: { children: ReactNode; outline?: st
 }
 // The one row anatomy of every panel: icon, then title (with a tag) and meta on the left, actions on the right (under the text
 // on compact). `children` is extra content under the line (a meter, a body); a row without icon or title is just a padded box.
-export function Row({ children, first, highlight, onPress, label, role = "button", checked, icon, vendor, iconColor, title, strike, tag, tagColor, meta, metaColor, right }: {
-  children?: ReactNode; first?: boolean; highlight?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean;
+export function Row({ children, first, highlight, onPress, label, role = "button", checked, expanded, icon, vendor, iconColor, title, strike, tag, tagColor, meta, metaColor, right }: {
+  children?: ReactNode; first?: boolean; highlight?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean; expanded?: boolean;
   icon?: string; vendor?: Vendor | null; iconColor?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
 }) {
   const { c, compact } = useUi();
@@ -241,7 +187,7 @@ export function Row({ children, first, highlight, onPress, label, role = "button
         <View style={{ flex: 1, gap: space[1], minWidth: 0 }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
             {typeof title === "string"
-              ? <Text numberOfLines={2} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: strike ? c.foregroundMuted : c.foreground, textDecorationLine: strike ? "line-through" : "none" }}>{title}</Text>
+              ? <Text numberOfLines={expanded ? undefined : 2} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: strike ? c.foregroundMuted : c.foreground, textDecorationLine: strike ? "line-through" : "none" }}>{title}</Text>
               : title}
             {tag ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "500", color: tagColor ?? c.foregroundMuted }}>{tag}</Text> : null}
           </View>
@@ -254,7 +200,7 @@ export function Row({ children, first, highlight, onPress, label, role = "button
   const body = <>{line}{children}</>;
   if (!onPress) return <View style={style}>{body}</View>;
   return (
-    <Press accessibilityRole={role} accessibilityLabel={label} accessibilityState={checked === undefined ? undefined : { checked }} onPress={onPress}
+    <Press accessibilityRole={role} accessibilityLabel={label} accessibilityState={checked !== undefined ? { checked } : expanded !== undefined ? { expanded } : undefined} onPress={onPress}
       style={style}>{body}</Press>
   );
 }

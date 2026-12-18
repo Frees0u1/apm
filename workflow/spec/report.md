@@ -125,6 +125,10 @@ Baseline before the conflict hold (PRs first handed over on or after 2026-12-11 
 
 Lenient parsing fills a missing `v` (`1`) and a missing `next` from the Routing table (an explicit `next` must still match), and accepts a bare JSON envelope (as Codex outputs under `outputSchema`). The publisher always posts complete blocks.
 
+## Phase markers
+
+Workers do not post their reports. The engine publisher (`commentBody` in `workflow/lib/engine/comment-body.mjs`) adds the phase marker after `<!-- apm:report -->` from the report's role and status: planner `planned` gets `apm:plan`, implementer `design-review` gets `apm:design-review`, implementer `awaiting-approval` gets `apm:awaiting-approval`. Other reports get none. Any phase marker in the leading lines of the worker's text is removed first, so the engine's is the only phase marker. For those two implementer statuses the publisher then moves the issue and the PR from `Working` to `PendingReview` or `PendingDesign`, after the marked comment is posted.
+
 ## Routing
 
 The engine applies this table to each collected report once. It is generated from `ROUTES` in `workflow/lib/report.mjs`, and `test/workflow-report.test.mjs` verifies that this copy matches `routingTable()`.
