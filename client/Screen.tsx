@@ -31,7 +31,7 @@ import { ApmView } from "./Apm";
 import { RepoTitle } from "./RepoTitle";
 import { scopeIssues, scopePrs } from "./repo-scope";
 import { useRepoChoice } from "./useRepoChoice";
-import { ToolbarStatus } from "./ToolbarStatus";
+import { SupervisorOutbox } from "./SupervisorOutbox";
 import { NeedsYou } from "./NeedsYou";
 import { BreakdownLine, useIssueWaiting, usePrWaiting, WaitingChip } from "./WaitingChip";
 import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
@@ -193,7 +193,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     }
   }), [qc]);
   useEffect(() => () => merger.cancel(), [merger]);
-  const changes = useSubscription(boardChanges, {}, (event) => {
+  useSubscription(boardChanges, {}, (event) => {
     setLive(event.live);
     if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) merger.push(webhookScopes(event.events));
     lastChangeVersion.current = event.version;
@@ -258,7 +258,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         onFiled={(row) => { if (row.number && row.repo.toLowerCase() === repo.toLowerCase()) showIssue(row.repo, row.number); }}>
         <RepoEnginesProvider repos={repos}>
         <OpenRequests signal={compose} />
-        <Toolbar view={settingsOpen ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen} live={live} liveFailed={changes.status === "error"} onOpenApm={() => openApm()}
+        <Toolbar view={settingsOpen ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen}
           onView={(v) => guard(() => { setView(v); closeSettings(); })} onSettings={() => guard(() => setPanel(settingsOpen ? null : "settings"))} />
         <DiscardEditsDialog leaving={leaving} onKeep={() => setLeaving(null)} onDiscard={discardAndGo} />
         <HighlightContext.Provider value={highlight}>
@@ -306,9 +306,8 @@ function OpenRequests({ signal }: { signal: { open: number; list: number; previe
 
 /* ---------- Toolbar: brand and repository, then the engine, requests and settings; the view tabs on a row under it ---------- */
 
-function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; live: boolean; liveFailed: boolean; onView(v: BoardView): void; onSettings(): void; onOpenApm(): void }) {
+function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
   const { c, compact } = useUi();
-  const needs = useContext(OpenNeedsContext);
   const engines = useContext(RepoEnginesContext);
   // The Reviews count is the selected repository's; every other repository only shows as the title's dot (RepoTitle).
   const badge = reviewBadge([engines.get(p.repo.toLowerCase())?.inbox]);
@@ -326,7 +325,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
       <View style={{ minHeight: compact ? 52 : 56, flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <RepoTitle repos={p.repos} repo={p.repo} onRepo={p.onRepo} />
         <View style={{ flex: 1 }} />
-        <ToolbarStatus live={!!p.live} liveFailed={p.liveFailed} one={one} onOpenApm={() => p.onOpenApm()} onOpenNeeds={needs.open} />
+        {one ? <SupervisorOutbox repo={one} /> : null}
         <RequestsIndicator />
         {compact ? null : <NewRequestButton />}
         {compact ? null : (

@@ -29,7 +29,7 @@ Use `apm-flow supervisor <subcommand>` to inspect and operate the supervisor:
 - `apm-flow supervisor start`: start and claim the supervisor session for the repository, printing health, preflight issues, quota, active rules, open decisions, and live runs.
 - `apm-flow supervisor claim` / `apm-flow supervisor release`: claim or release the repository's supervisor session.
 - `apm-flow supervisor checkpoint`: verify no open decision remains unanswered before ending a supervisor turn.
-- `apm-flow supervisor say --now <t> --stuck <t> --needs <t>`: update the supervisor's plain-language status summary shown in the board's APM panel.
+- `apm-flow supervisor say --now <t> --stuck <t> --needs <t>`: update the supervisor's plain-language status summary shown in the board's APM panel. Each `say` also adds the message to the outbox history (the newest 50, in `supervisor-outbox.json`), which the board's toolbar **Outbox** lists.
 - `apm-flow supervisor watch`: print the current operational facts the engine tracks.
 - `apm-flow supervisor approve`: Autopilot-only gated PR approval command.
 - `apm-flow supervisor allow`: Autopilot-only gated worktree-scoped worker permission command (at most 6 hours).

@@ -15,7 +15,7 @@ import { editBinding, postEvent, setWait } from "../workflow/lib/engine/implemen
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { appendEvent } from "../workflow/lib/engine/store.mjs";
-import { computeWatch, readNarrative, readWatch, reportRates, updateWatch, writeNarrative } from "../workflow/lib/engine/watch.mjs";
+import { computeWatch, OUTBOX_KEEP, readNarrative, readOutbox, readWatch, reportRates, updateWatch, writeNarrative } from "../workflow/lib/engine/watch.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -170,4 +170,24 @@ test("supervisor say: three required parts, stored for the panel with the watch"
   assert.deepEqual(panel.watch.facts, []);
   assert.deepEqual(panel.stalls, []);
   assert.ok(Array.isArray(panel.models));
+  assert.deepEqual(panel.outbox, [n]);
+});
+
+test("supervisor outbox: say appends newest first, keeps 50, and a malformed doc reads empty", (t) => {
+  const { dir } = setup(t);
+  assert.deepEqual(readOutbox(dir), []);
+  const say = (i) => writeNarrative(dir, { now: `now ${i}`, stuck: "none", needs: "nothing", by: "supervisor:ab" }, T0 + i * 1000);
+  for (let i = 0; i < OUTBOX_KEEP + 3; i++) say(i);
+  const list = readOutbox(dir);
+  assert.equal(list.length, OUTBOX_KEEP);
+  assert.equal(list[0].now, `now ${OUTBOX_KEEP + 2}`, "newest first");
+  assert.equal(list.at(-1).now, "now 3", "the oldest three fell off");
+  assert.equal(readNarrative(dir).now, `now ${OUTBOX_KEEP + 2}`, "narrative.json still holds the latest");
+  const doc = filesState(dir).doc("supervisor-outbox");
+  doc.set({ v: 1, messages: [{ at: "x", now: "a", stuck: "b", needs: "c" }, { nope: true }, null] });
+  assert.deepEqual(readOutbox(dir), [{ at: "x", now: "a", stuck: "b", needs: "c", by: null, watch: null }], "a malformed entry is dropped and a missing by/watch reads null, so the panel schema parses");
+  doc.set({ v: 2, messages: "garbage" });
+  assert.deepEqual(readOutbox(dir), []);
+  fs.writeFileSync(path.join(dir, "supervisor-outbox.json"), "{not json");
+  assert.deepEqual(readOutbox(dir), []);
 });
