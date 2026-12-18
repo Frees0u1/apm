@@ -13,6 +13,8 @@ import {
   holdRelease, holdWho, splitHolds, runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { answered } from "./answered";
+import { SpeedBlock } from "./BurnRate";
+import { providerSpeeds } from "../shared/burn-rate.ts";
 import { useEngineWaits } from "./RepoEngines";
 import { RunningRing, VendorMark } from "./Agents";
 import { ringColor, vendorOf, type Vendor } from "./vendor-icons";
@@ -761,6 +763,7 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
   useEffect(() => { if (live) answered.settlePauses(repo, live.map((x) => ({ name: x.name, paused: !!x.pause }))); }, [repo, live]);
   if (!data?.panel) return data ? null : <View style={{ gap: space[2] }}><Title text="Providers" /><Skeleton h={96} r={radius.panel} /></View>;
   const list = data.panel.providers.map((x) => answered.overlayProvider(repo, x));
+  const speeds = providerSpeeds(data.panel.providers, now);
   const word = (x: ProviderBlock) => {
     const w = providerWord(x);
     return { t: w.text, col: w.tone === "warning" ? c.statusWarning : w.tone === "success" ? c.statusSuccess : c.foregroundMuted };
@@ -785,7 +788,10 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
               <Row key={x.name} first={i === 0} icon="Cpu" vendor={vendorOf(x.name)} title={x.name} tag={w.t} tagColor={w.col} meta={meta}
                 right={<Btn kind="quiet" label={x.pause ? "Resume" : "Pause"} a11y={`${x.pause ? "Resume" : "Pause"} ${x.name}`} disabled={!!a.busy}
                   onPress={() => { const id = !x.pause || x.pause.provider === x.name ? answered.pause(repo, x.name, !x.pause) : undefined; /* a pool-level pause (agy:gemini under agy) is not lifted by this Resume: wait for the snapshot */ void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }), undefined, () => answered.drop(id)); }} />}>
-                <QuotaDials provider={x} now={now} />
+                <View style={{ gap: space[2] }}>
+                  <QuotaDials provider={x} now={now} />
+                  {speeds.find((s) => s.provider === x.name) ? <SpeedBlock row={speeds.find((s) => s.provider === x.name)!} /> : null}
+                </View>
               </Row>
             );
           })}

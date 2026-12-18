@@ -147,7 +147,7 @@ try {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
-    await page.goto(`file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${scenario ? `&scenario=${scenario}` : ""}`);
+    await page.goto(`file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${scenario ? `&scenario=${scenario}` : ""}${args.burn ? `&burn=${args.burn}` : ""}`);
     await page.waitForTimeout(800);
     // Onboarding has no tabs: one picture is the whole screen.
     for (const view of scenario === "onboarding" || scenario === "signedout" ? [""] : boardViews) {

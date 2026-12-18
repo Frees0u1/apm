@@ -92,4 +92,31 @@ export function currentSpeed(w: { usedPercent: number | null; resetsAt: string |
   return { perMin, redline, ratio, band: bandOf(ratio * 100), trend };
 }
 
-export const worstBand = (rows: ProviderBurn[]): BurnTone => (rows.some((r) => r.band === "danger") ? "danger" : rows.some((r) => r.band === "warning") ? "warning" : "success");
+export type ProviderSpeed = { provider: string; window: string; usedPercent: number | null; resetsAt: string | null; projectedPercent: number | null; speed: CurrentSpeed | null };
+// For each provider of the active profile (allowed) with a quota window: the window with the highest speed ratio and its
+// speed. A window with a speed but no projection counts (the projection needs a tenth of the window gone, the speed does not);
+// a provider whose windows have no speed stays, with `speed: null`, so the board can say "no speed" instead of guessing.
+export function providerSpeeds(providers: ProviderBlock[], now: number): ProviderSpeed[] {
+  const rank = (s: CurrentSpeed | null) => (s ? (s.ratio ?? 0) : -1);
+  const out: ProviderSpeed[] = [];
+  for (const p of providers) {
+    if (!p.allowed) continue;
+    let best: ProviderSpeed | null = null;
+    for (const w of p.quota?.windows ?? []) {
+      const speed = currentSpeed(w, now);
+      if (best && rank(best.speed) >= rank(speed)) continue;
+      best = { provider: p.name, window: w.name, usedPercent: w.usedPercent, resetsAt: w.resetsAt, projectedPercent: windowPace(w, now)?.projectedPercent ?? null, speed };
+    }
+    if (best) out.push(best);
+  }
+  return out;
+}
+// The speed in words: "0.82", "1.6", "12" (percent of the window per minute).
+export const speedText = (perMin: number): string => (perMin <= 0 ? "0" : perMin >= 10 ? `${Math.round(perMin)}` : perMin >= 1 ? perMin.toFixed(1) : perMin.toFixed(2));
+// The worst band of the speeds that have a band; null when none has one.
+export function worstSpeedBand(rows: ProviderSpeed[]): BurnTone | null {
+  const bands = rows.map((r) => r.speed?.band ?? null);
+  return bands.includes("danger") ? "danger" : bands.includes("warning") ? "warning" : bands.includes("success") ? "success" : null;
+}
+
+export const worstBand =(rows: ProviderBurn[]): BurnTone => (rows.some((r) => r.band === "danger") ? "danger" : rows.some((r) => r.band === "warning") ? "warning" : "success");

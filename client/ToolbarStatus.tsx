@@ -5,12 +5,13 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { EngineChip, useEngineStatus } from "./Apm";
-import { BurnRateText, useBurnRows } from "./BurnRate";
+import { BurnRateText, useSpeedRows } from "./BurnRate";
+import { burnDesign } from "./burn-design";
 import { Press, Sheet, useUi } from "./kit";
 import { useEngineWaits } from "./RepoEngines";
 import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
-import { engineStatusItem, liveStatus, quotaStatus, worstStatus, type StatusItem, type StatusLevel } from "../shared/toolbar-status.ts";
+import { engineStatusItem, liveStatus, quotaStatusSpeed, worstStatus, type StatusItem, type StatusLevel } from "../shared/toolbar-status.ts";
 
 type Props = { live: boolean; liveFailed?: boolean; one: string | null; onOpenApm(repo: string): void; onOpenNeeds?(): void };
 
@@ -39,12 +40,12 @@ function CompactStatus(p: Props) {
 
 function CompactOne(p: Props & { one: string }) {
   const { data, state } = useEngineStatus(p.one);
-  const rows = useBurnRows(p.one);
+  const rows = useSpeedRows(p.one);
   const now = useNow();
   const waits = useEngineWaits(p.one, data);
   const engine = engineStatusItem(data, state.status === "error", now);
   const needs = waits > 0 && !!p.onOpenNeeds;
-  const items = [engine, quotaStatus(rows), liveStatus(p.live, !!p.liveFailed)];
+  const items = [engine, quotaStatusSpeed(rows, burnDesign), liveStatus(p.live, !!p.liveFailed)];
   const open = needs ? p.onOpenNeeds! : () => p.onOpenApm(p.one);
   return <CompactSheet items={items} onEngine={open} engineHint={needs ? "Open what waits on you in Reviews" : "Open the APM panel"} />;
 }

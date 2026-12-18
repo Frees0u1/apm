@@ -1,7 +1,7 @@
 // The toolbar's three statuses in words (docs/design.md 2.1): live updates, quota burn rate and the APM engine.
 // Pure steps over the data the board already has; the toolbar and its Status sheet draw from them, so a state never
 // depends on a color or a hover to be read.
-import { worstBand, type ProviderBurn } from "./burn-rate.ts";
+import { speedText, worstBand, worstSpeedBand, type ProviderBurn, type ProviderSpeed } from "./burn-rate.ts";
 import { ENGINE, engineHeader, type EngineStatus } from "./panel.ts";
 
 export type StatusLevel = "ok" | "warn" | "danger" | "muted";
@@ -36,6 +36,29 @@ export function quotaStatus(rows: ProviderBurn[] | null): StatusItem {
   if (band === "danger") return { ...base, state: "Over limit", detail, level: "danger", short: "Quota over limit" };
   if (band === "warning") return { ...base, state: "High", detail, level: "warn", short: "Quota high" };
   return { ...base, state: "On pace", detail, level: "ok", short: "Quota on pace" };
+}
+
+// DESIGN DRAFT ONLY: the Quota status from the current speed, in three options. The chosen one replaces `quotaStatus`.
+const WORD = {
+  a: { success: "", warning: "", danger: "" },
+  b: { success: "Under the line", warning: "Near the line", danger: "Over the line" },
+  c: { success: "On pace", warning: "High", danger: "Over limit" },
+} as const;
+export function quotaStatusSpeed(rows: ProviderSpeed[] | null, design: "a" | "b" | "c"): StatusItem {
+  const base = { key: "quota", name: "Quota burn rate" } as const;
+  if (rows === null) return { ...base, state: "Loading", detail: "Reading the engine status.", level: "muted", short: "Quota loading" };
+  if (!rows.length) return { ...base, state: "No estimate yet", detail: "No provider reports a quota window.", level: "muted", short: "Quota unknown" };
+  const one = (r: ProviderSpeed) => (r.speed ? `${r.provider} ${r.window} ${speedText(r.speed.perMin)} %/min${r.speed.redline == null ? "" : ` (red line ${speedText(r.speed.redline)})`}` : `${r.provider} ${r.window} no speed yet`);
+  const detail = rows.map(one).join(" · ");
+  const head = rows.filter((r) => r.speed).sort((x, y) => (y.speed!.ratio ?? 0) - (x.speed!.ratio ?? 0))[0];
+  const band = worstSpeedBand(rows);
+  if (!head) return { ...base, state: "No speed yet", detail, level: "muted", short: "Quota no speed" };
+  const speed = `${speedText(head.speed!.perMin)} %/min`;
+  const level: StatusLevel = band === "danger" ? "danger" : band === "warning" ? "warn" : band === "success" ? "ok" : "muted";
+  const word = band ? WORD[design][band] : "";
+  if (design === "a") return { ...base, state: speed, detail, level, short: `Quota ${speed}` };
+  if (design === "b") return { ...base, state: `${speed} · ${word}`, detail, level, short: `Quota ${word.toLowerCase()}` };
+  return { ...base, state: `${word} · ${speed}`, detail, level, short: `Quota ${word.toLowerCase()} ${speed}` };
 }
 
 const LEVEL = { statusSuccess: "ok", statusWarning: "warn", statusDanger: "danger", foregroundMuted: "muted" } as const;

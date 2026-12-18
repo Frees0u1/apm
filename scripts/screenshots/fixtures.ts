@@ -174,7 +174,7 @@ const mergeQueue = {
 const samples = (used: number[]) => used.map((usedPercent, i) => ({ at: Date.now() - (used.length - 1 - i) * 5 * minute, usedPercent }));
 const providers = [
   { name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [
-    { id: "five_hour", name: "Session", usedPercent: 41, resetsAt: ago(-2 * 60 * minute), pool: null, blocked: false, history: samples([29, 32, 36, 41]) },
+    { id: "five_hour", name: "Session", usedPercent: 41, resetsAt: ago(-2 * 60 * minute), pool: null, blocked: false, history: samples([36, 37.5, 39, 41]) },
     { id: "seven_day", name: "Weekly", usedPercent: 38, resetsAt: ago(-3 * 24 * 60 * minute), pool: null, blocked: false, history: samples([38]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
   // agy has two independent pools: one dial each; the claude-gpt weekly window is spent, so its ring is red
@@ -183,6 +183,14 @@ const providers = [
     { id: "gemini_weekly", name: "Gemini · Weekly", usedPercent: 35, resetsAt: ago(-4 * 24 * 60 * minute), pool: "gemini", blocked: false },
     { id: "claude_gpt_session", name: "Claude and GPT · Session", usedPercent: 64, resetsAt: ago(-3 * 60 * minute), pool: "claude-gpt", blocked: false },
     { id: "claude_gpt_weekly", name: "Claude and GPT · Weekly", usedPercent: 100, resetsAt: ago(-2 * 24 * 60 * minute), pool: "claude-gpt", blocked: true },
+  ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
+  // 85% used with an hour left (projected 106% at reset: the old word reads "Over limit") and filling at 1.2 %/min against a 0.25 red line
+  { name: "codebuddy", allowed: true, running: [], pause: null, quota: { error: null, windows: [
+    { id: "five_hour", name: "Session", usedPercent: 85, resetsAt: ago(-60 * minute), pool: null, blocked: false, history: samples([67, 74, 80, 85]) },
+  ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
+  // one reading only: a projection (22% of a window 40% gone) but no speed
+  { name: "codex", allowed: true, running: [], pause: null, quota: { error: null, windows: [
+    { id: "five_hour", name: "Session", usedPercent: 22, resetsAt: ago(-180 * minute), pool: null, blocked: false, history: samples([22]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
 ];
 const inbox = inboxSchema.parse(scenario === "quiet" ? {
