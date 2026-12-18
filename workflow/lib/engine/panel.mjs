@@ -33,7 +33,7 @@ import { engineStale, readHealth, readQueue } from "./tick.mjs";
 import { engineVersionCheck } from "../preflight.mjs";
 import { attentionRuns, queuedList, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
-import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
+import { isLongWindow, poolOfWindow, quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
 export const RECENT_MS = 24 * 3600_000;
@@ -98,6 +98,16 @@ function gate(config, usage, targets, now, recoveryStatus) {
   return { available: Boolean(open), kind: open ? null : "threshold", detail: s.detail ?? null, pausePercent: s.pausePercent ?? null, resetsAt: s.resetsAt ? new Date(s.resetsAt).toISOString() : null };
 }
 
+// One usage window for the board: its agy pool (null when none applies) and whether the quota gate treats it as
+// unusable (quotaCheck's rule: a weekly window at 100%, any other at the pause threshold of its pool or provider).
+function windowBlock(config, name, w) {
+  const label = { id: w.id ?? null, label: w.label ?? w.id };
+  const pool = poolOfWindow(config, name, label);
+  const s = quotaSettingsFor(config, pool ? `${name}:${pool}` : name);
+  const blocked = isLongWindow(label) ? w.usedPct >= 100 : s.enabled && w.usedPct >= s.pausePercent;
+  return { id: label.id, name: label.label, usedPercent: w.usedPct, resetsAt: w.resetsAt ?? null, pool, blocked };
+}
+
 function providers(config, dir, runs, pauses, now) {
   const usage = readUsage(dir);
   const targets = allParticipatingTargets(config);
@@ -114,7 +124,7 @@ function providers(config, dir, runs, pauses, now) {
       allowed: allowed.includes(name),
       running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref })),
       pause,
-      quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => ({ id: w.id ?? null, name: w.label ?? w.id, usedPercent: w.usedPct, resetsAt: w.resetsAt ?? null })) } : null,
+      quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => windowBlock(config, name, w)) } : null,
       status,
     };
   });
