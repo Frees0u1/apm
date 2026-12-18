@@ -197,6 +197,8 @@ try {
         }
         await page.waitForTimeout(400);
       } else if (SETTINGS.has(view)) {
+        // A previous About view left its page open; Back shows the Settings form again.
+        await page.getByLabel("Back to Settings").first().click({ timeout: 1000 }).catch(() => {});
         // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
         if (!(await page.getByRole("heading", { name: "Settings", exact: true }).first().isVisible().catch(() => false))) {
           await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});

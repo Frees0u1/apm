@@ -34,7 +34,7 @@ To add a feature:
 
 ### Engine chip and APM panel
 
-The title names the repository the board shows. With several repositories it is a button: press it to pick another from the list. Each row shows how many items wait for you in that repository, and a dot on the title says another repository has some. Tasks, Reviews (with **Needs you** and the merge queue), Stats, APM, the Requests chip and list, and the APM configuration page all show that one repository. Your choice is remembered, and each open board keeps its own. A link or notification that names a configured repository selects it first. The list of repositories stays in Settings › Board. The toolbar shows the **engine chip** for it:
+The title names the repository the board shows. With several repositories it is a button: press it to pick another from the list. Each row shows how many items wait for you in that repository, and a dot on the title says another repository has some. Tasks, Reviews (with **Needs you** and the merge queue), Stats, APM, the Requests chip and list, and the APM configuration page all show that one repository. Your choice is remembered, and each open board keeps its own. A link or notification that names a configured repository selects it first. The list of repositories stays in Settings. The toolbar shows the **engine chip** for it:
 
 - Engine state on this host: **Running**, **No new work**, **Draining (N left)**, **Paused**, **Paused (quota)**, **Off**, **Error**, **Supervisor missing** (in copilot mode only when an open decision is routed to the supervisor; maintainer-only quota prompts do not count), or **Not set up**.
 - Active profile, live run count, and how many items wait on you.
@@ -65,7 +65,7 @@ Press the engine chip or the toolbar's **APM** segment to open the APM panel ([d
 The board adds one entry to the Paseo sidebar. Settings → Board → **Sidebar** sets its mode:
 
 - **Lite (default):** One icon row that opens the board. It reads no data.
-- **Rich:** The icon row and one panel below it, totalled over every repository in the Board settings. Each part opens its view.
+- **Rich:** The icon row and one panel below it, totalled over every repository in Settings. Each part opens its view.
   - **Engine** (chip icon) and **supervisor** (robot icon); open the APM page. The icon is green, gray or red. The engine is `On` when every repository's engine takes work, `n/m on` or `Off` when an all-provider pause is set, and `n errors` when a panel read or an engine fails. The supervisor shows its mode (`Idle`, `Copilot`, `Autopilot`), or `Offline` when the mode needs its agent now and none is online. When repositories differ, `n/m` counts those in the state shown.
   - **Decide:** Open decision cards; opens Needs you.
   - **Approve:** PRs that wait only for your approval; opens Reviews.

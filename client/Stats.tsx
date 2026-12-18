@@ -380,7 +380,7 @@ export function PrAgents({ data }: { data: Result | undefined }) {
 /* ---------- The checkout in use (8.6) ---------- */
 
 // Which checkout the figures come from and how it was found, with Choose checkout to set, change or clear the path. The path is
-// checked first (`checkCheckouts`), then saved alone: only `statsCheckouts` is patched, so an open Board settings form is untouched.
+// checked first (`checkCheckouts`), then saved alone: only `statsCheckouts` is patched, so an open Settings form is untouched.
 function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: boolean; onEditing(on: boolean): void }) {
   const { c, compact } = useUi();
   const qc = useQueryClient();
