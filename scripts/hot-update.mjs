@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { describeRefresh, refreshRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { discoverableProviders } from "../workflow/lib/providers.mjs";
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
@@ -60,6 +61,14 @@ if (!dry) {
 }
 const head = git("rev-parse", dry ? "origin/main" : "HEAD");
 console.log(`main at ${head.slice(0, 7)}`);
+// The primary checkout reads the repository config (the label list, doctor) from the recorded base commit, not from the
+// working tree, so record the commit just fast-forwarded to before any later step reads it.
+if (dry) console.log("$ record origin/main as the base of the repository config");
+else {
+  const base = refreshRepoBase(root);
+  if (base.error) fail(describeRefresh(base));
+  console.log(describeRefresh(base));
+}
 
 // 2. The CLI: a local pack of main, installed globally.
 step(2, "apm-flow: pack main and install globally");
