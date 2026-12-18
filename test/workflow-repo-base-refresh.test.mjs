@@ -77,6 +77,22 @@ test("AC-1: a ref moved in the checkout is not recorded, and a failed fetch keep
   assert.equal(readRepoBase(fx.dir).sha, fx.old);
 });
 
+test("AC-1: a tag named like the branch is not recorded, and FETCH_HEAD (shared with the engine) is not read", (t) => {
+  const fx = fixture(t);
+  const tip = fx.push(withNotify("renamed"));
+  fs.writeFileSync(path.join(fx.root, EXAMPLE_PATH), withNotify("forged"));
+  git(fx.root, "commit", "-qam", "agent commit");
+  git(fx.root, "tag", "main");
+  git(fx.root, "push", "-q", "origin", "refs/tags/main");
+  git(fx.root, "tag", "-d", "main");
+  const forged = git(fx.root, "rev-parse", "HEAD");
+  // Another fetch of the same checkout (the engine's PR fetch) leaves its commit in FETCH_HEAD.
+  git(fx.root, "fetch", "-q", "origin", "refs/tags/main");
+  assert.equal(git(fx.root, "rev-parse", "FETCH_HEAD"), forged);
+  assert.equal(refreshRepoBase(fx.root, fx.dir, { gh: fx.gh }).sha, tip);
+  assert.equal(readRepoBase(fx.dir).sha, tip);
+});
+
 test("AC-3: a dispatch-wide resume refreshes the record, a provider resume does not, a failure only warns", (t) => {
   const fx = fixture(t);
   const store = configStore(fx.root);

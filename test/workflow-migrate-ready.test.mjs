@@ -434,6 +434,14 @@ test("AC-2, AC-7: after --apply the recorded base is the default branch's tip; a
   assert.deepEqual(readRepoBase(fx.dir), { branch: "main", sha: tip });
 });
 
+test("AC-2: without --all, migrate records the base in the primary checkout, not in the invoking worktree", (t) => {
+  const fx = fixture(t);
+  fx.pause();
+  const roots = [];
+  run(fx, { apply: true, by: "alice", primary: "/apm-test-primary", ghFor: (r) => { roots.push(r); return fx.gh; } });
+  assert.deepEqual(roots, ["/apm-test-primary"]);
+});
+
 test("AC-2: a fetch that fails is a warning, and the migration still counts as done", (t) => {
   const fx = fixture(t);
   fx.pause();

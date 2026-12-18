@@ -935,11 +935,10 @@ async function main() {
         // A pause must work when the repository config cannot load (a rename not rolled out yet): only the quota check
         // needs the config, so without it the pause is recorded unarmed, with a warning.
         try {
-          quotaTargets.push(...overQuotaTargets(ctx().config, readUsage(dir)));
+          quotaTargets.push(...overQuotaTargets(ctx().config, readUsage(dir)), ...heldQuotaTargets(dir, store));
         } catch (e) {
           console.error(`warning: quota auto-resume not armed: ${String(e.message).split("\n")[0]}`);
         }
-        quotaTargets.push(...heldQuotaTargets(dir, store));
       }
       const scopedTargets = provider ? quotaTargets.filter((t) => t === provider || t.startsWith(`${provider}:`)) : quotaTargets;
       let res;

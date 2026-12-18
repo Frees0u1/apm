@@ -31,8 +31,12 @@ export function refreshRepoBase(root, dirOrState = stateDir(root), { gh = repoSl
   try {
     const branch = gh?.defaultBranch?.() || "main";
     const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-    git("fetch", "--quiet", "origin", branch);
-    const sha = git("rev-parse", "FETCH_HEAD^{commit}");
+    // The commit is named by `ls-remote` for the fully qualified branch (a tag of the same name cannot win), then fetched
+    // by that id and read back by it: FETCH_HEAD is shared with the engine's own fetches in this checkout, so it is not read.
+    const sha = git("ls-remote", "--exit-code", "origin", `refs/heads/${branch}`).split(/\s/)[0];
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`origin has no branch ${branch}`);
+    git("fetch", "--quiet", "origin", sha);
+    git("rev-parse", "--verify", "--quiet", `${sha}^{commit}`);
     writeRepoBase(dirOrState, { branch, sha });
     return { branch, sha };
   } catch (e) {

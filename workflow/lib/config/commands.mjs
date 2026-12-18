@@ -440,7 +440,7 @@ export function migrate(store, { apply = false, force = false, name = "default",
   // The v1 import runs when no profile is active, or when asked for with --name or --force: with a profile active it
   // would change the active run policy.
   const wantV1 = !store.active() || explicit;
-  const targets = all ? (repos ?? readRegistry().repos.filter((r) => githubFor(r.path))).map((r) => ({ store: storeFor(r), root: r.path })) : [{ store, root: store.root }];
+  const targets = all ? (repos ?? readRegistry().repos.filter((r) => githubFor(r.path))).map((r) => ({ store: storeFor(r), root: r.path })) : [{ store, root: primary || store.root }]; // the primary checkout: a linked worktree's git dir is writable by its agent
   const ready = targets.map((t) => {
     const ctx = { store: t.store, stateDir: t.store.stateDir, gh: ghFor(t.root) };
     try {
