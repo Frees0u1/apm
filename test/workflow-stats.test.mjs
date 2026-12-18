@@ -225,3 +225,113 @@ test("permissionStats: no events means no section", () => {
   assert.equal(formatPermissionStats(permStats([])), "");
   assert.match(formatPermissionStats(permStats(permEvents)), /manual 50%/);
 });
+
+// ---- permissionStats flow (docs/design.md 8.3) ----
+const ev = (kind, at, extra) => ({ at, kind, ...extra });
+const flowEvents = [
+  perm("2026-12-05T10:00:00Z", "a", "1", "approve", "read-only", "ls"), // whitelist
+  perm("2026-12-05T10:00:01Z", "a", "2", "approve", "read-only", "pwd"), // whitelist
+  perm("2026-12-05T10:00:02Z", "a", "3", "deny", "deny-push", "git push"), // blacklist
+  // human answers
+  perm("2026-12-05T10:01:00Z", "a", "4", "pending", "no-rule", "npm view a"),
+  ev("permission.answer", "2026-12-05T10:02:00Z", { run: "a", request: "4", answer: "once", by: "m" }),
+  perm("2026-12-05T10:01:01Z", "a", "5", "pending", "no-rule", "npm view b"),
+  ev("permission.answer", "2026-12-05T10:02:01Z", { run: "a", request: "5", answer: "always", by: "m" }),
+  perm("2026-12-05T10:01:02Z", "a", "6", "pending", "no-rule", "rm x"),
+  ev("permission.answer", "2026-12-05T10:02:02Z", { run: "a", request: "6", answer: "deny", by: "m" }),
+  perm("2026-12-05T10:01:03Z", "a", "7", "pending", "no-rule", "question"),
+  ev("permission.answer", "2026-12-05T10:02:03Z", { run: "a", request: "7", answer: "answer", answers: {}, by: "m" }),
+  // a supervisor answer has no run and no agentId; its request id is unique, so it matches
+  perm("2026-12-05T10:01:04Z", null, "s1", "pending", "no-rule", "gh api", { role: "supervisor", agentId: "ag" }),
+  ev("permission.answer", "2026-12-05T10:02:04Z", { run: null, request: "s1", answer: "once", by: "m" }),
+  // autopilot: an allowance a supervisor opened at 09:00 for 6h covers the implementer request
+  ev("supervisor.allow", "2026-12-05T09:00:00Z", { role: "implementer", for: "6h", by: "supervisor:abcd1234" }),
+  perm("2026-12-05T10:03:00Z", "b", "1", "approve", "unattended-allow", "make"),
+  perm("2026-12-05T10:03:01Z", "b", "2", "pending", "no-rule", "npm test"),
+  perm("2026-12-05T10:03:02Z", "b", "2", "approve", "unattended-allow", "npm test", { again: true }),
+  // the maintainer's own allowance: no supervisor, so allowed in advance; the verifier has none at all
+  ev("supervisor.allow", "2026-12-05T09:30:00Z", { role: "verifier", for: "1h", by: "maintainer" }),
+  perm("2026-12-05T10:04:00Z", "c", "1", "approve", "unattended-allow", "make", { role: "verifier" }),
+  // an allowance that ended before the request does not cover it
+  perm("2026-12-05T16:00:00Z", "d", "1", "approve", "unattended-allow", "make"),
+  // later broker decisions, re-decided twice: the first wins
+  perm("2026-12-05T10:05:00Z", "e", "1", "pending", "no-rule", "x"),
+  perm("2026-12-05T10:05:30Z", "e", "1", "approve", "grant", "x", { again: true }),
+  perm("2026-12-05T10:05:40Z", "e", "1", "deny", "rule", "x", { again: true }),
+  perm("2026-12-05T10:05:01Z", "e", "2", "pending", "no-rule", "y"),
+  perm("2026-12-05T10:05:31Z", "e", "2", "deny", "rule", "y", { again: true }),
+  // closed in Paseo; and one never settled
+  perm("2026-12-05T10:06:00Z", "f", "1", "pending", "no-rule", "z"),
+  ev("permission.resolved", "2026-12-05T10:07:00Z", { run: "f", request: "1" }),
+  perm("2026-12-05T10:06:01Z", "f", "2", "pending", "no-rule", "w"),
+  // answered after a later rule settled it: the earlier settling event wins
+  perm("2026-12-05T10:08:00Z", "g", "1", "pending", "no-rule", "v"),
+  perm("2026-12-05T10:08:10Z", "g", "1", "approve", "grant", "v", { again: true }),
+  ev("permission.answer", "2026-12-05T10:08:20Z", { run: "g", request: "1", answer: "once", by: "m" }),
+  // an answer for a request that started before the window finds no request
+  ev("permission.answer", "2026-12-05T10:09:00Z", { run: "old", request: "9", answer: "once", by: "m" }),
+  // a supervisor answer whose request id two requests share is dropped
+  perm("2026-12-05T10:10:00Z", null, "dup", "pending", "no-rule", "p", { role: "supervisor", agentId: "x" }),
+  perm("2026-12-05T10:10:01Z", null, "dup", "pending", "no-rule", "q", { role: "supervisor", agentId: "y" }),
+  ev("permission.answer", "2026-12-05T10:11:00Z", { run: null, request: "dup", answer: "once", by: "m" }),
+];
+
+test("permissionStats flow: every end node, reconciled with the totals", () => {
+  const s = permStats(flowEvents);
+  assert.deepEqual(s.flow, {
+    requests: 19, whitelist: 2, blacklist: 1, escalated: 16, autopilot: 2,
+    human: { once: 2, always: 1, denied: 1, answered: 1, advance: 2 },
+    later: { allowed: 2, denied: 1 },
+    unrecorded: { closed: 1, open: 3 },
+  });
+  const f = s.flow;
+  assert.equal(f.requests, s.total.requests);
+  assert.equal(f.requests, f.whitelist + f.blacklist + f.escalated);
+  assert.equal(f.escalated, s.total.manual);
+  const ends = f.autopilot + Object.values(f.human).reduce((a, b) => a + b) + Object.values(f.later).reduce((a, b) => a + b) + f.unrecorded.closed + f.unrecorded.open;
+  assert.equal(ends, f.escalated);
+});
+
+test("permissionStats flow: input order does not matter, and no events give an empty flow", () => {
+  assert.deepEqual(permStats([...flowEvents].reverse()).flow, permStats(flowEvents).flow);
+  assert.equal(permStats([]).flow.requests, 0);
+});
+
+test("permissionStats flow: an allowance opened before the window still covers a request in it", () => {
+  const s = permStats([
+    ev("supervisor.allow", "2026-12-05T05:00:00Z", { role: "implementer", for: "6h", by: "supervisor:abcd1234" }),
+    perm("2026-12-05T10:00:00Z", "a", "1", "approve", "unattended-allow", "make"),
+  ]);
+  assert.equal(s.flow.autopilot, 1);
+});
+
+test("permissionStats flow: overlapping supervisor and maintainer allowances count as autopilot", () => {
+  const s = permStats([
+    ev("supervisor.allow", "2026-12-05T09:00:00Z", { role: "implementer", for: "6h", by: "maintainer" }),
+    ev("supervisor.allow", "2026-12-05T09:10:00Z", { role: "implementer", for: "1h", by: "supervisor:abcd1234" }),
+    perm("2026-12-05T10:00:00Z", "a", "1", "approve", "unattended-allow", "make"),
+  ]);
+  assert.deepEqual([s.flow.autopilot, s.flow.human.advance], [1, 0]);
+});
+
+test("permissionStats flow: an answer whose run differs from the request's still matches a unique request id", () => {
+  const s = permStats([
+    perm("2026-12-05T10:00:00Z", "a", "q9", "pending", "no-rule", "x"),
+    ev("permission.answer", "2026-12-05T10:01:00Z", { run: "other", request: "q9", answer: "always", by: "m" }),
+  ]);
+  assert.equal(s.flow.human.always, 1);
+});
+
+test("permissionStats flow: only a resolution in Paseo is closed; an archived or vanished session leaves the request open", () => {
+  const s = permStats([
+    perm("2026-12-05T10:00:00Z", "a", "1", "pending", "no-rule", "x"),
+    ev("permission.resolved", "2026-12-05T10:01:00Z", { run: "a", request: "1", resolution: "archived" }),
+    perm("2026-12-05T10:00:00Z", "b", "1", "pending", "no-rule", "y"),
+    ev("permission.resolved", "2026-12-05T10:01:00Z", { run: "b", request: "1", resolution: "paseo" }),
+    perm("2026-12-05T10:00:00Z", "c", "1", "pending", "no-rule", "z"),
+    ev("permission.resolved", "2026-12-05T10:01:00Z", { run: "c", request: "1", resolution: "vanished" }),
+    ev("permission.answer", "2026-12-05T10:02:00Z", { run: "c", request: "1", answer: "once", by: "m" }),
+  ]);
+  assert.deepEqual(s.flow.unrecorded, { closed: 1, open: 1 });
+  assert.equal(s.flow.human.once, 1);
+});

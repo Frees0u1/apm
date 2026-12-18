@@ -20,7 +20,7 @@ export function stateShape(state: string | null | undefined, blocked: readonly s
 }
 
 // The plain column name of a kit state; every other state keeps its own name.
-const TITLES: Record<string, string> = { pendingpick: "Ready", working: "In progress", pendingreview: "In review" };
+const TITLES: Record<string, string> = { ready: "Ready", working: "In progress", pendingreview: "In review" };
 export const columnTitle = (state: string): string => TITLES[state.toLowerCase()] ?? state;
 
 // Drawn in a 16 x 16 box. The colors are baked in: the host draws an inline SVG as it is.

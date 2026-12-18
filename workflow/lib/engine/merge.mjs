@@ -39,6 +39,7 @@ export const WAIVED_VERDICT = "approved without a verdict";
 import { closeFinishedTracker } from "./trackers.mjs";
 export { closeFinishedTracker, finishTracker, trackerSweep, TRACKER_DEPTH } from "./trackers.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
+import { externalLive } from "./stop.mjs";
 import { engineState } from "./state/index.mjs";
 import { enqueue } from "./signals.mjs";
 import { cleanMerged } from "./cleanup.mjs";
@@ -217,7 +218,7 @@ const V1_ID_MIN = 8;
 // retires a binding while the issue may stay open, and it skips a run that owns work even before it recorded its agent.
 // `found` is filled for the caller: { cwds, runs: apm.run labels, failed: agent ids that could not
 // be archived, listFailed }.
-export async function archiveAgents(engine, { issue = null, pr = null, found = null }) {
+export async function archiveAgents(engine, { issue = null, pr = null, found = null, externals = [] }) {
   const out = [];
   const spaces = new Map();
   const live = new Set();
@@ -240,7 +241,14 @@ export async function archiveAgents(engine, { issue = null, pr = null, found = n
   };
   const ownedAgents = new Set(runs.filter(ownsTarget).map((run) => run.backend?.agentId).filter(Boolean));
   const archivedAgents = new Set();
-  if (found) Object.assign(found, { cwds: new Set(), runs: new Set(), failed: [], listFailed: false });
+  if (found) Object.assign(found, { cwds: new Set(), runs: new Set(), failed: [], listFailed: false, kept: [] });
+  // A session APM did not create (handle.external) is never archived. While it is live its workspace and worktree stay
+  // (found.kept names it); once the backend says it is archived or gone they are cleaned. A status that cannot answer
+  // counts as live.
+  const externalIds = new Set(runs.filter((r) => r.backend?.external === true && r.backend.agentId).map((r) => r.backend.agentId));
+  const bound = issue ? readBinding(engine.state, issue)?.agent : null;
+  if (bound?.external === true && bound.agentId) externalIds.add(bound.agentId);
+  for (const h of externals) externalIds.add(h.agentId);
   // The label search belongs to the cleanup of a finished issue (it passes `found`): the other callers retire a binding
   // while the issue may stay open.
   const ownedRuns = new Set(runs.filter(ownsTarget).map((run) => run.run));
@@ -264,6 +272,7 @@ export async function archiveAgents(engine, { issue = null, pr = null, found = n
           if (v.handle.workspaceId) live.add(v.handle.workspaceId);
           continue;
         }
+        if (externalIds.has(id)) continue; // the run records decide, in the loop below
         if (v.handle.cwd) found.cwds.add(v.handle.cwd);
         if (v.labels?.["apm.run"]) found.runs.add(v.labels["apm.run"]);
         if (v.archived) {
@@ -303,6 +312,15 @@ export async function archiveAgents(engine, { issue = null, pr = null, found = n
       out.push(r.run);
       if (r.backend.workspaceId) spaces.set(r.backend.workspaceId, backend);
     };
+    if (r.backend.external === true) {
+      if (await externalLive(backend, r.backend)) {
+        if (r.backend.workspaceId) live.add(r.backend.workspaceId);
+        if (found && !found.kept.some((k) => k.agentId === r.backend.agentId)) found.kept.push({ kind: r.backend.kind, agentId: r.backend.agentId, workspaceId: r.backend.workspaceId ?? null, cwd: r.backend.cwd ?? null });
+      } else if (!archivedAgents.has(r.backend.agentId)) {
+        mark("the external session is archived or gone");
+      }
+      continue;
+    }
     try {
       if (v1) {
         // A short id cannot be archived directly. Only a full-list scan decides: no agent has the id as a prefix (gone), or
@@ -328,6 +346,15 @@ export async function archiveAgents(engine, { issue = null, pr = null, found = n
       else ignore("an agent that cannot be archived is left for the maintainer; never stops the cleanup", e);
     }
   }
+  // External sessions the cleanup remembered (their runs may be pruned by now): live ones stay kept, the rest are cleaned.
+  for (const h of externals) {
+    if (!h.agentId || archivedAgents.has(h.agentId) || found?.kept.some((k) => k.agentId === h.agentId)) continue;
+    const backend = engine.backends?.[h.kind];
+    if (!backend || await externalLive(backend, h)) {
+      if (h.workspaceId) live.add(h.workspaceId);
+      found?.kept.push(h);
+    } else if (h.workspaceId) spaces.set(h.workspaceId, backend);
+  }
   for (const [id, backend] of spaces) {
     if (live.has(id) || typeof backend.archiveWorkspace !== "function") continue;
     try {
@@ -348,7 +375,7 @@ export async function retireBinding(engine, issue, pr, why) {
   const backend = engine.backends?.[b?.agent?.kind];
   if (b?.agent?.agentId && !backend) return { archived: [], retired: false };
   const archived = await archiveAgents(engine, { issue, pr: pr ?? b?.pr ?? null });
-  if (backend && b?.agent?.agentId && !archived.length) {
+  if (backend && b?.agent?.agentId && !archived.length && b.agent.external !== true) {
     try {
       await backend.archive(b.agent);
     } catch (e) {

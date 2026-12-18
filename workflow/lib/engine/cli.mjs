@@ -237,7 +237,7 @@ export function formatAsks(asks) {
       const err = a.deliveryError ? `\n  delivery error (${a.deliveryError.at}): ${a.deliveryError.message}` : "";
       return `${head}\n${qs}${err}`;
     }
-    return `${a.run} ${a.request} ${a.role} · ${a.subject ?? "-"} · rule ${a.rule ?? "-"} · since ${a.at ?? "-"}${a.agentId ? ` · agent ${a.agentId}` : ""}`;
+    return `${a.run} ${a.request} ${a.role} · ${a.subject ?? "-"} · rule ${a.rule ?? "-"} · since ${a.at ?? "-"}${a.agentId ? ` · agent ${a.agentId}` : ""}${a.cwd ? ` · cwd ${a.cwd}` : ""}`;
   }).join("\n");
 }
 

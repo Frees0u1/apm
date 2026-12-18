@@ -8,7 +8,7 @@ const family = (hue: number, sat = 1): Family => ({ hue, sat });
 
 // One family per kit state, spread around the color wheel so neighboring columns never share one.
 const STATES: Record<string, Family> = {
-  pendingpick: family(205), // blue: ready for an agent
+  ready: family(205), // blue: ready for an agent
   working: family(140), // green: an agent works on it
   blocked: family(2), // red: waits on the maintainer's answer
   pendingreview: family(270), // purple: waits on the maintainer's review

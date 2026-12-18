@@ -53,6 +53,11 @@ function statsFixture() {
     })(),
     permissions: {
       from: "2026-12-04T00:00:00Z", total: rate(120, 18, 29, 9),
+      // 101 whitelist + 1 blacklist + 18 escalated; every end node of the chart has requests.
+      flow: {
+        requests: 120, whitelist: 101, blacklist: 1, escalated: 18, autopilot: 4,
+        human: { once: 5, always: 2, denied: 1, answered: 1, advance: 1 }, later: { allowed: 1, denied: 0 }, unrecorded: { closed: 2, open: 1 },
+      },
       byDay: [{ day: "2026-12-10", ...rate(70, 8, 15, 4) }, { day: "2026-12-11", ...rate(50, 10, 14, 5) }],
       byRole: [{ role: "implementer", ...rate(80, 12, 14, 6) }, { role: "verifier", ...rate(40, 6, 9, 3) }],
       top: [{ command: "git push", count: 6, example: "git push origin agent/issue-203" }, { command: "gh api", count: 4, example: "gh api repos/acme/widgets/pulls" }],
@@ -61,9 +66,10 @@ function statsFixture() {
 }
 
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
-// quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
+// login (the gh login read never answers, the board reads do), login-slow (it answers after LOGIN_DELAY_MS), quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
+export const LOGIN_DELAY_MS = 3000;
 export const REPO2 = "acme/docs-site";
 export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : scenario === "repos" ? [REPO, REPO2] : [REPO] });
 const out = {
@@ -101,11 +107,11 @@ const out = {
   [boardIssues.name]: {
     issues: [
       issue(41, "Export the board as CSV", "Backlog"), issue(42, "Dark theme contrast on cards", "Triage"),
-      issue(43, "Retry a failed webhook delivery", "PendingPick"), issue(44, "Cards flicker when the list refreshes", "Working"),
+      issue(43, "Retry a failed webhook delivery", "Ready"), issue(44, "Cards flicker when the list refreshes", "Working"),
       issue(45, "Review list shows stale approvals", "PendingReview"),
       issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(48, "Rework the notification settings", "Blocked", { breakdown: { done: 1, total: 3 } }),
-      issue(46, "Move opens the wrong sheet on phones", "Blocked", { blocker: { body: "Which sheet should open for a card that is already in Working?", author: "agent", createdAt: at, url: "" }, context: "On a phone the Move control opens…", unblockTo: "PendingPick" }),
+      issue(46, "Move opens the wrong sheet on phones", "Blocked", { blocker: { body: "Which sheet should open for a card that is already in Working?", author: "agent", createdAt: at, url: "" }, context: "On a phone the Move control opens…", unblockTo: "Ready" }),
     ],
     errors: [], states: DEFAULT_STATES, repoStates: { [REPO]: DEFAULT_STATES }, blocked: "Blocked", blockedLabels: ["Blocked"], supervisors: [],
   },
@@ -163,7 +169,22 @@ const mergeQueue = {
   ],
   merged: [{ pr: 58, issue: 580, sha: "5b7c129aa", at: ago(3 * minute) }],
 };
-const providers = [{ name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [{ id: "five_hour", name: "5h", usedPercent: 41, resetsAt: ago(-2 * 60 * minute) }] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } }];
+// Usage history (5-minute samples, newest last): the claude session fills fast, agy's Gemini session sits idle, and the
+// claude weekly window has one reading so no speed.
+const samples = (used: number[]) => used.map((usedPercent, i) => ({ at: Date.now() - (used.length - 1 - i) * 5 * minute, usedPercent }));
+const providers = [
+  { name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [
+    { id: "five_hour", name: "Session", usedPercent: 41, resetsAt: ago(-2 * 60 * minute), pool: null, blocked: false, history: samples([29, 32, 36, 41]) },
+    { id: "seven_day", name: "Weekly", usedPercent: 38, resetsAt: ago(-3 * 24 * 60 * minute), pool: null, blocked: false, history: samples([38]) },
+  ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
+  // agy has two independent pools: one dial each; the claude-gpt weekly window is spent, so its ring is red
+  { name: "agy", allowed: true, running: [], pause: null, quota: { error: null, windows: [
+    { id: "gemini_session", name: "Gemini · Session", usedPercent: 28, resetsAt: ago(-90 * minute), pool: "gemini", blocked: false, history: samples([28, 28, 28, 28]) },
+    { id: "gemini_weekly", name: "Gemini · Weekly", usedPercent: 35, resetsAt: ago(-4 * 24 * 60 * minute), pool: "gemini", blocked: false },
+    { id: "claude_gpt_session", name: "Claude and GPT · Session", usedPercent: 64, resetsAt: ago(-3 * 60 * minute), pool: "claude-gpt", blocked: false },
+    { id: "claude_gpt_weekly", name: "Claude and GPT · Weekly", usedPercent: 100, resetsAt: ago(-2 * 24 * 60 * minute), pool: "claude-gpt", blocked: true },
+  ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
+];
 const inbox = inboxSchema.parse(scenario === "quiet" ? {
   repo: REPO, permissions: [], error: null, decisions: [], noVerdict: [], toApprove: [], mergeQueue: null,
 } : {
@@ -274,7 +295,10 @@ const apmEvents = {
     }],
   }),
   // One paused piece of work (the Blocked card 47): its card shows who paused it and why, with Resume.
-  "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [{ id: "h1", kind: "hold", at: ago(2 * 3600_000), by: "maintainer", reason: "release freeze", issue: 47, paused: true }], error: null }),
+  "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [
+    { id: "h1", kind: "hold", at: ago(2 * 3600_000), by: "maintainer", reason: "release freeze", issue: 47, paused: true },
+    { id: "h2", kind: "hold", at: ago(40 * minute), by: "supervisor", reason: "stall hold (decision d-245) held until pr-merged #951", pr: 930, title: "Board: show held PRs in their own section", decision: "d-245", release: { signal: "pr-merged", target: 951, since: ago(40 * minute) } },
+  ], error: null }),
   "apm.work.pause": { ok: true, message: "pause recorded; the engine stops its runs at its next tick" },
   "apm.work.resume": { ok: true, message: "resume recorded" },
   "apm.work.close": { ok: true, message: "close recorded" },
@@ -296,6 +320,8 @@ export const fixtureFor = (method: string): unknown => {
   if (scenario === "error" && board(method)) throw new Error("GitHub returned 502");
   if (scenario === "empty" && method === boardIssues.name) return { ...(out[method] as object), issues: [] };
   if (scenario === "empty" && method === boardPrs.name) return { ...(out[method] as object), prs: [] };
+  if (scenario === "login" && method === whoami.name) return new Promise(() => {});
+  if (scenario === "login-slow" && method === whoami.name) return new Promise((resolve) => setTimeout(() => resolve(out[method]), LOGIN_DELAY_MS));
   if (scenario === "signedout" && method === whoami.name) return { user: null, error: null };
   return out[method];
 };

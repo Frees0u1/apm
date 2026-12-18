@@ -2,7 +2,7 @@
 
 import { hasMarker, PHASES, phaseOf } from "../../shared/markers.mjs";
 
-export const STATES = ["Backlog", "Triage", "PendingPick", "Working", "PendingDesign", "PendingReview", "Blocked"];
+export const STATES = ["Backlog", "Triage", "Ready", "Working", "PendingDesign", "PendingReview", "Blocked"];
 export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"];
 // The verifier's verdict on a PR's current head (group verdict, workflow/spec/labels.md); fixed names, like the states.
 export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" };
@@ -150,7 +150,7 @@ export function queueOrder(issues, { open, dependsPattern, catalog }) {
 
 export const typeOf = (issue) => issue.type?.name ?? issue.type ?? null;
 
-// Backlog issues the supervisor or dispatcher may move to PendingPick on their own, best first. Mechanical: labels,
+// Backlog issues the supervisor or dispatcher may move to Ready on their own, best first. Mechanical: labels,
 // body and the lists below, no judgment. Ranked as the queue (compareQueue): priority, then lowest issue number; type and
 // size only decide eligibility. An issue with the largest size label is kept with `plan: true`: a planner splits it, nobody implements it.
 // skip: numbers in handled.txt/deferred.txt; linked: issues an open PR already works on; exclude: label names kept out.

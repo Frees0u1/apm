@@ -107,7 +107,7 @@ test("contract: the prompt carries the schema and run id; implementers keep outb
 });
 
 test("collect: a report in the last message is taken first", async (t) => {
-  const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["PendingPick"]), items: [planItem()], complete: true }] });
+  const s = setup(t, { issues: [{ number: 12, title: "x", body: "", labels: names(["Ready"]), items: [planItem()], complete: true }] });
   const started = (await tick(s.engine)).started[0].run;
   assert.equal(s.mem.byRun(started).spec.prompt, "verify it", "the prompt is the launcher's (it carries the contract)");
   assert.equal(runs.readRun(s.dir, started).cwd, s.wt, "the worktree is recorded for the outbox");
@@ -587,11 +587,11 @@ test("PendingReview rule: what counts as covered", (t) => {
 });
 
 test("publisher: an implementer's or planner's needs-user or failed keeps the issue's phase label and posts no Blocked marker (#771 AC-1)", async () => {
-  const issues = { 171: { state: "open", labels: names(["PendingPick", "Size:S"]) }, 172: { state: "open", labels: names(["Working"]) }, 173: { state: "closed", labels: [] } };
+  const issues = { 171: { state: "open", labels: names(["Ready", "Size:S"]) }, 172: { state: "open", labels: names(["Working"]) }, 173: { state: "closed", labels: [] } };
   const gh = fakeGh();
   const moved = [];
   gh.json = (...a) => (a[0] === "api" ? issues[Number(/issues\/(\d+)/.exec(a[1])[1])] ?? null : null);
-  gh.setState = (n, states, to) => moved.push([n, to, states.includes("PendingPick")]);
+  gh.setState = (n, states, to) => moved.push([n, to, states.includes("Ready")]);
   const pub = makePublisher({ config, gh });
   const run = (issue, status, role = "implementer") => ({ run: `r${issue}${status}`, role, ref: { issue, pr: null }, result: { v: 1, role, issue, pr: null, status, next: status === "failed" ? "retry" : "maintainer", summary: "s", needs: status === "needs-user" ? "apm-flow doctor failed; run the apm-setup skill" : null }, delivery: { text: "" } });
   const res = await pub(run(171, "needs-user"));
@@ -751,7 +751,7 @@ test("publisher: a planner's split is filed by the engine in the parent's approv
     { key: "B", title: "Baseline for workflow/", body: "Fix what the rules find.", size: "M", dependsOn: ["A"] },
     { key: "C", title: "Repository constraints", body: "no-restricted-imports.", size: "S", dependsOn: ["A", 218] },
   ];
-  const parent = { state: "open", labels: names(["PendingPick", "Size:L", "Priority:P2", "Area:Kit"]), body: "Adopt ESLint." };
+  const parent = { state: "open", labels: names(["Ready", "Size:L", "Priority:P2", "Area:Kit"]), body: "Adopt ESLint." };
   const gh = fakeGh();
   const filed = [];
   let next = 400;
@@ -777,8 +777,8 @@ test("publisher: a planner's split is filed by the engine in the parent's approv
   const run = (id) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText(plan) } });
   const out = await pub(run("p1"));
   assert.equal(out.stateError, undefined);
-  assert.deepEqual(out.children, [{ key: "A", issue: 401, state: "PendingPick" }, { key: "B", issue: 402, state: "PendingPick" }, { key: "C", issue: 403, state: "PendingPick" }]);
-  assert.deepEqual(filed[0].labels, ["PendingPick", "Size:M", "Priority:P2", "Area:Kit"]);
+  assert.deepEqual(out.children, [{ key: "A", issue: 401, state: "Ready" }, { key: "B", issue: 402, state: "Ready" }, { key: "C", issue: 403, state: "Ready" }]);
+  assert.deepEqual(filed[0].labels, ["Ready", "Size:M", "Priority:P2", "Area:Kit"]);
   assert.match(filed[1].body, /Part of #325\.\n\nDepends on #401$/);
   assert.match(filed[2].body, /Depends on #401\n\nDepends on #218$/);
   // Native relations: each child a sub-issue of the parent, blocked by its dependencies (ids, not numbers).
@@ -807,7 +807,7 @@ test("publisher: a split parent goes Blocked (task breakdown) once its children 
   const run = (id) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText(plan) } });
   for (const failAt of [null, 2, "paused"]) {
     let fail = failAt;
-    const parent = { state: "open", labels: names([failAt === "paused" ? "Blocked" : "PendingPick", "Size:L"]), body: "Adopt it." };
+    const parent = { state: "open", labels: names([failAt === "paused" ? "Blocked" : "Ready", "Size:L"]), body: "Adopt it." };
     const gh = fakeGh();
     const moved = [];
     const posted = [];
@@ -855,9 +855,9 @@ test("publisher: a split parent goes Blocked (task breakdown) once its children 
   }
 });
 
-test("publisher: a plan published for a Blocked issue moves it to PendingPick, except while its work is paused", async () => {
+test("publisher: a plan published for a Blocked issue moves it to Ready, except while its work is paused", async () => {
   const run = (id) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText() } });
-  for (const [paused, expected] of [[false, [[325, "PendingPick"]]], [true, []]]) {
+  for (const [paused, expected] of [[false, [[325, "Ready"]]], [true, []]]) {
     const gh = fakeGh();
     const moved = [];
     gh.json = (...a) => (a[0] === "api" && /issues\/325$/.test(a[1]) ? { state: "open", labels: names(["Blocked", "Size:M"]) } : null);
@@ -872,7 +872,7 @@ test("publisher: a Size label that is still the planner's start label is replace
   const { PLAN } = await import("./plan-helper.mjs");
   const planRun = (id, extra = {}) => ({ run: id, role: "planner", ref: { issue: 325, pr: null }, result: { v: 1, role: "planner", issue: 325, pr: null, status: "planned", next: "dispatch", summary: "s", needs: null }, delivery: { text: planText({ ...PLAN, size: "M" }) }, ...extra });
   const setup = ({ label, labels = [label], failWrite = false, failReads = 0 }) => {
-    const issue = { state: "open", labels: names(["PendingPick", ...labels]) };
+    const issue = { state: "open", labels: names(["Ready", ...labels]) };
     let reads = failReads;
     const gh = fakeGh();
     const events = [];
@@ -887,7 +887,7 @@ test("publisher: a Size label that is still the planner's start label is replace
       if (!group.includes(state)) return;
       if (failWrite) throw new Error("boom");
       events.push(`label ${state}`);
-      issue.labels = names(["PendingPick", state]);
+      issue.labels = names(["Ready", state]);
     };
     return { issue, gh, events, items };
   };
@@ -896,7 +896,7 @@ test("publisher: a Size label that is still the planner's start label is replace
   const out = await makePublisher({ config, gh: a.gh })(planRun("p1", { sizeAtStart: "Size:L" }));
   assert.deepEqual(a.events, ["label Size:M", "comment"]);
   assert.equal(out.size, "Size:M");
-  assert.deepEqual(a.issue.labels, names(["PendingPick", "Size:M"]));
+  assert.deepEqual(a.issue.labels, names(["Ready", "Size:M"]));
   // AC-2: changed during planning, or no start label recorded: left alone, plan still posted.
   for (const extra of [{ sizeAtStart: "Size:S" }, {}, { sizeAtStart: null }]) {
     const b = setup({ label: "Size:L" });
@@ -928,10 +928,10 @@ test("publisher: a Size label that is still the planner's start label is replace
   const again = setup({ label: "Size:L" });
   const pubAgain = makePublisher({ config, gh: again.gh });
   await pubAgain(planRun("p7", { sizeAtStart: "Size:L" }));
-  again.issue.labels = names(["PendingPick", "Size:L"]);
+  again.issue.labels = names(["Ready", "Size:L"]);
   await pubAgain(planRun("p7", { sizeAtStart: "Size:L" }));
   assert.deepEqual(again.events, ["label Size:M", "comment"]);
-  assert.deepEqual(again.issue.labels, names(["PendingPick", "Size:L"]));
+  assert.deepEqual(again.issue.labels, names(["Ready", "Size:L"]));
 });
 
 test("dependencies: GitHub's native blocked-by comes first, the body's Depends on lines only without it (#298)", async () => {

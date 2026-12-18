@@ -297,3 +297,40 @@ test("engineRecordsOf reads the implementer bindings, reviewer records and stall
   }
 });
 
+
+test("run records are parsed again only when their file changed; added, changed and removed records show in the next read", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-records-cache-"));
+  try {
+    const dir = path.join(base, "acme-widgets");
+    const runs = path.join(dir, "runs");
+    fs.mkdirSync(runs, { recursive: true });
+    const file = (n: string) => path.join(runs, n);
+    // Fixed times (whole seconds), so a rewrite can keep the exact time the cache saw.
+    const stamp = (n: string, sec: number) => fs.utimesSync(file(n), sec, sec);
+    const put = (n: string, v: unknown, sec = 1_700_000_000) => { fs.writeFileSync(file(n), typeof v === "string" ? v : JSON.stringify(v)); stamp(n, sec); };
+    const ids = () => engineRecordsOf("acme/widgets", base).runs.map((r) => (r as { id?: string }).id).sort();
+    put("a.json", { id: "a1", state: "running" });
+    put("b.json", { id: "b1", state: "running" });
+    assert.deepEqual(ids(), ["a1", "b1"]);
+    // Same size and modification time, other content: a file that was parsed again would show "a2".
+    put("a.json", { id: "a2", state: "running" });
+    assert.deepEqual(ids(), ["a1", "b1"]);
+    // A changed file (new size and time) is parsed again, and so are an added and a removed one.
+    put("a.json", { id: "a22", state: "running" }, 1_700_000_100);
+    put("c.json", { id: "c1", state: "running" });
+    fs.rmSync(file("b.json"));
+    assert.deepEqual(ids(), ["a22", "c1"]);
+    // A removed file's entry is dropped: a new file under the same name is read, whatever its size and time.
+    fs.rmSync(file("c.json"));
+    assert.deepEqual(ids(), ["a22"]);
+    put("c.json", { id: "c2", state: "running" });
+    assert.deepEqual(ids(), ["a22", "c2"]);
+    // A half-written record is not kept: once complete it shows, even at the same time.
+    put("d.json", "{");
+    assert.deepEqual(ids(), ["a22", "c2"]);
+    put("d.json", { id: "d1", state: "running" });
+    assert.deepEqual(ids(), ["a22", "c2", "d1"]);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

@@ -23,6 +23,7 @@ import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
 import { bindingRunId } from "./permissions.mjs";
+import { paseoProviderId } from "./models.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ciState, LOCAL_DAY_MS, readSnapshot } from "./snapshot.mjs";
 import { verifiedFor } from "../verdict.mjs";
@@ -33,7 +34,7 @@ import { engineStale, readHealth, readQueue } from "./tick.mjs";
 import { engineVersionCheck } from "../preflight.mjs";
 import { attentionRuns, queuedList, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
-import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
+import { isLongWindow, poolOfWindow, quotaCheck, quotaSettingsFor, readUsage, readUsageHistory, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
 export const RECENT_MS = 24 * 3600_000;
@@ -67,12 +68,18 @@ export const newestFirst = (a, b) => String(b.times?.admitted).localeCompare(Str
 export const isPinned = (r) => ownsTarget(r) || attentionRuns([r]).length > 0;
 export const inWindow = (r, now) => isPinned(r) || now - Date.parse(r.times?.updated || r.times?.admitted) < RECENT_MS;
 
-function runtimeEntries(store, now) {
+// A hold's work title: the snapshot's issue or PR with that number (`apm-flow hold <n>` stores a PR number as `issue`).
+const holdTitle = (snap, e) => {
+  const n = e.pr ?? e.issue;
+  return (snap?.issues?.find((i) => i.number === n)?.title || snap?.prs?.find((p) => p.number === n)?.title) || null;
+};
+
+function runtimeEntries(store, now, snap = null) {
   if (!store) return { entries: [], error: null };
   try {
     const all = store.runtime({ includeExpired: true });
     const entries = all
-      .map((e) => ({ ...e, expired: typeof e.until === "string" && Date.parse(e.until) <= now }))
+      .map((e) => ({ ...e, ...(e.kind === "hold" ? { title: holdTitle(snap, e) } : {}), expired: typeof e.until === "string" && Date.parse(e.until) <= now }))
       .filter((e) => !e.expired || now - Date.parse(e.until) < EXPIRED_SHOWN_MS);
     return { entries, error: null };
   } catch (e) {
@@ -98,8 +105,25 @@ function gate(config, usage, targets, now, recoveryStatus) {
   return { available: Boolean(open), kind: open ? null : "threshold", detail: s.detail ?? null, pausePercent: s.pausePercent ?? null, resetsAt: s.resetsAt ? new Date(s.resetsAt).toISOString() : null };
 }
 
+// The windows the quota gate refuses: for each participating target with the guard on, the windows that target sees
+// (usageFor) that quotaCheck's rule marks over (a weekly window at 100%, any other at the target's pause threshold).
+function blockedWindows(config, usage, targets, now) {
+  const blocked = new Set();
+  for (const t of targets) {
+    const s = quotaSettingsFor(config, t);
+    if (!s.enabled) continue;
+    for (const w of usageFor(config, usage, t, now)?.windows ?? []) if (isLongWindow(w) ? w.usedPct >= 100 : w.usedPct >= s.pausePercent) blocked.add(w);
+  }
+  return blocked;
+}
+
+// One usage window for the board: its agy pool (null when none applies) and whether the quota gate refuses it.
+const windowBlock = (config, name, w, blocked) =>
+  ({ id: w.id ?? null, name: w.label ?? w.id, usedPercent: w.usedPct, resetsAt: w.resetsAt ?? null, pool: poolOfWindow(config, name, w), blocked: blocked.has(w) });
+
 function providers(config, dir, runs, pauses, now) {
   const usage = readUsage(dir);
+  const history = readUsageHistory(dir).providers;
   const targets = allParticipatingTargets(config);
   const recoveryStatus = recoveryProviderStatus({ config, dir }, now);
   const allowed = [...new Set(targets.map((t) => parseTarget(t).provider))];
@@ -107,14 +131,16 @@ function providers(config, dir, runs, pauses, now) {
   const names = [...new Set([...allowed, ...live.map((r) => parseTarget(r.provider || "").provider).filter(Boolean)])];
   return names.map((name) => {
     const u = usageFor(config, usage, name, now);
-    const status = gate(config, usage, targets.filter((t) => parseTarget(t).provider === name), now, recoveryStatus);
+    const mine = targets.filter((t) => parseTarget(t).provider === name);
+    const status = gate(config, usage, mine, now, recoveryStatus);
+    const blocked = blockedWindows(config, usage, mine, now);
     const pause = pauses.find((e) => e.provider === name) ?? (status?.available ? null : pauses.find((e) => e.provider && parseTarget(e.provider).provider === name) ?? null);
     return {
       name,
       allowed: allowed.includes(name),
       running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref })),
       pause,
-      quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => ({ id: w.id ?? null, name: w.label ?? w.id, usedPercent: w.usedPct, resetsAt: w.resetsAt ?? null })) } : null,
+      quota: u ? { error: u.error ? String(u.error) : null, windows: u.windows.map((w) => ({ ...windowBlock(config, name, w, blocked), history: history[paseoProviderId(name)]?.windows?.[w.id] ?? [] })) } : null,
       status,
     };
   });
@@ -127,7 +153,7 @@ export function pendingPermissions(runs, lock, bindings = []) {
   const permissions = runs.filter(isActive).flatMap((r) =>
     Object.entries(r.permissions || {})
       .filter(([, v]) => v === "pending")
-      .map(([request]) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, agentId: r.backend?.agentId ?? null, ...(r.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: r.times?.updated ?? null }) })));
+      .map(([request]) => ({ run: r.run, request, role: r.role, provider: r.provider, model: r.model, ref: r.ref, cwd: r.cwd ?? null, agentId: r.backend?.agentId ?? null, ...(r.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: r.times?.updated ?? null }) })));
   const seenAgentReq = new Set(permissions.filter((p) => p.agentId).map((p) => `${p.agentId}:${p.request}`));
   const seenRunReq = new Set(permissions.map((p) => `${p.run}:${p.request}`));
   const supervisorAsks = Object.entries(lock?.permissions?.asks || {}).filter(([id]) => lock.permissions.seen?.[id] === "pending");
@@ -145,6 +171,7 @@ export function pendingPermissions(runs, lock, bindings = []) {
         provider: b.provider ?? b.agent?.provider ?? null,
         model: b.model ?? b.agent?.model ?? null,
         ref: { issue: b.issue, pr: b.pr ?? null },
+        cwd: b.worktree ?? null,
         agentId: b.agent.agentId,
         ...(b.asks?.[request] ?? { subject: null, rule: null, pattern: null, at: b.orphanLive?.at ?? null }),
       });
@@ -159,11 +186,11 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const lock = readSession(dir);
   const online = activeSession(dir, now);
   const preflight = stateOf(dir).doc("preflight").get();
-  const runtime = runtimeEntries(store, now);
+  const snap = readSnapshot(dir);
+  const runtime = runtimeEntries(store, now, snap);
   const live = runtime.entries.filter((e) => !e.expired);
   // The index (live and unrouted runs) and the last day folders; older finished runs are not read.
   const runs = listRuns(stateOf(dir), { since: now - 24 * 3600_000 });
-  const snap = readSnapshot(dir);
   const queued = readQueue(dir);
 
   const supMode = supervisorModeOf(config, dir);

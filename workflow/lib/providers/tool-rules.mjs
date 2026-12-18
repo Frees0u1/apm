@@ -16,7 +16,7 @@ const TOOL_RULES = {
   push: bash("git push"),
   "gh-read": bash("gh pr view", "gh pr diff", "gh pr checks", "gh pr list", "gh issue view", "gh issue list", "gh run view", "gh run list", "gh repo view"),
   // `gh issue create`/`edit` and `apm-flow issue-state` are left to the broker (BROKER_JUDGED_APM): a prefix rule cannot
-  // tell a label that approves work (PendingPick, Backlog: Tier 0 approve-work-maintainer-only) from any other.
+  // tell a label that approves work (Ready, Backlog: Tier 0 approve-work-maintainer-only) from any other.
   "gh-write": bash("gh pr create", "gh pr edit", "gh pr comment", "gh issue comment", "gh run rerun"),
   state: [],
   primary: ["Edit(/{repo}/**)"],

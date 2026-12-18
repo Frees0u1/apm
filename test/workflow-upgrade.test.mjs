@@ -226,7 +226,7 @@ test("AC-3: both flat state and v3 day-partitioned state upgrade in place preser
   signals.enqueue(flatDir, { key: "sig-71", kind: "ready", text: "go", ref: { issue: 71 } }, T0);
   const flatDec = decisions.requestDecision(flatDir, { key: "stall:71", kind: "stalled", ref: { issue: 71 }, question: "check", options: [{ id: "retry", label: "Retry", effect: "retry" }, { id: "hold", label: "Hold", effect: "hold" }] }, T0);
 
-  upgradeState(flatDir, { now: T0 + 1000 });
+  upgradeState(flatDir, { now: T0 + 1000, migrated: true });
   assert.equal(readJson(path.join(flatDir, "state.json")).v, STATE_VERSION);
   assert.ok(readJson(path.join(flatDir, "runs", "active.json")).flat1, "flat live run is indexed in runs/active.json");
   assert.equal(runs.readRun(flatDir, "flat1").asks["perm-1"].subject, "git push");
@@ -250,7 +250,7 @@ test("AC-3: both flat state and v3 day-partitioned state upgrade in place preser
   const v3Dec = decisions.requestDecision(v3Dir, { key: "stall:72", kind: "stalled", ref: { issue: 72 }, question: "check", options: [{ id: "retry", label: "Retry", effect: "retry" }, { id: "hold", label: "Hold", effect: "hold" }] }, T0);
   writeJson(path.join(v3Dir, "state.json"), { v: 3, at: new Date(T0).toISOString(), changes: [] });
 
-  upgradeState(v3Dir, { now: T0 + 1000 });
+  upgradeState(v3Dir, { now: T0 + 1000, migrated: true });
   assert.equal(readJson(path.join(v3Dir, "state.json")).v, STATE_VERSION);
   assert.ok(readJson(path.join(v3Dir, "runs", "active.json")).v3run, "v3 live run stays in runs/active.json");
   assert.equal(runs.readRun(v3Dir, "v3run").asks["perm-2"].subject, "npm publish");
@@ -286,7 +286,7 @@ test("AC-5: concurrent ticks on an older state produce one upgrade and no lost o
   fs.mkdirSync(path.join(dir, "runs"), { recursive: true });
   writeJson(path.join(dir, "runs", "c1.json"), runs.newRun({ repo: "acme/widgets", role: "implementer", issue: 80, run: "c1" }, T0));
   fs.writeFileSync(path.join(dir, "events.jsonl"), `${JSON.stringify({ at: new Date(T0).toISOString(), kind: "run", run: "c1" })}\n`);
-  writeJson(path.join(dir, "state.json"), { v: 3, at: new Date(T0).toISOString(), changes: [] });
+  // No state.json and no record of the old state name: a directory the first tick upgrades. A version below 5 is refused instead (workflow-migrate-ready test).
 
   const mkEngine = (host) => ({ dir, config: { repo: "acme/widgets", dispatch: {} }, now: () => T0 + 1000, host });
   const [a, b] = await Promise.all([tick(mkEngine("h1")), tick(mkEngine("h2"))]);
@@ -308,7 +308,6 @@ test("AC-6: after restart, compatible engine keeps live run, re-reads pending pe
   };
   runs.createRun(dir, runRec, T0);
   requestWork(filesState(dir), { kind: "pause", issue: 91, reason: "manual hold", by: "alice" }, T0);
-  writeJson(path.join(dir, "state.json"), { v: 3, at: new Date(T0).toISOString(), changes: [] });
 
   // Fake backend that still lists the live agent with a pending permission request.
   const backend = {

@@ -91,7 +91,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
       const items = gh.issueItems(i.number);
       return { number: i.number, title: i.title, breakdown: Object.keys(filedChildren(i.body)).length > 0, pr: prByIssue.get(i.number)?.number ?? null, signal: resumeSignal(items, opts), reply: blockedReply(items, opts), buried: isBuried(items, opts) };
     });
-  const pending = issues.filter((i) => names(i).includes("PendingPick") && !isManualIssue(i.number) && !prByIssue.has(i.number));
+  const pending = issues.filter((i) => names(i).includes("Ready") && !isManualIssue(i.number) && !prByIssue.has(i.number));
   const queue = queueOrder(pending, { open, dependsPattern: config.dependsPattern, catalog: config.labels });
   const ready = queue.ready.map((r) => r.issue);
   const ranks = new Map(queue.ready.map((r) => [r.issue.number, { rank: r.rank, why: r.why }]));

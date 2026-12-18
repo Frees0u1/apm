@@ -108,7 +108,7 @@ export async function stageAcceptStep(engine, snap, { rateLimited = false, now =
           title: i.title ?? null,
           question: `PR #${pr.number}${pr.title ? ` "${pr.title}"` : ""} merged for #${i.number}${i.title ? ` "${i.title}"` : ""}, but the issue is still in PendingReview with no PR and nothing running. Is the stage accepted?`,
           options: [
-            { id: "accept", label: "Accept, start the next stage", effect: `moves #${i.number} to PendingPick; a planner plans the next stage` },
+            { id: "accept", label: "Accept, start the next stage", effect: `moves #${i.number} to Ready; a planner plans the next stage` },
             { id: "wait", label: "Keep waiting", effect: `nothing changes; APM asks again in 7 days if #${i.number} still waits` },
             { id: "close", label: "Close the issue", effect: `closes #${i.number} as completed` },
           ],
@@ -155,7 +155,7 @@ export async function applyStageAnswer(engine, snap, gh, d, o, now) {
       markStep(st, d.id, "retire", now);
     }
     if (!steps.has("state")) {
-      gh.setState(issue, STATES, "PendingPick"); // lifecycle: stage-accept
+      gh.setState(issue, STATES, "Ready"); // lifecycle: stage-accept
       markStep(st, d.id, "state", now);
     }
   } else if (o.id === "close") {

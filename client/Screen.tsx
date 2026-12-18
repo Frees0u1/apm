@@ -34,7 +34,8 @@ import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoE
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { CloseWorkDialog } from "./WorkClose";
 
-import { LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS, SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
+import { boardGate, loginState, type ConfigData } from "./login";
+import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS, SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { cleanCheckouts, PrAgents, refreshStats, StatsSettings, StatsView, usePrAgents } from "./Stats";
 import { NewRequestButton, RequestFab, RequestsIndicator, RequestsProvider, useRequests } from "./Requests";
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
@@ -49,8 +50,6 @@ import { boardSurfaces, optical, radius, space, type } from "./tokens";
 type BoardView = "tasks" | "reviews" | "stats" | "apm";
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
 const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "stats", "apm"];
-// Plugin settings as loaded, the gh login, and a save that throws so mutations can show why it failed.
-type ConfigData = { settings: Settings; user: string | null; error: string | null; save(next: Settings): Promise<void> };
 
 const LiveContext = createContext(false);
 const useRefreshMs = () => (useContext(LiveContext) ? LIVE_REFRESH_MS : REFRESH_MS);
@@ -63,7 +62,7 @@ function useIssues() {
   const repo = useContext(ReposContext)[0] ?? "";
   // Scoped to the selected repository after the overlay, so a pending change of another repository never shows here.
   const select = useCallback(<T extends IssueList & Parameters<typeof scopeIssues>[0]>(d: T) => { void version; return scopeIssues(applied.overlayIssues(d), repo); }, [version, repo]); // a new select re-runs when a record is added or dropped or the repository changes
-  const q = useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS, select });
+  const q = useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, select });
   const qc = useQueryClient();
   useEffect(() => {
     const raw = qc.getQueryData<IssueList>(["apm", "issues"]);
@@ -77,7 +76,7 @@ function usePrs(enabled: boolean, ms: number) {
   // What the user just did is laid over the server's list until the server shows it (client/applied.ts).
   const version = useSyncExternalStore(applied.subscribe, applied.version);
   const select = useCallback((d: PrList) => applied.overlayPrs(d), [version]); // eslint-disable-line react-hooks/exhaustive-deps -- re-selects when a record is added or dropped
-  const q = useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS, enabled, select });
+  const q = useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, enabled, select });
   const qc = useQueryClient();
   useEffect(() => {
     const raw = qc.getQueryData<PrList>(["apm", "prs"]);
@@ -104,10 +103,11 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const store = useSettings(apmSettings);
   useLegacyImport(store);
   const fetchUser = useRpc(whoami);
-  const who = useQuery({ queryKey: ["apm", "whoami"], queryFn: () => fetchUser({}) });
+  const who = useQuery({ queryKey: ["apm", "whoami"], queryFn: () => fetchUser({}), gcTime: LIST_GC_MS });
   const settings = store.status === "ready" ? store.values : null;
   const repos = settings?.repos ?? [];
   const configured = repos.length > 0;
+  const login = loginState(who), gate = boardGate(store.status, login, configured);
   const multi = repos.length > 1;
   // The repository the title selects; every view under it shows and changes this one only (docs/design.md 7).
   const { repo, choose } = useRepoChoice(repos);
@@ -183,8 +183,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // The selected repository's pull requests (client/repo-scope.ts); the cache keeps every repository's.
   const scoped = useMemo(() => (allPrs.data ? scopePrs(allPrs.data, repo) : undefined), [allPrs.data, repo]);
   const prs = { ...allPrs, data: scoped } as typeof allPrs;
-  const data: ConfigData | null = settings && who.data ? {
-    settings, user: who.data.user, error: who.data.error,
+  const data: ConfigData | null = settings && (who.data || login === "pending") ? {
+    settings, login, user: who.data?.user ?? null, error: who.data?.error ?? null,
     save: async (next) => {
       if (store.status !== "ready" || !(await store.save(next, store.revision))) throw new Error("Couldn't save the settings. They may have changed elsewhere; reopen Board settings and try again.");
     },
@@ -219,7 +219,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   }, [paramKey, configured]); // eslint-disable-line react-hooks/exhaustive-deps -- paramKey stands for params
 
   let body: ReactNode;
-  if (store.status === "loading" || who.isLoading) body = <Loading />;
+  if (gate === "loading") body = <Loading />;
   else if (store.status === "error" || store.status === "invalid") {
     body = (
       <View style={{ padding: space[4] }}>
@@ -228,12 +228,12 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         </Banner>
       </View>
     );
-  } else if (!data) body = <View style={{ padding: space[4] }}><LoadError what="your GitHub login" error={who.error} onRetry={retry} /></View>;
-  else if (!configured) body = <Onboarding data={data} onRetry={retry} />;
+  } else if (gate === "login-failed" || !data) body = <View style={{ padding: space[4] }}><LoadError what="your GitHub login" error={who.error} onRetry={retry} /></View>;
+  else if (gate === "onboarding") body = <Onboarding data={data} onRetry={retry} />;
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
     body = (
-      <RequestsProvider repos={repos} repo={repo} signedIn={!!data.user}
+      <RequestsProvider repos={repos} repo={repo} login={data.login}
         openAgent={openAgent}
         // A request filed for another repository keeps its toast but does not move the Board.
         onFiled={(row) => { if (row.number && row.repo.toLowerCase() === repo.toLowerCase()) showIssue(row.repo, row.number); }}>
@@ -486,7 +486,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
           <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? "No state" : columnTitle(columnOf(i.state, statesOf(i))) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!!blocked && i.state === blocked}
             hasPr={linkedPrForIssue(prs, i.repo, i.number) !== null} pausing={pausing.includes(keyOf(i))} onPause={() => workWrite(i, "Pause")} onResume={() => workWrite(i, "Resume")} onCloseWork={() => setClosing({ repo: i.repo, issue: i.number })}
             moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} togglingManual={togglingManual.includes(keyOf(i))} prs={prs} openAgent={openAgent}
-            onMove={() => setPicking(keyOf(i))} onReady={() => moveTo(keyOf(i), "PendingPick")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number, from: i.state })}
+            onMove={() => setPicking(keyOf(i))} onReady={() => moveTo(keyOf(i), "Ready")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number, from: i.state })}
             onToggleManual={() => manualMut.mutate({ repo: i.repo, number: i.number, manual: !i.manual })} onOpenBlocked={() => setDetail(keyOf(i))} onOpenReview={onOpenReview}
             onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
@@ -1477,7 +1477,7 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
     <View style={{ flex: 1 }}>
       <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
         <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
-          {data.error ? <Banner text={data.error} onRetry={onRetry} /> : !data.user ? <GhBanner toast={toast} onRetry={onRetry} /> : null}
+          {data.error ? <Banner text={data.error} onRetry={onRetry} /> : data.login === "signed-out" ? <GhBanner toast={toast} onRetry={onRetry} /> : null}
           <SettingGroup title="GitHub">
             <SettingRow label="Repositories" error={errors.repos}>
               <RepoField value={repos} invalid={!!errors.repos} onChange={setRepos} />
@@ -1488,7 +1488,7 @@ function BoardSettings({ data, onRetry, pad }: { data: ConfigData; onRetry(): vo
                   <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: c.statusSuccess }} />
                   <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{data.user}</Text>
                 </View>
-              ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Not signed in</Text>}
+              ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{data.login === "pending" ? "…" : "Not signed in"}</Text>}
             </SettingRow>
             <SettingRow label="Account" error={errors.ghUser}>
               <SettingInput label="Account" value={ghUser} resetKey={gen} placeholder="Active gh account" invalid={!!errors.ghUser} onChangeText={setGhUser} />

@@ -65,11 +65,11 @@ test("backlogCandidates: excludes Manual issues from Backlog promotion", () => {
   assert.deepEqual(out.map((c) => c.issue.number), [2]);
 });
 
-test("readyFromSnapshot: excludes PendingPick issues carrying Manual", () => {
+test("readyFromSnapshot: excludes Ready issues carrying Manual", () => {
   const snap = {
     issues: [
-      { number: 10, labels: [{ name: "PendingPick" }, { name: "Manual" }], body: "", updated_at: "2026-12-06T10:00:00Z" },
-      { number: 11, labels: [{ name: "PendingPick" }], body: "", updated_at: "2026-12-06T10:00:00Z" },
+      { number: 10, labels: [{ name: "Ready" }, { name: "Manual" }], body: "", updated_at: "2026-12-06T10:00:00Z" },
+      { number: 11, labels: [{ name: "Ready" }], body: "", updated_at: "2026-12-06T10:00:00Z" },
     ],
     prs: [],
   };
@@ -277,7 +277,7 @@ test("maintainerJobs: one maintainer comment starts one implementer turn, whethe
 
 test("readyFromSnapshot: newest-first input is dispatched by priority, then lowest number; a dependent waits", () => {
   const at = "2026-12-06T10:00:00Z";
-  const pick = (number, extra = [], body = "") => ({ number, labels: [{ name: "PendingPick" }, ...extra.map((name) => ({ name }))], body, updated_at: at });
+  const pick = (number, extra = [], body = "") => ({ number, labels: [{ name: "Ready" }, ...extra.map((name) => ({ name }))], body, updated_at: at });
   const snap = { issues: [pick(14, [], "Depends on #11"), pick(13), pick(12, ["Priority:P0"]), pick(11, ["Priority:P2"])], prs: [] };
   assert.deepEqual(readyFromSnapshot(snap, config).map((i) => i.number), [12, 11, 13]);
 });

@@ -148,7 +148,7 @@ const FLAGS = {
   "permissions replay": { "--since": true, "--cwd": true, "--json": false },
   "permissions grant": { "--role": true, "--pattern": true, "--reason": true, "--for": true, "--until": true, "--provider": true, "--by": true },
   "permissions revoke": { "--by": true },
-  migrate: { "--apply": false, "--force": false, "--name": true, "--json": false, "--by": true },
+  migrate: { "--apply": false, "--force": false, "--all": false, "--name": true, "--json": false, "--by": true },
   repos: { "--json": false, "--scan": true },
   "repos list": { "--json": false, "--scan": true },
   mcp: { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false, "--expired-only": false, "--dry-run": false },
@@ -170,7 +170,7 @@ const FLAGS = {
   "supervisor watch": { "--json": false },
   "supervisor mode": { "--by": true, "--json": false, "--authorize": false },
   "supervisor approve": { "--head": true, "--reason": true },
-  "supervisor allow": { "--role": true, "--for": true, "--reason": true },
+  "supervisor allow": { "--role": true, "--for": true, "--reason": true }, "supervisor answer": { "--reason": true },
   merge: { "--paseo": false, "--json": false },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--json": false, "--dry-run": false },
   decide: { "--note": true, "--by": true, "--on": true },
@@ -1016,7 +1016,7 @@ async function main() {
       const json = flag("--json");
       const name = option("--name", "default");
       const by = byLogin(root);
-      return emit(cmd, () => v2.migrate(store, { apply, force, json, name, by, primary, stateDir: stateDir(primary || root) }));
+      return emit(cmd, () => v2.migrate(store, { apply, force, json, name, by, explicit: force || name !== "default", primary, stateDir: stateDir(primary || root), all: flag("--all") }));
     }
 
     case "model": {
@@ -1146,7 +1146,7 @@ async function main() {
     case "supervisor": {
       const root = repoRoot();
       const dir = stateDir(primaryRoot(root));
-      return runSupervisorCli({ sub, rest, root, dir, paseoAgentId: process.env.PASEO_AGENT_ID || null, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print: console.log, errPrint: console.error });
+      return runSupervisorCli({ sub, rest, root, dir, paseoAgentId: process.env.PASEO_AGENT_ID || null, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print: console.log, errPrint: console.error, connectPaseo: paseoOrFail, paseoBackendOf: (paseo) => paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
     }
     case "merge": {
       // The engine's merge for one PR, by hand (workflow/spec/merge.md): the same gate (the maintainer approved the
@@ -1256,7 +1256,7 @@ async function main() {
       if (!/^\d+$/.test(sub || "")) fail("promote <issue> [--provider <name>]");
       const prefix = config.agentPrefix ? `${resolveProvider(config, option("--provider", config.dispatch.provider)).prefix} ` : "";
       const c = promote(config, gh, Number(sub), prefix);
-      return console.log(`#${sub} Backlog -> PendingPick (${c.why})`);
+      return console.log(`#${sub} Backlog -> Ready (${c.why})`);
     }
     case "hold": {
       // A runtime hold entry (workflow/spec/config.md): the engine's admission refuses work on that issue or PR.

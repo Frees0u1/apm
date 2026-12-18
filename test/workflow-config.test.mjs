@@ -21,7 +21,7 @@ test("config: the template and this repository's own config are valid", () => {
 test("config: every problem is listed, including protocol states and unquoted colors", () => {
   const { errors } = parseConfig("maintainers: []\nidentity: robot\ndependsPattern: '#'\nschedule: {jobs: [nightly]}\nlabels:\n  - {name: Backlog, group: state, color: 000000}\n  - {name: backlog, group: kind, color: 'zzz'}\n");
   const text = errors.join("\n");
-  for (const want of ["maintainers", "identity", "dependsPattern", "schedule.jobs", "quoted six-digit", "duplicate name", "group must be", "PendingPick, Working"]) assert.match(text, new RegExp(want));
+  for (const want of ["maintainers", "identity", "dependsPattern", "schedule.jobs", "quoted six-digit", "duplicate name", "group must be", "Ready, Working"]) assert.match(text, new RegExp(want));
   assert.match(parseConfig("[1, 2]").errors[0], /mapping/);
   assert.match(parseConfig("a: [").errors[0], /YAML/);
 });
@@ -56,7 +56,7 @@ test("labels check: states, exclusivity, types, Blocked needs a blocker comment"
   const config = {
     issueTypes: ["Bug", "Task"],
     labels: [
-      ...["Backlog", "PendingPick", "Working", "PendingReview", "Blocked"].map((name) => ({ name, group: "state" })),
+      ...["Backlog", "Ready", "Working", "PendingReview", "Blocked"].map((name) => ({ name, group: "state" })),
       { name: "Priority:P1", group: "priority" },
       { name: "Priority:P2", group: "priority" },
     ],
@@ -81,10 +81,10 @@ test("labels check: states, exclusivity, types, Blocked needs a blocker comment"
 test("labels check: reports an open PR still Blocked while its linked issue is not", () => {
   const config = {
     issueTypes: [],
-    labels: ["PendingPick", "Working", "PendingReview", "Blocked"].map((name) => ({ name, group: "state" })),
+    labels: ["Ready", "Working", "PendingReview", "Blocked"].map((name) => ({ name, group: "state" })),
   };
   const issues = [
-    { number: 10, state: "open", labels: ["PendingPick"], type: null },
+    { number: 10, state: "open", labels: ["Ready"], type: null },
     { number: 11, state: "open", pr: true, issue: 10, labels: ["Blocked"] },
     { number: 12, state: "closed", labels: [], type: null },
     { number: 13, state: "open", pr: true, issue: 12, labels: ["Blocked"] },
@@ -95,7 +95,7 @@ test("labels check: reports an open PR still Blocked while its linked issue is n
   ];
   const problems = checkIssues(issues, config);
   assert.deepEqual(problems, [
-    "PR #11: Blocked while issue #10 is PendingPick (run apm-flow pr-label 11 <state>)",
+    "PR #11: Blocked while issue #10 is Ready (run apm-flow pr-label 11 <state>)",
     "PR #13: Blocked while issue #12 is closed (run apm-flow pr-label 13 <state>)",
   ]);
 });

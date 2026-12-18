@@ -9,6 +9,9 @@ export const LIVE_REFRESH_MS = 10 * 60_000;
 // A list fetched this recently is reused when a view mounts or the window gains focus; webhook deliveries, mutations and
 // the Refresh button invalidate the query and still refetch.
 export const LIST_STALE_MS = 30_000;
+// The issue, PR and login queries keep their last data this long after the board closes, so a reopen shows the last
+// cards at once and refetches in the background (they are stale by then). Needs a host that keeps its query client.
+export const LIST_GC_MS = 30 * 60_000;
 // A PR summary (keyed by head) is reused this long when its sheet reopens; a webhook with PR scope invalidates it.
 export const SUMMARY_STALE_MS = 60_000;
 

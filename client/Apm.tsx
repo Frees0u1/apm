@@ -10,7 +10,7 @@ import {
   ago, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
   MERGE_STAGE, mergePanelRows, mergeMeta, mergeStepText, mergeTitle, shortSha, supervisorStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
   eventText, type RunDetail,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
+  holdRelease, holdWho, splitHolds, runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { answered } from "./answered";
 import { useEngineWaits } from "./RepoEngines";
@@ -23,6 +23,7 @@ import { RunWorkButtons } from "./WorkClose";
 import { RunDiagnostics } from "./RunDenials";
 import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
 import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
+import { DIAL_SIZE, dialLabel, dialSvg, lowestRemaining, quotaDials, ringText, unknownDialSvg, type DialColors } from "../shared/quota-gauge";
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { RunsMore } from "./RunsMore";
@@ -389,7 +390,7 @@ function Header(p: { repo: string; data: EngineStatus | null; runs: RunRow[] | n
         {menu === "no-new" ? (
           <View style={{ gap: space[3] }}>
             <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>
-              No new issues will be picked from PendingPick or Backlog. In-flight issues and open PRs continue through revise, verify and land.
+              No new issues will be picked from Ready or Backlog. In-flight issues and open PRs continue through revise, verify and land.
             </Text>
             <TextInput defaultValue={reason} onChangeText={setReason} placeholder="Reason (optional, e.g. winding down for release)" accessibilityLabel="Finish in-flight reason" />
             <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: autoResumeOnQuota }} onPress={() => setAutoResumeOnQuota((v) => !v)}
@@ -748,8 +749,6 @@ function RunSheet(p: { repo: string; run: RunRow | null; runtime: RuntimeEntry[]
   );
 }
 
-const pct = (w: { usedPercent: number | null }) => (w.usedPercent == null ? "–" : `${Math.round(w.usedPercent)}%`);
-
 // Providers (9.3.4): one block per provider in the active profile, plus any provider with running agents.
 function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string; a: Act }) {
   const { c } = useUi();
@@ -785,21 +784,59 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
               <Row key={x.name} first={i === 0} icon="Cpu" vendor={vendorOf(x.name)} title={x.name} tag={w.t} tagColor={w.col} meta={meta}
                 right={<Btn kind="quiet" label={x.pause ? "Resume" : "Pause"} a11y={`${x.pause ? "Resume" : "Pause"} ${x.name}`} disabled={!!a.busy}
                   onPress={() => { const id = !x.pause || x.pause.provider === x.name ? answered.pause(repo, x.name, !x.pause) : undefined; /* a pool-level pause (agy:gemini under agy) is not lifted by this Resume: wait for the snapshot */ void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }), undefined, () => answered.drop(id)); }} />}>
-                {(x.quota?.windows ?? []).map((q) => (
-                  <View key={q.name} style={{ gap: space[1] }}>
-                    <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>
-                      <Text style={{ fontWeight: "600", color: c.foreground }}>{q.name} </Text>
-                      <Text style={{ fontWeight: "600", color: (q.usedPercent ?? 0) >= 90 ? c.statusWarning : c.foreground }}>{pct(q)}</Text>
-                      {q.resetsAt ? ` · resets ${clock(q.resetsAt, now)}` : ""}
-                    </Text>
-                    <Meter fraction={meterFraction(q.usedPercent, 100)} label={`${q.name} ${pct(q)} used`} color={c.foregroundMuted} />
-                  </View>
-                ))}
+                <QuotaDials provider={x} now={now} />
               </Row>
             );
           })}
         </Group>
       )}
+    </View>
+  );
+}
+
+// A provider's quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per agy pool, rings session > weekly > other,
+// each filled by what is left. Static: the figures only change with a new usage report, so nothing animates on mount.
+function QuotaDials({ provider, now }: { provider: ProviderBlock; now: number }) {
+  const { c } = useUi();
+  const colors: DialColors = { track: c.surface2, success: c.statusSuccess, warning: c.statusWarning, danger: c.statusDanger, unknown: c.foregroundMuted };
+  const dials = quotaDials(provider);
+  if (!dials.length) {
+    return (
+      <View accessibilityLabel={`${provider.name}: usage unknown`} style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+        <DialFace svg={unknownDialSvg(colors)} centre="–" color={c.foregroundMuted} />
+        <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>usage unknown</Text>
+      </View>
+    );
+  }
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[4] }}>
+      {dials.map((d) => {
+        const low = lowestRemaining(d);
+        const worst = d.rings.some((r) => r.tone === "danger") ? c.statusDanger : low == null ? c.foregroundMuted : c.foreground;
+        return (
+          <View key={d.key} accessibilityLabel={dialLabel(provider.name, d)} style={{ flexDirection: "row", alignItems: "center", gap: space[3], minWidth: 0, maxWidth: "100%" }}>
+            <DialFace svg={dialSvg(d, colors)} centre={low == null ? "–" : `${Math.round(low)}`} color={worst} />
+            <View style={{ gap: space[1], minWidth: 0, flexShrink: 1 }}>
+              {d.label ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{d.label}</Text> : null}
+              {d.rings.map((r) => (
+                <Text key={r.kind + r.name} style={{ fontSize: type.meta.fontSize, color: r.tone === "danger" ? c.statusDanger : c.foregroundMuted, fontVariant: TABULAR }}>
+                  {ringText(r)}{r.resetsAt ? ` · resets ${clock(r.resetsAt, now)}` : ""}
+                </Text>
+              ))}
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+// The dial: the ring SVG through the host Icon (like Stats' Trend), the lowest remaining percent in its centre.
+function DialFace({ svg, centre, color }: { svg: string; centre: string; color: string }) {
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: DIAL_SIZE, height: DIAL_SIZE, alignItems: "center", justifyContent: "center" }}>
+      <Icon icon={{ svg }} size={DIAL_SIZE} />
+      <Text style={{ position: "absolute", fontSize: type.meta.fontSize, fontWeight: "600", color, fontVariant: TABULAR }}>{centre}</Text>
     </View>
   );
 }
@@ -852,27 +889,44 @@ function Runtime({ repo, entries: serverEntries, error, a }: { repo: string; ent
   useSyncExternalStore(answered.subscribe, answered.version);
   useEffect(() => { if (serverEntries) answered.settleRuntime(repo, serverEntries, error); }, [repo, serverEntries, error]);
   if (!serverEntries) return <View style={{ gap: space[2] }}><Title text="Runtime" /><Skeleton h={88} r={radius.panel} /></View>;
-  const entries = answered.overlayRuntime(repo, serverEntries);
+  const all = answered.overlayRuntime(repo, serverEntries);
+  const { holds, rest: entries } = splitHolds(all);
+  const actions = (e: RuntimeEntry) => (
+    <>
+      {typeof e.until === "string" ? <Btn kind="quiet" label="+1 h" a11y={`Extend ${runtimeWhat(e)} by an hour`} disabled={!!a.busy} onPress={() => { const to = new Date(Date.parse(e.until as string) + 3600_000).toISOString(); const id = answered.extend(repo, e.id, to); void a.act(e.id, () => extend({ repo, id: e.id, for: to }), undefined, () => answered.drop(id)); }} /> : null}
+      <Btn kind="quiet" label={runtimeAction(e)} a11y={`${runtimeAction(e)}: ${runtimeWhat(e)}`} disabled={!!a.busy}
+        onPress={() => { const id = answered.release(repo, e.id); void a.act(e.id, () => release({ repo, id: e.id }), undefined, () => answered.drop(id)); }} />
+    </>
+  );
   return (
-    <View style={{ gap: space[2] }}>
-      <Title text="Runtime" count={entries.filter((e) => !e.expired).length} />
-      {error ? <InlineError text={error} /> : null}
-      {!entries.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No pauses, holds, deferrals, rules or overrides.</Text> : (
-        <Group>
-          {entries.map((e, i) => (
-            <Row key={e.id} first={i === 0} icon={e.kind === "override" ? "SlidersHorizontal" : "Pause"} iconColor={e.kind === "override" && !e.expired ? c.statusWarning : undefined}
-              title={runtimeWhat(e)} strike={e.expired} tag={e.kind}
-              meta={[e.reason, e.expired ? "expired" : untilText(e.until, now), `by ${e.by}`].filter(Boolean).join(" · ")}
-              right={e.expired ? undefined : (
-                <>
-                  {typeof e.until === "string" ? <Btn kind="quiet" label="+1 h" a11y={`Extend ${runtimeWhat(e)} by an hour`} disabled={!!a.busy} onPress={() => { const to = new Date(Date.parse(e.until as string) + 3600_000).toISOString(); const id = answered.extend(repo, e.id, to); void a.act(e.id, () => extend({ repo, id: e.id, for: to }), undefined, () => answered.drop(id)); }} /> : null}
-                  <Btn kind="quiet" label={runtimeAction(e)} a11y={`${runtimeAction(e)}: ${runtimeWhat(e)}`} disabled={!!a.busy}
-                    onPress={() => { const id = answered.release(repo, e.id); void a.act(e.id, () => release({ repo, id: e.id }), undefined, () => answered.drop(id)); }} />
-                </>
-              )} />
-          ))}
-        </Group>
-      )}
+    <View style={{ gap: space[4] }}>
+      {holds.length ? (
+        <View style={{ gap: space[2] }}>
+          <Title text="Holds" count={holds.length} />
+          <Group>
+            {holds.map((e, i) => (
+              <Row key={e.id} first={i === 0} icon="Pause" title={[runtimeWhat(e), e.title].filter(Boolean).join(" · ")}
+                meta={[e.reason, holdWho(e)].filter(Boolean).join(" · ")} right={actions(e)}>
+                <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{holdRelease(e, now)}</Text>
+              </Row>
+            ))}
+          </Group>
+        </View>
+      ) : null}
+      <View style={{ gap: space[2] }}>
+        <Title text="Runtime" count={entries.filter((e) => !e.expired).length} />
+        {error ? <InlineError text={error} /> : null}
+        {!entries.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{holds.length ? "No pauses, deferrals, rules or overrides." : "No pauses, holds, deferrals, rules or overrides."}</Text> : (
+          <Group>
+            {entries.map((e, i) => (
+              <Row key={e.id} first={i === 0} icon={e.kind === "override" ? "SlidersHorizontal" : "Pause"} iconColor={e.kind === "override" && !e.expired ? c.statusWarning : undefined}
+                title={runtimeWhat(e)} strike={e.expired} tag={e.kind}
+                meta={[e.reason, e.expired ? "expired" : untilText(e.until, now), `by ${e.by}`].filter(Boolean).join(" · ")}
+                right={e.expired ? undefined : actions(e)} />
+            ))}
+          </Group>
+        )}
+      </View>
     </View>
   );
 }

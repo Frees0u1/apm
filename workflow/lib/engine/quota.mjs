@@ -13,7 +13,7 @@
 // has no usage source for (CodeBuddy, OpenCode, Muse), or a failed fetch (status error, or no measured window) counts as unknown:
 // available, and never clears a quota pause.
 import { ignore } from "../../../shared/ignore.mjs";
-import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
+import { PROVIDERS, parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
 import { requeueStoppedRuns } from "./control.mjs";
 import { paseoProviderId } from "./models.mjs";
@@ -68,6 +68,27 @@ export function providerFetchedAt(usage, target) {
   return usage?.providers?.[paseoProviderId(base)]?.fetchedAt ?? null;
 }
 
+// Whether a usage window ({ id, label }) belongs to a quotaGroup: its id or label names one of the group's words.
+export function groupMatcher(group) {
+  const words = String(group).toLowerCase().split("-");
+  return (w) => words.some((g) => `${w.id} ${w.label}`.toLowerCase().includes(g));
+}
+
+// The pool of provider `name` whose quotaGroup a window belongs to (the first match), or null when the provider has no pool for it.
+export function poolOfWindow(config, name, w) {
+  const pools = Object.keys({ ...(PROVIDERS[name]?.pools || {}), ...(config.providers?.[name]?.pools || {}) });
+  for (const pool of pools) {
+    let group = null;
+    try {
+      group = resolveProvider(config, `${name}:${pool}`).quotaGroup ?? null;
+    } catch (e) {
+      ignore("a pool that does not resolve has no quota group", e);
+    }
+    if (group && groupMatcher(group)(w)) return pool;
+  }
+  return null;
+}
+
 // The windows that apply to one APM target ("claude", "agy:gemini"): its Paseo provider's, narrowed for a pool with a
 // quotaGroup to the windows naming it. null when unknown (no report, no source, a failed fetch, no measured window, or
 // too old).
@@ -87,8 +108,7 @@ export function usageFor(config, usage, target, now = Date.now()) {
     ignore("an unknown provider has no quota group: all measured windows apply", e);
   }
   if (group) {
-    const words = String(group).toLowerCase().split("-");
-    const matchesGroup = (w) => words.some((g) => `${w.id} ${w.label}`.toLowerCase().includes(g));
+    const matchesGroup = groupMatcher(group);
     const mine = windows.filter(matchesGroup);
     if (mine.length || measured.some(matchesGroup)) windows = mine;
     else if (u.windows.some(matchesGroup)) return null;
@@ -200,6 +220,66 @@ export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Dat
   return out;
 }
 
+// Usage history (docs/design.md 9.2a): a short list of readings for each window of each provider, what the panel's
+// burn speed (shared/burn-rate.ts currentSpeed) is computed from.
+export const SAMPLE_EVERY_MS = 5 * 60_000;
+export const KEEP_MS = 60 * 60_000;
+
+// { v: 1, providers: { <paseo id>: { fetchedAt, windows: { <window id>: [{ at, usedPercent }] } } } }; a missing or
+// corrupt doc reads as empty.
+// The valid samples of one window's stored list (anything else, a malformed entry or a non-list, is dropped).
+const validSamples = (list) => (Array.isArray(list) ? list.filter((s) => Number.isFinite(s?.at) && typeof s.usedPercent === "number" && Number.isFinite(s.usedPercent)) : []);
+
+export function readUsageHistory(dir) {
+  try {
+    const doc = stateOf(dir).doc("usage-history").get(null);
+    if (!(doc && doc.v === 1 && doc.providers && typeof doc.providers === "object")) return { v: 1, providers: {} };
+    const providers = {};
+    for (const [id, p] of Object.entries(doc.providers)) {
+      if (!p || typeof p !== "object" || !p.windows || typeof p.windows !== "object") continue;
+      const windows = {};
+      for (const [wid, list] of Object.entries(p.windows)) windows[wid] = validSamples(list);
+      providers[id] = { ...p, windows };
+    }
+    return { v: 1, providers };
+  } catch (e) {
+    ignore("an unreadable usage history reads as empty", e);
+    return { v: 1, providers: {} };
+  }
+}
+
+// Adds one sample per measured window of every provider whose report is new (fetchedAt changed) and whose last sample
+// is at least SAMPLE_EVERY_MS old. A sample's `at` is the report's fetchedAt, the time of the reading. Samples older
+// than KEEP_MS are dropped; a window whose usage fell (a reset) starts again. Returns the history it wrote.
+export function recordUsageHistory(state, usage, now = Date.now()) {
+  const history = readUsageHistory(state);
+  const providers = {};
+  for (const [id, u] of Object.entries(usage?.providers || {})) {
+    const prev = history.providers[id];
+    const fetched = Date.parse(u?.fetchedAt);
+    const windows = {};
+    for (const [wid, list] of Object.entries(prev?.windows || {})) {
+      const kept = list.filter((s) => s.at > now - KEEP_MS);
+      if (kept.length) windows[wid] = kept;
+    }
+    const isNew = Number.isFinite(fetched) && u.fetchedAt !== prev?.fetchedAt && u.status !== "unavailable" && u.status !== "error";
+    if (isNew) {
+      for (const w of u.windows || []) {
+        if (typeof w.usedPct !== "number" || w.id == null) continue;
+        const list = windows[w.id] || [];
+        const last = list[list.length - 1];
+        const reset = last && w.usedPct < last.usedPercent;
+        if (last && !reset && fetched - last.at < SAMPLE_EVERY_MS) continue;
+        windows[w.id] = [...(reset ? [] : list), { at: fetched, usedPercent: w.usedPct }];
+      }
+    }
+    if (Object.keys(windows).length) providers[id] = { fetchedAt: isNew ? u.fetchedAt : prev?.fetchedAt ?? u.fetchedAt ?? null, windows };
+  }
+  const next = { v: 1, providers };
+  state.doc("usage-history").set(next);
+  return next;
+}
+
 // The tick step: read usage from the backend that reports it, cache it, sync the pauses. Without such a backend the
 // cached report (if fresh) still feeds admission, as it does when the backend has no report (a Paseo daemon
 // without the usage RPC). Returns { providers, pauses } or null.
@@ -210,7 +290,14 @@ export async function refreshQuota(engine) {
   const wantedProviders = [...new Set(profileProviders(engine.config).map((t) => paseoProviderId(parseTarget(t).provider)))];
   const report = backend ? await backend.usage({ providers: wantedProviders, lastManualRefreshAt: prev?.manualRefreshAt || {} }) : null;
   const usage = report ? normalizeUsage(report, now) : prev;
-  if (report) writeUsage(engineState(engine), usage);
+  if (report) {
+    writeUsage(engineState(engine), usage);
+    try {
+      recordUsageHistory(engineState(engine), usage, now);
+    } catch (e) {
+      ignore("a failed usage history write never fails the tick", e);
+    }
+  }
   const pauses = usage ? syncQuotaPauses(engine.config, engine.store, usage, now) : [];
   const autoResumed = syncManualQuotaPauses(engine, usage, now);
   const asks = usage && !engine.dryRun ? weeklyQuotaAsks(engine, usage, now) : [];

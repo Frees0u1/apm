@@ -28,7 +28,9 @@ import { subscriptionText } from "./subscription.mjs";
 import { readRun, updateRun } from "./runs.mjs";
 import { OUTSIDE_ROLE } from "./outside-blocked.mjs";
 import { applyStageAnswer, isStageCard } from "./stage-accept.mjs";
+import { applyHandbackAnswer, dismissHandbackCards, isHandbackCard } from "./handback.mjs";
 export { stageAcceptStep } from "./stage-accept.mjs";
+export { handbackHold, isHandbackCard, postQueuedEvent } from "./handback.mjs";
 
 
 const REPLY = "reply";
@@ -127,8 +129,8 @@ export function dismissAsks(engine, snap, now = engine.now()) {
     const pr = snap.prs.find((p) => p.number === d.ref?.pr);
     return !pr || Boolean(d.context?.head && pr.headRefOid && pr.headRefOid !== d.context.head);
   }, "the PR closed or its head moved", now);
-  const spoke = dismissDecisions(engineState(engine), (d) => isAsk(d) && !onPr(d) && !isStageCard(d) && replied(d), "the maintainer replied on GitHub", now);
-  return [...closed, ...prGone, ...spoke];
+  const spoke = dismissDecisions(engineState(engine), (d) => isAsk(d) && !onPr(d) && !isStageCard(d) && !isHandbackCard(d) && replied(d), "the maintainer replied on GitHub", now);
+  return [...closed, ...prGone, ...spoke, ...dismissHandbackCards(engine, snap, now)];
 }
 
 const wording = (d, o) => {
@@ -205,6 +207,10 @@ export async function askStep(engine, snap) {
         await applyStageAnswer(engine, snap, gh, d, o, now);
         continue;
       }
+      if (isHandbackCard(d)) {
+        await applyHandbackAnswer(engine, gh, d, o, now);
+        continue;
+      }
       if (!done.has("comment")) {
         // A comment posted before a crash is found again, never posted twice.
         const posted = gh.issueItems(where).some((c) => (c.body || "").includes(`Maintainer decision ${d.id} `) && /^\s*<!--\s*apm:decision\s*-->/.test(c.body || ""));
@@ -244,7 +250,7 @@ export async function askStep(engine, snap) {
         // A card for a Blocked nobody recorded (blocked.mjs) lifts it on any answer: the maintainer chose to.
         if (i?.state === "open" && blocked && !paused && (ctx.unexplained === true || engineBlocked(d, gh.issueItems(where)))) {
           const prior = STATES.includes(ctx.priorState) && ctx.priorState !== "Blocked" ? ctx.priorState : null;
-          gh.setState(where, STATES, prior ?? (onPr ? "PendingReview" : engine.config?.board?.unblockTo ?? "PendingPick")); // lifecycle: ask-restore
+          gh.setState(where, STATES, prior ?? (onPr ? "PendingReview" : engine.config?.board?.unblockTo ?? "Ready")); // lifecycle: ask-restore
         }
         markStep(engineState(engine), d.id, "unblock", now);
       }

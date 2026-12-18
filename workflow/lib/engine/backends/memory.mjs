@@ -67,6 +67,10 @@ export function memoryBackend({ kind = "memory" } = {}) {
     },
     archive(h) {
       const a = get(h);
+      if (h?.external === true) {
+        calls.push(["archive-refused", a?.handle.agentId ?? h?.agentId]);
+        throw Object.assign(new Error(`agent ${h.agentId} is an external session: APM never archives it`), { code: "EXTERNAL" });
+      }
       calls.push(["archive", a?.handle.agentId ?? h?.agentId]);
       if (a) a.archived = true;
     },

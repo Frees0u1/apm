@@ -40,11 +40,15 @@ const globsGuarded = (word, dots = true) => {
     return n >= Math.min(2, g.length) && g.slice(0, n).every((part, i) => part === "*" || segMatches(segs[j + i], part, dots));
   }));
 };
-// Putting an issue in Backlog or PendingPick approves it as work the engine plans and starts: the maintainer's call.
+// Putting an issue in Backlog or Ready approves it as work the engine plans and starts: the maintainer's call.
 // An agent files new issues in Triage; the supervisor, which relays the maintainer, is exempt. Covers
 // `gh issue create|edit` with such a label (`--label`, `-l`, `--add-label`, also `=value` and comma lists),
-// `apm-flow issue-state <n> PendingPick|Backlog` and a `gh api` call that writes such a label.
-const WORK_STATES = /^(?:PendingPick|Backlog)$/;
+// `apm-flow issue-state <n> Ready|Backlog` and a `gh api` call that writes such a label.
+// GitHub label names ignore case, so the match does too.
+const WORK_STATES = /^(?:Ready|Backlog)$/i;
+// A `gh api` call writes the label only when the word is a label value (`labels[]=Ready`, `"labels":["Ready"]`);
+// "Ready" elsewhere (a comment saying "Ready for review") is text.
+const API_WORK_LABEL = /\blabels?\b["']?(?:\[\])?(?:\[name\])?\s*[=:]\s*\[?\s*(?:\{\s*["']?name["']?\s*:\s*["']?[\w:-]+["']?\s*\}\s*,\s*|["']?[\w:-]+["']?\s*,\s*)*(?:\{\s*["']?name["']?\s*:\s*)?["']?(?:Ready|Backlog)["']?\s*(?:[,\]}"']|$)/i;
 const labelValues = (words, flags) => words.flatMap((w, i) => {
   const eq = flags.map((f) => (w.startsWith(`${f}=`) ? w.slice(f.length + 1) : null)).find((v) => v != null);
   const v = eq ?? (flags.includes(w) ? words[i + 1] : /^-l./.test(w) && flags.includes("-l") ? w.slice(2) : null);
@@ -56,10 +60,10 @@ function approvesWork(words) {
   if (words[0] !== "gh") return false;
   if (words[1] === "issue" && words[2] === "create") return labelValues(words, ["--label", "-l"]).some((v) => WORK_STATES.test(v));
   if (words[1] === "issue" && words[2] === "edit") return labelValues(words, ["--add-label"]).some((v) => WORK_STATES.test(v));
-  if (words[1] === "api") return /issues\b/.test(words.join(" ")) && /(?:^|[\s=["'])(?:PendingPick|Backlog)(?=$|[\s,\]"'])/.test(words.slice(2).join(" ")) && words.some((w) => /^(?:-[fF]|--field|--raw-field|--input)/.test(w));
+  if (words[1] === "api") return /issues\b/.test(words.join(" ")) && API_WORK_LABEL.test(words.slice(2).join(" ")) && words.some((w) => /^(?:-[fF]|--field|--raw-field|--input)/.test(w));
   return false;
 }
-const APPROVE_WORK_TEXT = /\bgh\s+issue\s+(?:create|edit)\b[^\n]*(?:--label|--add-label|\s-l)[=\s]*['"]?[\w:,-]*\b(?:PendingPick|Backlog)\b|\bapm-flow(?:\.mjs)?\s+issue-state\s+\S+\s+(?:PendingPick|Backlog)\b/;
+const APPROVE_WORK_TEXT = /\bgh\s+issue\s+(?:create|edit)\b[^\n]*(?:--label|--add-label|\s-l)[=\s]*['"]?[\w:,-]*\b(?:Ready|Backlog)\b|\bapm-flow(?:\.mjs)?\s+issue-state\s+\S+\s+(?:Ready|Backlog)\b/i;
 const tidy = (t) => t.replace(/\/(?:\.?\/)+/g, "/");
 
 // The command's words without the ones that are text, not paths: the pattern of grep, rg, sed, jq and awk (the first
@@ -361,6 +365,17 @@ const NAMED = {
   "read-outside": (u) => (u.kind === "command" || u.kind === "read") && !!u.outside,
   "git-read": (u) => u.kind === "command" && u.cap === "read" && u.words[0] === "git",
   "git-pin-head": (u) => u.kind === "command" && !!u.pin,
+  // `git fetch [origin [branch]]` and `git pull --ff-only [origin]` (the branch word is plain: no refspec, no option): brings the checkout up to date and nothing else.
+  "git-sync": (u) => {
+    if (u.kind !== "command" || u.cap !== "git" || u.unsafe || u.words[0] !== "git") return false;
+    const w = u.words.slice(1);
+    const pull = w[0] === "pull" && w[1] === "--ff-only";
+    const rest = w[0] === "fetch" ? w.slice(1) : pull ? w.slice(2) : null;
+    // A pull names no branch: `pull --ff-only origin feature` would fast-forward the checkout's branch to it.
+    if (!rest || rest.length > (pull ? 1 : 2)) return false;
+    if (rest.length === 0) return true;
+    return rest[0] === "origin" && (rest.length === 1 || /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/.test(rest[1]));
+  },
   "git-worktree": (u) => u.kind === "command" && u.cap === "git",
   "git-push agent-branch": (u) => u.kind === "command" && u.cap === "push",
   "gh-read": (u) => u.kind === "command" && u.cap === "gh-read",
@@ -442,5 +457,5 @@ export const KIT_RULES = {
   reviewer: [...deny(...BAD_FORMS), ...allow(...READ, "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],
   // The planner only reads: the engine files a split's children from its plan (publisher.mjs).
   planner: [...deny(...BAD_FORMS), ...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
-  supervisor: [...deny(...BAD_FORMS), ...allow(...READ, "gh-write"), ...deny("write worktree", "write outside-worktree", "spawn-agent")],
+  supervisor: [...deny(...BAD_FORMS), ...allow(...READ, "gh-write"), { match: "git-sync", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };

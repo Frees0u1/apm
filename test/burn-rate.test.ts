@@ -1,7 +1,7 @@
 // The quota pace the board's burn-rate chip draws from (shared/burn-rate.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BURN_BANDS, bandOf, burnRate, windowLengthMs, windowPace, worstBand } from "../shared/burn-rate.ts";
+import { BURN_BANDS, bandOf, burnRate, currentSpeed, windowLengthMs, windowPace, worstBand } from "../shared/burn-rate.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 const H = 3600_000;
@@ -71,4 +71,76 @@ test("the panel parses a window with and without its id", () => {
   const w = panelSchema.shape.providers.element.shape.quota.unwrap().shape.windows.element;
   assert.equal(w.parse({ id: "5h", name: "5h", usedPercent: 1, resetsAt: null }).id, "5h");
   assert.equal(w.parse({ name: "5h", usedPercent: 1, resetsAt: null }).id, undefined);
+});
+
+test("the panel parses a window with and without history", () => {
+  const w = panelSchema.shape.providers.element.shape.quota.unwrap().shape.windows.element;
+  const base = { name: "5h", usedPercent: 10, resetsAt: null };
+  assert.equal(w.parse(base).history, undefined);
+  assert.deepEqual(w.parse({ ...base, history: [{ at: NOW, usedPercent: 10 }] }).history, [{ at: NOW, usedPercent: 10 }]);
+});
+
+// currentSpeed: the %/min rise over the recent readings against the red line (docs/design.md 9.2a).
+const MIN = 60_000;
+const hist = (...rows: [number, number][]) => rows.map(([minAgo, usedPercent]) => ({ at: NOW - minAgo * MIN, usedPercent }));
+const speedWin = (usedPercent: number | null, history: { at: number; usedPercent: number }[], resetsAt: string | null = at(2 * H)) => ({ usedPercent, resetsAt, history });
+
+test("currentSpeed: the rise since the oldest reading of the last 15 minutes, against the red line", () => {
+  // 10 -> 40 over 10 minutes: 3 %/min. 60% left over 120 minutes: red line 0.5 %/min.
+  const s = currentSpeed(speedWin(40, hist([10, 10], [5, 25], [0, 40])), NOW)!;
+  assert.equal(s.perMin, 3);
+  assert.equal(s.redline, 0.5);
+  assert.equal(s.ratio, 6);
+  assert.equal(s.band, "danger");
+  // The 15 minutes count back from the newest reading: a reading 20 minutes before it is outside the span.
+  const span = currentSpeed(speedWin(40, hist([20, 0], [10, 20], [0, 40])), NOW)!;
+  assert.equal(span.perMin, 2);
+});
+
+test("currentSpeed: idle is 0 %/min; too few readings or a stale newest reading is null", () => {
+  const idle = currentSpeed(speedWin(40, hist([10, 40], [0, 40])), NOW)!;
+  assert.equal(idle.perMin, 0);
+  assert.equal(idle.ratio, 0);
+  assert.equal(idle.band, "success");
+  assert.equal(currentSpeed(speedWin(40, hist([0, 40])), NOW), null);
+  assert.equal(currentSpeed(speedWin(40, []), NOW), null);
+  assert.equal(currentSpeed({ usedPercent: 40, resetsAt: at(H) }, NOW), null);
+  assert.equal(currentSpeed(speedWin(40, hist([41, 10], [21, 40])), NOW), null, "newest reading over 20 minutes old");
+  assert.notEqual(currentSpeed(speedWin(40, hist([40, 10], [20, 40])), NOW), null, "20 minutes is still fresh");
+});
+
+test("currentSpeed: with no earlier reading in 15 minutes, the latest one up to 35 minutes before is the base", () => {
+  const s = currentSpeed(speedWin(40, hist([30, 10], [10, 30])), NOW)!;
+  assert.equal(s.perMin, 1);
+  assert.equal(currentSpeed(speedWin(40, hist([46, 10], [10, 30])), NOW), null, "the earlier reading is 36 minutes before");
+  assert.notEqual(currentSpeed(speedWin(40, hist([45, 10], [10, 30])), NOW), null, "35 minutes before is still used");
+});
+
+test("currentSpeed: only readings after the last drop count; the speed is never negative", () => {
+  const s = currentSpeed(speedWin(10, hist([14, 90], [9, 95], [5, 2], [0, 10])), NOW)!;
+  assert.equal(s.perMin, 8 / 5);
+  assert.equal(currentSpeed(speedWin(2, hist([10, 90], [0, 2])), NOW), null, "a drop leaves one reading: no speed");
+});
+
+test("currentSpeed: the red line needs a reset time in the future; a full window has red line 0", () => {
+  for (const resetsAt of [null, "not a time", at(-MIN), at(0)]) {
+    const s = currentSpeed(speedWin(40, hist([10, 10], [0, 40]), resetsAt), NOW)!;
+    assert.deepEqual([s.perMin, s.redline, s.ratio, s.band], [3, null, null, null]);
+  }
+  const full = currentSpeed(speedWin(100, hist([10, 90], [0, 100])), NOW)!;
+  assert.deepEqual([full.redline, full.ratio, full.band], [0, Infinity, "danger"]);
+  const fullIdle = currentSpeed(speedWin(100, hist([10, 100], [0, 100])), NOW)!;
+  assert.deepEqual([fullIdle.redline, fullIdle.ratio], [0, 0]);
+});
+
+test("currentSpeed: trend compares the last step with the speed over the span", () => {
+  // 0 -> 10 -> 40 over 10 minutes: span 4 %/min, last step 6 %/min: up.
+  assert.equal(currentSpeed(speedWin(40, hist([10, 0], [5, 10], [0, 40])), NOW)!.trend, "up");
+  // 0 -> 30 -> 40: span 4, last step 2: down.
+  assert.equal(currentSpeed(speedWin(40, hist([10, 0], [5, 30], [0, 40])), NOW)!.trend, "down");
+  // 0 -> 20 -> 40: steady.
+  assert.equal(currentSpeed(speedWin(40, hist([10, 0], [5, 20], [0, 40])), NOW)!.trend, "flat");
+  // One step: flat. Idle: flat.
+  assert.equal(currentSpeed(speedWin(40, hist([5, 0], [0, 40])), NOW)!.trend, "flat");
+  assert.equal(currentSpeed(speedWin(40, hist([10, 5], [5, 5], [0, 5])), NOW)!.trend, "flat");
 });

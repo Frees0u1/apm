@@ -249,7 +249,7 @@ export async function brokerSupervisor(engine, found, backend) {
   };
   const isAutopilotGated = (req) => {
     const cmd = cmdOf(req);
-    return !hasShellMeta(cmd) && /^apm-flow(?:\.mjs)?\s+supervisor\s+(?:approve|allow)\b/.test(cmd);
+    return !hasShellMeta(cmd) && /^apm-flow(?:\.mjs)?\s+supervisor\s+(?:approve|allow|answer)\b/.test(cmd);
   };
   for (const q of requests) {
     // A request left pending is decided again on every pass: a grant added since, or a newer rule, may settle it.

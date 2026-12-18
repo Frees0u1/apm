@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { providerSchema } from "../shared/panel.ts";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { kitDefaults } from "../shared/config-schema.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
@@ -204,13 +205,60 @@ test("panel: a provider over its quota gate reports what admission sees, from Pa
   writeJson(path.join(dir, "usage.json"), usage(92));
   const p = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy");
   assert.deepEqual([p.status.available, p.status.kind, p.status.pausePercent, p.status.resetsAt], [false, "threshold", 90, resetsAt]);
-  assert.deepEqual(p.quota, { error: null, windows: [{ id: "5h", name: "5h", usedPercent: 92, resetsAt }] });
+  assert.deepEqual(p.quota, { error: null, windows: [{ id: "5h", name: "5h", usedPercent: 92, resetsAt, pool: null, blocked: true, history: [] }] });
+  // The window carries the engine's usage history, joined by the Paseo provider id and the window id.
+  const history = [{ at: T0 - 300_000, usedPercent: 88 }, { at: T0, usedPercent: 92 }];
+  writeJson(path.join(dir, "usage-history.json"), { v: 1, providers: { "codebuddy-code": { fetchedAt: new Date(T0).toISOString(), windows: { "5h": history, other: [{ at: T0, usedPercent: 1 }] } } } });
+  const withHistory = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy");
+  assert.deepEqual(withHistory.quota.windows[0].history, history);
+  // A malformed sample or window is dropped, so the panel still parses (server/apm.ts parses it whole).
+  writeJson(path.join(dir, "usage-history.json"), { v: 1, providers: { "codebuddy-code": { fetchedAt: null, windows: { "5h": [history[1], { at: "2026-12-06T10:00:00Z", usedPercent: 5 }, { at: T0, usedPercent: null }, null], other: { at: T0 } } } } });
+  const malformed = panelState({ config: cfg, dir, store, now: T0 });
+  assert.deepEqual(malformed.providers.find((x) => x.name === "codebuddy").quota.windows[0].history, [history[1]]);
+  assert.doesNotThrow(() => providerSchema.parse(malformed.providers.find((x) => x.name === "codebuddy")));
+  // A corrupt history reads as empty.
+  fs.writeFileSync(path.join(dir, "usage-history.json"), "{not json");
+  assert.deepEqual(panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").quota.windows[0].history, []);
+  fs.rmSync(path.join(dir, "usage-history.json"));
   // The engine gates admission on the same report.
   assert.equal(usageProviderStatus(cfg, usage(92), T0)("codebuddy").available, false);
   // Under the threshold (or with the guard off, the kit default) it is available.
   writeJson(path.join(dir, "usage.json"), usage(41));
   assert.equal(panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.available, true);
   assert.equal(panelState({ config, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.detail, "guard off");
+});
+
+test("panel: each quota window carries its agy pool and whether the gate treats it as unusable (#956)", (t) => {
+  const { dir, store, config } = setup(t);
+  const cfg = { ...config, dispatch: { ...config.dispatch, providers: ["agy:gemini", "agy:claude-gpt"] }, quota: { ...config.quota, enabled: true, pausePercent: 90 } };
+  const resetsAt = new Date(T0 + 3600_000).toISOString();
+  const w = (id, label, usedPct) => ({ id, label, usedPct, resetsAt });
+  const at = new Date(T0).toISOString();
+  const windows = [w("g5", "Gemini · Session", 95), w("gw", "Gemini · Weekly", 99), w("c5", "Claude and GPT · Session", 10), w("cw", "Claude and GPT · Weekly", 100)];
+  writeJson(path.join(dir, "usage.json"), { v: 1, at, providers: { antigravity: { status: "ok", fetchedAt: at, windows, error: null } } });
+  const agy = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "agy");
+  assert.deepEqual(agy.quota.windows.map((x) => [x.name, x.pool, x.blocked]), [
+    ["Gemini · Session", "gemini", true], ["Gemini · Weekly", "gemini", false],
+    ["Claude and GPT · Session", "claude-gpt", false], ["Claude and GPT · Weekly", "claude-gpt", true],
+  ]);
+  // A provider without pools has pool null; a window below its threshold is not blocked.
+  writeJson(path.join(dir, "usage.json"), { v: 1, at, providers: { "codebuddy-code": { status: "ok", fetchedAt: at, windows: [w("5h", "5h", 40)], error: null } } });
+  assert.deepEqual(panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy")?.quota?.windows, [{ id: "5h", name: "5h", usedPercent: 40, resetsAt, pool: null, blocked: false, history: [] }]);
+});
+
+test("panel: blocked follows the targets the gate checks: guard off blocks nothing, a window no target sees is not blocked (#956)", (t) => {
+  const { dir, store, config } = setup(t);
+  const base = { ...config, dispatch: { ...config.dispatch, providers: ["agy:gemini", "agy:claude-gpt"] } };
+  const at = new Date(T0).toISOString();
+  const w = (id, label, usedPct) => ({ id, label, usedPct, resetsAt: new Date(T0 + 3600_000).toISOString() });
+  const windows = [w("gw", "Gemini · Weekly", 100), w("o5", "Overall · Session", 92), w("g5", "Gemini · Session", 95)];
+  writeJson(path.join(dir, "usage.json"), { v: 1, at, providers: { antigravity: { status: "ok", fetchedAt: at, windows, error: null } } });
+  const blocked = (cfg) => panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "agy").quota.windows.map((x) => [x.name, x.blocked]);
+  // Guard off (the kit default): the gate lets everything through, so no ring is red, weekly included.
+  assert.deepEqual(blocked(base), [["Gemini · Weekly", false], ["Overall · Session", false], ["Gemini · Session", false]]);
+  // Guard on for one pool only: that pool's windows are checked; "Overall" belongs to no pool target the gate uses.
+  const on = { ...base, quota: { ...base.quota, enabled: false, providers: { "agy:gemini": { enabled: true, pausePercent: 90 } } } };
+  assert.deepEqual(blocked(on), [["Gemini · Weekly", true], ["Overall · Session", false], ["Gemini · Session", true]]);
 });
 
 test("panel: without a fresh claim, the supervisor is the agent the engine created (supervisor-session.json agent)", (t) => {
@@ -244,6 +292,17 @@ test("panel: a PR with a pass verdict waits for approval; a PendingReview PR wit
   const p = panelState({ config, dir, store, now: T0 });
   assert.deepEqual(p.toApprove, [{ pr: 166, title: "Split deploy", head: "a3f9c1e" }]);
   assert.deepEqual(p.noVerdict.map((x) => x.pr), [144]);
+});
+
+test("panel: a hold entry carries the title of its issue or PR from the snapshot (#963)", (t) => {
+  const { dir, store, config } = setup(t);
+  writeJson(path.join(dir, "snapshot.json"), { v: 1, at: new Date(T0).toISOString(), issues: [{ number: 5, title: "An issue" }], prs: [{ number: 9, title: "A PR" }] });
+  store.addRuntime({ kind: "hold", issue: 5, by: "alice", reason: "wait" });
+  store.addRuntime({ kind: "hold", issue: 9, by: "alice", reason: "wait" });
+  store.addRuntime({ kind: "hold", pr: 77, by: "alice", reason: "wait" });
+  store.addRuntime({ kind: "rule", text: "S first", by: "alice" });
+  const p = panelState({ config, dir, store, now: T0 + 1000 });
+  assert.deepEqual(p.runtime.map((e) => [e.kind, e.title]), [["hold", "An issue"], ["hold", "A PR"], ["hold", null], ["rule", undefined]]);
 });
 
 test("panel: with a merge queue record, toApprove lists only the PRs the maintainer's approval holds back", (t) => {

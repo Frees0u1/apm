@@ -8,7 +8,7 @@ Define all repository labels in `.github/apm.example.yml` under `labels:`. Agent
 |---|---|---|---|
 | Dimension | `Key:Value`, PascalCase key | `Priority:P1`, `Size:M`, `Area:Billing`, `Area:影视`, `Source:Ops` | yes |
 | Mode | One PascalCase word | `Explore`, `Design`, `Manual` | yes |
-| State | One PascalCase word; waiting states start with `Pending` | `PendingPick`, `Working`, `Blocked` | no (open issues only) |
+| State | One PascalCase word; waiting states start with `Pending` | `Ready`, `Working`, `Blocked` | no (open issues only) |
 
 Do not add spaces around the colon. These conventions apply to kit labels. Repository-defined `area` and `custom` labels can use any name.
 
@@ -18,7 +18,7 @@ Every label belongs to a `group`. The kit reads labels by group, not by name, ex
 
 | Group | Default values | Kit behavior | Rule |
 |---|---|---|---|
-| `state` | `Backlog`, `Triage`, `PendingPick`, `Working`, `PendingDesign`, `PendingReview`, `Blocked` | Controls the issue and PR lifecycle ([states.md](states.md)). `Backlog` marks work acceptable to schedule (trusted issues can be auto-promoted). `Triage` requires a maintainer decision first. | Exactly one on each open issue; none on closed issues; at most one on an open PR. |
+| `state` | `Backlog`, `Triage`, `Ready`, `Working`, `PendingDesign`, `PendingReview`, `Blocked` | Controls the issue and PR lifecycle ([states.md](states.md)). `Backlog` marks work acceptable to schedule (trusted issues can be auto-promoted). `Triage` requires a maintainer decision first. | Exactly one on each open issue; none on closed issues; at most one on an open PR. |
 | `priority` | `Priority:P0` (broken or losing data), `Priority:P1` (clear pain), `Priority:P2` (nice to have), `Priority:P3` (low) | Orders the queue and Backlog selection by catalog order (first is highest; unlabeled issues sort last). | At most one. |
 | `size` | `Size:S` (about 1 hour), `Size:M` (1–3 hours), `Size:L` (split first) | Selects the model in `providers.<name>.models` by full label name or the suffix after `Key:` (`S`). List sizes smallest first: the last (largest) size is split by a planner instead of auto-implemented. Size does not rank the queue ([states.md](states.md#11-picking-from-backlog)). | At most one. |
 | `mode` | `Explore` (delivers a report), `Design` (requires a design draft on a draft PR; [design-review.md](design-review.md)), `Manual` (`#5319E7`, maintainer-managed lifecycle) | `Explore` and `Design` select the model alone (their entry in `models`, else `default`, ignoring size). `Manual` does not affect model selection, stops automatic dispatch, promotion, verification, and merge on the issue and its linked PR (unless `--force` is passed), and cancels active non-forced runs. | At most one of `Explore` or `Design`. `Manual` can accompany another mode label. |
