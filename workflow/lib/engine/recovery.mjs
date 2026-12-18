@@ -14,6 +14,7 @@ import { clearStall, readStalls } from "./stalls.mjs";
 import { retargetReviewer, reviewerHeadOf } from "./reviews.mjs";
 import { readQueue, samePath } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
+import { stopAgent } from "./stop.mjs";
 
 const EXPLICIT_QUOTA = [
   /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i,
@@ -447,7 +448,7 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
           let archiveErr = "";
           if (backend && hasHandle(run.backend)) {
             try {
-              await backend.archive(run.backend);
+              await stopAgent(backend, run.backend, run);
             } catch (e) {
               archiveErr = ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
             }
@@ -486,7 +487,7 @@ export async function resumeSuspended(engine, snap, resumeCreate, { rateLimited 
           const backend = engine.backends?.[run.backend?.kind];
           let archiveErr = "";
           if (backend && hasHandle(run.backend)) {
-            try { await backend.archive(run.backend); } catch (e) { archiveErr = ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`; }
+            try { await stopAgent(backend, run.backend, run); } catch (e) { archiveErr = ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`; }
           }
           out.push(lose(engine, run, `gave way: ${way}${archiveErr}`, now));
         } else if (!give.moved || b?.turn?.run === run.run || !b) {

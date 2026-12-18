@@ -24,6 +24,7 @@ import { approveReplacement, editBinding, postEvent, readBinding, requeueTurn } 
 import { mergerOf, retireBinding } from "./merge.mjs";
 import { rewindQueuedReviewer, rewindReviewer } from "./reviews.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
+import { externalLive } from "./stop.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 
@@ -294,12 +295,22 @@ async function close(engine, snap, req, { rateLimited }) {
     }
   }
   const spaces = listRuns(stateOf(dir)).filter((x) => x.role === "implementer" && x.ref?.issue === req.issue).map((x) => x.backend?.cwd ?? x.cwd);
-  // The worktree goes before the binding that names it: a removal that fails leaves the path for the retry.
-  removeWorktree(config.root, [binding?.worktree, ...spaces]);
-  try {
-    git(config.root, "branch", "-D", branch);
-  } catch (e) {
-    ignore("the local branch is already gone or checked out elsewhere", e);
+  // A live external session (not created by APM) keeps its worktree and branch; the closed-work cleanup removes them
+  // once it is archived or gone.
+  // The bound session and every session of the issue's runs count (a replacement moves the binding off an external one).
+  const externals = [binding?.agent, ...listRuns(stateOf(dir)).filter((x) => x.ref?.issue === req.issue).map((x) => x.backend)].filter((h) => h?.external === true && h.agentId);
+  let kept = false;
+  for (const h of externals) kept ||= await externalLive(engine.backends?.[h.kind], h);
+  if (kept) {
+    engineState(engine).events.append({ kind: "work.kept", issue: req.issue, agentIds: externals.map((h) => h.agentId), reason: "a live external session uses the worktree" }, engine.now());
+  } else {
+    // The worktree goes before the binding that names it: a removal that fails leaves the path for the retry.
+    removeWorktree(config.root, [binding?.worktree, ...spaces]);
+    try {
+      git(config.root, "branch", "-D", branch);
+    } catch (e) {
+      ignore("the local branch is already gone or checked out elsewhere", e);
+    }
   }
   await retireBinding(engine, req.issue, pr?.number ?? entry.pr ?? null, why);
   const issue = gh.json("api", `repos/{owner}/{repo}/issues/${req.issue}`);

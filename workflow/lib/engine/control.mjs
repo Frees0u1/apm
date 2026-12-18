@@ -14,6 +14,7 @@ import { filesState } from "./state/index.mjs";
 import { appendEvent } from "./store.mjs";
 import { activeDispatchPause, editQueue, enqueueJobs } from "./tick.mjs";
 
+import { stopAgent } from "./stop.mjs";
 // The states a retry starts again from: the run ended without a result the engine could route.
 export const RETRYABLE = ["failed", "lost", "no_report", "cancelled"];
 
@@ -28,12 +29,13 @@ export const stoppedSnapshot = (r) => ({
   provider: r.provider ?? null,
   agentId: r.backend?.agentId ?? null,
   backendKind: r.backend?.kind ?? null,
+  ...(r.backend?.external === true ? { external: true } : {}),
 });
 
 // Continuation job built from a stopped-run snapshot: same workspace and branch (`continuation: true`), next attempt,
 // carrying handoff context when the stopped run had a backend agent.
 export function continuationJobFromStopped(s) {
-  const handoffFrom = s.agentId && s.backendKind ? { kind: s.backendKind, agentId: s.agentId, run: s.run } : null;
+  const handoffFrom = s.agentId && s.backendKind ? { kind: s.backendKind, agentId: s.agentId, run: s.run, ...(s.external === true ? { external: true } : {}) } : null;
   return {
     role: s.role,
     issue: s.issue ?? null,
@@ -56,7 +58,7 @@ export async function cancelRun(engine, run, { by, backend = null, note: customN
   let note = customNote || `cancelled by ${by}`;
   if (backend && hasHandle(r.backend)) {
     try {
-      await backend.archive(r.backend);
+      await stopAgent(backend, r.backend, r);
     } catch (e) {
       note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
     }
@@ -167,7 +169,7 @@ export function retryRun(dir, run, { by, now = Date.now() }) {
   const r = readRun(stateOf(dir), run);
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   if (!RETRYABLE.includes(r.state)) throw Object.assign(new Error(`run ${run} is ${r.state}; only a ${RETRYABLE.join(", ")} run can be retried`), { code: "NOT_RETRYABLE" });
-  const handoffFrom = r.backend?.agentId ? { kind: r.backend.kind, agentId: r.backend.agentId, run: r.run } : null;
+  const handoffFrom = r.backend?.agentId ? { kind: r.backend.kind, agentId: r.backend.agentId, run: r.run, ...(r.backend.external === true ? { external: true } : {}) } : null;
   const job = { role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, attempt: (r.attempt ?? 1) + 1, cause: r.run, continuation: true, ...(handoffFrom ? { handoffFrom } : {}) };
   // A planned reviewer keeps its scope and slot: findings of the new run reach the implementer.
   if (r.role === "reviewer") Object.assign(job, relinkReviewer(stateOf(dir), r, now) ?? (r.review ? { review: r.review } : {}));
