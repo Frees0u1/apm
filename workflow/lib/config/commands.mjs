@@ -451,7 +451,7 @@ export function migrate(store, { apply = false, force = false, name = "default",
     }
   });
   // The implementer cap key (migrate-capacity.mjs): config files and runtime overrides, no pause or lease needed.
-  const capacity = targets.map((t) => planCapacity(t.store));
+  const capacity = ready.map((r, i) => planCapacity(targets[i].store, { gh: r.ctx.gh }));
   if (!apply) {
     const v1 = wantV1 ? planMigration(store, { name, primary, stateDir }) : null;
     // The config of this checkout still names the old state until the rename ran, so the v1 check cannot pass yet.
@@ -471,6 +471,7 @@ export function migrate(store, { apply = false, force = false, name = "default",
   const capacityDone = [];
   targets.forEach((t, i) => {
     if (capacityIsEmpty(capacity[i])) return;
+    failed.push(...capacity[i].errors.map((e) => `${capacity[i].repo}: ${e}`));
     try {
       capacityDone.push({ repo: capacity[i].repo, ...applyCapacity(t.store, { by }) });
       lines.push(formatCapacity(capacity[i], { applied: true }));

@@ -90,7 +90,7 @@ test("capacity migrate: moves the value when the new key is unset, drops the old
   fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries: [{ id: "o1", kind: "override", at: "2026-12-18T09:00:00Z", by: "alice", key: "dispatch.maxImplementers", value: 1 }, { id: "p1", kind: "pause", at: "2026-12-18T09:00:00Z", by: "alice" }] }));
   const plan = planCapacity(store);
   assert.deepEqual(plan.files.map((f) => [path.basename(f.file), f.action]).sort(), [["apm.example.yml", "move"], ["dropped.yml", "drop"], ["moved.yml", "move"]]);
-  assert.deepEqual(plan.runtime, [{ id: "o1", value: 1 }]);
+  assert.deepEqual(plan.runtime, [{ id: "o1", key: "dispatch.maxImplementers", value: 1 }]);
   assert.match(formatCapacity(plan), /would move dispatch\.maxImplementers to dispatch\.capacity\.implementer in profile moved\.yml/);
   // A dry run writes nothing.
   assert.match(read(store.profileFile("moved")), /maxImplementers: 2/);
@@ -131,4 +131,54 @@ test("capacity migrate: apm-flow migrate lists the step in the dry run and appli
   assert.match(applied.out, /move dispatch\.maxImplementers to dispatch\.capacity\.implementer in profile p\.yml/);
   assert.match(read(store.profileFile("p")), /implementer: 2/);
   assert.match(migrate(store, { ghFor, by: "alice" }).out, /nothing to migrate for the implementer cap/);
+});
+
+test("capacity: a cap of 0 passes every write path and the load alike", () => {
+  const { store } = setup();
+  profile(store, "p", "dispatch:\n  provider: claude\n");
+  store.use("p", "alice");
+  store.editProfile("p", "dispatch.capacity.implementer", 0, { by: "alice" });
+  assert.equal(loadConfig(store).dispatch.capacity.implementer, 0);
+  store.addRuntime({ kind: "override", key: "dispatch.capacity.implementer", value: 0, until: "2026-12-18T18:00:00Z", reason: "pause implementers", by: "alice" });
+  assert.equal(loadConfig(store).dispatch.capacity.implementer, 0);
+});
+
+test("capacity migrate: a comment above the old key moves with it, for a move and for a drop", () => {
+  const { store } = setup();
+  profile(store, "moved", "dispatch:\n  provider: claude\n  # how many at once\n  maxImplementers: 2\n");
+  profile(store, "dropped", "dispatch:\n  # old cap\n  maxImplementers: 9\n  capacity:\n    implementer: 3\n");
+  applyCapacity(store, { now: () => NOW, by: "alice" });
+  assert.match(read(store.profileFile("moved")), /# how many at once\n\s+implementer: 2/);
+  assert.match(read(store.profileFile("dropped")), /# old cap\n\s+capacity:/);
+});
+
+test("capacity migrate: repository templates and an override on the dispatch mapping are found; an empty capacity key becomes a mapping", () => {
+  const { root, store } = setup();
+  fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".github", "apm", "profiles", "mine.yml"), "dispatch:\n  maxImplementers: 2\n");
+  profile(store, "empty", "dispatch:\n  maxImplementers: 4\n  capacity:\n");
+  fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries: [{ id: "o2", kind: "override", at: "2026-12-18T09:00:00Z", by: "alice", key: "dispatch", value: { maxImplementers: 1, provider: "claude" } }] }));
+  const plan = planCapacity(store);
+  assert.deepEqual(plan.files.map((f) => f.kind).sort(), ["profile", "template"]);
+  assert.deepEqual(plan.runtime.map((r) => r.id), ["o2"]);
+  assert.match(formatCapacity(plan), /would change the runtime override o2 on dispatch/);
+  assert.match(formatCapacity(plan), /note: .*rewritten in this checkout only: merge that change .* by PR/);
+  assert.deepEqual(applyCapacity(store, { now: () => NOW, by: "alice" }), { files: 2, runtime: 1 });
+  assert.match(read(path.join(root, ".github", "apm", "profiles", "mine.yml")), /implementer: 2/);
+  assert.match(read(store.profileFile("empty")), /implementer: 4/);
+  assert.deepEqual(store.runtime()[0].value, { provider: "claude", capacity: { implementer: 1 } });
+  assert.equal(capacityIsEmpty(planCapacity(store)), true);
+});
+
+test("capacity migrate: a capacity key that is not a mapping is reported for hand edit and stops nothing else", () => {
+  const { store } = setup();
+  profile(store, "bad", "dispatch:\n  maxImplementers: 4\n  capacity: 3\n");
+  profile(store, "good", "dispatch:\n  maxImplementers: 2\n");
+  const plan = planCapacity(store);
+  assert.equal(plan.errors.length, 1);
+  assert.match(plan.errors[0], /profile bad\.yml: dispatch\.capacity is not a mapping; edit it by hand/);
+  assert.match(formatCapacity(plan), /blocked: profile bad\.yml/);
+  assert.deepEqual(applyCapacity(store, { now: () => NOW, by: "alice" }), { files: 1, runtime: 0 });
+  assert.match(read(store.profileFile("good")), /implementer: 2/);
+  assert.match(read(store.profileFile("bad")), /maxImplementers: 4/, "the file that cannot be edited safely is left as it is");
 });

@@ -159,7 +159,6 @@ export function validateConfig(raw) {
   if (raw.dispatch?.maxImplementers !== undefined) errors.push(STALE_KEYS["dispatch.maxImplementers"]);
   const cap = c.dispatch.capacity;
   if (!isObj(cap) || Object.values(cap).some((n) => !Number.isInteger(n) || n < 0)) errors.push("dispatch.capacity: a mapping of role to a whole number of at least 0");
-  else if (cap.implementer < 1) errors.push("dispatch.capacity.implementer: a whole number of at least 1");
   const open = c.dispatch.maxOpenIssues;
   if (open != null && (!Number.isInteger(open) || open < 1)) errors.push("dispatch.maxOpenIssues: a whole number of at least 1, or null for twice the implementer cap");
   const b = c.dispatch.backlog;

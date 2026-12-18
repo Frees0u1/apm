@@ -57,8 +57,10 @@ test("config: the repository config with the active local profile; a worktree sh
   assert.equal(t.report.language, "zh-CN", "a worktree uses the same local profile");
   assert.equal(t.files.example, path.join(tree, EXAMPLE_PATH));
 
+  fs.writeFileSync(store.profileFile("default"), "dispatch: {capacity: {implementer: -1}}\n");
+  assert.throws(() => loadConfig(root), /\.github\/apm\.example\.yml \+ profile default is invalid:\n- profile default: dispatch\.capacity\.implementer: at least 0/);
   fs.writeFileSync(store.profileFile("default"), "dispatch: {capacity: {implementer: 0}}\n");
-  assert.throws(() => loadConfig(root), /\.github\/apm\.example\.yml \+ profile default is invalid:\n- dispatch\.capacity\.implementer: a whole number of at least 1/);
+  assert.equal(loadConfig(root).dispatch.capacity.implementer, 0, "0 is valid for the schema and for the load alike");
   fs.writeFileSync(store.profileFile("default"), "dispatch: {maxImplementers: 2}\n");
   assert.throws(() => loadConfig(root), /profile default is invalid:\n- profile default: dispatch\.maxImplementers: removed; run `apm-flow migrate`/);
 });
