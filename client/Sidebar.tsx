@@ -54,7 +54,7 @@ export function RichSidebar(props: PluginSidebarItemProps) {
     <UiContext.Provider value={ui}>
       <EntryRow {...props} />
       <View style={{ marginHorizontal: ui.compact ? optical : space[2], marginTop: space[1], marginBottom: space[2], padding: space[1], borderRadius: radius.panel, borderWidth: HAIRLINE, borderColor: c.border, backgroundColor: card }}>
-        <Press accessibilityRole="button" accessibilityLabel={state} title={state} onPress={go("apm")} style={{ ...line, justifyContent: "space-between", gap: space[2] }}>
+        <Press accessibilityRole="button" accessibilityLabel={state} title={state} onPress={go("apm")} hitSlop={ui.touch ? { top: 6, bottom: 6 } : undefined} style={{ ...line, minHeight: 32, justifyContent: "space-between", gap: space[2] }}>
           {view.status.map((x) => (
             <View key={x.part} style={pair}>
               <Icon name={x.part === "Engine" ? "Cpu" : "Bot"} size={14} color={tones[x.tone]} />
@@ -67,7 +67,7 @@ export function RichSidebar(props: PluginSidebarItemProps) {
             const { shape, state: kind, view: target } = TILES[t.id];
             return (
               <Press key={t.id} accessibilityRole="button" accessibilityLabel={`${t.label} ${t.value}`} onPress={go(target)}
-                style={{ flexBasis: 0, flexGrow: 1, minWidth: 0, minHeight: ui.touch ? 56 : 52, alignItems: "center", justifyContent: "center", gap: optical, borderRadius: radius.card }}>
+                style={{ flexBasis: 0, flexGrow: 1, minWidth: 0, minHeight: ui.touch ? 48 : 52, alignItems: "center", justifyContent: "center", gap: optical, borderRadius: radius.card }}>
                 <View style={pair}>
                   <Icon icon={stateIcon(shape, t.live ? stateFamily(kind) : null, dark, t.live ? undefined : muted)} size={12} />
                   <Text style={{ ...type.heading, color: t.live ? c.foreground : muted, fontVariant: TABULAR }}>{t.value}</Text>
@@ -77,19 +77,21 @@ export function RichSidebar(props: PluginSidebarItemProps) {
             );
           })}
         </View>
-        <Press accessibilityRole="button" accessibilityLabel={today} title={today} onPress={go("stats")} style={{ ...line, gap: space[3] }}>
-          <Text style={{ ...type.meta, color: muted, flexGrow: 1 }}>Today</Text>
-          {view.today.map((x) => (
-            <View key={x.id} style={pair}>
-              <Icon name={x.id === "opened" ? "CircleDot" : "GitMerge"} size={12} color={muted} />
-              <Text style={{ ...type.meta, color: x.live ? c.foreground : muted, fontWeight: type.heading.fontWeight, fontVariant: TABULAR }}>{x.value}</Text>
-            </View>
-          ))}
-        </Press>
-        <Press accessibilityRole="button" accessibilityLabel="New request" onPress={() => openScreen({ screenId: ID, params: { compose: String(Date.now()) } })} style={{ ...line, gap: space[1] + optical }}>
-          <Icon name="Plus" size={12} color={muted} />
-          <Text numberOfLines={1} style={{ ...type.meta, color: muted }}>New request</Text>
-        </Press>
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <Press accessibilityRole="button" accessibilityLabel="New request" onPress={() => openScreen({ screenId: ID, params: { compose: String(Date.now()) } })} style={{ ...line, flexShrink: 1, minWidth: 0, gap: space[1] + optical }}>
+            <Icon name="Plus" size={12} color={muted} />
+            <Text numberOfLines={1} style={{ ...type.meta, color: muted, flexShrink: 1 }}>New request</Text>
+          </Press>
+          <View style={{ flexGrow: 1 }} />
+          <Press accessibilityRole="button" accessibilityLabel={today} title={today} onPress={go("stats")} style={{ ...line, flexShrink: 0, gap: space[3] }}>
+            {view.today.map((x) => (
+              <View key={x.id} style={pair}>
+                <Icon name={x.id === "opened" ? "CircleDot" : "GitMerge"} size={12} color={muted} />
+                <Text style={{ ...type.meta, color: x.live ? c.foreground : muted, fontWeight: type.heading.fontWeight, fontVariant: TABULAR }}>{x.value}</Text>
+              </View>
+            ))}
+          </Press>
+        </View>
       </View>
     </UiContext.Provider>
   );
