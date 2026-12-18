@@ -24,3 +24,34 @@ With `promptLayoutExperiment: true`, a second stable hash assigns each issue to 
 The stable-prefix layout puts the shell rule, fixed report instructions and JSON schema first. Run ID, provider attribution, task, worktree, head and event details follow. The instructions and report schema stay the same. Both initial and continued implementer turns use the issue's assignment. Other roles use their existing layout.
 
 The handover report shows each assignment on its own and the four combinations for issues in both experiments. The primary cache metrics use the first request of each issue's initial implementer turn, with the number of priced Claude turns. Follow-up turns have separate cache averages and counts. Each cache mean has a median next to it. The report also splits the initial and follow-up cache write and read figures by the gap before each turn: under 1 hour, at least 1 hour, or unknown (no gap, or a negative gap). The same bands apply to every arm, layout arm, cell and stratum, each with its turn count, mean and median. A few cold-start turns (gap of at least 1 hour) then cannot decide a comparison. The initial first request is mostly the provider's own prompt, so it may not separate the arms. The contrasts below stay on the means. The main effect for a factor is the mean of its two treatment-minus-control differences with the other factor held fixed. The interaction is the difference between those two differences. Each contrast requires a measurement in all four cells. Use the profile, provider, model and effort breakdown to inspect differences in sample mix.
+
+## Sample size and stopping
+
+**Target.** Each of the four cells (control/control, control/stable-prefix, preflight/control, preflight/stable-prefix) needs at least 22 mature issues. The number is the exported constant `MATURE_TARGET_PER_CELL` in `workflow/lib/handover-experiment.mjs`. A test asserts it.
+
+**Primary metric and rule.** The primary metric is handover revises per mature issue. The test is the preflight main effect: the equal-weight mean of the two treatment-minus-control differences, as `summarizeGroups` computes it. It is judged only when every cell reaches the target. The layout effect and the interaction stay secondary.
+
+**Sample size.** Two-sample normal approximation for a main effect over four equal cells. The main effect is the mean of two cells minus the mean of two cells, so its variance is `σ²/n` for `n` mature issues per cell. The per-cell number is `n = (z(1-α/2) + z(power))² · σ² / Δ²`.
+
+| Input | Value |
+|---|---|
+| Source | handover-revise counts per issue in the local run records, all enrolled issues, counted as if each had its full follow-up |
+| Date | 2026-12-18 |
+| Issues | 58 (no issue was mature yet, so follow-up is truncated and σ may be low) |
+| σ, pooled within cells | 0.49 handover revises per issue |
+| α, two-sided | 0.05 (z = 1.96) |
+| Power | 0.80 (z = 0.84) |
+| Detectable effect Δ | 0.30 handover revises per issue |
+| Result | `n = 7.84 · 0.244 / 0.09 = 21.3`, rounded up to 22 |
+
+The target is the larger of 20 and this number, so 22. Recompute σ and `n` once every cell has 10 mature issues, using the report's `handoverRevisesSd`. The target changes only upward, and only through a spec change.
+
+**Stages.**
+
+- Before the target, any look at the report is descriptive. No stop, no adoption.
+- At the target, the maintainer picks one: (a) continue to a new, larger target recorded here; (b) stop with a null result; (c) stop with an adoption decision for one or both factors.
+- No automatic action happens at the target.
+
+**Freeze.** `handoverPreflight`, `promptLayoutExperiment`, `VERSION`, `LAYOUT_VERSION`, both salts and the preflight and layout prompt text stay fixed until the target is reached. A change needs a new version and a new enrollment count.
+
+The `handover` report prints `<cell>: <mature>/<target> mature` for each cell and whether every cell has reached the target. `--json` carries `target` (`perCell`, `cells`, `reached`) and, for each cell, `handoverRevisesSd`.
