@@ -643,11 +643,53 @@ test("paseo: the supervisor's workspace is a directory workspace of the primary 
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-projects-"));
   t.after(() => fs.rmSync(state, { recursive: true, force: true }));
   const { api, client } = agentsProjectApi(state);
+  api.workspaces.list = async () => ({ entries: [], pageInfo: { hasMore: false } });
   const b = paseoBackend(api, { client });
   await b.create(spec({ worktree: null, worktreeKey: "supervisor", primaryProject: true, workspaceTitle: "APM/Supervisor" }));
   assert.deepEqual(api.calls.find((c) => c[0] === "create-workspace")[1].source, { kind: "directory", path: "/repo", projectId: "p-main" });
   assert.deepEqual(client.calls, [], "no project is made or renamed");
   assert.ok(api.calls.some((c) => c[0] === "set-title" && c[2] === "APM/Supervisor"));
+});
+
+test("paseo: the supervisor does not rename a workspace Paseo already had on the repository root (#931)", async (t) => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-projects-"));
+  t.after(() => fs.rmSync(state, { recursive: true, force: true }));
+  const { api, client } = agentsProjectApi(state);
+  // The fake's create returns wks-1: the maintainer's own workspace is already listed on the folder.
+  api.workspaces.list = async () => ({ entries: [{ id: "wks-1", workspaceDirectory: "/repo", projectId: "p-main" }], pageInfo: { hasMore: false } });
+  const b = paseoBackend(api, { client });
+  await b.create(spec({ worktree: null, worktreeKey: "supervisor", primaryProject: true, workspaceTitle: "APM/Supervisor" }));
+  assert.equal(api.calls.some((c) => c[0] === "set-title"), false);
+});
+
+test("paseo: with no Paseo project on the repository root the supervisor starts in the folder, as before (#931)", async (t) => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-projects-"));
+  t.after(() => fs.rmSync(state, { recursive: true, force: true }));
+  const { api, client } = agentsProjectApi(state);
+  api.projects = { list: async () => ({ projects: [] }) };
+  const b = paseoBackend(api, { client });
+  await b.create(spec({ worktree: null, worktreeKey: "supervisor", primaryProject: true, workspaceTitle: "APM/Supervisor" }));
+  assert.equal(api.calls.some((c) => c[0] === "create-workspace"), false);
+  assert.deepEqual(api.calls.find((c) => c[0] === "create")[1].cwd, "/repo");
+});
+
+test("paseo: a new worktree the daemon will not make in the agents project is made without it (#931)", async (t) => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-projects-"));
+  t.after(() => fs.rmSync(state, { recursive: true, force: true }));
+  const { api, client, project } = agentsProjectApi(state);
+  const create = api.workspaces.create;
+  api.workspaces.create = async (o) => {
+    if (o.source.projectId) throw new Error("projectId is not a git repository");
+    return create(o);
+  };
+  const logs = [];
+  const b = paseoBackend(api, { client, log: (m) => logs.push(m) });
+  const h = await b.create(spec({ project }));
+  assert.ok(h.workspaceId);
+  const made = api.calls.filter((c) => c[0] === "create-workspace").map((c) => c[1]);
+  assert.deepEqual(made[0].source, { kind: "worktree", cwd: "/repo", action: "branch-off", branchName: "agent/issue-12" });
+  assert.equal(made[0].idempotencyKey, "r1:workspace:plain");
+  assert.ok(logs.some((m) => /made without it/.test(m)));
 });
 
 test("paseo: a checkout that must join the agents project is refused when the backend has no daemon client", async () => {

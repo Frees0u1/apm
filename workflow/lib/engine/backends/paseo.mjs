@@ -290,6 +290,18 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
     return null;
   }
 
+  async function listAllWorkspaces() {
+    const out = [];
+    let cursor;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const res = await api.workspaces.list({ filter: { includeBackground: true, includeInternal: true }, page: { limit: PAGE, ...(cursor ? { cursor } : {}) } });
+      out.push(...res.entries.map((w) => ({ id: w.id, directory: w.workspaceDirectory ?? null, projectId: w.projectId ?? null })));
+      if (!res.pageInfo?.hasMore || !res.pageInfo.nextCursor) return out;
+      cursor = res.pageInfo.nextCursor;
+    }
+    throw new Error(`Paseo lists more than ${MAX_PAGES * PAGE} workspaces`);
+  }
+
   return {
     kind: PASEO_KIND,
     async sessionModeId(target, mode) {
@@ -325,7 +337,7 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
         ...(spec.outputSchema && acceptsOutputSchema(spec.provider) ? { outputSchema: spec.outputSchema } : {}),
       };
       // An existing worktree (one that already holds the branch): a labelled live workspace is reused only when it is that
-      // same folder; no checkout is requested, the folder is opened as a workspace of the repository's own project.
+      // same folder; no checkout is requested, the folder is opened as a workspace of the repository's agents project.
       const existing = spec.worktree?.mode === "existing" ? spec.worktree : null;
       let reused = await reusableWorkspace(spec.labels?.["apm.repo"], spec.worktreeKey);
       if (existing && reused && !sameFolder(reused.workspaceDirectory, existing.path)) reused = null;
@@ -349,15 +361,24 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
       }
       // The supervisor's own workspace: the repository root as a directory workspace of the project that already has it as
       // its root (never one made here).
-      if (!workspaceId && !spec.worktree && !spec.project && spec.primaryProject) {
-        if (typeof api.workspaces?.create !== "function") throw new Error("Paseo cannot create a workspace before the agent; refusing an unconfined first turn");
-        const projectId = await primaryProjectIdOf(spec.cwd);
-        const ws = await api.workspaces.create({
-          source: { kind: "directory", path: spec.cwd, projectId },
-          ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
-        });
-        workspaceId = ws?.id ?? ws?.workspaceId ?? null;
-        if (!workspaceId) throw new Error("Paseo made no workspace for the supervisor");
+      // Only a workspace made here is named: one Paseo already had on that folder (the maintainer's own) keeps its name.
+      let titleable = !spec.primaryProject;
+      if (!workspaceId && !spec.worktree && !spec.project && spec.primaryProject && typeof api.workspaces?.create === "function") {
+        // No Paseo project with that root (the repository was never opened in Paseo, or its project was removed): start
+        // the supervisor in the folder as before, with no workspace made here.
+        const projectId = await primaryProjectIdOf(spec.cwd).catch((e) => (log(`supervisor: no workspace made: ${e.message}`), null));
+        if (projectId) {
+          // A list that cannot be read leaves the workspace unnamed.
+          const listed = await listAllWorkspaces().catch(() => null);
+          const before = new Set((listed ?? []).filter((w) => w.directory && sameFolder(w.directory, spec.cwd)).map((w) => w.id));
+          const ws = await api.workspaces.create({
+            source: { kind: "directory", path: spec.cwd, projectId },
+            ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
+          });
+          workspaceId = ws?.id ?? ws?.workspaceId ?? null;
+          if (!workspaceId) throw new Error("Paseo made no workspace for the supervisor");
+          titleable = Boolean(listed) && !before.has(workspaceId);
+        }
       }
       if (!preTargetDir && spec.worktree) {
         if (typeof api.workspaces?.create !== "function") throw new Error("Paseo cannot create a workspace before the agent; refusing an unconfined first turn");
@@ -367,10 +388,17 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
         const agentsId = spec.project ? await (typeof ensureProject === "function" ? ensureProject(spec.project) : Promise.reject(new Error(`cannot place the worktree in ${spec.project.name}: the backend has no daemon client`))) : null;
         if (existing) source = { kind: "directory", path: existing.path, projectId: agentsId ?? (await primaryProjectIdOf(spec.cwd)) };
         else source = { ...workspaceSource(spec.worktree, spec.cwd), ...(agentsId ? { projectId: agentsId } : {}) };
-        const ws = await api.workspaces.create({
-          source,
-          ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
-        });
+        const key = spec.idempotencyKey ? `${spec.idempotencyKey}:workspace` : null;
+        let ws;
+        try {
+          ws = await api.workspaces.create({ source, ...(key ? { idempotencyKey: key } : {}) });
+        } catch (e) {
+          // The daemon may not accept a project for a new worktree (the agents project's root is no git repository):
+          // make the worktree without it, as before this placement, and say so.
+          if (!agentsId || existing) throw e;
+          log(`workspace for ${spec.worktreeKey ?? "the worktree"}: not made in the agents project (${e.message}); made without it`);
+          ws = await api.workspaces.create({ source: workspaceSource(spec.worktree, spec.cwd), idempotencyKey: `${key ?? spec.run ?? spec.worktreeKey}:plain` });
+        }
         workspaceId = ws?.id ?? ws?.workspaceId ?? null;
         preTargetDir = ws?.directory ?? (await ws?.refresh?.())?.workspaceDirectory ?? (existing ? existing.path : null);
         if (!workspaceId || !preTargetDir) throw new Error("Paseo created no workspace directory for the new worktree");
@@ -400,7 +428,7 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
       const sessionKey = rawSessionId ? createHash("sha256").update(rawSessionId).digest("hex") : null;
       // One workspace per issue, named after it (`APM/Supervisor` for the supervisor). Set on every create, so a renamed issue
       // renames its workspace; a failure only costs the name.
-      if (wsId && spec.workspaceTitle) await api.workspaces.ref(wsId).setTitle(spec.workspaceTitle).catch((e) => log(`workspace ${wsId}: could not set its title: ${e.message}`));
+      if (wsId && spec.workspaceTitle && titleable) await api.workspaces.ref(wsId).setTitle(spec.workspaceTitle).catch((e) => log(`workspace ${wsId}: could not set its title: ${e.message}`));
       return { kind: PASEO_KIND, agentId: handle.id, workspaceId: wsId, cwd, ...(sessionKey ? { sessionKey } : {}) };
     },
     // Archives a workspace (Paseo keeps a worktree with uncommitted changes).
@@ -408,17 +436,7 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
       await api.workspaces.archive(workspaceId);
     },
     // Every Paseo workspace as { id, directory, projectId }. Fails rather than return a cut-off list.
-    async listWorkspaces() {
-      const out = [];
-      let cursor;
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const res = await api.workspaces.list({ filter: { includeBackground: true, includeInternal: true }, page: { limit: PAGE, ...(cursor ? { cursor } : {}) } });
-        out.push(...res.entries.map((w) => ({ id: w.id, directory: w.workspaceDirectory ?? null, projectId: w.projectId ?? null })));
-        if (!res.pageInfo?.hasMore || !res.pageInfo.nextCursor) return out;
-        cursor = res.pageInfo.nextCursor;
-      }
-      throw new Error(`Paseo lists more than ${MAX_PAGES * PAGE} workspaces`);
-    },
+    listWorkspaces: listAllWorkspaces,
     ...(ensureProject ? { ensureProject } : {}),
     // Every Paseo project as { id, path } (the project list is not paged).
     async listProjects() {
