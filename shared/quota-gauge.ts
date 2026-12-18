@@ -1,23 +1,24 @@
 // Quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per provider, one per agy pool, at most two 270 degree rings
 // (weekly outside, session inside), the Fable window as a row beside them. Pure steps over the panel's provider block;
 // the board draws them.
-import { BURN_BANDS, isFableWindow, isSessionWindow, poolName, windowLengthMs } from "./burn-rate.ts";
-import type { BurnTone } from "./burn-rate.ts";
+import { isFableWindow, isSessionWindow, poolName, windowLengthMs } from "./burn-rate.ts";
 import type { ProviderBlock } from "./panel.ts";
 
 export type RingKind = "session" | "weekly" | "fable";
-export type RingTone = BurnTone | "unknown";
+export type RingTone = "success" | "warning" | "danger" | "unknown";
 export type Ring = { kind: RingKind; name: string; usedPercent: number | null; remainingPercent: number | null; resetsAt: string | null; tone: RingTone };
 // weekly and session are the two rings, fable the row; any other window is dropped. spent: the weekly window is used up.
 export type Dial = { key: string; label: string | null; weekly: Ring | null; session: Ring | null; fable: Ring | null; spent: boolean };
 
 const isWeeklyWindow = (w: { id?: string | null; name: string }): boolean => !isFableWindow(w) && (windowLengthMs(w) ?? 0) >= 7 * 24 * 3600_000;
 
-// Green below the burn-rate warning limit (70% used), amber from it; a window the engine cannot use is red.
+// A ring turns amber from this used percent.
+const WARNING_USED = 70;
+// Green below the warning limit (70% used), amber from it; a window the engine cannot use is red.
 function toneOf(usedPercent: number | null, blocked: boolean): RingTone {
   if (blocked) return "danger";
   if (usedPercent == null) return "unknown";
-  return usedPercent < BURN_BANDS[0].below ? "success" : "warning";
+  return usedPercent < WARNING_USED ? "success" : "warning";
 }
 
 type Win = NonNullable<ProviderBlock["quota"]>["windows"][number];
@@ -131,18 +132,17 @@ export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${rings.join("")}</svg>`;
 }
 
-// The speed gauge: the dial's size and stroke, an open ring of 270 degrees (gap at the bottom) for a speed ratio of 0 to 2 against the
-// red line, in the band colors (ok below 0.7, warning below 1, danger beyond) with a dot at the current ratio. No ratio: a bare track.
+// The speed gauge: the dial's size and stroke, an open ring of 270 degrees (gap at the bottom) on a dim track. The speed's
+// colour position (`speedHeat`, 0 to 2) fills the ring from the left end up to heat / 2, all in the one `color`.
+// No speed: a bare track.
 export const GAUGE_MAX = 2;
-export function speedGaugeSvg(ratio: number | null, colors: DialColors & { marker: string }, size = DIAL_SIZE): string {
+export function speedGaugeSvg(heat: number | null, color: string, track: string, size = DIAL_SIZE): string {
   const c = size / 2;
   const r = c - STROKE / 2;
   const at = (v: number) => RING_START + (RING_SWEEP * Math.min(Math.max(v, 0), GAUGE_MAX)) / GAUGE_MAX;
   const arc = (from: number, to: number, stroke: string) => arcPath(c, r, at(from), at(to), stroke);
-  if (ratio == null) return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${arc(0, GAUGE_MAX, colors.track)}</svg>`;
-  const zones = arc(0, 0.7, colors.success) + arc(0.7, 1, colors.warning) + arc(1, GAUGE_MAX, colors.danger);
-  const [mx, my] = polar(c, r, at(ratio)).split(" ");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${zones}<circle cx="${mx}" cy="${my}" r="${STROKE / 2 + 1.5}" fill="${colors.marker}" stroke="${colors.track}" stroke-width="1.5"/></svg>`;
+  const fill = heat == null || !(heat > 0) ? "" : arc(0, heat, color);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${arc(0, GAUGE_MAX, track)}${fill}</svg>`;
 }
 
 // A grey empty dial for a provider with no usage report.

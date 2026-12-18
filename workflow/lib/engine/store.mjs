@@ -287,26 +287,31 @@ function migrateQuietly(dir) {
 }
 
 // Events, oldest first; filter by `since` (ISO or ms), `run` or `kind`. With `since` only the day files of its UTC day
-// and later are opened. A torn last line is skipped.
-export function readEvents(dir, { since = null, run = null, kind = null } = {}) {
-  migrateQuietly(dir);
+// and later are opened. A torn last line is skipped. `migrate: false` is the read-only path (the line history): it folds
+// nothing and writes nothing, and reads a pre-day file (events.jsonl, events.1.jsonl) in place, beside the day files.
+export function readEvents(dir, { since = null, run = null, kind = null } = {}, { migrate = true } = {}) {
+  if (migrate) migrateQuietly(dir);
   const from = since == null ? null : typeof since === "number" ? since : Date.parse(since);
   const out = [];
-  for (const name of eventDayFiles(dir, from)) {
+  const seen = new Set();
+  const files = eventDayFiles(dir, from).map((name) => path.join(dir, EVENTS, name));
+  if (!migrate) files.push(...LEGACY_EVENTS.map((f) => path.join(dir, f)));
+  for (const file of files) {
     let text;
     try {
-      text = fs.readFileSync(path.join(dir, EVENTS, name), "utf8");
+      text = fs.readFileSync(file, "utf8");
     } catch {
       continue;
     }
     for (const l of text.split("\n")) {
-      if (!l.trim()) continue;
+      if (!l.trim() || (!migrate && seen.has(l))) continue;
       let e;
       try {
         e = JSON.parse(l);
       } catch {
         continue;
       }
+      if (!migrate) seen.add(l);
       if (from != null && !(Date.parse(e.at) >= from)) continue;
       if (run && e.run !== run) continue;
       if (kind && e.kind !== kind) continue;

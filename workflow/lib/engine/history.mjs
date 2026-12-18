@@ -1,0 +1,218 @@
+// The line history (docs/design.md section 10.10, spec: engine.md "Line history"): a pure read model over what the engine
+// already records, so the Agents tab can show the production line as it stood at any time and replay what happened.
+// `lineEvents` folds the run records and the event log into time-ordered line events; `lineAt` builds the line
+// (client/agents-line.ts `LineData`) at one time. Nothing here writes: the sources are the engine state interface
+// (memoryState, or a files state) or `readOnlyState(dir)` (state/files.mjs), which also folds and migrates nothing.
+//
+// Sources: the `run` transition events and the run records (when a run began, ended and reported, its role, its
+// provider and its report), `run.suspended` and `run.resumed` (quota waits), `merged` (merges) and the config store's
+// `runtime.add` and `runtime.remove` entries of kind hold (holds). Only the history `state.keepDays` keeps is there;
+// a time before its first day answers `truncated: true`.
+import { providerFor } from "../providers/index.mjs";
+
+export const STATIONS = ["plan", "implement", "verify", "review", "merge"];
+const STATION_OF = { planner: "plan", implementer: "implement", verifier: "verify", reviewer: "review" };
+// The report statuses that hand the item on (workflow/spec/report.md); `needs-user` and `failed` leave the item where it is.
+const HANDS_ON = { planner: ["planned"], implementer: ["awaiting-approval", "design-review", "split"], verifier: ["pass", "fail"], reviewer: ["reviewed"] };
+const LIVE =["queued", "starting", "running", "waiting"];
+const ENDED = ["ended", "failed", "lost", "no_report", "cancelled"];
+const REPORTED = ["reported", "published", "recorded"];
+const ms = (t) => (typeof t === "number" ? t : Date.parse(t));
+const iso = (t) => new Date(t).toISOString();
+const fail = (message) => Object.assign(new Error(message), { usage: true });
+
+// The part of a state the fold reads: { events(filter), runs(), snapshot(), range() }.
+function sourceOf(state) {
+  if (typeof state.events === "function") return state;
+  return { events: (f) => state.events.read(f), runs: () => state.runs.list(), snapshot: () => state.snapshot.get(), range: () => state.range() };
+}
+
+// A run's moves, oldest first: its `run` events, else (its events are past retention) what its record's times say.
+function timelineOf(run, events) {
+  // Sorted here too, so a source that lists a legacy file after the day files cannot put an end before its start.
+  const own = events.filter((e) => e.kind === "run" && e.run === run.run).map((e) => ({ at: ms(e.at), to: e.to })).filter((x) => Number.isFinite(x.at)).sort((a, b) => a.at - b.at);
+  if (own.length) return own;
+  const t = run.times ?? {};
+  const synth = [["admitted", "queued"], ["starting", "starting"], ["started", "running"], ["ended", ENDED.includes(run.state) ? run.state : "ended"], ["reported", "reported"], ["published", "published"], ["recorded", "recorded"]];
+  return synth.map(([k, to]) => ({ at: ms(t[k] ?? ""), to })).filter((x) => Number.isFinite(x.at)).sort((a, b) => a.at - b.at);
+}
+
+// What one run did: when it began, ended and reported (ms, null when it has not), and the state it was in at each move.
+function factsOf(run, events) {
+  const line = timelineOf(run, events);
+  const first = (states) => line.find((x) => states.includes(x.to))?.at ?? null;
+  const station = STATION_OF[run.role] ?? null;
+  const status = run.result?.status ?? null;
+  const findings = Array.isArray(run.result?.findings) ? run.result.findings.length : 0;
+  // A verdict that sends the work back is a fail stamp: a verifier `fail`, or a reviewer report with a finding (design 10.3).
+  const failed = (run.role === "verifier" && status === "fail") || (run.role === "reviewer" && findings > 0);
+  // A stamp says the role handed the item on (design 10.3): only these reports leave one.
+  const stamps = HANDS_ON[run.role]?.includes(status);
+  return {
+    run, line, station, issue: run.ref?.issue ?? null, pr: run.ref?.pr ?? null,
+    start: line[0]?.at ?? ms(run.times?.admitted ?? ""),
+    end: first(ENDED),
+    reported: stamps ? first(REPORTED) ?? first(ENDED) : null,
+    outcome: failed ? "fail" : "done",
+    stateAt: (t) => line.filter((x) => x.at <= t).at(-1)?.to ?? null,
+  };
+}
+
+// Every run's facts, and the issue each PR belongs to (a run of a PR may name only the PR).
+function foldRuns(source, events) {
+  const facts = source.runs().map((r) => factsOf(r, events)).filter((f) => Number.isFinite(f.start));
+  const issueOfPr = new Map();
+  for (const f of facts) if (f.issue && f.pr) issueOfPr.set(f.pr, f.issue);
+  for (const e of events) if (e.kind === "merged" && e.issue && e.pr) issueOfPr.set(e.pr, e.issue);
+  for (const f of facts) f.issue ??= issueOfPr.get(f.pr) ?? null;
+  return { facts, issueOfPr };
+}
+
+const holdEntry = (e) => (e.type === "runtime.add" && e.entry?.kind === "hold" ? e.entry : null);
+const label = (f) => (f.pr ? `PR ${f.pr}` : f.issue ? `#${f.issue}` : "the repository");
+const VERDICT_WORD = { done: "passed", fail: "failed" };
+
+// The events of a range, oldest first: { events, range: { from, to }, truncated }. `since` / `until` (ISO or ms) bound it,
+// `issue` keeps one item's events, `sinceMerge` starts after the merge of that PR. `truncated`: the range starts before
+// the first day the history keeps.
+export function lineEvents(state, { since = null, until = null, issue = null, sinceMerge = null } = {}) {
+  const source = sourceOf(state);
+  const log = source.events({});
+  const { facts, issueOfPr } = foldRuns(source, log);
+  const out = [];
+  const add = (at, kind, f = {}) => out.push({ at: iso(at), kind, issue: f.issue ?? null, pr: f.pr ?? null, role: f.role ?? null, station: f.station ?? null, run: f.run ?? null, outcome: f.outcome ?? null, provider: f.provider ?? null, text: f.text });
+  const seen = new Set();
+  for (const f of facts.sort((a, b) => a.start - b.start)) {
+    const r = f.run;
+    const base = { issue: f.issue, pr: f.pr, role: r.role, station: f.station, run: r.run, provider: r.provider ?? null };
+    add(f.start, "run.start", { ...base, text: `${r.role} started on ${label(f)}` });
+    if (r.role === "implementer" && f.issue && !seen.has(`bind:${f.issue}`)) {
+      seen.add(`bind:${f.issue}`);
+      add(f.start, "bind", { ...base, text: `implementer bound to #${f.issue}` });
+    }
+    const before = facts.filter((x) => x.issue && x.issue === f.issue && x.station && x.start < f.start).sort((a, b) => b.start - a.start)[0];
+    if (f.station && before && before.station !== f.station) add(f.start, "handover", { ...base, text: `${before.station} handed #${f.issue} to ${f.station}` });
+    if (f.reported !== null) add(f.reported, "verdict", { ...base, outcome: f.outcome, text: `${r.role} ${VERDICT_WORD[f.outcome]} ${label(f)}` });
+    if (f.end !== null) add(f.end, "run.end", { ...base, outcome: f.line.at(-1)?.to ?? null, text: `${r.role} ended on ${label(f)}` });
+  }
+  const runOf = new Map(facts.map((f) => [f.run.run, f]));
+  const holds = new Map();
+  for (const e of log) {
+    const at = ms(e.at);
+    if (e.kind === "merged") add(at, "merge", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `PR ${e.pr} merged${e.issue ? ` (#${e.issue})` : ""}` });
+    else if (e.kind === "run.suspended" || e.kind === "run.resumed") {
+      const f = runOf.get(e.run);
+      const base = f ? { issue: f.issue, pr: f.pr, role: f.run.role, station: f.station, run: e.run, provider: f.run.provider ?? null } : { run: e.run };
+      add(at, e.kind === "run.suspended" ? "quota.wait" : "quota.resumed", { ...base, text: e.kind === "run.suspended" ? `${base.role ?? "run"} waits for ${e.pool} quota` : `${base.role ?? "run"} resumed on ${e.pool}` });
+    } else if (holdEntry(e)) {
+      const h = holdEntry(e);
+      holds.set(h.id, h);
+      add(at, "hold", { issue: h.issue ?? issueOfPr.get(h.pr) ?? null, pr: h.pr ?? null, text: `${h.paused ? "paused" : "held"} ${h.issue ? `#${h.issue}` : `PR ${h.pr}`}${h.reason ? `: ${h.reason}` : ""}` });
+    } else if (e.type === "runtime.remove" && e.kind === "hold") {
+      const h = holds.get(e.id);
+      add(at, "hold.cleared", { issue: h?.issue ?? null, pr: h?.pr ?? null, text: `${h ? (h.issue ? `#${h.issue}` : `PR ${h.pr}`) : "a hold"} released` });
+    }
+  }
+  // Time order; events at one time keep the order they were made in (start, bind, handover, verdict, end).
+  let list = out.map((e, i) => [e, i]).sort((a, b) => ms(a[0].at) - ms(b[0].at) || a[1] - b[1]).map((x) => x[0]);
+  const range = source.range();
+  const mergeAt = sinceMerge === null ? null : list.find((e) => e.kind === "merge" && e.pr === sinceMerge)?.at ?? null;
+  if (sinceMerge !== null && mergeAt === null) throw fail(`--since-merge: no merge of PR ${sinceMerge} in the history`);
+  const from = since === null ? null : ms(since);
+  const to = until === null ? null : ms(until);
+  if ((from !== null && Number.isNaN(from)) || (to !== null && Number.isNaN(to))) throw fail("a time is not an ISO time");
+  list = list.filter((e) => (from === null || ms(e.at) >= from) && (to === null || ms(e.at) <= to) && (mergeAt === null || ms(e.at) > ms(mergeAt)) && (issue === null || e.issue === issue));
+  const first = range.from ? Date.parse(range.from) : null;
+  const lower = [from, mergeAt === null ? null : ms(mergeAt)].find((x) => x !== null) ?? null;
+  return { events: list, range, truncated: first !== null && lower !== null && lower < first };
+}
+
+// The avatar family of a pool name (`agy:gemini` is agy); a provider the kit does not know is "other" (shared/agents.ts).
+const providerOf = (p) => {
+  const base = String(p ?? "").split(":")[0].trim().toLowerCase();
+  return providerFor(base) ? base : "other";
+};
+const agentOf = (f, t) => ({ id: f.run.run, name: f.run.run, role: f.run.role, provider: providerOf(f.run.provider), model: f.run.model ?? null, status: f.stateAt(t) === "suspended" ? "idle" : "running", since: iso(f.start), open: null });
+
+// Where a crate with no live run waits, from its trail (stamps by report time). The stamps after the newest implement stamp
+// are the round of the current head: a fail in it (a verifier fail, or a reviewer with a finding, whichever reported
+// first) sends the crate back to implement; a verifier pass leaves only the approval, so it waits at merge; reviewers come
+// before the verifier (engine.md, The reviewer gate), so a clean review waits at verify. After implement it waits at
+// verify, after plan at implement.
+function restStation(trail) {
+  const from = trail.findLastIndex((s) => s.station === "implement") + 1;
+  const round = trail.slice(from).filter((s) => s.station === "review" || s.station === "verify");
+  if (round.some((s) => s.outcome === "fail")) return "implement";
+  if (round.some((s) => s.station === "verify")) return "merge";
+  if (round.length || from > 0) return "verify";
+  return "implement";
+}
+
+// The line at time `t` (ISO or ms): `LineData` of client/agents-line.ts plus `at`, `range` and `truncated`. One crate per
+// issue with work at or before `t`. Its station is where its live run works; with no live run, the next station after its
+// last stamp (a fail stamp sends it back to implement); a merged one is shipped. Its trail holds the stamps at or before
+// `t`, so a verifier fail followed by a new implementer run reads as a hand-back.
+export function lineAt(state, t) {
+  const at = ms(t);
+  if (!Number.isFinite(at)) throw fail("--at: not an ISO time");
+  const source = sourceOf(state);
+  const full = source.events({});
+  const { facts: all, issueOfPr } = foldRuns(source, full);
+  const merged = full.filter((e) => e.kind === "merged" && ms(e.at) <= at).map((e) => ({ ...e, issue: e.issue ?? issueOfPr.get(e.pr) ?? null }));
+  const snap = source.snapshot() ?? {};
+  const titles = new Map([...(snap.issues ?? []), ...(snap.prs ?? [])].map((x) => [x.number, x.title]));
+  const facts = all.filter((f) => f.start <= at);
+  const live = (f) => f.stateAt(at) !== null && (LIVE.includes(f.stateAt(at)) || f.stateAt(at) === "suspended");
+  const shippedIssue = new Set(merged.map((e) => e.issue).filter(Boolean));
+  const crates = [];
+  for (const issue of [...new Set(facts.map((f) => f.issue).filter(Boolean))].sort((a, b) => a - b)) {
+    const mine = facts.filter((f) => f.issue === issue && f.station).sort((a, b) => a.start - b.start);
+    if (!mine.length) continue;
+    const trail = mine.filter((f) => f.reported !== null && f.reported <= at).sort((a, b) => a.reported - b.reported)
+      .map((f) => ({ station: f.station, outcome: f.outcome, at: f.reported, pr: f.pr }));
+    const running = mine.filter(live);
+    const shipped = shippedIssue.has(issue);
+    let station;
+    let since;
+    if (shipped) {
+      station = "shipped";
+      since = Math.max(...merged.filter((e) => e.issue === issue).map((e) => ms(e.at)));
+    } else if (running.length) {
+      const newest = running.sort((a, b) => b.start - a.start)[0];
+      station = newest.station;
+      since = newest.start;
+    } else {
+      station = trail.length ? restStation(trail) : mine.at(-1).station;
+      since = trail.length ? trail.at(-1).at : mine.at(-1).start;
+    }
+    const agents = running.map((f) => agentOf(f, at));
+    const prs = [...new Set([...mine.map((f) => f.pr), ...merged.filter((e) => e.issue === issue).map((e) => e.pr)].filter(Boolean))].sort((a, b) => a - b);
+    const title = merged.find((e) => e.issue === issue)?.title ?? titles.get(issue) ?? `#${issue}`;
+    crates.push({
+      issue, title, prs, station, agents, since, trail,
+      ...(station === "merge" && !agents.length ? { waitsOnYou: true } : {}),
+      ...(running.some((f) => f.stateAt(at) === "suspended") ? { paused: true } : {}),
+    });
+  }
+  const stationState = (station) => {
+    const states = facts.filter((f) => f.station === station).map((f) => f.stateAt(at));
+    if (states.some((s) => ["starting", "running", "waiting"].includes(s))) return { station, word: "Running", tone: "ok", slots: null };
+    if (states.includes("suspended")) return { station, word: "Quota wait", tone: "warn", slots: null };
+    if (states.includes("queued")) return { station, word: "Queued", tone: "muted", slots: null };
+    return { station, word: "Idle", tone: "muted", slots: null };
+  };
+  const stations = STATIONS.map(stationState);
+  const liveRuns = facts.filter(live);
+  const running = liveRuns.some((f) => ["starting", "running", "waiting"].includes(f.stateAt(at)));
+  const waiting = liveRuns.some((f) => f.stateAt(at) === "suspended");
+  const engine = running ? { word: "Running", tone: "ok" } : waiting ? { word: "Quota wait", tone: "warn" } : { word: "Idle", tone: "muted" };
+  const range = source.range();
+  const first = range.from ? Date.parse(range.from) : null;
+  return {
+    at: iso(at), crates, stations,
+    engine: { ...engine, facts: liveRuns.length ? [`${liveRuns.length} run${liveRuns.length === 1 ? "" : "s"} live`] : [], running: running || waiting },
+    shipped: new Set(merged.map((e) => e.pr)).size,
+    repo: facts.filter((f) => f.run.role === "setup" && live(f)).map((f) => agentOf(f, at)),
+    range, truncated: first !== null && at < first,
+  };
+}

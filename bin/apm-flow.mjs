@@ -43,7 +43,7 @@ import { flowReport } from "../workflow/lib/flow-stats.mjs";
 import { deliveryFrom, formatDelivery } from "../workflow/lib/delivery-stats.mjs";
 import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
 import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
-import { repoSlug, stateDir } from "../workflow/lib/state.mjs";
+import { repoSlug, stateDir, statePath } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
@@ -189,9 +189,9 @@ const FLAGS = {
   "engine runs": { "--all": false, "--range": false, "--state": true, "--json": false, "--rows": false, "--since": true, "--before": true, "--limit": true },
   "engine asks": { "--json": false },
   "engine signals": { "--all": false, "--json": false },
+  "engine line": { "--at": true, "--events": false, "--since": true, "--issue": true, "--since-merge": true, "--json": false },
   "engine ack": { "--by": true },
-  "engine panel": { "--json": false },
-  "engine run": { "--json": false },
+  "engine panel": { "--json": false }, "engine run": { "--json": false },
   "engine retry": { "--by": true },
   "engine cancel": { "--by": true },
   "engine handoff": { "--by": true, "--to": true, "--json": false },
@@ -1349,7 +1349,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
@@ -1406,7 +1406,7 @@ async function main() {
         }
         return process.exit(r.errors.length ? 1 : 0);
       }
-      const dir = stateDir(primaryRoot(repoRoot()));
+      const dir = (sub === "line" ? statePath : stateDir)(primaryRoot(repoRoot())); // `engine line` only reads: no logs/ made
       if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
         // The board's APM status panel (docs/architecture-v2/06): files only, no GitHub call, no probe.
