@@ -71,7 +71,7 @@ test("engine host: each repository ticks on its own interval; a failing one neve
   assert.equal(ticks.filter((r) => r === "acme/c").length, 3);
   assert.equal(ticks.filter((r) => r === "acme/a").length, 1);
   assert.equal(ticks.filter((r) => r === "acme/b").length, 1);
-  host.stop();
+  void host.stop();
 });
 
 test("engine host: a step error is the repository's error; a nudge ticks early; a removed repository stops", async () => {
@@ -95,7 +95,7 @@ test("engine host: a step error is the repository's error; a nudge ticks early; 
   assert.ok(!ticks.includes("acme/a"));
   assert.ok(ticks.includes("acme/b"));
   assert.deepEqual(host.status().map((s) => s.repo), ["acme/b"]);
-  host.stop();
+  void host.stop();
   ticks.length = 0;
   await clock.advance(120_000);
   assert.deepEqual(ticks, []);
@@ -115,7 +115,7 @@ test("engine host: a nudge during a tick ticks again right after it", async () =
   await clock.advance(0);
   await clock.advance(2_000);
   assert.equal(ticks.length, 2);
-  host.stop();
+  void host.stop();
 });
 
 test("engine host: with live webhooks routine ticks reuse the cached snapshot; a repository nudge with refreshGithub forces one for that repository only", async () => {
@@ -144,7 +144,7 @@ test("engine host: with live webhooks routine ticks reuse the cached snapshot; a
   assert.deepEqual(calls.splice(0).sort(), ["acme/a:0", "acme/b:600", "acme/c:0"]); // the first tick 10 s after the delivery reads again, once
   await clock.advance(30_000);
   assert.deepEqual(calls.splice(0).sort(), ["acme/a:600", "acme/b:600", "acme/c:0"]);
-  host.stop();
+  void host.stop();
 });
 
 test("engine host: forced refreshes come at most once a minute; deliveries inside the window share the next one (#298)", async () => {
@@ -170,7 +170,7 @@ test("engine host: forced refreshes come at most once a minute; deliveries insid
   assert.deepEqual(calls.splice(0), ["60000:0"]);
   await clock.advance(30_000);
   assert.deepEqual(calls.splice(0), ["90000:600"], "nothing pending: a routine tick uses the cache");
-  host.stop();
+  void host.stop();
 });
 
 test("engine host: a signal nudge refreshes after the shorter limit; a plain one still waits the minute; urgent is cleared", async () => {
@@ -214,7 +214,7 @@ test("engine host: a signal nudge refreshes after the shorter limit; a plain one
   (gate as (() => void) | null)?.();
   await clock.advance(5_000);
   assert.deepEqual(calls.splice(0), ["100000:0"]);
-  host.stop();
+  void host.stop();
 });
 
 function signalHost(opts: { fail?: () => HostTick | null } = {}) {
@@ -244,7 +244,7 @@ test("engine host: the re-read after a signal keeps the signal limit (#634)", as
   await clock.advance(30_000);
   // The nudged tick refreshes at 22 s; its re-read is due 10 s after the delivery and comes at 32 s, not a minute after 22 s.
   assert.deepEqual(calls.filter((c) => c.endsWith(":0")).map((c) => c.split(":")[0]), ["22000", "32000"]);
-  host.stop();
+  void host.stop();
 });
 
 test("engine host: a forced read whose snapshot failed is asked for again, and a rate limit is not (#634)", async () => {
@@ -257,13 +257,13 @@ test("engine host: a forced read whose snapshot failed is asked for again, and a
   mode = "ok";
   await clock.advance(60_000);
   assert.ok(calls.filter((c) => c.endsWith(":0")).length >= 2, "the failed first read is repeated");
-  host.stop();
+  void host.stop();
   const rate = signalHost({ fail: () => ({ errors: [{ step: "snapshot", error: "rate limited until 2099" }], health: { intervalSeconds: 30 } }) });
   await rate.host.start();
   await rate.clock.advance(0);
   await rate.clock.advance(50_000);
   assert.equal(rate.calls.filter((c) => c.endsWith(":0")).length, 1, "a rate limit is the engine's own back-off");
-  rate.host.stop();
+  void rate.host.stop();
 });
 
 test("engine host: only a few signal refreshes get the short limit in a window (#634)", async () => {
@@ -278,7 +278,7 @@ test("engine host: only a few signal refreshes get the short limit in a window (
   }
   const fresh = calls.filter((c) => c.endsWith(":0")).length;
   assert.ok(fresh < 27 / 2, `${fresh} refreshes in 5 min is bounded`);
-  host.stop();
+  void host.stop();
 });
 
 test("engine host: a stop while the settings are read adds no repository", async () => {
@@ -291,7 +291,7 @@ test("engine host: a stop while the settings are read adds no repository", async
     setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: () => {},
   });
   const started = host.start();
-  host.stop();
+  void host.stop();
   answer(["acme/a"]);
   await started;
   assert.deepEqual(host.status(), []);
@@ -340,7 +340,7 @@ test("engine host: permission requests coalesce into one broker pass within 50 m
   await clock.advance(60);
   assert.equal(passes.length, 2);
   release();
-  host.stop();
+  void host.stop();
 });
 
 test("engine host: repeated identical errors are logged once with a repeat count on recovery", async () => {
@@ -356,7 +356,7 @@ test("engine host: repeated identical errors are logged once with a repeat count
   fail = false;
   await clock.advance(10_000);
   assert.ok(logs.some((l) => l.includes("recovered (previous error repeated 3 times)")));
-  host.stop();
+  void host.stop();
 });
 
 test("engine host: logs deduplicated version and skills drift on startup and ticks", async () => {
@@ -410,12 +410,48 @@ test("engine host: logs deduplicated version and skills drift on startup and tic
   const host2Logs = logs.slice(before);
   assert.equal(host2Logs.filter((l) => /version drift \(/.test(l)).length, 1);
   assert.equal(host2Logs.filter((l) => /version drift cleared/.test(l)).length, 0);
-  host2.stop();
+  void host2.stop();
 
   // Clearing drift logs once.
   health = { intervalSeconds: 30, cliVersion: "0.7.1" };
   await clock.advance(30_000);
   assert.equal(logs.filter((l) => /version drift cleared/.test(l)).length, 1);
 
-  host.stop();
+  void host.stop();
+});
+
+test("engine host: stop() starts no new tick and resolves only after the running tick ends", async () => {
+  let release: () => void = () => {};
+  const started: string[] = [];
+  const { host, clock } = setup({ "acme/a": () => { started.push("a"); return new Promise<HostTick>((res) => { release = () => res(ok(30)); }); } });
+  await host.start();
+  await clock.advance(0);
+  assert.deepEqual(started, ["a"]);
+  let stopped = false;
+  const done = host.stop().then(() => { stopped = true; });
+  await clock.advance(120_000);
+  assert.equal(stopped, false, "the running tick has not ended");
+  release();
+  await done;
+  await clock.advance(120_000);
+  assert.deepEqual(started, ["a"], "no new tick after stop");
+});
+
+test("engine host: stop() gives up on a tick that outlasts its bound", async () => {
+  const { host, clock } = setup({ "acme/a": () => new Promise<HostTick>(() => {}) });
+  await host.start();
+  await clock.advance(0);
+  let stopped = false;
+  const done = host.stop(5_000).then(() => { stopped = true; });
+  await clock.advance(4_000);
+  assert.equal(stopped, false);
+  await clock.advance(2_000);
+  await done;
+  assert.equal(stopped, true);
+});
+
+test("engine host: stop() with nothing running resolves at once", async () => {
+  const { host } = setup({ "acme/a": () => ok() });
+  await host.start();
+  await host.stop();
 });

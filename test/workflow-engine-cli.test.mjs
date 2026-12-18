@@ -435,3 +435,27 @@ test("cli: decide takes the answering person from gh, never from --by or the OS 
     assert.equal(decisions.readDecision(dir, d.id).status, "open");
   }
 });
+
+test("cli: engine quiesce writes the marker, --wait returns when no tick holds the lease, --off removes it", (t) => {
+  const { run } = scratch(t);
+  const on = run("engine", "quiesce", "--for", "5m", "--reason", "hot-update", "--wait");
+  assert.equal(on.status, 0, on.stderr);
+  assert.match(on.stdout, /quiesced until .* \(hot-update\)\nno tick is running/);
+  assert.match(run("engine", "status").stdout, /Quiesced {5}until .*hot-update/);
+  const tick = run("engine", "tick", "--no-refresh");
+  assert.match(tick.stdout, /tick skipped: the engine is quiesced/);
+  assert.equal(tick.status, 0);
+  assert.match(run("engine", "quiesce", "--off").stdout, /quiesce marker removed/);
+  assert.match(run("engine", "quiesce", "--off").stdout, /no quiesce marker/);
+  assert.doesNotMatch(run("engine", "status").stdout, /Quiesced/);
+  assert.notEqual(run("engine", "quiesce", "--for", "soon").status, 0);
+});
+
+test("cli: engine quiesce --wait exits non-zero and removes the marker when a tick holds the lease past --timeout", (t) => {
+  const { dir, run } = scratch(t);
+  fs.writeFileSync(path.join(dir, "engine.lease"), `${JSON.stringify({ v: 1, host: "other", pid: 1, at: new Date().toISOString(), token: "other:1:1" })}\n`);
+  const r = run("engine", "quiesce", "--wait", "--timeout", "1s");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /still held the engine lease/);
+  assert.match(run("engine", "quiesce", "--off").stdout, /no quiesce marker/);
+});

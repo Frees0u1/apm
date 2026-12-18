@@ -95,12 +95,18 @@ export function createEngineHost(deps: EngineHostDeps) {
   const limitOf = (r: { urgent: boolean; urgentAt: number[] }) => (r.urgent && urgentOk(r) ? Math.min(signalRefreshMinMs, refreshMinMs) : refreshMinMs);
   let syncTimer: unknown = null;
   let stopped = true;
+  // Ticks and broker passes in flight: stop() waits for them.
+  const active = new Set<Promise<unknown>>();
+  const track = (p: Promise<unknown>) => {
+    active.add(p);
+    void p.finally(() => active.delete(p));
+  };
 
   const schedule = (r: RepoState & { timer: unknown }, ms: number) => {
     if (stopped) return;
     if (r.timer) deps.clearTimer(r.timer);
     r.nextAt = deps.now() + ms;
-    r.timer = deps.setTimer(() => void run(r.repo), ms);
+    r.timer = deps.setTimer(() => track(run(r.repo)), ms);
   };
 
   async function run(repo: string) {
@@ -232,11 +238,19 @@ export function createEngineHost(deps: EngineHostDeps) {
       }
       await sync();
     },
-    stop() {
+    // Starts no new tick or broker pass, then resolves when the running ones end, or after `waitMs` (default: the tick
+    // timeout). A running tick is never killed: it finishes its step, so a hot update leaves no half-done work.
+    stop(waitMs: number = TICK_TIMEOUT_MS): Promise<void> {
       stopped = true;
       if (syncTimer) deps.clearTimer(syncTimer);
       for (const r of repos.values()) if (r.timer) deps.clearTimer(r.timer);
+      for (const b of brokering.values()) if (b.timer) deps.clearTimer(b.timer);
+      brokering.clear();
       repos.clear();
+      if (!active.size) return Promise.resolve();
+      let timer: unknown = null;
+      const bound = new Promise<void>((resolve) => { timer = deps.setTimer(resolve, waitMs); });
+      return Promise.race([Promise.allSettled([...active]).then(() => undefined), bound]).finally(() => deps.clearTimer(timer));
     },
     // A hint that something changed (a turn ended, an agent closed, a permission request, a webhook delivery): tick
     // soon, without waiting for the interval. Pass `repo` to nudge only one repository, and `refreshGithub: true` when
@@ -265,7 +279,7 @@ export function createEngineHost(deps: EngineHostDeps) {
       brokering.set(r.repo, b);
       if (b.running) { b.again = true; return; }
       if (b.timer) return;
-      b.timer = deps.setTimer(async () => {
+      b.timer = deps.setTimer(() => track((async () => {
         b.timer = null;
         b.running = true;
         try {
@@ -276,7 +290,7 @@ export function createEngineHost(deps: EngineHostDeps) {
           b.running = false;
         }
         if (b.again) { b.again = false; this.brokerNow(r.repo); }
-      }, brokerMs);
+      })()), brokerMs);
     },
     status(): RepoState[] {
       return [...repos.values()].map(({ repo, checkout, running, lastTick, error, nextAt }) => ({ repo, checkout, running, lastTick, error, nextAt }));

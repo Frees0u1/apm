@@ -16,6 +16,7 @@ import { ghMergedFacts } from "./merge.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
 import { filesState, stateOf } from "./state/index.mjs";
+import { quiesced } from "./quiesce.mjs";
 export { filesState, stateOf };
 import { exportAll, formatRange } from "./state/common.mjs";
 
@@ -120,7 +121,7 @@ export function formatQueuedJob(entry) {
 }
 
 export function formatStatusSections({ dir, live, attention, queued, pauses, stoppedRuns, held, promotions, currentVersion = VERSION }) {
-  const v = engineVersionCheck(readHealth(dir), currentVersion);
+  const v = engineVersionCheck(readHealth(dir), currentVersion, quiesced(dir));
   const driftText = v && !v.ok ? `\n\nEngine version drift:\n  ${v.detail}\n  fix: ${v.fix}` : "";
   const liveText = live.length ? `\n\nRuns:\n${live.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
   const runsText = attention.length ? `\n\nRuns needing attention:\n${attention.map((r) => `  ${formatRun(r)}`).join("\n")}` : "";
@@ -149,13 +150,15 @@ export function formatEngineStatus(dir, runs, now = Date.now(), { currentVersion
     : rl
       ? `GitHub       ${rl.remaining}/${rl.limit} GraphQL${rl.identity ? ` (${rl.identity})` : ""}${rl.resetAt ? ` · resets in ${until(rl.resetAt)}` : ""}`
       : null;
-  const versionCheck = engineVersionCheck(h, currentVersion);
+  const quiet = quiesced(dir, now);
+  const versionCheck = engineVersionCheck(h, currentVersion, quiet);
   const versionLine = versionCheck && !versionCheck.ok ? `Version      ${versionCheck.detail} · fix: ${versionCheck.fix}` : null;
   const queued = queuedList(dir);
   const lines = [
     h ? `Engine       last tick ${age(h.lastTick, now)} ago on ${h.host} (${h.durationMs} ms)${engineStale(h, now) ? " · stale: no tick for three intervals" : ""}${h.error ? ` · error: ${h.error}` : ""}` : "Engine       no tick yet (apm-flow engine tick)",
+    ...(quiet ? [`Quiesced     until ${quiet.until}${quiet.reason ? ` (${quiet.reason})` : ""}: no tick runs a step`] : []),
     ...(versionLine ? [versionLine] : []),
-    `Snapshot     ${h?.snapshotAt ? `${age(h.snapshotAt, now)} old` : "none"}`,
+    `Snapshot    ${h?.snapshotAt ? `${age(h.snapshotAt, now)} old` : "none"}`,
     ...(ghLine ? [ghLine] : []),
     `Runs         ${Object.keys(counts).length ? Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "none"}`,
     `Queue        ${queued.length} job(s) waiting to start`,
