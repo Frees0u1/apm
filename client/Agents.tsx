@@ -217,30 +217,42 @@ export function VendorMark({ vendor, size, dark }: { vendor: Vendor; size: numbe
 // The face (or the provider's official mark, alone on a transparent base), the ring for its state and the role badge.
 // `cut` is the surface the badge is cut out of.
 export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: number; cut: string }) {
-  const { c, base } = useUi();
-  const fill = AGENT_COLORS[agent.provider][agent.role];
-  const radius = SHAPES[agent.provider].radius(size);
+  return <ProviderAvatar provider={agent.provider} state={agent.status} size={size} role={agent.role} cut={cut} />;
+}
+
+// The dashed ring of an agent that needs you: around an avatar (`radius` is its largest corner) or the `+N` chip.
+// A dashed border renders only with a single radius on native, so the ring takes one radius.
+function AttentionRing({ radius }: { radius: number }) {
+  const { c } = useUi();
+  return <View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, right: -4, bottom: -4, borderWidth: 2, borderRadius: radius + space[1], borderStyle: "dashed", borderColor: c.statusWarning }} />;
+}
+
+// The one avatar of a provider with a state (docs/design.md 2.6): its mark or face, the state's ring and, with a role, the role badge.
+// `cut` is the surface the badge is cut out of.
+export function ProviderAvatar({ provider, state, size, role, cut }: { provider: AgentProvider; state: "running" | "attention" | "idle"; size: number; role?: CardAgent["role"]; cut?: string }) {
+  const { base } = useUi();
+  const fill = AGENT_COLORS[provider][role ?? "implementer"];
+  const radius = SHAPES[provider].radius(size);
   const badge = size >= 28 ? 16 : 14;
-  const hasMark = !!vendorIcon(agent.provider, false);
+  const hasMark = !!vendorIcon(provider, false);
   return (
     <View style={{ width: size, height: size }}>
-      {agent.status === "idle" ? null
-        : agent.status === "attention" ? (
-          // A dashed border renders only with a single radius on native, so the attention ring takes the largest corner.
-          <View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2,
-            borderRadius: Math.max(...Object.values(radius).map(Number)) + space[1], borderStyle: "dashed", borderColor: c.statusWarning }} />
-        ) : <RunningRing size={size} radius={radius} color={ringColor(agent.provider, isDarkSurface(base.surface0))} />}
+      {state === "idle" ? null
+        : state === "attention" ? <AttentionRing radius={Math.max(...Object.values(radius).map(Number))} />
+        : <RunningRing size={size} radius={radius} color={ringColor(provider, isDarkSurface(base.surface0))} />}
       {hasMark ? (
-        <VendorMark vendor={agent.provider} size={size} />
+        <VendorMark vendor={provider} size={size} />
       ) : (
         <View style={{ width: size, height: size, overflow: "hidden", backgroundColor: fill, ...radius }}>
-          <Face provider={agent.provider} size={size} fill={fill} />
+          <Face provider={provider} size={size} fill={fill} />
         </View>
       )}
-      <View style={{ position: "absolute", right: -6, bottom: -6, width: badge + 4, height: badge + 4, borderRadius: (badge + 4) / 2, borderWidth: 2, borderColor: cut,
-        backgroundColor: fill, alignItems: "center", justifyContent: "center" }}>
-        <Icon name={ROLE_ICON[agent.role]} size={size >= 28 ? 11 : 10} color="#fff" />
-      </View>
+      {role ? (
+        <View style={{ position: "absolute", right: -6, bottom: -6, width: badge + 4, height: badge + 4, borderRadius: (badge + 4) / 2, borderWidth: 2, borderColor: cut,
+          backgroundColor: fill, alignItems: "center", justifyContent: "center" }}>
+          <Icon name={ROLE_ICON[role]} size={size >= 28 ? 11 : 10} color="#fff" />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -260,7 +272,7 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
   const more = hidden.length ? (
     <View style={{ height: size, minWidth: size, paddingHorizontal: space[1] + optical, borderRadius: size / 2, backgroundColor: c.surface2, alignItems: "center", justifyContent: "center" }}>
       {hidden.some((a) => a.status === "attention") ? (
-        <View style={{ position: "absolute", left: -4, top: -4, right: -4, bottom: -4, borderRadius: size / 2 + space[1], borderWidth: 2, borderStyle: "dashed", borderColor: c.statusWarning }} />
+        <AttentionRing radius={size / 2} />
       ) : null}
       <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foreground, fontVariant: TABULAR }}>+{hidden.length}</Text>
     </View>
