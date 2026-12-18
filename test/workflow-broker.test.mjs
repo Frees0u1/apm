@@ -339,6 +339,8 @@ test("broker: named commands are approved with --dry-run and keep their decision
     // No allowance for a command that is not listed, whatever its flag.
     for (const cmd of ["npm publish --dry-run", "npm ci --dry-run", "git push --dry-run", "apm-flow setup --dry-run", "apm-flow feedback --dry-run --body-file x",
       "node bin/apm-flow.mjs labels sync --dry-run", "git fetch --dry-run", "git clean -n"]) {
+      // The supervisor's plain `git fetch` is allowed (git-sync); its flagged form is not, since no option is.
+      if (role === "supervisor" && cmd === "git fetch --dry-run") { assert.notEqual(ask(role, bash(cmd)).decision, "approve", cmd); continue; }
       // The decision is the one without the flag (an implementer pushes and `npm ci` is the setup command on their own).
       assert.equal(ask(role, bash(cmd)).decision, ask(role, bash(cmd.replace(" --dry-run", ""))).decision, `${role}: ${cmd}`);
     }
@@ -721,6 +723,13 @@ test("broker: Tier 0 invariants hold over grants and rules; configured rules sit
   for (const role of ["verifier", "reviewer"]) for (const cmd of ["git fetch origin", "git checkout --detach 1a2b3c4"]) assert.equal(ask(role, bash(cmd)).rule, "rule:git-pin-head", `${role}: ${cmd}`);
   assert.equal(ask("reviewer", bash("git checkout main")).decision, "deny");
   assert.equal(ask("verifier", bash("git checkout main")).decision, "deny");
+  // The supervisor brings the primary checkout up to date: fetch and a fast-forward pull, nothing else from git.
+  for (const cmd of ["git fetch", "git fetch origin", "git fetch origin main", "git pull --ff-only", "git pull --ff-only origin main"]) assert.deepEqual([ask("supervisor", bash(cmd)).decision, ask("supervisor", bash(cmd)).rule], ["approve", "rule:git-sync"], cmd);
+  for (const cmd of ["git push", "git commit -m x", "git reset --hard origin/main", "git checkout other", "git checkout --detach origin/main", "git merge origin/main", "git tag v1", "git pull", "git pull --rebase", "git fetch origin main:main", "git fetch --upload-pack=x origin", "git fetch origin +main", "git fetch --force origin", "git pull --ff-only origin main:main", "git fetch origin a b", "git fetch $(id)"]) assert.notEqual(ask("supervisor", bash(cmd)).decision, "approve", cmd);
+  // No other role gains the rule: the planner's fetch and pull stay denied.
+  for (const cmd of ["git fetch origin", "git pull --ff-only"]) assert.notEqual(ask("planner", bash(cmd)).rule, "rule:git-sync", cmd);
+  assert.equal(ask("planner", bash("git pull --ff-only")).decision, "deny");
+  assert.equal(ask("reviewer", bash("git pull --ff-only")).decision, "deny");
   // Single-file test runs are checks like the suite (the implementer's, never a reviewer's); scratch media under
   // <worktree>/.apm/tmp stays free.
   assert.equal(ask("implementer", bash("node --test test/workflow-broker.test.mjs")).decision, "approve");
