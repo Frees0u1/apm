@@ -1,6 +1,6 @@
 // Agent avatars on PR and issue cards (docs/design.md 2.6): one avatar per current or past agent, the provider's own
-// shape and face, the role's shade of that provider's family and its badge, a Docker-style name. Active agents pulse
-// with a breathing ring in their own shade; past agents have no ring. Pressing opens the agent's profile, whose button opens it in Paseo.
+// shape and face (or its official mark alone, no tile), the role's shade of that provider's family on its badge, a
+// Docker-style name. Active agents pulse with one breathing ring in the provider's logo color; past agents have no ring. Pressing opens the agent's profile, whose button opens it in Paseo.
 import { useAgents, type Group, type AgentRef } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot } from "@getpaseo/plugin";
 import { Icon } from "@getpaseo/plugin/client/ui";
@@ -17,7 +17,7 @@ import { Btn, PickRow, Sheet, TABULAR, useUi, Press } from "./kit";
 import { useAnimatedValue } from "./motion";
 import { isDarkSurface } from "./tint";
 import { avatar, optical, space, type } from "./tokens";
-import { vendorIcon, type Vendor } from "./vendor-icons";
+import { ringColor, vendorIcon, type Vendor } from "./vendor-icons";
 
 type AgentsCtx = { snapshots: Map<string, PaseoAgentInfo>; supervisors: Map<string, string>; openAgent?: (agentId: string) => void };
 const AgentsContext = createContext<AgentsCtx | null>(null);
@@ -201,18 +201,9 @@ export function RunningRing({ size, radius, color }: { size: number; radius: Ret
   }
   const ringOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] });
   const ringScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1.1] });
-  const glowOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0, 0.5] });
-  const haloOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0, 0.15] });
-  const glowScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1.2] });
   return (
-    <>
-      <Animated.View pointerEvents="none" style={{ position: "absolute", left: -6, top: -6, width: size + 12, height: size + 12, backgroundColor: color,
-        ...grow(radius, 6), opacity: haloOpacity, transform: [{ scale: glowScale }] }} />
-      <Animated.View pointerEvents="none" style={{ position: "absolute", left: -6, top: -6, width: size + 12, height: size + 12, borderWidth: 2, borderStyle: "solid", borderColor: color,
-        ...grow(radius, 6), opacity: glowOpacity, transform: [{ scale: glowScale }] }} />
-      <Animated.View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2, borderStyle: "solid", borderColor: color,
-        ...grow(radius, 4), opacity: ringOpacity, transform: [{ scale: ringScale }] }} />
-    </>
+    <Animated.View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2, borderStyle: "solid", borderColor: color,
+      ...grow(radius, 4), opacity: ringOpacity, transform: [{ scale: ringScale }] }} />
   );
 }
 
@@ -223,19 +214,10 @@ export function VendorMark({ vendor, size, dark }: { vendor: Vendor; size: numbe
   return icon ? <View style={{ width: size, height: size }}><Icon icon={icon} size={size} /></View> : null;
 }
 
-// The vendor mark on a neutral tile, inset so it reads at 24 px. Only for a provider that has a mark (AgentAvatar checks).
-function MarkTile({ provider, size }: { provider: AgentProvider; size: number }) {
-  const { base } = useUi();
-  return (
-    <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center", backgroundColor: isDarkSurface(base.surface0) ? "#2A2F2E" : "#FFFFFF" }}>
-      <VendorMark vendor={provider} size={Math.round(size * 0.64)} />
-    </View>
-  );
-}
-
-// The face, the ring for its state and the role badge. `cut` is the surface the badge is cut out of.
+// The face (or the provider's official mark, alone on a transparent base), the ring for its state and the role badge.
+// `cut` is the surface the badge is cut out of.
 export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: number; cut: string }) {
-  const { c } = useUi();
+  const { c, base } = useUi();
   const fill = AGENT_COLORS[agent.provider][agent.role];
   const radius = SHAPES[agent.provider].radius(size);
   const badge = size >= 28 ? 16 : 14;
@@ -247,10 +229,14 @@ export function AgentAvatar({ agent, size, cut }: { agent: CardAgent; size: numb
           // A dashed border renders only with a single radius on native, so the attention ring takes the largest corner.
           <View pointerEvents="none" style={{ position: "absolute", left: -4, top: -4, width: size + 8, height: size + 8, borderWidth: 2,
             borderRadius: Math.max(...Object.values(radius).map(Number)) + space[1], borderStyle: "dashed", borderColor: c.statusWarning }} />
-        ) : <RunningRing size={size} radius={radius} color={fill} />}
-      <View style={{ width: size, height: size, overflow: "hidden", backgroundColor: fill, borderWidth: hasMark ? 1 : 0, borderColor: c.border, ...radius }}>
-        {hasMark ? <MarkTile provider={agent.provider} size={size} /> : <Face provider={agent.provider} size={size} fill={fill} />}
-      </View>
+        ) : <RunningRing size={size} radius={radius} color={ringColor(agent.provider, isDarkSurface(base.surface0))} />}
+      {hasMark ? (
+        <VendorMark vendor={agent.provider} size={size} />
+      ) : (
+        <View style={{ width: size, height: size, overflow: "hidden", backgroundColor: fill, ...radius }}>
+          <Face provider={agent.provider} size={size} fill={fill} />
+        </View>
+      )}
       <View style={{ position: "absolute", right: -6, bottom: -6, width: badge + 4, height: badge + 4, borderRadius: (badge + 4) / 2, borderWidth: 2, borderColor: cut,
         backgroundColor: fill, alignItems: "center", justifyContent: "center" }}>
         <Icon name={ROLE_ICON[agent.role]} size={size >= 28 ? 11 : 10} color="#fff" />
