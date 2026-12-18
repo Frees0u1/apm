@@ -1,7 +1,7 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices.ts";
 import { blockedLabel, breakdownOf, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
+import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
 import { listWorkflow, repoWorkflow } from "./workflow.ts";
 import { issueChips } from "../shared/chips.ts";
@@ -272,11 +272,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
     // A design draft's wait counts from its newest apm:design-review marker, not from the last update. It shows only
     // while the draft really waits for the maintainer: not Blocked, no engine work on it (a live or queued run, a bound
     // turn, a queued message) and no maintainer comment after the marker (the revision is on its way).
-    const mentions = (ref: { issue?: number | null; pr?: number | null } | null | undefined) => ref?.pr === p.number || (ref?.issue != null && issues.includes(ref.issue));
-    const engineBusy = engine.runs.some((r) => ["starting", "running", "waiting-permission", "awaiting-decision", "suspended"].includes(r.state) && mentions(r.ref))
-      || engine.queued.some((j) => mentions((j as { job?: typeof j }).job ?? j))
-      || Boolean(binding?.turn || binding?.wait || binding?.inbox?.length);
-    const designSince = p.isDraft && !isBlocked && !engineBusy && p.labels.some((l) => l.name === "PendingDesign")
+    const designSince = designMayWait({ isDraft: p.isDraft, blocked: isBlocked, labels: p.labels.map((l) => l.name), pr: p.number, issues, runs: engine.runs, queued: engine.queued, binding })
       ? designSinceOf(sp?.complete
         ? sp.comments.map((c) => ({ body: c.body, createdAt: c.at, login: c.login }))
         : await ghJson<{ comments: { body: string; createdAt: string; author?: { login: string } | null }[] }>(["pr", "view", String(p.number), "-R", repo, "--json", "comments"]).then((v) => v.comments.map((c) => ({ ...c, login: c.author?.login }))).catch(() => []),

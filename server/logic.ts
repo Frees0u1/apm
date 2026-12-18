@@ -281,6 +281,22 @@ export function designSinceOf(comments: { body: string; createdAt: string; login
   return comments.some((c) => c.createdAt > last.createdAt && c.login && isMaintainer(c.login)) ? null : last.createdAt;
 }
 
+// Whether a PR can show the design wait at all: an open design draft (draft, PendingDesign) that is not Blocked and that
+// no engine work covers: a live, queued or suspended run on it or its issues, or a bound turn, wait or queued message.
+export function designMayWait(p: {
+  isDraft: boolean; blocked: boolean; labels: string[]; pr: number; issues: number[];
+  runs: { state: string; ref?: { issue?: number | null; pr?: number | null } | null }[];
+  queued: { issue?: number | null; pr?: number | null; job?: { issue?: number | null; pr?: number | null } | null }[];
+  binding?: { turn?: unknown; wait?: unknown; inbox?: unknown[] } | null;
+}): boolean {
+  if (!p.isDraft || p.blocked || !p.labels.includes("PendingDesign")) return false;
+  const mentions = (ref: { issue?: number | null; pr?: number | null } | null | undefined) => ref?.pr === p.pr || (ref?.issue != null && p.issues.includes(ref.issue));
+  const busy = p.runs.some((r) => ["starting", "running", "waiting-permission", "awaiting-decision", "suspended"].includes(r.state) && mentions(r.ref))
+    || p.queued.some((j) => mentions(j.job ?? j))
+    || Boolean(p.binding?.turn || p.binding?.wait || p.binding?.inbox?.length);
+  return !busy;
+}
+
 // Why Accept on a design review is refused, or null (board.ts acceptDesign). Accepting is marking the draft Ready for
 // review, which counts only when the newest phase marker is apm:design-review (design-ok). A PR that is no longer a
 // draft is accepted already, or an ordinary code review: refused, except an accepted design whose label move failed

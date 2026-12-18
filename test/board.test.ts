@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { acceptRefusal, requestChangesPayload, requestChangesRefusal, newestPhase, designSinceOf, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
+import { acceptRefusal, requestChangesPayload, requestChangesRefusal, newestPhase, designSinceOf, designMayWait, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
 import { BLOCKED_TEMPLATE, breakdownOf, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, pausedLine, pausedWorkFor, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { parseLegacy } from "../server/config.ts";
@@ -789,4 +789,23 @@ test("designSinceOf: a maintainer comment after the marker means the draft no lo
   assert.equal(designSinceOf([review, { body: "ok but change X", createdAt: "2026-12-18T09:00:00Z", login: "alice" }], isMaintainer), null);
   assert.equal(designSinceOf([review, { body: "note", createdAt: "2026-12-18T09:00:00Z", login: "bot" }], isMaintainer), "2026-12-18T08:00:00Z");
   assert.equal(designSinceOf([{ body: "early", createdAt: "2026-12-18T07:00:00Z", login: "alice" }, review], isMaintainer), "2026-12-18T08:00:00Z");
+});
+
+test("designMayWait: only an idle, unblocked PendingDesign draft can show the design wait", () => {
+  const base = { isDraft: true, blocked: false, labels: ["PendingDesign"], pr: 7, issues: [3], runs: [], queued: [], binding: null };
+  assert.equal(designMayWait(base), true);
+  assert.equal(designMayWait({ ...base, isDraft: false }), false, "not a draft");
+  assert.equal(designMayWait({ ...base, labels: ["PendingReview"] }), false, "not PendingDesign");
+  assert.equal(designMayWait({ ...base, blocked: true }), false, "a Blocked draft");
+  for (const state of ["running", "starting", "suspended"]) {
+    assert.equal(designMayWait({ ...base, runs: [{ state, ref: { pr: 7 } }] }), false, `${state} run on the PR`);
+    assert.equal(designMayWait({ ...base, runs: [{ state, ref: { issue: 3 } }] }), false, `${state} run on the issue`);
+  }
+  assert.equal(designMayWait({ ...base, runs: [{ state: "running", ref: { pr: 8 } }, { state: "published", ref: { pr: 7 } }] }), true, "another PR, or a finished run");
+  assert.equal(designMayWait({ ...base, queued: [{ job: { pr: 7 } }] }), false, "a queued job");
+  assert.equal(designMayWait({ ...base, queued: [{ issue: 3 }] }), false, "a queued job on the issue");
+  assert.equal(designMayWait({ ...base, binding: { turn: { kind: "revise" } } }), false, "a bound turn");
+  assert.equal(designMayWait({ ...base, binding: { wait: { on: "main-green" } } }), false, "a bound wait");
+  assert.equal(designMayWait({ ...base, binding: { inbox: [{ kind: "revise" }] } }), false, "a queued message");
+  assert.equal(designMayWait({ ...base, binding: { inbox: [] } }), true);
 });

@@ -120,6 +120,10 @@ test("watch: a design draft waiting for the maintainer is a design-wait fact; ac
   run(dir, "rev", { issue: 12, pr: 60 });
   assert.deepEqual(waits(draft(60)), []);
   runs.transition(dir, "rev", "cancelled", {}, T0);
+  // A quota-suspended run on the PR suppresses it too (a suspended run is not live).
+  run(dir, "sus", { issue: 15, pr: 60, state: "suspended" });
+  assert.deepEqual(waits(draft(60)), []);
+  runs.transition(dir, "sus", "cancelled", {}, T0);
   // The brief names the PR next to the supervisor say line.
   updateWatch(engine, snap(draft(60)));
   const brief = await briefSupervisor(engine);
