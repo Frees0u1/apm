@@ -80,7 +80,7 @@ export function designHandoverRefusal(engine, r, report) {
 }
 
 export const designHandoverReask = (run, refusal) =>
-  `Your report was not published: ${refusal}. A design-review handover is only for a draft PR. Hand back \`awaiting-approval\` on this PR (the design PR is approved and merged like any PR), or \`needs-user\` if you need a decision. Respond again with only your final report: the same details, then one \`\`\`${FENCE} fenced JSON block with the same "run": "${run}", nothing after it. Do not redo the work and do not post anything to GitHub yourself.`;
+  `Your report was not published: ${refusal}. A design-review handover is only for a draft PR. The maintainer accepted the design, so implement the planned change on this PR first, run the checks and push. Then hand back \`awaiting-approval\`. If no code is left to write, hand back \`awaiting-approval\` at once. Use \`needs-user\` if you need a decision. Respond again with your final report: the details, then one \`\`\`${FENCE} fenced JSON block with the same "run": "${run}", nothing after it. Do not post anything to GitHub yourself.`;
 
 // The message that bounces a privacy-refused report back to the same agent session (publisher.mjs). The refusal
 // names only a category, never the rejected value, so the message passes only that first line on. The agent must
@@ -286,10 +286,10 @@ export async function collect(engine, runs) {
         out.push({ run: r.run, to: "suspended", pool: rejection.pool });
         continue;
       }
-      transition(engineState(engine), r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, checked, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
+      transition(engineState(engine), r.run, "running", { delivery: { ...(r.delivery || {}), asks: asks + 1, lastError, refusal: designRefusal ?? r.delivery?.refusal ?? null, checked, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now), askedAt: intent.at, failedTurn: intent.previousTurn, askIntent: null, idleObservedAt: null } }, now);
       out.push({ run: r.run, to: "running", ...(privacyRefusal ? { sanitize: asks + 1 } : { reask: asks + 1 }) });
     } else {
-      transition(engineState(engine), r.run, "no_report", { note: `no report: ${lastError}`, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), checked, lastError, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now) } }, now);
+      transition(engineState(engine), r.run, "no_report", { note: `no report: ${lastError}`, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), checked, lastError, refusal: designRefusal ?? r.delivery?.refusal ?? null, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now) } }, now);
       out.push({ run: r.run, to: "no_report", checked });
     }
   }

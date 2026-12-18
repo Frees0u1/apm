@@ -1250,7 +1250,7 @@ test("collect: an implementer design-review report on a PR that is not a draft i
   s.advance(30_000);
   await tick(s.engine);
   assert.equal(runs.readRun(s.dir, r.run).state, "running");
-  assert.match(s.mem.sent[0].text, /design is accepted.*Hand back `awaiting-approval`/s);
+  assert.match(s.mem.sent[0].text, /design is accepted.*implement the planned change.*Then hand back `awaiting-approval`/s);
   // The same agent hands back awaiting-approval: it is recorded.
   s.mem.finish(r.run, report({ ...rep, status: "awaiting-approval", next: "verify" }));
   s.advance(30_000);
@@ -1307,4 +1307,17 @@ test("publish: a failed draft-state read still moves a Working target to Pending
   const rep = { role: "implementer", issue: null, pr: 30, status: "awaiting-approval", next: "verify" };
   await makePublisher({ config, gh, backends: { memory: mem } })({ run: "h2", role: "implementer", ref: { pr: 30 }, cwd: wt, backend: handle, result: extractReport(block(rep)).report, delivery: { text: block(rep) } });
   assert.deepEqual(gh.prs[30].labels.map((l) => l.name), ["PendingReview"]);
+});
+
+test("collect: a refused design-review handover past the re-ask budget leaves the refusal on the run and names it in the stall", async (t) => {
+  const s = setup(t);
+  s.engine.reasks = 0;
+  s.engine.gh = { json: (...args) => (args[0] === "pr" && args[1] === "view" ? { isDraft: false } : null) };
+  const r = await implementerRun(s);
+  s.mem.finish(r.run, report({ role: "implementer", issue: 12, pr: 30, run: r.run, status: "design-review", next: "maintainer" }));
+  s.advance(30_000);
+  await tick(s.engine);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "no_report");
+  assert.match(got.delivery.refusal, /Ready for review, so its design is accepted/);
 });
