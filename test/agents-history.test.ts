@@ -5,10 +5,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { handBacks, stampAt, type Crate, type EngineHead, type LineData, type Stamp, type StationState } from "../client/agents-line.ts";
 import type { CardAgent } from "../shared/agents.ts";
+import { lineAtSchema, lineEventsSchema } from "../shared/agents-line.ts";
 
 // The engine is plain JavaScript with no declarations: its modules come in as `any`, and the types below are the client's.
 const load = async (file: string) => import(file);
-const { lineAt } = await load("../workflow/lib/engine/history.mjs");
+const { lineAt, lineEvents } = await load("../workflow/lib/engine/history.mjs");
 const { createRun, newRun, transition } = await load("../workflow/lib/engine/runs.mjs");
 const { memoryState } = await load("../workflow/lib/engine/state/index.mjs");
 
@@ -54,4 +55,18 @@ test("lineAt keeps the shape of LineData, Crate, Stamp, StationState, EngineHead
   // The client's own functions read the engine's output: the fail stamp is a verify -> implement hand-back.
   assert.equal(stampAt(crate, "verify")?.stamp.outcome, "fail");
   assert.deepEqual(handBacks(crate), [{ from: "verify", to: "implement" }]);
+});
+
+test("the shared schemas parse the real lineAt and lineEvents output of the engine (#1030)", () => {
+  const state = memoryState();
+  const done = (run: string, role: string, from: number, result: object) =>
+    walk(state, run, role, [["queued", from], ["starting", from], ["running", from + 1], ["ended", from + 2], ["reported", from + 3, { result }], ["recorded", from + 4]]);
+  done("i1", "implementer", 0, { status: "awaiting-approval" });
+  done("v1", "verifier", 10, { status: "fail" });
+  walk(state, "i2", "implementer", [["queued", 20], ["starting", 20], ["running", 21]]);
+  const at = lineAtSchema.parse(JSON.parse(JSON.stringify(lineAt(state, new Date(min(25)).toISOString()))));
+  assert.equal(at.crates[0].trail[0].station, "implement");
+  const events = lineEventsSchema.parse(JSON.parse(JSON.stringify(lineEvents(state, { issue: 7 }))));
+  assert.ok(events.events.length > 0 && events.events.every((e) => e.issue === 7));
+  assert.equal(lineEventsSchema.parse(JSON.parse(JSON.stringify(lineEvents(memoryState())))).range.from, null);
 });

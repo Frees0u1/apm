@@ -1,0 +1,63 @@
+// The Agents tab's production line (docs/design.md section 10) as the engine reports it: the line at a time and the
+// events of a range (`apm-flow engine line`, workflow/lib/engine/history.mjs). One definition for the engine JSON, the
+// server and the client: zod schemas with the types inferred from them. The objects are not strict, so a field the engine
+// adds later does not break an older board.
+import { z } from "zod";
+import { AGENT_PROVIDERS, AGENT_ROLES } from "./agents.ts";
+
+export const STATIONS = ["plan", "implement", "verify", "review", "merge"] as const;
+export type Station = (typeof STATIONS)[number];
+const stationSchema = z.enum(STATIONS);
+
+export const toneSchema = z.enum(["ok", "warn", "danger", "muted"]);
+export type Tone = z.infer<typeof toneSchema>;
+
+// The agent on a crate: `name` is the run id; the engine leaves `open` null.
+export const cardAgentSchema = z.object({
+  id: z.string(), name: z.string(), role: z.enum(AGENT_ROLES), provider: z.enum([...AGENT_PROVIDERS, "other"]), model: z.string().nullable(),
+  status: z.enum(["running", "idle", "attention"]), since: z.string().nullable(), open: z.enum(["self", "supervisor"]).nullable(),
+});
+
+// A station's mark on the item when it handed it on: done, or failed (a verdict that sends it back). `at` is epoch ms;
+// `pr` is the PR it handled there, if any.
+export const stampSchema = z.object({ station: stationSchema, outcome: z.enum(["done", "fail"]), at: z.number(), pr: z.number().nullable() });
+export type Stamp = z.infer<typeof stampSchema>;
+
+// One item on the line. `prs` oldest first; `since` is when it reached its station (epoch ms); `trail` its stamps, oldest
+// first; `waitsOnYou` marks a crate held for the maintainer; `paused`, its run waits for quota.
+export const crateSchema = z.object({
+  issue: z.number(), title: z.string(), prs: z.array(z.number()), station: z.union([stationSchema, z.literal("shipped")]),
+  agents: z.array(cardAgentSchema), since: z.number(), trail: z.array(stampSchema), waitsOnYou: z.boolean().optional(), paused: z.boolean().optional(),
+});
+export type Crate = z.infer<typeof crateSchema>;
+
+// What the engine does at a station, in two or three words, and its slots (`2 of 3`).
+export const stationStateSchema = z.object({ station: stationSchema, word: z.string(), tone: toneSchema, slots: z.string().nullable() });
+export type StationState = z.infer<typeof stationStateSchema>;
+export const engineHeadSchema = z.object({ word: z.string(), tone: toneSchema, facts: z.array(z.string()), running: z.boolean() });
+export type EngineHead = z.infer<typeof engineHeadSchema>;
+
+// `repo`: agents that work for the repository rather than an item (setup), shown in the control booth.
+export const lineDataSchema = z.object({
+  crates: z.array(crateSchema), stations: z.array(stationStateSchema), engine: engineHeadSchema, shipped: z.number(), repo: z.array(cardAgentSchema),
+});
+export type LineData = z.infer<typeof lineDataSchema>;
+
+// The first and last day the history holds (ISO times); null when it is empty.
+export const lineRangeSchema = z.object({ from: z.string().nullable(), to: z.string().nullable() });
+// `truncated`: the time asked for lies before the first day kept.
+export const lineAtSchema = lineDataSchema.extend({ at: z.string(), range: lineRangeSchema, truncated: z.boolean() });
+export type LineAt = z.infer<typeof lineAtSchema>;
+
+// A line event as the engine writes it (workflow/spec/engine.md, Line history); `at` is an ISO time.
+export const lineEventSchema = z.object({
+  at: z.string(), kind: z.string(), issue: z.number().nullable(), pr: z.number().nullable(), role: z.string().nullable(), station: stationSchema.nullable(),
+  run: z.string().nullable(), outcome: z.string().nullable(), provider: z.string().nullable(), text: z.string(),
+});
+export type LineEvent = z.infer<typeof lineEventSchema>;
+export const lineEventsSchema = z.object({ events: z.array(lineEventSchema), range: lineRangeSchema, truncated: z.boolean() });
+export type LineEvents = z.infer<typeof lineEventsSchema>;
+
+// What the replay track draws for one event: the client builds it from a LineEvent.
+export const replayEventSchema = z.object({ at: z.number(), clock: z.string(), what: z.string() });
+export type ReplayEvent = z.infer<typeof replayEventSchema>;
