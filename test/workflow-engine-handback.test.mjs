@@ -14,6 +14,8 @@ import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { retryStall } from "../workflow/lib/engine/stalled.mjs";
 import { handbackHold, holdForHandback, needsHandbackConsent } from "../workflow/lib/engine/handback.mjs";
 import { applyHandbackAnswer, isHandbackCard } from "../workflow/lib/engine/handback.mjs";
+import { readStalls } from "../workflow/lib/engine/stalls.mjs";
+import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { planItem } from "./plan-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -54,7 +56,7 @@ test("handback: waiting events on a PR with no APM agent open one maintainer-onl
   assert.equal(d.maintainerOnly, true);
   assert.equal(d.target, "issue-12");
   assert.deepEqual(d.ref, { issue: 12, pr: 30 });
-  assert.deepEqual(d.options.map((o) => o.id), ["new", "manual"]);
+  assert.deepEqual(d.options.map((o) => o.id), ["new", "manual", "mine"]);
   assert.match(d.question, /- revise \(verifier\): The verifier failed head/);
   assert.match(d.question, /- revise \(maintainer\): please rename the flag$/m);
   advance(30_000);
@@ -216,16 +218,124 @@ test("handback: an answered card whose apply failed still stands; no second card
   const [d] = cards(dir);
   decisions.decide(dir, d.id, "new", { by: "alice" });
   const b = impl.readBinding(state, 12);
-  const got = holdForHandback(engine, b, pr(30, 12, H1), b.inbox, T0);
+  const got = await holdForHandback(engine, b, pr(30, 12, H1), b.inbox, T0);
   assert.equal(got.id, d.id);
   assert.equal(decisions.allDecisions(dir).filter(isHandbackCard).length, 1);
 });
 
-test("handback: without a snapshot a PR-bound binding with no consent is held, not started", () => {
+test("handback: without a snapshot a PR-bound binding with no consent is held, not started", async () => {
   const b = { issue: 12, pr: 30, agent: null, history: [], inbox: [] };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-handback-"));
   const e = { dir, state: filesState(dir) };
-  assert.equal(handbackHold(e, null, { refused: [] }, b, undefined, { events: [] }, T0), true);
-  assert.equal(handbackHold(e, null, { refused: [] }, { ...b, pr: null }, undefined, { events: [] }, T0), false, "no PR: nothing to hold");
+  assert.equal(await handbackHold(e, null, { refused: [] }, b, undefined, { events: [] }, T0), true);
+  assert.equal(await handbackHold(e, null, { refused: [] }, { ...b, pr: null }, undefined, { events: [] }, T0), false, "no PR: nothing to hold");
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// The maintainer's own session: the card offers it, the engine checks the agent ID, and binds it as external.
+function ownSetup(t, { primary = false } = {}) {
+  const s = setup(t, { issues: [issue(12), issue(99)], prs: [pr(30, 12, H1)] });
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-own-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const wt = path.join(root, "wt12");
+  const other = path.join(root, "elsewhere");
+  fs.mkdirSync(wt);
+  fs.mkdirSync(other);
+  const list = primary
+    ? `worktree ${root}\nHEAD a\nbranch refs/heads/agent/issue-12\n`
+    : `worktree ${root}\nHEAD a\nbranch refs/heads/main\n\nworktree ${wt}\nHEAD b\nbranch refs/heads/agent/issue-12\n`;
+  s.engine.config = { ...config, root };
+  s.engine.git = () => list;
+  post(s.state, "v1", "revise", "verifier", "failed");
+  return { ...s, root, wt, other };
+}
+const own = (mem, extra = {}) => mem.plantAgent({ provider: "claude", model: "opus", ...extra });
+const answerMine = async (s, note) => {
+  const [d] = cards(s.dir);
+  decisions.decide(s.dir, d.id, "mine", { by: "alice", note });
+  s.advance(30_000);
+  return { d, tick: await tick(s.engine) };
+};
+
+test("handback: a valid agent ID in the note binds it as external and the waiting turn goes to it (AC-1)", async (t) => {
+  const s = ownSetup(t);
+  const agent = own(s.mem, { cwd: s.wt });
+  await tick(s.engine);
+  const { d, tick: t2 } = await answerMine(s, agent.agentId);
+  assert.equal(decisions.readDecision(s.dir, d.id).status, "applied");
+  const b = impl.readBinding(s.state, 12);
+  assert.equal(b.agent.agentId, agent.agentId);
+  assert.equal(b.agent.external, true);
+  assert.equal(b.agent.launch, null);
+  assert.deepEqual([b.provider, b.model], ["claude", "opus"]);
+  assert.equal(implementers(s.mem).length, 0, "no new agent");
+  assert.ok(t2.started.some((x) => x.job.role === "implementer"));
+  assert.ok(s.mem.sent.some((m) => m.agentId === agent.agentId && /revise/.test(m.text)), "the turn went to the session");
+});
+
+test("handback: the card suggests the unarchived non-APM agents in the issue's worktree; a suggestion binds it (AC-1, AC-4)", async (t) => {
+  const s = ownSetup(t);
+  const mine = own(s.mem, { cwd: s.wt });
+  own(s.mem, { cwd: s.other });
+  own(s.mem, { cwd: s.wt, archived: true });
+  own(s.mem, { cwd: s.wt, labels: { "apm.run": "r1" } });
+  await tick(s.engine);
+  const [d] = cards(s.dir);
+  assert.deepEqual(d.options.map((o) => o.id), ["new", "manual", "mine", `agent-${mine.agentId}`]);
+  assert.deepEqual(d.context.suggestions.map((x) => x.agentId), [mine.agentId]);
+  decisions.decide(s.dir, d.id, `agent-${mine.agentId}`, { by: "alice" });
+  s.advance(30_000);
+  await tick(s.engine);
+  assert.equal(impl.readBinding(s.state, 12).agent.agentId, mine.agentId);
+});
+
+test("handback: a failing agent list leaves the card with new, manual and mine (AC-4)", async (t) => {
+  const s = ownSetup(t);
+  s.mem.list = () => {
+    throw new Error("down");
+  };
+  await tick(s.engine);
+  assert.deepEqual(cards(s.dir)[0].options.map((o) => o.id), ["new", "manual", "mine"]);
+});
+
+test("handback: each invalid agent binds nothing, reopens the card with the reason, and the panel shows it (AC-2)", async (t) => {
+  const s = ownSetup(t);
+  const archived = own(s.mem, { cwd: s.wt, archived: true });
+  const outside = own(s.mem, { cwd: path.dirname(s.root) });
+  const foreign = own(s.mem, { cwd: s.wt, provider: "codex" });
+  const apmLabel = own(s.mem, { cwd: s.wt, labels: { "apm.run": "r1" } });
+  const apmMeta = own(s.mem, { cwd: s.wt, metadata: { "apm.run": "r1" } });
+  const taken = own(s.mem, { cwd: s.wt });
+  impl.bindAgent(s.state, 99, { agent: { kind: "memory", agentId: taken.agentId }, provider: "claude", model: null }, "create", T0);
+  await tick(s.engine);
+  const cases = [
+    ["mem-nope", /not found/], [archived.agentId, /archived/], [outside.agentId, /outside this repository/], [foreign.agentId, /does not use for implementers/],
+    [apmLabel.agentId, /started by APM/], [apmMeta.agentId, /started by APM/], [taken.agentId, /already the implementer of #99/],
+  ];
+  for (const [id, reason] of cases) {
+    const { d } = await answerMine(s, id);
+    const now = decisions.readDecision(s.dir, d.id);
+    assert.equal(now.status, "open", id);
+    assert.match(now.voided.reason, reason, id);
+    assert.equal(impl.readBinding(s.state, 12).agent?.agentId ?? null, null, "nothing bound");
+    const shown = panelState({ config: s.engine.config, dir: s.dir, now: T0 }).decisions.find((x) => x.id === d.id);
+    assert.match(shown.question, /\nLast answer refused: /);
+    assert.match(shown.question, reason);
+  }
+});
+
+test("handback: a bound external session in the primary checkout or a foreign folder gets no turn (AC-3)", async (t) => {
+  for (const primary of [true, false]) {
+    const s = ownSetup(t, { primary });
+    // Inside the repository, so the card takes it; but not the issue's linked worktree, so the turn is refused.
+    const agent = own(s.mem, { cwd: primary ? s.root : s.other });
+    await tick(s.engine);
+    await answerMine(s, agent.agentId);
+    const b = impl.readBinding(s.state, 12);
+    assert.equal(b.agent.agentId, agent.agentId);
+    assert.ok(b.stall, `stalled (primary: ${primary})`);
+    assert.match(b.stall.reason, primary ? /primary checkout/ : /not the issue's linked worktree/);
+    assert.deepEqual(s.mem.sent, [], "no turn was sent");
+    assert.equal(readStalls(filesState(s.dir))[0].sessionGone, true, "the stall offers a new session");
+  }
 });

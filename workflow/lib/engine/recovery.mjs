@@ -15,6 +15,7 @@ import { retargetReviewer, reviewerHeadOf } from "./reviews.mjs";
 import { readQueue, samePath } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { stopAgent } from "./stop.mjs";
+import { defaultGit, externalUnusable } from "./worktrees.mjs";
 
 const EXPLICIT_QUOTA = [
   /\b(?:insufficient_quota|exceeded_current_quota_error|billing_hard_limit_reached)\b/i,
@@ -665,7 +666,9 @@ export async function liveSession(engine, b, backend) {
     if (!branch) return { why: `its worktree ${b.worktree} is not on a branch (or is gone)` };
     if (branch !== want && branch !== want.replace(/\//g, "-")) return { why: `its worktree is on branch ${branch}, not ${want}` };
   }
-  return { agent };
+  // A session APM did not create takes a turn only in the issue's own linked worktree, where its folder is today.
+  const foreign = b.agent.external === true ? externalUnusable(engine.git ?? defaultGit, engine.config.root, engine.config.branchPrefix, b.issue, agent.handle?.cwd) : null;
+  return foreign ? { why: foreign } : { agent };
 }
 
 // Switches a live agent to the run's permission mode (the role policy changed since the agent started). Never to a
