@@ -227,7 +227,7 @@ async function main(args) {
     const report = handoverReport(runs, readEvents(state, { kind: "merged", since: start }), sample.rows, { since: start, now });
     report.usage = { excludedTurns: sample.rows.filter((r) => r.excluded).length, invalidLines: sample.errors.invalidLines };
     if (values.json) return console.log(JSON.stringify(report, null, 2));
-    console.log(`Handover and prompt layout experiments · ${report.asOf} · ${report.followUpDays}-day follow-up per issue`);
+    console.log(`Handover and prompt layout experiments · ${report.asOf} · ${report.followUpHours}-hour follow-up per issue`);
     const pair = (m, med) => `${m?.toFixed(0) ?? "—"} / ${med?.toFixed(0) ?? "—"}`;
     const displayBands = (arms) => {
       const rows = {};
