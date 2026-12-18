@@ -10,7 +10,7 @@ import {
   ago, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention,
   MERGE_STAGE, mergePanelRows, mergeMeta, mergeStepText, mergeTitle, shortSha, supervisorStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
   eventText, type RunDetail,
-  runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
+  holdRelease, holdWho, splitHolds, runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { answered } from "./answered";
 import { useEngineWaits } from "./RepoEngines";
@@ -889,27 +889,44 @@ function Runtime({ repo, entries: serverEntries, error, a }: { repo: string; ent
   useSyncExternalStore(answered.subscribe, answered.version);
   useEffect(() => { if (serverEntries) answered.settleRuntime(repo, serverEntries, error); }, [repo, serverEntries, error]);
   if (!serverEntries) return <View style={{ gap: space[2] }}><Title text="Runtime" /><Skeleton h={88} r={radius.panel} /></View>;
-  const entries = answered.overlayRuntime(repo, serverEntries);
+  const all = answered.overlayRuntime(repo, serverEntries);
+  const { holds, rest: entries } = splitHolds(all);
+  const actions = (e: RuntimeEntry) => (
+    <>
+      {typeof e.until === "string" ? <Btn kind="quiet" label="+1 h" a11y={`Extend ${runtimeWhat(e)} by an hour`} disabled={!!a.busy} onPress={() => { const to = new Date(Date.parse(e.until as string) + 3600_000).toISOString(); const id = answered.extend(repo, e.id, to); void a.act(e.id, () => extend({ repo, id: e.id, for: to }), undefined, () => answered.drop(id)); }} /> : null}
+      <Btn kind="quiet" label={runtimeAction(e)} a11y={`${runtimeAction(e)}: ${runtimeWhat(e)}`} disabled={!!a.busy}
+        onPress={() => { const id = answered.release(repo, e.id); void a.act(e.id, () => release({ repo, id: e.id }), undefined, () => answered.drop(id)); }} />
+    </>
+  );
   return (
-    <View style={{ gap: space[2] }}>
-      <Title text="Runtime" count={entries.filter((e) => !e.expired).length} />
-      {error ? <InlineError text={error} /> : null}
-      {!entries.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No pauses, holds, deferrals, rules or overrides.</Text> : (
-        <Group>
-          {entries.map((e, i) => (
-            <Row key={e.id} first={i === 0} icon={e.kind === "override" ? "SlidersHorizontal" : "Pause"} iconColor={e.kind === "override" && !e.expired ? c.statusWarning : undefined}
-              title={runtimeWhat(e)} strike={e.expired} tag={e.kind}
-              meta={[e.reason, e.expired ? "expired" : untilText(e.until, now), `by ${e.by}`].filter(Boolean).join(" · ")}
-              right={e.expired ? undefined : (
-                <>
-                  {typeof e.until === "string" ? <Btn kind="quiet" label="+1 h" a11y={`Extend ${runtimeWhat(e)} by an hour`} disabled={!!a.busy} onPress={() => { const to = new Date(Date.parse(e.until as string) + 3600_000).toISOString(); const id = answered.extend(repo, e.id, to); void a.act(e.id, () => extend({ repo, id: e.id, for: to }), undefined, () => answered.drop(id)); }} /> : null}
-                  <Btn kind="quiet" label={runtimeAction(e)} a11y={`${runtimeAction(e)}: ${runtimeWhat(e)}`} disabled={!!a.busy}
-                    onPress={() => { const id = answered.release(repo, e.id); void a.act(e.id, () => release({ repo, id: e.id }), undefined, () => answered.drop(id)); }} />
-                </>
-              )} />
-          ))}
-        </Group>
-      )}
+    <View style={{ gap: space[4] }}>
+      {holds.length ? (
+        <View style={{ gap: space[2] }}>
+          <Title text="Holds" count={holds.length} />
+          <Group>
+            {holds.map((e, i) => (
+              <Row key={e.id} first={i === 0} icon="Pause" title={[runtimeWhat(e), e.title].filter(Boolean).join(" · ")}
+                meta={[e.reason, holdWho(e)].filter(Boolean).join(" · ")} right={actions(e)}>
+                <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{holdRelease(e, now)}</Text>
+              </Row>
+            ))}
+          </Group>
+        </View>
+      ) : null}
+      <View style={{ gap: space[2] }}>
+        <Title text="Runtime" count={entries.filter((e) => !e.expired).length} />
+        {error ? <InlineError text={error} /> : null}
+        {!entries.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{holds.length ? "No pauses, deferrals, rules or overrides." : "No pauses, holds, deferrals, rules or overrides."}</Text> : (
+          <Group>
+            {entries.map((e, i) => (
+              <Row key={e.id} first={i === 0} icon={e.kind === "override" ? "SlidersHorizontal" : "Pause"} iconColor={e.kind === "override" && !e.expired ? c.statusWarning : undefined}
+                title={runtimeWhat(e)} strike={e.expired} tag={e.kind}
+                meta={[e.reason, e.expired ? "expired" : untilText(e.until, now), `by ${e.by}`].filter(Boolean).join(" · ")}
+                right={e.expired ? undefined : actions(e)} />
+            ))}
+          </Group>
+        )}
+      </View>
     </View>
   );
 }
