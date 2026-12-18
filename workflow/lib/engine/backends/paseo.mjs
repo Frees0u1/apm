@@ -112,6 +112,8 @@ export function finalTurn(entries = []) {
   return { id, text: said.slice(from).map((e) => e.item.text).join("\n\n"), at: said.at(-1).timestamp ?? null };
 }
 
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 // The skills a run loaded, from timeline entries ({ item, timestamp }): a `Skill` tool call (Claude, CodeBuddy; the name is
 // in the call's input, whose key differs by provider build) or a read of `<skillsDir>/<name>/SKILL.md` (agy). Entries
 // before `since` are ignored. One result per name, the first load. [{ name, via, at }].
@@ -124,6 +126,8 @@ export function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
     if (item?.type !== "tool_call") continue;
     const at = e.timestamp ?? null;
     if (Number.isFinite(from) && at && Date.parse(at) < from) continue;
+    // A call that failed or was canceled (a wrong name, a denied rule) loaded nothing.
+    if (item.status === "failed" || item.status === "canceled") continue;
     let name = null;
     let via = null;
     if (/^skill$/i.test(item.name ?? "")) {
@@ -139,6 +143,19 @@ export function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
       if (m && dirs.some((d) => file.startsWith(`${d}/`))) {
         name = m[1];
         via = "skill-file";
+      }
+    } else if (item.detail?.type === "shell" && typeof item.detail.command === "string") {
+      // A shell load (Codex: `sed -n 1,200p <skillsDir>/<name>/SKILL.md`): the command names the file. A project folder
+      // may be written relative to the worktree, so a path is matched by its tail below the folder's last two parts.
+      const cmd = item.detail.command.replace(/\\/g, "/");
+      for (const d of dirs) {
+        const tail = d.split("/").slice(-2).join("/");
+        const m = new RegExp(`(?:^|[\\s"'=])(?:${escapeRe(d)}|\\.?/?${escapeRe(tail)})/([^/\\s"']+)/SKILL\\.md\\b`).exec(cmd);
+        if (m) {
+          name = m[1];
+          via = "skill-file";
+          break;
+        }
       }
     }
     if (name && !found.has(name)) found.set(name, { name, via, at });

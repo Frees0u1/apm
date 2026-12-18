@@ -715,12 +715,22 @@ test("paseo skillsLoaded: a Skill call and an agy SKILL.md read are loads; older
     { turnId: "t1", item: { type: "tool_call", name: "Read", detail: { type: "read", filePath: "/repo/README.md" } }, timestamp: "2026-12-06T10:00:04Z" },
     { turnId: "t1", item: { type: "tool_call", name: "Skill", detail: { type: "unknown", input: { skill: "apm-work-issue" } } }, timestamp: "2026-12-06T10:00:05Z" },
   ];
+  entries.push(
+    { turnId: "t1", item: { type: "tool_call", name: "Skill", status: "failed", detail: { type: "unknown", input: { skill: "wrong-name" } } }, timestamp: "2026-12-06T10:00:06Z" },
+    { turnId: "t1", item: { type: "tool_call", name: "Skill", status: "canceled", detail: { type: "unknown", input: { skill: "denied-skill" } } }, timestamp: "2026-12-06T10:00:07Z" },
+    { turnId: "t1", item: { type: "tool_call", name: "Read", status: "failed", detail: { type: "read", filePath: "/repo/.agents/skills/missing/SKILL.md" } }, timestamp: "2026-12-06T10:00:08Z" },
+    { turnId: "t1", item: { type: "tool_call", name: "Bash", status: "completed", detail: { type: "shell", command: "sed -n 1,200p .agents/skills/codex-skill/SKILL.md" } }, timestamp: "2026-12-06T10:00:09Z" },
+    { turnId: "t1", item: { type: "tool_call", name: "Bash", status: "completed", detail: { type: "shell", command: "cat /home/u/.gemini/config/skills/abs-skill/SKILL.md" } }, timestamp: "2026-12-06T10:00:10Z" },
+    { turnId: "t1", item: { type: "tool_call", name: "Bash", status: "completed", detail: { type: "shell", command: "cat /elsewhere/skills/other/SKILL.md; ls .agents/skills" } }, timestamp: "2026-12-06T10:00:11Z" },
+  );
   const api = fakeApi({ agents: [{ id: "a1", labels: {}, status: "idle", pendingPermissions: [] }] });
   api.setTimeline("a1", entries);
   const got = await paseoBackend(api).skillsLoaded({ agentId: "a1" }, { since: "2026-12-06T10:00:00Z", skillsDirs: dirs });
   assert.deepEqual(got.skills, [
     { name: "apm-work-issue", via: "skill-tool", at: "2026-12-06T10:00:01Z" },
     { name: "asd-ste100", via: "skill-file", at: "2026-12-06T10:00:02Z" },
+    { name: "codex-skill", via: "skill-file", at: "2026-12-06T10:00:09Z" },
+    { name: "abs-skill", via: "skill-file", at: "2026-12-06T10:00:10Z" },
   ]);
   assert.equal(got.truncated, false);
 });
