@@ -265,7 +265,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           <FocusPrContext.Provider value={focusValue}>
           <OpenNeedsContext.Provider value={needsValue}>
           <Animated.View style={[{ flex: 1 }, enter]}>
-          {panel === "settings" ? <SettingsView data={data} onRetry={retry} repo={repo} />
+          {panel === "settings" ? <SettingsView data={data} onRetry={retry} repo={repo} onStats={() => guard(() => { setView("stats"); closeSettings(); })} />
             // The page of one repository: a switch remounts it, and the guard has asked about its edits before that.
             : panel === "apm-config" ? <ApmConfigPage key={repo} repo={repo} onBack={() => guard(closeSettings)} onDirty={reportDirty} />
             // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
@@ -1381,7 +1381,7 @@ type Field = (typeof FIELDS)[number];
 
 // Settings (docs/design.md 9.1): the host's preferences, saved together. What belongs to one repository lives with it: the
 // checkout in Stats, the run configuration on the APM configuration page.
-function SettingsView({ data, onRetry, repo }: { data: ConfigData; onRetry(): void; repo: string }) {
+function SettingsView({ data, onRetry, repo, onStats }: { data: ConfigData; onRetry(): void; repo: string; onStats(): void }) {
   const { c, compact } = useUi();
   const pad = compact ? space[3] : space[6];
   // About (docs/design.md 2.4.2) replaces the panes while open; they stay mounted, so a draft survives.
@@ -1391,7 +1391,7 @@ function SettingsView({ data, onRetry, repo }: { data: ConfigData; onRetry(): vo
   const away = about || live;
   return (
     <View style={{ flex: 1 }}>
-      {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} /></View> : null}
+      {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} /></View> : null}
       {live ? <View style={{ flex: 1 }}><LiveUpdatesFlow data={data} pad={pad} onBack={() => setLive(false)} /></View> : null}
       <View style={{ flex: away ? 0 : 1, display: away ? "none" : "flex" }}>
       <View style={{ width: "100%", maxWidth: 760 + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
