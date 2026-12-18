@@ -30,8 +30,7 @@ Requirements and host settings:
 2. Open the board and select one or more repositories.
 3. Open the gear menu to configure host settings stored by Paseo:
    - **Repositories**: lanes shown on both boards, in order.
-   - **Account**: logged-in `gh` account to act as (empty uses the active account).
-   - **gh path**: `gh` command name or full path.
+   - **GitHub**: the board acts as the detected `gh` account. An **Account** choice appears only with several signed-in accounts. **Advanced** holds the `gh` path (command name or full path).
    - **Requests**: drafting agent and model (providers without a plan or ask-first mode cannot be chosen).
 
 Repository workflow settings come from `.github/apm.example.yml` on each repository's default branch, read through the GitHub API and cached for one minute. See [Configuration](docs/configuration.md) and the [config spec](workflow/spec/config.md) for all keys (`labels`, `board.blockedTemplate`, `board.unblockTo`, `approveCommand`, `board.verdictPattern`, and `intake.*`). Repositories without the file use defaults; invalid values fall back to defaults and show a board error.

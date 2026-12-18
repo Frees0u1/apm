@@ -5,14 +5,14 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  acceptDesign, agentStats, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  acceptDesign, agentStats, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
-import { cachedLogin, checkRepo, gh, whoami as ghWhoami } from "./server/gh";
+import { cachedLogin, checkRepo, gh, listAccounts, whoami as ghWhoami } from "./server/gh";
 import { allWorkflows, clearWorkflowCache, repoWorkflow } from "./server/workflow";
 import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
 import { loadImages, saveImages } from "./server/images";
@@ -291,6 +291,11 @@ export default function contribute(server: PluginServerContext) {
       const message = (e as Error).message;
       return { user: null, error: message === GH_SIGNED_OUT ? null : message };
     }
+  });
+  // Read-only list of the signed-in gh accounts (login and active only); `ghPath` tests a path before it is saved.
+  server.handle(ghAccounts, async ({ ghPath }) => {
+    const path = ghPath ?? (await readSettings()).ghPath;
+    return listAccounts(path, async () => (await gh(["api", "user", "--jq", ".login"], undefined, { ghUser: "", ghPath: path })).trim() || null);
   });
   // Every repository must exist and be readable with this gh login before the settings are saved.
   server.handle(checkRepos, async ({ repos, ghUser, ghPath }) => {

@@ -402,6 +402,17 @@ export const listRepos = defineRpc({ name: "apm.repos", input: z.object({}), out
 
 // The signed-in gh login; user null with no error means "gh is not signed in".
 export const whoami = defineRpc({ name: "apm.whoami", input: z.object({}), output: z.object({ user: z.string().nullable(), error: z.string().nullable() }) });
+// The gh accounts signed in to github.com, for the account choice in Settings → Board → GitHub. Read-only: only the login and which one is
+// active, never a token. `ghPath` tests a path before it is saved. json false: this gh cannot list accounts as JSON, so `accounts` holds
+// only the detected login. missing: no gh at that path.
+export const ghAccountsResult = z.object({
+  accounts: z.array(z.object({ login: z.string(), active: z.boolean() })),
+  json: z.boolean(),
+  missing: z.boolean(),
+  error: z.string().nullable(),
+});
+export type GhAccountsResult = z.infer<typeof ghAccountsResult>;
+export const ghAccounts = defineRpc({ name: "apm.gh.accounts", input: z.object({ ghPath: z.string().min(1).optional() }), output: ghAccountsResult });
 // Checked before the settings are saved: repositories this gh login cannot read.
 export const checkRepos = defineRpc({
   name: "apm.repos.check",

@@ -44,7 +44,7 @@ Chosen on #286 by the maintainer: the prototype in `docs/design/redesign.html` (
 | Reviews | The "Needs you" cards, then the "To review" section with its filled Review buttons | "Agents revising", then "Merging" with the merge queue summary line; rows show agent, checks, verifier, updated, one action |
 | APM | The Merge queue, then Runs with its filter (Active, Needs attention, All) in the main column (the breathing ring only while running) | Engine (with the Supervisor mode switch), Capacity and Providers in the side column |
 | Stats | The four KPI tiles, values in the display role | The window switch (7 days, 30 days, All time), then the by-agent table |
-| Settings | The Board / APM pane switch at the top | Sections with one row per setting (Board: GitHub with Account and gh path, Sidebar, Requests, Webhook, Stats, Workflow; the prototype draws the first three); **Discard** and **Save** stay disabled until something changes |
+| Settings | The Board / APM pane switch at the top | Sections with one row per setting (Board: GitHub with an Account choice only when there is one and gh path under Advanced, Sidebar, Requests, Webhook, Stats, Workflow; the prototype draws the first three); **Discard** and **Save** stay disabled until something changes |
 | New request | The one text field ("Say what you need, in your own words."), focused when the sheet opens | Repository, drafting agent, images; **Draft** is the sheet's only accent button. The preview sheet that follows holds **Confirm & file** (chosen on #294, option A; the prototype skips the preview and files at once) |
 
 **Corners and elevation.** There are four radii: control 6 (buttons, inputs), card 8 (cards, slots, alerts), panel 12 (panels, KPI tiles, settings groups, the wide sheet) and pill (full: tags, chips, the engine badge). On compact the sheet rises from the bottom with a 16 top radius. Columns have no fill and sit on the canvas. The canvas is `surface2` in light themes and `surface0` in dark ones, and cards sit one step up (`surface0` in light, `surface1` in dark). One lift shadow marks hover, drag, sheets and toasts (1.1). A pressed button scales to .97, hover moves one surface step, and focus draws a 2 px ring.
@@ -85,7 +85,7 @@ Exits use `cubic-bezier(0.55, 0, 1, 0.45)` and take 60–70% of the entry time. 
 | Reviews | Follows the board: the **Needs you** cards lead, then To review, Agents revising and Merging, and Merging shows the queue summary line. |
 | APM | Follows the board: Merge queue and Runs (with its filter) in the main column; Engine, Capacity and Providers in the side column. The "Waits on you" panel goes out. |
 | Tasks header | Follows the board: a secondary (outlined) **New request**, a refresh control and a repository group header. The Filter and Sort buttons and the accent New request go out. |
-| Settings, Board pane | Follows the board: Account, gh path and Sidebar, and a **Discard** and **Save** footer. The prototype's Webhook and Workflow sections go out; the board's Webhook, Stats and Workflow groups are not drawn. |
+| Settings, Board pane | Follows the board: GitHub (Account only with a choice, gh path under Advanced) and Sidebar, and a **Discard** and **Save** footer. The prototype's Webhook and Workflow sections go out; the board's Webhook, Stats and Workflow groups are not drawn. |
 
 Filter, Sort and an accent New request would be new product work; each needs its own issue.
 
@@ -512,15 +512,17 @@ The Board pane is one quiet column, in this order. The prototype is `docs/design
 3. **Notifications**: one `Switch` (stored as `webhook.notify`; the same form state as before).
 4. **Default drafting agent**: Agent and Model. **Automatic** is the first choice in the sheet; it stores an empty provider and an empty model, and the server then ranks the usable providers and tries each (`server/intake.ts`). While Automatic is selected the row reads "Automatic" and the Model row reads "Chosen with the agent"; no model choice can pin a provider. The choice shows without waiting for the provider list; a failed list leaves Automatic usable.
 5. **Live updates**: one row with the state in words (`Off`, `Set up`, `Waiting for first delivery`, `Receiving`, `Needs repair`) and one button (**Set up**, **Repair** or **Manage**) that opens the Live updates flow. Notifications says `Needs live updates` while the flow's switch is off.
-6. Rows that stay until the child that moves them (unchanged): **GitHub** (Signed in as, Account, gh path), **Agent statistics** (a checkout path per repository).
+6. **GitHub** (#935, `client/GitHubFlow.tsx`): `Signed in as <login> via gh` and, only when there is a choice, an **Account** row; **Advanced** folds the gh path. See the GitHub flow below.
+7. Rows that stay until the child that moves them (unchanged): **Agent statistics** (a checkout path per repository).
 
 **Live updates flow** (#934, `client/LiveUpdates.tsx`) opens from the Live updates row and returns with **Settings** (Back), like About; the Board form stays mounted, so its draft survives. It has an on/off switch and four steps in `SettingGroup` cards: **1 · Reach this machine** (Payload URL; a bare host shows the error and **Add the path**; `checkPayloadUrl`, `shared/contracts.ts`), **2 · Secret** (Generate or Replace with one confirmation, Copy), **3 · GitHub webhook** (one **Copy command** per repository with the destination URL beside it, off until the saved URL and secret exist and nothing is unsaved) and **4 · First delivery** (the state and the age of the last delivery; the 401 repair repeats the secret buttons, a listener error offers **Change port**). **Advanced** folds Listen address, Port and Path (the Public URL is step 1 only; the prototype lists it in Advanced, the issue puts it in step 1). Its own **Discard** and **Save** sit in a footer; Save writes only the webhook keys other than `notify` onto the stored settings (`withLiveUpdates`), and a save error shows beside it. Phone: the same single column.
 
 **About** opens from the `About` button beside the heading, one step, and returns with **Settings** (Back). The Board form stays mounted while About is open, so unsaved changes survive. About is read-only and shows, per repository, the eight Workflow rows: File (with Open), States, Unblock to, Approve own PRs with, Verdict pattern, Issue formats, New requests land in, Issue language. It has its own loading (three bars), error (inline alert with Retry) and empty (no repository) states.
 
+**GitHub flow** (#935, `client/GitHubFlow.tsx`, state in `client/github-flow.ts`): the accounts come from the read-only `apm.gh.accounts` RPC (login and active only, never a token). One account shows only "Signed in as"; two or more accounts, or a saved account that is no longer signed in, add an **Account** row that opens a sheet (`PickRow`, the active account marked, **Use the active gh account** first, a signed-out saved account kept as the selected row with an error beside it). Signed out shows `gh auth login` with Copy and Check again. `gh` missing shows the install hint, **Path to gh** and Check again. A `gh` without JSON output shows a typed login. **Advanced** always holds **gh path**. Save checks the account and path against the repositories; a refusal shows beside the choice.
+
 Designed here, built in the child issues (frames on the Settings flows page; all with loading, error and empty states where they have them):
 
-- **GitHub flow** (#935): one account, several accounts (an Account picker, with "Use the active gh account"), signed out (`gh auth login` with Copy and Check again), `gh` missing (install command, gh path, Check again).
 - **Stats checkout override** (#936): found (path and source, Override), override with an error ("Not a checkout of owner/name"), not found (Choose folder).
 - **APM configuration page** (#936): opened from Settings with a Back control; Profile, Values and Overrides as in 9.4, with loading, load-failed and no-profile states.
 
@@ -533,8 +535,8 @@ Designed here, built in the child issues (frames on the Settings flows page; all
 | Notifications | Get a notification on a live update | Settings, own group | stays (#934) |
 | Live updates | See the state; set up, repair or manage | Live updates row | stays as one row that opens the flow (#934) |
 | Drafting agent, Model | Pick who drafts requests, or Automatic | Requests group | Settings, "Default drafting agent" (this issue) |
-| Account | Use a second `gh` login | GitHub group | GitHub flow, #935 |
-| gh path | Point at a `gh` outside PATH | GitHub group | GitHub flow, #935 |
+| Account | Use a second `gh` login | GitHub group | Account choice, only with a choice (#935, done) |
+| gh path | Point at a `gh` outside PATH | GitHub group | Advanced, and the `gh` missing repair step (#935, done) |
 | Live updates switch, Listen address, Port, Path, Payload URL | Receive GitHub events on this host | moved from Settings (#934) | Live updates flow |
 | Secret, Generate or replace, Keep, Copy, Copy command | Sign and register the webhook | moved from Settings (#934) | Live updates flow |
 | Checkout path | Say where the repository is checked out for statistics | Agent statistics | Stats override, #936 |

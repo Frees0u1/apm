@@ -215,7 +215,15 @@ export const GROUPS = [
     view: "Settings", file: "Screen.tsx", component: "SettingsView",
     controls: [["Pane tabs", "Settings pane"], ["Open About", "Open About"]],
   },
-  { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Account", "Account"], ["gh path", "gh path"], ["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
+  { view: "Board settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
+  {
+    view: "GitHub settings", file: "GitHubFlow.tsx", component: "GitHubGroup", sheets: [["Account sheet", "GitHub account"]],
+    controls: [
+      ["Choose account", "Choose the GitHub account"], ["Typed account", "Account"], ["Use the active account", "Use the active gh account"], ["Account choice", "{a.login}"],
+      ["Path to gh (repair step and Advanced)", "{label}"], ["Check again", "Check again for gh"], ["Show or hide Advanced", "{showAdvanced ? \"Hide gh Advanced\" : \"Show gh Advanced\"}"],
+      ["Check path", "Check this gh path"],
+    ],
+  },
   { view: "Live updates row", file: "LiveUpdates.tsx", component: "LiveUpdatesRow", controls: [["Set up, repair or manage", "{`${action} live updates`}"]] },
   {
     view: "Live updates flow", file: "LiveUpdates.tsx", component: "LiveUpdatesFlow",
