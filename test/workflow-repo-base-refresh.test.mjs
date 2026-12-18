@@ -1,0 +1,112 @@
+// refreshRepoBase: the maintainer commands (migrate --apply, resume) move the recorded base of the repository config
+// to the default branch's tip. The origin is a local bare repository (the github.com address is redirected to it), so
+// nothing reaches the network.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { configStore, EXAMPLE_PATH } from "../workflow/lib/config.mjs";
+import { resume } from "../workflow/lib/config/commands.mjs";
+import { stateDirOf } from "../workflow/lib/config/paths.mjs";
+import { readRepoBase, refreshRepoBase, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
+import { explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
+
+const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+const BASE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]");
+const withNotify = (v) => BASE.replace("notify: []", `notify: [${v}]`);
+const tmp = (t) => {
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-base-refresh-")));
+  t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  return d;
+};
+
+// A primary checkout whose origin has one commit past the recorded one. `tip()` returns the origin's newest commit.
+function fixture(t) {
+  const root = tmp(t);
+  git(root, "init", "-q", "-b", "main");
+  // The origin's path ends in <owner>/<name>, so the repository's slug (read from the remote URL) is acme/<name>.
+  const slug = `acme/${path.basename(root)}`;
+  const origin = path.join(tmp(t), slug);
+  fs.mkdirSync(origin, { recursive: true });
+  git(origin, "init", "-q", "--bare", "-b", "main");
+  git(root, "remote", "add", "origin", origin);
+  const push = (text) => {
+    fs.mkdirSync(path.join(root, ".github"), { recursive: true });
+    fs.writeFileSync(path.join(root, EXAMPLE_PATH), text);
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "c");
+    git(root, "push", "-q", "origin", "main");
+    return git(root, "rev-parse", "HEAD");
+  };
+  const old = push(BASE);
+  const dir = stateDirOf(slug);
+  writeRepoBase(dir, { branch: "main", sha: old });
+  useLocalProfile(root, { text: "report: {language: en}\n" });
+  return { root, dir, old, push, gh: { defaultBranch: () => "main" } };
+}
+
+test("AC-1, AC-5: the refresh records the fetched tip, and the primary checkout reads the config from it", (t) => {
+  const fx = fixture(t);
+  const tip = fx.push(withNotify("renamed"));
+  git(fx.root, "reset", "-q", "--hard", fx.old); // the working tree is behind, as in a primary checkout
+  const before = resolveConfig(configStore(fx.root), { includeKit: false, runtime: false });
+  assert.deepEqual(before.config.notify, [], "the old record still names the old commit");
+  const r = refreshRepoBase(fx.root, fx.dir, { gh: fx.gh });
+  assert.deepEqual(r, { branch: "main", sha: tip });
+  assert.deepEqual(readRepoBase(fx.dir), { branch: "main", sha: tip });
+  const after = resolveConfig(configStore(fx.root), { includeKit: false, runtime: false });
+  assert.deepEqual(after.config.notify, ["renamed"]);
+  assert.match(explain(after, "notify").chain.at(-1).file, new RegExp(`^origin/main@${tip.slice(0, 12)}:`));
+});
+
+test("AC-1: a ref moved in the checkout is not recorded, and a failed fetch keeps the previous record", (t) => {
+  const fx = fixture(t);
+  const forged = (() => {
+    fs.writeFileSync(path.join(fx.root, EXAMPLE_PATH), withNotify("forged"));
+    git(fx.root, "commit", "-qam", "local only");
+    return git(fx.root, "rev-parse", "HEAD");
+  })();
+  git(fx.root, "update-ref", "refs/remotes/origin/main", forged);
+  assert.equal(refreshRepoBase(fx.root, fx.dir, { gh: fx.gh }).sha, fx.old, "the fetched tip, not the moved ref");
+  git(fx.root, "remote", "set-url", "origin", path.join(fx.root, "no-such-origin"));
+  const r = refreshRepoBase(fx.root, fx.dir, { gh: fx.gh });
+  assert.ok(r.error, "the fetch failed");
+  assert.equal(readRepoBase(fx.dir).sha, fx.old);
+});
+
+test("AC-1: a tag named like the branch is not recorded, and FETCH_HEAD (shared with the engine) is not read", (t) => {
+  const fx = fixture(t);
+  const tip = fx.push(withNotify("renamed"));
+  fs.writeFileSync(path.join(fx.root, EXAMPLE_PATH), withNotify("forged"));
+  git(fx.root, "commit", "-qam", "agent commit");
+  git(fx.root, "tag", "main");
+  git(fx.root, "push", "-q", "origin", "refs/tags/main");
+  git(fx.root, "tag", "-d", "main");
+  const forged = git(fx.root, "rev-parse", "HEAD");
+  // Another fetch of the same checkout (the engine's PR fetch) leaves its commit in FETCH_HEAD.
+  git(fx.root, "fetch", "-q", "origin", "refs/tags/main");
+  assert.equal(git(fx.root, "rev-parse", "FETCH_HEAD"), forged);
+  assert.equal(refreshRepoBase(fx.root, fx.dir, { gh: fx.gh }).sha, tip);
+  assert.equal(readRepoBase(fx.dir).sha, tip);
+});
+
+test("AC-3: a dispatch-wide resume refreshes the record, a provider resume does not, a failure only warns", (t) => {
+  const fx = fixture(t);
+  const store = configStore(fx.root);
+  const tip = fx.push(withNotify("renamed"));
+  store.addRuntime({ kind: "pause", provider: "agy", by: "alice" });
+  const viaProvider = resume(store, { provider: "agy", by: "alice", refresh: () => refreshRepoBase(fx.root, fx.dir, { gh: fx.gh }) });
+  assert.equal(readRepoBase(fx.dir).sha, fx.old);
+  assert.doesNotMatch(viaProvider.out, /recorded/);
+  store.addRuntime({ kind: "pause", by: "alice" });
+  const all = resume(store, { by: "alice", refresh: () => refreshRepoBase(fx.root, fx.dir, { gh: fx.gh }) });
+  assert.equal(readRepoBase(fx.dir).sha, tip);
+  assert.match(all.out, new RegExp(`resumed: dispatch\\nrecorded origin/main@${tip.slice(0, 12)}`));
+  store.addRuntime({ kind: "pause", by: "alice" });
+  const failing = resume(store, { by: "alice", refresh: () => ({ error: "unreachable" }) });
+  assert.match(failing.out, /resumed: dispatch\nwarning: .*unreachable/);
+  assert.equal(store.runtime({ kind: "pause" }).length, 0, "the resume still happened");
+});

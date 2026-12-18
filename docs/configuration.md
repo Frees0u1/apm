@@ -47,7 +47,7 @@ docSkills: {en: asd-ste100, zh-CN: my-zh-writing-skill}
 
 ### Which copy of `.github/apm.example.yml` is read
 
-In the primary checkout, the engine and broker read `.github/apm.example.yml` at the default-branch commit the engine last fetched (recorded in `repo-base.json` in the state directory whenever a planner, reviewer, or verifier checkout is created). A primary checkout that fell behind still runs the current repository config. `apm-flow config explain` shows `origin/main@<sha>:.github/apm.example.yml` as the source.
+In the primary checkout, the engine and broker read `.github/apm.example.yml` at the default-branch commit the engine last fetched (recorded in `repo-base.json` in the state directory whenever a planner, reviewer, or verifier checkout is created, and by `apm-flow migrate --apply` and a dispatch-wide `apm-flow resume`, which fetch the default branch first). A primary checkout that fell behind still runs the current repository config. `apm-flow config explain` shows `origin/main@<sha>:.github/apm.example.yml` as the source.
 
 This reference refreshes when those checkouts start, not on every tick. Linked worktrees, and a primary checkout with no recorded base yet, read their own working-tree file. `apm-flow config check` validates the file in your working tree. `apm-flow doctor` instead checks the recorded copy in a linked worktree too, so a PR that renames a state does not fail it; it warns `config.tree` when the checkout's own file is invalid for the installed `apm-flow`. `apm-flow doctor` warns `repo.checkout` when the primary checkout is on the default branch and behind it; run `git merge --ff-only origin/main` there.
 
