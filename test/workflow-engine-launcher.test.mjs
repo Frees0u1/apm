@@ -369,3 +369,64 @@ test("launcher: build prepares detached checkout before building verifier prompt
   });
   assert.throws(() => failing.build({ role: "verifier", issue: 12, pr: 30 }, { job: {} }, { run: "v-2", targetHead }), /checkout failed/);
 });
+
+function skillRoot(t, names) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-skills-1027-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const n of names) {
+    fs.mkdirSync(path.join(root, ".claude", "skills", n), { recursive: true });
+    fs.writeFileSync(path.join(root, ".claude", "skills", n, "SKILL.md"), "---\nname: x\n---\n");
+  }
+  return root;
+}
+
+test("implementer prompt: the skill line names only configured and installed skills (AC-1)", (t) => {
+  const root = skillRoot(t, ["zz-design-1027", "zz-doc-1027"]);
+  const cfg = { ...config, root, designSkills: { primary: "zz-design-1027", secondary: [] }, docSkills: { en: "zz-doc-1027" } };
+  const build = (c, issueLabels, job, decisionJob = { phase: "implement" }) => createLauncher(c, "/state", { backend: "paseo", branchExists: () => false, snapshot: () => snap({ issues: [{ number: 12, title: "T", body: "", labels: issueLabels.map((name) => ({ name })), items: [], complete: true }] }), checkout: () => "/tmp/c" })
+    .build({ role: "implementer", issue: 12, ...job }, { provider: "claude", job: decisionJob }, { run: "r1" }).prompt;
+  const plain = build(cfg, ["Working"], {});
+  assert.match(plain, /Load before the first edit: for a repository document .* in en, the `zz-doc-1027` skill/);
+  assert.doesNotMatch(plain, /design work,/);
+  const design = build(cfg, ["Working", "Design"], {});
+  assert.match(design, /for design work, the `zz-design-1027` skill; for a repository document/);
+  // A skill that is not installed or not configured gives no line.
+  assert.doesNotMatch(build({ ...cfg, docSkills: { en: "zz-missing-1027" }, designSkills: { primary: "zz-missing-1027" } }, ["Design"], {}), /Load before the first edit/);
+  assert.doesNotMatch(build({ ...cfg, docSkills: {}, designSkills: { primary: "" } }, ["Design"], {}), /Load before the first edit/);
+  // A revise turn of a non-Design issue gives no line; a Design issue's revise turn does.
+  const revise = { pr: 30, phase: "revise", turn: { kind: "revise", events: [] } };
+  assert.doesNotMatch(build(cfg, ["Working"], revise, { phase: "revise" }), /Load before the first edit/);
+  assert.match(build(cfg, ["Working", "Design"], revise, { phase: "revise" }), /Load before the first edit/);
+});
+
+test("promptHashes do not change with configured skills (AC-4)", (t) => {
+  const root = skillRoot(t, ["zz-design-1027", "zz-doc-1027"]);
+  const cfg = { ...config, root, designSkills: { primary: "zz-design-1027", secondary: [] }, docSkills: { en: "zz-doc-1027" } };
+  assert.deepEqual(promptHashes(cfg), promptHashes({ ...config, designSkills: { primary: "", secondary: [] }, docSkills: {} }));
+});
+
+test("verifier prompt: carries the skill check; a failed read still starts the verifier (AC-2)", (t) => {
+  const root = skillRoot(t, ["zz-doc-1027"]);
+  const cfg = { ...config, root, intake: { ...config.intake, language: "en" }, designSkills: { primary: "", secondary: [] }, docSkills: { en: "zz-doc-1027" } };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-verify-skills-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const make = (changedFiles, runsOf) => createLauncher(cfg, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/c", changedFiles, runsOf });
+  const job = { role: "verifier", issue: 12, pr: 30 };
+  const run = { run: "v1" };
+  const seen = [];
+  const withDoc = make((cwd, base, head) => { seen.push([base, head]); return ["docs/workflow.md"]; }, () => [{ run: "i1", provider: "claude", role: "implementer", skills: { skills: [] } }]).build(job, { job }, run).prompt;
+  assert.deepEqual(seen, [["origin/main", "a".repeat(40)]]);
+  assert.match(withDoc, /- Skills: required `zz-doc-1027`; loaded none; missing `zz-doc-1027`\./);
+  const loaded = make(() => ["docs/workflow.md"], () => [{ run: "i1", provider: "claude", role: "implementer", skills: { skills: ["zz-doc-1027"] } }]).build(job, { job }, run).prompt;
+  assert.match(loaded, /loaded `zz-doc-1027`; missing none/);
+  const none = make(() => ["workflow/lib/x.mjs"], () => []).build(job, { job }, run).prompt;
+  assert.match(none, /required none; loaded none; missing none/);
+  const broken = make(() => { throw new Error("no base"); }, () => []).build(job, { job }, run).prompt;
+  assert.match(broken, /Skill check unavailable; run `apm-flow skills check <pr>`/);
+  // With no expected head the detached checkout's HEAD is the commit verified.
+  const heads = [];
+  const noHead = snap();
+  noHead.prs[0].headRefOid = null;
+  createLauncher(cfg, dir, { backend: "paseo", branchExists: () => true, snapshot: () => noHead, checkout: () => "/tmp/c", changedFiles: (c, b, head) => { heads.push(head); return []; }, runsOf: () => [] }).build(job, { job }, run);
+  assert.deepEqual(heads, ["HEAD"]);
+});

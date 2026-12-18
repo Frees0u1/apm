@@ -67,8 +67,8 @@ The board adds one entry to the Paseo sidebar. Settings → **Sidebar** sets its
   - **Decide:** Open decision cards; opens Needs you.
   - **Approve:** PRs that wait only for your approval; opens Reviews.
   - **Running:** Live runs; opens the APM page.
-  - **Today:** Issues opened (circle icon) and PRs merged (merge icon) today; opens Stats.
-  - **New request** (plus icon): The last line. Opens the board with the New request sheet open (see [New request](#new-request)). It shows in every state.
+  - **New request** (plus icon): The left half of the last line. Opens the board with the New request sheet open (see [New request](#new-request)). It shows in every state.
+  - **Today:** The right half of the last line, with no label. Issues opened (circle icon) and PRs merged (merge icon) today; opens Stats. Its tooltip and accessibility label name "today".
 
   A count of zero is gray. The panel shows `…` until the first read arrives. When the read fails or its connection closes, the engine shows `Unavailable` and the counts show `–`. On the desktop, the tooltip of an icon line names its parts.
 

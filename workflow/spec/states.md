@@ -69,8 +69,8 @@ stateDiagram-v2
 | `Backlog` / `Triage` → `Ready` | Maintainer, supervisor, planner | `apm-flow issue-state <n> Ready` or `gh issue edit --add-label Ready --remove-label Backlog,Triage`. |
 | `Backlog` → `Ready` (automatic) | Engine, supervisor | Engine Backlog step (`backlog.promote` event) or `apm-flow promote <n>`, which posts `<!-- apm:promoted -->` (section 1.1). |
 | Any → `Working` | Implementer | Add `Working` and remove all other state labels. A revise turn moves the PR to `Working` as well. |
-| `Working` → `PendingDesign` | Design agent | Update the draft PR description per [design-review.md](design-review.md), post `<!-- apm:design-review -->`, then move issue and PR to `PendingDesign`. |
-| `Working` → `PendingReview` | Implementer | Push the PR head, post `<!-- apm:awaiting-approval -->`, then move issue and PR to `PendingReview` (a revised design draft posts `<!-- apm:design-review -->` and returns to `PendingDesign`). GitHub CI judges on the PR; the engine does not merge a red head. Until handover, the PR stays `Working` and is not listed for review (the board lists it once it carries `Verdict:Pass` on its current head). If the agent dies before handover, the issue stays `Working` and the engine's run timeout recovers it. |
+| `Working` → `PendingDesign` | Design agent | Update the draft PR description per [design-review.md](design-review.md), hand back `design-review` (the engine publisher adds `<!-- apm:design-review -->` to the posted report, then moves issue and PR to `PendingDesign`). |
+| `Working` → `PendingReview` | Implementer | Push the PR head, hand back `awaiting-approval` (the engine publisher adds `<!-- apm:awaiting-approval -->` to the posted report, then moves issue and PR to `PendingReview`; the label moves after the marked comment, so maintainer input made once the label shows counts as new) (a revised design draft hands back `design-review`, gets `<!-- apm:design-review -->` and returns to `PendingDesign`). GitHub CI judges on the PR; the engine does not merge a red head. Until handover, the PR stays `Working` and is not listed for review (the board lists it once it carries `Verdict:Pass` on its current head). If the agent dies before handover, the issue stays `Working` and the engine's run timeout recovers it. |
 | Any → `Blocked` | Engine, maintainer | A worker's `needs-user` or `failed` report keeps the issue's current phase label while its `ask` or `stalled` decision card is open ([engine.md](engine.md#decision-requests)). `Blocked` is set only when the maintainer parks the issue (`work pause`, the `Block (park)` option on an `ask` card, or manually). When blocking manually, post the blocker comment **first** (section 4), swap the issue label, and label any open PR `Blocked`. An unexplained `Blocked` label (no blocker comment, open decision, stall, run, pause, quota cause, or `Manual` label) receives an `ask` card (Unblock to `board.unblockTo`, Reply, or Drop) and is flagged by `apm-flow doctor`. |
 | `PendingReview` → `Ready` / closed | Engine | A maintainer answers a stage card (`accept`, `close`; section 1.3). |
 | `Blocked` → prior state | Engine | After a maintainer answers an unexplained-`Blocked` card, a stand-alone PR merge-refusal card, or a legacy `engineBlocked` `ask` card, `Blocked` returns to the prior state (hand-set `Blocked` or paused work stays) and the worker wakes once. |
@@ -146,8 +146,8 @@ Agent comments begin with one or more **leading marker lines** of the form `<!--
 | Marker | Written by | Phase marker? | Meaning |
 |---|---|---|---|
 | `<!-- apm:plan -->` | Planner (via publisher) | yes | The plan before implementation |
-| `<!-- apm:design-review -->` | Design agent | yes | The draft PR is ready for design review ([design-review.md](design-review.md)) |
-| `<!-- apm:awaiting-approval -->` | Implementer | yes | The PR is ready; approve, comment, or `/reject` |
+| `<!-- apm:design-review -->` | Engine publisher, for an implementer `design-review` report | yes | The draft PR is ready for design review ([design-review.md](design-review.md)) |
+| `<!-- apm:awaiting-approval -->` | Engine publisher, for an implementer `awaiting-approval` report | yes | The PR is ready; approve, comment, or `/reject` |
 | `<!-- apm:needs-user -->` | Implementer, engine | yes | Stuck mid-phase; the next reply resumes that phase |
 | `<!-- apm:done -->` | Engine | yes | Merged and cleaned up ([merge.md](merge.md)) |
 | `<!-- apm:rejected -->` | Maintainer, supervisor | yes | Closed after `/reject` |
@@ -183,7 +183,7 @@ A `/approve` older than the head is stale and ignored. Feedback newer than the n
 
 An approval covers only the exact commit it was given on: the commit GitHub records for an Approve review, or the head commit a `/approve` comment is newer than. An Approve review on an older commit or without a recorded commit is stale (neither approval nor feedback). Code: `userSignal` in [`workflow/lib/protocol.mjs`](../lib/protocol.mjs), and the board's Merging section.
 
-Approval does not carry over to any new head (catch-up merge, CI fix, or review fix). The engine merges only the approved head ([merge.md](merge.md)). After any push, the implementer posts `<!-- apm:awaiting-approval -->` and the PR goes through verification and approval again. An unresolvable conflict ends in `needs-user`.
+Approval does not carry over to any new head (catch-up merge, CI fix, or review fix). The engine merges only the approved head ([merge.md](merge.md)). After any push, the implementer hands back `awaiting-approval`, the engine publisher adds `<!-- apm:awaiting-approval -->` to the posted report, and the PR goes through verification and approval again. An unresolvable conflict ends in `needs-user`.
 
 ### 3.2 Engine signal handling
 
