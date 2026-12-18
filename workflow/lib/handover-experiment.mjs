@@ -8,22 +8,24 @@ const FOLLOW_UP_HOURS = 48;
 const FOLLOW_UP_MS = FOLLOW_UP_HOURS * 36e5;
 
 // The advisory preflight the preflight arm adds to an implementer prompt. Lives here so the version hash covers it.
-export const PREFLIGHT_LINES = (reviewerFindings) => [
+// `skills` (config `skillPreflight`) adds the skill pre-check; off, the lines and their hash stay as they were.
+export const PREFLIGHT_LINES = (reviewerFindings, { skills = false } = {}) => [
   "",
   "Before reporting `awaiting-approval`, run this advisory preflight on the PR you are handing over:",
   "- Run `apm-flow artifacts <pr>` and `apm-flow corrections <pr>` separately. Fix reported omissions in this turn.",
   ...(reviewerFindings ? ["- Use the reviewer findings already read to check that each one has a row in the PR's Reviewer findings table. The corrections command can pass when the table is absent or empty."] : []),
   "- Match the PR's full head SHA to your handover report. Check the latest Self-review entry covers the range from the previous handover, or the whole PR on the first handover, and quotes the actual Must fix, Should fix and Nit verdict.",
   "- Check the required local check commands, results and tested commit SHAs in the PR body against the final handover head. Fix missing or stale evidence before handing over.",
+  ...(skills ? ["- Run `apm-flow skills check <pr>` and state its required, loaded and missing result in the latest Self-review entry. Load a missing skill and redo the affected work in this turn, or give the reason it could not load."] : []),
   "- If a preflight check cannot run, briefly describe the failure in your handover details and follow the usual handover rules. The verifier still makes the verdict.",
 ];
 
 const sha = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 // What a run record keeps of the engine and prompt version: the commit, the kit version and three hashes of text that
 // holds no task content (the role prompt of a placeholder job, its layout without the preflight, and the preflight).
-export const experimentVersion = ({ commit, version, template, layout }) => ({
+export const experimentVersion = ({ commit, version, template, layout, skillPreflight = false }) => ({
   commit: commit ?? null, version: version ?? null, template, layout,
-  preflight: sha(JSON.stringify([PREFLIGHT_LINES(false), PREFLIGHT_LINES(true)])),
+  preflight: sha(JSON.stringify([PREFLIGHT_LINES(false, { skills: skillPreflight }), PREFLIGHT_LINES(true, { skills: skillPreflight })])),
 });
 export const hashText = sha;
 

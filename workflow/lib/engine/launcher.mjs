@@ -136,7 +136,7 @@ function taskLines(job, config) {
         `You are in this issue's worktree${branch ? ` on branch ${job.heldBranch ?? branch}` : ""}. Do not switch the branch of the primary checkout.`,
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
         ...skillLines(job.skillHints, phase === "implement" || job.skillHints?.isDesign),
-        ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? PREFLIGHT_LINES(reviewerFindings) : []),
+        ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? PREFLIGHT_LINES(reviewerFindings, { skills: config.skillPreflight === true }) : []),
       ];
     }
     case "verifier": {
@@ -351,7 +351,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo) };
       }
       // The implementer's worktree workspace joins the repository's agents project too, like every other role's.
-      common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, ...promptHashes(config, { handoverPreflight: run?.handoverExperiment?.arm === "preflight", stablePromptPrefix: run?.promptLayoutExperiment?.arm === "stable-prefix" }) });
+      common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, skillPreflight: config.skillPreflight === true, ...promptHashes(config, { handoverPreflight: run?.handoverExperiment?.arm === "preflight", stablePromptPrefix: run?.promptLayoutExperiment?.arm === "stable-prefix" }) });
       return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, project: agentProject(dir, snap?.repo ?? run.repo), ...(wt.blocked ? { blocked: wt.blocked } : {}) };
     },
     // A new agent is about to start in `built`'s existing worktree: reads what the folder holds (or takes `stored`, the
