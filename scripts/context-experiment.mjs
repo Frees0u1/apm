@@ -228,7 +228,26 @@ async function main(args) {
     report.usage = { excludedTurns: sample.rows.filter((r) => r.excluded).length, invalidLines: sample.errors.invalidLines };
     if (values.json) return console.log(JSON.stringify(report, null, 2));
     console.log(`Handover and prompt layout experiments · ${report.asOf} · ${report.followUpDays}-day follow-up per issue`);
-    const displayArms = (arms) => console.table(Object.fromEntries(Object.entries(arms).map(([arm, row]) => [arm, {
+    const pair = (m, med) => `${m?.toFixed(0) ?? "—"} / ${med?.toFixed(0) ?? "—"}`;
+    const displayBands = (arms) => {
+      const rows = {};
+      for (const [arm, row] of Object.entries(arms)) {
+        for (const [kind, bands] of [["initial", row.initialCacheBands], ["followup", row.followupCacheBands]]) {
+          for (const [band, b] of Object.entries(bands)) {
+            if (!b.turns) continue;
+            rows[`${arm} · ${kind} · ${band}`] = {
+              turns: b.turns, writeMeanMedian: pair(b.meanWrite, b.medianWrite), readMeanMedian: pair(b.meanRead, b.medianRead),
+            };
+          }
+        }
+      }
+      if (Object.keys(rows).length) console.table(rows);
+    };
+    const displayArms = (arms) => {
+      displayArmRows(arms);
+      displayBands(arms);
+    };
+    const displayArmRows = (arms) => console.table(Object.fromEntries(Object.entries(arms).map(([arm, row]) => [arm, {
       enrolled: row.enrolled, pending: row.pending, mature: row.mature, mixed: row.mixed, merged: row.merged,
       revisePerIssue: row.revisePerIssue?.toFixed(2) ?? "—",
       handoverRevisesPerIssue: row.handoverRevisesPerIssue?.toFixed(2) ?? "—",
@@ -237,12 +256,14 @@ async function main(args) {
       usdPerMergedPr: row.implementerUsdPerMergedPr?.toFixed(2) ?? "—",
       costCoverage: `${row.completeCostPrs}/${row.merged}`,
       initialCacheTurns: row.measuredCacheTurns,
-      meanFirstWrite: row.meanFirstWriteTokens?.toFixed(0) ?? "—",
-      meanFirstRead: row.meanFirstReadTokens?.toFixed(0) ?? "—",
+      firstWriteMeanMedian: pair(row.meanFirstWriteTokens, row.medianFirstWriteTokens),
+      firstReadMeanMedian: pair(row.meanFirstReadTokens, row.medianFirstReadTokens),
       followupCacheTurns: row.measuredFollowupCacheTurns,
-      meanFollowupWrite: row.meanFollowupWriteTokens?.toFixed(0) ?? "—",
-      meanFollowupRead: row.meanFollowupReadTokens?.toFixed(0) ?? "—",
+      followupWriteMeanMedian: pair(row.meanFollowupWriteTokens, row.medianFollowupWriteTokens),
+      followupReadMeanMedian: pair(row.meanFollowupReadTokens, row.medianFollowupReadTokens),
     }])));
+    console.log("Cache figures show mean / median tokens. Bands split turns by the gap before them: <1h, >=1h, unknown.");
+    console.log("The initial first request is mostly the provider's own prompt, so it may not separate the arms.");
     console.log("Handover assignment");
     displayArms(report.arms);
     console.log("Prompt layout assignment");

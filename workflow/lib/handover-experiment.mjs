@@ -14,8 +14,34 @@ const empty = () => ({
   handoverRevises: 0, firstPass: 0, firstVerdicts: 0, mergeHours: 0, completeCostPrs: 0, completeCostUsd: 0,
   measuredCacheTurns: 0, firstWriteTokens: 0, firstReadTokens: 0,
   measuredFollowupCacheTurns: 0, followupWriteTokens: 0, followupReadTokens: 0,
+  samples: { initial: bandLists(), followup: bandLists() },
 });
+const BANDS = ["<1h", ">=1h", "unknown"];
+function bandLists() {
+  return Object.fromEntries(BANDS.map((band) => [band, { writes: [], reads: [] }]));
+}
+// Same rules as the gap groups in scripts/context-experiment.mjs.
+const bandOf = (gap) => !Number.isFinite(gap) || gap < 0 ? "unknown" : gap < 3600 ? "<1h" : ">=1h";
 const ratio = (n, d) => d ? n / d : null;
+const mean = (xs) => xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null;
+const median = (xs) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b), mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
+const addSample = (lists, u) => {
+  const band = lists[bandOf(u.gapSeconds)];
+  band.writes.push(u.firstWrite);
+  band.reads.push(u.firstRead);
+};
+const bandSummary = (lists) => Object.fromEntries(BANDS.map((band) => {
+  const { writes, reads } = lists[band];
+  return [band, {
+    turns: writes.length, meanWrite: mean(writes), medianWrite: median(writes),
+    meanRead: mean(reads), medianRead: median(reads),
+  }];
+}));
+const allOf = (lists, key) => BANDS.flatMap((band) => lists[band][key]);
 
 const armIndex = (salt, repo, issue) =>
   createHash("sha256").update(JSON.stringify([salt, repo, issue])).digest()[0] % 2;
@@ -43,8 +69,14 @@ const emptyGroups = () => ({ arms: groupFor(ARMS), layoutArms: groupFor(LAYOUT_A
 const counters = (groups, handover, layout) =>
   [groups.arms[handover], groups.layoutArms[layout], groups.cells[`${handover} / ${layout}`]].filter(Boolean);
 
-const summarize = (group) => Object.fromEntries(Object.entries(group).map(([arm, a]) => [arm, {
+const summarize = (group) => Object.fromEntries(Object.entries(group).map(([arm, { samples, ...a }]) => [arm, {
   ...a,
+  initialCacheBands: bandSummary(samples.initial),
+  followupCacheBands: bandSummary(samples.followup),
+  medianFirstWriteTokens: median(allOf(samples.initial, "writes")),
+  medianFirstReadTokens: median(allOf(samples.initial, "reads")),
+  medianFollowupWriteTokens: median(allOf(samples.followup, "writes")),
+  medianFollowupReadTokens: median(allOf(samples.followup, "reads")),
   revisePerIssue: ratio(a.revise, a.mature),
   handoverRevisesPerIssue: ratio(a.handoverRevises, a.mature),
   mergeRate: ratio(a.merged, a.mature),
@@ -159,6 +191,8 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
       counts.measuredFollowupCacheTurns += followupCache.length;
       counts.followupWriteTokens += followupWrite;
       counts.followupReadTokens += followupRead;
+      if (initialCache) addSample(counts.samples.initial, initialCache);
+      for (const u of followupCache) addSample(counts.samples.followup, u);
       if (!merged) continue;
       counts.merged++;
       counts.mergeHours += (merge.at - time(first)) / 36e5;
