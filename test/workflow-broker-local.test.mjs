@@ -30,6 +30,17 @@ test("broker: cd back inside the worktree does not leave it (AC-1)", () => {
     "cd $X && cd .. && rm -rf x",
     "cd docs && cd ../../.. && rm -rf x",
   ]);
+  // A `cd` can fail (a file, a missing directory) and the shell then stays where it was: after a `;` the directory is
+  // either one, so a later `cd ..` may leave the worktree.
+  notApproved([
+    "cd README.md; cd ..; rm -rf sibling",
+    "cd README.md; rm -rf \"$PWD/..\"",
+    "cd docs; cd ..; echo x > ../out.txt",
+    "case b in a) cd src;; b) cd ..;; esac; rm -rf sibling",
+    "cd old new && rm -rf src",
+    "cd old new; rm -rf src",
+  ]);
+  approved(["cd docs; cat a.md", "cd docs && cd .. && rm -rf x.txt", "cd docs; ls; cd .."]);
   // The write after `cd ..` back to the root still counts as in the tree, and a write after leaving does not.
   assert.equal(d("cd docs && cd .. && echo x > a.md").decision, "approve");
   assert.notEqual(d("cd docs && cd ../.. && echo x > a.md").decision, "approve");
@@ -44,6 +55,9 @@ test("broker: a sed script word is not a path, and a double-quoted script with a
     "sed -i '' '76a\\\ntext here' docs/x.md",
     "sed -i '' '/a/{s/x/y/;d}' f.mjs",
     "sed -i '' 's/x/y/g' f.mjs",
+    "sed -i .bak 's/a/b/' f.mjs",
+    "sed -i.bak 's/a/b/' f.mjs",
+    "sed -Ei '' 's/a|b/c/' f.mjs",
     "sed -i '' 's/[0-9]*$//' f.mjs",
     "sed -i '' 's/[[:space:]]*$//' f.mjs",
     "sed -i '' '/^[^#]/d' f.mjs",
@@ -60,6 +74,14 @@ test("broker: a sed script word is not a path, and a double-quoted script with a
     "sed -i '' 's/[/]/x/;w /etc/hosts' f.mjs",
     "sed -i '' 's/[[:alpha:]/]/x/;w /etc/hosts' f.mjs",
     "sed -i '' 's/[a/x/' f.mjs",
+    // macOS sed takes the word after a bare -i as the backup suffix; an option outside the list is not judged by its script.
+    "sed -i p 'w ../other/file' f.mjs",
+    "sed -Ei 's/a/b/w ../outside' f.mjs",
+    "sed -i '' -l 's/a/b/w ../outside' f.mjs",
+    "sed --posix -i '' 's/a/b/w ../outside' f.mjs",
+    "sed --in-place=x 's/a/b/w ../outside' f.mjs",
+    "sed -i '/x/*' 's/a/b/' f.mjs",
+    "sed -i '' -- 's/a/b/w ../outside' f.mjs",
     "sed -i '' '/a/d' /etc/hosts",
     "sed -i '' '/a/d' ../x",
     "sed -i '' '/a/d' .git/config",

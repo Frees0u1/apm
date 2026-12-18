@@ -7,6 +7,7 @@
 // The engine's hook (engine/permissions.mjs) applies it; nothing here reads files or talks to Paseo.
 import path from "node:path";
 import { awkRead as awkReadOf } from "./broker-awk.mjs";
+import { trackDirs } from "./broker-dirs.mjs";
 import { jqRead } from "./broker-jq.mjs";
 import { unquoted } from "./broker-text.mjs";
 import { LOADER_ENV, bareAssignment, fileUrlInTree, followPlain, isUrlWord, looseSafe, plainLine, unresolved, zshSuffix } from "./broker-vars.mjs";
@@ -632,9 +633,10 @@ const kitScript = (w, ctx) => {
 };
 // The directory a `cd`/`pushd` goes to: its first word that is not an option or `--`; `-` (the previous directory) or none
 // (home) is not a known target, so null.
+// zsh's `cd old new` swaps `old` for `new` in the directory name: more than one such word is no known target.
 const cdTarget = (words) => {
-  const t = words.slice(1).find((w) => w !== "--" && !(w.startsWith("-") && w !== "-"));
-  return t && t !== "-" ? t : null;
+  const targets = words.slice(1).filter((w) => w !== "--" && !(w.startsWith("-") && w !== "-"));
+  return targets.length === 1 && targets[0] !== "-" ? targets[0] : null;
 };
 // A word that is the argument of an interpreter's `-c`/`-e`, or the program of `awk`/`jq`, is code, not a path: the
 // whole-line text scan reads it.
@@ -777,42 +779,29 @@ export function unitsOf(req, ctx) {
     const parts = [...prep.parts, ...prep.extras];
     const figma = figmaUpload(prep.tree, prep.extras, ctx);
     // A `cd` out of the worktree (to home, `-`, a path outside, one that expands) makes every relative word of the line
-    // name something else: no part of it is local or stays inside.
-    const seq = prep.tree.kind === "simple" || (prep.tree.kind === "list" && prep.tree.ops.every((o) => o === ";" || o === "&&" || o === "\n"));
-    const directSeq = new Set();
-    if (seq) {
-      if (prep.tree.kind === "simple") directSeq.add(0);
-      else {
-        let offset = 0;
-        for (const item of prep.tree.parts) {
-          const n = simples(item).length;
-          if (item.kind === "simple") directSeq.add(offset);
-          offset += n;
-        }
-      }
-    }
-    // A `cd` that is a direct part of a `;`/`&&` list is read from the directory the line is in at that part, so `cd ..` back
-    // inside the worktree stays inside. Any other `cd` (in a pipeline, in a substitution) is read from the worktree root;
-    // `cd -`, a bare `cd`, `popd`, an expanding target and a target outside the worktree or in its `.git` leave.
-    let at = ctx.worktree || null;
-    const leaves = parts.some((p, idx) => {
+    // name something else: no part of it is local or stays inside. Read from the worktree root, this is the answer for a line
+    // whose directories are not followed (below) and for the commands of its substitutions.
+    const leaves = parts.some((p) => {
       const w = withoutWrappers(p.words);
-      if (!/^(?:cd|pushd|popd)$/.test(w[0])) return false;
-      const direct = w[0] === "cd" && seq && idx < prep.parts.length && directSeq.has(idx);
-      if (w[0] === "popd" || !cdTarget(w) || !ctx.worktree || (direct && !at)) return true;
-      const from = direct ? at : ctx.worktree;
-      if (!inTree(cdTarget(w), { ...ctx, cwd: from })) return true;
-      if (direct) at = path.resolve(from, cdTarget(w));
-      return false;
+      return /^(?:cd|pushd|popd)$/.test(w[0]) && (w[0] === "popd" || !cdTarget(w) || !ctx.worktree || !inTree(cdTarget(w), ctx));
     });
-    let cwd = ctx.worktree || ctx.repo || ctx.state || null;
+    // A list of `;`, `&&` and newlines is followed part by part (broker-dirs.mjs): each part gets the directory it runs in, and
+    // with a worktree it leaves when that directory is unknown, outside the worktree or in its `.git`.
+    const dirsOf = trackDirs(prep, ctx, req.command, { cdTarget, expands, inTree, simples, withoutWrappers });
     const baseCtx = { ...ctx, staysPut: !parts.some((p) => /^(?:cd|pushd|popd)$/.test(p.words[0])), leaves };
-    const units = parts.map((part, idx) => {
-      const partCtx = seq && idx < prep.parts.length ? { ...baseCtx, cwd, leaves: baseCtx.leaves || cwd === null } : baseCtx;
+    // A part that may run in several directories (after a `;` that follows a `cd`) is judged under each; the worst unit stands.
+    const unitIn = (part, idx, cand, cands) => {
+      const cwd = cand?.dir;
+      const lost = cand ? cwd === null || (!!ctx.worktree && !cand.ok) : false;
+      const partCtx = cand ? { ...baseCtx, cwd, leaves: ctx.worktree ? lost : leaves || cwd === null } : baseCtx;
       const bad = unsafePart(part, partCtx);
       const git = bad ? null : stripGitGlobals(part.words);
       const words = git ? git.words : part.words;
-      const c = classifyPart(part, partCtx);
+      // A `cd` after which nothing but `cd`s runs changes nothing a later word could read, whatever directory it started in.
+      // It still must lead somewhere readable from one of the places the line may be in (`cd /etc` last stays a question).
+      const target = cdTarget(part.words);
+      const lastCd = !bad && (cands.length > 1 || cwd === null) && !!dirsOf?.direct[idx] && dirsOf.direct.slice(idx + 1).every(Boolean) && !!target && !expands(target) && cands.some((x) => readable(target, { ...ctx, cwd: x.dir }));
+      const c = classifyPart(part, partCtx) ?? (lastCd ? { cap: "read" } : null);
       // mkdir and rm work inside the scratch directory; cp and mv write there (the last word) from a readable path.
       const args = words.slice(1).filter((w) => !w.startsWith("-"));
       const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(partCtx.cwd || partCtx.worktree, w), dirs.scratch);
@@ -822,22 +811,16 @@ export function unitsOf(req, ctx) {
       const files = !bad && !partCtx.leaves && !c && !media && !opts.length && treeFiles(words, partCtx);
       const local = !c && !media && !part.braced && !opts.length && ((!!part.xargsOk && !!partCtx.worktree && !partCtx.leaves) || isLocal(part, withoutWrappers(part.words), partCtx));
       const outside = !bad && !!git && !c && !local && !media && !opts.length && outsideRead(withoutWrappers(words), partCtx);
-      if (seq && idx < prep.parts.length) {
-        const w0 = withoutWrappers(part.words);
-        if (w0[0] === "cd" && directSeq.has(idx)) {
-          const t = cdTarget(w0);
-          if (t && !expands(t)) {
-            if (t.startsWith("~")) cwd = ctx.home && (t === "~" || t.startsWith("~/")) ? path.join(ctx.home, t.slice(1)) : null;
-            else cwd = path.isAbsolute(t) ? path.resolve(t) : cwd ? path.resolve(cwd, t) : null;
-          } else cwd = null;
-        } else if (/^(?:cd|pushd|popd)$/.test(w0[0])) {
-          cwd = null;
-        }
-      }
       // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`
       // only. cap, unsafe and escapes stay as computed, so no other rule (a configured `command curl *`) and no other role
       // gets more than today's decision; decide() lets `figma-upload` alone past `unsafe`.
       return { kind: "command", escapes: escapes(part, partCtx), words, cmd: words.join(" "), c, cap: c?.cap ?? (local || files ? "write" : undefined), pin: !!c?.pin, scratch: !!media, treeFiles: files, local, outside, heredoc: part.redirects.some((r) => r.op === "<<"), envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name), rawScan: opts.includes(UNREADABLE_COMMAND), unsafe: (bad || !git || opts.length > 0) && !local, figma };
+    };
+    const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
+    const units = parts.map((part, idx) => {
+      const cands = dirsOf && idx < prep.parts.length ? dirsOf.cwd[idx] : [undefined];
+      const us = cands.map((cand) => unitIn(part, idx, cand, cands));
+      return us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), escapes: a.escapes || b.escapes, outside: a.outside || b.outside }));
     });
     const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&
       u.words.every((w) => !expands(w.replace(/\$\?|\$\{\?\}/g, "")));

@@ -119,21 +119,28 @@ export function sedScriptOk(script) {
 }
 // The script words of a `sed` line: { idx, bad }. `idx` lists the words that hold a script (each `-e` value, else the first
 // word that is not an option) and passed the grammar and `wordOk` (the caller's test that the shell leaves the word as it
-// is); `bad` says one such word did not. A line with `-f`, `--file` or any option not listed has no script words and is
-// not `bad`: the caller judges it as before.
+// is); `bad` says one such word did not, or an option is not in the list. A line with `-f` or `--file` has no script words
+// and is not `bad`: its file stays a path word. A bare `-i` takes the next word as the backup suffix on BSD (macOS) sed and
+// the script is the word after it, so that word must be `''` or a plain suffix (`.bak`), never a script: a script read as a
+// suffix (`-i p 'w ../x' f`) would hide the real one from the grammar.
 export function sedScripts(words, wordOk) {
   const out = { idx: [], bad: false };
   if (words[0] !== "sed") return out;
+  if (words.some((w) => w === "-f" || w === "--file" || /^-[A-Za-z]*f$/.test(w) || w.startsWith("--file="))) return out;
   const take = (i) => { if (i < words.length && wordOk(i) && sedScriptOk(words[i])) out.idx.push(i); else out.bad = true; };
   let eScript = false;
   let i = 1;
   for (; i < words.length; i++) {
     const w = words[i];
-    if (w === "-i" && words[i + 1] === "") { i++; continue; }
-    if (/^-(?:i|[nEr]+|s|u|z)$/.test(w) || /^-i[\w.]*$/.test(w)) continue;
+    if (/^-[nErsuz]*i$/.test(w)) {
+      if (words[i + 1] !== "" && !/^[\w.~]+$/.test(words[i + 1] ?? "")) return { idx: [], bad: true };
+      i++;
+      continue;
+    }
+    if (/^-[nErsuz]+$/.test(w) || /^-i[\w.~]+$/.test(w)) continue;
     if (w === "--in-place" || w === "--quiet" || w === "--silent" || w === "--regexp-extended") continue;
     if (w === "-e" || w === "--expression") { eScript = true; take(++i); continue; }
-    if (w.startsWith("-")) return { idx: [], bad: false };
+    if (w.startsWith("-")) return { idx: [], bad: true };
     break;
   }
   if (!eScript && i < words.length) take(i);
