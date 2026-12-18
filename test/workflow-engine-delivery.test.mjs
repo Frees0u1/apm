@@ -291,6 +291,31 @@ test("publisher: posts the report with the run id, syncs the verdict label, arch
   assert.deepEqual(t1.reviewJobs, []);
 });
 
+test("publisher: an implementer's handover report is posted with its marker first, then the Working issue and PR move", async () => {
+  const labels = { 12: ["Working", "Size:M"], 30: ["Working"] };
+  const events = [];
+  const gh = {
+    issueItems: () => [],
+    comment(n) { events.push(`comment ${n}`); return JSON.stringify({ html_url: "https://example.test/c" }); },
+    json(...args) {
+      if (args[0] === "api") return { labels: labels[Number(/issues\/(\d+)/.exec(args[1])[1])].map((name) => ({ name })) };
+      return null;
+    },
+    setState(n, _states, to) { events.push(`label ${n} ${to}`); labels[n] = [to]; },
+    gh() { return ""; },
+    list: () => [],
+  };
+  const publish = makePublisher({ config: base, gh });
+  const run = (status, next, text) => ({ run: `r-${status}`, role: "implementer", ref: { issue: 12, pr: 30 }, result: { v: 1, run: `r-${status}`, role: "implementer", issue: 12, pr: 30, status, next, needs: null, summary: "s" }, delivery: { text } });
+  await publish(run("design-review", "maintainer", "Draft."));
+  assert.deepEqual(events, ["comment 30", "label 12 PendingDesign", "label 30 PendingDesign"], "the comment first, then both labels");
+  events.length = 0;
+  await publish(run("design-review", "maintainer", "Draft."));
+  assert.deepEqual(events, ["comment 30"], "a state that is no longer Working is left alone");
+  // A session with old skill text starts with another phase marker: only the engine's marker is left.
+  assert.equal(phaseOf(commentBody("<!-- apm:awaiting-approval -->\nDraft.", { v: 1, run: "r", role: "implementer", issue: 12, pr: 30, status: "design-review", next: "maintainer", needs: null, summary: "s" })), "design-review");
+});
+
 test("publisher refuses a private report before any GitHub call", async () => {
   let touched = false;
   const publish = makePublisher({ config: base, gh: () => { touched = true; throw new Error("should not call GitHub"); } });

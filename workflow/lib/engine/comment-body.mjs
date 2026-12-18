@@ -2,7 +2,7 @@
 // publisher, which posts it, so both look at exactly the same text).
 import { replaceBlock, reportComment, stripReportLinks } from "../report.mjs";
 import { PLAN_FENCE, withPhaseMarker } from "../plan.mjs";
-import { marker } from "../protocol.mjs";
+import { PHASES } from "../../../shared/markers.mjs";
 
 // A GitHub comment holds at most 65,536 characters; longer details are trimmed, the block always stays.
 export const COMMENT_MAX = 65_000;
@@ -17,12 +17,21 @@ const phaseOfReport = (report) => {
   return null;
 };
 
+// The worker's text without any phase marker in its leading run: a session that still holds old skill text can start
+// with a different phase marker than its report's status, and the last phase marker wins, so the engine's must be alone.
+const PHASE_LINE = new RegExp(`^[ \\t]*<!-- apm:(?:${PHASES.join("|")}) -->[ \\t]*\\n`);
+const withoutPhaseMarkers = (text) => {
+  let rest = String(text).trimStart();
+  while (PHASE_LINE.test(rest)) rest = rest.replace(PHASE_LINE, "").trimStart();
+  return rest;
+};
+
 export function commentBody(text, report) {
   const phase = phaseOfReport(report);
   const isPlan = phase === "plan";
   const clean = stripReportLinks(report);
   const body = phase
-    ? withPhaseMarker(reportComment(replaceBlock(String(text).replace(new RegExp(`^\\s*${marker(phase)}[ \\t]*\\n`), ""), clean)), phase)
+    ? withPhaseMarker(reportComment(replaceBlock(withoutPhaseMarkers(text), clean)), phase)
     : reportComment(replaceBlock(text, clean));
   if (body.length <= COMMENT_MAX) return body;
   let i = body.lastIndexOf("```apm-report");
