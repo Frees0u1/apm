@@ -52,9 +52,16 @@ export function skillCheck({ config = {}, files = [], skills = [], installed = (
 // runs: the issue's implementer runs (the caller filters them).
 export function skillsOf({ config, files, labels = [], runs = [] }) {
   const known = runs.filter((r) => Array.isArray(r.skills?.skills));
-  const skills = runs.length && !known.length ? null : known.flatMap((r) => r.skills.skills);
+  // No run, or no run with a record, is no evidence (null). A truncated record lost its oldest entries, where an early
+  // load sits, so a required skill it does not list is not missing either.
+  const skills = known.length ? known.flatMap((r) => r.skills.skills) : null;
   const dirs = [...new Set(runs.flatMap((r) => skillDirs(config, r.provider, config.root)))];
-  return { ...skillCheck({ config, files, skills, installed: installedIn(dirs), design: labels.includes("Design") }), runs: runs.map((r) => r.run) };
+  const result = skillCheck({ config, files, skills, installed: installedIn(dirs), design: labels.includes("Design") });
+  if (known.some((r) => r.skills.truncated)) {
+    for (const s of result.missing) result.reasons[s] += "; the record of loaded skills is truncated, so not missing";
+    result.missing = [];
+  }
+  return { ...result, runs: runs.map((r) => r.run) };
 }
 
 export function skillsReport({ config, gh, pr, json = false, runsOf }) {
@@ -71,10 +78,11 @@ export function skillsReport({ config, gh, pr, json = false, runsOf }) {
 }
 
 // The skills an implementer is told to load: the design primary skill (Design issues) and each configured doc skill,
-// each only when it is configured and installed (true) for the provider. { design, docs: { language: skill } }.
+// each only when it is configured and not known to be missing from the provider (installed true, or unknown for a plugin
+// skill: skillCheck counts those as missing when not loaded, so the prompt must name them). { design, docs: { language: skill } }.
 export function skillHints({ config, provider, design = false, root = config.root }) {
   const installed = installedIn(skillDirs(config, provider, root));
-  const keep = (name) => (name && installed(name) === true ? name : null);
+  const keep = (name) => (name && installed(name) !== false ? name : null);
   const docs = {};
   for (const [language, name] of Object.entries(config.docSkills ?? {})) if (keep(name)) docs[language] = name;
   return { design: design ? keep(config.designSkills?.primary) : null, docs };

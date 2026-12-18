@@ -201,7 +201,7 @@ function verifyFacts(v) {
   if (s?.unavailable) lines.push("- Skill check unavailable; run `apm-flow skills check <pr>`.");
   else if (s) {
     const list = (items) => (items.length ? items.map((x) => `\`${x}\``).join(", ") : "none");
-    lines.push(`- Skills: required ${list(s.required)}; loaded ${list(s.loaded)}; missing ${list(s.missing)}. A missing skill is a blocking issue naming it.`);
+    lines.push(`- Skills: required ${list(s.required)}; loaded ${list(s.loaded)}; missing ${list(s.missing)}. A missing skill is a blocking issue naming it, unless the handover says it could not load for the run's provider.`);
     for (const [name, why] of Object.entries(s.reasons ?? {})) lines.push(`  - \`${name}\`: ${why}`);
   }
   return lines;
@@ -300,7 +300,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
   // issue's labels and its implementer runs. A read error never stops the verifier: it gives { unavailable: true }.
   const verifierSkills = (job, cwd, snap, labels, head) => {
     try {
-      const files = changedFiles(cwd, `origin/${snap?.defaultBranch || "main"}`, head);
+      const files = changedFiles(cwd, `origin/${snap?.defaultBranch || "main"}`, head ?? "HEAD");
       const runs = job.issue ? runsOf(job.issue) : [];
       const { required, loaded, missing, reasons } = skillsOf({ config, files, labels, runs });
       return { required, loaded, missing, reasons };

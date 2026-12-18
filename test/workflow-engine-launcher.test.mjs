@@ -423,4 +423,10 @@ test("verifier prompt: carries the skill check; a failed read still starts the v
   assert.match(none, /required none; loaded none; missing none/);
   const broken = make(() => { throw new Error("no base"); }, () => []).build(job, { job }, run).prompt;
   assert.match(broken, /Skill check unavailable; run `apm-flow skills check <pr>`/);
+  // With no expected head the detached checkout's HEAD is the commit verified.
+  const heads = [];
+  const noHead = snap();
+  noHead.prs[0].headRefOid = null;
+  createLauncher(cfg, dir, { backend: "paseo", branchExists: () => true, snapshot: () => noHead, checkout: () => "/tmp/c", changedFiles: (c, b, head) => { heads.push(head); return []; }, runsOf: () => [] }).build(job, { job }, run);
+  assert.deepEqual(heads, ["HEAD"]);
 });
