@@ -29,7 +29,7 @@ import { discoverableProviders, parseTarget, providerNames, resolveProvider, rol
 import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as corrections from "../workflow/lib/corrections.mjs";
-import * as artifacts from "../workflow/lib/artifacts.mjs";
+import * as artifacts from "../workflow/lib/artifacts.mjs";import { skillsReport } from "../workflow/lib/skill-check.mjs";
 import { readPrInputs } from "../workflow/lib/prbody.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
 import * as mcpAuth from "../workflow/lib/mcp-auth.mjs";
@@ -156,7 +156,7 @@ const FLAGS = {
   mcp: { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false, "--expired-only": false, "--dry-run": false },
   "mcp list": { "--json": false, "--provider": true, "--repo": true, "--scan": true, "--no-probe": false },
   model: { "--provider": true, "--effort": true, "--json": false, "--light": false },
-  skills: { "--provider": true, "--scope": true, "--force": false },
+  skills: { "--provider": true, "--scope": true, "--force": false, "--json": false },
   "labels sync": { "--prune": false, "--dry-run": false },
   "labels check": { "--json": false },
   status: { "--json": false, "--fast": false },
@@ -1105,6 +1105,7 @@ async function main() {
       return process.exit(out.code);
     }
     case "skills": {
+      if (sub === "check") return console.log(skillsReport({ ...ctx(), pr: rest[0], json: flag("--json"), runsOf: (config) => listEngineRuns(stateDir(primaryRoot(config.root))) }));
       const provider = option("--provider");
       const scope = option("--scope", "user");
       const force = flag("--force");
@@ -1123,9 +1124,8 @@ async function main() {
       if (sub === "install" || sub === "update") return skills.install(config, provider, scope, root, { force }).forEach((e) => console.log(`installed ${e}`));
       if (sub === "uninstall") return skills.formatUninstall(skills.uninstallDetailed(config, provider, scope, root)).forEach((l) => console.log(l));
       if (sub === "list") return skills.installed(config, provider, scope, root).forEach((u) => console.log(skills.formatInstalled(u)));
-      return fail("skills install|update|uninstall|list --provider <name> [--scope user|project]");
+      return fail("skills install|update|uninstall|list --provider <name> [--scope user|project] | skills check <pr> [--json]");
     }
-
     case "labels": {
       const { config, gh } = ctx();
       if (sub === "sync") {
