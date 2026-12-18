@@ -63,6 +63,7 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
       try {
         paseo = await connectPaseo();
         const res = await answerPermissionGated({ dir, config: ctx().config, store: configStore(root), run, request, answer, reason: option("--reason", ""), paseoAgentId, backend: paseoBackendOf(paseo) });
+        if (res.answer === "ask") return print(`noted request ${res.request} of ${run} for the maintainer`);
         return print(`${res.answer === "deny" ? "denied" : "allowed once"} request ${res.request} of ${run}`);
       } catch (e) {
         return fail(e.message);
@@ -125,5 +126,5 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     if (flag("--json")) return print(JSON.stringify({ ...w, narrative: readNarrative(dir) }, null, 2));
     return print(w.facts.length ? w.facts.map((f) => `- ${f.text}`).join("\n") : `nothing stuck${w.at ? ` (as of ${w.at})` : " (the engine has not ticked yet)"}`);
   }
-  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | say --now <t> --stuck <t> --needs <t> | watch [--json]");
+  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny|ask --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | say --now <t> --stuck <t> --needs <t> | watch [--json]");
 }

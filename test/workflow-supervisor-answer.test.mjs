@@ -8,6 +8,8 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
+import { brokerRequests } from "../workflow/lib/engine/permissions.mjs";
+import { askSchema } from "../shared/panel.ts";
 import { engineRead } from "../workflow/lib/engine/reads.mjs";
 import { createRun, readRun } from "../workflow/lib/engine/runs.mjs";
 import { brokerSupervisor } from "../workflow/lib/engine/supervisor-agent.mjs";
@@ -247,4 +249,79 @@ test("review: waits that no allowance may settle are refused (invariant text, ou
   s.seedRun(cases.map(([q]) => q));
   for (const [q, re] of cases) await assert.rejects(s.call({ request: q.id }), re, q.id);
   assert.equal(s.responses.length, 0);
+});
+
+test("ask: records a note on a run request, keeps it pending, sends nothing and logs permission.note", async (t) => {
+  const s = setup(t);
+  s.seedRun();
+  const res = await s.call({ answer: "ask", reason: "script calls an unknown host" });
+  assert.equal(res.answer, "ask");
+  assert.equal(s.responses.length, 0);
+  const r = readRun(filesState(s.dir), "run-1");
+  assert.equal(r.permissions[HOOK.id], "pending");
+  assert.equal(r.asks[HOOK.id].supervisor.note, "script calls an unknown host");
+  assert.equal(r.asks[HOOK.id].supervisor.by, `supervisor:${AUTH.slice(0, 8)}`);
+  const [e] = readEvents(s.dir).filter((x) => x.kind === "permission.note");
+  assert.equal(e.note, "script calls an unknown host");
+  assert.equal(e.by, `supervisor:${AUTH.slice(0, 8)}`);
+  assert.equal(e.request, HOOK.id);
+  await s.call({ answer: "ask", reason: "second thought" });
+  assert.equal(readRun(filesState(s.dir), "run-1").asks[HOOK.id].supervisor.note, "second thought");
+  assert.equal(answers(s.dir).length, 0);
+});
+
+test("ask: records a note on a bound implementer's request", async (t) => {
+  const s = setup(t);
+  const state = filesState(s.dir);
+  implementers.bindAgent(state, 660, { agent: { kind: "paseo", agentId: "bound-1", run: "bound-run", provider: "claude", model: "sonnet" }, provider: "claude", model: "sonnet", worktree: s.worktree, pr: null }, "test", T0);
+  implementers.editBinding(state, 660, (cur) => {
+    cur.permissions = { [HOOK.id]: "pending" };
+    cur.asks = { [HOOK.id]: { subject: "x", rule: "needs:net", pattern: null, at: new Date(T0).toISOString() } };
+    return cur;
+  }, T0);
+  const res = await s.call({ run: "bound-run", answer: "ask", reason: "scope in doubt" });
+  assert.equal(res.issue, 660);
+  const b = implementers.readBinding(state, 660);
+  assert.equal(b.permissions[HOOK.id], "pending");
+  assert.equal(b.asks[HOOK.id].supervisor.note, "scope in doubt");
+  assert.equal(readEvents(s.dir).find((x) => x.kind === "permission.note").issue, 660);
+  assert.equal(s.responses.length, 0);
+});
+
+test("ask: refuses in copilot or idle, unauthorized, empty reason, a question and the supervisor's own request", async (t) => {
+  for (const mode of ["copilot", "idle"]) {
+    const m = setup(t);
+    setMode(m.dir, mode, { by: "alice", now: T0 + 1 });
+    m.seedRun();
+    await assert.rejects(m.call({ answer: "ask" }), /maintainer-authorized|autopilot mode/);
+  }
+  const s = setup(t);
+  s.seedRun();
+  await assert.rejects(s.call({ answer: "ask", paseoAgentId: "someone-else" }), /maintainer-authorized/);
+  await assert.rejects(s.call({ answer: "ask", reason: " " }), /non-empty --reason/);
+  await assert.rejects(s.call({ answer: "ask", run: "supervisor" }), /own requests/);
+  await assert.rejects(s.call({ answer: "ask", request: "unknown" }), /no pending request/);
+  const q = setup(t);
+  q.seedRun([HOOK], { ask: { kind: "question", question: { questions: [{ question: "Which?", options: [], multiSelect: false, allowFreeText: true }], input: {} } } });
+  await assert.rejects(q.call({ answer: "ask" }), /cannot answer a question/);
+  assert.equal(readEvents(s.dir).filter((x) => x.kind === "permission.note").length, 0);
+  assert.equal(readEvents(q.dir).filter((x) => x.kind === "permission.note").length, 0);
+});
+
+test("ask: the note survives a broker tick, goes with the ask on an answer, and is no settlement in stats", async (t) => {
+  const s = setup(t);
+  s.seedRun();
+  await s.call({ answer: "ask", reason: "unknown host" });
+  const engine = { dir: s.dir, config: s.config, store: s.store, now: () => T0 + 2000 };
+  const cur = readRun(filesState(s.dir), "run-1");
+  await brokerRequests(engine, cur, await s.backend.status(cur.backend), s.backend);
+  assert.equal(readRun(filesState(s.dir), "run-1").asks[HOOK.id]?.supervisor?.note, "unknown host");
+  assert.equal(permissionStats(readEvents(s.dir)).flow.autopilot, 0);
+  await s.call({ answer: "deny", reason: "no" });
+  assert.equal(readRun(filesState(s.dir), "run-1").asks[HOOK.id], undefined);
+});
+
+test("ask: the board contract carries the supervisor note", () => {
+  const ask = { run: "r", request: "q", role: "implementer", provider: null, model: null, ref: null, agentId: null, subject: "x", rule: null, pattern: null, at: null, supervisor: { note: "n", by: "supervisor:a", at: "t" } };
+  assert.equal(askSchema.parse(ask).supervisor.note, "n");
 });
