@@ -82,7 +82,7 @@ Repository layout:
 
 Who runs which local checks is defined in [AGENTS.md](../AGENTS.md). `test/setup.mjs` keeps tests sandbox-safe using `.apm/tmp/test-*`, an empty git config, and isolated APM config/state homes ([permissions.md](../workflow/spec/permissions.md) section 1a).
 
-CI runs typecheck, tests, lint, and a Git-source board install check (`.github/scripts/plugin-git-install.sh`, installing into a throwaway Paseo daemon and asserting `apm` reaches `running`) on every PR and push to `main`. `apm-flow labels check` audits live issues and labels on `main` daily and on demand; its findings are warnings and do not fail PR CI.
+CI runs an `npm audit --omit=dev --audit-level=moderate` check of production dependencies (dev-only advisories are an accepted risk, see [CONTRIBUTING.md](../CONTRIBUTING.md#develop)), typecheck, tests, lint, and a Git-source board install check (`.github/scripts/plugin-git-install.sh`, installing into a throwaway Paseo daemon and asserting `apm` reaches `running`) on every PR and push to `main`. `apm-flow labels check` audits live issues and labels on `main` daily and on demand; its findings are warnings and do not fail PR CI.
 
 ## Measuring Claude implementer context costs
 
@@ -134,7 +134,7 @@ The experiment has a target: 22 mature issues in each of the four cells. The rep
 
 ## Release
 
-**CI prereleases**: When typecheck, tests, lint, and the Git-source install check pass on a merge to `main`, CI publishes a GitHub prerelease tagged `vX.Y.Z.<github.run_number>.<short-hash>` (for example `v1.2.4.128.0211f54`) with npm archive `apm-1.2.4-ci.128.g0211f54.tgz`:
+**CI prereleases**: When the production-dependency audit, typecheck, tests, lint, and the Git-source install check pass on a merge to `main`, CI publishes a GitHub prerelease tagged `vX.Y.Z.<github.run_number>.<short-hash>` (for example `v1.2.4.128.0211f54`) with npm archive `apm-1.2.4-ci.128.g0211f54.tgz`:
 
 - Install the CLI from the downloaded archive: `npm install -g <archive>`.
 - Install the board from Git: `paseo plugin install git:<owner>/apm --ref <tag>`.
