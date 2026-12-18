@@ -39,7 +39,7 @@ See [Throughput](docs/workflow.md#throughput) for the measurement method.
 - **Engine, three-mode supervisor, and bot identity.** The engine runs the delivery loop, promotes eligible `Backlog` issues when `Ready` is empty, and pauses providers at `quota.pausePercent` ([Running the agents](docs/running-agents.md)). The supervisor runs in `idle`, `copilot` (writes advice on decision cards), or `autopilot` (handles routine permissions, stalls, and qualified PR approvals under strict authorization gates) ([Supervisor](docs/supervisor.md)). Agents act through a GitHub App identity and never fall back to your personal login ([Bot identity](docs/bot-identity.md)).
 - **Role-based access control.** Each agent role receives only the permissions its job requires. Forbidden actions, such as pushing to the default branch or merging a PR directly, stay blocked regardless of prompt input ([Headless permissions](docs/headless-permissions.md)).
 - **Profiles, overrides, and discovery.** Store run policy in local profiles outside your checkout, apply temporary overrides with `apm-flow override`, and pause or resume runs gracefully ([Profiles, overrides and the runtime layer](docs/configuration.md#profiles-overrides-and-the-runtime-layer)). List configured repositories with `apm-flow repos` and audit MCP servers across providers with `apm-flow mcp list` ([MCP auth](docs/mcp-auth.md)).
-- **Optional Paseo board.** Track repositories in lanes, control the engine, answer decisions, approve commits, file new requests, and inspect usage stats in Paseo ([The Paseo board](docs/board.md)).
+- **Optional Paseo board.** Track repositories in lanes, control the engine, answer decisions, approve commits, file new requests, inspect usage stats, and watch the Agents tab production line with replay in Paseo ([The Paseo board](docs/board.md)).
 
 ## Quick start
 
@@ -68,7 +68,7 @@ See [Setup in detail](docs/setup.md) for pinned installs, manual setup, and trou
 
 ## Optional visualization
 
-The Paseo board displays queued issues, active agents, blockers, and PRs waiting for review across one or more repositories. It lets you control the engine, toggle `Manual` mode, approve commits, accept design drafts, file new requests, and view usage statistics. You can also run the full workflow from the terminal and GitHub without the board.
+The Paseo board displays queued issues, active agents, blockers, and PRs waiting for review across one or more repositories. It lets you control the engine, toggle `Manual` mode, approve commits, accept design drafts, file new requests, and view usage statistics. Its Agents tab shows each work item on a lane through the five stations, with a replay of past events. You can also run the full workflow from the terminal and GitHub without the board.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-tasks-dark.png">
