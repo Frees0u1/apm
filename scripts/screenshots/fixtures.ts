@@ -169,7 +169,15 @@ const mergeQueue = {
   ],
   merged: [{ pr: 58, issue: 580, sha: "5b7c129aa", at: ago(3 * minute) }],
 };
-const providers = [{ name: "claude", allowed: true, running: [], pause: null, quota: { error: null, windows: [{ id: "five_hour", name: "5h", usedPercent: 41, resetsAt: ago(-2 * 60 * minute) }] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } }];
+// Usage history (5-minute samples, newest last): claude fills fast, codex sits idle, agy has one reading so no speed.
+const samples = (used: number[]) => used.map((usedPercent, i) => ({ at: Date.now() - (used.length - 1 - i) * 5 * minute, usedPercent }));
+const provider = (name: string, usedPercent: number, history: { at: number; usedPercent: number }[]) =>
+  ({ name, allowed: true, running: [], pause: null, quota: { error: null, windows: [{ id: "five_hour", name: "5h", usedPercent, resetsAt: ago(-2 * 60 * minute), history }] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } });
+const providers = [
+  provider("claude", 41, samples([29, 32, 36, 41])),
+  provider("codex", 12, samples([12, 12, 12, 12])),
+  provider("agy", 8, samples([8])),
+];
 const inbox = inboxSchema.parse(scenario === "quiet" ? {
   repo: REPO, permissions: [], error: null, decisions: [], noVerdict: [], toApprove: [], mergeQueue: null,
 } : {

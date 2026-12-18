@@ -21,7 +21,7 @@ export function windowLengthMs(w: { id?: string | null; name: string }): number 
   return null;
 }
 
-export const bandOf = (projectedPercent: number): BurnTone => BURN_BANDS.find((b) => projectedPercent < b.below)!.tone;
+export const bandOf = (projectedPercent: number): BurnTone => (BURN_BANDS.find((b) => projectedPercent < b.below) ?? BURN_BANDS[BURN_BANDS.length - 1]).tone;
 
 export type WindowPace = { projectedPercent: number; band: BurnTone };
 // The projected percent of the window used at reset, or null when it cannot be told.
@@ -54,4 +54,42 @@ export function burnRate(providers: ProviderBlock[], now: number): ProviderBurn[
   }
   return out;
 }
+
+// The current speed (docs/design.md 9.2a): how fast a window fills now, from the engine's recent readings.
+export const SPEED_SPAN_MS = 15 * 60_000; // the base reading: the oldest one in this span before the newest
+export const FALLBACK_MS = 35 * 60_000; // with none there (Antigravity reports every 15 minutes), the latest one up to this far before
+export const STALE_MS = 20 * 60_000; // a newest reading older than this gives no speed
+const TREND_UP = 1.25;
+const TREND_DOWN = 0.75;
+const MINUTE = 60_000;
+
+export type UsageSample = { at: number; usedPercent: number };
+export type Trend = "up" | "down" | "flat";
+// perMin: percent of the window used per minute; redline: the percent per minute that just uses the window up at its
+// reset (null when the reset is unknown or past, and then ratio and band are null too); ratio: perMin / redline.
+export type CurrentSpeed = { perMin: number; redline: number | null; ratio: number | null; band: BurnTone | null; trend: Trend };
+
+export function currentSpeed(w: { usedPercent: number | null; resetsAt: string | null; history?: UsageSample[] }, now: number): CurrentSpeed | null {
+  // Only the readings after the last drop (a reset) count.
+  let samples = [...(w.history ?? [])].sort((a, b) => a.at - b.at);
+  for (let i = samples.length - 1; i > 0; i--) {
+    if (samples[i].usedPercent < samples[i - 1].usedPercent) { samples = samples.slice(i); break; }
+  }
+  const newest = samples[samples.length - 1];
+  if (!newest || now - newest.at > STALE_MS) return null;
+  const before = samples.slice(0, -1);
+  const base = before.find((s) => s.at >= newest.at - SPEED_SPAN_MS) ?? before.filter((s) => s.at >= newest.at - FALLBACK_MS).pop();
+  if (!base) return null;
+  const rate = (from: UsageSample) => Math.max(0, (newest.usedPercent - from.usedPercent) / ((newest.at - from.at) / MINUTE));
+  const perMin = rate(base);
+  const step = before[before.length - 1];
+  const last = rate(step);
+  const trend: Trend = step === base ? "flat" : perMin === 0 ? (last > 0 ? "up" : "flat") : last > perMin * TREND_UP ? "up" : last < perMin * TREND_DOWN ? "down" : "flat";
+  const reset = w.resetsAt == null ? NaN : Date.parse(w.resetsAt);
+  if (w.usedPercent == null || !(reset > now)) return { perMin, redline: null, ratio: null, band: null, trend };
+  const redline = Math.max(0, 100 - w.usedPercent) / ((reset - now) / MINUTE);
+  const ratio = redline === 0 ? (perMin > 0 ? Infinity : 0) : perMin / redline;
+  return { perMin, redline, ratio, band: bandOf(ratio * 100), trend };
+}
+
 export const worstBand = (rows: ProviderBurn[]): BurnTone => (rows.some((r) => r.band === "danger") ? "danger" : rows.some((r) => r.band === "warning") ? "warning" : "success");

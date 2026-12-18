@@ -204,7 +204,16 @@ test("panel: a provider over its quota gate reports what admission sees, from Pa
   writeJson(path.join(dir, "usage.json"), usage(92));
   const p = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy");
   assert.deepEqual([p.status.available, p.status.kind, p.status.pausePercent, p.status.resetsAt], [false, "threshold", 90, resetsAt]);
-  assert.deepEqual(p.quota, { error: null, windows: [{ id: "5h", name: "5h", usedPercent: 92, resetsAt }] });
+  assert.deepEqual(p.quota, { error: null, windows: [{ id: "5h", name: "5h", usedPercent: 92, resetsAt, history: [] }] });
+  // The window carries the engine's usage history, joined by the Paseo provider id and the window id.
+  const history = [{ at: T0 - 300_000, usedPercent: 88 }, { at: T0, usedPercent: 92 }];
+  writeJson(path.join(dir, "usage-history.json"), { v: 1, providers: { "codebuddy-code": { fetchedAt: new Date(T0).toISOString(), windows: { "5h": history, other: [{ at: T0, usedPercent: 1 }] } } } });
+  const withHistory = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy");
+  assert.deepEqual(withHistory.quota.windows[0].history, history);
+  // A corrupt history reads as empty.
+  fs.writeFileSync(path.join(dir, "usage-history.json"), "{not json");
+  assert.deepEqual(panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").quota.windows[0].history, []);
+  fs.rmSync(path.join(dir, "usage-history.json"));
   // The engine gates admission on the same report.
   assert.equal(usageProviderStatus(cfg, usage(92), T0)("codebuddy").available, false);
   // Under the threshold (or with the guard off, the kit default) it is available.
