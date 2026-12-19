@@ -45,6 +45,7 @@ export { readyFromSnapshot };
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
+import { evaluateHostHealth, stallCauseOf } from "./host-health.mjs";
 import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
 import { briefSupervisor, brokerSupervisor, findSupervisor } from "./supervisor-agent.mjs";
 import { updateWatch } from "./watch.mjs";
@@ -231,7 +232,7 @@ function retryOrStall(engine, r, what, _jobs, now) {
   const target = r.ref?.pr ? `pr-${r.ref.pr}` : `issue-${r.ref?.issue}`;
   recordStall(engine.state, {
     key: `run:${r.role}:${target}`, kind: r.role, role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, run: r.run,
-    provider: r.provider ?? null, model: r.model ?? null, reason: `the ${r.role} run ${r.run} (attempt ${r.attempt ?? 1}) ${what}${evidenceText(r)}`, retry: { job },
+    provider: r.provider ?? null, model: r.model ?? null, reason: `the ${r.role} run ${r.run} (attempt ${r.attempt ?? 1}) ${what}${evidenceText(r)}`, retry: { job }, cause: stallCauseOf(r),
   }, now);
   return "stall";
 }
@@ -558,7 +559,8 @@ async function tickOnce(engine) {
   result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled), []);
   // Every stall gets its decision (stalled.mjs), and a Blocked issue nobody recorded gets its card (blocked.mjs); a merged stage whose issue still waits gets its card (stage-accept.mjs); a lifted stall's decision is dismissed.
   if (!rateLimited) await step("reconcile-closed-stalls", () => reconcileClosedSyncMainStalls(engine), null);
-  result.stallDecisions = await step("stall-decisions", async () => [...openStallDecisions(engine, snap), ...(await stageAcceptStep(engine, snap, { rateLimited }))], []);
+  // The host-health fact first: a stall recorded this tick must not open its card before the fact holds it back.
+  result.stallDecisions = await step("stall-decisions", async () => [...evaluateHostHealth(engine, engine.now(), { enqueue: (jobs) => enqueueJobs(engineState(engine), jobs, engine.now()) }), ...openStallDecisions(engine, snap),...(await stageAcceptStep(engine, snap, { rateLimited }))], []);
   result.ruleGapDecisions = await step("rule-gap-decisions", () => openRuleGapDecisions(engine), []);
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), dispatch pause notice, GitHub signals.
   const pauseSignals = pauseSignalsFor(activeDispatchPause(engine.store), listRuns(engineState(engine)).filter((r) => ACTIVE_STATES.includes(r.state)).length);

@@ -37,6 +37,7 @@ const SINGLE_FILES = {
   retention: "retention.json",
   supervisor: "supervisor.json",
   quiesce: "quiesce.json",
+  "host-health": "host-health.json",
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },
