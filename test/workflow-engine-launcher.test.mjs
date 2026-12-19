@@ -392,12 +392,22 @@ test("verifier prompt: lists the maintainer-answered ask decisions of the PR, no
   dismissDecisions(st, (d) => d.id === gone, "settled");
   const other = ask("other", 31, 13);
   decide(st, other, "A", { by: "maint", maintainers: ["maint"] });
+  // Same issue, an earlier PR (closed and replaced): not this PR's decision.
+  const earlierPr = ask("earlier-pr", 29, 12);
+  decide(st, earlierPr, "A", { by: "maint", maintainers: ["maint"] });
+  // An engine card (the verifier-loop's "Approve anyway") answers one head, not a question to the verifier.
+  const card = ask("card", 30, 12, { context: { role: "verifier-loop", pr: 30, issue: 12, head: x } });
+  decide(st, card, "A", { by: "maint", maintainers: ["maint"] });
+  // A long question is shown whole: its last words tell two questions apart.
+  const long = ask("long", 30, 12, { question: `${"q".repeat(300)} which skill?` });
+  decide(st, long, "B", { by: "maint", maintainers: ["maint"] });
   const l = createLauncher({ ...config, maintainers: ["maint"] }, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/checkout" });
   const job = { role: "verifier", issue: 12, pr: 30 };
   const p = l.build(job, { job }, { run: "v1" }).prompt;
-  assert.match(p, new RegExp(`${mine} by maint on head ${x.slice(0, 7)} \\(the verifier asked: Question mine\\?\\): A "Keep it"; note: the design stays`));
+  assert.match(p, new RegExp(`${mine} by maint on PR #30 on head ${x.slice(0, 7)} \\(the verifier asked: Question mine\\?\\): A "Keep it"; note: the design stays`));
   assert.match(p, /Do not report `needs-user` for a question that one of them covers/);
-  for (const id of [agent, gone, other]) assert.doesNotMatch(p, new RegExp(`${id} by`));
+  for (const id of [agent, gone, other, earlierPr, card]) assert.doesNotMatch(p, new RegExp(`${id} by`));
+  assert.match(p, /which skill\?\): B "Drop it"/);
   // With no qualifying decision the prompt has no decisions line.
   const none = fs.mkdtempSync(path.join(os.tmpdir(), "apm-verify-none-"));
   const q = createLauncher({ ...config, maintainers: ["maint"] }, none, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/checkout" }).build(job, { job }, { run: "v2" }).prompt;

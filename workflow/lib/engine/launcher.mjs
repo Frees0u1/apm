@@ -209,24 +209,29 @@ function verifyFacts(v) {
   const ds = v.decisions ?? [];
   if (ds.length) {
     lines.push("- Answered maintainer decisions on this PR or its issue (the engine relayed each answer as an `<!-- apm:decision -->` comment):");
-    for (const d of ds) lines.push(`  - ${d.id} by ${d.by}${d.head ? ` on head ${d.head.slice(0, 7)}` : ""} (${d.role ? `the ${d.role} asked` : "asked"}: ${d.question}): ${d.option}${d.note ? `; note: ${d.note}` : ""}`);
-    lines.push("  These are maintainer input: quote them and check the PR respects them. Do not report `needs-user` for a question that one of them covers while the facts it answered are unchanged. Cite the decision instead.");
+    for (const d of ds) lines.push(`  - ${d.id} by ${d.by}${d.pr ? ` on PR #${d.pr}` : ""}${d.head ? ` on head ${d.head.slice(0, 7)}` : ""} (${d.role ? `the ${d.role} asked` : "asked"}: ${d.question}): ${d.option}${d.note ? `; note: ${d.note}` : ""}`);
+    lines.push("  These are maintainer input: quote them and check the PR respects them. Do not report `needs-user` for a question that one of them covers while the facts it answered are unchanged. Cite the decision instead. A decision answers the head it names. It is no waiver for a blocking issue on another head.");
   }
   return lines;
 }
 
 // The answered `ask` decisions of this PR or issue that a configured maintainer answered (no agent): what the verifier
-// counts as maintainer input. A question is cut to 160 characters.
+// counts as maintainer input. Only a worker's question counts: an engine card (verifier-loop, stage-accept, handback,
+// merge) answers a state of one head, not a question to the verifier. A decision on another PR of the same issue does
+// not count; one with no PR counts when it is on the job's issue. The question is not cut: its last words can tell two
+// questions apart.
+const WORKER_ROLES = ["verifier", "implementer", "planner"];
 export function maintainerDecisions(all, job, maintainers) {
-  const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+  const flat = (s) => String(s).replace(/\s+/g, " ");
   return all
     .filter((d) => d.kind === "ask" && (d.status === "answered" || d.status === "applied") && d.answer && !d.answer.fromAgent
-      && isMaintainer(d.answer.by, maintainers) && ((job.pr && d.ref?.pr === job.pr) || (job.issue && d.ref?.issue === job.issue)))
+      && isMaintainer(d.answer.by, maintainers) && WORKER_ROLES.includes(d.context?.role)
+      && (d.ref?.pr ? d.ref.pr === job.pr : Boolean(job.issue) && d.ref?.issue === job.issue))
     .map((d) => ({
-      id: d.id, by: d.answer.by, head: d.context?.head ?? null, role: d.context?.role ?? null,
+      id: d.id, by: d.answer.by, pr: d.ref?.pr ?? null, head: d.context?.head ?? null, role: d.context.role,
       option: `${d.answer.option} "${d.options.find((o) => o.id === d.answer.option)?.label ?? d.answer.option}"`,
-      note: d.answer.note ? cut(d.answer.note.replace(/\s+/g, " "), 160) : null,
-      question: cut(String(d.question).replace(/\s+/g, " "), 160),
+      note: d.answer.note ? flat(d.answer.note) : null,
+      question: flat(d.question),
     }));
 }
 
