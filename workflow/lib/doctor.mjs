@@ -8,7 +8,7 @@ import YAML from "yaml";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
 import { EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { isPrimaryCheckout } from "./config/resolve.mjs";
-import { buildCommit, sameBuild } from "./devversion.mjs";
+import { buildCommit, compat } from "./devversion.mjs";
 import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
@@ -17,7 +17,7 @@ import { agyEffortProblem, commandPassesEffort, defaultDepthProblem, isMaintaine
 import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider, roleProviders } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
-import { COMMIT, installed, readableProblem, VERSION } from "./skills.mjs";
+import { COMMIT, CONTRACT, installed, readableProblem, VERSION } from "./skills.mjs";
 import { skillAllowOverridden } from "./skill-names.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
@@ -127,14 +127,14 @@ export function skillPermissionCheck(provider, names, find, allow) {
   );
 }
 
-// Skills of one provider: every unit present in some scope, stamped with this CLI's build (commit, else base version), and bound to this provider.
-export function evaluateSkills(provider, scopes, version, required, commit = null) {
+// Skills of one provider: every unit present in some scope, stamped with this CLI's kit contract (compat in devversion.mjs), and bound to this provider.
+export function evaluateSkills(provider, scopes, version, required, commit = null, contract = null) {
   const isConflict = (u) => Boolean(u.conflict || (Array.isArray(u.providers) && u.providers.length > 0 && !u.providers.includes(provider)));
   const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
   const owned = present.filter((u) => !isConflict(u));
   if (!required && !owned.length) return null;
   const complete = scopes.find(({ units }) => units.every((u) => u.version && !isConflict(u)));
-  const drift = present.filter((u) => !sameBuild(u.version, { version, commit }));
+  const drift = present.filter((u) => compat(u, { version, commit, contract }) === "contract");
   if (drift.length) {
     const scope = drift[0].scope;
     return check(`skills.${provider}`, false, `${drift.length} installed unit(s) built for ${drift[0].version}, CLI is ${version}`, `apm-flow skills update --provider ${provider} --scope ${scope}`);
@@ -161,9 +161,10 @@ export function evaluateSkills(provider, scopes, version, required, commit = nul
   return check(`skills.${provider}`, true, `${complete.scope} scope, version ${version}`);
 }
 
-// Synchronous, subprocess-free check for installed skill/agent units whose version stamp's base differs from the
-// running build: the same commit, or the same release base when a commit is unknown. Ignores missing, unreadable, or unconfigured optional units. Returns [] when no drift is present.
-export function skillsDrift(config, root = config?.root, { version = VERSION, commit = version === VERSION ? COMMIT : buildCommit(version), installedFn = null } = {}) {
+// Synchronous, subprocess-free check for installed skill/agent units that do not work with the running build: another
+// kit contract (compat in devversion.mjs). Another build of the same contract is not drift. Ignores missing,
+// unreadable, or unconfigured optional units. Returns [] when no drift is present.
+export function skillsDrift(config, root = config?.root, { version = VERSION, commit = version === VERSION ? COMMIT : buildCommit(version), contract = version === VERSION ? CONTRACT : null, installedFn = null } = {}) {
   if (!config || (!installedFn && process.env.APM_SKIP_SKILLS_DRIFT === "1")) return [];
   const readInstalled = installedFn || installed;
   const participating = allParticipatingProviders(config);
@@ -177,18 +178,18 @@ export function skillsDrift(config, root = config?.root, { version = VERSION, co
       continue;
     }
     const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
-    const drift = present.filter((u) => !sameBuild(u.version, { version, commit }));
+    const drift = present.filter((u) => compat(u, { version, commit, contract }) === "contract");
     if (drift.length) {
-      // Both builds named: the stamp is the global CLI's, so the fix on the engine side is to pin the plugin to it.
-      const stamped = buildCommit(drift[0].version);
-      const pin = stamped && commit ? `; engine is at ${commit}, pin the plugin: paseo plugin update apm --ref ${stamped}` : "";
+      // Usually the skills lag behind the CLI. When the engine host found another copy than the shell's apm-flow (another
+      // npm prefix, or the plugin's bundled copy), engine.version names it: install the skills from that copy.
+      const fix = `apm-flow skills update --provider ${name} --scope ${drift[0].scope}, run with the apm-flow the engine uses (engine.version names it)`;
       out.push({
         provider: name,
         scope: drift[0].scope,
         count: drift.length,
         installed: drift[0].version,
         cli: version,
-        detail: `${name} (${drift.length} unit(s) built for ${drift[0].version}, CLI is ${version}${pin})`,
+        detail: `${name} (${drift.length} unit(s) built for ${drift[0].version}, CLI is ${version}; fix: ${fix})`,
       });
     }
   }
@@ -220,7 +221,8 @@ export function cliCopiesCheck(paths, realpath = (f) => fs.realpathSync(f)) {
   return check("cli.copies", real.length <= 1, real.length <= 1 ? `one apm-flow on PATH` : `${real.length} apm-flow installs on PATH: ${real.join(", ")}`, "keep one: remove the others with the npm that installed them (`npm uninstall -g apm`), so agents with another PATH run the same version", "warn");
 }
 
-// The Paseo plugin runs the engine, so it must be at the CLI's commit: the global CLI is the authority. Skipped when
+// The Paseo plugin carries the board; the engine ticks with the global CLI when it is installed (locateEngineCli in
+// server/stats.ts). A plugin at another commit is only a warning: the board may show an older or newer view. Skipped when
 // the CLI's commit is unknown (a release build), paseo is absent, or the plugin is not installed from Git.
 export function pluginPinCheck(listJson, commit) {
   if (!commit) return null;
@@ -233,7 +235,7 @@ export function pluginPinCheck(listJson, commit) {
   const revision = plugin?.commit || plugin?.installation?.currentRevision;
   if (!revision) return null;
   const ok = revision.startsWith(commit);
-  return check("plugin.pin", ok, ok ? `the APM plugin is at the CLI's commit ${commit}` : `the APM plugin is at ${revision.slice(0, 7)}, the CLI at ${commit}`, `paseo plugin update apm --ref ${commit}, then reload it; or install the CLI build of the plugin's commit`, "warn");
+  return check("plugin.pin", ok, ok ? `the APM plugin is at the CLI's commit ${commit}` : `the APM plugin (the board) is at ${revision.slice(0, 7)}, the CLI at ${commit}`, `paseo plugin update apm --ref ${commit}, then paseo plugin reload apm`, "warn");
 }
 
 // GitHub's answers about the App, from the async identity library, in a child process so doctor stays synchronous.
@@ -321,7 +323,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
       if (required) add(check(`skills.${name}`, false, e.message, `set providers.${name}.skillsDir in your local profile (apm-flow profile set)`));
       continue;
     }
-    const r = evaluateSkills(name, scopes, VERSION, required, COMMIT);
+    const r = evaluateSkills(name, scopes, VERSION, required, COMMIT, CONTRACT);
     if (!r) continue;
     add(r);
     const cmd = resolveProvider(config, name).command[0];
