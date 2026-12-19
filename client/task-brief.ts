@@ -1,6 +1,6 @@
 // The task brief's view model (docs/design.md 10.11): one item's timeline from `apm.line.brief` as rows the component
 // draws, with the pressed run selected. Pure, so a test reads it without a screen.
-import { AGENT_COLORS, isAgentRole, providerOf, ROLE_ICON, type AgentRole } from "../shared/agents.ts";
+import { AGENT_COLORS, isAgentRole, providerOf, ROLE_ICON, type AgentRole, type CardAgent } from "../shared/agents.ts";
 import type { LineBrief } from "../shared/agents-line.ts";
 import { canCancel, canHandOff, canRetry, clock, type RunRow } from "../shared/panel.ts";
 
@@ -94,3 +94,27 @@ export function briefActions(row: RunRow | null, selected: string | null, readOn
 
 // A run with no issue (a setup run) has no item to read: the sheet shows the single run's events.
 export const briefIssue = (row: RunRow | null): number | null => row?.ref?.issue ?? null;
+
+// What the brief opens on. `issue` is the item to read (null: a run with no item, shown alone); `run` is the run it selects
+// (null: the item's newest); `row` is that run's row in the runs feed, null when the feed does not hold it (an old run in
+// replay): the brief then draws the timeline from the run id alone and offers no action. `sub` is the headline's text when
+// there is no row.
+export type BriefTarget = { issue: number | null; title: string; run: string | null; row: RunRow | null; sub: string | null };
+
+// The Runs row.
+export const rowBrief = (row: RunRow, title: string): BriefTarget => ({ issue: briefIssue(row), title, run: row.run, row, sub: null });
+
+// A robot: its own run, found in the feed by run id (or by Paseo agent id for an older engine that sends no run id).
+export function robotBrief(agent: CardAgent, issue: number | null, title: string, runs: RunRow[] | null): BriefTarget {
+  const id = agent.run ?? agent.id;
+  const row = runs?.find((r) => r.run === id || (!agent.run && r.agentId === id)) ?? null;
+  return { issue, title, run: row?.run ?? id, row, sub: [agent.role, agent.provider, agent.model].filter(Boolean).join(" · ") };
+}
+
+// A crate: its item, with the run of its newest live robot selected, or none (the brief then selects the newest run).
+export function crateBrief(crate: { issue: number; title: string; agents: CardAgent[] }, runs: RunRow[] | null): BriefTarget {
+  const title = `#${crate.issue} ${crate.title}`;
+  const newest = [...crate.agents].sort((a, b) => Date.parse(b.since ?? "") - Date.parse(a.since ?? "") || 0)[0];
+  const t = newest ? robotBrief(newest, crate.issue, title, runs) : { issue: crate.issue, title, run: null, row: null, sub: null };
+  return { ...t, issue: crate.issue, title };
+}

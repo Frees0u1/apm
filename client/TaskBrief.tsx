@@ -1,7 +1,8 @@
 // The task brief (docs/design.md 10.11): one item's whole timeline from `apm.line.brief`, the pressed run selected, and the
 // selected run's delivery sources and Retry / Hand off / Cancel / Open conversation. Hand off is the only way a run waiting
 // for quota moves to another provider: the engine itself waits in place. A run with no issue (setup) has no item: the sheet
-// shows that run's own events. The Runs row opens it; `readOnly` (replay) hides every action.
+// shows that run's own events. The Runs row, an Agents robot and an Agents crate open it (a `BriefTarget`); a run the runs
+// feed does not hold has no action. `readOnly` (replay) hides every action.
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
@@ -14,8 +15,7 @@ import {
 import type { Act } from "./act";
 import { Btn, InlineError, MONO, msg, Sheet, Skeleton, useUi } from "./kit";
 import { RunDiagnostics } from "./RunDenials";
-import { RunAvatar, runAge, runTitle, StatePill } from "./run-ui";
-import { briefActions, briefIssue, briefView, type BriefRow } from "./task-brief";
+import { RunAvatar, runAge, runTitle, StatePill } from "./run-ui";import { briefActions, briefView, type BriefRow, type BriefTarget } from "./task-brief";
 import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 import { RunWorkButtons } from "./WorkClose";
@@ -24,66 +24,66 @@ type Shown<T> = { key: string; data?: T; error?: string };
 const FAILED_STATES = ["lost", "no_report", "failed"];
 const TIME_W = 52; // the time column; a wait's dashed segment lines up with the text after it, so the lane mark's column is not counted
 
-// A read that belongs to one run in one state: a change of either shows the loading block again, and the read runs again.
-function useRunRead<T>(r: RunRow | null, read: (r: RunRow) => Promise<T>): Shown<T> | null {
+// A read that belongs to one key (a run in one state, or an item and the run it selects): a change of it shows the loading
+// block again, and the read runs again.
+function useKeyedRead<T>(key: string | null, read: () => Promise<T>): Shown<T> | null {
   const [shown, setShown] = useState<Shown<T> | null>(null);
-  const key = r ? `${r.run}:${r.state}` : null;
   useEffect(() => {
-    if (!r) return;
+    if (key === null) return;
     let live = true;
-    const k = `${r.run}:${r.state}`;
-    read(r).then((data) => live && setShown({ key: k, data }), (e) => live && setShown({ key: k, error: msg(e) }));
+    read().then((data) => live && setShown({ key, data }), (e) => live && setShown({ key, error: msg(e) }));
     return () => { live = false; };
-  }, [r?.run, r?.state]); // eslint-disable-line react-hooks/exhaustive-deps -- refetch when the run changes state
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps -- refetch when the key changes
   return shown && shown.key === key ? shown : null;
 }
 
+const readKey = (t: BriefTarget) => (t.row ? `${t.row.run}:${t.row.state}` : `${t.issue}:${t.run}`);
+
 type Props = {
-  repo: string; run: RunRow | null; readOnly?: boolean; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi;
+  repo: string; target: BriefTarget | null; readOnly?: boolean; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi;
   openAgent?: (agentId: string) => void; onClose(): void;
 };
 
 export function TaskBrief(p: Props) {
-  const r = p.run;
+  const t = p.target;
   const now = useNow(1000);
   // "Sure" (the cancel confirmation) belongs to one run in one state.
   const [sure, setSure] = useState(false);
-  const sureKey = r ? `${r.run}:${r.state}` : null;
+  const sureKey = t ? readKey(t) : null;
   const [seen, setSeen] = useState(sureKey);
   if (seen !== sureKey) { setSeen(sureKey); setSure(false); }
-  const issue = briefIssue(r);
   return (
-    <Sheet title={r ? runTitle(r) : "Run"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: space[3] }}>
-      {r ? (
+    <Sheet title={t?.title ?? "Run"} open={!!t} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: space[3] }}>
+      {t ? (
         <>
-          <RunHeadline r={r} me={p.me} now={now} />
-          {issue !== null ? <BriefBody {...p} r={r} issue={issue} now={now} sure={sure} onSure={() => setSure(true)} /> : <SingleRun {...p} r={r} now={now} sure={sure} onSure={() => setSure(true)} />}
+          {t.row ? <RunHeadline r={t.row} me={p.me} now={now} /> : t.sub ? <Note text={t.sub} /> : null}
+          {t.issue !== null ? <BriefBody {...p} t={t} issue={t.issue} now={now} sure={sure} onSure={() => setSure(true)} /> : <SingleRun {...p} t={t} now={now} sure={sure} onSure={() => setSure(true)} />}
         </>
       ) : null}
     </Sheet>
   );
 }
 
-type Body = Props & { r: RunRow; now: number; sure: boolean; onSure(): void };
+type Body = Props & { t: BriefTarget; now: number; sure: boolean; onSure(): void };
 
-// The item's timeline, then the pressed run's own details and actions. The brief read decides only the timeline: the
-// details and actions are drawn once, here, whatever the read does (loading, error or data).
+// The item's timeline, then the selected run's own details and actions. The brief read decides only the timeline: the
+// details and actions are drawn once, here, whatever the read does (loading, error or data). Without a row there are none.
 function BriefBody(p: Body & { issue: number }) {
   return (
     <>
       <BriefTimeline {...p} />
-      <Selected {...p} selected={p.r.run} />
+      <Selected {...p} />
     </>
   );
 }
 
 function BriefTimeline(p: Body & { issue: number }) {
   const read = useRpc(lineBrief);
-  const shown = useRunRead(p.r, () => read({ repo: p.repo, issue: p.issue }) as Promise<LineBrief>);
+  const shown = useKeyedRead(readKey(p.t), () => read({ repo: p.repo, issue: p.issue }) as Promise<LineBrief>);
   if (shown?.error) return <InlineError text={`Couldn't read the brief: ${shown.error}`} />;
   if (!shown?.data) return <Skeleton h={120} />;
   const brief = shown.data;
-  const { rows } = briefView(brief, p.r.run, p.now);
+  const { rows } = briefView(brief, p.t.run, p.now);
   return (
     <>
       {brief.truncated ? <Note text="Earlier history is cut off" /> : null}
@@ -96,7 +96,8 @@ function BriefTimeline(p: Body & { issue: number }) {
 function SingleRun(p: Body) {
   const { c } = useUi();
   const get = useRpc(runGet);
-  const shown = useRunRead(p.r, (r) => get({ repo: p.repo, run: r.run }) as Promise<RunDetail>);
+  const run = p.t.run;
+  const shown = useKeyedRead(run && readKey(p.t), () => get({ repo: p.repo, run: run! }) as Promise<RunDetail>);
   return (
     <>
       {shown?.error ? <InlineError text={`Couldn't read the run: ${shown.error}`} /> : !shown?.data ? <Skeleton h={56} /> : (
@@ -109,23 +110,25 @@ function SingleRun(p: Body) {
           ))}
         </View>
       )}
-      <Selected {...p} selected={p.r.run} />
+      <Selected {...p} />
     </>
   );
 }
 
-// The selected run's delivery and actions: only for the run the brief selects, never for another run of the timeline.
-function Selected(p: Body & { selected: string | null }) {
-  const { r } = p;
-  const act = briefActions(r, p.selected, p.readOnly);
+// The selected run's delivery and actions: only for the run the brief selects, never for another run of the timeline, and
+// only when the runs feed holds its row.
+function Selected(p: Body) {
+  const r = p.t.row;
+  if (!r) return null;
+  const act = briefActions(r, p.t.run, p.readOnly);
   return (
     <>
       <DeliveryLine r={r} />
       <RunDiagnostics evidence={r.delivery?.evidence} denials={r.denials} />
-      {act.handOff ? <HandOff {...p} /> : null}
+      {act.handOff ? <HandOff {...p} r={r} /> : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-        <RunButtons {...p} act={act} />
-        {p.readOnly || p.selected !== r.run ? null : <RunWorkButtons repo={p.repo} issue={r.ref?.issue ?? null} state={r.state} runtime={p.runtime} a={p.a} toast={p.toast} onClose={p.onClose} />}
+        <RunButtons {...p} r={r} act={act} />
+        {p.readOnly || p.t.run !== r.run ? null : <RunWorkButtons repo={p.repo} issue={r.ref?.issue ?? null} state={r.state} runtime={p.runtime} a={p.a} toast={p.toast} onClose={p.onClose} />}
       </View>
     </>
   );
@@ -201,7 +204,7 @@ function DeliveryLine({ r }: { r: RunRow }) {
 }
 
 // A run waiting for quota: wait in place, or hand it to a provider that has quota.
-function HandOff(p: Body) {
+function HandOff(p: Body & { r: RunRow }) {
   const { c } = useUi();
   const handoff = useRpc(runHandoff);
   const { r } = p;
@@ -224,7 +227,7 @@ function HandOff(p: Body) {
 }
 
 // Retry, Open conversation and Cancel (which asks once more before it cancels).
-function RunButtons(p: Body & { act: ReturnType<typeof briefActions> }) {
+function RunButtons(p: Body & { r: RunRow; act: ReturnType<typeof briefActions> }) {
   const retry = useRpc(runRetry);
   const cancel = useRpc(runCancel);
   const { r, act } = p;

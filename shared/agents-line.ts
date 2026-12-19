@@ -17,8 +17,9 @@ export const toneSchema = z.enum(["ok", "warn", "danger", "muted"]);
 export type Tone = z.infer<typeof toneSchema>;
 
 // The agent on a crate: `name` is the phase or role and the issue; the engine sets `open` to "self" for a live run with a Paseo agent.
+// `run` is the run's id (`id` is the Paseo agent's id when there is one); optional, so the output of an older engine parses.
 export const cardAgentSchema = z.object({
-  id: z.string(), name: z.string(), role: z.enum(AGENT_ROLES), provider: z.enum([...AGENT_PROVIDERS, "other"]), model: z.string().nullable(),
+  id: z.string(), run: z.string().nullable().optional(), name: z.string(), role: z.enum(AGENT_ROLES), provider: z.enum([...AGENT_PROVIDERS, "other"]), model: z.string().nullable(),
   status: z.enum(["running", "idle", "attention"]), since: z.string().nullable(), open: z.enum(["self", "supervisor"]).nullable(),
 });
 

@@ -8,7 +8,9 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { lineAt, lineEvents, webhookStatus } from "../shared/contracts";
-import { useRepoEngineSnapshot } from "./Apm";
+import { useToast } from "@getpaseo/plugin/client/ui";
+import { useAct } from "./act";
+import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
 import { arrivals, dayStart, frameScheduler, nextEventAt, nextSpeed, rangeQuery, readSpeed, replayEvents, stepMs, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
@@ -42,6 +44,9 @@ export function AgentsTab({ repo, openAgent }: { repo: string; openAgent?: (agen
   const events = other ? picked : today;
   // A new engine event is a reason to read again. The first one only says the feed is open; the reads above are already running.
   const snap = useRepoEngineSnapshot(repo);
+  const toast = useToast();
+  const a = useAct(toast);
+  const me = useMe();
   const status = snap.status;
   const seen = useRef<unknown>(null);
   const { refetch: refetchLine } = line;
@@ -158,6 +163,7 @@ export function AgentsTab({ repo, openAgent }: { repo: string; openAgent?: (agen
     if (at !== null) { setFrameError(null); sched.current?.want(at); }
   };
   return (
-    <AgentsLine data={shown} loading={!shown && (replaying ? !failed : line.isLoading)} error={failed ? message(failed) : null} onRetry={retry} fresh={fresh} replay={replay} openAgent={openAgent} />
+    <AgentsLine data={shown} loading={!shown && (replaying ? !failed : line.isLoading)} error={failed ? message(failed) : null} onRetry={retry} fresh={fresh} replay={replay} openAgent={openAgent}
+      brief={{ repo, runs: snap.runs, runtime: snap.runtime, me, a, toast }} />
   );
 }
