@@ -164,7 +164,7 @@ export const syncOf = (rec, pr) => (rec?.approval && rec.syncedHead && rec.synce
 // never reopens, so one event is final. The tick's snapshot can predate the merge and still list the PR open, and finish()
 // has deleted the merge record by then. The event log is read at most once per checker, on its first call that needs it:
 // make one checker per pendingReviewJobs or fill call. Without engine state (the panel passes only records) it is false.
-export const MERGED_LOOKBACK_MS = 60 * 60_000;
+const MERGED_LOOKBACK_MS = 60 * 60_000;
 export function mergedChecker(state, now = Date.now()) {
   let merged = null;
   return (pr) => {

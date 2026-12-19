@@ -123,8 +123,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
     // A verifier or reviewer job for a PR the engine merged: dropped, also when queued this tick on a pre-merge snapshot.
     if ((job.role === "verifier" || job.role === "reviewer") && job.pr && mergedByEngine(job.pr)) {
       if (key) done.add(key);
-      const reason = `PR #${job.pr} was merged by the engine`;
-      out.dropped.push({ job, reason });
+      out.dropped.push({ job, reason: `PR #${job.pr} was merged by the engine` });
       continue;
     }
     // The start hold (delivery.mjs): a red head drops a verifier job; anything else keeps the job waiting.
