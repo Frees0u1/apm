@@ -25,6 +25,7 @@ import { runtimeGates } from "./admit.mjs";
 import { allDecisions } from "./decisions.mjs";
 import { readDrops } from "./drop.mjs";
 import { clearStall, readStalls, recordStall } from "./stalls.mjs";
+import { stallCauseOf } from "./host-health.mjs";
 import { engineState } from "./state/index.mjs";
 import { queuedRefusal } from "./store.mjs";
 import { stopAgent } from "./stop.mjs";
@@ -359,7 +360,7 @@ export async function reviewStep(engine, snap, runs = listRuns(engineState(engin
             Object.assign(slot, { status: "waiting", run: run.run, budget: slot.attempts + REVIEWER_ATTEMPTS, wait: { signal: res.subscribe.signal, target: res.subscribe.target ?? null } });
           } else if (slot.status === "missing") {
             Object.assign(slot, { head: null, note: null, failedHead: pr.headRefOid });
-            recordStall(state, { key: stallKeyOf(rec.pr), kind: "reviewer", issue: rec.issue, pr: rec.pr, run: run.run, provider: slot.providers.at(-1) ?? null, model: run.model ?? null, reason: `reviewer "${slot.focus}" did not report (run ${run.run} ${run.state}${res?.status === "failed" ? `: ${res.summary || "failed"}` : ""} on ${slot.providers.join(", ")})${evidenceText(run)}; approve the current head to skip it` }, now);
+            recordStall(state, { key: stallKeyOf(rec.pr), kind: "reviewer", issue: rec.issue, pr: rec.pr, run: run.run, provider: slot.providers.at(-1) ?? null, model: run.model ?? null, reason: `reviewer "${slot.focus}" did not report (run ${run.run} ${run.state}${res?.status === "failed" ? `: ${res.summary || "failed"}` : ""} on ${slot.providers.join(", ")})${evidenceText(run)}; approve the current head to skip it`, cause: stallCauseOf(run) }, now);
             out.stalled.push(rec.pr);
           }
         } else if (!LIVE.includes(run.state) && !res) continue;

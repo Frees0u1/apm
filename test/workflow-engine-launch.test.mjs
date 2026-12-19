@@ -520,6 +520,9 @@ test("three failed starts leave the run failed and open one stalled card that li
   const open = decisions.openDecisions(dir);
   assert.deepEqual(open.map((d) => d.kind), ["stalled"]);
   assert.match(JSON.stringify(open[0]), /start failed after 3 tries: 1\) Transport closed \(code 1006\) 2\) websocket disconnected 3\) Transport not connected/);
+  // The failed start is noted for the host fault, and its stall carries the cause.
+  assert.deepEqual(filesState(dir).doc("host-health").get(null).failures.map((f) => f.run), [run]);
+  assert.equal(readStalls(filesState(dir))[0].cause, "paseo-transport");
 });
 
 test("a last create whose reply was lost but made the agent is adopted, never failed beside a live agent (#1141 review)", async (t) => {

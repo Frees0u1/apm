@@ -6,6 +6,8 @@
 //                        starts a new agent or gives the work up is the maintainer's only (the supervisor may recommend).
 //   implementer-handoff  a stall that only a model change can end (the pinned provider is gone): move the issue to
 //                        another model, or wait. Maintainer-only; the supervisor may recommend an option.
+//   host-fault           repeated worker starts that failed on a Paseo connection error (host-health.mjs): one card for
+//                        the cause, in place of the stalled card of each start. `retry` (maintainer-only) retries the held starts.
 // A quota wait is never a stall: the run waits in place until the quota returns, unless the maintainer hands it off
 // (control.mjs handOffRun).
 // One decision per stall (its key names the stall and when it was recorded); a stall that is lifted or whose work closed
@@ -30,6 +32,7 @@ import { recoveryProviderStatus } from "./recovery.mjs";
 import { readReview, retryReviewers, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
 import { ACTIVE_STATES, listRuns, OPEN_STATES, readRun, updateRun } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
+import { clearHostFault, hostFaultActive, TRANSPORT_FAULT } from "./host-health.mjs";
 import { readQueue } from "./store.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 import { requestWork } from "./work.mjs";
@@ -40,7 +43,7 @@ const where = (s) => (onIssue(s) ? `#${s.issue}` : `PR #${s.pr}`);
 const targetOf = (s) => (onIssue(s) ? `issue-${s.issue}` : `pr-${s.pr}`);
 const refOf = (s) => ({ issue: s.issue ?? null, pr: s.pr ?? null });
 const modelOf = (provider, model) => (provider ? `${provider}${model ? `/${model}` : ""}` : null);
-const stallDecisionKey = (s) => `stall:${s.key}@${s.at}`;
+export const stallDecisionKey = (s) => `stall:${s.key}@${s.at}`;
 
 // Resolves the issue or PR title from the snapshot when available.
 function titleOf(snap, s) {
@@ -192,9 +195,11 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
   const isRejectedUnauthorized = (d) => d.status === "applied" && d.answer?.applied?.what === "rejected-unauthorized";
   const known = new Set(allDecisions(stateOf(dir)).filter((d) => !isRejectedUnauthorized(d)).map((d) => d.key));
   const opened = [];
+  const faultActive = hostFaultActive(state);
   for (const s of stalls) {
     const key = stallDecisionKey(s);
     if (known.has(key)) continue;
+    if (s.cause === TRANSPORT_FAULT && faultActive) continue; // the fault's one card holds it (host-health.mjs)
     const d = s.ask === "implementer-handoff" ? handoffDecision(engine, s, now, snap) : stalledDecision(engine, s, now, snap);
     if (!d) continue;
     opened.push(d.id);
@@ -307,6 +312,13 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     clearStall(state, stall.key, now, `moved to ${target} by ${by}`);
     moveImplementer(engine, issue, target, { by, why: `decision ${d.id}`, pr: d.ref?.pr ?? null }, now);
     return done(`repin:${target}`);
+  }
+  // The Paseo connection fault: `retry` is the maintainer's (they reloaded the plugin by hand); the engine reloads nothing.
+  if (d.kind === "host-fault") {
+    if (opt !== "retry") return done(opt);
+    if (!authorized) return reject();
+    markApplied(stateOf(dir), d.id, "retry", now);
+    return clearHostFault(engine, `decision ${d.id} answered retry by ${by}`, now);
   }
   // A weekly quota ask: `pause` stops new runs on the provider until the reset (a maintainer's pause), `continue` nothing.
   if (d.kind === "quota") {

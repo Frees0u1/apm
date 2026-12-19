@@ -16,6 +16,7 @@ import { isRateLimitError } from "./snapshot.mjs";
 import { engineState } from "./state/index.mjs";
 import { stopAgent } from "./stop.mjs";
 import { isTransportError } from "../../../shared/transport.mjs";
+import { noteGoodStart, noteTransportStartFailure } from "./host-health.mjs";
 
 // A connection error says nothing about the start itself: the same start can work a moment later.
 export const isTransientStartError = isTransportError;
@@ -39,13 +40,19 @@ export function startFailure(engine, run, error, at, { created = false } = {}) {
   if (created) {
     return updateRun(engineState(engine), run.run, { startRetries: tries, retryAt: at + delay, startSettling: true, note: `waiting: confirming that no agent was created after: ${message}` }, at);
   }
-  return transition(engineState(engine), run.run, "failed", { startRetries: tries, retryAt: null, note: startFailedNote(tries) }, at);
+  const failed = transition(engineState(engine), run.run, "failed", { startRetries: tries, retryAt: null, note: startFailedNote(tries) }, at);
+  noteTransportStartFailure(engine, failed, at);
+  return failed;
 }
 
 const startFailedNote = (tries) => (tries.length === 1 ? `start failed: ${tries[0].error}` : `start failed after ${tries.length} tries: ${tries.map((t, i) => `${i + 1}) ${t.error}`).join(" ")}`);
 
 // Reconcile found no agent under a settling run's label after the host answered: the last create did not succeed.
-export const failSettled = (engine, run, at) => transition(engineState(engine), run.run, "failed", { retryAt: null, startSettling: false, note: startFailedNote(run.startRetries ?? []) }, at);
+export function failSettled(engine, run, at) {
+  const failed = transition(engineState(engine), run.run, "failed", { retryAt: null, startSettling: false, note: startFailedNote(run.startRetries ?? []) }, at);
+  noteTransportStartFailure(engine, failed, at);
+  return failed;
+}
 
 // Starts one admitted job on the launcher's backend. Returns the run. An implementer job is a turn of the issue's bound
 // session (launchTurn).
@@ -233,5 +240,6 @@ export async function createAgent(engine, run, backend, built) {
       }
     }
   }
+  noteGoodStart(engine, engine.now());
   return transition(engineState(engine), run.run, "running", { backend: { ...handle, kind: backend.kind }, providerSessionKey: handle.sessionKey ?? run.providerSessionKey ?? null, cwd, startIntent: null, suspension: null, note: null }, engine.now());
 }

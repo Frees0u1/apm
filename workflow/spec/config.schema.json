@@ -888,8 +888,8 @@
         "slowTickSeconds": {
           "type": "integer",
           "minimum": 5,
-          "default": 60,
-          "description": "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board"
+          "description": "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board",
+          "default": 60
         },
         "startRetry": {
           "type": "object",
@@ -914,6 +914,24 @@
             }
           },
           "description": "retry of a worker start that failed on a connection error"
+        },
+        "transportFault": {
+          "type": "object",
+          "properties": {
+            "failures": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "how many different runs must fail to start on a Paseo connection error inside the window before the engine records the host fault `paseo-transport` and opens one card for it, in place of one stalled card for each run",
+              "default": 3
+            },
+            "windowMinutes": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "the window, in minutes, in which those failures count",
+              "default": 10
+            }
+          },
+          "description": "when repeated Paseo connection errors at worker start become one host fault"
         }
       },
       "x-apm-scope": "policy"
