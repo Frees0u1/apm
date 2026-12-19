@@ -90,6 +90,32 @@ The key `dispatch.maxImplementers` is removed. Use `dispatch.capacity.implemente
 - It drops a runtime override on the old key. Add a new override on `dispatch.capacity.implementer` if you still need one.
 - A second run changes nothing. `--apply` for this step needs no pause.
 
+## Start retries (`engine.startRetry`)
+
+A worker start can fail for a short time when the connection to the Paseo host drops. The engine retries the start itself before it opens a `stalled` decision card.
+
+```yaml
+engine:
+  startRetry:
+    count: 2                  # retries after the first failed start; 0 turns the retry off
+    delaysSeconds: [30, 120]  # wait before each retry; the last delay repeats when count is larger
+```
+
+The engine retries only after the host answered a list request. After the last retry fails, the engine waits one more delay and checks that Paseo did not create the agent anyway. It adopts an agent it finds. The card opens only when none exists, and it lists every error. Set the keys in a local profile (policy scope).
+
+## Host fault (`engine.transportFault`)
+
+When many starts fail on a connection error, one `Paseo connection` card replaces the card of each run.
+
+```yaml
+engine:
+  transportFault:
+    failures: 3        # different runs that must fail to start
+    windowMinutes: 10  # inside this many minutes
+```
+
+The card tells you to reload the plugin with `paseo plugin reload apm`. Do the reload only when no implementer is active, or after `apm-flow engine quiesce --wait` completes. The engine never reloads the plugin. Answer **Reloaded: retry the held starts** after the reload. Only you can give that answer. The first start that works again clears the fault by itself. Set the keys in a local profile (policy scope).
+
 ## Profiles, overrides and the runtime layer
 
 Exactly one local profile is active at a time, and each profile is complete on its own (no `extends`). The kit ships six built-in **templates** (`agy-only`, `balanced`, `claude-only`, `codebuddy-only`, `frugal`, `muse-only`) available in every repository without copying. A repository may override or add templates under `.github/apm/profiles/`. Templates are starting points you copy, never runtime layers.
@@ -155,6 +181,8 @@ How `startWorkPercent` works:
 The supervisor only advises or handles routine decisions. When you set no `supervisor.model` and no `supervisor.effort`, it runs on the middle tier of its provider (`tiers.standard` with `efforts.standard`) in every mode. For example, `claude` gives `sonnet` with `medium` effort. To change this, set `supervisor.provider`, `supervisor.model`, and `supervisor.effort` in your profile, or choose the model in your own Paseo session.
 
 A long conversation makes the supervisor slow and costly. The engine therefore replaces its own supervisor agent with a fresh one. It does this when a brief is due and the agent is idle and over a limit. `supervisor.rotateAfterBriefs` (default `20`) counts the briefs the agent received. `supervisor.rotateAfterHours` (default `12`) is the age of the agent. Set a key to `0` to turn that limit off. The fresh agent starts with an empty conversation. Its first prompt holds the rules, all open decisions, and the current watch facts. The engine never replaces your claiming session.
+
+The engine delivers an unacked supervisor event `supervisor.delivery.maxDeliveries` times (default `3`) within `supervisor.delivery.windowMinutes` (default `60`). After the window, the event becomes a dead letter in `supervisor-dead-letters.jsonl`. See [supervisor.md](supervisor.md).
 
 ## Balancing providers
 

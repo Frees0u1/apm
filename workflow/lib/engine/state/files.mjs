@@ -37,12 +37,15 @@ const SINGLE_FILES = {
   retention: "retention.json",
   supervisor: "supervisor.json",
   quiesce: "quiesce.json",
+  "host-health": "host-health.json",
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },
   reviews: { dir: "reviews", file: (key) => `pr-${fileKey(key)}.json` },
 };
 const FILE_KEYED = { runs: true, signals: true, decisions: true };
+// Append-only line files (one JSON record per line); `prune` never touches them.
+const LINE_FILES = { "dead-letters": "supervisor-dead-letters.jsonl" };
 
 // Run records: runs/<YYYY-MM-DD>/<run>.json by the UTC day of times.admitted (a record never changes day), and
 // runs/active.json ({run: day}) for the runs that are live or not yet routed (common.mjs `indexed`). The record is
@@ -319,6 +322,30 @@ export function filesState(dir, { store = null, now = () => Date.now(), lockTrie
     read: (filter) => {
       check();
       return readEvents(dir, filter);
+    },
+    appendLine: (name, record) => {
+      check();
+      fs.mkdirSync(dir, { recursive: true });
+      fs.appendFileSync(path.join(dir, LINE_FILES[name]), `${JSON.stringify(record)}\n`);
+    },
+    readLines: (name) => {
+      check();
+      let text = "";
+      try {
+        text = fs.readFileSync(path.join(dir, LINE_FILES[name]), "utf8");
+      } catch (e) {
+        if (e.code !== "ENOENT") throw e;
+      }
+      const out = [];
+      for (const line of text.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          out.push(JSON.parse(line));
+        } catch (e) {
+          ignore("a torn dead-letter line is skipped", e);
+        }
+      }
+      return out;
     },
     migrate: () => {
       check();

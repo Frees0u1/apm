@@ -22,7 +22,7 @@ import { exportAll, formatRange } from "./state/common.mjs";
 
 // `apm-flow state export`: every record kind of the state in `dir`, as one JSON document.
 export const exportState = (dir, store = null) => JSON.stringify(exportAll(stateOf(dir), store), null, 2);
-import { DEFAULT_INTERVAL_SECONDS, engineStale, readHealth, readQueue } from "./tick.mjs";
+import { DEFAULT_INTERVAL_SECONDS, DEFAULT_SLOW_TICK_SECONDS, engineAlerts, readHealth, readQueue } from "./tick.mjs";
 
 // The engine `apm-flow engine tick` runs. Without a backend it starts nothing: admitted work becomes a `ready` signal.
 // With one (`engine tick --paseo`, how the board's engine host runs every tick) the launcher starts admitted work on
@@ -34,7 +34,8 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
   const repo = repoSlug(config.root);
   const identity = readIdentity ?? (config.identity === "app" ? "app" : "user");
   // The storage interface (state/): the engine's records are read and written through it.
-  const state = filesState(dir, { store, now });
+  // The state object the directory keeps (stateOf), so `stateOf(engine.dir)` in the tick's steps is this object and shares its run cache.
+  const state = stateOf(dir, { store, now });
   return {
     dir, config, store, repo, now, gh,
     state,
@@ -55,6 +56,7 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     skillsDrift: () => skillsDrift(config, config.root),
     offlineDoctorOk: () => failures(runDoctor({ cwd: config.root, offline: true, dir })).length === 0,
     intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
+    slowTickSeconds: config.engine?.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS,
   };
 }
 
@@ -154,8 +156,10 @@ export function formatEngineStatus(dir, runs, now = Date.now(), { currentVersion
   const versionCheck = engineVersionCheck(h, currentVersion, quiet);
   const versionLine = versionCheck && !versionCheck.ok ? `Version      ${versionCheck.detail} · fix: ${versionCheck.fix}` : null;
   const queued = queuedList(dir);
+  const slowest = Object.entries(h?.steps ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 3);
   const lines = [
-    h ? `Engine       last tick ${age(h.lastTick, now)} ago on ${h.host} (${h.durationMs} ms)${engineStale(h, now) ? " · stale: no tick for three intervals" : ""}${h.error ? ` · error: ${h.error}` : ""}` : "Engine       no tick yet (apm-flow engine tick)",
+    h ? `Engine       last tick ${age(h.lastTick, now)} ago on ${h.host} (${h.durationMs} ms)${engineAlerts(h, now).map((a) => ` · ${a.text}`).join("")}${h.error ? ` · error: ${h.error}` : ""}` : "Engine       no tick yet (apm-flow engine tick)",
+    ...(slowest.length ? [`Slowest      ${slowest.map(([n, ms]) => `${n} ${ms} ms`).join(" · ")}`] : []),
     ...(quiet ? [`Quiesced     until ${quiet.until}${quiet.reason ? ` (${quiet.reason})` : ""}: no tick runs a step`] : []),
     ...(versionLine ? [versionLine] : []),
     `Snapshot    ${h?.snapshotAt ? `${age(h.snapshotAt, now)} old` : "none"}`,

@@ -150,7 +150,18 @@ export const SCHEMA = obj({
   stats: obj({ prices: map(obj({ input: num({ min: 0 }), output: num({ min: 0 }), cacheRead: num({ min: 0 }), cacheWrite: num({ min: 0 }), cacheWrite1h: num({ min: 0 }) }), { default: {} }) }, { scope: "policy" }),
   providers: map(providerBlock, { scope: "policy", default: {} }),
   notify: list(str(), { scope: "policy", default: [] }),
-  engine: obj({ intervalSeconds: int({ default: 30, min: 5 }) }, { scope: "policy" }),
+  engine: obj({
+    intervalSeconds: int({ default: 30, min: 5 }),
+    slowTickSeconds: int({ default: 60, min: 5, doc: "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board" }),
+    startRetry: obj({
+      count: int({ default: 2, min: 0, doc: "how many times the engine retries a worker start that failed on a connection error before the run fails and a stalled card opens; 0 turns the retry off" }),
+      delaysSeconds: list(int({ min: 0 }), { default: [30, 120], doc: "seconds to wait before each retry; when count is larger than this list, the last delay repeats" }),
+    }, { doc: "retry of a worker start that failed on a connection error" }),
+    transportFault: obj({
+      failures: int({ default: 3, min: 1, doc: "how many different runs must fail to start on a Paseo connection error inside the window before the engine records the host fault `paseo-transport` and opens one card for it, in place of one stalled card for each run" }),
+      windowMinutes: int({ default: 10, min: 1, doc: "the window, in minutes, in which those failures count" }),
+    }, { doc: "when repeated Paseo connection errors at worker start become one host fault" }),
+  }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
   verifier: obj({
     timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }),
@@ -160,6 +171,10 @@ export const SCHEMA = obj({
     provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS),
     rotateAfterBriefs: int({ default: 20, min: 0, doc: "briefs after which the engine replaces its supervisor agent with a fresh one; 0 turns this trigger off" }),
     rotateAfterHours: num({ default: 12, min: 0, doc: "hours of age after which the engine replaces its supervisor agent with a fresh one; 0 turns this trigger off" }),
+    delivery: obj({
+      maxDeliveries: int({ default: 3, min: 1, max: 10, doc: "how many times the engine delivers one unacked supervisor event before the window ends (1 to 10)" }),
+      windowMinutes: num({ default: 60, min: 0, exclusiveMin: true, doc: "minutes after the first delivery at which an unacked event becomes a dead letter; the pauses between deliveries double" }),
+    }, { scope: "policy", doc: "the redelivery schedule of an unacked supervisor event and when it becomes a dead letter" }),
   }, { scope: "policy", doc: "the supervisor agent's provider, model (default: the provider's middle tier) and reasoning effort, and when the engine replaces its agent with a fresh one; the live mode (idle, copilot, autopilot) lives in runtime state (supervisor-mode.json)" }),
   permissions: obj(
     {

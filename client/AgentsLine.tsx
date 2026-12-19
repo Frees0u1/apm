@@ -5,11 +5,16 @@
 // engine runs the belts from the control booth. Live and replay are one view: the console at the bottom scrubs the
 // line's run history and its right end is now. One theme of its own (the factory floor), not the host's.
 // Display only: it takes the line as props; agents-line.ts computes every place, so this file only draws and animates.
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Icon, ScrollView, type ToastApi } from "@getpaseo/plugin/client/ui";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Platform, Text, View } from "react-native";
 import { AGENT_COLORS, agentWho, ROLE_ICON, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
-import { AgentProfile, AgentsSheet, Face, providerRadius, VendorMark } from "./Agents";
+import type { RunRow, RuntimeEntry } from "../shared/contracts";
+import type { Act } from "./act";
+import { AgentProfile, Face, providerRadius, VendorMark } from "./Agents";
+import { crateBrief, robotBrief, type BriefTarget } from "./task-brief";
+import { TaskBrief } from "./TaskBrief";
+import type { Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
   bandTop, crateTop, drawnCrew, eventAt, handBacks, lanes, lineGeometry, nearestEvent, queueCounts, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, trackTicks, visitsNow,
@@ -50,20 +55,36 @@ const LOG_W = 280; // the log beside the line on wide
 // lane's exit back long after the crate looks still.
 const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
 
-export function AgentsLine(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps; openAgent?: (agentId: string) => void }) {
+// What the task brief a robot or a crate opens needs: the repository, the runs feed (the rows its actions act on), the
+// runtime, who the maintainer is, and the action runner.
+export type BriefEnv = { repo: string; runs: RunRow[] | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi };
+type LineProps = { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps; brief: BriefEnv; openAgent?: (agentId: string) => void };
+
+export function AgentsLine(p: LineProps) {
   const ui = useUi();
   const factory = useMemo(() => ({ ...ui, c: FACTORY_C, base: FACTORY_C }), [ui]);
+  const live = p.replay.live;
+  // A robot or a crate opens the task brief (docs/design.md 10). The sheet is the host's, not the factory's, so it sits
+  // outside the line's theme. The floor memoizes on the two openers, so they change only with the runs feed.
+  const [target, setTarget] = useState<BriefTarget | null>(null);
+  const runs = p.brief.runs;
+  const onRobot = useCallback((a: CardAgent, c: Crate | null) => setTarget(robotBrief(a, c?.issue ?? null, c ? `#${c.issue} ${c.title}` : agentWho(a, "the repository"), runs)), [runs]);
+  const onCrate = useCallback((c: Crate) => setTarget(crateBrief(c, runs)), [runs]);
   return (
-    <UiContext.Provider value={factory}>
-      <Line {...p} />
-    </UiContext.Provider>
+    <>
+      <UiContext.Provider value={factory}>
+        <Line {...p} onRobot={onRobot} onCrate={onCrate} />
+      </UiContext.Provider>
+      <TaskBrief repo={p.brief.repo} target={target} readOnly={!live} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={live ? p.openAgent : undefined} onClose={() => setTarget(null)} />
+    </>
   );
 }
 
-function Line(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps; openAgent?: (agentId: string) => void }) {
+function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   const live = p.replay.live;
+  const { onRobot, onCrate } = p;
   const atEvent = p.replay.events[eventAt(p.replay.events, p.replay.at)];
   const running = !!p.data?.engine.running && !p.loading;
   // The one ambient loop of the tab: the belts' slats run down while the engine runs, and stand still when it pauses.
@@ -83,12 +104,12 @@ function Line(p: { data: LineData | null; loading: boolean; error: string | null
         {live ? <ModeTag lamp={F.ok} label="Live" />
           : <ModeTag lamp={F.hazard} label={`Replay · ${atEvent?.clock ?? "start"}`} onNow={p.replay.onNow} />}
       </View>
-      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} loading={p.loading} error={!!p.error && !p.data} />
+      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} openAgent={live ? p.openAgent : undefined} onRobot={onRobot} loading={p.loading} error={!!p.error && !p.data} />
       {p.error ? <View style={{ paddingHorizontal: space[4], paddingBottom: space[2] }}><Banner text="Couldn't read the engine's records" detail={p.error} onRetry={p.onRetry} /></View> : null}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
           <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} openAgent={live ? p.openAgent : undefined} /> : null}
+            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} onRobot={onRobot} onCrate={onCrate} /> : null}
           </View>
           {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
@@ -130,10 +151,26 @@ function Rivets() {
   );
 }
 
-// The control booth: the engine's lamp and word, its facts, and the robots that work for the whole repository (setup).
-function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: CardAgent[]; loading: boolean; error: boolean }) {
+// The supervisor's robot in the booth. Its label names the mode and the state. Live, with Paseo navigation, a press opens
+// its conversation; in replay (its agent may be archived) or without Paseo navigation, a press opens its profile.
+function SupervisorRobot({ sup, openAgent }: { sup: Supervisor; openAgent?: (agentId: string) => void }) {
+  const [profile, setProfile] = useState(false);
+  const agent: CardAgent = { id: sup.agentId ?? "supervisor", name: "supervisor", role: "setup", provider: sup.provider, model: null, status: sup.status, since: sup.since, open: null };
+  const label = `Supervisor, ${sup.mode} mode, ${stateWord(agent)}`;
+  const body = <Robot agent={agent} size={22} icon="Eye" />;
+  const id = sup.agentId;
+  if (openAgent && id) return <Press accessibilityRole="button" accessibilityLabel={`${label}. Open its conversation`} title={`Supervisor, ${sup.mode}`} onPress={() => openAgent(id)} hover={false} hitSlop={8}>{body}</Press>;
+  return (
+    <>
+      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open profile`} title={`Supervisor, ${sup.mode}`} onPress={() => setProfile(true)} hover={false} hitSlop={8}>{body}</Press>
+      {profile ? <AgentProfile agent={agent} refText="the repository" roleLabel="Supervisor" onOpen={null} onClose={() => setProfile(false)} /> : null}
+    </>
+  );
+}
+
+// The control booth: the engine's lamp and word, its facts, the supervisor, and the robots that work for the whole repository (setup).
+function Booth({ head, repo, supervisor, openAgent, onRobot, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; openAgent?: (agentId: string) => void; onRobot(a: CardAgent, c: Crate | null): void; loading: boolean; error: boolean }) {
   const { compact } = useUi();
-  const [open, setOpen] = useState<CardAgent | null>(null);
   const tone: Tone = error ? "danger" : head?.tone ?? "muted";
   const word = error ? "No records" : loading ? "Starting" : head?.word ?? "Idle";
   const facts = head?.facts.join(" · ") ?? "";
@@ -149,29 +186,26 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
         </View>
         {facts ? <Text numberOfLines={compact ? 2 : 1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted, fontFamily: MONO }}>{facts}</Text> : null}
       </View>
-      {repo.length ? (
+      {repo.length || supervisor ? (
         <View style={{ flexDirection: "row", gap: space[1] + optical }}>
+          {supervisor ? <SupervisorRobot sup={supervisor} openAgent={openAgent} /> : null}
           {repo.map((a) => (
-            <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => setOpen(a)} hover={false} hitSlop={8}>
+            <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => onRobot(a, null)} hover={false} hitSlop={8}>
               <Robot agent={a} size={22} />
             </Press>
           ))}
         </View>
       ) : null}
-      {open ? <AgentProfile agent={open} refText="the repository" onOpen={null} onClose={() => setOpen(null)} /> : null}
     </View>
   );
 }
 
 /* ---------- The floor: station rows crossed by item lanes ---------- */
 
-type Open = { kind: "profile"; agent: CardAgent; ref: string } | { kind: "list"; crate: Crate } | null;
-
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
 // Memoized: a replay step changes only the time, not the frame, so Play at 60x does not render every lane each step.
 const Floor = memo(FloorView);
-function FloorView({ g, data, loading, tread, fresh, openAgent }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; openAgent?: (agentId: string) => void }) {
-  const [open, setOpen] = useState<Open>(null);
+function FloorView({ g, data, loading, tread, fresh, onRobot, onCrate }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void }) {
   const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
   const shown = useMemo(() => lanes(g, crates, expanded), [g, crates, expanded]);
@@ -187,9 +221,6 @@ function FloorView({ g, data, loading, tread, fresh, openAgent }: { g: Geometry;
   const extra = shown.queue.length || (expanded && folds) ? 1 : 0;
   const contentW = (shown.lanes.length + extra) * g.laneW;
   const stations = new Map((data?.stations ?? []).map((s) => [s.station, s]));
-  const refOf = (c: Crate) => `#${c.issue} ${c.title}`;
-  const openCrate = (c: Crate) => setOpen(c.agents.length === 1 ? { kind: "profile", agent: c.agents[0], ref: refOf(c) } : { kind: "list", crate: c });
-  const goOpen = open?.kind === "profile" && open.agent.open === "self" && openAgent ? () => openAgent(open.agent.id) : null;
   return (
     <View style={{ height: g.height, flexDirection: "row" }} aria-busy={loading}>
       <Rows g={g} />
@@ -197,7 +228,7 @@ function FloorView({ g, data, loading, tread, fresh, openAgent }: { g: Geometry;
       <ScrollView horizontal style={{ flex: 1, minWidth: 0 }} showsHorizontalScrollIndicator={false}>
         <View style={{ width: contentW, height: g.height }}>
           {[...shown.lanes, ...leaving].map((c) => (
-            <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} tread={tread} fresh={fresh} onOpen={() => openCrate(c)} />
+            <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} tread={tread} fresh={fresh} onRobot={(a) => onRobot(a, c)} onCrate={() => onCrate(c)} />
           ))}
           {shown.queue.length ? <QueueLane g={g} queue={shown.queue} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(true)} /> : null}
           {expanded && folds ? <FoldLane g={g} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(false)} /> : null}
@@ -205,11 +236,6 @@ function FloorView({ g, data, loading, tread, fresh, openAgent }: { g: Geometry;
       </ScrollView>
       {!loading && data && !shown.lanes.length && !shown.queue.length ? (
         <Text style={{ position: "absolute", left: g.side, right: 0, top: bandTop(g, 0) + 32, textAlign: "center", fontSize: type.body.fontSize, color: F.muted }}>No work on the line</Text>
-      ) : null}
-      {open?.kind === "profile" ? <AgentProfile agent={open.agent} refText={open.ref} onOpen={goOpen} onClose={() => setOpen(null)} /> : null}
-      {open?.kind === "list" ? (
-        <AgentsSheet title={`#${open.crate.issue} ${open.crate.title}`} list={open.crate.agents} refText={refOf(open.crate)} open onClose={() => setOpen(null)}
-          onProfile={(a) => setOpen({ kind: "profile", agent: a, ref: refOf(open.crate) })} />
       ) : null}
     </View>
   );
@@ -280,7 +306,7 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
 // robots at its station. The crate rides to a new station with a spring on translateY (`glide` for one row, `flow` for
 // more), interruptible; the lane slides sideways when the order changes; a new lane fades in with its crate dropping in;
 // a shipped crate drops into the bin and the lane fades out on the exit curve.
-function Lane({ g, crate: c, x, tread, fresh, onOpen }: { g: Geometry; crate: Crate; x: number | null; tread: Animated.Value; fresh: Arrivals; onOpen(): void }) {
+function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry; crate: Crate; x: number | null; tread: Animated.Value; fresh: Arrivals; onRobot(a: CardAgent): void; onCrate(): void }) {
   const { reduceMotion } = useUi();
   const noMove = reduced("translate", reduceMotion);
   const isNew = fresh.crates.has(c.issue);
@@ -336,7 +362,7 @@ function Lane({ g, crate: c, x, tread, fresh, onOpen }: { g: Geometry; crate: Cr
         const at = s === c.station ? null : stampAt(c, s);
         return at ? <StampMark key={s} g={g} stamp={at.stamp} visits={at.visits} fresh={fresh.stamps.has(`${c.issue}/${at.index}`)} /> : null;
       })}
-      <CrateRider g={g} crate={c} y={y} freshRobots={fresh.robots} onOpen={onOpen} />
+      <CrateRider g={g} crate={c} y={y} freshRobots={fresh.robots} onRobot={onRobot} onCrate={onCrate} />
     </Animated.View>
   );
 }
@@ -382,7 +408,7 @@ function HandBack({ g, from, to }: { g: Geometry; from: Station; to: Station }) 
 }
 
 // The crate at its station with its robots on it, on the lane's translateY.
-function CrateRider({ g, crate: c, y, freshRobots, onOpen }: { g: Geometry; crate: Crate; y: Animated.Value; freshRobots: ReadonlySet<string>; onOpen(): void }) {
+function CrateRider({ g, crate: c, y, freshRobots, onRobot, onCrate }: { g: Geometry; crate: Crate; y: Animated.Value; freshRobots: ReadonlySet<string>; onRobot(a: CardAgent): void; onCrate(): void }) {
   const { shown: now, hidden } = visibleAgents(c.agents);
   // A robot that left the crate stays on it until its fade-out ends; nothing leaves on the first render. Presence follows
   // the crate's whole crew: a robot that only moved into the +N chip is not drawn, and does not fade.
@@ -395,10 +421,12 @@ function CrateRider({ g, crate: c, y, freshRobots, onOpen }: { g: Geometry; crat
   const body = (
     <View style={{ width: g.crateW, height: riderH + g.crateH }}>
       <View style={{ height: riderH, flexDirection: "row", alignItems: "flex-end", justifyContent: "center" }}>
-        {riders.map((e, n) => <Rider key={e.key} agent={e.item} size={g.robot} paused={!!c.paused} fresh={freshRobots.has(`${c.issue}/${e.key}`)} leaving={e.leaving} onGone={() => gone(e.key)} overlap={n > 0} />)}
+        {riders.map((e, n) => <Rider key={e.key} agent={e.item} size={g.robot} paused={!!c.paused} fresh={freshRobots.has(`${c.issue}/${e.key}`)} leaving={e.leaving} onGone={() => gone(e.key)} overlap={n > 0} onOpen={() => onRobot(e.item)} label={`${agentWho(e.item, `#${c.issue}`)}, ${stateWord(e.item)}. Open`} />)}
         {c.waitsOnYou && !now.length ? <HoldTag /> : null}
       </View>
-      <CrateBox g={g} label={`#${c.issue}`} sub={c.prs.length ? `${c.prs[c.prs.length - 1]}${c.prs.length > 1 ? ` +${c.prs.length - 1}` : ""}` : null} />
+      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open`} title={`#${c.issue} ${c.title}`} onPress={onCrate} hover={false}>
+        <CrateBox g={g} label={`#${c.issue}`} sub={c.prs.length ? `${c.prs[c.prs.length - 1]}${c.prs.length > 1 ? ` +${c.prs.length - 1}` : ""}` : null} />
+      </Press>
       {hidden.length ? <Chip text={`+${hidden.length}`} style={{ position: "absolute", right: -6, top: riderH - 10 }} /> : null}
       {visits > 1 ? <Chip text={`×${visits}`} style={{ position: "absolute", right: -6, top: riderH + g.crateH - 12 }} /> : null}
       {c.paused ? <View style={{ position: "absolute", left: -6, top: riderH - 10, width: 18, height: 18, borderRadius: 9, backgroundColor: F.panel, borderWidth: 1, borderColor: F.warn, alignItems: "center", justifyContent: "center" }}>
@@ -409,9 +437,7 @@ function CrateRider({ g, crate: c, y, freshRobots, onOpen }: { g: Geometry; crat
   );
   return (
     <Animated.View style={{ position: "absolute", left: (g.laneW - g.crateW) / 2, top: -riderH, transform: [{ translateY: y }] }}>
-      {c.agents.length ? (
-        <Press accessibilityRole="button" accessibilityLabel={`${label}. Open`} title={`#${c.issue} ${c.title}`} onPress={onOpen} hover={false}>{body}</Press>
-      ) : <View accessibilityLabel={label}>{body}</View>}
+      {body}
     </Animated.View>
   );
 }
@@ -494,12 +520,14 @@ function Chip({ text, style }: { text: string; style: object }) {
 
 // A robot that just stepped onto the crate rises onto it (`glide`); one already there stands still; one that left fades
 // out on the exit curve and is then removed (reduce motion keeps only the fade).
-function Rider({ agent, size, paused, fresh, leaving, onGone, overlap }: { agent: CardAgent; size: number; paused: boolean; fresh: boolean; leaving: boolean; onGone(): void; overlap: boolean }) {
+function Rider({ agent, size, paused, fresh, leaving, onGone, overlap, onOpen, label }: { agent: CardAgent; size: number; paused: boolean; fresh: boolean; leaving: boolean; onGone(): void; overlap: boolean; onOpen(): void; label: string }) {
   const { reduceMotion } = useUi();
   const style = useRowMotion({ leaving, fresh, reduceMotion, onGone, onSettled: NOOP });
   return (
     <Animated.View pointerEvents={leaving ? "none" : "auto"} style={[style, { marginLeft: overlap ? -6 : 0 }]}>
-      <View style={{ opacity: paused && agent.status !== "attention" ? 0.55 : 1 }}><Robot agent={agent} size={size} /></View>
+      <Press accessibilityRole="button" accessibilityLabel={label} onPress={onOpen} hover={false} hitSlop={4}>
+        <View style={{ opacity: paused && agent.status !== "attention" ? 0.55 : 1 }}><Robot agent={agent} size={size} /></View>
+      </Press>
     </Animated.View>
   );
 }
@@ -507,7 +535,7 @@ function Rider({ agent, size, paused, fresh, leaving, onGone, overlap }: { agent
 // The agent as a robot: an antenna whose lamp says its state (green running, amber asking, dark idle), a head in its
 // provider's shape and color with a dark visor and the provider's face glowing in it, bolts for ears, and a body with
 // its role's icon. `size` is the head's width.
-function Robot({ agent: a, size: s }: { agent: CardAgent; size: number }) {
+function Robot({ agent: a, size: s, icon }: { agent: CardAgent; size: number; icon?: string }) {
   const fill = AGENT_COLORS[a.provider][a.role];
   const headH = Math.round(0.78 * s);
   const visorH = Math.round(0.62 * headH);
@@ -533,7 +561,7 @@ function Robot({ agent: a, size: s }: { agent: CardAgent; size: number }) {
       </View>
       <View style={{ width: Math.round(0.3 * s), height: 2, backgroundColor: F.steel }} />
       <View style={{ width: Math.round(0.64 * s), height: bodyH, borderRadius: 3, backgroundColor: fill, borderWidth: 1, borderColor: "rgba(0,0,0,0.35)", alignItems: "center", justifyContent: "center" }}>
-        <Icon name={ROLE_ICON[a.role]} size={Math.max(8, Math.round(0.32 * s))} color="#fff" />
+        <Icon name={icon ?? ROLE_ICON[a.role]} size={Math.max(8,Math.round(0.32 * s))} color="#fff" />
       </View>
     </View>
   );

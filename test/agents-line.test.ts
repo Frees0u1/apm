@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_SPEED, nextSpeed, readSpeed, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { DEFAULT_SPEED, nextSpeed, readSpeed, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -10,7 +10,7 @@ const crate = (issue: number, station: Crate["station"], since: number, agents: 
   ({ issue, title: `t${issue}`, prs: [], station, agents, since, trail, waitsOnYou });
 const ok = (station: Stamp["station"], pr: number | null = null): Stamp => ({ station, outcome: "done", at: 0, pr });
 const fail = (station: Stamp["station"], pr: number | null = null): Stamp => ({ station, outcome: "fail", at: 0, pr });
-const line = (crates: Crate[]): LineData => ({ crates, stations: [], engine: { word: "Running", tone: "ok", facts: [], running: true }, shipped: 0, repo: [] });
+const line = (crates: Crate[]): LineData => ({ crates, stations: [], engine: { word: "Running", tone: "ok", facts: [], running: true }, shipped: 0, repo: [], supervisor: null });
 
 test("the line is five station rows under the lane heads and above the Shipped row; it fits a phone", () => {
   const g = lineGeometry(true, 390);
@@ -229,4 +229,12 @@ test("a robot that moves into the +N chip is not leaving: presence runs on the w
   // A robot that really left is still drawn while it fades.
   const left = mergePresence(grown, [agent("a"), agent("b"), agent("d")], key, true);
   assert.deepEqual(drawnCrew(left, visibleAgents([agent("a"), agent("b"), agent("d")]).shown).map((e) => [e.key, e.leaving]), [["a", false], ["b", false], ["c", true], ["d", false]]);
+});
+
+test("rangeQuery names the apm.line.events input of a range key and never a NaN", () => {
+  const now = new Date(2026, 11, 19, 15, 30).getTime();
+  assert.deepEqual(rangeQuery("today", now), { since: new Date(2026, 11, 19).toISOString() });
+  assert.deepEqual(rangeQuery("issue:212", now), { issue: 212 });
+  assert.deepEqual(rangeQuery("merge:228", now), { sinceMerge: 228 });
+  for (const bad of ["merge:", "issue:", "issue:abc", "merge:0", "merge:-3", "merge:1.5", "merge:1e3", "since", ""]) assert.equal(rangeQuery(bad, now), null, bad);
 });

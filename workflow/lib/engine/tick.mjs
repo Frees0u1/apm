@@ -45,6 +45,7 @@ export { readyFromSnapshot };
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
+import { evaluateHostHealth, stallCauseOf } from "./host-health.mjs";
 import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
 import { briefSupervisor, brokerSupervisor, findSupervisor } from "./supervisor-agent.mjs";
 import { updateWatch } from "./watch.mjs";
@@ -72,9 +73,10 @@ export { readQueue };
 import { engineState, retention, stateOf } from "./state/index.mjs";
 import { enqueueJobs, fill, promoteBacklog } from "./queue.mjs";
 import { activeDispatchPause, adoptOrphans, stopClosedWork, stopManualWork } from "./work-stops.mjs";
-import { createAgent, sendToBound } from "./launch.mjs";
+import { createAgent, failSettled, sendToBound, startFailure } from "./launch.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
+export const DEFAULT_SLOW_TICK_SECONDS = 60;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
 export const readyKey = (job) => `ready:${job.role}:${job.pr ? `pr-${job.pr}` : `issue-${job.issue}`}`;
 export { collect, reask, reportMatches } from "./delivery.mjs";
@@ -104,6 +106,13 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
         if (!agent && r.backend?.agentId) agent = await backend.status(r.backend);
         if (!agent && r.state === "starting" && r.startIntent && engine.launcher?.backend === kind) {
           const { job } = r.startIntent;
+          // A start retry waits for its delay; this branch only runs after backend.list answered.
+          if (r.retryAt && now < r.retryAt) continue;
+          // The retries are used up and the host answered with no agent under this run's label: the last create failed.
+          if (r.startSettling) {
+            out.push({ run: r.run, from: r.state, to: failSettled(engine, r, now).state });
+            continue;
+          }
           if (heldRun(engine, snap, r, now, { rateLimited })) continue;
           const status = recoveryProviderStatus(engine, now);
           const gates = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }), skillsDrift });
@@ -131,8 +140,8 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
             } catch (e) {
               if (isRateLimitError(e)) updateRun(engineState(engine), r.run, { note: "waiting: GitHub rate limited" }, engine.now());
               else {
-                transition(engineState(engine), r.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
-                out.push({ run: r.run, from: r.state, to: "failed" });
+                const failed = startFailure(engine, r, e, engine.now());
+                if (failed.state !== r.state) out.push({ run: r.run, from: r.state, to: failed.state });
               }
             }
           }
@@ -223,7 +232,7 @@ function retryOrStall(engine, r, what, _jobs, now) {
   const target = r.ref?.pr ? `pr-${r.ref.pr}` : `issue-${r.ref?.issue}`;
   recordStall(engine.state, {
     key: `run:${r.role}:${target}`, kind: r.role, role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, run: r.run,
-    provider: r.provider ?? null, model: r.model ?? null, reason: `the ${r.role} run ${r.run} (attempt ${r.attempt ?? 1}) ${what}${evidenceText(r)}`, retry: { job },
+    provider: r.provider ?? null, model: r.model ?? null, reason: `the ${r.role} run ${r.run} (attempt ${r.attempt ?? 1}) ${what}${evidenceText(r)}`, retry: { job }, cause: stallCauseOf(r),
   }, now);
   return "stall";
 }
@@ -243,7 +252,14 @@ export function route(engine, runs, snap = null, { closedRuns = null, skillsDrif
   let refreshSnapshot = false;
   // With a publisher, a report is routed once it is on GitHub (a revise reads it there); without one, once reported.
   const routable = engine.publisher ? ["published"] : ["reported", "published"];
-  for (const r of runs) {
+  for (const listed of runs) {
+    let r = listed;
+    if (!r.routed) {
+      // The list is the tick's cached read, older than this point: another process (`engine retry`, a cancel) may have
+      // routed or moved the run since. Read the record itself (this also refreshes the cache) and act on that.
+      r = readRun(engineState(engine), listed.run);
+      if (!r || r.routed || r.state !== listed.state) continue;
+    }
     if (r.routed) {
       if (r.state === "published") transition(engineState(engine), r.run, "recorded", {}, now);
       continue;
@@ -381,24 +397,39 @@ export async function tick(engine) {
   const got = acquireLease(engineState(engine), { now: engine.now(), host: engine.host ?? os.hostname() });
   if (!got.ok) return { skipped: "lease", holder: got.holder, errors: [] };
   try {
-    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await tickOnce(engine);
+    // The steps read the run records once, into the per-tick cache (state/common.mjs, runs.withCache).
+    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await engineState(engine).runs.withCache(() => tickOnce(engine));
   } finally {
     releaseLease(engineState(engine), got.lease);
   }
 }
 
+// One turn of the event loop: timers that are due (the Paseo heartbeat) run before this returns. Not a wait.
+function yieldToEventLoop() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 async function tickOnce(engine) {
   const started = engine.now();
   const errors = [];
+  // Each step gives the event loop one turn first (no state lock is held at a step boundary), so due timers such as the
+  // Paseo heartbeat run between steps; its time goes into `steps` (name -> ms, summed over repeats) for engine.json.
+  const steps = {};
+  const yieldLoop = yieldToEventLoop;
+  const timed = async (name, fn) => {
+    await yieldLoop();
+    const t0 = engine.now();
+    try { return await fn(); } finally { steps[name] = (steps[name] ?? 0) + (engine.now() - t0); }
+  };
   const step = async (name, fn, fallback) => {
-    try { return await fn(); } catch (e) {
+    try { return await timed(name, fn); } catch (e) {
       if (e?.code === INCOMPATIBLE_STATE_VERSION) throw e;
       errors.push({ step: name, error: String(e?.message || e).split("\n")[0] });
       return fallback;
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
-  if (activeDispatchPause(engine.store)?.hard) return hardOffTick(engine, { result, started, errors, step, readSnapshot, recordMergeQueue, readHealth, defaultInterval: DEFAULT_INTERVAL_SECONDS, hostname: os.hostname() });
+  if (activeDispatchPause(engine.store)?.hard) return hardOffTick(engine, { result, started, errors, step, steps, readSnapshot, recordMergeQueue, readHealth, defaultInterval: DEFAULT_INTERVAL_SECONDS, hostname: os.hostname() });
   // Every tick folds an event log of the pre-day layout into day files; the first tick on an older state upgrades it once (docs/architecture-v3 section 18).
   if (!engine.dryRun) { await step("migrate-events", () => engineState(engine).events.migrate(), 0); await step("retention", () => retention(engine, started), null); result.upgraded = await step("upgrade", () => upgradeState(engineState(engine), { now: started, maxVersion: engine.maxStateVersion ?? STATE_VERSION }), null); }
   // Grants past their `until` go like expired runtime entries; so do the detached checkouts of runs that are over (and any no run names, left by a crash).
@@ -412,6 +443,8 @@ async function tickOnce(engine) {
   let rateLimitBackoff = null;
   let rateLimited = false;
   let snap = null;
+  await yieldLoop();
+  const snapStart = engine.now();
   if (engine.github && prevBackoff?.until && Date.parse(prevBackoff.until) > started) {
     rateLimited = true;
     rateLimitBackoff = prevBackoff;
@@ -434,6 +467,7 @@ async function tickOnce(engine) {
       }
     }
   }
+  steps.snapshot = (steps.snapshot ?? 0) + (engine.now() - snapStart);
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;
   if (rateLimited) result.rateLimited = rateLimitBackoff;
   // A pause or resume of one piece of work (work.mjs): first, so the hold is up before anything below starts work.
@@ -525,7 +559,8 @@ async function tickOnce(engine) {
   result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled), []);
   // Every stall gets its decision (stalled.mjs), and a Blocked issue nobody recorded gets its card (blocked.mjs); a merged stage whose issue still waits gets its card (stage-accept.mjs); a lifted stall's decision is dismissed.
   if (!rateLimited) await step("reconcile-closed-stalls", () => reconcileClosedSyncMainStalls(engine), null);
-  result.stallDecisions = await step("stall-decisions", async () => [...openStallDecisions(engine, snap), ...(await stageAcceptStep(engine, snap, { rateLimited }))], []);
+  // The host-health fact first: a stall recorded this tick must not open its card before the fact holds it back.
+  result.stallDecisions = await step("stall-decisions", async () => [...evaluateHostHealth(engine, engine.now(), { enqueue: (jobs) => enqueueJobs(engineState(engine), jobs, engine.now()) }), ...openStallDecisions(engine, snap),...(await stageAcceptStep(engine, snap, { rateLimited }))], []);
   result.ruleGapDecisions = await step("rule-gap-decisions", () => openRuleGapDecisions(engine), []);
   // 5. Signals: run outcomes, admitted work without a launcher (a free slot exists), dispatch pause notice, GitHub signals.
   const pauseSignals = pauseSignalsFor(activeDispatchPause(engine.store), listRuns(engineState(engine)).filter((r) => ACTIVE_STATES.includes(r.state)).length);
@@ -543,13 +578,14 @@ async function tickOnce(engine) {
   result.watch = await step("watch", () => updateWatch(engine, snap).facts.length, null);
   result.supervisor = await step("supervisor", () => briefSupervisor(engine, { snap, enqueueJob: (job) => enqueueJobs(engineState(engine), [job], engine.now()) }), null);
   // 6. Health.
+  await yieldLoop();
   const ended = engine.now();
   const counts = {};
   for (const r of listRuns(engineState(engine))) counts[r.state] = (counts[r.state] || 0) + 1;
   const rateLimit = snap?.rateLimit ?? prevHealth?.rateLimit ?? null;
   const health = buildHealth({
-    host: engine.host ?? os.hostname(), ended, started, errors, runs: counts, snapshotAt: snap?.at ?? null,
-    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff,
+    host: engine.host ?? os.hostname(), ended, started, errors, steps, runs: counts, snapshotAt: snap?.at ?? null,
+    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff,
   });
   try {
     engineState(engine).health.set(health);
@@ -563,4 +599,19 @@ async function tickOnce(engine) {
 export function engineStale(health, now = Date.now()) {
   if (!health?.lastTick) return true;
   return now - Date.parse(health.lastTick) > 3 * (health.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS) * 1000;
+}
+
+// The one rule for engine health alerts (apm-flow status, engine status, the panel, doctor): a stale heartbeat, and a
+// last tick that took longer than engine.slowTickSeconds. An engine.json without slowTickSeconds uses the default.
+export function engineAlerts(health, now = Date.now()) {
+  if (!health) return [];
+  const alerts = [];
+  if (engineStale(health, now)) {
+    alerts.push({ kind: "stale", text: `stale: no tick for three intervals${health.lastTick ? ` since ${health.lastTick}` : ""}` });
+  }
+  const limit = health.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS;
+  if (typeof health.durationMs === "number" && health.durationMs > limit * 1000) {
+    alerts.push({ kind: "slow-tick", text: `last tick took ${Math.round(health.durationMs / 1000)} s (limit ${limit} s)` });
+  }
+  return alerts;
 }

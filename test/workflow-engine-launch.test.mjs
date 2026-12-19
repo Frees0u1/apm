@@ -282,7 +282,7 @@ test("same reviewer cause launched twice in one tick and across two ticks create
 });
 
 test("a starting run whose backend.create returns no agent handle fails with a recorded reason instead of staying silently in starting (#734 AC-4)", async (t) => {
-  const { dir, mem, engine } = setup(t, { issues: [], prs: [] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [], prs: [] });
   const head = "359149cadcf8dda86894b06756a9f09a74e20493";
   const job = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:0", attempt: 1, review: { focus: "f", paths: ["client/**"], head, slot: 0 } };
   const origCreate = mem.create.bind(mem);
@@ -306,6 +306,7 @@ test("a starting run whose backend.create returns no agent handle fails with a r
   assert.equal(runs.readRun(dir, r2Id).state, "starting", "transient timeout keeps the run in starting with startIntent");
 
   mem.create = async () => ({ cwd: dir }); // no agentId on retry
+  advance(31_000); // the first start retry waits 30 s
   await reconcile(engine, runs.listRuns(dir), { issues: [issue(296, ["PendingReview"])], prs: [{ ...bare(729, 296), headRefOid: head }] });
   const after = runs.readRun(dir, r2Id);
   assert.equal(after.state, "failed", "reconcile moves a startIntent with no handle to failed instead of leaving it in starting");
@@ -458,4 +459,134 @@ test("run.created carries why for a balancer pick and none for a plain first cho
   const plain = await fill(engine, [{ role: "verifier", issue: 297, pr: 730, cause: "verify:pr-730", attempt: 1 }], null);
   const plainCreated = readEvents(dir, { run: plain.started[0].run }).find((e) => e.kind === "run.created");
   assert.equal("why" in plainCreated, false);
+});
+
+// A start that fails on the connection is retried by the engine; a stalled card opens only after the last retry.
+async function startingPlanner(t, failures) {
+  const { sessionPolicy } = await import("../workflow/lib/engine/recovery.mjs");
+  const env = setup(t, { issues: [issue(13, ["Backlog"])] });
+  const decision = { provider: "claude", model: null, thinking: "medium", permission: { policy: "read", caps: ["read", "gh-read"], mode: "plan" }, paseo: { provider: "claude", model: "", thinking: "medium" } };
+  const job = { role: "planner", issue: 13, phase: "plan" };
+  const r = runs.createRun(env.dir, runs.newRun({ repo: "acme/widgets", issue: 13, role: "planner", phase: "plan", provider: "claude", run: "retry-1", backend: { kind: "memory" } }, env.engine.now()), env.engine.now());
+  runs.transition(env.dir, r.run, "starting", { startIntent: { job, decision }, sessionPolicy: sessionPolicy(env.engine.config, decision, "planner") }, env.engine.now());
+  const create = env.mem.create.bind(env.mem);
+  const errors = [...failures];
+  const calls = [];
+  // An entry "lost: <error>" creates the agent and then throws: the reply was lost.
+  env.mem.create = async (spec) => {
+    calls.push(spec.idempotencyKey);
+    const e = errors.shift();
+    if (e?.startsWith("lost: ")) { await create(spec); throw new Error(e.slice(6)); }
+    if (e) throw new Error(e);
+    return create(spec);
+  };
+  return { ...env, run: r.run, calls };
+}
+
+test("a start that fails twice on the connection is retried after each delay and then runs, with no stall (#1141 AC-1)", async (t) => {
+  const { dir, engine, advance, run, calls } = await startingPlanner(t, ["Transport closed (code 1006)", "cannot list modes of claude: Transport not connected"]);
+  await tick(engine);
+  const first = runs.readRun(dir, run);
+  assert.equal(first.state, "starting");
+  assert.match(first.note, /^waiting: start retry 1 of 2 after: Transport closed/);
+  advance(31_000);
+  await tick(engine);
+  assert.match(runs.readRun(dir, run).note, /start retry 2 of 2/);
+  advance(121_000);
+  await tick(engine);
+  const done = runs.readRun(dir, run);
+  assert.equal(done.state, "running");
+  assert.equal(done.attempt, 1);
+  assert.deepEqual(calls, [run, run, run], "every retry reuses the idempotency key");
+  assert.deepEqual(decisions.openDecisions(dir), []);
+  assert.equal(readStalls(filesState(dir)).length, 0);
+});
+
+test("three failed starts leave the run failed and open one stalled card that lists every error (#1141 AC-2)", async (t) => {
+  const { dir, engine, advance, run } = await startingPlanner(t, ["Transport closed (code 1006)", "websocket disconnected", "Transport not connected"]);
+  await tick(engine);
+  advance(31_000);
+  await tick(engine);
+  advance(121_000);
+  await tick(engine);
+  const settling = runs.readRun(dir, run);
+  assert.equal(settling.state, "starting", "the last create may have made the agent: the run waits to find out");
+  assert.deepEqual(decisions.openDecisions(dir), []);
+  advance(121_000);
+  await tick(engine);
+  const failed = runs.readRun(dir, run);
+  assert.equal(failed.state, "failed");
+  assert.deepEqual(failed.startRetries.map((x) => x.error), ["Transport closed (code 1006)", "websocket disconnected", "Transport not connected"]);
+  const open = decisions.openDecisions(dir);
+  assert.deepEqual(open.map((d) => d.kind), ["stalled"]);
+  assert.match(JSON.stringify(open[0]), /start failed after 3 tries: 1\) Transport closed \(code 1006\) 2\) websocket disconnected 3\) Transport not connected/);
+  // The failed start is noted for the host fault, and its stall carries the cause.
+  assert.deepEqual(filesState(dir).doc("host-health").get(null).failures.map((f) => f.run), [run]);
+  assert.equal(readStalls(filesState(dir))[0].cause, "paseo-transport");
+});
+
+test("a later error of another kind ends the run with no transport mark, so its stall has no host-fault cause", async (t) => {
+  const { dir, engine, advance, run } = await startingPlanner(t, ["Transport closed (code 1006)", "worktree is dirty"]);
+  await tick(engine);
+  advance(31_000);
+  await tick(engine);
+  const failed = runs.readRun(dir, run);
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.startRetries.length, 1, "the old connection error is the only entry");
+  assert.equal(failed.startFailedOn, undefined);
+  assert.deepEqual(filesState(dir).doc("host-health").get(null)?.failures ?? [], [], "not counted for the host fault");
+  assert.equal(readStalls(filesState(dir))[0].cause, undefined);
+});
+
+test("a last create whose reply was lost but made the agent is adopted, never failed beside a live agent (#1141 review)", async (t) => {
+  const { dir, mem, engine, advance, run } = await startingPlanner(t, ["Transport closed (code 1006)", "websocket disconnected", "lost: Transport not connected"]);
+  await tick(engine);
+  advance(31_000);
+  await tick(engine);
+  advance(121_000);
+  await tick(engine);
+  assert.equal(mem.agents.size, 1);
+  advance(121_000);
+  await tick(engine);
+  const adopted = runs.readRun(dir, run);
+  assert.equal(adopted.state, "running");
+  assert.equal(adopted.backend.agentId, [...mem.agents.keys()][0]);
+  assert.equal(mem.agents.size, 1, "no second agent");
+  assert.deepEqual(decisions.openDecisions(dir), []);
+});
+
+test("with startRetry.count 0 a lost create reply is still checked before the run fails (#1141 review)", async (t) => {
+  const { dir, mem, engine, advance, run } = await startingPlanner(t, ["lost: Transport closed (code 1006)"]);
+  engine.config = { ...engine.config, engine: { ...engine.config.engine, startRetry: { count: 0, delaysSeconds: [30] } } };
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "starting");
+  advance(31_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "running");
+  assert.equal(mem.agents.size, 1);
+});
+
+test("a start error that is not a connection error fails at once, with no retry (#1141 AC-3)", async (t) => {
+  const { dir, engine, run, calls } = await startingPlanner(t, ["confinement failed: bad rule"]);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "failed");
+  assert.equal(calls.filter((key) => key === run).length, 1);
+  assert.equal(runs.readRun(dir, run).startRetries?.length ?? 0, 0);
+});
+
+test("no start retry runs before retryAt, or on a tick where the host does not answer (#1141 AC-4)", async (t) => {
+  const { dir, mem, engine, advance, run, calls } = await startingPlanner(t, ["Transport closed (code 1006)"]);
+  await tick(engine);
+  advance(10_000);
+  await tick(engine);
+  assert.equal(calls.length, 1, "before retryAt");
+  advance(30_000);
+  const list = mem.list.bind(mem);
+  mem.list = () => { throw new Error("Transport not connected"); };
+  await tick(engine).catch(() => {});
+  assert.equal(calls.length, 1, "the host did not answer");
+  mem.list = list;
+  await tick(engine);
+  assert.equal(calls.length, 2);
+  assert.equal(runs.readRun(dir, run).state, "running");
 });

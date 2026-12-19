@@ -12,13 +12,14 @@ import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/clie
 import { AgentsTab } from "../../client/AgentsTab.tsx";
 import { FACTORY } from "../../client/AgentsLine.tsx";
 import { UiContext, type Ui } from "../../client/kit.tsx";
-import { AGENT_STATES, agentsFixture, BUSY_EVENTS, engineFeeds, EVENTS, lineAtTime, type AgentsState } from "./agents-fixtures.ts";
+import { AGENT_STATES, agentsFixture, BUSY_EVENTS, engineFeeds, EVENTS, lineAtTime, NOW, type AgentsState } from "./agents-fixtures.ts";
 
 const q = new URLSearchParams(location.search);
 const compact = q.get("compact") === "1";
 const state = (AGENT_STATES as readonly string[]).includes(q.get("state") ?? "") ? (q.get("state") as AgentsState) : "live";
-// The host's dark tokens: the line replaces them with its own, so they only show if something escapes the theme.
-const host = { surface0: "#18181b", surface1: "#1f1f23", surface2: "#27272a", border: "#3f3f46", foreground: "#fafafa", foregroundMuted: "#a1a1aa", accent: "#6d9bff", accentForeground: "#0b0b0d", statusSuccess: "#34d399", statusWarning: "#fbbf24", statusDanger: "#f87171" };
+
+// light, as the stand-in Sheet is: the task brief the line opens is drawn in the host's tokens, outside the factory theme.
+const host = { surface0: "#ffffff", surface1: "#f4f4f5", surface2: "#e4e4e7", border: "#d4d4d8", foreground: "#18181b", foregroundMuted: "#71717a", accent: "#2563eb", accentForeground: "#ffffff", statusSuccess: "#059669", statusWarning: "#d97706", statusDanger: "#dc2626" };
 document.body.style.background = FACTORY.floor;
 document.body.style.margin = "0";
 const ui: Ui = { c: host as Ui["c"], base: host as Ui["c"], compact, touch: compact, reduceMotion: q.get("motion") === "reduce", multi: false };
@@ -28,8 +29,19 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const range = { from: "2026-12-01", to: "2026-12-11" };
 const lineEvents = (state === "busy" ? BUSY_EVENTS : EVENTS).map((e) => ({ at: iso(e.at), kind: "event", issue: null, pr: null, role: null, station: null, run: null, outcome: null, provider: null, text: e.what }));
 let reads = 0;
-const atTime = (at: string) => (state === "replay" || state === "busy" ? lineAtTime(fixture.data!, Date.parse(at)) : fixture.data!);
+const atTime = (at: string) => (state === "replay" || state === "busy" || state === "brief-replay" ? lineAtTime(fixture.data!, Date.parse(at)) : fixture.data!);
+// The task brief of issue 219 (planner, then the implementer now running): the item's timeline the sheet draws.
+const briefRun = (run: string, role: string, at: number, over: object) => ({
+  kind: "run", at: iso(at), sinceMs: null, round: 1, issue: 219, run, role, station: null, provider: "codex", model: "gpt-5", attempt: 1, pr: null,
+  queued: iso(at), started: iso(at), ended: null, reported: null, status: null, findings: null, head: null, note: null, quotaWaits: [], permissionWaits: [], ...over,
+});
+const brief = {
+  issue: 219, truncated: false, range, durations: { rounds: [], maintainerWait: { totalMs: 0, spans: [] } },
+  entries: [briefRun("run-p219", "planner", NOW - 90 * 60_000, { provider: "claude", model: "opus", status: "planned", ended: iso(NOW - 80 * 60_000) }),
+    briefRun("run-i219", "implementer", NOW - 60 * 60_000, { sinceMs: 30 * 60_000, pr: 241 })],
+};
 const invoke = async (method: string, input: { at: string }) => {
+  if (method === "apm.line.brief") return brief;
   if (method === "apm.line.events") return { events: lineEvents, range, truncated: false };
   if (method === "apm.webhook.status") return { listening: state !== "engine", address: null, error: null, lastDelivery: null, lastRejected: null, repos: [{ repo: "acme/widgets", lastDelivery: null, lastEvent: null }], recent: [] };
   if (method !== "apm.line.at") throw new Error(`no fixture for ${method}`);

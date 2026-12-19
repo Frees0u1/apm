@@ -45,6 +45,14 @@ function setup(t) {
   return { dir, store, config, backend, engine, start, tick: (ms) => (clock += ms) };
 }
 
+test("panel: supervisorDeadLetters counts the lines of the dead-letter log (#1155)", (t) => {
+  const { dir, store, config, engine } = setup(t);
+  assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 0);
+  engine.state.deadLetters.append({ id: "a", kind: "blocked", subject: null, deliveries: [], deadAt: new Date(T0).toISOString(), lastError: "e" });
+  engine.state.deadLetters.append({ id: "b", kind: "review", subject: null, deliveries: [], deadAt: new Date(T0).toISOString(), lastError: "e" });
+  assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 2);
+});
+
 test("panel: a pending request is a Waits-on-you item; Always allow writes a grant for every profile and answers it", async (t) => {
   const { dir, store, config, backend, engine, start } = setup(t);
   const r = start({ issue: 98, role: "implementer" });
@@ -170,7 +178,8 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   const p = panelState({ config, dir, store, now: T0 + 1000 });
   assert.equal(p.stale, false);
   assert.deepEqual([p.supervisor.agentId, p.supervisor.online], ["agent-o", true]);
-  assert.deepEqual(p.preflight.failed.map((c) => [c.id, c.command]), [["hooks.paths", null], ["engine", "paseo plugin reload apm"]]);
+  // The cached engine check stays out: the live header and alerts show engine health.
+  assert.deepEqual(p.preflight.failed.map((c) => [c.id, c.command]), [["hooks.paths", null]]);
   assert.deepEqual(p.profile, { name: "fast", overrides: 1 });
   // The rule expired 5 minutes ago is still shown (struck through on the board); the hour-old one is gone.
   assert.deepEqual(p.runtime.map((e) => [e.kind, e.expired]), [["override", false], ["rule", true]]);

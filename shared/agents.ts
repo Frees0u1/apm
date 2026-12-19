@@ -136,7 +136,7 @@ export type PaseoAgentInfo = {
 export type AgentStatus = "running" | "idle" | "attention";
 // open: "self" opens its own conversation, "supervisor" the supervisor's, null nothing.
 export type CardAgent = {
-  id: string; name: string; role: AgentRole; provider: AgentProvider; model: string | null; status: AgentStatus; since: string | null;
+  id: string; run?: string | null; name: string; role: AgentRole; provider: AgentProvider; model: string | null; status: AgentStatus; since: string | null;
   open: "self" | "supervisor" | null;
 };
 

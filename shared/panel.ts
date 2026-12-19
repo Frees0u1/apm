@@ -70,7 +70,7 @@ export type RunRow = z.infer<typeof runRowSchema>;
 
 // A decision (docs/architecture-v3 section 10): implementer-handoff (a model change, maintainer-only), quota-handoff (a run
 // waiting 2 hours for quota, moved to another provider or kept waiting, maintainer-only), stalled
-// (retry or hold) or ask (a worker's question, maintainer-only; context.role is the worker). Its facts and each
+// (retry or hold), host-fault (repeated Paseo connection errors at start, one card; retry is maintainer-only) or ask (a worker's question, maintainer-only; context.role is the worker). Its facts and each
 // option's effect are shown on the card; the recommendation, when someone made one, is the primary button. An option
 // with needsNote is answered only with a note.
 export const decisionSchema = z.object({
@@ -221,6 +221,7 @@ const supervisorSchema = z.object({
   authorizePending: z.boolean().optional(),
   needsAuthorization: z.boolean().optional(),
   waiting: z.string().nullable().optional(),
+  quiet: z.object({ until: z.string().nullable(), reason: z.string() }).optional(), // the provider is out of quota or paused: no brief until `until`
   previousAgentId: z.string().nullable().optional(),
   provider: z.string().nullable().optional(),
   providerReason: z.string().optional(),
@@ -234,8 +235,11 @@ export const panelSchema = z.object({
     rateLimitBackoff: z.object({ attempts: z.number(), until: z.string(), at: z.string().optional() }).nullable().optional(),
   }).passthrough().nullable(),
   stale: z.boolean().nullable(),
+  // Engine health alerts (workflow/lib/engine/tick.mjs engineAlerts); absent in a panel from an older engine.
+  alerts: z.array(z.object({ kind: z.enum(["stale", "slow-tick"]), text: z.string() })).optional(),
   overseerMode: z.enum(["on", "recommend", "off"]).optional(), // legacy: a panel from an older engine
   supervisorMode: z.enum(["idle", "copilot", "autopilot"]).optional(),
+  supervisorDeadLetters: z.number().optional(), // events the supervisor never acked within the delivery window
   overseer: supervisorSchema.nullable().optional(), // legacy: a panel from an older engine
   supervisor: supervisorSchema.nullable().optional(),
   preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable(), command: z.string().nullable().optional() })) }).nullable(),
@@ -278,7 +282,7 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, supervisorMode: true, supervisor: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, outbox: true, watch: true, models: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, outbox: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(), // only the decisions routed to the supervisor (notifySupervisor is not false)
@@ -406,7 +410,8 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
           : "re-authorize to start";
     return { state: "supervisor-missing", line: `no supervisor agent · ${detail}` };
   }
-  return { state: "running", line: [tick, supervisor, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
+  const slow = p?.alerts?.find((a) => a.kind === "slow-tick")?.text;
+  return { state: "running", line: [tick, slow, supervisor, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
 }
 
 // The provider pause the engine writes and clears from Paseo's usage (workflow/lib/engine/quota.mjs): by engine,

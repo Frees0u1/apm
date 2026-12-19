@@ -27,7 +27,7 @@ const themes = list(args.themes, "light,dark");
 const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { width: 390, height: 844, compact: true } };
 const wanted = list(args.sizes, "wide,phone");
 // --height <px> renders taller than the default so a lower panel is in the picture; --open <text> clicks the first control whose
-// accessible name contains the text (a row that opens a sheet) and the files get a -open suffix.
+// accessible name contains the text (a row that opens a sheet) and the files get a -open suffix; "a > b" presses a, then b.
 const height = args.height ? Number(args.height) : null;
 const openText = args.open ?? null;
 // --scenarios loading,login,empty,error,onboarding,signedout renders those states instead of the happy path (files are <scenario>-<view>-...).
@@ -208,7 +208,7 @@ try {
         if (view === "settings-live") { await page.getByLabel("Set up live updates").first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
         if (view === "settings-about") { await page.getByLabel("Open About").first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
-      if (openText) { await page.getByLabel(openText).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
+      for (const text of openText ? openText.split(">") : []) { await page.getByLabel(text.trim()).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       await page.waitForTimeout(600);
       const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}${reduce ? "-reduce" : ""}.png`);
       await page.screenshot({ path: file });
@@ -238,6 +238,15 @@ try {
     // replay: press the tick of the failed verdict, so the picture shows the line as it stood at 09:42.
     if (state === "replay") {
       await page.getByRole("button", { name: /verifier failed PR 230/ }).first().click();
+      await page.waitForTimeout(1200);
+    }
+    // brief-*: press a crate or a robot of issue 219, so the picture shows the task brief it opens (brief-replay: at PR 241, read-only).
+    if (state === "brief-replay") {
+      await page.getByRole("button", { name: /PR 241 opened/ }).first().click();
+      await page.waitForTimeout(1200);
+    }
+    if (state.startsWith("brief")) {
+      await page.getByRole("button", { name: state === "brief-robot" ? /implementer.*Open$/i : /^#219 .*Open$/ }).first().click();
       await page.waitForTimeout(1200);
     }
     const file = path.join(out, `agents-${state}-${size}.png`);

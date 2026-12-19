@@ -3,7 +3,7 @@
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
-export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy"] as const;
+export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy", "brief-crate", "brief-robot", "brief-replay"] as const;
 export type AgentsState = (typeof AGENT_STATES)[number];
 
 // A fixed day, so every screenshot reads the same times.
@@ -13,7 +13,7 @@ export const NOW = t(14, 5);
 const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
 const agent = (id: string, role: AgentRole, provider: AgentProvider, status: AgentStatus, model: string | null = null): CardAgent =>
-  ({ id, name: agentName(id), role, provider, model, status, since: new Date(NOW - 6 * 60_000).toISOString(), open: "self" });
+  ({ id, run: id, name: agentName(id), role, provider, model, status, since: new Date(NOW - 6 * 60_000).toISOString(), open: "self" });
 const crate = (issue: number, title: string, station: Crate["station"], since: number, agents: CardAgent[] = [], prs: number[] = [], trail: Stamp[] = [], over: Partial<Crate> = {}): Crate =>
   ({ issue, title, prs, station, agents, since, trail, ...over });
 const ok = (station: Station, at: number, pr: number | null = null): Stamp => ({ station, outcome: "done", at, pr });
@@ -44,13 +44,14 @@ const liveStations: StationState[] = [
   st("review", "Permission ask", "warn", "2 of 2"),
   st("merge", "Needs approval", "warn"),
 ];
-const live: LineData = { crates: liveCrates, stations: liveStations, engine: running, shipped: 14, repo: [] };
+const live: LineData = { crates: liveCrates, stations: liveStations, engine: running, shipped: 14, repo: [],
+  supervisor: { agentId: "agent-sup", provider: "claude", mode: "autopilot", since: null, status: "running" } };
 
 // The same day as events: the line at each one is rebuilt from the run records (here, by hand).
 export const EVENTS: ReplayEvent[] = [
   [t(8, 10), "planner started on #212"], [t(8, 31), "planner handed #212 to implement"], [t(8, 33), "implementer started on #212"],
   [t(9, 12), "PR 230 opened, to verify"], [t(9, 42), "verifier failed PR 230, back to implement"], [t(10, 5), "PR 236 opened, to verify; PR 233 merged"],
-  [t(11, 50), "#212 to review; planner started on #214"], [t(13, 31), "implementer paused for quota"], [t(13, 50), "PR 241 opened"], [t(14, 2), "reviewer asks a permission"],
+  [t(11, 50), "#212 to review; planner started on #214"], [t(13, 31), "implementer paused for quota"], [t(13, 50), "PR 241 opened"], [t(14, 2), "reviewer asks a permission"], [t(14, 8), "supervisor approved PR 236"],
 ].map(([at, what]) => ({ at: at as number, clock: clock(at as number), what: what as string }));
 
 // A busy day: 1,700 events from 06:00 to 14:00 (every 17 s), so the track must merge its ticks (design 10.9).
@@ -91,7 +92,8 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
   const status = {
     repo: "acme/widgets", at: iso(now), host: { checkout: "/repo", running: true, lastTick: now - 12_000, error: null }, error: null,
     panel: {
-      health: { lastTick: iso(now - 12_000), error: null, ...(state === "backoff" ? { rateLimitBackoff: { attempts: 2, until: iso(now + 2.5 * min) } } : {}) }, stale: false, supervisorMode: "idle", supervisor: null, preflight: null, profile: { name: "default", overrides: 0 },
+      health: { lastTick: iso(now - 12_000), error: null, ...(state === "backoff" ? { rateLimitBackoff: { attempts: 2, until: iso(now + 2.5 * min) } } : {}) }, stale: false, supervisorMode: state === "live" ? "autopilot" : "idle",
+        supervisor: state === "live" ? { id: "s1", host: "mira", since: iso(now - 3600_000), seen: iso(now - 20_000), agentId: "agent-sup", online: true, provider: "claude" } : null, preflight: null, profile: { name: "default", overrides: 0 },
       providers: [claude], attention: 0, queue: 0,
       capacity: [{ role: "planner", active: 1, max: 2 }, { role: "implementer", active: 2, max: 3 }, { role: "verifier", active: 1, max: 2 }, { role: "reviewer", active: 2, max: 2 }],
     },
@@ -105,6 +107,7 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
   const run = (role: string, runState: string, over: object = {}) => ({ run: `r-${role}-${runState}`, role, state: runState, attempt: 1, ref: { issue: 219 }, provider: "claude", model: null, startedBy: null, times: {}, note: null, agentId: null, result: null, delivery: null, routed: null, ...over });
   const quotaReason = { substate: "queued: quota", kind: "quota", pool: "claude", provider: "claude", retryAt: iso(now + 10 * min) };
   const runs = state === "live" ? [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "running")]
+    : state.startsWith("brief") ? [run("implementer", "running", { run: "run-i219", agentId: "run-i219", provider: "codex", model: "gpt-5" })]
     : [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "running"), run("planner", "running")];
   // An empty line: nothing runs, waits or queues.
   if (state === "empty") {
@@ -150,7 +153,7 @@ export function agentsFixture(state: AgentsState): { data: LineData | null; load
         stations: [st("plan", "Paused", "warn", "0 of 2"), st("implement", "Quota wait", "warn", "2 of 3"), st("verify", "Quota wait", "warn", "0 of 2"), st("review", "Backing off 3m", "warn", "1 of 2"), st("merge", "Needs approval", "warn")] },
       loading: false, error: null,
     };
-    case "empty": return { data: { crates: [], stations: STATIONS.map((s) => st(s, "Idle", "muted")), engine: { ...running, facts: ["tick 8 s", "no holds", "live updates on"] }, shipped: 14, repo: [] }, loading: false, error: null };
+    case "empty": return { data: { crates: [], stations: STATIONS.map((s) => st(s, "Idle", "muted")), engine: { ...running, facts: ["tick 8 s", "no holds", "live updates on"] }, shipped: 14, repo: [], supervisor: null }, loading: false, error: null };
     case "loading": return { data: null, loading: true, error: null };
     case "error": return { data: null, loading: false, error: "engine panel exited 1" };
     default: return { data: live, loading: false, error: null };

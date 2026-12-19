@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-96 views, 291 sites.
+98 views, 294 sites.
 
 ## Board
 
@@ -445,32 +445,32 @@ Component `SupervisorModeSwitch` in `client/SupervisorMode.tsx`.
 |---|---|
 | Supervisor mode › Switch mode | control |
 
-## Run sheet
+## Task brief
 
-Component `RunSheet` in `client/RunSheet.tsx`.
-
-| Name | Kind |
-|---|---|
-| Run sheet | view |
-
-## Run sheet
-
-Component `HandOff` in `client/RunSheet.tsx`.
+Component `TaskBrief` in `client/TaskBrief.tsx`.
 
 | Name | Kind |
 |---|---|
-| Run sheet › Hand off | control |
+| Task brief | view |
 
-## Run sheet
+## Task brief
 
-Component `RunButtons` in `client/RunSheet.tsx`.
+Component `HandOff` in `client/TaskBrief.tsx`.
 
 | Name | Kind |
 |---|---|
-| Run sheet › Retry | control |
-| Run sheet › Open agent | control |
-| Run sheet › Confirm cancel | control |
-| Run sheet › Cancel | control |
+| Task brief › Hand off | control |
+
+## Task brief
+
+Component `RunButtons` in `client/TaskBrief.tsx`.
+
+| Name | Kind |
+|---|---|
+| Task brief › Retry | control |
+| Task brief › Open agent | control |
+| Task brief › Confirm cancel | control |
+| Task brief › Cancel | control |
 
 ## Merge queue
 
@@ -589,6 +589,15 @@ Component `Booth` in `client/AgentsLine.tsx`.
 |---|---|
 | Booth › Open agent | control |
 
+## Booth
+
+Component `SupervisorRobot` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Booth › Open supervisor | control |
+| Booth › Open supervisor profile | control |
+
 ## Station column
 
 Component `StationColumn` in `client/AgentsLine.tsx`.
@@ -604,6 +613,14 @@ Component `CrateRider` in `client/AgentsLine.tsx`.
 | Name | Kind |
 |---|---|
 | Crate rider › Open | control |
+
+## Crate rider
+
+Component `Rider` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Crate rider › Open robot | control |
 
 ## Queue lane
 

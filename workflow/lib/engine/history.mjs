@@ -72,6 +72,37 @@ const holdEntry = (e) => (e.type === "runtime.add" && e.entry?.kind === "hold" ?
 const label = (f) => (f.pr ? `PR ${f.pr}` : f.issue ? `#${f.issue}` : "the repository");
 const VERDICT_WORD = { done: "passed", fail: "failed" };
 
+// The supervisor's acts and moves (design 10.4). Approve and escalate belong to the item they act on. Allow and confine
+// name a role or a file, so they are events of the repository (issue null).
+const SUPERVISOR_KINDS = ["supervisor.approve", "supervisor.escalate", "supervisor.allow", "supervisor.confine", "supervisor.created", "supervisor.off", "supervisor.mode"];
+function supervisorEvent(e, issueOfPr) {
+  if (e.kind === "supervisor.approve") return { kind: e.kind, pr: e.pr ?? null, issue: issueOfPr.get(e.pr) ?? null, text: `supervisor approved PR ${e.pr}` };
+  if (e.kind === "supervisor.escalate") {
+    const pr = e.ref?.pr ?? null;
+    const issue = e.ref?.issue ?? issueOfPr.get(pr) ?? null;
+    return { kind: e.kind, pr, issue, text: `supervisor escalated ${pr ? `PR ${pr}` : issue ? `#${issue}` : "a request"}` };
+  }
+  if (e.kind === "supervisor.allow") return { kind: e.kind, text: `supervisor allowed ${e.role ?? "a role"}${e.for ? ` for ${e.for}` : ""}` };
+  if (e.kind === "supervisor.confine") return { kind: e.kind, text: `supervisor confined ${e.file ?? "a file"}` };
+  if (e.kind === "supervisor.created") return { kind: "supervisor.start", provider: e.provider ?? null, text: "supervisor started" };
+  if (e.kind === "supervisor.off") return { kind: "supervisor.stop", text: "supervisor stopped" };
+  return { kind: "supervisor.mode", text: `supervisor mode ${e.mode}` };
+}
+
+// The supervisor at `t`: the agent the latest `supervisor.created` made, unless a `supervisor.off` came after it, and the
+// latest mode (copilot, the default, with none). `supervisor.retired` retires a tracked item, not the agent, so it is not read.
+function supervisorAt(log, at) {
+  const seen = log.filter((e) => SUPERVISOR_KINDS.includes(e.kind) && ms(e.at) <= at).sort((a, b) => ms(a.at) - ms(b.at));
+  const agentEvent = seen.filter((e) => e.kind === "supervisor.created" || e.kind === "supervisor.off").at(-1);
+  if (agentEvent?.kind !== "supervisor.created") return null;
+  const latest = seen.filter((e) => e.kind === "supervisor.mode").at(-1)?.mode;
+  const mode = ["idle", "copilot", "autopilot"].includes(latest) ? latest : "copilot";
+  return {
+    agentId: agentEvent.agentId ?? null, provider: providerOf(agentEvent.provider), since: iso(ms(agentEvent.at)),
+    mode, status: mode === "idle" ? "idle" : "running",
+  };
+}
+
 // The events of a range, oldest first: { events, range: { from, to }, truncated }. `since` / `until` (ISO or ms) bound it,
 // `issue` keeps one item's events, `sinceMerge` starts after the merge of that PR. `truncated`: the range starts before
 // the first day the history keeps.
@@ -109,6 +140,9 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
       const h = holdEntry(e);
       holds.set(h.id, h);
       add(at, "hold", { issue: h.issue ?? issueOfPr.get(h.pr) ?? null, pr: h.pr ?? null, text: `${h.paused ? "paused" : "held"} ${h.issue ? `#${h.issue}` : `PR ${h.pr}`}${h.reason ? `: ${h.reason}` : ""}` });
+    } else if (SUPERVISOR_KINDS.includes(e.kind)) {
+      const s = supervisorEvent(e, issueOfPr);
+      add(at, s.kind, s);
     } else if (e.type === "runtime.remove" && e.kind === "hold") {
       const h = holds.get(e.id);
       add(at, "hold.cleared", { issue: h?.issue ?? null, pr: h?.pr ?? null, text: `${h ? (h.issue ? `#${h.issue}` : `PR ${h.pr}`) : "a hold"} released` });
@@ -128,6 +162,172 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
   return { events: list, range, truncated: first !== null && lower !== null && lower < first };
 }
 
+// The brief of one item (spec: engine.md "Line history", the brief): the life of an issue as one ordered list, from the
+// first run to the merge or the close. Run entries carry their waits and report; item events sit between them. Each
+// entry has its `round` (a new round starts at each implementer run that follows a fail stamp) and `sinceMs`, the time
+// since the entry before it. `durations` sums the time per role per round and the time that waits on the maintainer.
+// Pure and read-only, like `lineEvents`. `truncated`: history before the first day kept is missing.
+const RUN_STAMP_MS = (a, b) => (a !== null && b !== null ? Math.max(0, b - a) : null);
+const isoOrNull = (t) => (t === null || t === undefined ? null : iso(t));
+
+// A run's quota waits (`run.suspended` to `run.resumed`) and permission waits (a `waiting` move with a permission note, matched
+// to the `permission` / `permission.answer` events of the run by request).
+function waitsOf(f, log) {
+  const id = f.run.run;
+  const quota = [];
+  for (const e of log) {
+    if (e.run !== id) continue;
+    // `run.quota_reconciled` (recovery) suspends a run too, unless it only requeued it.
+    if ((e.kind === "run.suspended" || (e.kind === "run.quota_reconciled" && !e.requeued)) && !quota.some((q) => q.to === null)) quota.push({ from: ms(e.at), to: null, pool: e.pool ?? null });
+    else if (e.kind === "run.resumed") {
+      const open = quota.findLast((q) => q.to === null);
+      if (open) open.to = ms(e.at);
+    }
+  }
+  // One wait per request the broker left pending, closed by the answer, the resolution (the agent moved on) or a repeat
+  // decision with its `waitMs`. A `permission.timeout` only notes the wait, so it does not close it.
+  const permission = [];
+  for (const e of log) {
+    if (e.run !== id) continue;
+    if (e.kind === "permission" && e.decision === "pending" && !e.again) permission.push({ from: ms(e.at), to: null, request: e.request ?? null, subject: e.subject ?? null, decision: "pending", answer: null, by: null, waitMs: null });
+    else if (e.kind === "permission.answer" || e.kind === "permission.resolved" || (e.kind === "permission" && e.again)) {
+      const open = permission.find((p) => p.to === null && p.request === (e.request ?? null));
+      if (!open) continue;
+      open.to = ms(e.at);
+      open.answer = e.answer ?? e.resolution ?? e.decision ?? null;
+      open.by = e.by ?? null;
+      open.waitMs = e.waitMs ?? RUN_STAMP_MS(open.from, open.to);
+    }
+  }
+  return { quota, permission };
+}
+
+export function lineBrief(state, { issue } = {}) {
+  if (!Number.isSafeInteger(issue) || issue < 1) throw fail("--issue: not a positive integer");
+  const source = sourceOf(state);
+  const log = source.events({});
+  const { facts, issueOfPr } = foldRuns(source, log);
+  const issueOf = (e) => e.issue ?? issueOfPr.get(e.pr ?? e.ref?.pr) ?? null;
+  const mine = facts.filter((f) => f.issue === issue && f.run.role !== "setup").sort((a, b) => a.start - b.start);
+  const fallback = mine.some((f) => !log.some((e) => e.kind === "run" && e.run === f.run.run));
+
+  // Rounds: a new one at each implementer run that starts after a fail stamp (the hand-back rule of `restStation`).
+  const stamps = mine.filter((f) => f.outcome === "fail" && f.reported !== null).map((f) => f.reported);
+  const starts = [];
+  let prevImpl = null;
+  for (const f of mine.filter((x) => x.run.role === "implementer")) {
+    const back = prevImpl !== null && stamps.some((s) => s > prevImpl && s <= f.start);
+    starts.push({ at: f.start, round: (starts.at(-1)?.round ?? 1) + (back ? 1 : 0) });
+    prevImpl = f.start;
+  }
+  const roundAt = (t) => starts.filter((s) => s.at <= t).at(-1)?.round ?? 1;
+
+  // Entries at one time keep the order the engine made them in: its position in the log (a run entry takes the position of
+  // its first `run` move; a handover comes just before the run it leads to).
+  const out = [];
+  const push = (at, e, idx = -1, sub = 1) => out.push({ at, e, idx, sub });
+  const firstMove = new Map();
+  log.forEach((e, i) => { if (e.kind === "run" && !firstMove.has(e.run)) firstMove.set(e.run, i); });
+  // A run can end, be asked for its report again, and end again (delivery), or wait for quota after an end: its end is the
+  // last ended move before its first report move, else the last ended move.
+  const endOf = (f) => {
+    const reportedAt = f.line.find((x) => REPORTED.includes(x.to))?.at ?? Infinity;
+    const ends = f.line.filter((x) => ENDED.includes(x.to));
+    return (ends.filter((x) => x.at <= reportedAt).at(-1) ?? ends.at(-1))?.at ?? null;
+  };
+  for (const f of mine) f.endAt = endOf(f);
+  const runWaits = new Map();
+  const live = [];
+  mine.forEach((f, i) => {
+    const r = f.run;
+    const before = mine.slice(0, i).findLast((x) => x.station);
+    const idx = firstMove.get(r.run) ?? -1;
+    if (f.station && before && before.station !== f.station) push(f.start, { kind: "handover", pr: f.pr, text: `${before.station} handed #${issue} to ${f.station}` }, idx, 0);
+    const w = waitsOf(f, log);
+    runWaits.set(r.run, w);
+    const started = f.line.find((x) => x.to === "running")?.at ?? null;
+    const reportedAt = f.line.find((x) => REPORTED.includes(x.to))?.at ?? null;
+    const endMove = [...log].reverse().find((e) => e.kind === "run" && e.run === r.run && ENDED.includes(e.to) && e.note);
+    const note = endMove?.note ?? (ENDED.includes(r.state) && r.note && !String(r.note).startsWith("permission:") ? r.note : null);
+    live.push({ role: r.role, from: f.start, to: f.endAt ?? Infinity });
+    push(f.start, {
+      kind: "run", run: r.run, role: r.role, station: f.station, provider: r.provider ?? null, model: r.model ?? null, attempt: r.attempt ?? 1, pr: f.pr,
+      queued: iso(f.start), started: isoOrNull(started), ended: isoOrNull(f.endAt), reported: isoOrNull(reportedAt),
+      status: r.result?.status ?? null, findings: r.role === "reviewer" ? (Array.isArray(r.result?.findings) ? r.result.findings.length : 0) : null,
+      head: r.result?.head ?? null, note,
+      quotaWaits: w.quota.map((q) => ({ from: iso(q.from), to: isoOrNull(q.to), pool: q.pool, ms: RUN_STAMP_MS(q.from, q.to) })),
+      permissionWaits: w.permission.map((p) => ({ from: iso(p.from), to: isoOrNull(p.to), request: p.request, subject: p.subject, decision: p.decision, answer: p.answer, by: p.by, waitMs: p.waitMs })),
+    }, idx, 1);
+  });
+
+  const merged = log.some((e) => e.kind === "merged" && issueOf(e) === issue);
+  const holds = new Map();
+  const mark = [];
+  const pushAt = push;
+  for (const [i, e] of log.entries()) {
+    const at = ms(e.at);
+    const push = (t, x) => pushAt(t, x, i);
+    const h = holdEntry(e);
+    if (h) holds.set(h.id, h);
+    if (h && (h.issue === issue || issueOfPr.get(h.pr) === issue)) push(at, { kind: "hold", pr: h.pr ?? null, by: h.by ?? null, text: `${h.paused ? "paused" : "held"} #${issue}${h.reason ? `: ${h.reason}` : ""}` });
+    else if (e.type === "runtime.remove" && e.kind === "hold" && holds.has(e.id) && (holds.get(e.id).issue === issue || issueOfPr.get(holds.get(e.id).pr) === issue)) push(at, { kind: "hold.cleared", pr: holds.get(e.id).pr ?? null, by: e.by ?? null, text: `hold on #${issue} released` });
+    else if (e.kind === "supervisor.approve" && issueOf(e) === issue) { push(at, { kind: "supervisor.approve", pr: e.pr, by: e.by ?? null, head: e.head ?? null, text: `supervisor approved PR ${e.pr}` }); mark.push({ at, kind: e.kind }); }
+    else if (e.kind === "supervisor.escalate" && (e.ref?.issue === issue || (e.ref?.pr && issueOfPr.get(e.ref.pr) === issue))) push(at, { kind: "supervisor.escalate", pr: e.ref?.pr ?? null, text: `supervisor escalated ${e.eventKind ?? "an event"}${e.reason ? ` (${e.reason})` : ""}` });
+    else if (e.kind === "supervisor.allow") {
+      if (live.some((l) => l.role === e.role && l.from <= at && at <= l.to)) push(at, { kind: "supervisor.allow", role: e.role ?? null, by: e.by ?? null, text: `supervisor allowed ${e.role} for ${e.for ?? "a while"}` });
+    } else if (["merge.queue.added", "merge.synced", "merge.start", "merge.done", "merge.failed", "merged"].includes(e.kind) && issueOf(e) === issue) {
+      const text = { "merge.queue.added": `PR ${e.pr} joined the merge queue`, "merge.synced": `PR ${e.pr} synced with the default branch`, "merge.start": `merge of PR ${e.pr} started`, "merge.done": `merge of PR ${e.pr} finished`, "merge.failed": `merge of PR ${e.pr} failed${e.failure ? `: ${e.failure}` : ""}`, merged: `PR ${e.pr} merged` }[e.kind];
+      push(at, { kind: e.kind, pr: e.pr ?? null, head: e.head ?? null, text });
+      if (e.kind === "merge.queue.added" || e.kind === "merge.start") mark.push({ at, kind: e.kind });
+    } else if (e.kind === "issue.cleaned" && e.issue === issue && !merged) push(at, { kind: "closed", pr: null, text: `#${issue} closed` });
+  }
+
+  const list = out.sort((a, b) => a.at - b.at || a.idx - b.idx || a.sub - b.sub);
+  let prev = null;
+  const entries = list.map(({ at, e }) => {
+    const entry = { at: iso(at), sinceMs: prev === null ? null : at - prev, round: roundAt(at), issue, ...e };
+    prev = at;
+    return entry;
+  });
+
+  // Durations: time in each role per round (started to ended, less its quota waits), the waits per round, and the maintainer's.
+  const rounds = new Map();
+  const roundOf = (n) => rounds.get(n) ?? rounds.set(n, { round: n, roles: {}, quotaWait: 0, permissionWait: 0 }).get(n);
+  for (const f of mine) {
+    const w = runWaits.get(f.run.run);
+    const n = roundAt(f.start);
+    const row = roundOf(n);
+    const quota = w.quota.reduce((s, q) => s + (RUN_STAMP_MS(q.from, q.to) ?? 0), 0);
+    const permission = w.permission.reduce((s, p) => s + (p.waitMs ?? 0), 0);
+    const began = f.line.find((x) => x.to === "running")?.at ?? f.start;
+    // Only the part of a quota wait inside started..ended comes off the role's time (a run waits for quota before it runs).
+    const inside = f.endAt === null ? 0 : w.quota.reduce((s, q) => s + Math.max(0, Math.min(q.to ?? f.endAt, f.endAt) - Math.max(q.from, began)), 0);
+    if (f.endAt !== null) row.roles[f.run.role] = (row.roles[f.run.role] ?? 0) + Math.max(0, f.endAt - began - inside);
+    row.quotaWait += quota;
+    row.permissionWait += permission;
+  }
+  const waitSpans = [];
+  const closeAt = (from, extra) => [...mark.filter((m) => m.at > from).map((m) => m.at), ...mine.filter((f) => f.start > from).map((f) => f.start), ...extra].sort((a, b) => a - b)[0] ?? null;
+  for (const f of mine) {
+    const status = f.run.result?.status;
+    const when = f.line.find((x) => REPORTED.includes(x.to))?.at ?? f.endAt;
+    if (when === null || when === undefined) continue;
+    if (f.run.role === "verifier" && status === "pass") waitSpans.push({ why: "pass", from: when, to: closeAt(when, []) });
+    else if (status === "needs-user") waitSpans.push({ why: "needs-user", from: when, to: mine.find((x) => x.start > when)?.start ?? null });
+  }
+  const spans = waitSpans.map((s) => ({ why: s.why, from: iso(s.from), to: isoOrNull(s.to), ms: RUN_STAMP_MS(s.from, s.to) }));
+  const range = source.range();
+  const first = range.from ? Date.parse(range.from) : null;
+  // A run queued before the first day kept still has its later moves: its first move kept is not `queued`, or its record says
+  // it was admitted before that day.
+  const partial = mine.some((f) => f.line[0]?.to !== "queued" || (first !== null && ms(f.run.times?.admitted ?? "") < first));
+  return {
+    issue, entries,
+    durations: { rounds: [...rounds.values()].sort((a, b) => a.round - b.round), maintainerWait: { totalMs: spans.reduce((s, x) => s + (x.ms ?? 0), 0), spans } },
+    range, truncated: fallback || partial || (first !== null && list.length > 0 && list[0].at < first),
+  };
+}
+
 // The avatar family of a pool name (`agy:gemini` is agy); a provider the kit does not know is "other" (shared/agents.ts).
 const providerOf = (p) => {
   const base = String(p ?? "").split(":")[0].trim().toLowerCase();
@@ -139,7 +339,7 @@ const agentOf = (f, t, title = null) => {
   const agentId = f.run.backend?.agentId ?? null;
   const live = f.stateAt(t) !== null && (LIVE.includes(f.stateAt(t)) || f.stateAt(t) === "suspended");
   const ref = f.issue ? ` #${f.issue}${title ? ` ${title}` : ""}` : f.pr ? ` PR ${f.pr}` : "";
-  return { id: agentId ?? f.run.run, name: `${f.run.phase ?? f.run.role}${ref ? ` ·${ref}` : ""}`, role: f.run.role, provider: providerOf(f.run.provider), model: f.run.model ?? null, status: f.stateAt(t) === "suspended" ? "idle" : "running", since: iso(f.start), open: agentId && live ? "self" : null };
+  return { id: agentId ?? f.run.run, run: f.run.run, name: `${f.run.phase ?? f.run.role}${ref ? ` ·${ref}` : ""}`, role: f.run.role, provider: providerOf(f.run.provider), model: f.run.model ?? null, status: f.stateAt(t) === "suspended" ? "idle" : "running", since: iso(f.start), open: agentId && live ? "self" : null };
 };
 
 // Where a crate with no live run waits, from its trail (stamps by report time). The stamps after the newest implement stamp
@@ -241,6 +441,7 @@ export function lineAt(state, t) {
     engine: { ...engine, facts: liveRuns.length ? [`${liveRuns.length} run${liveRuns.length === 1 ? "" : "s"} live`] : [], running: running || waiting },
     shipped: new Set(merged.map((e) => e.pr)).size,
     repo: facts.filter((f) => f.run.role === "setup" && live(f)).map((f) => agentOf(f, at)),
+    supervisor: supervisorAt(full, at),
     range, truncated: first !== null && at < first,
   };
 }

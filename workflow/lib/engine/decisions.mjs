@@ -1,4 +1,4 @@
-// Decision requests, decisions/ (docs/architecture-v3 section 10). Four kinds:
+// Decision requests, decisions/ (docs/architecture-v3 section 10). Kinds (host-fault: the one card for a failing Paseo connection, host-health.mjs):
 //   ask                  an implementer's or planner's needs-user report (maintainer-only): the report's options, else
 //                        Reply / Give up; the answer is posted, lifts the engine's Blocked and wakes the worker (asks.mjs)
 //   implementer-handoff  move an issue's implementer to another model (maintainer-only; the supervisor may recommend)
@@ -18,7 +18,7 @@ import { supervisorModeOf } from "../supervisor-mode.mjs";
 import { checkedSubscription, parseOn } from "./subscription.mjs";
 import { stateOf } from "./state/index.mjs";
 
-export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask", "quota", "quota-handoff", "rule-gap"];
+export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask", "quota", "quota-handoff", "rule-gap", "host-fault"];
 const OPTION = /^[A-Za-z][\w-]{0,31}$/;
 const err = (message, code) => Object.assign(new Error(message), { code });
 
@@ -91,7 +91,7 @@ export const decisionTarget = (d) => (d.title ? `${where(d.ref)} "${d.title}"` :
 // with its effect, the supervisor's recommendation, and the command.
 export function describeDecision(d) {
   const f = d.facts || {};
-  const facts = d.kind === "ask" || d.kind === "rule-gap" ? "" : ` Facts: ${[
+  const facts = d.kind === "ask" || d.kind === "rule-gap" || d.kind === "host-fault" ? "" : ` Facts: ${[
     `original model ${f.original ?? "-"}`,
     `proposed model ${f.proposed ?? "-"}`,
     `quota now: ${f.quota ?? "unknown"}`,

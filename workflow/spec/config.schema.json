@@ -884,6 +884,54 @@
           "type": "integer",
           "minimum": 5,
           "default": 30
+        },
+        "slowTickSeconds": {
+          "type": "integer",
+          "minimum": 5,
+          "description": "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board",
+          "default": 60
+        },
+        "startRetry": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "how many times the engine retries a worker start that failed on a connection error before the run fails and a stalled card opens; 0 turns the retry off",
+              "default": 2
+            },
+            "delaysSeconds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "description": "seconds to wait before each retry; when count is larger than this list, the last delay repeats",
+              "default": [
+                30,
+                120
+              ]
+            }
+          },
+          "description": "retry of a worker start that failed on a connection error"
+        },
+        "transportFault": {
+          "type": "object",
+          "properties": {
+            "failures": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "how many different runs must fail to start on a Paseo connection error inside the window before the engine records the host fault `paseo-transport` and opens one card for it, in place of one stalled card for each run",
+              "default": 3
+            },
+            "windowMinutes": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "the window, in minutes, in which those failures count",
+              "default": 10
+            }
+          },
+          "description": "when repeated Paseo connection errors at worker start become one host fault"
         }
       },
       "x-apm-scope": "policy"
@@ -946,6 +994,26 @@
           "minimum": 0,
           "description": "hours of age after which the engine replaces its supervisor agent with a fresh one; 0 turns this trigger off",
           "default": 12
+        },
+        "delivery": {
+          "type": "object",
+          "properties": {
+            "maxDeliveries": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10,
+              "description": "how many times the engine delivers one unacked supervisor event before the window ends (1 to 10)",
+              "default": 3
+            },
+            "windowMinutes": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "minutes after the first delivery at which an unacked event becomes a dead letter; the pauses between deliveries double",
+              "default": 60
+            }
+          },
+          "x-apm-scope": "policy",
+          "description": "the redelivery schedule of an unacked supervisor event and when it becomes a dead letter"
         }
       },
       "x-apm-scope": "policy",
