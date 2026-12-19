@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_STATES } from "../shared/contracts.ts";
-import { boardFamilies, cachedTone, columnFamily, contrast, heatColor, hoverStep, mixColor, mutedOn, parse, stateFamily, tone } from "../client/tint.ts";
+import { boardFamilies, cachedTone, columnFamily, contrast, edgeOn, heatColor, hoverStep, mixColor, mutedOn, parse, stateFamily, tone } from "../client/tint.ts";
 
 test("the speed number: every heat colour moves to 4.5:1 on a light and a dark tile, and the ring colour itself is left as mixed", () => {
   const themes = [
@@ -16,6 +16,19 @@ test("the speed number: every heat colour moves to 4.5:1 on a light and a dark t
     }
   }
   assert.equal(mutedOn("not a colour", "#111111", ["#ffffff"]), "not a colour");
+});
+
+test("edgeOn: a border reads at 3:1 on the row and the raised row of both bundled themes; an unreadable color is returned as given", () => {
+  const themes = [
+    { border: "#e4e4e7", muted: "#71717a", fg: "#18181b", bgs: ["#fafafa", "#ffffff", "#f4f4f5"] },
+    { border: "#2a2e2c", muted: "#a1a1aa", fg: "#fafafa", bgs: ["#1E2120", "#262a28", "#2e3230"] },
+  ];
+  for (const { border, muted, bgs } of themes) {
+    const edge = edgeOn(border, muted, bgs);
+    for (const bg of bgs) assert.ok(contrast(parse(edge)!, parse(bg)!) >= 3, `${edge} on ${bg}`);
+  }
+  assert.equal(edgeOn("hsl(0 0% 50%)", "#ffffff", ["#000000"]), "hsl(0 0% 50%)");
+  assert.equal(edgeOn("#444444", "#ffffff", ["not a colour"]), "#444444");
 });
 
 test("heatColor: the stops are the status tokens, the gradient runs between them, and an unreadable token gives the nearer stop", () => {

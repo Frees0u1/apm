@@ -116,11 +116,18 @@ export function mutedOn(muted: string, fg: string, bgs: string[]): string {
   return m && f && b.every((x): x is Rgb => !!x) ? hex(readable(m, f, b)) : muted;
 }
 
-// The muted color moved towards the foreground until it reads at 4.5:1 on every given background.
-function readable(muted: Rgb, fg: Rgb, bgs: Rgb[]): Rgb {
+// An edge color (a border) moved from `border` towards `toward` until it reads at `ratio` (3:1, the non-text contrast of WCAG
+// 1.4.11, unless given) on every given background; any color that does not parse is returned as `border` as given.
+export function edgeOn(border: string, toward: string, bgs: string[], ratio = 3): string {
+  const e = parse(border), t = parse(toward), b = bgs.map(parse);
+  return e && t && b.every((x): x is Rgb => !!x) ? hex(readable(e, t, b, ratio)) : border;
+}
+
+// The muted color moved towards the foreground until it reads at `ratio` (4.5:1 for text) on every given background.
+function readable(muted: Rgb, fg: Rgb, bgs: Rgb[], ratio = 4.5): Rgb {
   for (let i = 0; i <= 20; i++) {
     const m = mix(muted, fg, i / 20);
-    if (bgs.every((bg) => contrast(m, bg) >= 4.5)) return m;
+    if (bgs.every((bg) => contrast(m, bg) >= ratio)) return m;
   }
   return fg;
 }
