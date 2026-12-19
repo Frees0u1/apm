@@ -251,8 +251,9 @@ test("AC-3 lifecycle transition: red CI -> repair -> verify -> Pass -> approve -
     const got = placePrReview(s.input);
     assert.equal(got.section, s.want, s.name);
     const secs = reviewSections([{ number: 681, column: got.column }]);
-    assert.equal(secs.length, 1, `${s.name}: exactly one section`);
-    assert.equal(secs[0].items.length, 1, `${s.name}: exactly one row`);
+    // The merge column is placed but has no list section: the Merge queue panel shows it.
+    assert.equal(secs.length, got.column === "merge" ? 0 : 1, `${s.name}: one section, none for the merge column`);
+    if (secs.length) assert.equal(secs[0].items.length, 1, `${s.name}: exactly one row`);
   }
 
   // Needs you badge independence: red CI / rework / verification / Pass add 0; real human hold adds 1.

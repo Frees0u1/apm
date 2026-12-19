@@ -15,7 +15,8 @@ import { figmaUpload } from "./broker-figma.mjs";
 import { SPAWN_IN_CODE, escapes, isLocal, outsideRead, treeFiles } from "./broker-local.mjs";
 import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, ghApiCap, prepare, unsafePart } from "./broker-classify.mjs";
-import { cdTarget, expands, inTree, knownOutside, ownProjectDir, readTarget, readable } from "./broker-paths.mjs";
+import { cdTarget, expands, inMemoryDir, inTree, knownOutside, ownProjectDir, readTarget, readable } from "./broker-paths.mjs";
+import { sedScripts } from "./broker-sed.mjs";
 import { covers, isNativeQuestion, normalize, reportQuestion } from "./broker-request.mjs";
 import { ownTaskDirs } from "./task-dir.mjs";
 import { allows } from "./manifest.mjs";
@@ -24,7 +25,7 @@ import { inside, unwrapShellC, expandLoop } from "./shell-loop.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { providerInfoQuery } from "./read-queries.mjs";
 import { needsRule } from "./needs-rule.mjs";
-import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, runs, withoutWrappers } from "./rules.mjs";
+import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, plainTiming, runs, withoutWrappers } from "./rules.mjs";
 
 export { expandLoop };
 export { MAX_GRANT_PATTERN, covers, isNativeQuestion, normalize, patternFor, reportQuestion, tooSpecific } from "./broker-request.mjs";
@@ -87,7 +88,38 @@ function isMedia(words, bad, partCtx, scratch) {
 
 // Whether the part is a local command (broker-local.mjs): one no other check names, whose paths stay in the worktree.
 const isLocalPart = (part, f, partCtx) =>
-  !f.c && !f.media && !part.braced && !f.opts.length && ((!!part.xargsOk && !!partCtx.worktree && !partCtx.leaves) || isLocal(part, withoutWrappers(part.words), partCtx));
+  !f.c && !f.media && !part.braced && !f.opts.length && plainTiming(part.words) && ((!!part.xargsOk && !!partCtx.worktree && !partCtx.leaves) || isLocal(part, withoutWrappers(part.words), partCtx));
+
+// A `sed -i` whose every file word names a file in the supervisor's memory directory (rule `memory-write`). The script
+// is in the grammar of broker-sed.mjs (no `w`, `r`, `e`, no `-f`), the part has no redirect, variable or substitution, and
+// the files are checked from the directory this candidate runs in (`partCtx.cwd`; none for a line whose directories are not followed).
+const SED_OPT_VALUE = /^(?:-e|--expression)$/;
+const SED_BARE_I = /^-[nErsuz]*i$/;
+function memorySed(part, partCtx) {
+  const w = part.words;
+  if (!partCtx.memoryDir || w[0] !== "sed" || part.env.length || part.redirects.length || part.hasBrace || part.hasSubstitution) return false;
+  if (!w.some((x) => SED_BARE_I.test(x) || /^-i[\w.~]+$/.test(x) || x === "--in-place")) return false;
+  const sed = sedScripts(w, (i) => !!part.single?.[i] || (!expands(w[i]) && !/[*?[~]/.test(w[i])));
+  if (sed.bad || !sed.idx.length) return false;
+  // GNU sed reads an option anywhere on the line, BSD sed takes a later `-x` word as a file: a word that starts with `-` is
+  // allowed only before the script. A word after a bare `-i` is a BSD backup suffix, and GNU sed reads it as the script
+  // (`-i e`, `-i wfile`): it must be empty or start with `.`, which GNU sed refuses as a script.
+  const files = [];
+  let optionsDone = false;
+  for (let i = 1; i < w.length; i++) {
+    if (SED_BARE_I.test(w[i])) {
+      if (optionsDone || !(w[++i] === "" || /^\.[\w.~]*$/.test(w[i] ?? "x"))) return false;
+    } else if (w[i].startsWith("-")) {
+      if (optionsDone) return false;
+      if (SED_OPT_VALUE.test(w[i])) i++;
+    } else {
+      optionsDone = true;
+      if (!sed.idx.includes(i)) files.push(w[i]);
+    }
+  }
+  const cwd = "cwd" in partCtx ? partCtx.cwd : null;
+  return files.length > 0 && files.every((f) => inMemoryDir(f, partCtx, cwd));
+}
 
 // The unit of a command part: what the rules and the invariants read (rules.mjs).
 // The recognized upload: the curl part and its two openssl parts are one unit each, marked for the rule `figma-upload`
@@ -96,6 +128,7 @@ const isLocalPart = (part, f, partCtx) =>
 function commandUnit(part, partCtx, f, figma) {
   const { c, local, files, words, opts, bad, git } = f;
   return {
+    memory: !bad && !!git && !opts.length && memorySed(part, partCtx),
     kind: "command", escapes: escapes(part, partCtx), words, cmd: words.join(" "), c,
     cap: c?.cap ?? (local || files ? "write" : undefined),
     pin: !!c?.pin, scratch: !!f.media, treeFiles: files, local, outside: f.outside,
@@ -126,12 +159,13 @@ function unitIn(part, idx, cand, cands, env) {
 }
 
 const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
-const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), escapes: a.escapes || b.escapes, outside: a.outside || b.outside }));
+// `memory` (rule memory-write) holds only when it holds under every candidate directory.
+const worstUnit = (us) => us.reduce((a, b) => ({ ...(rank(b) > rank(a) ? b : a), escapes: a.escapes || b.escapes, outside: a.outside || b.outside, memory: a.memory && b.memory }));
 
 // A line of commands that ends in `echo $?` and whose other parts only read: the echo is marked `echoExitOk`.
 const isEchoExit = (u) => u.kind === "command" && u.words[0] === "echo" && !u.unsafe && u.words.some((w) => w.includes("$?")) &&
   u.words.every((w) => !expands(w.replace(/\$\?|\$\{\?\}/g, "")));
-const isReadOnlyUnit = (u) => !u.unsafe && (u.c?.cap === "read" || u.c?.cap === "gh-read" || (!!u.c?.apm && u.c.apm.caps.every((cap) => cap === "read" || cap === "gh-read")));
+const isReadOnlyUnit = (u) => !u.unsafe && (u.c?.cap === "read" || u.c?.cap === "gh-read" || (!!u.c?.apm && !u.c.redirect && u.c.apm.caps.every((cap) => cap === "read" || cap === "gh-read")));
 function markEchoExit(units) {
   if (units.length > 1 && units.some(isEchoExit) && units.every((u) => isEchoExit(u) || isReadOnlyUnit(u))) {
     for (const u of units) if (isEchoExit(u)) u.echoExitOk = true;
@@ -168,7 +202,9 @@ function readUnit(req, ctx) {
 function editUnit(req, ctx) {
   const file = req.path ? path.resolve(ctx.worktree || "/", req.path) : null;
   const c = classify(req, ctx);
-  return { kind: "edit", path: req.path, inWorktree: !!file && inside(file, ctx.worktree), escapes: !c, c, cap: c?.cap };
+  // An absolute path only: a relative one is not placed in the memory directory by accident.
+  const memory = !!req.path && path.isAbsolute(req.path) && inMemoryDir(req.path, ctx, null);
+  return { kind: "edit", path: req.path, inWorktree: !!file && inside(file, ctx.worktree), escapes: !c, c, cap: c?.cap, memory };
 }
 
 // The units a request is judged as: one per simple command of a shell line, else the request itself. A unit carries
@@ -255,7 +291,9 @@ function unitDecision(u, rules, run, policy) {
   let r = firstRule(rules, u);
   // The recognized Figma upload is the one exception, and only for its own rule (it needs the policy's `write` below).
   const figma = !!u.figma && r?.match === "figma-upload";
-  if (u.unsafe && r?.decision !== "deny" && !figma) r = null;
+  // The memory edit is the other: its `sed -i` unit is marked only after every file word passed (memorySed).
+  const memory = !!u.memory && r?.match === "memory-write";
+  if (u.unsafe && r?.decision !== "deny" && !figma && !memory) r = null;
   r = narrowed(r, u, figma, policy);
   if (!r) return { ...judge(u, run, policy), tier: 3 };
   return { decision: RULE_DECISION.get(r.decision) ?? "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
@@ -330,8 +368,10 @@ function judge(u, run, policy) {
   if (!c) return out("pending", needsRule(u));
   if ("apm" in c) {
     if (!c.apm) return out("pending", "needs:command/apm-flow");
-    if (allows(c.apm, run.role)) return out("approve", `manifest:${c.apm.key}`);
-    return out("deny", `manifest:${c.apm.key}`);
+    if (!allows(c.apm, run.role)) return out("deny", `manifest:${c.apm.key}`);
+    // The output goes to a file in the worktree: the role needs `write` as for any redirect, else it waits.
+    if (c.redirect && !policy.caps.includes("write")) return out("pending", `policy:${policy.policy}/no-write`, "write");
+    return out("approve", `manifest:${c.apm.key}`);
   }
   if (policy.caps.includes(c.cap)) return out("approve", `policy:${policy.policy}/${c.cap}`, c.cap);
   if (c.redirect) return out("pending", `policy:${policy.policy}/no-${c.cap}`, c.cap);

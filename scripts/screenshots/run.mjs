@@ -1,4 +1,4 @@
-// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,replay --themes light,dark --sizes wide,phone --ref origin/main --motion reduce --frames press,view,sheet,move,count,settings --to Stats --from Reviews]
+// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,replay --themes light,dark --sizes wide,phone --ref origin/main --motion reduce --frames press,view,sheet,move,count,settings --to Stats --from "For you"]
 // Renders client/ (the real ApmScreen on react-native-web, fixture data, no Paseo) in the installed Chrome and writes one
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
@@ -7,7 +7,7 @@
 // useReduceMotion reads), so translate and scale must land at once and only fades remain. Without it motion is as shipped.
 // --frames press,view,sheet,move,count records one interaction as a numbered frame sequence instead of one picture per view:
 // <name>-<size>-<theme>-<NN>.png every ~40 ms, with frames.json (the time of each frame in ms from the start of the action). press holds
-// a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default Reviews), settings opens the gear pane, sheet opens and closes New request, move moves a card to another state
+// a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default For you), settings opens the gear pane, sheet opens and closes New request, move moves a card to another state
 // through the Move sheet, count answers a decision so the Reviews count changes. The sheet frames show the screenshot stand-in, not
 // the Paseo host sheet.
 import { execFileSync } from "node:child_process";
@@ -39,7 +39,7 @@ const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many"
 const agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
 const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");
 if (agentStates.length && args.ref) { console.error("--views agents renders this checkout only; leave out --ref."); process.exit(1); }
-const LABEL = { tasks: "Tasks", reviews: "Reviews", apm: "APM", stats: "Stats" };
+const LABEL = { tasks: "Tasks", reviews: "For you", apm: "APM", stats: "Stats" };
 // settings opens the gear; apm-config and stats-checkout open from the APM and Stats views. Before a ref that predates them,
 // each falls back to where the same thing lived (the gear's APM pane, the Agent statistics group), so Before and After show one subject.
 // review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.

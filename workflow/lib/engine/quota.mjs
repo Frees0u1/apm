@@ -190,6 +190,62 @@ export function syncQuotaPauses(config, store, usage, now = Date.now()) {
   return out;
 }
 
+// The engine's own dispatch-wide quota pause (no provider): written by syncEngineQuotaPause.
+export const isEngineQuotaDispatchPause = (e) => e?.kind === "pause" && !e.provider && e.by === "engine" && String(e.reason || "").startsWith(QUOTA_REASON);
+
+const ENGINE_PAUSE_DOC = "engine-quota-pause";
+
+// Pauses the whole engine (`noNew`: nothing new starts; in-flight runs, merges and cleanup go on) while every provider of
+// the profile has the engine's quota pause. It lifts when one provider recovers, or at the earliest provider reset (the
+// entry's `until`). The maintainer's resume before that time is respected: no new automatic pause until then (until the
+// condition stops holding, when the pause had no end). A maintainer's dispatch-wide pause is never replaced or removed.
+// State doc `engine-quota-pause`: { id, until } of the entry written, { suppressUntil | suppressOpen } after a resume.
+// Returns { action: "pause"|"clear", detail } or null.
+export function syncEngineQuotaPause(engine, now = engine.now?.() ?? Date.now()) {
+  const store = engine.store;
+  if (!store) return null;
+  const doc = engineState(engine).doc(ENGINE_PAUSE_DOC);
+  const saved = doc.get({}) || {};
+  const entries = store.runtime({ kind: "pause" });
+  const providers = profileProviders(engine.config);
+  const held = providers.map((t) => entries.find((e) => isQuotaPause(e, t)));
+  const all = providers.length > 0 && held.every(Boolean);
+  const mine = entries.find(isEngineQuotaDispatchPause);
+  const ends = held.filter(Boolean).map((e) => (typeof e.until === "string" ? Date.parse(e.until) : NaN));
+  const until = all && ends.every(Number.isFinite) ? new Date(Math.min(...ends)).toISOString() : undefined;
+  const events = engineState(engine).events;
+  if (mine) {
+    // The end differs from the one the engine wrote: the maintainer extended it, so it is theirs now.
+    if (saved.id === mine.id && (saved.until ?? null) !== (mine.until ?? null)) return null;
+    if (!all) {
+      store.removeRuntime((e) => e.id === mine.id, { by: "engine", reason: "quota recovered" });
+      doc.set({});
+      events.append({ kind: "engine.quota_resume", pauseId: mine.id }, now);
+      return { action: "clear", detail: "a provider has quota again" };
+    }
+    if ((mine.until ?? null) === (until ?? null)) return null;
+  } else {
+    // Another dispatch-wide pause stands (a maintainer's): it is theirs.
+    const other = entries.some((e) => !e.provider);
+    let next = saved;
+    if (saved.id) {
+      // We wrote it and it is gone. A maintainer's pause replaced it: nothing to hold back. Past its end it lapsed.
+      // Before its end, or with no end, and no other pause: the maintainer resumed.
+      const lapsed = saved.until && Date.parse(saved.until) <= now;
+      next = other || lapsed ? {} : saved.until ? { suppressUntil: saved.until } : { suppressOpen: true };
+    }
+    if (!all) next = {};
+    if (JSON.stringify(next) !== JSON.stringify(saved)) doc.set(next);
+    if (!all || other) return null;
+    if (next.suppressOpen || (next.suppressUntil && Date.parse(next.suppressUntil) > now)) return null;
+  }
+  const detail = `every provider of the profile is quota-paused (${providers.join(", ")})`;
+  const entry = store.addRuntime({ kind: "pause", noNew: true, until, reason: `${QUOTA_REASON} ${detail}`, by: "engine" }, { replace: mine ? (e) => e.id === mine.id : null, by: "engine", replaceReason: "quota changed" });
+  doc.set({ id: entry.id, ...(until ? { until } : {}) });
+  events.append({ kind: "engine.quota_pause", pauseId: entry.id, until: until ?? null, providers }, now);
+  return { action: "pause", detail };
+}
+
 // Arms and auto-lifts maintainer pauses created with auto-resume on (`autoResumeOnQuota: true`) when observed quota
 // exhaustion recovers. A pause written before the field existed has it empty, and empty counts as off: only a pause
 // the maintainer explicitly armed can lift itself.

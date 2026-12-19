@@ -17,7 +17,7 @@ import { rolePolicy } from "../policy.mjs";
 import { configuredSkills } from "../skill-names.mjs";
 import { globalNpmRoot, kitReadPaths, readableDirs } from "../skills.mjs";
 import { npmScriptsContext } from "./npm-scripts.mjs";
-import { BYPASS_MODES } from "../providers/index.mjs";
+import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { editBinding, listBindings, readBinding } from "./implementers.mjs";
 import { stateFromAgent } from "./backend.mjs";
@@ -47,9 +47,30 @@ const realpathOrNull = (p) => {
     return null;
   }
 };
+// Whether a name exists on disk, a symlink counted even when it dangles.
+const lexistsOf = (p) => {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch (e) {
+    ignore("a missing name does not exist", e);
+    return false;
+  }
+};
+// Whether a path is a directory the shell can `cd` into (a directory with search permission).
+const isDirOf = (p) => {
+  try {
+    if (!fs.statSync(p).isDirectory()) return false;
+    fs.accessSync(p, fs.constants.X_OK);
+    return true;
+  } catch (e) {
+    ignore("a missing or closed path is not a directory to enter", e);
+    return false;
+  }
+};
 export const hostContext = (repo) => {
   const npmRoot = globalNpmRoot();
-  return { home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p), readOnly: npmRoot ? [npmRoot] : [], realpath: realpathOrNull, uid: process.getuid?.() ?? null, tmp: [...new Set([os.tmpdir(), "/tmp"])] };
+  return { home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p), readOnly: npmRoot ? [npmRoot] : [], realpath: realpathOrNull, lexists: lexistsOf, isDir: isDirOf, uid: process.getuid?.() ?? null, tmp: [...new Set([os.tmpdir(), "/tmp"])] };
 };
 
 const withNpmScripts = (ctx, request) => ({ ...ctx, npmScripts: npmScriptsContext({ worktree: ctx.worktree, repo: ctx.repo, defaultBranch: ctx.defaultBranch, state: ctx.state, command: request?.input?.command }) });
@@ -63,6 +84,9 @@ const runWorktrees = (state, root) => [...new Set(listRuns(state).map((r) => r.c
 export function brokerContext(config, { role, provider, cwd, state, request = null }) {
   const supervisor = role === "supervisor";
   const ctx = { ...hostContext(config.root), commands: config.commands, checks: config.checks, verification: config.verification, skills: configuredSkills(config), rules: config.permissions?.rules?.[role], state, kit: provider ? kitReadPaths(config, provider) : [], readable: readableDirs(config), repo: config.root, worktree: supervisor ? null : cwd, ...(supervisor ? { worktrees: runWorktrees(state, config.root) } : {}) };
+  // Only the supervisor on Claude edits its auto-memory without a question (rule `memory-write`).
+  const memoryDir = supervisor ? providerFor(provider)?.memoryDir?.(config.root, ctx.home) : null;
+  if (memoryDir) ctx.memoryDir = memoryDir;
   return request ? withNpmScripts(ctx, request) : ctx;
 }
 

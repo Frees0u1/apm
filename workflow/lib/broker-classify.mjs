@@ -7,11 +7,11 @@ import { jqRead } from "./broker-jq.mjs";
 import { bareAssignment, followPlain, looseSafe, plainLine, unresolved, zshSuffix } from "./broker-vars.mjs";
 import { SPAWN_IN_CODE } from "./broker-local.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
-import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
+import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inScratch, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
 import { lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
-import { optionCommands, runs, withoutWrappers } from "./rules.mjs";
+import { optionCommands, plainTiming, runs, withoutNodeProfiling, withoutWrappers } from "./rules.mjs";
 import { dotGlob, expandLoop, inDoubleQuotes, inside } from "./shell-loop.mjs";
 
 // Commands by capability, matched on the whole command line (first words). `find` is not here: -delete and -exec make
@@ -392,10 +392,17 @@ function classifyGit(part, git, ctx) {
 function classifyPart(part, ctx) {
   const settled = settledPart(part, ctx);
   if (settled !== undefined) return settled;
-  const git = stripGitGlobals(withoutWrappers(part.words));
-  if (!git || (git.dir && !readable(git.dir, ctx))) return null;
+  if (!plainTiming(part.words)) return null;
+  const stripped = stripGitGlobals(withoutWrappers(part.words));
+  if (!stripped || (stripped.dir && !readable(stripped.dir, ctx))) return null;
+  const words = withoutNodeProfiling(stripped.words, (d) => inScratch(d, ctx));
+  const git = words === stripped.words ? stripped : { ...stripped, words };
   const c = classifyGit(part, git, ctx);
-  if (fileWrites(part).length === 0) return c;
+  // A profile is a file the command writes: like a redirect, it needs the role's `write`.
+  const profiles = words !== stripped.words;
+  if (fileWrites(part).length === 0) return profiles && c && "apm" in c ? (c.apm ? { ...c, redirect: true } : null) : c;
+  // An apm-flow command keeps its manifest entry; `judge` asks the role for `write` as for any other redirect.
+  if (c && "apm" in c) return c.apm && writesIntoTree(part, ctx) ? { ...c, redirect: true } : null;
   return c && ["read", "gh-read"].includes(c.cap) ? { cap: "write", redirect: true } : null;
 }
 // `[ … ]` and `test …` only compare text or look at a file: a read. A string operand may expand (`"$n" != 0`); the operand
