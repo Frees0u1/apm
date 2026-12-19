@@ -246,7 +246,7 @@ const RULE_DECISION = new Map([["ask", "pending"], ["allow", "approve"]]);
 function narrowed(r, u, figma, policy) {
   if (r?.tier !== 2 || r.decision !== "allow") return r;
   if ((u.cap || figma) && !u.pin && !r.beyondPolicy && !policy.caps.includes(figma ? "write" : u.cap)) return null;
-  return u.kind === "mcp" && !policy.caps.includes("write") ? null : r;
+  return u.kind === "mcp" && !r.beyondPolicy && !policy.caps.includes("write") ? null : r;
 }
 
 // One unit against the rules (configured, then the kit's), else against the manifest and the role's capabilities.
