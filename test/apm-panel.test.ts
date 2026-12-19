@@ -7,7 +7,7 @@ import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
-  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -498,6 +498,14 @@ test("merge queue panel: tail first, head last, merges newest first", () => {
   assert.deepEqual(rows.merged.map((m) => m.pr), [12, 11], "only the 2 newest merges show");
   assert.equal(mergePanelRows(queue([])).head, null);
   assert.deepEqual(mergePanelRows(queue([], { merged: [{ pr: 9, at: iso(0) }] })).merged.map((m) => m.pr), [9], "an empty queue still lists its merge");
+});
+
+test("merge queue: a row's accessible name holds title, position, stage, step, clears and badges", () => {
+  assert.equal(mergeRowLabel(entry({ title: "Fix it" }), "merging", "3/3 merging"), "Open PR #7 Fix it on GitHub, merging, 3/3 merging");
+  assert.equal(
+    mergeRowLabel(entry({ title: null, position: 2, clears: "its turn comes", needsYou: true, duplicateOf: [3] }), "next", "next in line"),
+    "Open PR #7 on GitHub, position 2, next, next in line, clears when its turn comes, needs you, duplicate of PR #3",
+  );
 });
 
 test("merge queue: badges and facts replace the dotted meta", () => {

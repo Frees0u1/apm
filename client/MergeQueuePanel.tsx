@@ -7,7 +7,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useLayoutEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Text, View } from "react-native";
-import { ago, MERGE_STAGE, mergeBadges, mergeFacts, mergePanelRows, mergeStepText, mergeTitle, shortSha, webhookStatus, type Inbox, type MergeBadge, type MergeEntry } from "../shared/contracts";
+import { ago, MERGE_STAGE, mergeBadges, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, shortSha, webhookStatus, type Inbox, type MergeBadge, type MergeEntry } from "../shared/contracts";
 import { Group, Row, RunPresence, Title } from "./Apm";
 import { InlineError, open, Skeleton, TABULAR, useUi } from "./kit";
 import { exitMs, usePresence, useAnimatedValue } from "./motion";
@@ -86,7 +86,7 @@ function QueueRow({ repo, e, first, head, now }: { repo: string; e: MergeEntry; 
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
   return (
     <Row first={first} highlight={head} onPress={() => open(gh(repo, e.pr))}
-      label={[`Open PR #${e.pr}${e.title ? ` ${e.title}` : ""} on GitHub`, e.position ? `position ${e.position}` : null, word, step, e.clears ? `clears when ${e.clears}` : null, ...badges.map((b) => b.text)].filter(Boolean).join(", ")}
+      label={mergeRowLabel(e, word, step)}
       title={<View style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: space[2] }}>{e.position ? <Position n={e.position} /> : null}<Name text={mergeTitle(e)} /></View>}
       right={<MergeStagePill stage={e.stage} />}>
       {step || e.clears ? (

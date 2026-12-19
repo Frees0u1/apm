@@ -516,6 +516,11 @@ export function mergeFacts(e: MergeEntry, now: number): string[] {
     e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}${e.until ? ` · until ${clock(e.until, now)}` : ""}` : null,
   ].filter((x): x is string => !!x);
 }
+// A queued row's accessible name: the label of a press row hides its content from screen readers, so it carries the PR, position,
+// stage word, step, "clears when" and the badge texts.
+export const mergeRowLabel = (e: MergeEntry, word: string, step: string | null): string =>
+  [`Open PR #${e.pr}${e.title ? ` ${e.title}` : ""} on GitHub`, e.position ? `position ${e.position}` : null, word, step, e.clears ? `clears when ${e.clears}` : null, ...mergeBadges(e).map((b) => b.text)]
+    .filter(Boolean).join(", ");
 // The merges the Merge queue panel shows.
 export const MERGED_SHOWN = 2;
 // The queue in FIFO order: `position`, else `enqueuedAt`, then the PR number. A v1 record has neither, so it keeps PR
