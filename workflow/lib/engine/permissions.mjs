@@ -57,9 +57,20 @@ const lexistsOf = (p) => {
     return false;
   }
 };
+// Whether a path is a directory the shell can `cd` into (a directory with search permission).
+const isDirOf = (p) => {
+  try {
+    if (!fs.statSync(p).isDirectory()) return false;
+    fs.accessSync(p, fs.constants.X_OK);
+    return true;
+  } catch (e) {
+    ignore("a missing or closed path is not a directory to enter", e);
+    return false;
+  }
+};
 export const hostContext = (repo) => {
   const npmRoot = globalNpmRoot();
-  return { home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p), readOnly: npmRoot ? [npmRoot] : [], realpath: realpathOrNull, lexists: lexistsOf, uid: process.getuid?.() ?? null, tmp: [...new Set([os.tmpdir(), "/tmp"])] };
+  return { home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p), readOnly: npmRoot ? [npmRoot] : [], realpath: realpathOrNull, lexists: lexistsOf, isDir: isDirOf, uid: process.getuid?.() ?? null, tmp: [...new Set([os.tmpdir(), "/tmp"])] };
 };
 
 const withNpmScripts = (ctx, request) => ({ ...ctx, npmScripts: npmScriptsContext({ worktree: ctx.worktree, repo: ctx.repo, defaultBranch: ctx.defaultBranch, state: ctx.state, command: request?.input?.command }) });

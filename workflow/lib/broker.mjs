@@ -101,10 +101,21 @@ function memorySed(part, partCtx) {
   if (!w.some((x) => SED_BARE_I.test(x) || /^-i[\w.~]+$/.test(x) || x === "--in-place")) return false;
   const sed = sedScripts(w, (i) => !!part.single?.[i] || (!expands(w[i]) && !/[*?[~]/.test(w[i])));
   if (sed.bad || !sed.idx.length) return false;
+  // GNU sed reads an option anywhere on the line, BSD sed takes a later `-x` word as a file: a word that starts with `-` is
+  // allowed only before the script. A word after a bare `-i` is a BSD backup suffix, and GNU sed reads it as the script
+  // (`-i e`, `-i wfile`): it must be empty or start with `.`, which GNU sed refuses as a script.
   const files = [];
+  let optionsDone = false;
   for (let i = 1; i < w.length; i++) {
-    if (SED_BARE_I.test(w[i]) || SED_OPT_VALUE.test(w[i])) i++;
-    else if (!w[i].startsWith("-") && !sed.idx.includes(i)) files.push(w[i]);
+    if (SED_BARE_I.test(w[i])) {
+      if (optionsDone || !(w[++i] === "" || /^\.[\w.~]*$/.test(w[i] ?? "x"))) return false;
+    } else if (w[i].startsWith("-")) {
+      if (optionsDone) return false;
+      if (SED_OPT_VALUE.test(w[i])) i++;
+    } else {
+      optionsDone = true;
+      if (!sed.idx.includes(i)) files.push(w[i]);
+    }
   }
   const cwd = "cwd" in partCtx ? partCtx.cwd : null;
   return files.length > 0 && files.every((f) => inMemoryDir(f, partCtx, cwd));

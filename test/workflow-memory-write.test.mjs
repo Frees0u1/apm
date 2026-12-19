@@ -73,6 +73,11 @@ test("memory-write: lines that reach outside the directory keep their decision (
     `sed -i '' 's/a/b/' ${memory}/file.md > ${outside}`,
     `sed -i '' 's/a/b/' ${memory}/$(echo x)`,
     `sed -i -f ${outside} ${memory}/file.md`,
+    // GNU sed reads the word after a bare -i as the script, and an option after the script as an option.
+    `sed -i e 's/a/b/' ${memory}/MEMORY.md`,
+    `sed -i wREADME 's/a/b/' ${memory}/file.md`,
+    `sed -i '' 's/a/b/' ${memory}/file.md -e 'w ${outside}'`,
+    `sed -i '' 's/a/b/' ${memory}/file.md -x.md`,
     `sed -i '' 's/a/b/' ${memory}`,
     `sed -i '' 's/a/b/' ${path.join(root, "repo.md")}`,
     `sed -i '' 's/a/b/' file.md`,
@@ -98,6 +103,12 @@ test("memory-write: a cd to a memory directory that does not exist keeps its dec
   const ctx = { ...ctxFor("supervisor"), memoryDir: gone };
   const d = decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(`cd ${gone}; sed -i '' 's/a/b/' file.md`), ctx });
   assert.notEqual(d.decision, "approve");
+  // A memory path that is a regular file is no directory to enter: the `cd` fails and the line runs where it was.
+  const asFile = path.join(base, "memory-is-a-file");
+  fs.writeFileSync(asFile, "x\n");
+  const onFile = { ...ctxFor("supervisor"), memoryDir: asFile };
+  const f = decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(`cd ${asFile}; sed -i '' 's/a/b/' file.md`), ctx: onFile });
+  assert.notEqual(f.decision, "approve");
   // The `cd` of the real directory does not fail, so the relative file is judged there only.
   assert.equal(ask("supervisor", bash(`cd ${memory}; sed -i '' 's/a/b/' file.md`)).decision, "approve");
 });
