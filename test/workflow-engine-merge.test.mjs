@@ -14,7 +14,7 @@ import { fill } from "../workflow/lib/engine/queue.mjs";
 import { decide, markApplied, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
 import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges, retryMerge, SYNC_ATTEMPTS } from "../workflow/lib/engine/merge.mjs";
-import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, readMergeQueue, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
+import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, queueView, readMergeQueue, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { CHECKS_GRACE_MS, ciState, markHeadsSeen } from "../workflow/lib/engine/snapshot.mjs";
@@ -703,6 +703,27 @@ test("merge queue: an implementer turn, a running verifier, a back-off and a ref
   assert.deepEqual(recentMerges(filesState(dir), now + 2 * 86_400_000).map((m) => m.pr), [28, 29]);
   assert.deepEqual(recentMerges(filesState(dir), now, 3).map((m) => m.pr), [28, 29, 27]);
   assert.match(formatMergeQueue({ ...readMergeQueue(filesState(dir)), merged: recentMerges(filesState(dir), now) }, now), /Merge queue \(snapshot .*\):\n {2}1\. PR #30 {2}backing-off[^]*Recently merged:\n {2}PR #28[^]*PR #29/);
+});
+
+test("merge queue (#1161): the read view lists a PR that merged only under merged, and renumbers the rest", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-mq-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const state = filesState(dir);
+  const now = Date.now();
+  assert.equal(queueView(state, now), null);
+  const entry = (pr, position, at) => ({ pr, position, stage: pr === 5 ? "merging" : "next", enqueuedAt: new Date(at).toISOString() });
+  const record = { v: 2, at: new Date(now).toISOString(), snapshotAt: null, paused: null, prs: [entry(5, 1, now - 3000), entry(6, 2, now - 2000), entry(7, 3, now - 1000)], holds: [], recent: [] };
+  state.doc("merge-queue").set(record);
+  // The merge landed after the record was written: PR 5 is still "merging" in the record.
+  appendEvent(dir, { kind: "merged", pr: 5, issue: 1, sha: "a".repeat(40) }, now - 30_000);
+  const view = queueView(state, now);
+  assert.deepEqual(view.prs.map((e) => [e.pr, e.position]), [[6, 1], [7, 2]]);
+  assert.deepEqual(view.merged.map((m) => m.pr), [5]);
+  assert.equal(formatMergeQueue(view, now).includes("PR #5  merging"), false);
+  // The merge step and the queue events still read the raw record.
+  assert.deepEqual(readMergeQueue(state).prs.map((e) => e.pr), [5, 6, 7]);
+  // A merge older than the window no longer hides an entry.
+  assert.deepEqual(queueView(state, now + 20 * 60_000).prs.map((e) => e.pr), [5, 6, 7]);
 });
 
 test("merge queue: a PR with partial snapshot comments whose items were not read is unknown, not next (#409 review)", (t) => {

@@ -103,6 +103,64 @@ Baseline before the conflict hold (PRs first handed over on or after 2026-12-11 
 - **By agent**: grouped by the `profile` of each issue's first implementer run, tracking merges, cycle time, and `revise` rounds. Total PRs includes issues whose first implementer run started in the window plus those merged in it, so merged never exceeds PRs.
 - A `--since` timestamp in the future yields an empty window (`delivery: null`).
 
+## Delivery snapshot
+
+`npm run eva:snapshot` ([`scripts/eva/snapshot.mjs`](../../scripts/eva/snapshot.mjs)) reads the run records and the `merged` events of one fixed UTC window from the engine state directory. It writes one JSON document to stdout. Later Eva scripts read this document and not the engine state. The reader is offline and read-only. It makes no GitHub call. It does not migrate, lock or write the state directory. It imports no engine code.
+
+**Format.** `{ v, kind, repo, revision, window, cutoff, limits, inputs, coverage, runs, merged }`.
+
+- `v` is `1`. `kind` is `"eva.snapshot"`. `revision` is a hash of the window and the records. The same input gives the same revision.
+- `window` is `{ since, until }`. It is half open: `[since, until)`, in UTC. `cutoff` equals `until`. The command requires both. Nothing defaults to the current time.
+- `inputs` names the input versions: run records version `2` and `merged` events.
+- `runs` and `merged` are arrays. Runs are sorted by `(times.admitted, run)`. Merged events are sorted by `(at, pr, sha)`. The output is deterministic.
+
+**Version rule.** A reader rejects an unknown major `v`. A new field in the same major version is compatible. A reader ignores a field it does not know.
+
+**Window.** A `merged` event is in the window when `since <= at < until`. A run is in the window when `times.admitted < until` and `times.admitted >= since - (until - since)`. The lookback of one window length lets the runs of a PR that merged in the window match it, as in the delivery metrics above. A record at or after `until` is dropped and counted in `afterCutoff`.
+
+**Input.** Events come from `events/<YYYY-MM-DD>.jsonl` for the UTC days of the window, and the legacy `events.1.jsonl` and `events.jsonl` files when they exist. The reader reads the legacy files in place and does not migrate them. Runs come from `runs/<YYYY-MM-DD>/*.json` and from the legacy flat `runs/*.json` and `runs/_migrating/*.json` files. Runs are deduplicated by `run`, and the record with the newer `times.updated` stays. Merged events are deduplicated by `(pr, sha)`.
+
+**Limits.** `limits` gives `maxBytes` (all files), `maxFileBytes` (one file) and `maxRecords` (all records). The reader checks the size of a file with a stat before it reads the file. It does not open a file that exceeds a limit. It stops taking records when `maxRecords` is reached.
+
+**Coverage.** `coverage.runs` and `coverage.events` each give `files`, `records`, `bytes` and these separate counters:
+
+- `missing`: an absent directory or an unreadable file.
+- `invalid`: a line or record that does not parse or has no valid `run`, `pr` or time.
+- `truncated`: files and records not read because of a limit.
+- `afterCutoff`: records at or after the cutoff.
+- `nulled`: fields set to `null` because their value failed the pattern for the field.
+
+**Projection.** The reader keeps an allowlist of fields. A run keeps `run, role, phase, attempt, state, ref{issue,pr}, profile, provider, model, times{admitted,started,ended,reported,updated}, result{status, findings}`. `result.findings` is a count. A merged event keeps `pr, issue, sha, base, at` and the safe relative `files` (at most 200). It adds `origin`, `domain` and `size` with the value `"unknown"`. The reader drops `note`, `result.summary`, `needs`, the text of findings, `title`, `config`, `startedBy` and each absolute path, `~` path or `..` path.
+
+## Delivery sample
+
+A detector reads a snapshot and emits delivery samples. [`scripts/eva/sample.mjs`](../../scripts/eva/sample.mjs) defines the format and checks each record. The module is pure. It reads no file, makes no network call and imports no engine code.
+
+**Format.** `{ v, kind, id, source, domain, size, repository, detector, class, target, evidence, observation, input }`.
+
+- `v` is a string `"<major>.<minor>"`. The current version is `"1.0"`. `kind` is `"eva.sample"`.
+- `source` is an ID or `"unknown"`. `domain` is `frontend`, `backend`, `docs`, `workflow` or `unknown`. `size` is `S`, `M`, `L` or `unknown`. A detector writes `"unknown"` when it does not know a value.
+- `repository` is `owner/name`. `detector` is `{ id, version }`. `class` is an ID.
+- `target` is `{ path, line?, symbol? }`. `path` is a safe relative path in canonical form. An absolute path, a `~` path, a `..` segment, a drive letter and a scheme are rejected. An empty segment (`a//b`), a `.` segment (`./a`) and a trailing `/` are rejected, so one file has one `path` and one `id`.
+- `evidence` is a list of at most 100 IDs. The reader sorts the list and removes duplicates.
+- `observation` is `{ at, revision }`. `at` is a UTC time that ends in `Z`. `revision` is a git SHA.
+- `input` is `{ kind, v }`. It names the input version that the detector read, for example `eva.snapshot` version `1`.
+
+**Identity.** `id` is a hash of `repository`, `detector.id`, `class`, `target.path` and `target.symbol`. It does not contain `observation.at`, `observation.revision` or `target.line`. The same finding keeps its `id` at a new time, at a new revision and after a line move. `validateSample` rejects a record whose `id` does not match.
+
+**Rejection.** Every string must match the pattern of its field. The format has no field for free text. `validateSample` passes each string to the privacy guard of the repository. It rejects a token, a home path, a local host name and a local network address. Each error reads `<field>: <code>`.
+
+**Compatibility.**
+
+- A reader rejects an unknown major version.
+- A new field in a later minor version is compatible. The field can be at the top level or in `detector`, `target`, `observation` or `input`. A reader keeps the field in a round trip.
+- The value of such a field is a boolean, a number, `null`, or an ID string. An ID string has at most 64 characters of `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-`. A list or an object holds the same kinds of value. So the value cannot hold free text or a path.
+- A record of the current minor version or an older minor version has no unknown field.
+- A new value for `domain` or `size` needs a new minor version. A reader of an older minor version stores the new value as `"unknown"`. A record of the current minor version or an older minor version with such a value is rejected.
+- The sample version, the input version (`input.v`) and the detector version (`detector.version`) are independent. A change of one does not change the others.
+
+`serializeSample` writes canonical JSON with sorted keys. `parseSample` and `serializeSample` give a stable round trip.
+
 ## Quality metrics
 
 `apm-flow stats --quality` measures the inner loop from GitHub alone ([`workflow/lib/quality.mjs`](../lib/quality.mjs)), reading merged PRs in the window (`--since`, up to `--limit`) and regression issues. Without `--quality`, `stats` makes no GitHub calls.
