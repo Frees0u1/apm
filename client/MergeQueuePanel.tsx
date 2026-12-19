@@ -12,7 +12,7 @@ import { Group, Row, RunPresence, Title } from "./Apm";
 import { InlineError, open, Skeleton, TABULAR, useUi } from "./kit";
 import { exitMs, usePresence, useAnimatedValue } from "./motion";
 import { edgeOn } from "./tint";
-import { boardSurfaces, radius, space, type } from "./tokens";
+import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 const gh = (repo: string, n: number) => `https://github.com/${repo}/pull/${n}`;
@@ -69,7 +69,7 @@ function Badge({ b }: { b: MergeBadge }) {
 function Position({ n }: { n: number }) {
   const { c } = useUi();
   // The theme's border is near the card color in dark mode: move it until it reads at 3:1 on the row and on the raised head row.
-  const edge = edgeOn(c.border, c.foregroundMuted, [boardSurfaces(c).card, c.surface2]);
+  const edge = edgeOn(c.border, c.foregroundMuted, [c.surface1, c.surface2]);
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ minWidth: 24, alignItems: "center", paddingHorizontal: space[1], borderRadius: radius.control, borderWidth: 1, borderColor: edge }}>
       <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{n}</Text>
