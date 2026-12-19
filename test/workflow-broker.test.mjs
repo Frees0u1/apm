@@ -207,6 +207,15 @@ test("broker: read means the worktree, the repository and the APM state, nothing
   for (const cmd of ["find . -delete", "find . -exec rm {} +", "find . -name x", "git log --output=/tmp/x", "git diff --no-index /etc/passwd x", "rg --pre=sh x"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
+  // `git diff --no-index` with two readable paths is a read; any other shape of it is not.
+  for (const cmd of ["git diff --no-index a.md b.md", "git diff --no-index --word-diff a.md b.md"]) {
+    const r = askc("verifier", bash(cmd));
+    assert.equal(r.decision, "approve", cmd);
+    assert.equal(r.rule, "rule:git-read", cmd);
+  }
+  for (const cmd of ["git diff --no-index --output=x a b", "git diff --no-index --ext-diff a b", "git diff --no-index --textconv a b", "git diff --no-index a", "git diff --no-index a b c", "git diff --no-index -- a b", "git grep --no-index x"]) {
+    assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
+  }
   // gh output templates can print GH_TOKEN; --web opens a browser.
   for (const cmd of ["gh pr view 5 --jq env", "gh pr view 5 -q '$ENV.GH_TOKEN'", "gh api repos/o/r/pulls/5 --jq env"]) assert.equal(askc("verifier", bash(cmd)).rule, "invariant:gh-env-template", cmd);
   for (const cmd of ["gh issue view 5 --web", "gh pr view 5 -w"]) {
@@ -1952,6 +1961,74 @@ test("broker: rule gaps closed for shell-c unwrap, cd cwd, loops, echo $?, awk, 
     assert.equal(d.response.message.includes("\n"), false, cmd);
     assert.equal(d.response.message.includes("UNIQUE_SECRET_CMD"), false, cmd);
   }
+});
+
+// A scratch profiling line of the implementer.
+const LINE = "node bin/apm-flow.mjs engine line --at 1";
+const verdict = (cmd, role = "implementer") => ask(role, bash(cmd)).decision;
+
+test("broker: scratch state variables, `time -p`, profiler options and an apm-flow redirect into .apm/tmp are approved (#1196)", () => {
+  for (const cmd of [
+    `XDG_STATE_HOME=.apm/tmp/xdg /usr/bin/time -p ${LINE} > .apm/tmp/base-at.json`,
+    `XDG_STATE_HOME=.apm/tmp/xdg /usr/bin/time -p node --cpu-prof --cpu-prof-dir=.apm/tmp/prof bin/apm-flow.mjs engine line --at 1 > .apm/tmp/base-at.json`,
+    `${LINE} --output .apm/tmp/x.json`,
+    `${LINE} > .apm/tmp/x.json`,
+    `XDG_CACHE_HOME=.apm/tmp/c XDG_DATA_HOME=.apm/tmp/d ${LINE}`,
+    `TMPDIR=.apm/tmp ${LINE}`,
+  ]) assert.equal(verdict(cmd), "approve", cmd);
+});
+
+test("broker: an XDG variable outside .apm/tmp, or XDG_CONFIG_HOME, keeps today's decision (#1196)", () => {
+  for (const v of ["/tmp/x", "~/x", ".apm/tmp/../x", "$HOME/x", "$PWD/.apm/tmp/x", "docs", ".apm", "/r/.worktrees/issue-1/.apm/tmp/x"]) {
+    for (const name of ["XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"]) assert.notEqual(verdict(`${name}=${v} ${LINE}`), "approve", `${name}=${v}`);
+  }
+  assert.notEqual(verdict("XDG_CONFIG_HOME=.apm/tmp/x git status"), "approve");
+  assert.notEqual(verdict("XDG_RUNTIME_DIR=.apm/tmp/x git status"), "approve");
+  assert.notEqual(verdict(`cd /etc && XDG_STATE_HOME=.apm/tmp/x ${LINE}`), "approve");
+});
+
+test("broker: only a plain `time` or `time -p` is looked through by the classification (#1196)", () => {
+  assert.equal(verdict("time -p git status"), "approve");
+  assert.equal(verdict("/usr/bin/time -p git status"), "approve");
+  for (const cmd of ["time -v git status", "/usr/bin/time -o f git status", "time -p -v git status", "time -- git status", "time -p env time -v git status"]) {
+    assert.notEqual(verdict(cmd), "approve", cmd);
+  }
+  assert.equal(verdict("time -p npm pack x"), "pending");
+  assert.equal(ask("implementer", bash("time -p git push origin main")).rule, "invariant:push-default-branch");
+  assert.equal(ask("implementer", bash("time -v git push origin main")).rule, "invariant:push-default-branch");
+});
+
+test("broker: only --cpu-prof and --cpu-prof-dir in .apm/tmp are looked through in front of bin/apm-flow.mjs (#1196)", () => {
+  assert.equal(verdict("node --cpu-prof --cpu-prof-dir=.apm/tmp/p bin/apm-flow.mjs engine line --at 1"), "approve");
+  // The profile is a file: a role without `write` waits, and a bare --cpu-prof (it writes into the working directory) is not looked through.
+  assert.notEqual(verdict("node --cpu-prof --cpu-prof-dir=.apm/tmp/p bin/apm-flow.mjs status", "reviewer"), "approve");
+  assert.notEqual(verdict("node --cpu-prof bin/apm-flow.mjs status", "reviewer"), "approve");
+  assert.notEqual(verdict("cd ../.. && node --cpu-prof bin/apm-flow.mjs engine line --at 1"), "approve");
+  assert.notEqual(verdict("cd ../.. && node --cpu-prof --cpu-prof-dir=.apm/tmp/p bin/apm-flow.mjs engine line --at 1"), "approve");
+  for (const cmd of [
+    "node --cpu-prof --cpu-prof-dir=/tmp/p bin/apm-flow.mjs engine line --at 1",
+    "node --cpu-prof --cpu-prof-dir=../p bin/apm-flow.mjs engine line --at 1",
+    "node --cpu-prof --cpu-prof-dir=~/p bin/apm-flow.mjs engine line --at 1",
+  ]) assert.notEqual(verdict(cmd), "approve", cmd);
+  // Another option is not looked through: a merge behind it is not a Tier 0 deny, as before, and is not approved.
+  assert.notEqual(verdict("node --heap-prof bin/apm-flow.mjs merge 5"), "approve");
+  for (const cmd of ["node --cpu-prof bin/apm-flow.mjs merge 5", "node --cpu-prof --cpu-prof-dir=/x bin/apm-flow.mjs merge 5", "/usr/bin/time -p node --cpu-prof bin/apm-flow.mjs merge 5"]) {
+    assert.equal(ask("implementer", bash(cmd)).rule, "invariant:merge-engine-only", cmd);
+  }
+  assert.equal(ask("implementer", bash("node --cpu-prof bin/apm-flow.mjs permissions grant x")).rule, "invariant:privilege-escalation");
+});
+
+test("broker: an apm-flow redirect keeps the manifest and needs the role's write (#1196)", () => {
+  assert.equal(verdict("apm-flow status --json > ../x.json", "verifier"), "pending");
+  assert.notEqual(verdict(`${LINE} > /tmp/x.json`), "approve");
+  assert.notEqual(verdict(`${LINE} > ../x.json`), "approve");
+  assert.notEqual(verdict(`${LINE} > .git/config`), "approve");
+  // The manifest denies the role: a redirect does not change that.
+  assert.equal(verdict("apm-flow memory collect --pr 5 > .apm/tmp/x.json"), "deny");
+  // A role without `write` waits.
+  const reviewer = ask("reviewer", bash("apm-flow status --json > .apm/tmp/x.json"));
+  assert.notEqual(reviewer.decision, "approve");
+  assert.equal(ask("verifier", bash("apm-flow status --json")).decision, "approve");
 });
 
 test("broker: a loop writes out body assignments and ${v%pat} / ${v#pat} trims of its literal words (#1193)", () => {

@@ -38,6 +38,7 @@ const SINGLE_FILES = {
   supervisor: "supervisor.json",
   quiesce: "quiesce.json",
   "host-health": "host-health.json",
+  "engine-quota-pause": "engine-quota-pause.json",
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },

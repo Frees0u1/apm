@@ -1,4 +1,4 @@
-// Needs you (docs/design.md 9.3.1): the cards at the top of the Reviews tab. It reads nothing itself: the Reviews tab hands it
+// Needs you (docs/design.md 9.3.1): the cards at the top of the For you tab. It reads nothing itself: the For you tab hands it
 // one inbox and engine status per repository, and every action is an RPC that names the card's own repository.
 import { useRpc } from "@getpaseo/plugin/client";
 import { answered } from "./answered";
@@ -62,7 +62,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
-  // What the user typed for an answer, and what a refused answer said, outlive this component: the Reviews tab unmounts
+  // What the user typed for an answer, and what a refused answer said, outlive this component: the For you tab unmounts
   // on a tab switch while the answer is still on its way (client/kept.ts, client/answered.ts).
   const [noteFor, setNoteFor] = useKept<{ key: string; option: string } | null>("needs:noteFor", null);
   const [note, setNote] = useKept("needs:note", "");
@@ -310,7 +310,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       );
     }
     const e = it.entry;
-    const open = <Btn kind="quiet" label="Open in Reviews" a11y={`Open PR #${e.pr} in Reviews`} disabled={!p.canOpenReview(repo, e.pr)} onPress={() => p.onOpenReview(repo, e.pr)} />;
+    const open = <Btn kind="quiet" label="Open review" a11y={`Open review of PR #${e.pr}`} disabled={!p.canOpenReview(repo, e.pr)} onPress={() => p.onOpenReview(repo, e.pr)} />;
     return (
       <Row key={key} first={i === 0} icon="GitMerge" iconColor={c.statusWarning} title={strong(holdTitle(e))} meta={tagged(holdMeta(e))} right={open} />
     );
