@@ -23,10 +23,15 @@ Each later epic and each of its implementation issues depend directly on the pre
 Keep GitHub's **Blocked by** links and the `Depends on #<number>` lines identical. The [scheduler](../../workflow/spec/states.md#11-picking-from-backlog) uses native dependencies first.
 A milestone groups issues. It cannot prevent dispatch.
 
+Keep both `Blocked` and `Manual` on implementation issues in phases that await release.
+The [blocked issue check](../../workflow/lib/engine/blocked.mjs) can request a decision even when a comment explains the delay.
+The temporary `Manual` label prevents those requests and stops planning. The engine handles the work after release.
+
 1. Review all sub-issues and the exit criteria for the current phase.
 2. Record the evidence in the epic. Keep the epic open if evidence is missing or a criterion fails.
 3. Close the epic after acceptance. This removes the dependency but leaves the next phase in `Blocked`.
-4. When ready, move only the next phase's implementation issues to `Backlog`. Keep its epic under manual control.
+4. When ready, replace `Blocked` with `Backlog` on the next phase's implementation issues.
+5. Remove `Manual` from those issues. Keep `Manual` and `Blocked` on the epic. Preserve all dependencies.
 
 For example, [#1224](https://github.com/Frees0u1/apm/issues/1224) waits for [#1213](https://github.com/Frees0u1/apm/issues/1213) even if someone moves [#1224](https://github.com/Frees0u1/apm/issues/1224) to `Backlog` early.
 Closing [#1213](https://github.com/Frees0u1/apm/issues/1213) alone cannot start [#1224](https://github.com/Frees0u1/apm/issues/1224) while it remains in `Blocked`.
