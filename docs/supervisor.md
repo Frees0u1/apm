@@ -19,10 +19,20 @@ Set the supervisor's provider, model, and reasoning effort in your local profile
 - `supervisor.effort`: reasoning effort level. Default: `efforts.standard` of the provider.
 - `supervisor.rotateAfterBriefs`: briefs after which the engine replaces its supervisor agent with a fresh one. Default `20`. `0` turns this limit off.
 - `supervisor.rotateAfterHours`: age in hours after which the engine does the same. Default `12`. `0` turns this limit off.
+- `supervisor.delivery.maxDeliveries`: how many times the engine delivers one unacked event. Default `3`. The minimum is `1` and the maximum is `10`.
+- `supervisor.delivery.windowMinutes`: minutes after the first delivery at which an unacked event becomes a dead letter. Default `60`.
 
 When a brief is due and the engine's own agent is idle and over a limit, the engine archives the agent and starts a new one on the same provider. The new agent has an empty conversation. Its first prompt holds the rules, all open decisions, and the current watch facts. The engine does not replace a busy agent or your own claiming session. A `supervisor.handoff` event with `reason: "rotated"` records each replacement.
 
 The live mode (`idle`, `copilot`, `autopilot`) is stored in runtime state rather than in the profile file.
+
+## Redelivery and dead letters
+
+The engine delivers an unacked event at most `supervisor.delivery.maxDeliveries` times. The deliveries are inside `supervisor.delivery.windowMinutes` of the first delivery. The pause between deliveries doubles each time. With the defaults, the deliveries are at 0 min, about 8.6 min and about 25.7 min after the first one.
+
+When the window ends and no one acked the event, the event becomes a dead letter. The engine writes it once to `supervisor-dead-letters.jsonl` in the state directory and never delivers it again. In `autopilot`, a `permission` or `review` event that becomes dead also sends one notification to you. The board shows the number of dead letters in the engine panel when it is greater than 0. Use `apm-flow supervisor dead-letters` to read them.
+
+A permission request is delivered again later than in earlier versions. The first redelivery now comes after about 8.6 min, not after 90 s.
 
 ## Commands
 
@@ -34,7 +44,8 @@ Use `apm-flow supervisor <subcommand>` to inspect and operate the supervisor:
 - `apm-flow supervisor claim` / `apm-flow supervisor release`: claim or release the repository's supervisor session.
 - `apm-flow supervisor checkpoint`: verify no open decision remains unanswered before ending a supervisor turn.
 - `apm-flow supervisor say --now <t> --stuck <t> --needs <t>`: update the supervisor's plain-language status summary shown in the board's APM panel. Each `say` also adds the message to the outbox history (the newest 50, in `supervisor-outbox.json`), which the board's toolbar **Outbox** lists.
-- `apm-flow supervisor ack <id...> [--reason <text>]`: record that you handled a briefed event. Each event line in a brief starts with its id in brackets. The engine never briefs an acked event again. It briefs an unacked event again after a wait (at most 2 deliveries), with the note "already delivered: ack if handled". The command always succeeds: an id that is acked already, or that the engine does not know, is no error. In `idle` mode the engine acks the live events itself, so a switch to `copilot` or `autopilot` starts with no backlog.
+- `apm-flow supervisor ack <id...> [--reason <text>]`: record that you handled a briefed event. Each event line in a brief starts with its id in brackets. The engine never briefs an acked event again. It briefs an unacked event again with the note "already delivered: ack if handled" (see Redelivery below). The command always succeeds: an id that is acked already, or that the engine does not know, is no error. In `idle` mode the engine acks the live events itself, so a switch to `copilot` or `autopilot` starts with no backlog.
+- `apm-flow supervisor dead-letters [--json]`: list the events that no one acked within the delivery window, newest first. `--json` prints the raw list.
 - `apm-flow supervisor watch`: print the current operational facts the engine tracks.
 - `apm-flow supervisor approve`: Autopilot-only gated PR approval command.
 - `apm-flow supervisor allow`: Autopilot-only gated worktree-scoped worker permission command (at most 6 hours).

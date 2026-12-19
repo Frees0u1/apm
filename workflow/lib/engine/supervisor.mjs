@@ -35,11 +35,19 @@ const FULL_SHA = /^[a-f0-9]{40}$/;
 
 export const IDLE_DELAY_MS = 180_000;
 export const PERMISSION_DELAY_MS = 4_000;
-export const PERMISSION_RETRY_MS = 90_000;
-export const REVIEW_RETRY_MS = 150_000;
 export const UNDELIVERED_ALERT_MS = 600_000;
 export const ALERT_COOLDOWN_MS = 300_000;
-export const MAX_DELIVERY_ATTEMPTS = 2;
+export const DEFAULT_DELIVERY = { maxDeliveries: 3, windowMinutes: 60 };
+export const MAX_DELIVERIES_LIMIT = 10;
+
+// The redelivery schedule of `supervisor.delivery` in `{ max, windowMs }` form.
+export function deliveryOf(config) {
+  const d = config?.supervisor?.delivery ?? {};
+  return {
+    max: Number.isInteger(d.maxDeliveries) && d.maxDeliveries >= 1 ? Math.min(d.maxDeliveries, MAX_DELIVERIES_LIMIT) : DEFAULT_DELIVERY.maxDeliveries,
+    windowMs: (typeof d.windowMinutes === "number" && d.windowMinutes > 0 ? d.windowMinutes : DEFAULT_DELIVERY.windowMinutes) * 60_000,
+  };
+}
 
 const safeId = (x) => (typeof x === "string" && SAFE_ID.test(x) ? x : null);
 const sha = (x) => (typeof x === "string" && FULL_SHA.test(x) ? x : null);
@@ -237,8 +245,10 @@ export function selectSupervisorEvents(panel, snap, prior = {}, now = Date.now()
 
 // The event ledger (`ledger` in supervisor.json): one entry per live event, `id` = the event key:
 // { id, kind, subject, deliveries: [iso...], acked: { at, by, reason } | null, first, alerted?, undeliveredAlerted?, lastAlert? }.
-// An acked entry is never delivered again. An unacked entry is delivered again after its retry wait, up to
-// MAX_DELIVERY_ATTEMPTS. Only disappearance from the live view retires an entry (so a key that returns is a new item).
+// An acked entry is never delivered again. An unacked entry is delivered `max` times within `windowMs` of its first
+// delivery: delivery k+1 is due at first + windowMs * (2^k - 1) / (2^max - 1), so each pause is twice the one before.
+// When the window ends, the entry is dead (`dead: { at }`): never delivered again, written once to the dead-letter log.
+// Only disappearance from the live view retires an entry (so a key that returns is a new item).
 // An ack for an id the ledger does not know yet is a tombstone (`kind: null`): it applies if the event appears within
 // ACK_TOMBSTONE_MS, then it is dropped.
 export const ACK_TOMBSTONE_MS = 600_000;
@@ -257,11 +267,14 @@ export function ledgerOf(doc, now = Date.now()) {
 }
 
 // Selects what is due from `out` against the `prior` ledger. Returns the next ledger, the events due for delivery, the
-// events to escalate (permission and review only) and the retired entries. Decision events keep their own channel.
-export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { notified = () => false, live = null } = {}) {
+// events to escalate (permission and review only), the entries that just became dead and the retired entries. Decision
+// events keep their own channel.
+export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { notified = () => false, live = null, delivery = deliveryOf(null) } = {}) {
+  const { max, windowMs } = delivery;
   const ledger = {};
   const due = [];
   const alerts = [];
+  const dead = [];
   const retired = [];
   for (const event of out) {
     const { key, kind } = event;
@@ -276,10 +289,17 @@ export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { n
       due.push(event);
       continue;
     }
-    if (item.alerted && kind === "permission") continue;
-    if (now - Date.parse(item.deliveries.at(-1)) < (kind === "permission" ? PERMISSION_RETRY_MS : REVIEW_RETRY_MS)) continue;
-    if (item.deliveries.length < MAX_DELIVERY_ATTEMPTS) due.push(event);
-    else if (escalates && !item.alerted) alerts.push(event);
+    // A dead entry waits for its escalation only (it repeats each tick until the cooldown lets it through).
+    if (item.dead) {
+      if (escalates && !item.alerted) alerts.push(event);
+      continue;
+    }
+    const first = Date.parse(item.deliveries[0]);
+    if (now - first >= windowMs) {
+      item.dead = { at: iso(now) };
+      dead.push(event);
+      if (escalates && !item.alerted) alerts.push(event);
+    } else if (!(item.alerted && kind === "permission") && item.deliveries.length < max && now >= first + (windowMs * (2 ** item.deliveries.length - 1)) / (2 ** max - 1)) due.push(event);
   }
   for (const [key, old] of Object.entries(prior)) {
     if (ledger[key]) continue;
@@ -289,7 +309,7 @@ export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { n
       if (now - Date.parse(old.acked?.at) < ACK_TOMBSTONE_MS) ledger[key] = old;
     } else retired.push({ key, kind: old.kind });
   }
-  return { ledger, due, alerts, retired };
+  return { ledger, due, alerts, dead, retired };
 }
 
 export function markEventsDelivered(ledger, events, now = Date.now()) {
@@ -333,7 +353,7 @@ export function idleAckSupervisor(engine, { panel, snap, now = engine.now() }) {
   st.doc("supervisor").update((cur) => {
     const old = cur ?? {};
     const { out } = selectSupervisorEvents(panel, snap, old, now, { mode: "autopilot" });
-    const { ledger, retired } = reconcileSupervisorEvents(out, ledgerOf(old, now), now);
+    const { ledger, retired } = reconcileSupervisorEvents(out, ledgerOf(old, now), now, { delivery: deliveryOf(engine.config) });
     for (const item of Object.values(ledger)) item.acked ??= { at: iso(now), by: "engine", reason: "idle" };
     if (isDeepStrictEqual(ledger, old.ledger)) return undefined;
     for (const r of retired) st.events.append({ kind: "supervisor.retired", key: r.key, eventKind: r.kind }, now);
@@ -435,9 +455,9 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
   const { quota, out, idleSince } = selectSupervisorEvents(panel, snap, old, now, { mode });
   // Retirement follows the widest selection, so a copilot tick keeps the entries (and acks) of events only autopilot selects.
   const live = mode === "autopilot" ? null : new Set(selectSupervisorEvents(panel, snap, old, now, { mode: "autopilot" }).out.map((x) => x.key));
-  const { ledger, due, alerts, retired } = reconcileSupervisorEvents(out, ledgerOf(old, now), now, { live });
+  const delivery = deliveryOf(engine.config);
+  const { ledger, due, alerts, dead, retired } = reconcileSupervisorEvents(out, ledgerOf(old, now), now, { live, delivery });
   for (const r of retired) st.events.append({ kind: "supervisor.retired", key: r.key, eventKind: r.kind }, now);
-
   const escalated = [];
   if (mode === "autopilot") {
     for (const event of alerts) {
@@ -482,6 +502,22 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
     for (const k of Object.keys(reverified)) {
       if (!openPrHeads.has(k)) delete reverified[k];
     }
+  }
+
+  // Dead letters are the last step before the document write, so only that write can fail after the append (a failure in
+  // the code above, for example a busy queue lock in enqueueJob, leaves no line). A failed write, or a crash after the
+  // append, makes the next tick append the same line again: at least once, never lost.
+  for (const event of dead) {
+    const item = ledger[event.key];
+    st.deadLetters.append({
+      id: item.id,
+      kind: item.kind,
+      subject: item.subject,
+      deliveries: item.deliveries,
+      deadAt: item.dead.at,
+      lastError: `no ack after ${item.deliveries.length} deliveries in ${Math.round(delivery.windowMs / 60_000)} min`,
+    });
+    st.events.append({ kind: "supervisor.dead-letter", key: event.key, eventKind: event.kind }, now);
   }
 
   // Keep `old.quota` on disk until `commitSupervisorDelivery` succeeds when a fresh quota transition is pending, so a
