@@ -409,6 +409,16 @@ test("panel view: every open decision kind is a Needs-you card; an ask keeps its
   assert.doesNotThrow(() => decisionSchema.parse({ ...d("d-9", "ask"), options: [{ id: "a", label: "A", effect: "e" }] }));
 });
 
+test("panel view: a decision option can carry pros and cons, and one without them still parses (#1245)", () => {
+  const d = { id: "d-1", kind: "ask", question: "q", facts: null, ref: { issue: 12, pr: null }, run: null, at: iso(0), maintainerOnly: true, recommendation: null };
+  const withTradeoffs = decisionSchema.parse({ ...d, options: [{ id: "A", label: "A", effect: "e", pros: ["fast"], cons: ["flat", "lossy"] }] });
+  assert.deepEqual(withTradeoffs.options[0].pros, ["fast"]);
+  assert.deepEqual(withTradeoffs.options[0].cons, ["flat", "lossy"]);
+  const old = decisionSchema.parse({ ...d, options: [{ id: "A", label: "A", effect: "e" }] });
+  assert.equal(old.options[0].pros, undefined);
+  assert.throws(() => decisionSchema.parse({ ...d, options: [{ id: "A", label: "A", effect: "e", pros: "fast" }] }));
+});
+
 test("panel view: routine verification waits belong to the work list regardless of selfClearing", () => {
   const waiting = "reviewer not started: no reviewer provider available (claude paused (quota: …)); resumes by itself";
   const nv = (pr: number, selfClearing: boolean) => ({ pr, issue: null, title: null, since: null, waiting, selfClearing });

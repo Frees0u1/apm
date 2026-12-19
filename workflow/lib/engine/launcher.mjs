@@ -258,10 +258,12 @@ export function codexOutputSchema(job, run) {
     run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
     ...(["verifier", "implementer", "reviewer"].includes(job.role) ? { head: nullable("string") } : {}),
     ...(OPTION_ROLES.includes(job.role) ? {
-      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does", "subscribe"], properties: {
-        id: { type: "string", enum: OPTION_IDS }, label: { type: "string" }, does: { type: "string" }, subscribe,
+      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does", "pros", "cons", "subscribe"], properties: {
+        id: { type: "string", enum: OPTION_IDS }, label: { type: "string" }, does: { type: "string" },
+        pros: { type: ["array", "null"], items: { type: "string" } }, cons: { type: ["array", "null"], items: { type: "string" } }, subscribe,
       } } },
       recommend: { type: ["string", "null"], enum: [...OPTION_IDS, null] },
+      recommendWhy: nullable("string"),
     } : {}),
     ...(SUBSCRIBE_ROLES.includes(job.role) ? { subscribe } : {}),
     ...(job.role === "reviewer" ? {
