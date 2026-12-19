@@ -90,6 +90,19 @@ The key `dispatch.maxImplementers` is removed. Use `dispatch.capacity.implemente
 - It drops a runtime override on the old key. Add a new override on `dispatch.capacity.implementer` if you still need one.
 - A second run changes nothing. `--apply` for this step needs no pause.
 
+## Start retries (`engine.startRetry`)
+
+A worker start can fail for a short time when the connection to the Paseo host drops. The engine retries the start itself before it opens a `stalled` decision card.
+
+```yaml
+engine:
+  startRetry:
+    count: 2                  # retries after the first failed start; 0 turns the retry off
+    delaysSeconds: [30, 120]  # wait before each retry; the last delay repeats when count is larger
+```
+
+The engine retries only after the host answered a list request. The card opens when the last retry also fails, and it lists every error. Set the keys in a local profile (policy scope).
+
 ## Profiles, overrides and the runtime layer
 
 Exactly one local profile is active at a time, and each profile is complete on its own (no `extends`). The kit ships six built-in **templates** (`agy-only`, `balanced`, `claude-only`, `codebuddy-only`, `frugal`, `muse-only`) available in every repository without copying. A repository may override or add templates under `.github/apm/profiles/`. Templates are starting points you copy, never runtime layers.

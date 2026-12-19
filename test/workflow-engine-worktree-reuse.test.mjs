@@ -127,8 +127,9 @@ function engineFor(t, launcherDeps) {
   writeSnapshot(dir, snap());
   const backend = memoryBackend();
   const config = { ...base, root: "/repo", dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 2 } } };
-  const engine = { ...cliEngine(config, null, dir, { refresh: false, backend, launcherDeps: { branchExists: () => false, ...launcherDeps } }), repo: "acme/widgets", now: () => Date.parse("2026-12-06T10:00:00Z") };
-  return { dir, engine, backend };
+  let clock = Date.parse("2026-12-06T10:00:00Z");
+  const engine = { ...cliEngine(config, null, dir, { refresh: false, backend, launcherDeps: { branchExists: () => false, ...launcherDeps } }), repo: "acme/widgets", now: () => clock };
+  return { dir, engine, backend, advance: (ms) => (clock += ms) };
 }
 
 test("engine: the session starts in the reused worktree, its leftovers are in the turn text and one event, and the folder is confined first", async (t) => {
@@ -296,7 +297,7 @@ test("a create that waits keeps the worktree and what the folder held; a retry u
   const second = tmp(t);
   let held = first;
   const reads = [];
-  const { dir, engine, backend } = engineFor(t, { findWorktree: () => ({ kind: "linked", path: held, branch: "agent/issue-12" }), readLeftovers: (d) => (reads.push(d), { files: ["mine.txt"], commits: [] }) });
+  const { dir, engine, backend, advance } = engineFor(t, { findWorktree: () => ({ kind: "linked", path: held, branch: "agent/issue-12" }), readLeftovers: (d) => (reads.push(d), { files: ["mine.txt"], commits: [] }) });
   const create = backend.create.bind(backend);
   let lost = true;
   backend.create = (spec) => {
@@ -312,6 +313,7 @@ test("a create that waits keeps the worktree and what the folder held; a retry u
   assert.deepEqual(waiting.startIntent.worktree, { key: "issue-12", spec: { mode: "existing", path: first, branch: "agent/issue-12" } });
   assert.deepEqual(waiting.startIntent.reused.files, ["mine.txt"]);
   held = second; // the maintainer moved the branch meanwhile
+  advance(31_000); // the first start retry waits 30 s
   await tick(engine);
   const agent = [...backend.agents.values()].find((a) => a.labels["apm.role"] === "implementer");
   assert.equal(agent.spec.worktree.path, first, "the retry sends the first attempt's source");

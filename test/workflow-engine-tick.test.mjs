@@ -3045,7 +3045,7 @@ test("same reviewer cause launched twice in one tick and across two ticks create
 });
 
 test("a starting run whose backend.create returns no agent handle fails with a recorded reason instead of staying silently in starting (#734 AC-4)", async (t) => {
-  const { dir, mem, engine } = setup(t, { issues: [], prs: [] });
+  const { dir, mem, engine, advance } = setup(t, { issues: [], prs: [] });
   const head = "359149cadcf8dda86894b06756a9f09a74e20493";
   const job = { role: "reviewer", issue: 296, pr: 729, cause: "review:pr-729:0:0", attempt: 1, review: { focus: "f", paths: ["client/**"], head, slot: 0 } };
   const origCreate = mem.create.bind(mem);
@@ -3069,6 +3069,7 @@ test("a starting run whose backend.create returns no agent handle fails with a r
   assert.equal(runs.readRun(dir, r2Id).state, "starting", "transient timeout keeps the run in starting with startIntent");
 
   mem.create = async () => ({ cwd: dir }); // no agentId on retry
+  advance(31_000); // the first start retry waits 30 s
   await reconcile(engine, runs.listRuns(dir), { issues: [issue(296, ["PendingReview"])], prs: [{ ...bare(729, 296), headRefOid: head }] });
   const after = runs.readRun(dir, r2Id);
   assert.equal(after.state, "failed", "reconcile moves a startIntent with no handle to failed instead of leaving it in starting");
@@ -4200,4 +4201,78 @@ test("tick: an implementer whose design-review report was refused stalls with th
   const b = implementers.readBinding(filesState(dir), 12);
   assert.match(b.stall.reason, /no report from the implementer session after 2 re-asks/);
   assert.match(b.stall.reason, /its report was refused: PR #30 is Ready for review, so its design is accepted/);
+});
+
+// A start that fails on the connection is retried by the engine; a stalled card opens only after the last retry.
+async function startingPlanner(t, failures) {
+  const { sessionPolicy } = await import("../workflow/lib/engine/recovery.mjs");
+  const env = setup(t, { issues: [issue(13, ["Backlog"])] });
+  const decision = { provider: "claude", model: null, thinking: "medium", permission: { policy: "read", caps: ["read", "gh-read"], mode: "plan" }, paseo: { provider: "claude", model: "", thinking: "medium" } };
+  const job = { role: "planner", issue: 13, phase: "plan" };
+  const r = runs.createRun(env.dir, runs.newRun({ repo: "acme/widgets", issue: 13, role: "planner", phase: "plan", provider: "claude", run: "retry-1", backend: { kind: "memory" } }, env.engine.now()), env.engine.now());
+  runs.transition(env.dir, r.run, "starting", { startIntent: { job, decision }, sessionPolicy: sessionPolicy(env.engine.config, decision, "planner") }, env.engine.now());
+  const create = env.mem.create.bind(env.mem);
+  const errors = [...failures];
+  const calls = [];
+  env.mem.create = (spec) => { calls.push(spec.idempotencyKey); const e = errors.shift(); if (e) throw new Error(e); return create(spec); };
+  return { ...env, run: r.run, calls };
+}
+
+test("a start that fails twice on the connection is retried after each delay and then runs, with no stall (#1141 AC-1)", async (t) => {
+  const { dir, engine, advance, run, calls } = await startingPlanner(t, ["Transport closed (code 1006)", "cannot list modes of claude: Transport not connected"]);
+  await tick(engine);
+  const first = runs.readRun(dir, run);
+  assert.equal(first.state, "starting");
+  assert.match(first.note, /^waiting: start retry 1 of 2 after: Transport closed/);
+  advance(31_000);
+  await tick(engine);
+  assert.match(runs.readRun(dir, run).note, /start retry 2 of 2/);
+  advance(121_000);
+  await tick(engine);
+  const done = runs.readRun(dir, run);
+  assert.equal(done.state, "running");
+  assert.equal(done.attempt, 1);
+  assert.deepEqual(calls, [run, run, run], "every retry reuses the idempotency key");
+  assert.deepEqual(decisions.openDecisions(dir), []);
+  assert.equal(readStalls(filesState(dir)).length, 0);
+});
+
+test("three failed starts leave the run failed and open one stalled card that lists every error (#1141 AC-2)", async (t) => {
+  const { dir, engine, advance, run } = await startingPlanner(t, ["Transport closed (code 1006)", "websocket disconnected", "Transport not connected"]);
+  await tick(engine);
+  advance(31_000);
+  await tick(engine);
+  advance(121_000);
+  await tick(engine);
+  const failed = runs.readRun(dir, run);
+  assert.equal(failed.state, "failed");
+  assert.deepEqual(failed.startRetries.map((x) => x.error), ["Transport closed (code 1006)", "websocket disconnected", "Transport not connected"]);
+  const open = decisions.openDecisions(dir);
+  assert.deepEqual(open.map((d) => d.kind), ["stalled"]);
+  assert.match(JSON.stringify(open[0]), /start failed after 3 tries: 1\) Transport closed \(code 1006\) 2\) websocket disconnected 3\) Transport not connected/);
+});
+
+test("a start error that is not a connection error fails at once, with no retry (#1141 AC-3)", async (t) => {
+  const { dir, engine, run, calls } = await startingPlanner(t, ["confinement failed: bad rule"]);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, run).state, "failed");
+  assert.equal(calls.filter((key) => key === run).length, 1);
+  assert.equal(runs.readRun(dir, run).startRetries?.length ?? 0, 0);
+});
+
+test("no start retry runs before retryAt, or on a tick where the host does not answer (#1141 AC-4)", async (t) => {
+  const { dir, mem, engine, advance, run, calls } = await startingPlanner(t, ["Transport closed (code 1006)"]);
+  await tick(engine);
+  advance(10_000);
+  await tick(engine);
+  assert.equal(calls.length, 1, "before retryAt");
+  advance(30_000);
+  const list = mem.list.bind(mem);
+  mem.list = () => { throw new Error("Transport not connected"); };
+  await tick(engine).catch(() => {});
+  assert.equal(calls.length, 1, "the host did not answer");
+  mem.list = list;
+  await tick(engine);
+  assert.equal(calls.length, 2);
+  assert.equal(runs.readRun(dir, run).state, "running");
 });
