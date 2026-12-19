@@ -251,7 +251,14 @@ export function route(engine, runs, snap = null, { closedRuns = null, skillsDrif
   let refreshSnapshot = false;
   // With a publisher, a report is routed once it is on GitHub (a revise reads it there); without one, once reported.
   const routable = engine.publisher ? ["published"] : ["reported", "published"];
-  for (const r of runs) {
+  for (const listed of runs) {
+    let r = listed;
+    if (!r.routed) {
+      // The list is the tick's cached read, older than this point: another process (`engine retry`, a cancel) may have
+      // routed or moved the run since. Read the record itself (this also refreshes the cache) and act on that.
+      r = readRun(engineState(engine), listed.run);
+      if (!r || r.routed || r.state !== listed.state) continue;
+    }
     if (r.routed) {
       if (r.state === "published") transition(engineState(engine), r.run, "recorded", {}, now);
       continue;
@@ -389,7 +396,8 @@ export async function tick(engine) {
   const got = acquireLease(engineState(engine), { now: engine.now(), host: engine.host ?? os.hostname() });
   if (!got.ok) return { skipped: "lease", holder: got.holder, errors: [] };
   try {
-    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await tickOnce(engine);
+    // The steps read the run records once, into the per-tick cache (state/common.mjs, runs.withCache).
+    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await engineState(engine).runs.withCache(() => tickOnce(engine));
   } finally {
     releaseLease(engineState(engine), got.lease);
   }
