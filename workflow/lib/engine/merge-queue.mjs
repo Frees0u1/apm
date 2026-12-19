@@ -50,6 +50,7 @@ export const HOLDS = {
   "verifier-running": { clears: "the verifier reports", needsYou: false },
   backoff: { clears: "the back-off ends and the merge is tried again", needsYou: false },
   refused: { clears: "the branch is updated and the new head approved", needsYou: false },
+  "freshness-unknown": { clears: "GitHub answers the compare of the head with the default branch", needsYou: false },
   syncing: { clears: "GitHub merges the default branch into the branch and the checks pass on the new head", needsYou: false },
 };
 // The same two holds for a PR outside APM, where no implementer syncs or fixes the branch.
@@ -198,6 +199,9 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
       why = `the merge failed: ${onHead.error ?? "transient error"}`;
       attempts = onHead.attempts ?? null;
       until = onHead.until;
+    } else if (gate.ok && onHead?.freshFails) {
+      // The compare of the head with the default branch failed: the head holds the queue until it answers.
+      [stage, code, why] = ["held", "freshness-unknown", `cannot tell whether head ${short(pr.headRefOid)} is behind ${pr.baseRefName ?? "the default branch"}: ${onHead.error ?? "no answer"} (${onHead.freshFails} failed)`];
     } else if (partial && (gate.ok || ["later-words", "no-approval", "verifier-fail", "verifier-needs-user"].includes(gate.code))) {
       // The snapshot cut this PR's comments and the merge step did not read the rest this tick: the verdict (and the
       // maintainer's later words) cannot be judged, so the record does not claim a stage that depends on them.

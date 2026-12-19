@@ -68,7 +68,7 @@ export const readMerge = (state, pr) => readMerges(state)[String(pr)] ?? null;
 export const mergeStallKey = (pr) => `merge:${pr}`;
 // A `retry` answer to a merge stall (stalled.mjs): the back-off starts over and the next tick may merge again.
 export function retryMerge(state, pr, by, now = Date.now()) {
-  editMerge(state, pr, (r) => (r ? { ...r, attempts: 0, until: null, requests: 0 } : null));
+  editMerge(state, pr, (r) => (r ? { ...r, attempts: 0, until: null, requests: 0, freshFails: 0 } : null));
   return clearStall(state, mergeStallKey(pr), now, `retry by ${by}`);
 }
 // Edits one PR's record under the merges lock: fn(record | null) returns the next record, or null to remove it.
@@ -577,8 +577,19 @@ async function freshness(engine, gh, read, pr, gate, rec) {
   try {
     behind = behindBy(read, pr.baseRefName, pr.headRefOid);
   } catch (e) {
-    return { pr: pr.number, state: "waiting", why: `cannot tell whether head ${short(pr.headRefOid)} is behind ${pr.baseRefName}: ${firstLine(e)}` };
+    // The head holds the queue while its freshness is unknown, so the failures are counted on its record (the same head);
+    // SYNC_ATTEMPTS in a row is a stall, as for a sync GitHub never acts on, and the queue shows the reason.
+    const now = engine.now();
+    const issue = issueNumberOf(pr, engine.config);
+    const error = firstLine(e);
+    const kept = rec?.head === pr.headRefOid ? rec : null;
+    const freshFails = (kept?.freshFails ?? 0) + 1;
+    editMerge(engine.state, pr.number, (r) => ({ ...(r?.head === pr.headRefOid ? r : { pr: pr.number, issue, head: pr.headRefOid, branch: pr.headRefName ?? null, base: pr.baseRefName ?? null, crossRepository: false, state: "fresh-unknown" }), freshFails, error }));
+    if (freshFails === SYNC_ATTEMPTS) recordStall(engine.state, { key: mergeStallKey(pr.number), kind: "merge", issue, pr: pr.number, reason: `the compare of PR #${pr.number} failed ${freshFails} times in a row: ${error}` }, now);
+    return { pr: pr.number, state: "waiting", why: `cannot tell whether head ${short(pr.headRefOid)} is behind ${pr.baseRefName}: ${error}` };
   }
+  if (rec?.head === pr.headRefOid && rec.freshFails >= SYNC_ATTEMPTS) clearStall(engine.state, mergeStallKey(pr.number), engine.now(), "the compare answers again");
+  if (rec?.head === pr.headRefOid && rec.freshFails) editMerge(engine.state, pr.number, (r) => (r ? { ...r, freshFails: 0 } : null));
   return behind ? syncBranch(engine, gh, pr, gate, behind, rec) : null;
 }
 
@@ -684,7 +695,7 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
   // A refused or waiting record of a PR that is gone, or whose head moved, has nothing left to say.
   for (const rec of Object.values(readMerges(engine.state))) {
     const pr = snap.prs.find((p) => p.number === rec.pr);
-    if (["refused", "waiting"].includes(rec.state) && (!open.has(rec.pr) || pr?.headRefOid !== rec.head)) editMerge(engine.state, rec.pr, () => null);
+    if (["refused", "waiting", "fresh-unknown"].includes(rec.state) && (!open.has(rec.pr) || pr?.headRefOid !== rec.head)) editMerge(engine.state, rec.pr, () => null);
   }
   // A merge still being checked holds the queue as a finished merge does: no later PR syncs or merges this tick.
   if (out.some((o) => o.state === "merged" || o.state === "checking")) return out;

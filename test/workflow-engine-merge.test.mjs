@@ -12,7 +12,7 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
 import { decide, markApplied, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
-import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges } from "../workflow/lib/engine/merge.mjs";
+import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges, retryMerge, SYNC_ATTEMPTS } from "../workflow/lib/engine/merge.mjs";
 import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, readMergeQueue, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
@@ -1223,6 +1223,20 @@ test("merge queue (#829): a head in back-off or with an unreadable compare holds
   const out = await mergeStep(b.engine, snapOf([prOf(), other]));
   assert.deepEqual(out.map((o) => [o.pr, o.state]), [[30, "waiting"]]);
   assert.ok(!blind.calls.some((c) => c.startsWith("pr merge")));
+  // Each failed compare is counted on the head's record, the queue says why it holds, and SYNC_ATTEMPTS in a row is a stall.
+  assert.equal(readMerge(filesState(b.dir), 30).freshFails, 1);
+  assert.deepEqual(readStalls(filesState(b.dir)), []);
+  const entry = mergeQueue(b.engine, snapOf([prOf(), other])).prs[0];
+  assert.deepEqual([entry.pr, entry.stage], [30, "held"]);
+  assert.match(mergeQueue(b.engine, snapOf([prOf(), other])).prs[0].why, /cannot tell whether head/);
+  for (let i = 1; i < SYNC_ATTEMPTS; i++) await mergeStep(b.engine, snapOf([prOf(), other]));
+  assert.equal(readMerge(filesState(b.dir), 30).freshFails, SYNC_ATTEMPTS);
+  assert.deepEqual(readStalls(filesState(b.dir)).map((x) => [x.key, x.kind]), [["merge:30", "merge"]]);
+  assert.ok(!blind.calls.some((c) => c.startsWith("pr merge")));
+  // The maintainer's retry starts the count over.
+  retryMerge(b.engine.state, 30, "alice", b.engine.now());
+  assert.equal(readMerge(filesState(b.dir), 30).freshFails, 0);
+  assert.deepEqual(readStalls(filesState(b.dir)), []);
   // A head with red checks fails the gate: it is passed over and the next PR merges.
   const red = prOf({ statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }] });
   const c = engineFor(t, fakeGh());
