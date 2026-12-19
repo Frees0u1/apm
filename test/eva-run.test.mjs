@@ -111,6 +111,12 @@ test("an exhausted byte limit stops the collectors after it", async () => {
   assert.equal(r.complete, false);
 });
 
+test("a very large time limit does not fire the deadline early", async () => {
+  const slow = { id: "s", run: async () => new Promise((r) => setTimeout(() => r("done"), 30)) };
+  const r = await run([slow], { limits: { maxElapsedMs: Number.MAX_SAFE_INTEGER } });
+  assert.equal(r.complete, true);
+});
+
 test("a spent elapsed limit starts no more workers (injected clock)", async () => {
   let t = 0;
   const first = { id: "a", run: async () => void (t += 100) };

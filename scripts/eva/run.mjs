@@ -82,7 +82,8 @@ export async function runCollectors({
   };
   const onOuterAbort = () => abortAll("cancelled");
   signal?.addEventListener("abort", onOuterAbort);
-  const remaining = Math.max(0, lim.maxElapsedMs - b.elapsedMs());
+  // setTimeout treats a delay above 2^31-1 as 1 ms, so a very large limit must not reach it unchanged.
+  const remaining = Math.min(2 ** 31 - 1, Math.max(0, lim.maxElapsedMs - b.elapsedMs()));
   const timer = setTimeout(() => abortAll("budget:maxElapsedMs"), remaining);
 
   function start(c, row, slot) {
