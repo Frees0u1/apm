@@ -23,6 +23,7 @@ import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
 import { unexplainedBlocked } from "./engine/blocked.mjs";
+import { COMMENTS as SNAPSHOT_COMMENTS } from "./engine/snapshot.mjs";
 import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
 import { FORBIDDEN, MANDATED, promptCommandDrift } from "./named-commands.mjs";
@@ -506,8 +507,9 @@ function withBlockedEvidence(p, issue) {
   };
   const comments = read(`repos/{owner}/{repo}/issues/${issue.number}/comments`);
   if (comments) {
-    out.items = comments.map((c) => ({ body: c.body || "", at: c.created_at || "", login: c.user?.login ?? "", bot: c.user?.type === "Bot" }));
-    out.complete = true;
+    // Like the engine snapshot: only the newest comments, and cut off when there are more.
+    out.items = comments.slice(-SNAPSHOT_COMMENTS).map((c) => ({ body: c.body || "", at: c.created_at || "", login: c.user?.login ?? "", bot: c.user?.type === "Bot" }));
+    out.complete = comments.length <= SNAPSHOT_COMMENTS;
   }
   const deps = read(`repos/{owner}/{repo}/issues/${issue.number}/dependencies/blocked_by`);
   if (deps) out.blockedBy = deps.map((d) => d.number);

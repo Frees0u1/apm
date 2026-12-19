@@ -113,6 +113,11 @@ test("blockedCheck lists a Blocked issue the engine has no record for, and passe
     assert.equal(run({ "7/comments": [note, { ...note, body: "ok go", created_at: "2026-12-06T10:00:00Z" }] }).ok, false, "answered note");
     assert.equal(run({ "7/dependencies/blocked_by": [{ number: 99 }] }).ok, false, "dependency not open");
     assert.equal(run({}).ok, false, "genuinely unexplained");
+    // More comments than the engine snapshot keeps: cut off, as in the engine, so the note does not count.
+    const filler = (n) => ({ body: `c${n}`, created_at: `2026-12-06T09:${String(10 + n).padStart(2, "0")}:00Z`, user: { login: "carol", type: "User" } });
+    const many = (n) => [note, ...Array.from({ length: n }, (_, k) => filler(k))];
+    assert.equal(run({ "7/comments": many(49) }).ok, true, "50 comments: complete");
+    assert.equal(run({ "7/comments": many(50) }).ok, false, "51 comments: the engine would see only the newest 50");
     assert.equal(blockedCheck(config, probe({ ok: false, out: "" }), { dir, root: "/repo", slug: "acme/widgets", store }).ok, true, "not checked offline or without access");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

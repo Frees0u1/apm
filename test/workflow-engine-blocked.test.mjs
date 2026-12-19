@@ -223,6 +223,9 @@ test("a trusted, well-formed, current blocker note explains a Blocked issue (#12
   const app = { ...config, identity: "app", appSlug: "apm-bot" };
   assert.equal(unexplainedBlocked({ config: app, issues: [issue(["Blocked"], [note({ login: "apm-bot[bot]", bot: true })])], prs: [], dir, now: NOW }).length, 0, "the App bot");
   assert.equal(unexplained(dir, issue(["Blocked"], [note(), later("thanks", "carol")])), 0, "a stranger's comment does not answer it");
+  // Without identity app, agents write under the maintainer's login: their text is not a person's reply.
+  assert.equal(unexplained(dir, issue(["Blocked"], [note(), later("<!-- apm:report -->\nsome report", "alice")])), 0, "a marked comment under a maintainer login");
+  assert.equal(unexplained(dir, issue(["Blocked"], [note(), later("[claude] working on it", "alice")])), 0, "agent-prefixed text under a maintainer login");
 });
 
 test("an untrusted, malformed, stale, engine or cut-off note explains nothing (#1243 AC-3)", (t) => {
@@ -233,6 +236,7 @@ test("an untrusted, malformed, stale, engine or cut-off note explains nothing (#
     "empty Needed": issue(["Blocked"], [note({ body: "<!-- apm:blocked -->\n**Reason**\n\nx\n\n**Needed**\n\n" })]),
     "maintainer reply": issue(["Blocked"], [note(), later("go on", "alice")]),
     decision: issue(["Blocked"], [note(), later("<!-- apm:decision -->\nUnblock")]),
+    "phase marker": issue(["Blocked"], [note(), later("<!-- apm:awaiting-approval -->\n[claude] Ready", "apm-bot[bot]", true)]),
     resumed: issue(["Blocked"], [note(), later("<!-- apm:resumed -->\nback")]),
     "later note of another kind": issue(["Blocked"], [note(), later("<!-- apm:blocked -->\nno sections", "carol")]),
     engine: issue(["Blocked"], [note({ body: `${VALID}<!-- apm:engine-blocked -->` })]),

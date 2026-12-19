@@ -4,7 +4,8 @@
 // An open Blocked issue is explained by any of: a Manual label; an open dependency; a valid current blocker note; an open or just answered decision on it or its PR; a
 // stall; a run that owns it or whose report is still being delivered; a turn or event waiting in its bound session or a
 // queued job; a pause; or a quota cause (ops.mjs restores it).
-import { isMaintainer, isTrustedActor, issueDependencies, issueFromBranch, STATES } from "../protocol.mjs";
+import { isSignalItem, isTrustedActor, issueDependencies, issueFromBranch, phaseOf, STATES } from "../protocol.mjs";
+import { providerNames } from "../providers.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { engineBlockedNow, quotaBlocked } from "../ops.mjs";
 import { allDecisions, dismissDecisions, requestDecision } from "./decisions.mjs";
@@ -47,7 +48,7 @@ const newestNote = (list) => list.findLastIndex((c) => BLOCKER_NOTE.test(c.body 
 
 // The issue's newest non-engine `apm:blocked` comment, when it still stands: trusted author (a maintainer, or the App
 // bot), a non-empty **Reason** and **Needed**, and nothing after it that answers or replaces it (a decision, a resume,
-// a later blocker note or a maintainer comment). Comments cut off or unknown: null, the note cannot be shown current.
+// a later blocker note, a phase marker or a maintainer comment). Comments cut off or unknown: null, the note cannot be shown current.
 export function currentBlockerNote(items, complete, config) {
   if (!Array.isArray(items) || complete === false) return null;
   const list = byTime(items);
@@ -55,7 +56,10 @@ export function currentBlockerNote(items, complete, config) {
   if (k < 0) return null;
   const note = list[k];
   if (!isTrustedActor(note.login ?? "", note.bot, config) || !section(note.body, "Reason") || !section(note.body, "Needed")) return null;
-  const answered = list.slice(k + 1).some((c) => /<!--\s*apm:(decision|resumed|blocked)\s*-->/.test(c.body || "") || isMaintainer(c.login, config.maintainers));
+  // Answered or replaced: a decision, a resume, a later blocker note, a phase marker (work ran past the block), or a
+  // maintainer's own words. Agent text under a maintainer's login (no `identity: app`) is not a person's reply.
+  const opts = { maintainers: config.maintainers, agents: providerNames(config) };
+  const answered = list.slice(k + 1).some((c) => /<!--\s*apm:(decision|resumed|blocked)\s*-->/.test(c.body || "") || phaseOf(c.body) !== null || (isSignalItem(c, opts) && (c.body || "").trim()));
   return answered ? null : note;
 }
 
