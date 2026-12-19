@@ -15,7 +15,6 @@ import { Providers, RecentActivity, Runtime } from "./ApmSide";
 import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
 import { Banner, msg, useUi } from "./kit";
-import { MergeQueuePanel } from "./MergeQueuePanel";
 import { runTitle } from "./run-ui";
 import { rowBrief } from "./task-brief";
 import { TaskBrief } from "./TaskBrief";
@@ -75,7 +74,6 @@ export function ApmView(p: { repo: string; onSettings(repo: string): void; openA
 function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: string) => void; onSettings(): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
   const { compact } = useUi();
   const status = useEngineStatus(p.repo);
-  const box = useFeed<Inbox>(inbox as never, p.repo);
   const feed = useFeed<{ runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null }>(runsFeed as never, p.repo);
   const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, p.repo);
   const a = useAct(p.toast);
@@ -88,7 +86,6 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   }, [p.openRun, openedNonce, p.onConsumeOpenRun]); // eslint-disable-line react-hooks/exhaustive-deps -- p itself changes every render; its used fields are listed
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
-  const queue = <MergeQueuePanel repo={p.repo} inbox={box.data} />;
   const runsPanel = <RunSlotsPanel data={runs} status={status.data} me={me} onOpen={setSheet} more={more} openAgent={p.openAgent} onSettings={p.onSettings} />;
   const promoted = <Promoted repo={p.repo} panel={status.data?.panel} />;
   const engine = <EnginePanel repo={p.repo} data={status.data} runs={runs} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
@@ -99,9 +96,9 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
       <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap }}>
         {lost ? <Banner text={`Couldn't read the APM status: ${msg(status.state.status === "error" ? status.state.error : "")}`} /> : null}
         <EngineBanners data={status.data} a={a} repo={p.repo} onCreateSupervisor={() => startSupervisor({ repo: p.repo })} />
-        {compact ? <View style={{ gap }}>{engine}{queue}{runsPanel}{promoted}{side}</View> : (
+        {compact ? <View style={{ gap }}>{engine}{runsPanel}{promoted}{side}</View> : (
           <View style={{ flexDirection: "row", gap: space[5], alignItems: "flex-start" }}>
-            <View style={{ flex: 1, gap, minWidth: 0 }}>{queue}{runsPanel}{promoted}</View>
+            <View style={{ flex: 1, gap, minWidth: 0 }}>{runsPanel}{promoted}</View>
             <View style={{ width: 340, gap, flexShrink: 0 }}>{engine}{side}</View>
           </View>
         )}

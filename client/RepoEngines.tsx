@@ -1,5 +1,5 @@
 // The per-repository engine snapshot (status, inbox, runs, runtime), subscribed once per repository for the whole screen:
-// Tasks cards (Start now refusal reasons, Working run lookup, Blocked engine waits), the Reviews badge and Needs you read it.
+// Tasks cards (Start now refusal reasons, Working run lookup, Blocked engine waits), the For you badge and Needs you read it.
 // It shares the same cached `engine panel --json` read as EngineChip on the server (server/apm.ts).
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { inboxItems, type EngineStatus, type RepoEngineSnapshot } from "../shared/contracts";
@@ -48,7 +48,7 @@ export function RepoEnginesProvider({ repos, children }: { repos: string[]; chil
       return next;
     });
   }, []);
-  // The cards the user just answered stay out of every inbox reader (Needs you, the Reviews badge) until the engine drops them (client/answered.ts).
+  // The cards the user just answered stay out of every inbox reader (Needs you, the For you badge) until the engine drops them (client/answered.ts).
   const version = useSyncExternalStore(answered.subscribe, answered.version);
   const shown = useMemo(() => {
     void version;
