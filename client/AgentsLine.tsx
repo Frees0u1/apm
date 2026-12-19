@@ -10,6 +10,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Platform, Text, View } from "react-native";
 import { AGENT_COLORS, agentWho, ROLE_ICON, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
 import { AgentProfile, AgentsSheet, Face, providerRadius, VendorMark } from "./Agents";
+import type { Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
   bandTop, crateTop, drawnCrew, eventAt, handBacks, lanes, lineGeometry, nearestEvent, queueCounts, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, trackTicks, visitsNow,
@@ -83,7 +84,7 @@ function Line(p: { data: LineData | null; loading: boolean; error: string | null
         {live ? <ModeTag lamp={F.ok} label="Live" />
           : <ModeTag lamp={F.hazard} label={`Replay · ${atEvent?.clock ?? "start"}`} onNow={p.replay.onNow} />}
       </View>
-      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} loading={p.loading} error={!!p.error && !p.data} />
+      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} openAgent={live ? p.openAgent : undefined} loading={p.loading} error={!!p.error && !p.data} />
       {p.error ? <View style={{ paddingHorizontal: space[4], paddingBottom: space[2] }}><Banner text="Couldn't read the engine's records" detail={p.error} onRetry={p.onRetry} /></View> : null}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
@@ -130,8 +131,25 @@ function Rivets() {
   );
 }
 
-// The control booth: the engine's lamp and word, its facts, and the robots that work for the whole repository (setup).
-function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: CardAgent[]; loading: boolean; error: boolean }) {
+// The supervisor's robot in the booth. Its label names the mode and the state. Live, with Paseo navigation, a press opens
+// its conversation; in replay (its agent may be archived) or without Paseo navigation, a press opens its profile.
+function SupervisorRobot({ sup, openAgent }: { sup: Supervisor; openAgent?: (agentId: string) => void }) {
+  const [profile, setProfile] = useState(false);
+  const agent: CardAgent = { id: sup.agentId ?? "supervisor", name: "supervisor", role: "setup", provider: sup.provider, model: null, status: sup.status, since: sup.since, open: null };
+  const label = `Supervisor, ${sup.mode} mode, ${stateWord(agent)}`;
+  const body = <Robot agent={agent} size={22} icon="Eye" />;
+  const id = sup.agentId;
+  if (openAgent && id) return <Press accessibilityRole="button" accessibilityLabel={`${label}. Open its conversation`} title={`Supervisor, ${sup.mode}`} onPress={() => openAgent(id)} hover={false} hitSlop={8}>{body}</Press>;
+  return (
+    <>
+      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open profile`} title={`Supervisor, ${sup.mode}`} onPress={() => setProfile(true)} hover={false} hitSlop={8}>{body}</Press>
+      {profile ? <AgentProfile agent={agent} refText="the repository" roleLabel="Supervisor" onOpen={null} onClose={() => setProfile(false)} /> : null}
+    </>
+  );
+}
+
+// The control booth: the engine's lamp and word, its facts, the supervisor, and the robots that work for the whole repository (setup).
+function Booth({ head, repo, supervisor, openAgent, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; openAgent?: (agentId: string) => void; loading: boolean; error: boolean }) {
   const { compact } = useUi();
   const [open, setOpen] = useState<CardAgent | null>(null);
   const tone: Tone = error ? "danger" : head?.tone ?? "muted";
@@ -149,8 +167,9 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
         </View>
         {facts ? <Text numberOfLines={compact ? 2 : 1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted, fontFamily: MONO }}>{facts}</Text> : null}
       </View>
-      {repo.length ? (
+      {repo.length || supervisor ? (
         <View style={{ flexDirection: "row", gap: space[1] + optical }}>
+          {supervisor ? <SupervisorRobot sup={supervisor} openAgent={openAgent} /> : null}
           {repo.map((a) => (
             <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => setOpen(a)} hover={false} hitSlop={8}>
               <Robot agent={a} size={22} />
@@ -507,7 +526,7 @@ function Rider({ agent, size, paused, fresh, leaving, onGone, overlap }: { agent
 // The agent as a robot: an antenna whose lamp says its state (green running, amber asking, dark idle), a head in its
 // provider's shape and color with a dark visor and the provider's face glowing in it, bolts for ears, and a body with
 // its role's icon. `size` is the head's width.
-function Robot({ agent: a, size: s }: { agent: CardAgent; size: number }) {
+function Robot({ agent: a, size: s, icon }: { agent: CardAgent; size: number; icon?: string }) {
   const fill = AGENT_COLORS[a.provider][a.role];
   const headH = Math.round(0.78 * s);
   const visorH = Math.round(0.62 * headH);
@@ -533,7 +552,7 @@ function Robot({ agent: a, size: s }: { agent: CardAgent; size: number }) {
       </View>
       <View style={{ width: Math.round(0.3 * s), height: 2, backgroundColor: F.steel }} />
       <View style={{ width: Math.round(0.64 * s), height: bodyH, borderRadius: 3, backgroundColor: fill, borderWidth: 1, borderColor: "rgba(0,0,0,0.35)", alignItems: "center", justifyContent: "center" }}>
-        <Icon name={ROLE_ICON[a.role]} size={Math.max(8, Math.round(0.32 * s))} color="#fff" />
+        <Icon name={icon ?? ROLE_ICON[a.role]} size={Math.max(8,Math.round(0.32 * s))} color="#fff" />
       </View>
     </View>
   );

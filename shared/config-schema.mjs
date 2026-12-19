@@ -153,6 +153,10 @@ export const SCHEMA = obj({
   engine: obj({
     intervalSeconds: int({ default: 30, min: 5 }),
     cleanupArchivesPerTick: int({ default: 3, min: 1, doc: "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick" }),
+    startRetry: obj({
+      count: int({ default: 2, min: 0, doc: "how many times the engine retries a worker start that failed on a connection error before the run fails and a stalled card opens; 0 turns the retry off" }),
+      delaysSeconds: list(int({ min: 0 }), { default: [30, 120], doc: "seconds to wait before each retry; when count is larger than this list, the last delay repeats" }),
+    }, { doc: "retry of a worker start that failed on a connection error" }),
   }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
   verifier: obj({

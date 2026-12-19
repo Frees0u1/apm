@@ -10,7 +10,7 @@
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
 import type { SidebarSummary } from "../shared/contracts.ts";
-import { lineAtSchema, lineEventsSchema } from "../shared/agents-line.ts";
+import { lineAtSchema, lineBriefSchema, lineEventsSchema } from "../shared/agents-line.ts";
 import { changeErrors, configViewSchema, handbackCheckSchema, inboxItems, panelSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
@@ -316,6 +316,7 @@ export function createApm(deps: ApmDeps) {
         "engine", "line", "--events",
         ...(f.since ? ["--since", f.since] : []), ...(f.issue ? ["--issue", String(f.issue)] : []), ...(f.sinceMerge ? ["--since-merge", String(f.sinceMerge)] : []),
       ])).json),
+    lineBrief: async (repo: string, issue: number) => lineBriefSchema.parse((await readOnly(repo, ["engine", "line", "--brief", "--issue", String(issue)])).json),
     run: async (repo: string, run: string) => (await readOnly(repo, ["engine", "run", run, "--json"])).json as { run: Record<string, unknown>; events: Record<string, unknown>[] },
     diff: async (repo: string, a: string, b?: string) => (await readOnly(repo, ["profile", "diff", a, ...(b ? [b] : []), "--json"])).json as { a: string; b: string; diff: { key: string; a?: unknown; b?: unknown }[] },
     async exportProfile(repo: string, name: string) {
