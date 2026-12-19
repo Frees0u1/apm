@@ -204,9 +204,9 @@ test("max-lines: a new source file over the limit fails and says to split it; at
 });
 
 test("max-lines: a pinned file may not grow past its pin", async () => {
-  const pin = MAX_LINES_PINS["bin/apm-flow.mjs"];
-  assert.equal((await sizeMessages(lines(pin + 1), "bin/apm-flow.mjs")).length, 1);
-  assert.deepEqual(await sizeMessages(lines(pin), "bin/apm-flow.mjs"), []);
+  const pin = MAX_LINES_PINS["bin/cli.mjs"];
+  assert.equal((await sizeMessages(lines(pin + 1), "bin/cli.mjs")).length, 1);
+  assert.deepEqual(await sizeMessages(lines(pin), "bin/cli.mjs"), []);
 });
 
 test("max-lines: test files have no limit", async () => {

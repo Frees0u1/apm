@@ -498,17 +498,18 @@ const retryCase = (name: string, args: string[], failure: Fail) =>
   test(`runCli retries once with the bundled copy: ${name}`, async () => {
     const { calls, exec } = fakeExec([failure, "{}"]);
     const logs: string[] = [];
-    const r = await runCli("/repo", args, { cli: null, exec, bundled: async () => "/bundled/apm-flow.mjs", log: (l) => logs.push(l), locate: async () => "/global/apm-flow.mjs" });
+    const r = await runCli("/repo", args, { cli: null, exec, bundled: async () => "/bundled/apm-flow.mjs", log: (l) => logs.push(l), env: {}, locate: async () => "/global/apm-flow.mjs" });
     assert.equal(r.stdout, "{}");
     assert.deepEqual(calls.map((c) => c[0]), ["/global/apm-flow.mjs", "/bundled/apm-flow.mjs"]);
     assert.equal(logs.length, 1);
   });
 const tickArgs = ["engine", "tick", "--paseo", "--json"];
 const brokerArgs = ["engine", "broker", "--paseo", "--json"];
-const modMissing = { message: "x", stderr: "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/g/apm/x.mjs'" };
+const modMissing = { message: "x", code: 1, stderr: "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/g/apm/x.mjs'\nSyntaxError: x" };
+const loadExit = { message: "x", code: 75, stderr: "apm-flow: install in progress (the CLI failed to load: Cannot find module)" };
 const guardExit = { message: "x", code: 75, stderr: "apm-flow: install in progress (package folder was replaced)" };
-void retryCase("tick, module not found", tickArgs, modMissing);
-void retryCase("broker, module not found", brokerArgs, modMissing);
+void retryCase("tick, main module failed to load", tickArgs, loadExit);
+void retryCase("broker, main module failed to load", brokerArgs, loadExit);
 void retryCase("tick, install guard", tickArgs, guardExit);
 void retryCase("broker, install guard", brokerArgs, guardExit);
 
@@ -516,19 +517,27 @@ for (const [name, failure] of [
   ["tick printed its JSON and exited 1", { message: "x", code: 1, stdout: '{"errors":[{"step":"s"}]}', stderr: "" }],
   ["timeout", { message: "x", killed: true, stderr: "" }],
   ["generic CLI error", { message: "x", code: 1, stderr: "apm-flow: panel write failed" }],
+  ["load-error text in stderr after the CLI may have written", modMissing],
+  ["exit 75 without the marker", { message: "x", code: 75, stderr: "boom" }],
 ] as Array<[string, Fail]>) {
   test(`runCli does not retry: ${name}`, async () => {
     const { calls, exec } = fakeExec([failure, "{}"]);
-    await assert.rejects(runCli("/repo", ["engine", "tick"], { exec, bundled: async () => "/bundled/apm-flow.mjs", log: () => {}, locate: async () => "/global/apm-flow.mjs" }));
+    await assert.rejects(runCli("/repo", ["engine", "tick"], { exec, bundled: async () => "/bundled/apm-flow.mjs", log: () => {}, env: {}, locate: async () => "/global/apm-flow.mjs" }));
     assert.equal(calls.length, 1);
   });
 }
 
 test("runCli does not retry a CLI path it was given, nor when the bundled copy is the one that failed", async () => {
-  const a = fakeExec([modMissing]);
+  const a = fakeExec([loadExit]);
   await assert.rejects(runCli("/repo", ["x"], { cli: "/given.mjs", exec: a.exec, bundled: async () => "/b.mjs", log: () => {} }));
   assert.equal(a.calls.length, 1);
-  const b = fakeExec([modMissing]);
-  await assert.rejects(runCli("/repo", ["x"], { exec: b.exec, bundled: async () => "/b.mjs", log: () => {}, locate: async () => "/b.mjs" }));
+  const b = fakeExec([loadExit]);
+  await assert.rejects(runCli("/repo", ["x"], { exec: b.exec, bundled: async () => "/b.mjs", log: () => {}, env: {}, locate: async () => "/b.mjs" }));
   assert.equal(b.calls.length, 1);
+});
+
+test("runCli does not retry when APM_ENGINE_CLI forces the copy", async () => {
+  const { calls, exec } = fakeExec([loadExit, "{}"]);
+  await assert.rejects(runCli("/repo", ["engine", "broker"], { exec, bundled: async () => "/b.mjs", log: () => {}, env: { APM_ENGINE_CLI: "/wt/bin/apm-flow.mjs" }, locate: async () => "/wt/bin/apm-flow.mjs" }));
+  assert.equal(calls.length, 1);
 });

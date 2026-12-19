@@ -52,4 +52,10 @@ export function assertKitIntact({ start = recorded ??= recordKitIdentity(), stat
   return false;
 }
 
+// The CLI's main module failed to load: no command ran yet, so the host can retry with another copy.
+export function exitOnLoadFailure(e, { exit = process.exit, err = console.error } = {}) {
+  err(`${INSTALL_IN_PROGRESS_MARKER} (the CLI failed to load: ${String(e?.message || e).split("\n")[0]})`);
+  return exit(INSTALL_IN_PROGRESS_EXIT);
+}
+
 recorded = recordKitIdentity();
