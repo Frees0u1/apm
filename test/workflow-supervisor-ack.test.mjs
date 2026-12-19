@@ -8,7 +8,8 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
-import { briefSupervisor } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { recordQuotaRejection } from "../workflow/lib/engine/recovery.mjs";
+import { briefSupervisor, supervisorChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
 import {
   ACK_TOMBSTONE_MS,
   ackSupervisorEvents,
@@ -19,7 +20,7 @@ import {
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
-import { editSession } from "../workflow/lib/supervisor-session.mjs";
+import { editSession, readSession } from "../workflow/lib/supervisor-session.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -322,4 +323,198 @@ test("apm-flow supervisor dead-letters lists the log, newest first, and --json p
   assert.match(lines[1], /blocked {2}a /);
   run(true);
   assert.deepEqual(JSON.parse(out.shift()).map((d) => d.id), ["b", "a"]);
+});
+
+// A quiet period (workflow/spec/supervisor.md section 6): the supervisor's provider is out of quota or paused.
+const quietOf = (dir) => stateOf(dir).doc("supervisor").get().quiet;
+const quietEvents = (dir) => readEvents(dir).filter((x) => x.kind === "supervisor.quiet");
+
+test("a quiet period stops the clock: no entry dies, none is escalated, and the schedule resumes shifted by the period", (t) => {
+  const dir = tmp(t);
+  const e = engineOf(dir);
+  const snap = snapOf(5);
+  const quiet = { until: new Date(T0 + 3 * WINDOW).toISOString(), reason: "exhausted" };
+  const quietEv = (at, q = quiet) => evaluateSupervisor(e, { panel, snap, mode: "autopilot", now: T0 + at, quiet: q });
+  assert.equal(deliver(e, snap, "autopilot", T0).fresh.length, 1);
+
+  assert.deepEqual(quietEv(60_000).fresh, []);
+  assert.equal(quietOf(dir).since, T0 + 60_000);
+  // A moved reset time updates `until` and keeps `since`; a new evaluation (as after a restart) reads it from disk.
+  const moved = { until: new Date(T0 + 4 * WINDOW).toISOString(), reason: "paused" };
+  assert.deepEqual(quietEv(2 * WINDOW, moved).fresh, []);
+  assert.deepEqual(quietOf(dir), { since: T0 + 60_000, ...moved });
+  assert.deepEqual(quietEv(3 * WINDOW, moved).fresh, []);
+  assert.equal(deadLines(dir).length, 0, "no dead letter during the period, though it is longer than the window");
+  assert.equal(readEvents(dir).filter((x) => x.kind === "supervisor.escalate").length, 0);
+  assert.deepEqual(Object.values(ledgerOn(dir))[0].deliveries.length, 1, "no delivery is added");
+
+  const end = 3 * WINDOW + 60_000;
+  assert.deepEqual(deliver(e, snap, "autopilot", T0 + end).fresh, [], "the second delivery is not due at the end of the period");
+  assert.equal(quietOf(dir), undefined);
+  assert.equal(Object.values(ledgerOn(dir))[0].pausedMs, end - 60_000);
+  assert.deepEqual(quietEvents(dir).map((x) => x.phase), ["start", "update", "end"]);
+  // The entry lived through the period from its first delivery to `since` + the period: its second delivery is due one RETRY after 3 windows.
+  assert.equal(deliver(e, snap, "autopilot", T0 + 3 * WINDOW + RETRY - 1).fresh.length, 0);
+  assert.equal(deliver(e, snap, "autopilot", T0 + 3 * WINDOW + RETRY).fresh.length, 1);
+  assert.equal(deadLines(dir).length, 0);
+});
+
+const MEM_CHOICE = (config) => supervisorChoice(config).provider;
+const briefEngine = (dir, mem, clock) => ({ ...engineOf(dir, () => clock.at), backends: { memory: mem }, launcher: { backend: "memory" } });
+const quotaOut = (dir, e, retryAt, now) => recordQuotaRejection(dir, { pool: MEM_CHOICE(e.config), retryAt, resetsAt: new Date(retryAt).toISOString(), failures: 1 }, now);
+const eventId = (dir, issue) => Object.values(ledgerOn(dir)).find((i) => i.subject?.issue === issue).id;
+
+test("while the provider is out of quota no brief, no agent and no delivery; one brief of the live events when it returns", async (t) => {
+  const dir = tmp(t);
+  const mem = memoryBackend();
+  const clock = { at: T0 };
+  const e = briefEngine(dir, mem, clock);
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  const first = await briefSupervisor(e, { snap: snapOf(5), panel });
+  assert.equal(first.created, true);
+  const [five] = Object.keys(ledgerOn(dir));
+  ackSupervisorEvents(stateOf(dir), [five], { by: "supervisor:a1", now: T0 });
+  mem.agents.get(first.agentId).status = "idle";
+
+  // The quota goes, then two events arrive: nothing is delivered.
+  const sentBefore = mem.sent.length;
+  const retryAt = T0 + 3 * WINDOW;
+  clock.at = T0 + 1000;
+  quotaOut(dir, e, retryAt, clock.at);
+  clock.at = T0 + 2000;
+  assert.deepEqual(await briefSupervisor(e, { snap: snapOf(6, 7), panel }), null);
+  assert.equal(mem.sent.length, sentBefore);
+  const six = eventId(dir, 6);
+  const seven = eventId(dir, 7);
+  const delivered = ledgerOn(dir)[six].deliveries.length;
+
+  // Past the window, a replaced session: still nothing goes out and nothing is created.
+  clock.at = T0 + 2 * WINDOW;
+  editSession(dir, (cur) => ({ ...cur, agent: null, previousAgent: cur.agent }), clock.at);
+  assert.deepEqual(await briefSupervisor(e, { snap: snapOf(6), panel }), null);
+  assert.equal(mem.sent.length, sentBefore);
+  assert.equal(supervisorsOf(mem).length, 1, "no replacement agent during the period");
+  assert.equal(quietOf(dir).reason, "exhausted");
+  assert.equal(quietOf(dir).until, new Date(retryAt).toISOString());
+  assert.equal(ledgerOn(dir)[six].deliveries.length, delivered);
+  assert.equal(deadLines(dir).length, 0);
+  assert.ok(!ledgerOn(dir)[seven], "the event that left the live view is retired");
+
+  // The quota is back: one brief, with the event that is still live.
+  clock.at = retryAt + 1;
+  const back = await briefSupervisor(e, { snap: snapOf(6), panel });
+  assert.deepEqual(back.events, [six]);
+  assert.equal(quietOf(dir), undefined);
+  const brief = mem.sent.filter((m) => m.text);
+  assert.equal(brief.length, 1, "exactly one brief after the period");
+  assert.match(brief[0].text, new RegExp(`\\[${six}\\]`));
+  assert.doesNotMatch(brief[0].text, new RegExp(`\\[${seven}\\]`));
+});
+
+const supervisorsOf = (mem) => mem.list({ labels: { "apm.role": "supervisor" } });
+
+test("events of a brief that failed on quota are acked as quiet-period, never delivered again and never dead letters", async (t) => {
+  const dir = tmp(t);
+  const mem = memoryBackend();
+  const clock = { at: T0 };
+  const e = briefEngine(dir, mem, clock);
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  const first = await briefSupervisor(e, { snap: snapOf(5), panel });
+  ackSupervisorEvents(stateOf(dir), Object.keys(ledgerOn(dir)), { by: "supervisor:a1", now: T0 });
+  mem.agents.get(first.agentId).status = "idle";
+
+  const send = mem.send;
+  mem.send = () => { throw new Error("quota exceeded"); };
+  clock.at = T0 + 1000;
+  const failed = await briefSupervisor(e, { snap: snapOf(5, 6), panel });
+  assert.deepEqual(failed, { waiting: first.agentId });
+  const six = eventId(dir, 6);
+  assert.deepEqual({ by: ledgerOn(dir)[six].acked.by, reason: ledgerOn(dir)[six].acked.reason }, { by: "engine", reason: "quiet-period" });
+  assert.ok(readEvents(dir).some((x) => x.kind === "supervisor.ack" && x.ids.includes(six) && x.reason === "quiet-period"));
+  assert.deepEqual(readSession(dir).briefIntent.events, []);
+
+  mem.send = send;
+  mem.agents.get(first.agentId).status = "idle";
+  clock.at = T0 + 10 * WINDOW;
+  // After the period the event is sent once more, as a line that asks for a check of the live state (it was never handled).
+  const after = await briefSupervisor(e, { snap: snapOf(5, 6), panel });
+  assert.deepEqual(after.events, [six]);
+  assert.match(mem.sent.at(-1).text, new RegExp(`\\[${six}\\] \\(the engine could not deliver this earlier`));
+  assert.equal(ledgerOn(dir)[six].acked.reason, "quiet-period-checked");
+  clock.at = T0 + 20 * WINDOW;
+  mem.agents.get(first.agentId).status = "idle";
+  assert.equal((await briefSupervisor(e, { snap: snapOf(5, 6), panel }))?.events, undefined, "not sent a third time");
+  assert.equal(deadLines(dir).length, 0);
+});
+
+test("a stored brief intent left from before the period is acked as quiet-period on the next tick", async (t) => {
+  const dir = tmp(t);
+  const mem = memoryBackend();
+  const clock = { at: T0 };
+  const e = briefEngine(dir, mem, clock);
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  await briefSupervisor(e, { snap: snapOf(5), panel });
+  const five = Object.keys(ledgerOn(dir))[0];
+  const intent = (cur) => ({ agentId: cur.agent.agentId, ids: [], events: [five], id: "m1" });
+  // A pause with no rejection recorded for the brief (its send may have failed for another reason): the events stay open.
+  editSession(dir, (cur) => ({ ...cur, briefIntent: intent(cur) }), T0);
+  clock.at = T0 + 1000;
+  quotaOut(dir, e, T0 + WINDOW, clock.at);
+  await briefSupervisor(e, { snap: snapOf(5), panel });
+  assert.equal(ledgerOn(dir)[five].acked, null);
+  assert.deepEqual(readSession(dir).briefIntent.events, [five]);
+  // The rejection of this very brief is recorded: the events are acked.
+  editSession(dir, (cur) => ({ ...cur, quota: { turn: "m1", agentId: cur.agent.agentId } }), clock.at);
+  await briefSupervisor(e, { snap: snapOf(5), panel });
+  assert.equal(ledgerOn(dir)[five].acked.reason, "quiet-period");
+  assert.deepEqual(readSession(dir).briefIntent.events, []);
+});
+
+test("a quota transition selected during a quiet period is kept pending and reaches the first brief after it", (t) => {
+  const dir = tmp(t);
+  const e = engineOf(dir);
+  const out = { name: "claude", quota: { windows: [] }, status: { available: false, kind: "threshold", resetsAt: new Date(T0 + WINDOW).toISOString() } };
+  const exhausted = { ...panel, providers: [out] };
+  const quiet = { until: new Date(T0 + WINDOW).toISOString(), reason: "exhausted" };
+  const during = evaluateSupervisor(e, { panel: exhausted, snap: snapOf(), mode: "autopilot", now: T0, quiet });
+  assert.deepEqual(during.fresh, []);
+  assert.equal(stateOf(dir).doc("supervisor").get().quota.mode, "active", "the transition is not written before it is delivered");
+  const after = evaluateSupervisor(e, { panel: exhausted, snap: snapOf(), mode: "autopilot", now: T0 + 1000 });
+  assert.deepEqual(after.fresh.map((x) => x.kind), ["quota"]);
+});
+
+test("a provider pause is a quiet period that ends with the pause, and apm-flow supervisor status shows it", async (t) => {
+  const dir = tmp(t);
+  const mem = memoryBackend();
+  const clock = { at: T0 };
+  const e = briefEngine(dir, mem, clock);
+  const until = new Date(T0 + 2 * WINDOW).toISOString();
+  const pause = { id: "p1", kind: "pause", provider: MEM_CHOICE(e.config), reason: "quota: 5h 95% >= 90%", by: "engine", until };
+  const entries = [];
+  e.store = { runtime: () => entries, grants: () => [] };
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  const first = await briefSupervisor(e, { snap: snapOf(5), panel });
+  ackSupervisorEvents(stateOf(dir), Object.keys(ledgerOn(dir)), { by: "supervisor:a1", now: T0 });
+  mem.agents.get(first.agentId).status = "idle";
+  const sent = mem.sent.length;
+  entries.push(pause);
+
+  clock.at = T0 + 1000;
+  assert.deepEqual(await briefSupervisor(e, { snap: snapOf(5, 6), panel }), null);
+  assert.deepEqual(quietOf(dir), { since: T0 + 1000, until, reason: "paused" });
+  assert.equal(mem.sent.length, sent, "nothing is delivered during a pause");
+
+  const out = [];
+  runSupervisorCli({
+    sub: "status", rest: [], root: dir, dir, paseoAgentId: null,
+    flag: () => false, option: (k, d) => d,
+    fail: (m) => { throw new Error(m); }, ctx: () => ({ config: base }), print: (s) => out.push(s), errPrint: () => {},
+  });
+  assert.match(out[0], new RegExp(`; quiet period \\(paused\\) until ${until.replace(/\./g, "\\.")}$`));
+
+  entries.length = 0;
+  clock.at = T0 + 2 * WINDOW;
+  const back = await briefSupervisor(e, { snap: snapOf(5, 6), panel });
+  assert.equal(back.events.length, 1);
+  assert.equal(quietOf(dir), undefined);
 });
