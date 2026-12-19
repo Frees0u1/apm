@@ -11,6 +11,7 @@ import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { formatEngineStatus, formatQueuedJob, formatStatusSections, normalizeQueued } from "../workflow/lib/engine/cli.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
+import { stateDirFrom } from "./state-dir-helper.mjs";
 
 // A scratch repository, its own state directory and a gh stub that records calls and answers `[]`.
 function scratch(t) {
@@ -36,7 +37,7 @@ function scratch(t) {
     return { ...r, calls: fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "" };
   };
   const run = (...args) => runWith(args);
-  const dir = run("state").stdout.trim();
+  const dir = stateDirFrom(run("state"));
   return { repo, dir, run, runWith, store, slug: `local/${path.basename(repo)}`, env };
 }
 
