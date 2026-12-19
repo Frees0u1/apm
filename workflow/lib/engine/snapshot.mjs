@@ -232,7 +232,33 @@ export function refreshSnapshot(dir, gh, root, opts = {}) {
   const prev = readSnapshot(dir);
   const snap = markOpened(markHeadsSeen(fetchSnapshot({ graphql: opts.graphql || ghGraphql(gh), repo: opts.repo || repoSlug(root), now: opts.now, identity: opts.identity ?? null }), prev), prev);
   writeSnapshot(dir, snap);
+  recordClosed(dir, prev, snap);
   return snap;
+}
+
+// The issues that were open in `prev` and are not open in `snap`: they closed, with or without an engine merge. Empty
+// without a previous snapshot or when it is for another repository (a diff would call every issue closed).
+export function closedSince(prev, snap) {
+  if (!prev || !snap || prev.repo !== snap.repo) return [];
+  const open = new Set(snap.issues.map((i) => i.number));
+  return prev.issues.filter((i) => !open.has(i.number));
+}
+
+// One `issue.closed` event per issue that left the open set (the line history ships its crate from that time).
+// `pr` is the merged PR that names the issue, when the log has one.
+export function recordClosed(where, prev, snap) {
+  const closed = closedSince(prev, snap);
+  if (!closed.length) return [];
+  const { events } = stateOf(where);
+  const log = events.read({});
+  const out = [];
+  for (const i of closed) {
+    const merged = log.findLast((e) => e.kind === "merged" && e.issue === i.number);
+    const event = { kind: "issue.closed", repo: snap.repo ?? null, issue: i.number, title: i.title ?? null, pr: merged?.pr ?? null };
+    events.append(event, Date.parse(snap.at));
+    out.push(event);
+  }
+  return out;
 }
 
 // gh with the list and per-item reads answered from the snapshot (github.mjs's shapes).
