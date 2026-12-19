@@ -1917,6 +1917,8 @@ test("a quoted literal heredoc body in a double-quoted word is one literal word 
   // The body is the word's value: trailing newlines drop, text stays literal.
   assert.equal(parseCommand(`gh issue create --body ${body("a $(id)\n`x`\n")}`).words.at(-1), "a $(id)\n`x`");
   assert.equal(parseCommand(`gh issue create --body ${body("a")}`).hasSubstitution, false);
+  // Quotes and `&&` in the body stay text.
+  assert.equal(parseCommand(`gh issue create --body ${body("say \"hi\" && 'x'")}`).words.at(-1), `say "hi" && 'x'`);
 });
 
 test("near-miss heredoc substitutions stay pending (#1192)", () => {
@@ -1929,6 +1931,7 @@ test("near-miss heredoc substitutions stay pending (#1192)", () => {
     `gh issue create --body "$(cat <<-'EOF'\nhi\nEOF\n)"`,
     `gh issue create --body $(cat <<'EOF'\nhi\nEOF\n)`,
     `gh issue create --body '$(cat <<'EOF'\nhi\nEOF\n)'`,
+    `gh issue create --body "$(cat <<'EOF'\nhi\nEOF\n) $(id)" --x <<'Y'\nz\nY`,
   ]) {
     assert.equal(ask("implementer", bash(cmd)).decision, "pending", cmd);
   }
