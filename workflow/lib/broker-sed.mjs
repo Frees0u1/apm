@@ -134,7 +134,7 @@ const bsdFirstOk = (word) => {
   if (c === "e") return false;
   // `w`, `W`, `r`, `R`: the rest is a file name; it must stay below the worktree.
   if (/[wWrR]/.test(c)) { const f = word.slice(1).trimStart(); return !f.startsWith("/") && !f.startsWith("~") && !f.split("/").includes(".."); }
-  // `s`, `y`: not a command unless the delimiter (the second character) comes twice more.
+  // `s`, `y`: not a command unless the delimiter (the second character) comes twice more (three times in all).
   if (c === "s" || c === "y") return word.length > 1 && word.split(word[1]).length - 1 < 3;
   return true;
 };
