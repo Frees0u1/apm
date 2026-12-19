@@ -1338,6 +1338,40 @@ test("broker: a read-only $(..) and a loop over worktree globs are judged by the
   assert.equal(expandLoop("for g in x; do for f in a b; do cat $f; done; done", c), "cat a\ncat b");
 });
 
+test("broker: an inner list word from an outer loop variable and $(basename $literal) are written out (#953)", () => {
+  const c = { ...ctx, home: "/h", kit: ["/h/.claude/skills"] };
+  const decision = (cmd) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(cmd), ctx: { ...c, unattended: false } }).decision;
+  // AC-1: the screenshot copy of the issue.
+  assert.equal(decision('for d in before after; do for f in .apm/tmp/$d/*.png; do cp "$f" ".apm/tmp/out/$d-$(basename "$f")"; done; done'), "approve");
+  // AC-2: a list word with the outer variable, bare, braced or in double quotes.
+  assert.equal(expandLoop('for d in a b; do for f in "$d"/*.png; do cat "$f"; done; done', c), 'cat "a/*.png"\ncat "b/*.png"');
+  assert.equal(expandLoop('for d in a b; do for f in $d/*.png; do cat "$f"; done; done', c), 'cat "a/*.png"\ncat "b/*.png"');
+  assert.equal(expandLoop('for d in a b; do for f in ${d}/x "$d/y"; do cat $f; done; done', c), "cat a/x\ncat a/y\ncat b/x\ncat b/y");
+  // AC-3: the basename of a literal word is text.
+  assert.equal(expandLoop("for d in before after; do cp .apm/tmp/$d/x.png .apm/tmp/out/$(basename $d).png; done", c), "cp .apm/tmp/before/x.png .apm/tmp/out/before.png\ncp .apm/tmp/after/x.png .apm/tmp/out/after.png");
+  assert.equal(expandLoop('for d in a/b c/; do cat "$(basename "$d")"; done', c), 'cat "b"\ncat "c"');
+  assert.equal(decision("for d in before after; do cp .apm/tmp/$d/x.png .apm/tmp/out/$(basename $d).png; done"), "approve");
+  // AC-4: the forms left out stay refused.
+  for (const cmd of ["for d in a b; do for f in $d/*.png; do cp $f out/; done; done", "for f in a/*.png; do cp \"$f\" \"out/$(basename $f)\"; done",
+    "for f in a/*.png; do for g in $f/*; do cat \"$g\"; done; done", "for f in a/*.png; do for g in \"$f\"; do cat \"$g\"; done; done",
+    "for f in $(ls .apm); do for g in $f; do cat \"$g\"; done; done", "for d in .. x; do for f in $d/*; do cat \"$f\"; done; done",
+    "for d in /etc x; do for f in $d/*; do cat \"$f\"; done; done", "for d in -x; do cat $(basename $d); done", "for d in a; do cat $(basename $d) '$(basename $d)'; done",
+    "for d in a; do for f in '$d'; do cat $f; done; done", "for d in a; do for f in ${d:-x}; do cat $f; done; done", "for d in a; do for d2 in $d2; do cat $d2; done; done",
+    "for d in x; do for f in $unbound; do cat $f; done; done", "for d in ..; do cat $(basename $d); done", "for d in a/; do cat $(basename -- $d); done"]) assert.notEqual(decision(cmd), "approve", cmd);
+  // Review findings: `$_` is reset by the shell after every command, and a body command may set the variable again.
+  for (const cmd of ['for _ in a; do echo ..; for f in $_/*; do cp "$f" .apm/tmp/out/; done; done', 'for _ in a; do cat "$_"; done', "for _ in $(ls .apm); do cat \"$_\"; done",
+    'for d in a; do d=..; for f in $d/*; do rm "$f"; done; done', 'for d in a; do read d; for f in $d/*; do rm "$f"; done; done',
+    'for d in a; do printf -v d %s ..; for f in $d/*; do rm "$f"; done; done', 'for d in a; do echo ${d:=..}; for f in $d/*; do rm "$f"; done; done',
+    'for d in a; do for e in b; do d=..; done; for f in $d/*; do cat "$f"; done; done',
+    'for d in a; do printf -v d %s -x; cat $(basename $d); done', 'for d in a; do read d; cat "$(basename "$d")"; done']) {
+    assert.equal(expandLoop(cmd, c), null, cmd);
+    assert.notEqual(decision(cmd), "approve", cmd);
+  }
+  for (const cmd of ["for d in a b; do for f in $d/*.png; do cp $f out/; done; done", "for f in a/*.png; do cp \"$f\" \"out/$(basename $f)\"; done",
+    "for d in .. x; do for f in $d/*; do cat \"$f\"; done; done", "for d in /etc x; do for f in $d/*; do cat \"$f\"; done; done", "for d in -x; do cat $(basename $d); done",
+    "for d in a; do for f in '$d'; do cat $f; done; done", "for d in a; do for f in ${d:-x}; do cat $f; done; done", "for d in ..; do cat $(basename $d); done"]) assert.equal(expandLoop(cmd, c), null, cmd);
+});
+
 test("broker: nested and sequential for-loops, tree-files, single-quoted text and .git/ (#537)", () => {
   const c = { ...ctx, home: "/h", kit: ["/h/.claude/skills"] };
   const decision = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...c, unattended: false } });
