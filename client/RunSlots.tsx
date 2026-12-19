@@ -2,7 +2,7 @@
 // a press on a filled cell opens a card (a menu under the cell on wide, a sheet on compact) with the run's facts and two buttons.
 import { useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { capacityOverride, filterRuns, needsAttention, refText, RUN_FILTERS, runPill, runSlots, startedByText, type EngineStatus, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
+import { capacityOverride, cellPlan, endedRuns, filterRuns, needsAttention, refText, RUN_FILTERS, runCaption, runPill, runSlots, runsEmpty, slotRuns, slotWhere, startedByText, type EngineStatus, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
 import { Group, RunAvatar, RunPresence, Row, StatePill, Title, runAge } from "./Apm";
 import { AnchoredMenu, Btn, Press, Segmented, Sheet, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber, usePresence } from "./motion";
@@ -21,20 +21,6 @@ type Props = {
   onOpen(r: RunRow): void; openAgent?: (agentId: string) => void; onSettings(): void;
 };
 type Shown = { run: RunRow; anchor: { x: number; y: number; width: number; height: number } | null };
-// The states of a run that is over: it holds no slot and nothing more will happen to it.
-const FINISHED = ["ended", "reported", "published", "recorded", "failed", "lost", "no_report", "cancelled"];
-// The cell caption: the issue for an implementer and the PR for the other roles (as `refText` does), else the role.
-const caption = (r: RunRow) => {
-  const n = r.role === "implementer" ? r.ref?.issue ?? r.ref?.pr : r.ref?.pr ?? r.ref?.issue;
-  return n ? `#${n}` : r.role;
-};
-// The Role row of the card, from the run's newest row: its slot, or why it holds none.
-function whereText(slots: RoleSlots[], r: RunRow): string {
-  const s = slots.find((x) => x.role === r.role);
-  const i = s ? s.filled.findIndex((f) => f.run === r.run) : -1;
-  if (s && i >= 0) return `${s.role}, slot ${i + 1} of ${s.max}`;
-  return FINISHED.includes(r.state) ? "ended, holds no slot" : `${r.role}, holds no slot`;
-}
 
 export function RunSlotsPanel(p: Props) {
   const { compact } = useUi();
@@ -45,7 +31,7 @@ export function RunSlotsPanel(p: Props) {
   // The card follows its run's newest row, and shows no more when the feed no longer lists the run.
   const live = shown ? p.data?.find((r) => r.run === shown.run.run) ?? null : null;
   if (!p.data || !slots || !p.status?.panel) return <View style={{ gap: space[2] }}><Title text="Runs" /><Skeleton h={132} r={radius.panel} /></View>;
-  const holding = new Set(slots.flatMap((s) => s.filled.map((r) => r.run)));
+  const holding = slotRuns(slots);
   const attention = filterRuns(p.data, "attention");
   // Active counts what Active shows: the runs that fill a cell.
   const label = (f: RunFilter) => (f === "active" ? `Active ${holding.size}` : f === "attention" ? `${compact ? "Attention" : "Needs attention"} ${attention.length}` : compact ? "All" : "All · 24 h");
@@ -54,9 +40,9 @@ export function RunSlotsPanel(p: Props) {
       <Segmented<RunFilter> a11y="Show runs" value={filter} onChange={setFilter} options={RUN_FILTERS.map((f): { value: RunFilter; label: string } => ({ value: f, label: label(f) }))} />
     </View>
   );
-  const ended = filter === "all" ? p.data.filter((r) => !holding.has(r.run) && FINISHED.includes(r.state)) : [];
+  const ended = filter === "all" ? endedRuns(p.data, slots) : [];
   const open = (run: RunRow, anchor: Shown["anchor"]) => setShown((s) => (s && s.run.run === run.run && !compact ? null : { run, anchor }));
-  const empty = filter === "attention" ? attention.length === 0 : holding.size === 0;
+  const empty = runsEmpty(filter, attention.length, holding.size);
   return (
     <View style={{ gap: space[2] }}>
       <Title text="Runs" count={holding.size} right={compact ? null : pills} />
@@ -86,7 +72,7 @@ export function RunSlotsPanel(p: Props) {
         </View>
       ) : null}
       {p.status.panel.stale ? <StaleLine since={p.status.panel.stale} /> : null}
-      {shown && live ? <Card run={live} where={whereText(slots, live)}anchor={compact ? null : shown.anchor} me={p.me} now={now} onClose={() => setShown(null)}
+      {shown && live ? <Card run={live} where={slotWhere(slots, live)} anchor={compact ? null : shown.anchor} me={p.me} now={now} onClose={() => setShown(null)}
         onRun={() => { setShown(null); p.onOpen(live); }}
         onConversation={live.agentId && p.openAgent ? () => { setShown(null); p.openAgent!(live.agentId!); } : undefined} /> : null}
     </View>
@@ -126,11 +112,10 @@ function RoleGroup({ s, override, selected, filter, onChange, onOpen }: {
   const label = `${s.role}: ${s.filled.length} of ${s.max} slots busy${s.over ? `, ${s.over} over capacity` : ""}${attention ? `, ${attention} needs attention` : ""}${override ? `, ${override}` : ""}`;
   // A leaving run keeps its cell until its exit ends, but takes no slot number: the cells count only the runs that stay.
   const cells = [];
-  let kept = 0;
-  for (const e of shown) {
-    const over = !e.leaving && kept >= s.max;
-    if (over && kept === s.max) cells.push(<View key="divider" style={{ width: 1, height: CELL, backgroundColor: c.border }} />);
-    if (!e.leaving) kept++;
+  const plan = cellPlan(shown.map((e) => e.leaving), s.max);
+  for (const [i, e] of shown.entries()) {
+    const { over, divider } = plan[i];
+    if (divider) cells.push(<View key="divider" style={{ width: 1, height: CELL, backgroundColor: c.border }} />);
     cells.push(<Cell key={e.key} r={e.item} over={over} leaving={e.leaving} fresh={e.fresh} selected={selected === e.key} onGone={() => gone(e.key)} onSettled={() => settled(e.key)}
       onOpen={(a) => onOpen(e.item, a)} />);
   }
@@ -178,7 +163,7 @@ function Cell(p: { r: RunRow; over: boolean; leaving: boolean; fresh: boolean; s
             borderWidth: p.selected ? 2 : 1, borderStyle: attention ? "dashed" : "solid", borderColor: p.selected ? c.foreground : border }}>
           <RunAvatar r={r} />
         </Press>
-        <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{caption(r)}</Text>
+        <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{runCaption(r)}</Text>
       </View>
     </RunPresence>
   );
@@ -208,7 +193,7 @@ function EndedCell({ r, selected, onOpen }: { r: RunRow; selected: boolean; onOp
         style={{ width: CELL, height: CELL, borderRadius: radius.card, alignItems: "center", justifyContent: "center", backgroundColor: c.surface1, borderWidth: selected ? 2 : 1, borderColor: selected ? c.foreground : c.border }}>
         <RunAvatar r={r} />
       </Press>
-      <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{caption(r)}</Text>
+      <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{runCaption(r)}</Text>
     </View>
   );
 }

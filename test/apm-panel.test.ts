@@ -6,7 +6,7 @@ import { createApm, inboxCount, LAST_READ_MAX_MS, partOf, refusalOf, sidebarHand
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
-  canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, sourceBadge,
+  canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
   decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergePanelRows, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -1194,4 +1194,34 @@ test("run rows without title and slot still parse", () => {
   const row = run();
   assert.equal(runsFeedSchema.parse({ repo: "acme/widgets", runs: [row], error: null }).runs[0].slot, undefined);
   assert.equal(runsFeedSchema.parse({ repo: "acme/widgets", runs: [{ ...row, title: null, slot: false }], error: null }).runs[0].slot, false);
+});
+
+test("runs panel helpers: ended block, caption, card role row, leaving cells, empty line and the Active count", () => {
+  const a = run({ run: "a", slot: true });
+  const waiting = run({ run: "w", state: "waiting", slot: false });
+  const quota = run({ run: "q", state: "suspended", slot: false });
+  const done = run({ run: "d", state: "published", slot: false });
+  const failed = run({ run: "f", state: "failed", slot: false });
+  const slots = runSlots([{ role: "implementer", max: 1 }], [a, waiting, quota, done, failed]);
+  // The Active count is the runs that fill a cell; the ended block holds only finished runs without a slot.
+  assert.deepEqual([...slotRuns(slots)], ["a"]);
+  assert.deepEqual(endedRuns([a, waiting, quota, done, failed], slots).map((r) => r.run), ["d", "f"]);
+  // The caption follows refText: the issue for an implementer, the PR for the other roles, the role without either.
+  assert.equal(runCaption(run({ ref: { issue: 1059, pr: 1097 } })), "#1059");
+  assert.equal(runCaption(run({ role: "reviewer", ref: { issue: 1059, pr: 1097 } })), "#1097");
+  assert.equal(runCaption(run({ role: "reviewer", ref: { issue: 5, pr: null } })), "#5");
+  assert.equal(runCaption(run({ role: "reviewer", ref: { issue: null, pr: null } })), "reviewer");
+  // The card's Role row comes from the newest row: it changes when the run stops holding its slot.
+  assert.equal(slotWhere(slots, a), "implementer, slot 1 of 1");
+  const over = { ...a, state: "published", slot: false };
+  assert.equal(slotWhere(runSlots([{ role: "implementer", max: 1 }], [over]), over), "ended, holds no slot");
+  assert.equal(slotWhere(slots, waiting), "implementer, holds no slot");
+  // A leaving cell keeps its place but takes no slot: the new run is not over capacity during the exit.
+  assert.deepEqual(cellPlan([true, false, false], 2), [{ over: false, divider: false }, { over: false, divider: false }, { over: false, divider: false }]);
+  assert.deepEqual(cellPlan([false, false, false, true], 2), [{ over: false, divider: false }, { over: false, divider: false }, { over: true, divider: true }, { over: false, divider: false }]);
+  // The empty line: Needs attention is empty only without an attention run, the other filters without a filled cell.
+  assert.equal(runsEmpty("attention", 1, 0), false);
+  assert.equal(runsEmpty("attention", 0, 2), true);
+  assert.equal(runsEmpty("active", 0, 0), true);
+  assert.equal(runsEmpty("all", 0, 1), false);
 });
