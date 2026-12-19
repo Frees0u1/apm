@@ -34,7 +34,7 @@ const rangeQuery = (key: string) => {
 const rangeLabel = (key: string) => (key === "today" ? "Today" : key.startsWith("issue:") ? `#${key.slice(6)}` : `Since PR ${key.slice(6)} merged`);
 
 // The repository comes from the Board title: this view has no picker of its own, and a switch remounts it (`key={repo}`).
-export function AgentsTab({ repo }: { repo: string }) {
+export function AgentsTab({ repo, openAgent }: { repo: string; openAgent?: (agentId: string) => void }) {
   const fetchLine = useRpc(lineAt);
   const fetchEvents = useRpc(lineEvents);
   const [rangeKey, setRangeKey] = useState("today");
@@ -168,6 +168,6 @@ export function AgentsTab({ repo }: { repo: string }) {
     if (at !== null) { setFrameError(null); sched.current?.want(at); }
   };
   return (
-    <AgentsLine data={shown} loading={!shown && (replaying ? !failed : line.isLoading)} error={failed ? message(failed) : null} onRetry={retry} fresh={fresh} replay={replay} />
+    <AgentsLine data={shown} loading={!shown && (replaying ? !failed : line.isLoading)} error={failed ? message(failed) : null} onRetry={retry} fresh={fresh} replay={replay} openAgent={openAgent} />
   );
 }

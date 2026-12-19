@@ -12,6 +12,7 @@ import { Group, Row, Title } from "./panel-kit";
 import { RunPresence } from "./run-ui";
 import { InlineError, open, Skeleton, TABULAR, useUi } from "./kit";
 import { exitMs, usePresence, useAnimatedValue } from "./motion";
+import { edgeOn } from "./tint";
 import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
@@ -68,8 +69,10 @@ function Badge({ b }: { b: MergeBadge }) {
 // in the title. The outline, not a fill, keeps it visible on the head row's raised background.
 function Position({ n }: { n: number }) {
   const { c } = useUi();
+  // The theme's border is near the card color in dark mode: move it until it reads at 3:1 on the row and on the raised head row.
+  const edge = edgeOn(c.border, c.foregroundMuted, [c.surface1, c.surface2]);
   return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ minWidth: 24, alignItems: "center", paddingHorizontal: space[1], borderRadius: radius.control, borderWidth: 1, borderColor: c.border }}>
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ minWidth: 24, alignItems: "center", paddingHorizontal: space[1], borderRadius: radius.control, borderWidth: 1, borderColor: edge }}>
       <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{n}</Text>
     </View>
   );
@@ -88,15 +91,12 @@ function QueueRow({ repo, e, first, head, now }: { repo: string; e: MergeEntry; 
   return (
     <Row first={first} highlight={head} onPress={() => open(gh(repo, e.pr))}
       label={mergeRowLabel(e, word, step)}
-      title={<View style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: space[2] }}>{e.position ? <Position n={e.position} /> : null}<Name text={mergeTitle(e)} /></View>}
-      right={<MergeStagePill stage={e.stage} />}>
-      {step || e.clears ? (
-        <View style={{ gap: space[1] }}>
-          {step ? <Text style={{ ...small, color: c.foreground }}>{step}</Text> : null}
-          {e.clears ? <Text style={{ ...small, color: c.foregroundMuted }}>{`clears when ${e.clears}`}</Text> : null}
-        </View>
-      ) : null}
-      {badges.length ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{badges.map((b) => <Badge key={b.key} b={b} />)}</View> : null}
+      title={<View style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: space[2] }}>{e.position ? <Position n={e.position} /> : null}<Name text={mergeTitle(e)} /></View>}>
+      {step ? <Text style={{ ...small, color: c.foreground }}>{step}</Text> : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+        <MergeStagePill stage={e.stage} />
+        {badges.map((b) => <Badge key={b.key} b={b} />)}
+      </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space[3], rowGap: space[1], minWidth: 0 }}>
         {facts.map((f) => <Text key={f} style={{ ...small, color: e.approvedHead && e.approvedHead !== e.head && f.startsWith("approved") ? c.statusWarning : c.foregroundMuted, fontVariant: TABULAR }}>{f}</Text>)}
       </View>
