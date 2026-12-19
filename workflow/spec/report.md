@@ -29,14 +29,16 @@ The worker's final message ends with one fenced `apm-report` block. Readers take
 | `findings` | `reviewer` only (required on `reviewed`, optional on `failed`): array of `{ "file", "line", "scenario", "suggestion" }` (`file`, `scenario`, `suggestion` non-empty strings; `line` positive integer or `null`; empty array when none). |
 | `options` | `needs-user` only for `OPTION_ROLES` (`implementer`, `planner`, `verifier`): 2–6 choices, each `{ "id", "label", "does" }` with unique `id` in `A`–`F` and non-empty strings. Becomes the choices on the maintainer's `ask` decision card ([engine.md](engine.md#decision-requests)). Each option can also carry `"subscribe": { "signal", "target" }` (`target` positive integer, or absent/`null` for `main-green`): picking it registers a wait instead of waking immediately ([engine.md](engine.md), Subscriptions). |
 | `subscribe` | Top-level wait on `failed` only for `SUBSCRIBE_ROLES` (`planner`, `reviewer`, `verifier`): `{ "signal", "target" }` as above. Stores a wait on the run instead of stalling and starts one fresh run of the same role when the signal holds. A `null` value counts as absent. Forbidden on `implementer`, `setup`, and all other statuses. |
+| `options[].pros`, `options[].cons` | Optional, on an option. Each is a list of 1–3 short non-empty strings: the advantages and the drawbacks of that choice. The engine stores them on the decision option. |
 | `recommend` | `id` of one entry in `options`; requires `options`. |
+| `recommendWhy` | Optional non-empty string, `needs-user` only: the decisive trade-off behind `recommend`; requires `recommend`. The engine stores it as the reason of the recommendation. Without it, the reason is "the <role> recommends it". |
 
-No other keys are allowed. Under lenient parsing (used by the engine and `report parse`), `null` values for `head`, `focus`, `findings`, `options`, `recommend`, `subscribe`, or option `subscribe` (and empty `options: []` or `recommend: ""`) are treated as absent for strict-schema providers such as Codex.
+No other keys are allowed. Under lenient parsing (used by the engine and `report parse`), `null` values for `head`, `focus`, `findings`, `options`, `recommend`, `recommendWhy`, `subscribe`, or option `subscribe`, `pros` or `cons` (and empty `options: []`, `recommend: ""`, `recommendWhy: ""`, or an empty `pros` or `cons` list) are treated as absent for strict-schema providers such as Codex.
 
 Example:
 
 ```json
-{"v":1,"role":"implementer","issue":12,"pr":null,"status":"needs-user","next":"maintainer","needs":"Which export format should the button produce?","summary":"Export format is a product decision","options":[{"id":"A","label":"CSV","does":"Exports a flat CSV; no nesting."},{"id":"B","label":"JSON","does":"Exports the full report as JSON."}],"recommend":"B"}
+{"v":1,"role":"implementer","issue":12,"pr":null,"status":"needs-user","next":"maintainer","needs":"Which export format should the button produce?","summary":"Export format is a product decision","options":[{"id":"A","label":"CSV","does":"Exports a flat CSV; no nesting.","pros":["Opens in any spreadsheet"],"cons":["Loses nested data"]},{"id":"B","label":"JSON","does":"Exports the full report as JSON.","pros":["Keeps all data"],"cons":["Needs a tool to read it"]}],"recommend":"B","recommendWhy":"Keeping all data matters more than spreadsheet use."}
 ```
 
 Obtain `head` from `gh pr view <pr> --json headRefOid`. Generate a starter block with `apm-flow report template --role <role> --status <status> --issue <n>` (or `--pr <n>`, plus `--head <sha>` for `verifier`, `implementer`, or `reviewer`; without `--head`, `verifier` `pass`/`fail` and `reviewer` `reviewed` emit a placeholder to replace). The JSON Schema in [report.schema.json](report.schema.json) is generated from [`workflow/lib/report.mjs`](../lib/report.mjs) — do not hand-edit it. Text above the block is for the GitHub trail, not for routing.
@@ -131,6 +133,24 @@ Baseline before the conflict hold (PRs first handed over on or after 2026-12-11 
 - `nulled`: fields set to `null` because their value failed the pattern for the field.
 
 **Projection.** The reader keeps an allowlist of fields. A run keeps `run, role, phase, attempt, state, ref{issue,pr}, profile, provider, model, times{admitted,started,ended,reported,updated}, result{status, findings}`. `result.findings` is a count. A merged event keeps `pr, issue, sha, base, at` and the safe relative `files` (at most 200). It adds `origin`, `domain` and `size` with the value `"unknown"`. The reader drops `note`, `result.summary`, `needs`, the text of findings, `title`, `config`, `startedBy` and each absolute path, `~` path or `..` path.
+
+## Run budget
+
+[`scripts/eva/run.mjs`](../../scripts/eva/run.mjs) runs Eva collectors under one shared budget ([`scripts/eva/budget.mjs`](../../scripts/eva/budget.mjs)). The run is offline. It makes no network call and no GitHub call. It runs outside the engine tick. It imports no engine code. It publishes nothing. It does not change dispatch, provider quotas or supervisor authority.
+
+**Collector.** A collector is `{ id, version, run(ctx) }`. It runs in the same process. `ctx` gives `signal` (an AbortSignal that belongs to this worker), `read(file)`, `take()`, `coverage` and `scratch(path, data)`. The `id` of each collector is unique in a run.
+
+**Limits.** One budget gives `maxBytes`, `maxFileBytes`, `maxRecords`, `maxElapsedMs`, `maxConcurrency` and `maxOutputBytes`. The snapshot read and all collectors use the same budget when the caller passes it to `readSnapshot` and to `runCollectors`. A limit is a non-negative integer.
+
+**Admission.** Before the harness starts a worker, it checks the elapsed time, the free slots, the bytes and the records. When no slot is free, the harness waits for a worker to end. When another limit is spent, the harness starts no more workers. It records each collector it did not start with status `notStarted` and reason `budget:<limit>`.
+
+**Cancellation.** The deadline, an outer `signal` or an exhausted limit aborts only the AbortControllers that the harness made. The harness sends no process signal. When a worker spends a limit, that worker keeps its own result and the other workers stop. The deadline stays latched after the timer fires: the harness starts no more workers. A worker that was aborted cannot read, take records or write scratch files. The harness stops waiting for a worker that ignores its abort. It drops the late results and the late writes of that worker.
+
+**Files.** The default store is `.apm/eva/`. The default scratch directory is `.apm/tmp/eva/<run>/`. Git ignores both. A write guard refuses each path that resolves outside the store or the scratch directory. This includes `..` paths and symlink escapes. The guard also refuses a path that exists but does not resolve, such as a dangling symlink. The run id has 1 to 64 letters, digits, `_` or `-`. The harness refuses a scratch directory that already exists. The harness removes its own scratch directory at the end of the run.
+
+- A complete run writes `report.json`: `{ v, kind: "eva.report", snapshot, coverage, collectors }`. The write is atomic: the harness writes a temporary file in the same directory, flushes it and renames it. A failed write removes the temporary file. The run also removes an old `incomplete.json`.
+- An incomplete run leaves `report.json` unchanged. It writes `incomplete.json`: `{ v, kind: "eva.incomplete", snapshot, coverage }`. `coverage.complete` is `false`. `coverage.collectors` gives a `status` and a `reason` for each collector. A status is `ok`, `partial`, `cancelled`, `error` or `notStarted`. A reason is `budget:<limit>`, `budget:truncated`, `cancelled`, `error` or `notStarted`. A report over `maxOutputBytes` is also incomplete. Its `coverage.reason` is `budget:maxOutputBytes`.
+- The files hold no error text and no absolute path.
 
 ## Delivery sample
 

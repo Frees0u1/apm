@@ -65,7 +65,7 @@ export function openAsk(engine, run, res, now = engine.now()) {
   const closeOption = { id: CLOSE, label: "Close (not planned)", effect: `the engine stops all work on #${issue}, closes its PR and closes the issue as not planned` };
   const options = res.options?.length
     ? [
-      ...res.options.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.subscribe ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) })),
+      ...res.options.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.pros?.length ? { pros: o.pros } : {}), ...(o.cons?.length ? { cons: o.cons } : {}), ...(o.subscribe ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) })),
       ...(onIssue && !res.options.some((o) => o.id === BLOCK) ? [blockOption] : []),
       ...(onIssue ? [closeOption] : []),
     ]
@@ -84,7 +84,7 @@ export function openAsk(engine, run, res, now = engine.now()) {
     kind: "ask", key: `ask:${run.run}`, target, ref: { issue, pr }, run: run.run, maintainerOnly: true,
     question: res.needs, options, context: { role: res.role, run: run.run, issue, pr, priorState, engineBlocked, head: res.head ?? null },
   }, now);
-  if (created && res.recommend) recommend(engineState(engine), decision.id, res.recommend, { why: `the ${res.role} recommends it`, by: res.role, now });
+  if (created && res.recommend) recommend(engineState(engine), decision.id, res.recommend, { why: res.recommendWhy?.trim() || `the ${res.role} recommends it`, by: res.role, now });
   return decision;
 }
 
