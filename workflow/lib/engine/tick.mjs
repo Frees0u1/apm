@@ -72,7 +72,7 @@ export { readQueue };
 import { engineState, retention, stateOf } from "./state/index.mjs";
 import { enqueueJobs, fill, promoteBacklog } from "./queue.mjs";
 import { activeDispatchPause, adoptOrphans, stopClosedWork, stopManualWork } from "./work-stops.mjs";
-import { createAgent, sendToBound } from "./launch.mjs";
+import { createAgent, failSettled, sendToBound, startFailure } from "./launch.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
@@ -104,6 +104,13 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
         if (!agent && r.backend?.agentId) agent = await backend.status(r.backend);
         if (!agent && r.state === "starting" && r.startIntent && engine.launcher?.backend === kind) {
           const { job } = r.startIntent;
+          // A start retry waits for its delay; this branch only runs after backend.list answered.
+          if (r.retryAt && now < r.retryAt) continue;
+          // The retries are used up and the host answered with no agent under this run's label: the last create failed.
+          if (r.startSettling) {
+            out.push({ run: r.run, from: r.state, to: failSettled(engine, r, now).state });
+            continue;
+          }
           if (heldRun(engine, snap, r, now, { rateLimited })) continue;
           const status = recoveryProviderStatus(engine, now);
           const gates = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }), skillsDrift });
@@ -131,8 +138,8 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
             } catch (e) {
               if (isRateLimitError(e)) updateRun(engineState(engine), r.run, { note: "waiting: GitHub rate limited" }, engine.now());
               else {
-                transition(engineState(engine), r.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
-                out.push({ run: r.run, from: r.state, to: "failed" });
+                const failed = startFailure(engine, r, e, engine.now());
+                if (failed.state !== r.state) out.push({ run: r.run, from: r.state, to: failed.state });
               }
             }
           }
