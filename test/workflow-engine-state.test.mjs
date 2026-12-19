@@ -10,6 +10,7 @@ import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { fileKey, locked, queuedRefusal, readEvents, verifierRefusalText } from "../workflow/lib/engine/store.mjs";
 import { readRepoBase, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { engineState, filesState, memoryState, stateOf } from "../workflow/lib/engine/state/index.mjs";
+import { buildState } from "../workflow/lib/engine/state/common.mjs";
 import { clearQuotaRejection, recordQuotaRejection } from "../workflow/lib/engine/recovery.mjs";
 import { readSnapshot, SNAPSHOT_VERSION, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { acquireLease, LEASE_MS, readHealth, readQueue, releaseLease } from "../workflow/lib/engine/tick.mjs";
@@ -506,4 +507,126 @@ test("state/files: the lease, queue and quota rejections keep today's file and l
   locked(dir, "quota-rejections.lock", () => assert.throws(() => recordQuotaRejection(b, { pool: "p", retryAt: T0 }, T0), busy), { tries: 1 });
   enqueueJobs(a, [{ role: "verifier", issue: 1, pr: 30 }], T0);
   assert.equal(readQueue(dir).length, 1, "a directory reads what the state wrote");
+});
+
+// The per-tick run cache (runs.withCache): a state over counting primitives, so the test sees every read of the run space.
+function countingState() {
+  const runs = new Map();
+  const reads = { all: 0, get: 0 };
+  const prims = {
+    get: (space, key) => { reads.get += 1; return structuredClone(runs.get(String(key))) ?? null; },
+    put: (space, key, value) => void runs.set(String(key), structuredClone(value)),
+    del: (space, key) => void runs.delete(String(key)),
+    all: () => { reads.all += 1; return [...runs.values()].map((r) => structuredClone(r)); },
+    named: (name, fn) => fn(),
+  };
+  return { state: buildState(prims), reads, backend: runs };
+}
+const seedRuns = (s) => {
+  s.runs.create(newRun({ issue: 1, role: "planner", run: "r1" }, T0));
+  s.runs.create(newRun({ issue: 2, role: "verifier", pr: 7, run: "r2" }, T0));
+};
+
+test("state/withCache: list, live and since read the run space once; a read after the scope reads it again (AC-1, AC-5)", async () => {
+  const { state: s, reads } = countingState();
+  seedRuns(s);
+  const out = await s.runs.withCache(async () => {
+    for (let i = 0; i < 5; i += 1) {
+      assert.equal(s.runs.list().length, 2);
+      assert.equal(s.runs.list({ issue: 2 })[0].run, "r2");
+      assert.equal(s.runs.list({ since: T0 }).length, 2);
+      assert.equal(s.runs.live().length, 2);
+      assert.equal(s.runs.since(T0).length, 2);
+    }
+    return "done";
+  });
+  assert.equal(out, "done");
+  assert.equal(reads.all, 1);
+  s.runs.list();
+  assert.equal(reads.all, 2);
+});
+
+test("state/withCache: the cache goes when the scope throws, and a nested scope joins the outer one (AC-5)", async () => {
+  const { state: s, reads } = countingState();
+  seedRuns(s);
+  await assert.rejects(s.runs.withCache(async () => { s.runs.list(); throw new Error("boom"); }), /boom/);
+  assert.throws(() => s.runs.withCache(() => { s.runs.list(); throw new Error("sync boom"); }), /sync boom/);
+  assert.equal(reads.all, 2);
+  reads.all = 0;
+  s.runs.withCache(() => {
+    s.runs.list();
+    s.runs.withCache(() => s.runs.list());
+    s.runs.list();
+  });
+  assert.equal(reads.all, 1);
+  s.runs.list();
+  assert.equal(reads.all, 2);
+});
+
+test("state/withCache: a run written in the scope is what a later read in the scope returns (AC-3)", () => {
+  const { state: s, reads } = countingState();
+  seedRuns(s);
+  s.runs.withCache(() => {
+    assert.equal(s.runs.list().length, 2);
+    s.runs.create(newRun({ issue: 3, role: "planner", run: "r3" }, T0));
+    s.runs.update("r1", (r) => ({ ...r, note: "changed" }));
+    const listed = s.runs.list();
+    assert.deepEqual(listed.map((r) => r.run), ["r1", "r2", "r3"]);
+    assert.equal(listed.find((r) => r.run === "r1").note, "changed");
+    assert.deepEqual(s.runs.get("r1"), listed.find((r) => r.run === "r1"));
+    // A caller cannot change the cache through a returned record.
+    listed[0].note = "mutated";
+    assert.equal(s.runs.list()[0].note, "changed");
+  });
+  assert.equal(reads.all, 1);
+});
+
+test("state/withCache: update reads the current record from the backend under the run lock, not the cache (AC-4)", () => {
+  const { state: s, backend } = countingState();
+  seedRuns(s);
+  s.runs.withCache(() => {
+    assert.equal(s.runs.list({ issue: 1 })[0].note, null);
+    // Another process writes the record behind the cache.
+    backend.set("r1", { ...backend.get("r1"), note: "from elsewhere" });
+    let seen = null;
+    s.runs.update("r1", (r) => { seen = r.note; return { ...r, state: "starting" }; });
+    assert.equal(seen, "from elsewhere");
+    const now = s.runs.list({ issue: 1 })[0];
+    assert.equal(now.note, "from elsewhere");
+    assert.equal(now.state, "starting");
+  });
+});
+
+test("state/withCache: an update that throws or writes nothing still refreshes the cache entry from the backend", () => {
+  const { state: s, backend } = countingState();
+  seedRuns(s);
+  s.runs.withCache(() => {
+    assert.equal(s.runs.list({ issue: 1 })[0].state, "queued");
+    backend.set("r1", { ...backend.get("r1"), state: "cancelled" }); // another process cancels it
+    assert.throws(() => s.runs.update("r1", () => { throw new Error("BAD_TRANSITION"); }), /BAD_TRANSITION/);
+    assert.equal(s.runs.list({ issue: 1 })[0].state, "cancelled");
+    backend.set("r2", { ...backend.get("r2"), note: "n" });
+    s.runs.update("r2", () => null);
+    assert.equal(s.runs.list({ issue: 2 })[0].note, "n");
+    backend.delete("r2");
+    assert.throws(() => s.runs.update("r2", () => null), /no run r2/);
+    assert.equal(s.runs.list({ issue: 2 }).length, 0);
+  });
+});
+
+test("state/withCache: a prune inside the scope drops the cache, so a removed run is not listed", () => {
+  const { state: s } = countingState();
+  s.runs.create({ ...newRun({ issue: 1, role: "planner", run: "old" }, T0), state: "recorded", routed: { at: "x" } });
+  s.runs.withCache(() => {
+    assert.equal(s.runs.list().length, 1);
+    s.prune({ keepDays: 1, at: T0 + 10 * 86400000 });
+    assert.equal(s.runs.list().length, 0);
+  });
+});
+
+test("cliEngine: the engine's state is the object stateOf(dir) returns (AC-6)", (t) => {
+  const dir = tmp(t);
+  const engine = cliEngine({ root: dir }, null, dir, { refresh: false });
+  assert.equal(stateOf(engine.dir), engine.state);
+  assert.equal(engineState(engine), stateOf(engine.dir));
 });
