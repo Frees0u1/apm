@@ -10,27 +10,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { lineAt, lineEvents, webhookStatus } from "../shared/contracts";
 import { useRepoEngineSnapshot } from "./Apm";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
-import { arrivals, frameScheduler, nextEventAt, nextSpeed, readSpeed, replayEvents, stepMs, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
+import { arrivals, dayStart, frameScheduler, nextEventAt, nextSpeed, rangeQuery, readSpeed, replayEvents, stepMs, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
 
 export const LINE_KEY = ["apm", "line"] as const;
-const NO_DATA: LineData = { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, repo: [] };
+const NO_DATA: LineData = { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, repo: [], supervisor: null };
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const MAX_ISSUES = 30; // issues offered in the range sheet
 
-// The client's local midnight, as the start of Today.
-function dayStart(now: number): string {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  return d.toISOString();
-}
-
-// The range a key names: Today, one issue's life (`issue:212`) or what followed a merge (`merge:228`).
-const rangeQuery = (key: string) => {
-  const [kind, n] = key.split(":");
-  return kind === "issue" ? { issue: Number(n) } : { sinceMerge: Number(n) };
-};
 const rangeLabel = (key: string) => (key === "today" ? "Today" : key.startsWith("issue:") ? `#${key.slice(6)}` : `Since PR ${key.slice(6)} merged`);
 
 // The repository comes from the Board title: this view has no picker of its own, and a switch remounts it (`key={repo}`).
@@ -48,7 +36,9 @@ export function AgentsTab({ repo, openAgent }: { repo: string; openAgent?: (agen
   const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => fetchLine({ repo, at: new Date().toISOString() }), staleTime: 0 });
   const today = useQuery({ queryKey: [...LINE_KEY, repo, "events", "today"], queryFn: () => fetchEvents({ repo, since: dayStart(Date.now()) }), staleTime: 0 });
   const other = rangeKey !== "today";
-  const picked = useQuery({ queryKey: [...LINE_KEY, repo, "events", rangeKey], queryFn: () => fetchEvents({ repo, ...rangeQuery(rangeKey) }), staleTime: 0, enabled: other });
+  // Its key never equals Today's: a disabled observer sharing that entry would write its own options there, and a refresh would run them.
+  const hasPicked = other && rangeQuery(rangeKey) !== null;
+  const picked = useQuery({ queryKey: [...LINE_KEY, repo, "events", "range", rangeKey], queryFn: () => fetchEvents({ repo, ...rangeQuery(rangeKey)! }), staleTime: 0, enabled: hasPicked });
   const events = other ? picked : today;
   // A new engine event is a reason to read again. The first one only says the feed is open; the reads above are already running.
   const snap = useRepoEngineSnapshot(repo);
@@ -65,9 +55,9 @@ export function AgentsTab({ repo, openAgent }: { repo: string; openAgent?: (agen
     if (!first) {
       void refetchLine({ cancelRefetch: false });
       void refetchToday({ cancelRefetch: false });
-      if (other) void refetchPicked({ cancelRefetch: false });
+      if (hasPicked) void refetchPicked({ cancelRefetch: false });
     }
-  }, [status, other, refetchLine, refetchToday, refetchPicked]);
+  }, [status, hasPicked, refetchLine, refetchToday, refetchPicked]);
 
   // The frame scheduler of the replay. The read goes through a ref: the rpc function is new every render.
   const readLine = useRef(fetchLine);

@@ -14,7 +14,7 @@ const { createRun, newRun, transition } = await load("../workflow/lib/engine/run
 const { memoryState } = await load("../workflow/lib/engine/state/index.mjs");
 
 const keys = <T extends object>(k: Record<keyof T, true>) => Object.keys(k).sort();
-const LINE = keys<LineData>({ crates: true, stations: true, engine: true, shipped: true, repo: true });
+const LINE = keys<LineData>({ crates: true, stations: true, engine: true, shipped: true, repo: true, supervisor: true });
 const CRATE = keys<Crate>({ issue: true, title: true, prs: true, station: true, agents: true, since: true, trail: true, waitsOnYou: true, paused: true });
 const STAMP = keys<Stamp>({ station: true, outcome: true, at: true, pr: true });
 const STATION = keys<StationState>({ station: true, word: true, tone: true, slots: true });
@@ -43,6 +43,7 @@ test("lineAt keeps the shape of LineData, Crate, Stamp, StationState, EngineHead
     assert.ok(got.every((k) => want.includes(k)), `unknown field in ${got}`);
   };
   own(line, [...LINE, "at", "range", "truncated"], ["at", "range", "truncated"]);
+  assert.equal(line.supervisor, null);
   const crate: Crate = line.crates[0];
   own(crate, CRATE, OPTIONAL);
   crate.trail.forEach((s) => own(s, STAMP));
@@ -72,6 +73,14 @@ test("the shared schemas parse the real lineAt and lineEvents output of the engi
   assert.equal(empty.from, null);
   assert.match(empty.to, /^\d{4}-\d{2}-\d{2}$/);
   assert.match(at.range.to, /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test("LineData without a supervisor field (an older engine) parses with supervisor null (#1122)", () => {
+  const old = JSON.parse(JSON.stringify(lineAt(memoryState(), new Date(min(1)).toISOString())));
+  delete old.supervisor;
+  assert.equal(lineAtSchema.parse(old).supervisor, null);
+  old.supervisor = { agentId: "s1", provider: "claude", mode: "autopilot", since: null };
+  assert.equal(lineAtSchema.parse(old).supervisor?.status, "running");
 });
 
 test("isoTimeSchema accepts a time and refuses a value that could be read as a CLI flag (#1030)", () => {

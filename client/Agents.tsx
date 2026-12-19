@@ -324,12 +324,12 @@ export function AgentRow({ item, refText, activeOnly = false }: { item: AgentCar
 const profileLabel = (a: CardAgent, ref: string) => `Profile of ${agentWho(a, ref)}${a.status === "idle" ? "" : `, ${stateWord(a)}`}`;
 
 // Opened by pressing an avatar. The one button opens the agent's Paseo conversation; with none, a line says why.
-export function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => void) | null; onClose(): void }) {
+export function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (() => void) | null; onClose(): void; roleLabel?: string }) {
   const { c } = useUi();
   const a = p.agent;
   const action = profileAction(a, !!p.onOpen);
   const facts: [string, string][] = [
-    ["Role", ROLE_LABEL[a.role]],
+    ["Role", p.roleLabel ?? ROLE_LABEL[a.role]],
     ["Provider", a.provider === "other" ? "Unknown" : a.provider],
     ...(a.model ? [["Model", a.model] as [string, string]] : []),
     ["State", STATE_TEXT(a)],
@@ -342,7 +342,7 @@ export function AgentProfile(p: { agent: CardAgent; refText: string; onOpen: (()
         <View style={{ padding: space[2] }}><AgentAvatar agent={a} size={avatar.lg} cut={c.surface0} /></View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={{ fontSize: type.section.fontSize, fontWeight: "600", color: c.foreground }}>{a.name}</Text>
-          <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{ROLE_LABEL[a.role]}</Text>
+          <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{p.roleLabel ?? ROLE_LABEL[a.role]}</Text>
         </View>
       </View>
       <View style={{ gap: space[1] + optical }}>

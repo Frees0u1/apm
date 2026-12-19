@@ -186,7 +186,9 @@ Work
   supervisor say --now <text> --stuck <text> --needs <text>
                                             the supervisor's status for the maintainer, in plain words: what runs, what
                                             is stuck and why, what the maintainer needs to do (the board's APM panel)
-  supervisor watch [--json]                 what the engine sees now: stalls, slow turns, quota waits, idle work,
+  supervisor ack <id...> [--reason <text>]  record that a briefed event is handled; the engine never briefs an acked
+                                            event again (an unknown or acked id is no error)
+  supervisor watch [--json]               what the engine sees now: stalls, slow turns, quota waits, idle work,
                                             unanswered decisions, red CI with no turn, no-report rates, merges
   merge <pr> [--paseo] [--json]             merge an approved PR the way the engine does: only when a maintainer
                                             approved its head, no verifier Fail is on it and its checks are green;
@@ -241,6 +243,8 @@ Work
   engine panel                              the board's status panel as JSON: health, supervisor, preflight, profile,
                                             runtime, what waits on the maintainer, runs, capacity, providers
   engine run <id> [--json]                  one run and its events
+  engine line --brief --issue <n>           the life of one item as one ordered JSON list: its runs with their waits,
+                                            the events between runs, the round of each entry and the time per role
   engine cancel <run> | retry <run> [--by <login>]
                                             cancel a live run (its agent is archived) or queue the next attempt of
                                             a failed, lost, no_report or cancelled run

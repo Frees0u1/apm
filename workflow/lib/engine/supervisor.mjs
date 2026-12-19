@@ -12,6 +12,7 @@
 //   to the maintainer via `sendNotify`, and can queue a one-time verifier re-run when a passed verifier has a stale
 //   `targetHead`.
 import crypto from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { pausedWork } from "../config/runtime.mjs";
 import { sendNotify } from "../notify.mjs";
 import { VERDICT_LABELS } from "../protocol.mjs";
@@ -234,50 +235,119 @@ export function selectSupervisorEvents(panel, snap, prior = {}, now = Date.now()
   return { quota, out, idleSince };
 }
 
-// An event delivery is a lease. Only disappearance from the live view retires it.
-// Tracks `permission` and `review` events across ticks with bounded retries and escalation alerts.
-export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { notified = () => false } = {}) {
-  const items = {};
+// The event ledger (`ledger` in supervisor.json): one entry per live event, `id` = the event key:
+// { id, kind, subject, deliveries: [iso...], acked: { at, by, reason } | null, first, alerted?, undeliveredAlerted?, lastAlert? }.
+// An acked entry is never delivered again. An unacked entry is delivered again after its retry wait, up to
+// MAX_DELIVERY_ATTEMPTS. Only disappearance from the live view retires an entry (so a key that returns is a new item).
+// An ack for an id the ledger does not know yet is a tombstone (`kind: null`): it applies if the event appears within
+// ACK_TOMBSTONE_MS, then it is dropped.
+export const ACK_TOMBSTONE_MS = 600_000;
+const iso = (ms) => new Date(ms).toISOString();
+
+// The ledger of a supervisor.json document. A document in the old format (`seen` keys, `items` leases) becomes a ledger:
+// a `seen` key is acked (reason "migrated", so no backlog is briefed) and a lease keeps its delivery count.
+export function ledgerOf(doc, now = Date.now()) {
+  if (doc?.ledger) return doc.ledger;
+  const ledger = {};
+  for (const id of doc?.seen ?? []) ledger[id] = { id, kind: null, subject: null, deliveries: [], acked: { at: iso(now), by: "engine", reason: "migrated" }, first: now };
+  for (const [id, { attempts = 0, sent = now, kind = null, ...rest }] of Object.entries(doc?.items ?? {})) {
+    ledger[id] = { first: now, ...rest, id, kind, subject: null, deliveries: Array(attempts).fill(iso(sent)), acked: null };
+  }
+  return ledger;
+}
+
+// Selects what is due from `out` against the `prior` ledger. Returns the next ledger, the events due for delivery, the
+// events to escalate (permission and review only) and the retired entries. Decision events keep their own channel.
+export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { notified = () => false, live = null } = {}) {
+  const ledger = {};
   const due = [];
   const alerts = [];
   const retired = [];
   for (const event of out) {
     const { key, kind } = event;
-    if (kind !== "permission" && kind !== "review") continue;
-    const item = items[key] = { ...(prior[key] ?? { attempts: 0, first: now }), kind };
+    if (kind === "decision") continue;
+    const item = ledger[key] = { id: key, deliveries: [], acked: null, first: now, ...prior[key], kind, subject: event.fact ?? event.msg };
+    if (item.acked) continue;
     if (notified(event)) item.alerted = true;
+    const escalates = kind === "permission" || kind === "review";
     // An alert about a busy supervisor is not delivery. Keep unsent work eligible without suppressing later retries.
-    if (!item.attempts) {
-      if (!item.alerted && !item.undeliveredAlerted && now - item.first >= UNDELIVERED_ALERT_MS) alerts.push(event);
+    if (!item.deliveries.length) {
+      if (escalates && !item.alerted && !item.undeliveredAlerted && now - item.first >= UNDELIVERED_ALERT_MS) alerts.push(event);
       due.push(event);
       continue;
     }
     if (item.alerted && kind === "permission") continue;
-    if (now - item.sent < (kind === "review" ? REVIEW_RETRY_MS : PERMISSION_RETRY_MS)) continue;
-    if (item.attempts < MAX_DELIVERY_ATTEMPTS) due.push(event);
-    else if (!item.alerted) alerts.push(event);
+    if (now - Date.parse(item.deliveries.at(-1)) < (kind === "permission" ? PERMISSION_RETRY_MS : REVIEW_RETRY_MS)) continue;
+    if (item.deliveries.length < MAX_DELIVERY_ATTEMPTS) due.push(event);
+    else if (escalates && !item.alerted) alerts.push(event);
   }
-  for (const key of Object.keys(prior)) {
-    if (!items[key]) retired.push({ key, kind: prior[key].kind });
+  for (const [key, old] of Object.entries(prior)) {
+    if (ledger[key]) continue;
+    // An event the current mode does not select (for example a review in copilot) is still live: its entry stays as it is.
+    if (live?.has(key)) ledger[key] = old;
+    else if (old.kind === null) {
+      if (now - Date.parse(old.acked?.at) < ACK_TOMBSTONE_MS) ledger[key] = old;
+    } else retired.push({ key, kind: old.kind });
   }
-  return { items, due, alerts, retired };
+  return { ledger, due, alerts, retired };
 }
 
-export function markEventsDelivered(items, events, now = Date.now()) {
-  for (const e of events) {
-    if (items[e.key]) {
-      items[e.key].sent = now;
-      items[e.key].attempts++;
+export function markEventsDelivered(ledger, events, now = Date.now()) {
+  for (const e of events) ledger[e.key]?.deliveries.push(iso(now));
+}
+
+// Records an ack for each id. An id that is acked keeps its first ack. An id with no entry becomes a tombstone and is
+// listed in `unknown`, not in `acked`: it may be a mistyped id. Returns { acked, already, unknown } (ids).
+export function ackLedger(ledger, ids, { by, reason = "", now = Date.now() }) {
+  const acked = [];
+  const already = [];
+  const unknown = [];
+  for (const id of ids) {
+    const known = Boolean(ledger[id]);
+    const item = ledger[id] ??= { id, kind: null, subject: null, deliveries: [], acked: null, first: now };
+    if (item.acked) already.push(id);
+    else {
+      item.acked = { at: iso(now), by, reason };
+      (known ? acked : unknown).push(id);
     }
   }
+  return { acked, already, unknown };
 }
 
-export function formatEventLines(events, items) {
+// `apm-flow supervisor ack`: writes under the state lock of supervisor.json, so it cannot be lost to an engine write.
+export function ackSupervisorEvents(state, ids, { by, reason = "", now = Date.now() }) {
+  let result = { acked: [], already: [] };
+  state.doc("supervisor").update((cur) => {
+    const next = { ...(cur ?? {}), ledger: structuredClone(ledgerOf(cur, now)) };
+    result = ackLedger(next.ledger, ids, { by, reason, now });
+    return next;
+  });
+  if (result.acked.length) state.events.append({ kind: "supervisor.ack", ids: result.acked, by, reason }, now);
+  return result;
+}
+
+// Idle mode: the engine acks every live event (reason "idle") so a later switch to copilot or autopilot starts with no
+// backlog. It selects as autopilot does (the widest view) and starts no agent.
+export function idleAckSupervisor(engine, { panel, snap, now = engine.now() }) {
+  const st = engineState(engine);
+  st.doc("supervisor").update((cur) => {
+    const old = cur ?? {};
+    const { out } = selectSupervisorEvents(panel, snap, old, now, { mode: "autopilot" });
+    const { ledger, retired } = reconcileSupervisorEvents(out, ledgerOf(old, now), now);
+    for (const item of Object.values(ledger)) item.acked ??= { at: iso(now), by: "engine", reason: "idle" };
+    if (isDeepStrictEqual(ledger, old.ledger)) return undefined;
+    for (const r of retired) st.events.append({ kind: "supervisor.retired", key: r.key, eventKind: r.kind }, now);
+    return { ...old, ledger };
+  });
+}
+
+export function formatEventLines(events, ledger) {
   return events.map((x) => {
-    const retry = items?.[x.key]?.attempts ? "(still pending on recheck; do not repeat completed actions) " : "";
-    if (x.kind === "permission") return `${retry}permission ${JSON.stringify(x.fact)}`;
-    if (x.kind === "review") return `${retry}review ${JSON.stringify(x.proof ?? x.fact)}`;
-    return `${retry}${x.msg}`;
+    const id = `[${x.key}] `;
+    const retry = ledger?.[x.key]?.deliveries.length ? "(already delivered: ack if handled; do not repeat completed actions) " : "";
+    if (x.kind === "permission") return `${id}${retry}permission ${JSON.stringify(x.fact)}`;
+    if (x.kind === "review") return `${id}${retry}review ${JSON.stringify(x.proof ?? x.fact)}`;
+    return `${id}${retry}${x.msg}`;
   });
 }
 
@@ -349,36 +419,45 @@ export function buildSupervisorPanel(engine, snap, now = engine.now()) {
 // Returns { state, fresh, alerts, reverified } to feed into `briefSupervisor`.
 export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now(), enqueueJob = null }) {
   const st = engineState(engine);
-  const doc = st.doc("supervisor");
-  const old = doc.get() ?? { seen: [], items: {}, reverified: {} };
+  // The whole read-modify-write runs under the state lock, so an ack that the CLI wrote earlier is in `old.ledger` and a
+  // concurrent ack waits for the lock. Only the notification, which starts a process, runs after the lock.
+  const notices = [];
+  let result = null;
+  st.doc("supervisor").update((cur) => {
+    result = evaluateLocked(engine, st, cur ?? {}, { panel, snap, mode, now, enqueueJob, notices });
+    return result.persisted;
+  });
+  for (const [title, message] of notices) sendNotify(engine.config, title, message);
+  return result.value;
+}
+
+function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, notices }) {
   const { quota, out, idleSince } = selectSupervisorEvents(panel, snap, old, now, { mode });
-  const visible = new Set(out.map((x) => x.key));
-  const seen = (old.seen ?? []).filter((k) => visible.has(k));
-  const { items, due, alerts, retired } = mode === "autopilot"
-    ? reconcileSupervisorEvents(out, old.items ?? {}, now)
-    : { items: {}, due: [], alerts: [], retired: [] };
+  // Retirement follows the widest selection, so a copilot tick keeps the entries (and acks) of events only autopilot selects.
+  const live = mode === "autopilot" ? null : new Set(selectSupervisorEvents(panel, snap, old, now, { mode: "autopilot" }).out.map((x) => x.key));
+  const { ledger, due, alerts, retired } = reconcileSupervisorEvents(out, ledgerOf(old, now), now, { live });
   for (const r of retired) st.events.append({ kind: "supervisor.retired", key: r.key, eventKind: r.kind }, now);
 
   const escalated = [];
   if (mode === "autopilot") {
     for (const event of alerts) {
-      const item = items[event.key];
+      const item = ledger[event.key];
       if (!item || now - (item.lastAlert ?? 0) < ALERT_COOLDOWN_MS) continue;
       item.lastAlert = now;
-      const busyWait = !item.attempts;
+      const busyWait = !item.deliveries.length;
       if (busyWait) item.undeliveredAlerted = true;
       else item.alerted = true;
       const ref = event.fact?.pr ? `PR #${event.fact.pr}` : event.fact?.issue ? `#${event.fact.issue}` : event.msg;
       const what = event.kind === "review" ? "PR review" : "permission request";
       const why = busyWait ? "has been waiting while the supervisor was busy" : "is still pending after supervisor retries";
-      sendNotify(engine.config, `${engine.repo}: supervisor could not finish ${what}`, `${ref} ${why}; check Paseo.`);
+      notices.push([`${engine.repo}: supervisor could not finish ${what}`, `${ref} ${why}; check Paseo.`]);
       st.events.append({ kind: "supervisor.escalate", key: event.key, eventKind: event.kind, ref: event.fact ?? null, reason: busyWait ? "busy" : "retries" }, now);
       escalated.push(event.key);
     }
   }
 
   const dueSet = new Set(due);
-  const fresh = out.filter((x) => (items[x.key] ? dueSet.has(x) : !seen.includes(x.key)));
+  const fresh = out.filter((x) => dueSet.has(x));
 
   const reverified = { ...(old.reverified ?? {}) };
   const queuedReverify = [];
@@ -408,18 +487,17 @@ export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now
   // Keep `old.quota` on disk until `commitSupervisorDelivery` succeeds when a fresh quota transition is pending, so a
   // busy or quota-paused supervisor agent never loses the transition before it is delivered.
   const hasFreshQuota = fresh.some((x) => x.kind === "quota");
-  const persisted = { quota: hasFreshQuota ? (old.quota ?? { mode: "active", until: 0 }) : quota, idleSince, items, seen, reverified };
-  doc.set(persisted);
-  return { state: { ...persisted, pendingQuota: quota }, fresh, escalated, queuedReverify };
+  const persisted = { quota: hasFreshQuota ? (old.quota ?? { mode: "active", until: 0 }) : quota, idleSince, ledger, reverified };
+  return { persisted, value: { state: { ...persisted, pendingQuota: quota }, fresh, escalated, queuedReverify } };
 }
 
-// Records that `fresh` events were delivered to the supervisor agent.
+// Records that `fresh` events were delivered to the supervisor agent. It starts from the document as it is now, so an ack
+// written while the delivery was in flight stays.
 export function commitSupervisorDelivery(engine, state, fresh, now = engine.now()) {
-  const items = structuredClone(state.items ?? {});
-  markEventsDelivered(items, fresh, now);
-  const seen = [...(state.seen ?? []), ...fresh.filter((x) => !items[x.key]).map((x) => x.key)];
-  const { pendingQuota, ...rest } = state;
-  const next = { ...rest, quota: pendingQuota ?? rest.quota, items, seen };
-  engineState(engine).doc("supervisor").set(next);
-  return next;
+  return engineState(engine).doc("supervisor").update((cur) => {
+    const ledger = structuredClone(ledgerOf(cur ?? state, now));
+    markEventsDelivered(ledger, fresh, now);
+    const { pendingQuota } = state;
+    return { ...(cur ?? state), quota: pendingQuota ?? cur?.quota ?? state.quota, ledger };
+  });
 }
