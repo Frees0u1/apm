@@ -80,11 +80,11 @@ An implementer hands a PR to the maintainer. The verifier then checks the handov
 
 - Run `apm-flow doctor`. The `checks.resolve` and `checks.ci` lines show checks that do not run locally or in CI.
 - Run `apm-flow artifacts <pr>` and `apm-flow corrections <pr>` on a PR.
-- Measure the handover failures: `node scripts/context-experiment.mjs handover --since YYYY-MM-DD` (section 5).
+- Measure the handover failures: `apm-flow stats --quality` reads the verifier fail reasons from GitHub (section 5).
 
 ## 5. Operations
 
-**Concurrency.** `dispatch.capacity` sets how many agents of each role run at once. `dispatch.maxOpenIssues` limits the issues that hold a bound implementer. More implementers raise the number of overlapping changes, and so the number of conflicts. Raise the limits in steps. Compare the `sync-main` count before and after each step.
+**Concurrency.** `dispatch.capacity` sets how many agents of each role run at once. `dispatch.maxOpenIssues` limits the issues that hold a bound implementer. More implementers raise the number of overlapping changes, and so the number of conflicts. Raise the limits in steps. Compare the `sync-main` count before and after each step. Run `apm-flow stats --flow --since <date>` to get that count.
 
 **Manual and Backlog.** The `Manual` label stops automatic dispatch, verification and merge for an issue. Use it for work that you do by hand, or the engine can do the same work twice. The `Backlog` label marks work that the engine may schedule later. Use it for work that is not urgent ([workflow/spec/labels.md](../workflow/spec/labels.md)).
 
@@ -95,12 +95,13 @@ An implementer hands a PR to the maintainer. The verifier then checks the handov
 ```sh
 node scripts/context-experiment.mjs init PROFILE FROM TO SINCE
 node scripts/context-experiment.mjs report
-node scripts/context-experiment.mjs handover --since YYYY-MM-DD --json
 ```
+
+The `handover` report compares experiment arms. It has data only when `handoverPreflight` or `promptLayoutExperiment` is on. Both keys default to off. Without them, use `apm-flow stats --quality` for verifier fail reasons and `apm-flow stats --flow` for turns by kind ([running-agents.md](running-agents.md#flow-metrics)).
 
 For the options, see [development.md](development.md#measuring-claude-implementer-context-costs) and [workflow/spec/context-experiment.md](../workflow/spec/context-experiment.md).
 
-**Find the hot spots.** A high share of PRs with a `sync-main` turn points to the hot spots in sections 1 and 2. Count the turns in the engine run records on your machine.
+**Find the hot spots.** A high share of PRs with a `sync-main` turn points to the hot spots in sections 1 and 2. Run `apm-flow stats --flow --since <date>`. It reports implementer turns by kind for each PR, including `sync-main`.
 
 ## 6. Self-check list
 
@@ -108,11 +109,11 @@ For the options, see [development.md](development.md#measuring-claude-implemente
 |---|---|---|
 | 1 | Is any file longer than your limit? | `git ls-files \| xargs wc -l \| sort -rn \| head -20` |
 | 2 | Does one file change in most PRs? | `git log --since="30 days ago" --name-only --pretty=format: \| sort \| uniq -c \| sort -rn \| head -20` |
-| 3 | Is a complexity rule active? | `npx eslint --rule '{"complexity":["warn",15]}' .` |
+| 3 | Which functions exceed a complexity of 15? | `npx eslint --rule '{"complexity":["warn",15]}' .` |
 | 4 | Does one doc page change in many PRs? | `git log --since="30 days ago" --name-only --pretty=format: -- docs \| sort \| uniq -c \| sort -rn \| head -10` |
 | 5 | How often do the instruction files change? | `git log --since="30 days ago" --oneline -- AGENTS.md CLAUDE.md` |
 | 6 | Do the `checks` run locally and in CI? | `apm-flow doctor` (`checks.resolve`, `checks.ci`) |
-| 7 | Does `commands.setup` have a value? | `apm-flow config` and `apm-flow doctor` (`deps`) |
+| 7 | Does `commands.setup` have a value? | `apm-flow config` (look for `commands.setup`) |
 | 8 | Does a PR lack artifacts or corrections rows? | `apm-flow artifacts <pr>` and `apm-flow corrections <pr>` |
-| 9 | How many handovers fail? | `node scripts/context-experiment.mjs handover --since YYYY-MM-DD` |
-| 10 | Are the concurrency limits right for your conflict rate? | `dispatch.capacity` and `dispatch.maxOpenIssues` in `apm-flow config`, against the `sync-main` count |
+| 9 | Why do verifier runs fail? | `apm-flow stats --quality` |
+| 10 | Are the concurrency limits right for your conflict rate? | `dispatch.capacity` and `dispatch.maxOpenIssues` in `apm-flow config`, against the `sync-main` count from `apm-flow stats --flow --since <date>` |
