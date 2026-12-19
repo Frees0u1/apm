@@ -20,7 +20,7 @@ import { readStalls } from "./stalls.mjs";
 import { readNarrative, readOutbox, readWatch, reportRates } from "./watch.mjs";
 import { pendingReviewJobs } from "./delivery.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
-import { activeByRole, isActive, listRuns, ownsTarget } from "./runs.mjs";
+import { activeByRole, holdsSlot, isActive, listRuns, ownsTarget } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
 import { bindingRunId } from "./permissions.mjs";
 import { paseoProviderId } from "./models.mjs";
@@ -47,9 +47,19 @@ export const EXPIRED_SHOWN_MS = 10 * 60_000;
 const CAPACITY_ROLES = ["implementer", "verifier", "reviewer"];
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
+// The title of the issue or PR a run works on (from the snapshot; null without one). An implementer works on the issue,
+// other roles on the PR.
+const runTitle = (snap, r) => {
+  const issue = snap?.issues?.find((i) => i.number === r.ref?.issue)?.title;
+  const pr = snap?.prs?.find((p) => p.number === r.ref?.pr)?.title;
+  return (r.role === "implementer" ? issue || pr : pr || issue) || null;
+};
+
 // A run waiting for quota lists where the maintainer could hand it off (the run sheet's Hand off).
-export const slimRun = (r, engine) => ({
+// title: the work's title from the snapshot. slot: true when the run holds a role capacity slot (the same predicate as the capacity count).
+export const slimRun = (r, engine, snap = null) => ({
   run: r.run, role: r.role, phase: r.phase, ref: r.ref, state: r.state, attempt: r.attempt ?? 1, provider: r.provider, model: r.model,
+  title: runTitle(snap, r), slot: holdsSlot(r),
   startedBy: r.startedBy ?? null, times: r.times, note: r.note ?? null, agentId: r.backend?.agentId ?? null,
   targetHead: r.targetHead ?? null,
   reconciliation: r.reconciliation ?? null,
@@ -336,7 +346,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     noVerdict,
     toApprove,
     mergeQueue: queue ? { ...queue, merged: recentMerges(state, now) } : null,
-    runs: shownRuns.map((r) => slimRun(r, { config, dir, now: () => now })),
+    runs: shownRuns.map((r) => slimRun(r, { config, dir, now: () => now }, snap)),
     // Raw times (epoch ms) of the issues opened and the PRs merged in the last LOCAL_DAY_MS: the board's sidebar counts "today"
     // in the client's own time zone, so the engine keeps no time-zone logic.
     day: {

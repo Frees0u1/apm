@@ -50,6 +50,8 @@ export type Denial = z.infer<typeof denialSchema>;
 export const runRowSchema = z.object({
   run: z.string(), role: z.string(), phase: z.string().nullable().optional(), ref, state: z.string(), attempt: z.number(),
   provider: z.string().nullable(), model: z.string().nullable(),
+  // The title of the issue or PR the run works on, and whether the run holds a capacity slot (older engines send neither).
+  title: z.string().nullable().optional(), slot: z.boolean().optional(),
   startedBy: z.object({ kind: z.string(), cause: z.string().nullable().optional(), by: z.string().optional() }).passthrough().nullable(),
   times: z.record(z.string(), z.string().nullable()), note: z.string().nullable(), agentId: z.string().nullable(),
   result: z.object({ status: z.string().nullable(), summary: z.string().nullable() }).nullable(),
@@ -543,6 +545,18 @@ export function filterRuns(runs: RunRow[], f: RunFilter): RunRow[] {
   if (f === "all") return runs;
   if (f === "attention") return runs.filter(needsAttention);
   return runs.filter((r) => ACTIVE.includes(r.state) || needsAttention(r));
+}
+// The slot cells of the Runs panel (docs/design.md 9.3.1): per capacity role, the runs that hold a slot, oldest first
+// (so a cell keeps its place while others come and go), and how many of them are past `max`. The engine says which runs
+// hold a slot (`slot`); a row without it (an older engine) counts when the Active filter would show it.
+export type RoleSlots = { role: string; max: number; filled: RunRow[]; over: number };
+export function runSlots(capacity: { role: string; max: number }[], runs: RunRow[]): RoleSlots[] {
+  const holds = (r: RunRow) => r.slot ?? filterRuns([r], "active").length > 0;
+  const started = (r: RunRow) => r.times.started ?? r.times.admitted ?? "";
+  return capacity.map(({ role, max }) => {
+    const filled = runs.filter((r) => r.role === role && holds(r)).sort((a, b) => started(a).localeCompare(started(b)) || a.run.localeCompare(b.run));
+    return { role, max, filled, over: Math.max(0, filled.length - max) };
+  });
 }
 // The state pill: word plus icon. family: a client/tint.ts state family name; outline: a status token
 // drawn as a 1px outline and text; neither: muted.

@@ -6,7 +6,7 @@ import { createApm, inboxCount, LAST_READ_MAX_MS, partOf, refusalOf, sidebarHand
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
-  canCancel, capacityOverride, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
+  canCancel, capacityOverride, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, sourceBadge,
   decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergePanelRows, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -1149,4 +1149,27 @@ test("watchSidebar: pushes the last reads at once when every repository has one,
   await settle();
   assert.equal(got2.length, 1);
   ctl2.abort();
+});
+
+test("runSlots: free, filled and over-capacity slots, from the engine's slot flag", () => {
+  const a = run({ run: "a", slot: true, times: { admitted: iso(3000), started: iso(3000) } });
+  const b = run({ run: "b", slot: true, times: { admitted: iso(2000), started: iso(2000) } });
+  const plainWait = run({ run: "c", state: "waiting", slot: false });
+  const other = run({ run: "d", role: "verifier", slot: true });
+  const [impl, ver, rev] = runSlots([{ role: "implementer", max: 3 }, { role: "verifier", max: 1 }, { role: "reviewer", max: 2 }], [b, plainWait, a, other]);
+  assert.deepEqual(impl.filled.map((r) => r.run), ["a", "b"]); // oldest first, a plain wait holds none
+  assert.equal(impl.over, 0);
+  assert.equal(ver.filled.length, 1);
+  assert.deepEqual([rev.filled.length, rev.over], [0, 0]);
+  const over = runSlots([{ role: "implementer", max: 1 }], [a, b]);
+  assert.deepEqual([over[0].filled.length, over[0].over], [2, 1]);
+  // A row from an older engine has no slot flag: the Active filter decides.
+  const old = runSlots([{ role: "implementer", max: 2 }], [run({ run: "x", state: "running" }), run({ run: "y", state: "published" }), run({ run: "z", state: "failed", routed: { next: "none" } })]);
+  assert.equal(old[0].filled.length, 2);
+});
+
+test("run rows without title and slot still parse", () => {
+  const row = run();
+  assert.equal(runsFeedSchema.parse({ repo: "acme/widgets", runs: [row], error: null }).runs[0].slot, undefined);
+  assert.equal(runsFeedSchema.parse({ repo: "acme/widgets", runs: [{ ...row, title: null, slot: false }], error: null }).runs[0].slot, false);
 });
