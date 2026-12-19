@@ -157,6 +157,25 @@ test("a wait answer keeps the fact, and the card comes back after the window", (
   assert.deepEqual(s.open(), [["host-fault", "host-fault:paseo-transport"]], "held work has a card again");
 });
 
+test("a wait answer to an older card does not defer a newer fact", (t) => {
+  const s = setup(t);
+  for (const n of [1, 2, 3]) s.fail(n);
+  s.tickOnce();
+  const [card] = decisions.openDecisions(s.dir);
+  decisions.decide(s.dir, card.id, "wait", { by: "alice", now: T0 });
+  const answered = decisions.readDecision(s.dir, card.id);
+  s.advance(MIN);
+  noteGoodStart(s.engine, s.engine.now());
+  s.tickOnce();
+  s.advance(MIN);
+  for (const n of [4, 5, 6]) s.fail(n);
+  s.tickOnce();
+  applyDecision(s.engine, answered, { authorized: true, now: s.engine.now() });
+  const fact = s.engine.state.doc("host-health").get(null).facts["paseo-transport"];
+  assert.ok(fact.decision, "the newer fact keeps its open card");
+  assert.equal(fact.quietUntil, undefined);
+});
+
 test("a held stall is retried once by a clear: when it fails again, its own card opens", (t) => {
   const s = setup(t);
   for (const n of [1, 2, 3]) s.fail(n);

@@ -80,11 +80,12 @@ export function clearHostFault(engine, why, now = engine.now(), { force = false 
 }
 
 // The `wait` answer: the fact stays, and the card comes back after the window, so held work is never left with no card.
-export function deferHostFault(engine, now = engine.now()) {
+// `since` names the fact the answered card was about: an answer to an older card does not defer a newer fact.
+export function deferHostFault(engine, now = engine.now(), since = null) {
   const { windowMinutes } = transportFaultConfig(engine);
   engineState(engine).doc("host-health").update((doc) => {
     const fact = doc?.facts?.[TRANSPORT_FAULT];
-    if (!fact) return undefined;
+    if (!fact || (since && fact.since !== since)) return undefined;
     return { ...doc, facts: { ...doc.facts, [TRANSPORT_FAULT]: { ...fact, decision: null, quietUntil: iso(now + windowMinutes * 60000) } } };
   });
 }

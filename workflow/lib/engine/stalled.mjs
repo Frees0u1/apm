@@ -316,7 +316,7 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   // The Paseo connection fault: `retry` is the maintainer's (they reloaded the plugin by hand); the engine reloads nothing.
   if (d.kind === "host-fault") {
     if (opt !== "retry") {
-      deferHostFault(engine, now);
+      deferHostFault(engine, now, d.context?.since ?? null);
       return done(opt);
     }
     if (!authorized) return reject();

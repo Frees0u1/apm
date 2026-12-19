@@ -525,6 +525,19 @@ test("three failed starts leave the run failed and open one stalled card that li
   assert.equal(readStalls(filesState(dir))[0].cause, "paseo-transport");
 });
 
+test("a later error of another kind ends the run with no transport mark, so its stall has no host-fault cause", async (t) => {
+  const { dir, engine, advance, run } = await startingPlanner(t, ["Transport closed (code 1006)", "worktree is dirty"]);
+  await tick(engine);
+  advance(31_000);
+  await tick(engine);
+  const failed = runs.readRun(dir, run);
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.startRetries.length, 1, "the old connection error is the only entry");
+  assert.equal(failed.startFailedOn, undefined);
+  assert.deepEqual(filesState(dir).doc("host-health").get(null)?.failures ?? [], [], "not counted for the host fault");
+  assert.equal(readStalls(filesState(dir))[0].cause, undefined);
+});
+
 test("a last create whose reply was lost but made the agent is adopted, never failed beside a live agent (#1141 review)", async (t) => {
   const { dir, mem, engine, advance, run } = await startingPlanner(t, ["Transport closed (code 1006)", "websocket disconnected", "lost: Transport not connected"]);
   await tick(engine);
