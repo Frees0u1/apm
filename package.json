@@ -28,6 +28,7 @@
     "lint:skills": "node bin/apm-flow.mjs lint",
     "lint": "eslint .",
     "screenshots": "node scripts/screenshots/run.mjs",
+    "eva:snapshot": "node scripts/eva/snapshot.mjs",
     "trace": "node --experimental-strip-types scripts/trace/run.mjs",
     "policy-diff": "node scripts/policy-diff.mjs",
     "state-chart": "node scripts/state-chart.mjs"

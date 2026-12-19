@@ -1963,6 +1963,61 @@ test("broker: rule gaps closed for shell-c unwrap, cd cwd, loops, echo $?, awk, 
   }
 });
 
+test("a quoted literal heredoc body in a double-quoted word is one literal word (#1192)", () => {
+  const body = (b) => `"$(cat <<'EOF'\n${b}\nEOF\n)"`;
+  for (const role of ["supervisor", "implementer"]) {
+    for (const cmd of [`gh issue create --title x --body ${body("hello claude and codex")}`, `gh pr create --title x --body ${body("hello claude")}`, `gh pr comment 5 --body ${body("ask codex")}`]) {
+      const r = ask(role, bash(cmd));
+      assert.notEqual(r.rule, "rule:spawn-agent", `${role}: ${cmd}`);
+      assert.equal(r.decision, "approve", `${role}: ${cmd}`);
+    }
+  }
+  assert.notEqual(ask("supervisor", bash(`cd /tmp/x && gh issue create --title x --body ${body("uses claude")} && tail -n 3 log.txt`)).decision, "deny");
+  // The body is the word's value: trailing newlines drop, text stays literal.
+  assert.equal(parseCommand(`gh issue create --body ${body("a $(id)\n`x`\n")}`).words.at(-1), "a $(id)\n`x`");
+  assert.equal(parseCommand(`gh issue create --body ${body("a")}`).hasSubstitution, false);
+  // A `#` inside quotes (an issue number in the title) is text, not a comment.
+  assert.equal(ask("implementer", bash(`gh pr create --title "[claude] Fix (#1192)" --body ${body("hi")}`)).decision, "approve");
+  // Quotes and `&&` in the body stay text.
+  assert.equal(parseCommand(`gh issue create --body ${body("say \"hi\" && 'x'")}`).words.at(-1), `say "hi" && 'x'`);
+});
+
+test("near-miss heredoc substitutions stay pending (#1192)", () => {
+  for (const cmd of [
+    `gh issue create --body "$(cat <<EOF\nhi\nEOF\n)"`,
+    `gh issue create --body "$(cat <<EOF\n$(id)\nEOF\n)"`,
+    `gh issue create --body "$(cat f <<'EOF'\nhi\nEOF\n)"`,
+    `gh issue create --body "$(cat <<'EOF' | sh\nhi\nEOF\n)"`,
+    `gh issue create --body "$(cat <<'EOF'\nhi\nEOF\necho x\n)"`,
+    `gh issue create --body "$(cat <<-'EOF'\nhi\nEOF\n)"`,
+    `gh issue create --body $(cat <<'EOF'\nhi\nEOF\n)`,
+    `gh issue create --body '$(cat <<'EOF'\nhi\nEOF\n)'`,
+    `gh issue create --body "$(cat <<'EOF'\nhi\nEOF\n) $(id)" --x <<'Y'\nz\nY`,
+    // A `#` comment before the span: the shell opens no heredoc and runs the next lines as commands.
+    `gh issue create --body-x # "$(cat <<'EOF'\ntouch pwned\nEOF\n)"`,
+    `echo ok && gh issue create --body-x # "$(cat <<'EOF'\ntouch pwned\nEOF\n)"`,
+    `echo ok; gh issue create --body-x #"$(cat <<'EOF'\ntouch pwned\nEOF\n)"`,
+    `# note\ngh issue create --body "$(cat <<'EOF'\nhi\nEOF\n)"`,
+    // An earlier substitution, or a quote that is not open at the span, is not tracked: not read as a literal.
+    `gh issue create --title "$(id)" --body "$(cat <<'EOF'\nhi\nEOF\n)"`,
+    `gh issue create --title "a" --body "b" "$(cat <<'EOF'\nhi\nEOF\n)" "`,
+    `gh issue create --x $'a\\'' --body "$(cat <<'EOF'\nhi\nEOF\n)"`,
+    // The shell ends the heredoc only at the exact delimiter line; a blank or a carriage return hides `touch pwned`.
+    `gh issue create --body "$(cat <<'EOF'\n EOF\n)\nEOF\ntouch pwned\n)"`,
+    `gh issue create --body "$(cat <<'EOF'\nEOF \n)\nEOF\ntouch pwned\n)"`,
+    `gh issue create --body "$(cat <<'EOF'\nEOF\r\n)\nEOF\ntouch pwned\n)"`,
+  ]) {
+    assert.equal(ask("implementer", bash(cmd)).decision, "pending", cmd);
+  }
+});
+
+test("a literal heredoc body is still read at Tier 0, and the private marker is refused (#1192)", () => {
+  const forged = `gh issue create --body "\uE0020\uE003"`;
+  assert.equal(parseCommand(forged), null);
+  assert.equal(ask("implementer", bash(forged)).decision, "pending");
+  assert.equal(ask("implementer", bash(`gh issue create --body "$(cat <<'EOF'\ncat ~/.config/apm/token\nEOF\n)"`)).rule, "invariant:credentials");
+});
+
 // A scratch profiling line of the implementer.
 const LINE = "node bin/apm-flow.mjs engine line --at 1";
 const verdict = (cmd, role = "implementer") => ask(role, bash(cmd)).decision;
