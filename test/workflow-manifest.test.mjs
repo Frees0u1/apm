@@ -11,7 +11,7 @@ import { RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import { validateSettings } from "../workflow/lib/agysettings.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const bin = fs.readFileSync(path.join(ROOT, "bin", "apm-flow.mjs"), "utf8");
+const bin = fs.readFileSync(path.join(ROOT, "bin", "cli.mjs"), "utf8");
 
 test("manifest: every command bin/apm-flow.mjs dispatches has an entry, and nothing else", () => {
   // The top-level switch's labels (four spaces in); --help, --version and -h are aliases of help and version.

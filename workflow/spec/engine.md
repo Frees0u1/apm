@@ -400,6 +400,15 @@ The engine host ticks every repository of the board with one CLI and one plugin 
 - The tick reads the marker under the lease. A tick that began before the marker holds the lease until it ends. A tick that begins after the marker sees it.
 - `--wait` returns when no tick holds a lease in any of the directories. The command then writes the marker again, so the wait does not use up the window.
 - At `--timeout` (default 10 minutes, the tick timeout), the command removes the markers and exits 1. It changes nothing else.
+
+### Reinstall of the global copy
+
+A manual `npm i -g` does not set the marker. npm renames the old package folder to `<root>/.apm-<hash>`. Then npm extracts the new package into a new `<root>/apm` file by file, and deletes the renamed folder last. A CLI that starts in this window can load old and new files together.
+
+- **Kit guard** (`workflow/lib/kit-intact.mjs`). `bin/apm-flow.mjs` is a small entry file. Its only static import is the guard, which records the inode of the package folder and the retired sibling folders before any other module loads. The entry then loads the CLI (`bin/cli.mjs`) with a dynamic import. When that import fails, the entry prints `apm-flow: install in progress` and exits with code 75. No command has acted at that time. `assertKitIntact()` fails when a retired sibling exists, or when the inode changed. A failure prints the same marker and exits with code 75. The entry checks once before it runs a command. Every Paseo connect checks again after the backend connects and before the CLI answers a request. This covers `paseoOrFail`, and the connect of `engine permission`, `cancel` and `handoff`.
+- **One retry** (`runCli` in `server/engine-host.ts`). All callers use `runCli`: tick, broker, panel reads and writes, and `model --light`. `runCli` runs the same arguments once with the bundled copy only when the global copy exits with code 75 and the marker is in its stderr. No other signal counts. Text in stderr is never matched, because a command that wrote can print any text. A tick that printed its result, a timeout and any other error are never retried, so no write runs twice. The host logs each retry. A CLI path that `APM_ENGINE_CLI` or the caller names is never retried.
+- **Cost.** The bundled copy can be older, so its permission policy applies to that one pass. An older copy refuses a state directory with a newer version. It does not write to that directory.
+- A retired folder that npm left behind after a crash makes every global call fall back to the bundled copy. Remove the folder, or reinstall.
 - `engine quiesce --off` removes the markers.
 - A marker past its `until` has no effect. A crashed update therefore never leaves the engine stopped. `scripts/hot-update.mjs` also removes the marker on SIGINT and SIGTERM.
 - `engine status` shows an active marker.
