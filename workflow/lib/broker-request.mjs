@@ -16,36 +16,73 @@ const isPlain = (cmd) => {
 // What a request asks for: { kind: "command" | "edit" | "read" | "other", subject, command?, path? }. provider: the run's
 // provider id; its adapter names the tools it sends (providers/). A provider with no list of its own (opencode, muse, one
 // that exists only in a profile, none) is read by the union of every adapter's names.
+const FILE_KEYS = ["file_path", "path", "notebook_path", "Path", "TargetFile", "AbsolutePath", "DirectoryPath", "SearchPath", "SearchDirectory"];
+// The first value that is neither null nor undefined.
+const first = (...values) => values.find((v) => v != null);
+const pick = (input, keys) => first(...keys.map((k) => input[k])) ?? null;
+// The tool name and the first of its arguments that is set: the subject a grant pattern matches.
+const label = (tool, ...values) => `${tool} ${first(...values) ?? ""}`.trim();
+
+// ACP providers (CodeBuddy) send no input: the tool call is in Paseo's `detail` (name `execute`, detail shell, read,
+// edit or write).
+function fromDetail(detail, rawCommand, rawFile) {
+  if (detail.type === "shell" && typeof detail.command === "string" && rawCommand == null) {
+    return { kind: "command", command: detail.command.trim(), subject: detail.command.trim() };
+  }
+  if (["read", "edit", "write"].includes(detail.type) && detail.filePath && !rawFile) {
+    const kind = detail.type === "read" ? "read" : "edit";
+    return { kind, path: detail.filePath, subject: `${kind === "read" ? "Read" : "Edit"} ${detail.filePath}` };
+  }
+  return null;
+}
+
+// A command in the input of a tool that is not an editor (or is a named shell tool).
+function fromCommand(rawCommand, tool, tools) {
+  const command = Array.isArray(rawCommand) ? rawCommand.join(" ") : rawCommand;
+  if (typeof command !== "string" || !(tools.shell.includes(tool) || !tools.edit.includes(tool))) return null;
+  return { kind: "command", command: command.trim(), subject: command.trim() };
+}
+
+function fetchOrAgent({ tool, tools, input, detail }) {
+  if (tools.fetch.includes(tool)) {
+    const url = first(input.url, input.Url) ?? null;
+    const query = first(input.query, input.Query) ?? null;
+    return { kind: "fetch", url, query, subject: label(tool, url, query) };
+  }
+  const detailAgent = detail.type === "sub_agent";
+  if (!detailAgent && !tools.subagent.includes(tool)) return null;
+  const fromDetailType = detailAgent ? detail.subAgentType : undefined;
+  return {
+    kind: "sub_agent",
+    subAgentType: first(input.subagent_type, input.type, fromDetailType) ?? null,
+    subject: label(tool, input.subagent_type, input.description, fromDetailType),
+  };
+}
+
+function byTool(args) {
+  const { tool, tools, input, file } = args;
+  if (tools.edit.includes(tool)) return { kind: "edit", path: file, subject: label(tool, file) };
+  if (tools.read.includes(tool)) return { kind: "read", path: file, subject: label(tool, file, input.pattern) };
+  return fetchOrAgent(args);
+}
+
+// A skill load: `Skill <name>` keeps `Skill` as its first word, so an unlisted skill still waits as needs:tool/Skill.
+function byName(tool, input, request) {
+  if (tool === "Skill" && typeof input.skill === "string" && input.skill.trim()) return { kind: "skill", name: input.skill.trim(), subject: `Skill ${input.skill.trim()}` };
+  const mcp = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(tool) || /^mcp_([a-z0-9-]+)_(.+)$/i.exec(tool);
+  if (mcp) return { kind: "mcp", server: mcp[1], tool: mcp[2], input, subject: `mcp ${mcp[1]}/${mcp[2]}` };
+  return { kind: "other", subject: `${tool}${request.title ? `: ${request.title}` : ""}` };
+}
+
 export function normalize(request = {}, provider = null) {
   const tools = toolsFor(provider);
   const tool = String(request.name || "");
   const input = request.input || {};
   if (request.kind && request.kind !== "tool") return { kind: "other", subject: `${request.kind}: ${request.title || tool}` };
-  // ACP providers (CodeBuddy) send no input: the tool call is in Paseo's `detail` (name `execute`, detail shell, read,
-  // edit or write).
   const detail = request.detail || {};
-  const rawCommand = input.command ?? input.CommandLine;
-  const rawFile = input.file_path ?? input.path ?? input.notebook_path ?? input.Path ?? input.TargetFile ?? input.AbsolutePath ?? input.DirectoryPath ?? input.SearchPath ?? input.SearchDirectory ?? null;
-  if (detail.type === "shell" && typeof detail.command === "string" && rawCommand == null) return { kind: "command", command: detail.command.trim(), subject: detail.command.trim() };
-  if (["read", "edit", "write"].includes(detail.type) && detail.filePath && !rawFile) {
-    const kind = detail.type === "read" ? "read" : "edit";
-    return { kind, path: detail.filePath, subject: `${kind === "read" ? "Read" : "Edit"} ${detail.filePath}` };
-  }
-  const command = typeof rawCommand === "string" ? rawCommand : Array.isArray(rawCommand) ? rawCommand.join(" ") : null;
-  if (command != null && (tools.shell.includes(tool) || !tools.edit.includes(tool))) return { kind: "command", command: command.trim(), subject: command.trim() };
-  const file = rawFile;
-  if (tools.edit.includes(tool)) return { kind: "edit", path: file, subject: `${tool} ${file ?? ""}`.trim() };
-  if (tools.read.includes(tool)) return { kind: "read", path: file, subject: `${tool} ${file ?? input.pattern ?? ""}`.trim() };
-  const url = input.url ?? input.Url ?? null;
-  const query = input.query ?? input.Query ?? null;
-  if (tools.fetch.includes(tool)) return { kind: "fetch", url, query, subject: `${tool} ${url ?? query ?? ""}`.trim() };
-  if (detail.type === "sub_agent") return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? detail.subAgentType ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? detail.subAgentType ?? ""}`.trim() };
-  if (tools.subagent.includes(tool)) return { kind: "sub_agent", subAgentType: input.subagent_type ?? input.type ?? null, subject: `${tool} ${input.subagent_type ?? input.description ?? ""}`.trim() };
-  // A skill load: `Skill <name>` keeps `Skill` as its first word, so an unlisted skill still waits as needs:tool/Skill.
-  if (tool === "Skill" && typeof input.skill === "string" && input.skill.trim()) return { kind: "skill", name: input.skill.trim(), subject: `Skill ${input.skill.trim()}` };
-  const mcp = /^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/.exec(tool) || /^mcp_([a-z0-9-]+)_(.+)$/i.exec(tool);
-  if (mcp) return { kind: "mcp", server: mcp[1], tool: mcp[2], input, subject: `mcp ${mcp[1]}/${mcp[2]}` };
-  return { kind: "other", subject: `${tool}${request.title ? `: ${request.title}` : ""}` };
+  const rawCommand = pick(input, ["command", "CommandLine"]);
+  const file = pick(input, FILE_KEYS);
+  return fromDetail(detail, rawCommand, file) ?? fromCommand(rawCommand, tool, tools) ?? byTool({ tool, tools, input, detail, file }) ?? byName(tool, input, request);
 }
 // Whether a grant covers the request (grants are command globs; an edit or read is matched as "<Tool> <path>"). A glob's
 // `*` would span `&&`, `;`, `|` and `$(`, so a command that joins or hides commands is covered only by a grant for

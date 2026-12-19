@@ -133,84 +133,111 @@ const takesPaths = (p) => PATH_PROGRAM.test(path.basename(p.words[0] ?? ""));
 const REF = /\$\{(\w+)\}|\$(\w+)(?![A-Za-z0-9_])/g;
 const PROC_ITEM = "proc-sub";
 // What an all-read substitution stands for: { path } or {} (opaque).
-function subValue(inner, ctx) {
-  const [first] = inner.parts;
-  const args = (first?.words ?? []).slice(1);
-  const plain = args.filter((w) => !w.startsWith("-"));
-  if (inner.extras.length || !first || first.redirects.length) return {};
-  if (inner.tree.kind === "simple" && /^(?:basename|dirname)$/.test(first.words[0]) && !args.some((w) => w.startsWith("-"))) {
-    const base = first.words[0] === "basename";
-    if (plain.length < 1 || plain.length > (base ? 2 : 1) || !treePath(plain[0], ctx) || (plain[1] != null && (plain[1].includes("/") || expands(plain[1])))) return {};
-    return { path: base ? path.basename(plain[0], plain[1]) : path.dirname(plain[0]) };
-  }
+// `basename` or `dirname` of one worktree path (basename may take a suffix to cut).
+function nameValue(base, plain, ctx) {
+  if (plain.length < 1 || plain.length > (base ? 2 : 1) || !treePath(plain[0], ctx)) return {};
+  if (plain[1] != null && (plain[1].includes("/") || expands(plain[1]))) return {};
+  return { path: base ? path.basename(plain[0], plain[1]) : path.dirname(plain[0]) };
+}
+// The only filter after `ls`: `head -1`, whose line starts at the start of a listed path (`tail` or `grep` can pick the
+// end of a file name that holds a newline).
+const headOnly = (rest) => rest.length === 0 || (rest.length === 1 && rest[0].words[0] === "head" && !rest[0].redirects.length && /^(?:-1|-n 1)$/.test(rest[0].words.slice(1).join(" ")));
+function lsValue(inner, first, args, plain, ctx) {
   if (inner.tree.kind === "list" || (inner.tree.kind === "pipeline" && inner.tree.ops.some((o) => o !== "|"))) return {};
   // Only `ls -d` prints the path words themselves (without it the names are relative to the listed directory), and only
   // options that keep each line the path alone: -l, -n, -o, -g print `name -> target` for a symlink.
   const opts = args.filter((w) => w.startsWith("-"));
   if (first.words[0] !== "ls" || !plain.length || !opts.some((w) => w.includes("d")) || !optionless(opts, /^-[dtr1Scu]+$/) || !plain.every((w) => treePath(w, ctx))) return {};
-  // The only filter: `head -1`, whose line starts at the start of a listed path (`tail` or `grep` can pick the end of a
-  // file name that holds a newline).
-  const rest = inner.parts.slice(1);
-  if (rest.length > 1 || (rest.length === 1 && !(rest[0].words[0] === "head" && !rest[0].redirects.length && /^(?:-1|-n 1)$/.test(rest[0].words.slice(1).join(" "))))) return {};
-  return { path: plain[0] };
+  return headOnly(inner.parts.slice(1)) ? { path: plain[0] } : {};
+}
+function subValue(inner, ctx) {
+  const [first] = inner.parts;
+  if (inner.extras.length || !first || first.redirects.length) return {};
+  const args = first.words.slice(1);
+  const plain = args.filter((w) => !w.startsWith("-"));
+  if (inner.tree.kind === "simple" && /^(?:basename|dirname)$/.test(first.words[0]) && !args.some((w) => w.startsWith("-"))) {
+    return nameValue(first.words[0] === "basename", plain, ctx);
+  }
+  return lsValue(inner, first, args, plain, ctx);
 }
 
 // A part with its substitutions and known variables resolved. extras collects the inner commands; scope the variables
 // holding a worktree path.
+// What each substitution of a part stands for: { path }, {} (opaque) or null (unsafe). Its inner commands go to extras.
+function subValues(part, ctx, scope, extras, depth) {
+  return part.subs.map(({ text, proc }) => {
+    const inner = depth < 3 ? prepare(text, ctx, scope, depth + 1) : null;
+    if (!inner) { extras.push({ kind: "simple", words: text.split(/\s+/), env: [], redirects: [], hasSubstitution: true, hasBrace: false, subs: [], subsReadable: false, qrefs: {} }); return null; }
+    extras.push(...inner.parts, ...inner.extras);
+    const all = [...inner.parts, ...inner.extras];
+    // A `<(..)` stands for a file in the worktree whatever it runs: the outer command reads a file there. Every inner
+    // command is a unit of its own (extras), so a write, a network call or an outside path in it is judged as such.
+    if (proc) return ctx.worktree ? { path: path.join(ctx.worktree, PROC_ITEM) } : null;
+    if (all.every((x) => isReadPart(x, ctx))) return subValue(inner, ctx);
+    // With gh reads inside: an opaque value, never a path (subValue is not asked), so it settles only an echo word or an assignment value.
+    return all.every((x) => isReadOrGhPart(x, ctx)) ? {} : null;
+  });
+}
+
+// Whether the substitution `sub` (value `value`) is safe where it stands: in an assignment value (never word-split) any
+// read; in a word of `echo`/`printf` (text only) any read; in a word of a program that takes paths, a worktree path
+// inside double quotes (unquoted, the output is split into words).
+function subSafe(part, sub, value, inWord) {
+  if (!value) return false;
+  if (!inWord || /^(?:echo|printf)$/.test(part.words[0] ?? "")) return true;
+  if (!takesPaths(part) || !value.path) return false;
+  return Boolean(sub.quoted || (sub.proc && !/^(?:node|python3?)$/.test(path.basename(part.words[0]))));
+}
+
+// The part with each substitution written out: by what it stands for when that is safe where it stands, else as the
+// shell line wrote it.
+function placeSubs(part, values) {
+  const at = (n) => part.subs.findIndex((x) => x.n === Number(n));
+  // A part that stays unsafe shows the substitution's text again, as the shell line wrote it.
+  const text = (s) => s.replace(MARK, (m, n) => `${part.subs[at(n)]?.proc ? "<" : "$"}(${part.subs[at(n)]?.text ?? ""})`);
+  const inWords = new Set(part.words.flatMap((w) => [...w.matchAll(MARK)].map((m) => at(m[1]))));
+  const safe = part.subsReadable && part.subs.every((sub, i) => subSafe(part, sub, values[i], inWords.has(i)));
+  if (!safe) return { ...part, words: part.words.map(text), env: part.env.map((e) => ({ ...e, value: text(e.value) })) };
+  const fill = (s) => s.replace(MARK, (m, n) => values[at(n)]?.path ?? m);
+  return { ...part, hasSubstitution: false, words: part.words.map(fill), env: part.env.map((e) => ({ ...e, value: fill(e.value) })) };
+}
+
+// A variable stands for its path in an assignment value, and in a word only when the program takes paths and every
+// reference is in double quotes (unquoted: split, globbed) or its value is a plain one without such characters.
+function withScope(p, part, scope) {
+  const seen = {};
+  for (const w of p.words.slice(1)) for (const m of w.matchAll(REF)) seen[m[1] ?? m[2]] = (seen[m[1] ?? m[2]] ?? 0) + 1;
+  // A plain assignment's value is written in only for a `$name` the shell expands (not single-quoted or escaped).
+  const inWord = (m, a, b, off, str) => {
+    const n = a ?? b;
+    const quoted = part.qrefs[n] ?? 0;
+    const ok = scope.has(`plain:${n}`) ? seen[n] === quoted + (part.urefs[n] ?? 0) && (seen[n] === quoted || looseSafe(scope.get(n))) : seen[n] === quoted;
+    return takesPaths(p) && ok && !(b && zshSuffix(str, off + m.length)) ? scope.get(n) ?? m : m;
+  };
+  return { ...p, words: p.words.map((w, i) => (i ? w.replace(REF, inWord) : w)), env: p.env.map((e) => ({ ...e, value: e.value.replace(REF, (m, a, b) => (scope.has(`plain:${a ?? b}`) ? m : scope.get(a ?? b) ?? m)) })) };
+}
+
+// Whether the part only assigns the values of substitutions that run nothing but reads.
+const assignsOnly = (p, part) => !p.words.length && p.env.length > 0 && part.subs.length > 0 && !p.hasSubstitution && !p.redirects.length && p.env.every((e) => !expands(e.value.replace(MARK, "")));
+
+// A variable set in front of the part is dropped from the scope, or kept when it holds a worktree path.
+function trackEnv(p, part, scope, free) {
+  for (const e of p.env) {
+    scope.delete(`plain:${e.name}`);
+    if (p.assignOnly && part.subs.length && !/[\s"'`$]/.test(e.value) && e.value && free(e.name)) scope.set(e.name, e.value);
+    else scope.delete(e.name);
+  }
+}
+
 function resolve(part, ctx, scope, extras, depth, vars, free, plain) {
-  let p = part;
-  if (part.subs.length) {
-    const values = part.subs.map(({ text, proc }) => {
-      const inner = depth < 3 ? prepare(text, ctx, scope, depth + 1) : null;
-      if (!inner) { extras.push({ kind: "simple", words: text.split(/\s+/), env: [], redirects: [], hasSubstitution: true, hasBrace: false, subs: [], subsReadable: false, qrefs: {} }); return null; }
-      extras.push(...inner.parts, ...inner.extras);
-      const all = [...inner.parts, ...inner.extras];
-      // A `<(..)` stands for a file in the worktree whatever it runs: the outer command reads a file there. Every inner
-      // command is a unit of its own (extras), so a write, a network call or an outside path in it is judged as such.
-      if (proc) return ctx.worktree ? { path: path.join(ctx.worktree, PROC_ITEM) } : null;
-      if (all.every((x) => isReadPart(x, ctx))) return subValue(inner, ctx);
-      // With gh reads inside: an opaque value, never a path (subValue is not asked), so it settles only an echo word or an assignment value.
-      return all.every((x) => isReadOrGhPart(x, ctx)) ? {} : null;
-    });
-    const at = (n) => part.subs.findIndex((x) => x.n === Number(n));
-    // A part that stays unsafe shows the substitution's text again, as the shell line wrote it.
-    const text = (s) => s.replace(MARK, (m, n) => `${part.subs[at(n)]?.proc ? "<" : "$"}(${part.subs[at(n)]?.text ?? ""})`);
-    // The part is settled by what the substitutions stand for only when that is safe in the place they stand: in an
-    // assignment value (never word-split) any read; in a word of `echo`/`printf` (text only) any read; in a word of a
-    // program that takes paths, a worktree path inside double quotes (unquoted, the output is split into words).
-    const inWords = new Set(part.words.flatMap((w) => [...w.matchAll(MARK)].map((m) => at(m[1]))));
-    const textOnly = /^(?:echo|printf)$/.test(part.words[0] ?? "");
-    const safe = part.subsReadable && part.subs.every((sub, i) => values[i] && (!inWords.has(i) || textOnly || (takesPaths(part) && values[i].path && (sub.quoted || (sub.proc && !/^(?:node|python3?)$/.test(path.basename(part.words[0])))))));
-    if (safe) {
-      const fill = (s) => s.replace(MARK, (m, n) => values[at(n)]?.path ?? m);
-      p = { ...part, hasSubstitution: false, words: part.words.map(fill), env: part.env.map((e) => ({ ...e, value: fill(e.value) })) };
-    } else p ={ ...part, words: part.words.map(text), env: part.env.map((e) => ({ ...e, value: text(e.value) })) };
-  }
+  let p = part.subs.length ? placeSubs(part, subValues(part, ctx, scope, extras, depth)) : part;
   const bare = vars && plain.follow && bareAssignment(part);
-  if (!p.hasSubstitution && !part.subs.length && !scope.size && !bare && !plain.names.size) return p;
-  if (vars && scope.size) {
-    // A variable stands for its path in an assignment value, and in a word only when the program takes paths and every
-    // reference is in double quotes (unquoted: split, globbed) or its value is a plain one without such characters.
-    const seen = {};
-    for (const w of p.words.slice(1)) for (const m of w.matchAll(REF)) seen[m[1] ?? m[2]] = (seen[m[1] ?? m[2]] ?? 0) + 1;
-    // A plain assignment's value is written in only for a `$name` the shell expands (not single-quoted or escaped).
-    const inWord = (m, a, b, off, str) => {
-      const n = a ?? b;
-      const quoted = part.qrefs[n] ?? 0;
-      const ok = scope.has(`plain:${n}`) ? seen[n] === quoted + (part.urefs[n] ?? 0) && (seen[n] === quoted || looseSafe(scope.get(n))) : seen[n] === quoted;
-      return takesPaths(p) && ok && !(b && zshSuffix(str, off + m.length)) ? scope.get(n) ?? m : m;
-    };
-    p = { ...p, words: p.words.map((w, i) => (i ? w.replace(REF, inWord) : w)), env: p.env.map((e) => ({ ...e, value: e.value.replace(REF, (m, a, b) => (scope.has(`plain:${a ?? b}`) ? m : scope.get(a ?? b) ?? m)) })) };
-  }
-  if (!p.words.length && p.env.length && part.subs.length && !p.hasSubstitution && !p.redirects.length && p.env.every((e) => !expands(e.value.replace(MARK, "")))) p = { ...p, assignOnly: true };
+  const untouched = !p.hasSubstitution && !part.subs.length && !scope.size && !bare && !plain.names.size;
+  if (untouched) return p;
+  if (vars && scope.size) p = withScope(p, part, scope);
+  if (assignsOnly(p, part)) p = { ...p, assignOnly: true };
   if (bare) return followPlain(part, p, ctx, scope, (n) => free(n) && plain.counts.get(n) === 1);
-  if (vars) {
-    for (const e of p.env) {
-      scope.delete(`plain:${e.name}`);
-      if (p.assignOnly && part.subs.length && !/[\s"'`$]/.test(e.value) && e.value && free(e.name)) scope.set(e.name, e.value);
-      else scope.delete(e.name);
-    }
-  }
+  if (vars) trackEnv(p, part, scope, free);
   return plain.names.size ? unresolved(p, plain.names) : p;
 }
 
@@ -233,38 +260,47 @@ function listsTreePaths(p, ctx) {
     (LISTS_PATHS.test(w[0]) && opts.some((x) => /^-[A-Za-z]*l[A-Za-z]*$/.test(x) || x === "--files-with-matches" || (w[0] === "rg" && x === "--files")));
   return lists && pathWords(w.join(" "), w).every((x) => treePath(x, ctx));
 }
-function xargsScript(top, ctx, depth) {
-  if (depth >= 3 || top.length !== 2) return null;
-  const [producer, x] = top;
-  if (x.words[0] !== "xargs" || x.env.length || x.redirects.length || x.hasSubstitution || x.hasBrace || x.subs.length) return null;
-  if (!listsTreePaths(producer, ctx)) return null;
+// An `xargs` stage with no variable, redirect or substitution of its own.
+const plainXargs = (x) => x.words[0] === "xargs" && !x.env.length && !x.redirects.length && !x.hasSubstitution && !x.hasBrace && !x.subs.length;
+// The options of `xargs` up to the shell word: the replace string (null for none) and the index of the shell word.
+function xargsOptions(words) {
   let repl = null;
   let i = 1;
-  for (; i < x.words.length; i++) {
-    const w = x.words[i];
-    if (w === "-I" && x.words[i + 1] != null) repl = x.words[++i];
+  for (; i < words.length; i++) {
+    const w = words[i];
+    if (w === "-I" && words[i + 1] != null) repl = words[++i];
     else if (/^-I./.test(w)) repl = w.slice(2);
     else if (w === "--replace") repl = "{}";
     else if (w.startsWith("--replace=")) repl = w.slice(10);
     else if (w === "-r" || w === "--no-run-if-empty") continue;
     else break;
   }
+  return { repl, i };
+}
+// The script with its placeholder replaced by the item name, or null when the form is not one the broker reads.
+function scriptText(script, repl, rest) {
+  if (repl != null) {
+    if (!/^[^\s'"$`\\]+$/.test(repl) || rest.length) return null;
+    return script.split(repl).join(XARGS_ITEM);
+  }
+  // `sh -c '<script>' name`: the paths arrive as $1…, so every reference must sit in double quotes.
+  if (rest.length !== 1 || !/^[\w.-]+$/.test(rest[0])) return null;
+  const ref = /\$(?:\{[1-9@*]\}|[1-9@*])/g;
+  if ([...script.matchAll(ref)].some((m) => !inDoubleQuotes(script, m.index))) return null;
+  return script.replace(ref, XARGS_ITEM);
+}
+function xargsScript(top, ctx, depth) {
+  if (depth >= 3 || top.length !== 2) return null;
+  const [producer, x] = top;
+  if (!plainXargs(x) || !listsTreePaths(producer, ctx)) return null;
+  const { repl, i } = xargsOptions(x.words);
   const [shell, dashC, script, ...rest] = x.words.slice(i);
   if (!/^(?:sh|bash)$/.test(shell ?? "") || dashC !== "-c" || script == null) return null;
   // The script must be one single-quoted word, nothing unquoted next to it: a double-quoted one is expanded by the shell
   // before xargs runs it, and an unquoted part (`'cat '*`) is globbed into file names.
   if (!x.single?.[i + 2]) return null;
-  let text;
-  if (repl != null) {
-    if (!/^[^\s'"$`\\]+$/.test(repl) || rest.length) return null;
-    text = script.split(repl).join(XARGS_ITEM);
-  } else {
-    // `sh -c '<script>' name`: the paths arrive as $1…, so every reference must sit in double quotes.
-    if (rest.length !== 1 || !/^[\w.-]+$/.test(rest[0])) return null;
-    const ref = /\$(?:\{[1-9@*]\}|[1-9@*])/g;
-    if ([...script.matchAll(ref)].some((m) => !inDoubleQuotes(script, m.index))) return null;
-    text = script.replace(ref, XARGS_ITEM);
-  }
+  const text = scriptText(script, repl, rest);
+  if (text === null) return null;
   const inner = prepare(text, ctx, new Map(), depth + 1);
   if (!inner) return null;
   const all = [...inner.parts, ...inner.extras];
@@ -321,7 +357,8 @@ function spawnsAgent(cmd) {
   return simples(tree).some((s) => runs(s.words).some((w) => SPAWN_AGENT.test(w.join(" ")))) || SPAWN_IN_CODE.test(cmd);
 }
 
-function classifyPart(part, ctx) {
+// What the part settles before its words are read; undefined when the words must be read (null is a decision: unknown).
+function settledPart(part, ctx) {
   // git and gh options that run a command (rebase --exec, alias '!…', core.editor, ...) are judged by that command: a
   // provider is a spawn-agent, anything else is unclassified, so no rule allows it.
   const opts = optionCommands(withoutWrappers(part.words), part.env);
@@ -330,19 +367,35 @@ function classifyPart(part, ctx) {
   if (providerInfoQuery(part.words) && !part.env.length && !part.redirects.length && !part.hasSubstitution && !part.hasBrace) return { cap: "read" };
   // `B=$(<reads>)` runs only the reads inside it (prepare checked them): a read itself.
   if (part.assignOnly) return { cap: "read" };
-  const writes = fileWrites(part).length > 0;
   if (unsafePart(part, ctx, { treeWrites: true })) return null;
   // A listed command with `--dry-run` changes nothing: a read, as the part's own command only.
   if (dryRunQuery(part, ctx.npmScripts?.npmrcSame)) return { cap: "read" };
+  return undefined;
+}
+
+// The quote marks of the part's words that a word check may read as literal text.
+const literalWords = (part) => part.single?.map((s, i) => s || !!part.plain?.[i]) ?? null;
+
+// git run on a repository outside the worktree (`-C <dir>`, or after a `cd` out of it) may only read there: a reset,
+// commit or push would change a directory the worktree's rules never covered (a `permissions.readable` entry).
+const leavesWorktree = (git, ctx) => Boolean(ctx.leaves || (git.dir && !(ctx.worktree && inTree(git.dir, ctx))));
+
+// The class of the part's words, git's safe global options removed.
+function classifyGit(part, git, ctx) {
+  const same = git.words.length === part.words.length;
+  // `npm run` and the paseo and npm queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
+  if (!same && isQuery(git.words.join(" "))) return null;
+  const c = classifyWords(git.words.join(" "), same ? ctx : { ...ctx, npmScripts: null }, git.words, same ? literalWords(part) : null);
+  return c && ["git", "push"].includes(c.cap) && leavesWorktree(git, ctx) ? null : c;
+}
+
+function classifyPart(part, ctx) {
+  const settled = settledPart(part, ctx);
+  if (settled !== undefined) return settled;
   const git = stripGitGlobals(withoutWrappers(part.words));
   if (!git || (git.dir && !readable(git.dir, ctx))) return null;
-  // `npm run` and the paseo and npm queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
-  if (git.words.length !== part.words.length && isQuery(git.words.join(" "))) return null;
-  const c = classifyWords(git.words.join(" "), git.words.length === part.words.length ? ctx : { ...ctx, npmScripts: null }, git.words, git.words.length === part.words.length ? part.single?.map((s, i) => s || !!part.plain?.[i]) ?? null : null);
-  // git run on a repository outside the worktree (`-C <dir>`, or after a `cd` out of it) may only read there: a reset,
-  // commit or push would change a directory the worktree's rules never covered (a `permissions.readable` entry).
-  if (c && ["git", "push"].includes(c.cap) && (ctx.leaves || (git.dir && !(ctx.worktree && inTree(git.dir, ctx))))) return null;
-  if (!writes) return c;
+  const c = classifyGit(part, git, ctx);
+  if (fileWrites(part).length === 0) return c;
   return c && ["read", "gh-read"].includes(c.cap) ? { cap: "write", redirect: true } : null;
 }
 // `[ … ]` and `test …` only compare text or look at a file: a read. A string operand may expand (`"$n" != 0`); the operand
@@ -372,29 +425,53 @@ function testRead(words, ctx) {
 // ENVIRON and ARGV through a built string) and `@` (indirect calls, `@include`) are out for the same reason.
 const awkRead = (words, literal, ctx) => awkReadOf(words, literal, (f) => readable(f, ctx));
 
+// The programs with a check of their own: awk, jq, `[` and `test`. Undefined for any other program.
+function byProgram(words, literal, ctx) {
+  if (!words) return undefined;
+  if (/^(?:awk|gawk|mawk)$/.test(words[0])) return awkRead(words, literal, ctx) ? { cap: "read" } : null;
+  if (words[0] === "jq") return jqRead(words, literal, (f) => readable(f, ctx)) ? { cap: "read" } : null;
+  if (words[0] === "[" || words[0] === "test") return testRead(words, ctx);
+  return undefined;
+}
+
+// commands.test, commands.setup, every configured check (config `checks`) and every verification command: the command
+// itself or with arguments.
+function isConfiguredTest(cmd, ctx) {
+  const checks = ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [];
+  const configured = [ctx.commands?.test, ctx.commands?.setup, ...checks];
+  if (configured.some((c) => typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `)))) return true;
+  const verification = Array.isArray(ctx.verification) ? ctx.verification : [];
+  return verification.some((v) => typeof v?.command === "string" && v.command && verificationRe(v.command).test(cmd));
+}
+
+// Whether a command of a known class is still refused for what its words ask: a browser or an environment dump of gh, a
+// read option that writes or runs something, or a path that is not readable.
+const refused = (c, cmd, words, ctx) =>
+  (c === "gh-read" && (GH_WEB.test(cmd) || (GH_TEMPLATE.test(cmd) && GH_ENV.test(cmd)))) ||
+  (c === "read" && (READ_UNSAFE.test(cmd) || SORT_WRITE.test(cmd) || !pathWords(cmd, words).every((w) => readable(w, ctx))));
+
+// The first listed command shape the line matches; null when none does.
+function byShape(cmd, ctx, words) {
+  const hit = CLASSIFIERS.find(([re]) => re.test(cmd));
+  if (!hit) return null;
+  const [re, cap] = hit;
+  if (re === NPM_VIEW && ctx.npmScripts?.npmrcSame !== true) return null; // the registry may come from a changed .npmrc
+  const c = cap === "gh-api" ? ghApiCap(cmd) : cap;
+  if (refused(c, cmd, words, ctx)) return null;
+  return GIT_PIN.test(cmd) ? { cap: c, pin: true } : { cap: c };
+}
+
 function classifyWords(cmd, ctx, words = null, literal = null) {
   const apm = apmFlowCommand(cmd);
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
-  if (words && /^(?:awk|gawk|mawk)$/.test(words[0])) return awkRead(words, literal, ctx) ?{ cap: "read" } : null;
-  if (words && words[0] === "jq") return jqRead(words, literal, (f) => readable(f, ctx)) ? { cap: "read" } : null;
-  if (words && (words[0] === "[" || words[0] === "test")) return testRead(words, ctx);
-  // commands.test, commands.setup and every configured check (config `checks`): the command itself or with arguments.
-  const configured = [ctx.commands?.test, ctx.commands?.setup, ...(ctx.checks && typeof ctx.checks === "object" && !Array.isArray(ctx.checks) ? Object.values(ctx.checks) : [])];
-  for (const c of configured) if (typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `))) return { cap: "test" };
-  for (const v of Array.isArray(ctx.verification) ? ctx.verification : []) if (typeof v?.command === "string" && v.command && verificationRe(v.command).test(cmd)) return { cap: "test" };
+  const program = byProgram(words, literal, ctx);
+  if (program !== undefined) return program;
+  if (isConfiguredTest(cmd, ctx)) return { cap: "test" };
   const npmRun = npmRunScript(words, ctx);
   if (npmRun) return npmRun;
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
   // `cd`, `cd -`, `cd -P`, `cd --`: home or the previous directory, not a readable directory.
   if (/^cd(?: |$)/.test(cmd) && !cdTarget(words || cmd.split(/\s+/))) return null;
-  for (const [re, cap] of CLASSIFIERS) {
-    if (!re.test(cmd)) continue;
-    if (re === NPM_VIEW && ctx.npmScripts?.npmrcSame !== true) return null; // the registry may come from a changed .npmrc
-    const c = cap === "gh-api" ? ghApiCap(cmd) : cap;
-    if (c === "gh-read" && (GH_WEB.test(cmd) || (GH_TEMPLATE.test(cmd) && GH_ENV.test(cmd)))) return null;
-    if (c === "read" && (READ_UNSAFE.test(cmd) || SORT_WRITE.test(cmd) || !pathWords(cmd, words).every((w) => readable(w, ctx)))) return null;
-    return GIT_PIN.test(cmd) ? { cap: c, pin: true } : { cap: c };
-  }
-  return null;
+  return byShape(cmd, ctx, words);
 }
 export { CLASSIFIERS, SPAWN_AGENT, SPAWN_AGENT_TEXT, ghApiCap, classifyPart, prepare, unsafePart };

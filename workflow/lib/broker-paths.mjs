@@ -43,32 +43,43 @@ const skillsIn = (file, p, ctx) => (ctx.readable || []).some((r) => {
   const real = ctx.realpath(file);
   return !!real && inside(real, r.dirs.at(-1));
 });
-const readable = (p, ctx, { readOnly = true } = {}) => {
+// `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not. Returns the path with the
+// home directory written in, or null for a `~` form that is not known.
+const withHome = (p, ctx) => {
+  if (!p.startsWith("~")) return p;
+  return ctx.home && (p === "~" || p.startsWith("~/")) ? path.join(ctx.home, p.slice(1)) : null;
+};
+// The maintainer's `permissions.readable` directories are read-only like ctx.readOnly: a NODE_PATH may not load from them.
+// The state directory is also readable by its real path (engine.dir may be a symlink).
+const readableDirs = (ctx, readOnly) => {
   const own = ownProjectDir(ctx);
-  // The maintainer's `permissions.readable` directories are read-only like ctx.readOnly: a NODE_PATH may not load from them.
-  // The state directory is also readable by its real path (engine.dir may be a symlink).
-  const dirs = [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath?.(ctx.state), own, ...(ctx.kit || []), ...(readOnly ? (ctx.readable || []).filter((r) => !r.checked).flatMap((r) => r.dirs) : [])].filter(Boolean);
-  if (!dirs.length && !(readOnly && (ctx.readOnly?.length || ctx.worktrees?.length || ctx.readable?.length || ownTaskDirs(ctx).length))) return false;
-  if (expands(p)) return false;
-  // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not.
-  const raw = p;
-  if (p.startsWith("~")) {
-    if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return false;
-    p = path.join(ctx.home, p.slice(1));
-  }
+  const configured = readOnly ? (ctx.readable || []).filter((r) => !r.checked).flatMap((r) => r.dirs) : [];
+  return [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath?.(ctx.state), own, ...(ctx.kit || []), ...configured].filter(Boolean);
+};
+const hasReadOnlyDirs = (ctx) => Boolean(ctx.readOnly?.length || ctx.worktrees?.length || ctx.readable?.length || ownTaskDirs(ctx).length);
+// The absolute path of a word: a relative one is taken from the directory the line is in (ctx.cwd) or the run's worktree;
+// null when there is no such directory.
+const absoluteOf = (full, ctx) => {
+  if (path.isAbsolute(full)) return path.resolve(full);
   const base = "cwd" in ctx ? ctx.cwd : (ctx.worktree || ctx.repo || ctx.state);
-  if (!path.isAbsolute(p) && !base) return false;
-  const file = path.isAbsolute(p) ? path.resolve(p) : path.resolve(base, p);
-  return dirs.some((d) => inside(file, d)) || (readOnly && (readableIn(file, raw, ctx) || skillsIn(file, raw, ctx) || ownTaskIn(file, raw, ctx)));
+  return base ? path.resolve(base, full) : null;
+};
+const inReadOnly = (file, p, ctx) => readableIn(file, p, ctx) || skillsIn(file, p, ctx) || ownTaskIn(file, p, ctx);
+const readable = (p, ctx, { readOnly = true } = {}) => {
+  const dirs = readableDirs(ctx, readOnly);
+  if (!dirs.length && !(readOnly && hasReadOnlyDirs(ctx))) return false;
+  if (expands(p)) return false;
+  const full = withHome(p, ctx);
+  const file = full === null ? null : absoluteOf(full, ctx);
+  if (!file) return false;
+  return dirs.some((d) => inside(file, d)) || (readOnly && inReadOnly(file, p, ctx));
 };
 // The readable entry ({ entry, source, dirs }) that makes `p` readable, or null (for `permissions explain`).
 export const readableMatch = (p, ctx) => {
   if (!ctx.readable?.length || expands(p)) return null;
-  if (p.startsWith("~")) {
-    if (!ctx.home || !(p === "~" || p.startsWith("~/"))) return null;
-    p = path.join(ctx.home, p.slice(1));
-  }
-  const file = path.resolve(ctx.worktree || ctx.repo || ctx.state || "/", p);
+  const full = withHome(p, ctx);
+  if (full === null) return null;
+  const file = path.resolve(ctx.worktree || ctx.repo || ctx.state || "/", full);
   return ctx.readable.find((r) => r.dirs.some((d) => inside(file, d))) ?? null;
 };
 export const readableEntry = (p, ctx) => readableMatch(p, ctx)?.entry ?? null;

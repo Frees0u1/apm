@@ -47,19 +47,24 @@ const kitScript = (w, ctx) => {
 // whole-line text scan reads it.
 const inlineCode = (words, i) => i > 0 && (/^(?:-[A-Za-z]*[ce]|--(?:eval|command))$/.test(words[i - 1]) ||
   (/^(?:awk|gawk|mawk|jq)$/.test(path.basename(words[0])) && i === words.findIndex((w, k) => k > 0 && !w.startsWith("-"))));
-function isLocal(part, all, ctx) {
-  if (!ctx.worktree || !all.length || part.hasSubstitution || part.hasBrace) return false;
-  // After a `cd` out of the worktree a relative word no longer names a worktree path (ctx.leaves, from unitsOf).
-  if (ctx.leaves) return false;
-  if (part.env.some((e) => !dataEnv(e, ctx))) return false;
-  let words = localProgram(all, ctx);
-  if (!words) return false;
+// Whether the part as a whole rules out a local command: nothing to judge, a substitution or brace word, a line that
+// left the worktree by a `cd` (ctx.leaves, from unitsOf: a relative word no longer names a worktree path) or a variable
+// in front of it that is not plain data.
+const blockedPart = (part, all, ctx) =>
+  !ctx.worktree || !all.length || part.hasSubstitution || part.hasBrace || Boolean(ctx.leaves) || part.env.some((e) => !dataEnv(e, ctx));
+
+// Whether the program words rule out a local command.
+function blockedProgram(all, words) {
   // A program word that expands or globs (`${x:-t}`, `?`) names a program the broker cannot see.
-  if ([all[0], words[0]].some((w) => expands(w) || /[*?[]/.test(w))) return false;
+  if ([all[0], words[0]].some((w) => expands(w) || /[*?[]/.test(w))) return true;
   // A file that lists the files to read (`sort --files0-from`, `wc --files0-from`, `file -f`) reads files the words do not name.
-  if (/\s--files0?-from\b|^file\b.*\s-[A-Za-z]*f\b/.test(all.join(" "))) return false;
+  if (/\s--files0?-from\b|^file\b.*\s-[A-Za-z]*f\b/.test(all.join(" "))) return true;
   // `cd`, `cd -`, `cd -P` and `popd` leave for a directory the broker cannot see (home, the previous one).
-  if (/^(?:cd|pushd|popd)$/.test(words[0]) && !cdTarget(words)) return false;
+  return /^(?:cd|pushd|popd)$/.test(words[0]) && !cdTarget(words);
+}
+
+// The words with `$PWD` written out, which of them are literal text, and the directory the part runs in.
+function placeWords(part, words, ctx) {
   // A word that is exactly one single-quoted segment is text the shell leaves as it is (a sed script, a message): neither
   // `$PWD` nor a backtick or `$(` in it expands. `part.single` lines up with `part.words`; `words` is a suffix of them.
   const first = (part.single?.length ?? 0) - words.length;
@@ -68,31 +73,56 @@ function isLocal(part, all, ctx) {
   // directory the line is in at this part (ctx.cwd), when it is known and lies in the worktree.
   const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
   const pwd = ctx.staysPut ? ctx.worktree : "cwd" in ctx && base && inside(base, ctx.worktree) && !inGitDir(base, ctx) ? base : null;
-  if (pwd) words = words.map((w, i) => (literal[i] ? w : w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, pwd)));
-  // The worktree's `.git` is not part of the tree here: a write into it changes the repository, not the work. A
-  // quoted word is not globbed either, so a `.*` in a sed script is text. A relative path is taken from the directory
-  // the line is in at this part (ctx.cwd).
-  const tree = (w, lit = false) => (lit ? w === "/dev/null" || (!w.includes("~") && !!base && inside(path.resolve(base, w), ctx.worktree) && !inGitDir(path.resolve(base, w), ctx)) : inTree(w, ctx));
+  const placed = pwd ? words.map((w, i) => (literal[i] ? w : w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, pwd))) : words;
+  return { words: placed, literal, base };
+}
+
+// The worktree's `.git` is not part of the tree here: a write into it changes the repository, not the work. A
+// quoted word is not globbed either, so a `.*` in a sed script is text. A relative path is taken from the directory
+// the line is in at this part (ctx.cwd).
+const treeOf = (ctx, base) => (w, lit = false) => (lit ? w === "/dev/null" || (!w.includes("~") && !!base && inside(path.resolve(base, w), ctx.worktree) && !inGitDir(path.resolve(base, w), ctx)) : inTree(w, ctx));
+
+// Whether one word of a local command stays in the tree: no `~`, no expansion, a path in the tree, and the value of
+// `key=value` or `--opt=value` is a path too (`of=/etc/hosts`, `DESTDIR=/`).
+function pathLocal(w, literal, tree) {
+  if (w.includes("~") || (!literal && expands(w))) return false;
+  if ((w.includes("/") || w.startsWith(".")) && !w.startsWith("-") && !tree(w, literal)) return false;
+  const eq = w.indexOf("=");
+  return !(eq > 0 && /^[/.]/.test(w.slice(eq + 1)) && !tree(w.slice(eq + 1), literal));
+}
+
+// Whether every argument of a local command is inline code, a skill's own word, a sed script or a path in the tree.
+function argsLocal(words, env, ctx) {
+  const { literal, tree, sed, script, skill } = env;
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    // After a skill script's own word, `-e`/`-c` options and URLs are its arguments, not inline code or paths.
+    if (skill && i > script && isUrlWord(w)) {
+      if (!fileUrlInTree(w, ctx.worktree)) return false;
+      continue;
+    }
+    if (inlineCode(words, i) && !(skill && i > script)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it
+    if (i === script && skill) continue;
+    if (sed.idx.includes(i)) continue;
+    if (!pathLocal(w, literal[i], tree)) return false;
+  }
+  return true;
+}
+
+function isLocal(part, all, ctx) {
+  if (blockedPart(part, all, ctx)) return false;
+  const program = localProgram(all, ctx);
+  if (!program || blockedProgram(all, program)) return false;
+  const { words, literal, base } = placeWords(part, program, ctx);
+  const tree = treeOf(ctx, base);
   // The script of an editing sed (broker-sed.mjs) is text, not a path: its addresses hold `/`. A script outside the grammar
   // (`w`, `r`, `e`, an `s` flag that writes or runs) makes the line not local. The word is quoted, or unquoted with nothing
   // the shell expands or globs.
   const sed = sedScripts(words, (i) => literal[i] || (!expands(words[i]) && !/[*?[~]/.test(words[i])));
   if (sed.bad) return false;
   const script = INTERPRETER.test(path.basename(words[0])) ? words.slice(1).findIndex((w) => !w.startsWith("-")) + 1 : 0;
-  for (const [i, w] of words.entries()) {
-    if (i === 0) continue;
-    // After a skill script's own word, `-e`/`-c` options and URLs are its arguments, not inline code or paths.
-    const skill = script > 0 && kitScript(words[script], ctx);
-    if (skill && i > script && isUrlWord(w)) { if (fileUrlInTree(w, ctx.worktree)) continue; return false; }
-    if (inlineCode(words, i) && !(skill && i > script)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it
-    if (i === script && skill) continue;
-    if (sed.idx.includes(i)) continue;
-    if (w.includes("~") || (!literal[i] && expands(w))) return false;
-    if ((w.includes("/") || w.startsWith(".")) && !w.startsWith("-") && !tree(w, literal[i])) return false;
-    // The value of `key=value` or `--opt=value` is a path too (`of=/etc/hosts`, `DESTDIR=/`).
-    const eq = w.indexOf("=");
-    if (eq > 0 && /^[/.]/.test(w.slice(eq + 1)) && !tree(w.slice(eq + 1), literal[i])) return false;
-  }
+  const skill = script > 0 && kitScript(words[script], ctx);
+  if (!argsLocal(words, { literal, tree, sed, script, skill }, ctx)) return false;
   return fileWrites(part).every((r) => tree(r.target)) && fileReads(part).every((r) => tree(r.target) || readable(r.target, ctx));
 }
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
@@ -120,23 +150,38 @@ const GLOBAL_FLAG = /^(?:-g|--global|--system)$/;
 // path and keeps its `$VAR` paths; one that names a path outside every readable directory escapes too (the role's
 // `read-outside` rule denies it, but setup and the supervisor have none).
 function escapes(part, ctx) {
-  if (part.hasBrace || part.hasSubstitution || ctx.leaves) return true;
-  if (fileWrites(part).some((r) => !inTree(r.target, ctx)) || fileReads(part).some((r) => !readable(r.target, ctx))) return true;
-  // A `NAME=value` that is not plain data (a path outside the tree, an expansion), alone or in front of a command: a later
-  // part of the line may read it back (`D=/etc/x; cat $D`).
-  if (part.env.some((e) => !dataEnv(e, ctx))) return true;
+  if (partEscapes(part, ctx)) return true;
   const words = withoutWrappers(part.words);
   if (!words.length) return false;
   // A shell's `-c` string, also behind a wrapper (`xargs sh -c '…'`), is code this check does not read.
   if (/^(?:sh|bash|zsh)$/.test(words[0]) && words.slice(1).some((w) => /^-[a-z]*c$/.test(w))) return true;
   const cmd = words.join(" ");
-  // `sed -i`, `sort -o` and the like write: they are not plain reads here.
-  if (PLAIN_READS.test(words[0]) && !READ_UNSAFE.test(cmd) && !SORT_WRITE.test(cmd) && (words[0] !== "sed" || sedPrint(words))) return ctx.worktree ? outsideRead(words, ctx) : pathWords(cmd, words).some((w) => w !== "/dev/null" && !expands(w) && !(w.startsWith("~") && w !== "~" && !w.startsWith("~/")) && !readable(w, ctx));
+  if (isPlainRead(words, cmd)) return plainReadEscapes(words, cmd, ctx);
   // A run with no worktree (the supervisor) settles plain reads only: anything else has no tree to stay inside.
   if (!ctx.worktree) return true;
   if (/^(?:cd|pushd|popd)$/.test(words[0]) && !cdTarget(words)) return true;
+  return systemWide(words) || valuesEscape(words, ctx);
+}
+// What of the part itself escapes: a brace word or substitution, a changed directory, a file written or read outside, and
+// a `NAME=value` that is not plain data (a path outside the tree, an expansion), alone or in front of a command: a later
+// part of the line may read it back (`D=/etc/x; cat $D`).
+const partEscapes = (part, ctx) =>
+  part.hasBrace || part.hasSubstitution || Boolean(ctx.leaves) ||
+  fileWrites(part).some((r) => !inTree(r.target, ctx)) || fileReads(part).some((r) => !readable(r.target, ctx)) ||
+  part.env.some((e) => !dataEnv(e, ctx));
+// `sed -i`, `sort -o` and the like write: they are not plain reads here.
+const isPlainRead = (words, cmd) => PLAIN_READS.test(words[0]) && !READ_UNSAFE.test(cmd) && !SORT_WRITE.test(cmd) && (words[0] !== "sed" || sedPrint(words));
+// A plain read with a worktree escapes by a path known to lie outside; without one, by any path it cannot place.
+const plainReadEscapes = (words, cmd, ctx) => (ctx.worktree
+  ? outsideRead(words, ctx)
+  : pathWords(cmd, words).some((w) => w !== "/dev/null" && !expands(w) && !(w.startsWith("~") && w !== "~" && !w.startsWith("~/")) && !readable(w, ctx)));
+// A program with an implicit target, or a package manager or git run for the whole system.
+function systemWide(words) {
   const prog = path.basename(words[0]);
-  if (SYSTEM_PROGRAM.test(prog) || (GLOBAL_PROGRAM.test(prog) && words.some((w) => GLOBAL_FLAG.test(w)))) return true;
+  return SYSTEM_PROGRAM.test(prog) || (GLOBAL_PROGRAM.test(prog) && words.some((w) => GLOBAL_FLAG.test(w)));
+}
+// Whether a path word (also an option's or `key=`'s value) is not inside the worktree or expands.
+function valuesEscape(words, ctx) {
   const args = words.filter((w, i) => !inlineCode(words, i));
   const values = pathWords(args.join(" "), args);
   for (const w of args.slice(1)) if (!w.startsWith("-") && w.includes("=")) values.push(w.slice(w.indexOf("=") + 1));
