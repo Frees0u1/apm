@@ -58,7 +58,7 @@ import { settleLoopCards, verifierFailJob } from "./verifier-loop.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests, noteBypass, reconcileBoundSessions } from "./permissions.mjs";
 export { noteBypass };
-import { refreshQuota } from "./quota.mjs";
+import { isEngineQuotaDispatchPause, refreshQuota } from "./quota.mjs";
 import { dispatchContinuation, doctorRetryJob, expireQuotaProbes, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionPolicy } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
 import { ACTIVE_STATES, listRuns, readRun, transition, updateRun } from "./runs.mjs";
@@ -549,7 +549,9 @@ async function tickOnce(engine) {
   // 4. Fill (when GitHub is rate-limited, still persist routed/signalled jobs to queue.json so none are lost,
   //    but start nothing until the backoff expires).
   const incomingJobs = [...routed.jobs, ...answered, ...signalled, ...reviewers.jobs, ...review, ...planned];
-  const filled = rateLimited
+  // While the engine's own quota pause stands (every provider is out of quota), jobs wait in the queue the same way.
+  const quotaPaused = isEngineQuotaDispatchPause(activeDispatchPause(engine.store));
+  const filled = rateLimited || quotaPaused
     ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engineState(engine), incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
     : await step("fill", () => fill(engine, incomingJobs, snap, { rateLimited, skillsDrift: tickSkillsDrift }), { started: [], admitted: [], refused: [] });
   result.started = filled.started;
