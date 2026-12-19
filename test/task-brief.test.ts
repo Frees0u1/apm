@@ -57,16 +57,18 @@ test("a lane is the role's badge in the provider's color; an unknown role or pro
   assert.deepEqual(unknown.badge, { color: AGENT_COLORS.other.implementer, icon: null, role: "robot" });
 });
 
-test("the pressed run is selected; one the timeline lacks falls back to the newest run", () => {
+test("the pressed run is selected even when the timeline lacks it (no node marked); with none pressed, the newest run", () => {
   assert.equal(selectedRun(ended, "r3"), "r3");
-  assert.equal(selectedRun(ended, "gone"), "r5");
+  assert.equal(selectedRun(ended, "gone"), "gone");
+  assert.deepEqual(nodes(briefView(ended, "gone", NOW).rows).filter((x) => x.selected), []);
+  assert.deepEqual(briefActions(row("failed", { run: "gone" }), selectedRun(ended, "gone"), false), { retry: true, handOff: false, cancel: false, open: true });
   assert.equal(selectedRun(ended, null), "r5");
-  assert.equal(selectedRun(brief([{ kind: "merge", at: iso(0), sinceMs: null, round: 1, issue: 7, text: "x" }]), "r1"), null);
+  assert.equal(selectedRun(brief([{ kind: "merge", at: iso(0), sinceMs: null, round: 1, issue: 7, text: "x" }]), null), null);
   assert.deepEqual(nodes(briefView(ended, "r3", NOW).rows).filter((x) => x.selected).map((x) => x.run), ["r3"]);
 });
 
 test("an empty history has no rows; an open maintainer wait ends the timeline", () => {
-  assert.deepEqual(briefView(brief([]), "r1", NOW), { rows: [], selected: null });
+  assert.deepEqual(briefView(brief([]), "r1", NOW), { rows: [], selected: "r1" });
   const open = brief([run("r1", "verifier", 0, { status: "pass" })], [{ why: "pass", from: iso(5), to: null, ms: null }]);
   assert.match((briefView(open, "r1", NOW).rows.at(-1) as { text: string }).text, /^Waiting for you/);
 });

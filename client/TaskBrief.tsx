@@ -70,8 +70,9 @@ type Body = Props & { r: RunRow; now: number; sure: boolean; onSure(): void };
 function BriefBody(p: Body & { issue: number }) {
   const read = useRpc(lineBrief);
   const shown = useRunRead(p.r, () => read({ repo: p.repo, issue: p.issue }) as Promise<LineBrief>);
-  if (shown?.error) return <InlineError text={`Couldn't read the brief: ${shown.error}`} />;
-  if (!shown?.data) return <Skeleton h={120} />;
+  // The brief decides only the timeline: the pressed run's details and actions show while it loads and when its read fails.
+  if (shown?.error) return <><InlineError text={`Couldn't read the brief: ${shown.error}`} /><Selected {...p} selected={p.r.run} /></>;
+  if (!shown?.data) return <><Skeleton h={120} /><Selected {...p} selected={p.r.run} /></>;
   const brief = shown.data;
   const { rows, selected } = briefView(brief, p.r.run, p.now);
   return (

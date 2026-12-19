@@ -35,11 +35,11 @@ export function span(ms: number): string {
 
 const isRun = (e: Entry): e is Extract<Entry, { kind: "run" }> => e.kind === "run";
 
-// The run the brief selects: the pressed run when the timeline has it, else the item's newest run.
+// The run the brief selects: the pressed run, even when the timeline does not list it (then no node is marked and the
+// actions follow the pressed row alone); with no pressed run, the item's newest run.
 export function selectedRun(brief: LineBrief, pressed: string | null): string | null {
-  const runs = brief.entries.filter(isRun);
-  if (pressed && runs.some((e) => e.run === pressed)) return pressed;
-  return runs.at(-1)?.run ?? null;
+  if (pressed) return pressed;
+  return brief.entries.filter(isRun).at(-1)?.run ?? null;
 }
 
 // A run's detail line: its provider and model, the PR and the head it worked on.
