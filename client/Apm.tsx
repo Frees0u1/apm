@@ -8,7 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
   ago, boardChanges, canCancel, canHandOff, canRetry, clock, ENGINE, engineHeader, engineStatus, engineTickNow, inbox, needsAttention, runAvatarState,
-  MERGE_STAGE, mergePanelRows, mergeMeta, mergeStepText, mergeTitle, shortSha, supervisorStart, panelSupervisorMode, providerPause, refText, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
+  supervisorStart, panelSupervisorMode, providerPause, refText, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
   eventText, type RunDetail,
   holdRelease, holdWho, splitHolds, runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
@@ -27,10 +27,10 @@ import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, 
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
 import { RunSlotsPanel } from "./RunSlots";
+import { MergeQueuePanel } from "./MergeQueuePanel";
 import { useRunsPaging } from "./useRunsPaging";
 import { optical, radius, space, type } from "./tokens";
 
-const gh = (repo: string, n: number, pr: boolean) => `https://github.com/${repo}/${pr ? "pull" : "issues"}/${n}`;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /* ---------- Data ---------- */
@@ -722,44 +722,6 @@ function Runtime({ repo, entries: serverEntries, error, a }: { repo: string; ent
           </Group>
         )}
       </View>
-    </View>
-  );
-}
-
-// The merge queue (workflow/spec/merge.md section 3a): a row per PR with its title, stage icon and step, then the merges of the last 15 minutes. Left out without a record.
-function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | null }) {
-  const { c } = useUi();
-  const read = useRpc(webhookStatus);
-  const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 30_000 });
-  const now = useNow(1000);
-  const name = (e: { pr: number; title?: string | null }) => <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{mergeTitle(e)}</Text>;
-  // Loading and a failed read show; only a successful read without a record leaves the section out.
-  if (!box) return <View style={{ gap: space[2] }}><Title text="Merge queue" /><Skeleton h={88} r={radius.panel} /></View>;
-  const queue = box.mergeQueue;
-  if (!queue) return box.error ? <View style={{ gap: space[2] }}><Title text="Merge queue" /><InlineError text={`Couldn't read the merge queue: ${box.error}`} /></View> : null;
-  // Live updates is on when the listener is up; with no delivery for this repository yet the engine keeps its normal snapshot.
-  const hook = q.data?.listening ? (q.data.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase())?.lastDelivery ? "Live updates on" : "Live updates on · no delivery yet") : q.data ? "Live updates off" : null;
-  const { queued: rows, head, merged } = mergePanelRows(queue), header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
-  return (
-    <View style={{ gap: space[2] }}>
-      <Title text="Merge queue" count={rows.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
-      {!rows.length && !merged.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : (
-        <Group>
-          {rows.map((e, i) => {
-            const s = MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held;
-            const stale = !!e.approvedHead && e.approvedHead !== e.head;
-            return (
-              <Row key={e.pr} first={i === 0} highlight={e.pr === head} icon={s.icon} iconColor={c[s.color]} onPress={() => open(gh(repo, e.pr, true))} label={`Open PR #${e.pr} on GitHub, ${s.word}`}
-                title={name(e)}
-                tag={e.needsYou ? "needs you" : e.outside ? "outside APM" : undefined} tagColor={c.statusWarning}
-                meta={[e.position ? `#${e.position}` : null, e.enqueuedAt ? `queued ${ago(e.enqueuedAt, now)}` : null, mergeStepText(e, now), e.clears ? `clears when ${e.clears}` : null, e.duplicateOf?.length ? `duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}` : null, mergeMeta(e, now)].filter(Boolean).join(" · ")} metaColor={stale ? c.statusWarning : undefined} />
-            );
-          })}
-          {merged.map((m, i) => (
-            <Row key={`m${m.pr}-${m.sha ?? i}`} first={!rows.length && i === 0} icon="Check" iconColor={c.statusSuccess} title={name(m)} meta={`merged ${shortSha(m.sha)} · ${ago(m.at, now)}`} />
-          ))}
-        </Group>
-      )}
     </View>
   );
 }
