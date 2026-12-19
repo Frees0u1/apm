@@ -56,7 +56,7 @@ export function subEnd(src, i) {
 
 // Split a line into words and operators. A word keeps what the shell would pass: quotes removed, escapes resolved. A
 // readable `$(..)` leaves the marker `$(N)` in the word and its inner source in the token's `subs` ({ n, text }).
-function lex(src) {
+function lex(src, lits = []) {
   const tokens = [];
   let word = null;
   // single: the word is exactly one single-quoted segment, with nothing unquoted or double-quoted next to it.
@@ -101,6 +101,7 @@ function lex(src) {
       quote();
       add("");
       for (i++; i < src.length && src[i] !== '"'; i++) {
+        if (src[i] === MARK_OPEN) { const e = src.indexOf(MARK_CLOSE, i); add(lits[Number(src.slice(i + 1, e))]); i = e; continue; }
         if (src[i] === "$" || src[i] === "`") expands = true;
         if (src[i] === "\\" && i + 1 < src.length && '"\\$`\n'.includes(src[i + 1])) { expands = expands || src[i + 1] === "\n"; add(src[++i] === "\n" ? "" : src[i]); }
         else if (arithEnd(src, i) > 0) { const e = arithEnd(src, i); add(src.slice(i, e + 1)); i = e; }
@@ -167,6 +168,8 @@ function lex(src) {
     }
   }
   push();
+  // A marker left in a word was outside a double-quoted word: not a literal the shell passes as written.
+  if (tokens.some((t) => t.word?.includes(MARK_OPEN) || t.word?.includes(MARK_CLOSE))) return null;
   return tokens;
 }
 
@@ -267,11 +270,55 @@ function simple(tokens) {
 }
 
 // Heredoc bodies are stdin text: cut them out before lexing, noting whether the delimiter was quoted (literal body).
+// A literal heredoc substitution is `$(cat <<'X'`, a body, `X` and a line that starts with `)`. The delimiter is quoted
+// and `cat` has no other word, so the output is exactly the body. Inside a double-quoted word the shell passes that
+// text as part of one word. The span becomes the marker MARK_OPEN + index + MARK_CLOSE; `lex` turns it back into the
+// body text, and refuses a marker anywhere else. Any other heredoc form keeps the plain cut below.
+// (U+E000 already marks a command substitution in `lex`, so these use U+E002 and U+E003.)
+const MARK_OPEN = "\uE002";
+const MARK_CLOSE = "\uE003";
+const CAT_HEREDOC = /\$\(\s*cat\s+<<\s*(['"])([A-Za-z_][\w-]*)\1\s*$/;
+
+// True when `text` (the command up to a `$(cat <<'X'`) ends inside an open double-quoted word and nothing before it can
+// change that reading: no unquoted `#` comment (the shell would then run the following lines as commands), no earlier
+// substitution or backtick (their own quotes are not tracked here). Anything unclear answers false: the span is not read.
+function opensDoubleQuote(text) {
+  let state = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\" && state !== "'") i++;
+    else if (state === "'") { if (c === "'") state = ""; }
+    else if (c === "`" || (c === "$" && text[i + 1] === "(")) return false;
+    else if (state === '"') { if (c === '"') state = ""; }
+    else if (c === "$" && text[i + 1] === "'") return false; // `$'..'` has its own escapes: not tracked
+    else if (c === "'" || c === '"') state = c;
+    else if (c === "#" && /^[\s;&|(]?$/.test(text[i - 1] ?? "")) return false;
+  }
+  return state === '"';
+}
+
 function cutHeredocs(src) {
   const bodies = [];
+  const lits = [];
   const lines = src.split("\n");
   const out = [];
   for (let i = 0; i < lines.length; i++) {
+    const c = CAT_HEREDOC.exec(lines[i]);
+    if (c && lines[i].indexOf("<<") === c.index + c[0].indexOf("<<") && !/(?:^|[^\\])(?:\\\\)*\\$/.test(lines[i].slice(0, c.index))) {
+      let j = i + 1;
+      // The shell ends a `<<` heredoc only on a line that is exactly the delimiter: no blank, no carriage return.
+      while (j < lines.length && lines[j] !== c[2]) j++;
+      const close = j + 1 < lines.length ? /^\s*\)(.*)$/.exec(lines[j + 1]) : null;
+      if (close && !close[1].includes("<<")) {
+        // The span has the literal shape but does not sit in an open double-quoted word (a comment, a single quote, an
+        // earlier substitution): the shell may run its lines as commands, so the line is unreadable.
+        if (!opensDoubleQuote([...out, lines[i].slice(0, c.index)].join("\n"))) return null;
+        lits.push(lines.slice(i + 1, j).join("\n").replace(/\n+$/, ""));
+        out.push(lines[i].slice(0, c.index) + MARK_OPEN + (lits.length - 1) + MARK_CLOSE + close[1]);
+        i = j + 1;
+        continue;
+      }
+    }
     const m = /<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1/.exec(lines[i]);
     out.push(m ? lines[i].replace(m[0], "<<HEREDOC") : lines[i]);
     if (!m) continue;
@@ -282,13 +329,15 @@ function cutHeredocs(src) {
     bodies.push({ quoted: m[1] !== "", text: body.join("\n") });
     i = j;
   }
-  return { src: out.join("\n"), bodies };
+  return { src: out.join("\n"), bodies, lits };
 }
 
 export function parseCommand(src) {
+  // The markers are private: input that holds one could forge a literal word.
+  if (/[\uE002\uE003]/.test(String(src))) return null;
   const cut = cutHeredocs(String(src));
   if (!cut) return null;
-  const tokens = lex(cut.src.replace(/<<HEREDOC/g, "<< HEREDOC"));
+  const tokens = lex(cut.src.replace(/<<HEREDOC/g, "<< HEREDOC"), cut.lits);
   if (!tokens) return null;
   const parts = [];
   const ops = [];
