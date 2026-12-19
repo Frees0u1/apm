@@ -40,7 +40,7 @@ A quiet period starts when the provider of the supervisor has no quota, or is pa
 
 When the quota returns, the supervisor gets one brief. It holds only the events that are still live. The redelivery schedule continues where it stopped.
 
-If a brief fails because the quota ran out, the engine acks its events with the reason `quiet-period`. The supervisor did not handle these events, so it checks the live state after the period.
+If a brief fails because the quota ran out, the engine acks its events with the reason `quiet-period`. The supervisor did not handle these events. After the period, the first brief lists each such event that is still live one more time, with a note to check the live state.
 
 `apm-flow supervisor status` shows `quiet period (<reason>) until <time>`. The board shows "Quiet until HH:MM" in the engine panel.
 

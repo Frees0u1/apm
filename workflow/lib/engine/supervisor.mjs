@@ -283,7 +283,12 @@ export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { n
     const { key, kind } = event;
     if (kind === "decision") continue;
     const item = ledger[key] = { id: key, deliveries: [], acked: null, first: now, ...prior[key], kind, subject: event.fact ?? event.msg };
-    if (item.acked) continue;
+    if (item.acked) {
+      // An entry the engine acked as "quiet-period" was not handled. After the period it is sent once more, as a line that
+      // asks for a check of the live state (`commitSupervisorDelivery` then marks it "quiet-period-checked").
+      if (!quiet && item.acked.by === "engine" && item.acked.reason === "quiet-period") due.push(event);
+      continue;
+    }
     if (notified(event)) item.alerted = true;
     if (quiet) continue;
     const escalates = kind === "permission" || kind === "review";
@@ -331,7 +336,12 @@ export function shiftLedger(ledger, since, now) {
 }
 
 export function markEventsDelivered(ledger, events, now = Date.now()) {
-  for (const e of events) ledger[e.key]?.deliveries.push(iso(now));
+  for (const e of events) {
+    const item = ledger[e.key];
+    if (!item) continue;
+    item.deliveries.push(iso(now));
+    if (item.acked?.reason === "quiet-period") item.acked = { ...item.acked, reason: "quiet-period-checked" };
+  }
 }
 
 // Records an ack for each id. An id that is acked keeps its first ack. An id with no entry becomes a tombstone and is
@@ -388,7 +398,9 @@ export function idleAckSupervisor(engine, { panel, snap, now = engine.now() }) {
 export function formatEventLines(events, ledger) {
   return events.map((x) => {
     const id = `[${x.key}] `;
-    const retry = ledger?.[x.key]?.deliveries.length ? "(already delivered: ack if handled; do not repeat completed actions) " : "";
+    const retry = ledger?.[x.key]?.acked?.reason === "quiet-period"
+      ? "(the engine could not deliver this earlier: no quota. Check the live state; act only if work is left, then ack) "
+      : ledger?.[x.key]?.deliveries.length ? "(already delivered: ack if handled; do not repeat completed actions) " : "";
     if (x.kind === "permission") return `${id}${retry}permission ${JSON.stringify(x.fact)}`;
     if (x.kind === "review") return `${id}${retry}review ${JSON.stringify(x.proof ?? x.fact)}`;
     return `${id}${retry}${x.msg}`;
@@ -562,7 +574,8 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
 
   // Keep `old.quota` on disk until `commitSupervisorDelivery` succeeds when a fresh quota transition is pending, so a
   // busy or quota-paused supervisor agent never loses the transition before it is delivered.
-  const hasFreshQuota = fresh.some((x) => x.kind === "quota");
+  // The same holds during a quiet period: nothing is due, so the transition stays pending until the first brief after it.
+  const hasFreshQuota = fresh.some((x) => x.kind === "quota") || (Boolean(quiet) && out.some((x) => x.kind === "quota"));
   const persisted = { quota: hasFreshQuota ? (old.quota ?? { mode: "active", until: 0 }) : quota, idleSince, ledger, reverified, ...(quiet ? { quiet } : {}) };
   return { persisted, value: { state: { ...persisted, pendingQuota: quota }, fresh, escalated, queuedReverify } };
 }

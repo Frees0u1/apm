@@ -488,7 +488,8 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   // (the clock is stopped); events of a brief that failed on quota are acked, so the brief after the period is built again
   // from the live view.
   if (quiet) {
-    const inFlight = lock?.briefIntent?.events ?? [];
+    // Only a brief whose own send failed on quota (the rejection is recorded with the brief's id) is known not delivered.
+    const inFlight = lock?.quota?.turn && lock.quota.turn === lock.briefIntent?.id ? lock.briefIntent.events ?? [] : [];
     if (inFlight.length) {
       ackQuietPeriod(engine, inFlight, now);
       if (!stored((cur) => (cur?.briefIntent ? { ...cur, briefIntent: { ...cur.briefIntent, events: [] } } : cur))) return { waiting: null };
