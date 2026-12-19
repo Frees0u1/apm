@@ -10,10 +10,9 @@ export const VERDICT_NAMES = Object.values(VERDICT_LABELS);
 export const COMPLETED = ["pass", "fail", "needs-user"];
 
 // The verdict for `head`: the newest trusted verifier report that checked exactly this commit ("pass", "fail"), or
-// null. A report for another head (an older one arriving late, or one before a push) never counts. A needs-user
-// without a head counts as one for this head: it can only clear a verdict, never set one, so the board never keeps a
-// verdict the verifier has since put to the maintainer. items: comment items ({ body, at, login, bot }) from
-// gh.issueItems, in any order (the sort is stable, so equal times keep GitHub's order).
+// null. A report for another head (an older one arriving late, or one before a push) never counts. A legacy
+// needs-user report without a head (the contract now requires one) counts for no head: it would hold every later head.
+// items: comment items ({ body, at, login, bot }) from gh.issueItems, in any order (the sort is stable, so equal times keep GitHub's order).
 // since: an ISO time; reports at or before it do not count (a design draft's verdict, once the draft is Ready).
 export function verdictFor(items, head, config, since = null) {
   const last = verifiedFor(items, head, config, since);
@@ -29,7 +28,7 @@ export function verdictInfoFor(items, head, config, since = null) {
     if ((since && i.at <= since) || !trustedReport(i, config)) continue;
     const { report } = extractReport(i.body);
     if (report?.role !== "verifier" || !COMPLETED.includes(report.status)) continue;
-    if (report.head === head || (report.status === "needs-user" && !report.head)) {
+    if (report.head === head) {
       last = { status: report.status, at: i.at ?? null, run: report.run ?? null };
     }
   }
@@ -37,7 +36,7 @@ export function verdictInfoFor(items, head, config, since = null) {
 }
 
 // The status of the newest trusted verifier report that completed a verification of `head`: "pass", "fail",
-// "needs-user" (a needs-user without a head counts for any head), or null when none did. The engine's PendingReview
+// "needs-user", or null when none did. Each counts for the head it names only. The engine's PendingReview
 // rule uses it: a PR whose head has one needs no new verifier, even when the verdict is a question for the maintainer.
 export function verifiedFor(items, head, config, since = null) {
   return verdictInfoFor(items, head, config, since)?.status ?? null;

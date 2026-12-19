@@ -81,7 +81,7 @@ export const SUBSCRIBE_ROLES = ["planner", "reviewer", "verifier"];
 const allowsSubscribe = (r) => SUBSCRIBE_ROLES.includes(r?.role) && r.status === "failed";
 const allowsOptions = (r) => OPTION_ROLES.includes(r?.role) && r.status === "needs-user";
 export const RUN_ID = /^[\w.:-]{1,64}$/;
-export const HEAD_STATUSES = ["pass", "fail"];
+export const HEAD_STATUSES = ["pass", "fail", "needs-user"];
 const SHA = /^[0-9a-f]{40}$/;
 export const needsHead = (r) => (r?.role === "verifier" && HEAD_STATUSES.includes(r.status)) || (r?.role === "reviewer" && r.status === "reviewed");
 export const HEAD_ROLES = ["verifier", "implementer", "reviewer"];

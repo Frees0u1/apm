@@ -564,6 +564,9 @@
                 "minLength": 1
               }
             },
+            "required": [
+              "head"
+            ],
             "not": {
               "anyOf": [
                 {

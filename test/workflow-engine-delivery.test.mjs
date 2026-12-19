@@ -527,7 +527,7 @@ test("publisher: target, archive policy, trimming and the bot identity", async (
   assert.ok(kept.includes("`new URL(\"file:///tmp/x\")`") && kept.includes("'file:///tmp/y'"));
   assert.doesNotMatch(kept, /file:\/\/\/tmp\/z/);
   // A local path in the report's own fields is taken out of the posted block.
-  const leaky = { v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "see file:///Users/x/h.png", summary: "ok", run: "r4" };
+  const leaky = { v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "see file:///Users/x/h.png", summary: "ok", run: "r4", head: "a".repeat(40) };
   const posted = commentBody(`Details.\n\n${block(leaky)}`, leaky);
   assert.doesNotMatch(posted, /file:\/\//);
   assert.match(extractReport(posted).report.needs, /local path not published/);
@@ -595,7 +595,7 @@ test("PendingReview rule: what counts as covered", (t) => {
   assert.equal(pendingReviewJobs(e, snap([openPr([])], [{ number: 12, labels: names(["PendingReview"]) }]), []).length, 1);
   // A trusted verdict (or needs-user) for the head covers it; one for an older head or from a stranger does not.
   assert.deepEqual(pendingReviewJobs(e, snap([openPr(undefined, { comments: [trusted(pass)] })]), []), []);
-  assert.deepEqual(pendingReviewJobs(e, snap([openPr(undefined, { comments: [trusted({ ...pass, status: "needs-user", next: "maintainer", needs: "which way?", head: undefined })] })]), []), []);
+  assert.deepEqual(pendingReviewJobs(e, snap([openPr(undefined, { comments: [trusted({ ...pass, status: "needs-user", next: "maintainer", needs: "which way?" })] })]), []), []);
   assert.equal(pendingReviewJobs(e, snap([openPr(undefined, { headRefOid: NEW_HEAD, comments: [trusted(pass)] })]), []).length, 1);
   assert.equal(pendingReviewJobs(e, snap([openPr(undefined, { comments: [{ ...trusted(pass), login: "mallory" }] })]), []).length, 1);
   // A live or undelivered verifier run, or a run whose result checked this head, covers it.
@@ -631,7 +631,7 @@ test("publisher: an implementer's or planner's needs-user or failed keeps the is
   gh.json = (...a) => (a[0] === "api" ? issues[Number(/issues\/(\d+)/.exec(a[1])[1])] ?? null : null);
   gh.setState = (n, states, to) => moved.push([n, to, states.includes("Ready")]);
   const pub = makePublisher({ config, gh });
-  const run = (issue, status, role = "implementer") => ({ run: `r${issue}${status}`, role, ref: { issue, pr: null }, result: { v: 1, role, issue, pr: null, status, next: status === "failed" ? "retry" : "maintainer", summary: "s", needs: status === "needs-user" ? "apm-flow doctor failed; run the apm-setup skill" : null }, delivery: { text: "" } });
+  const run = (issue, status, role = "implementer") => ({ run: `r${issue}${status}`, role, ref: { issue, pr: null }, result: { v: 1, role, issue, pr: null, status, next: status === "failed" ? "retry" : "maintainer", summary: "s", needs: status === "needs-user" ? "apm-flow doctor failed; run the apm-setup skill" : null, ...(role === "verifier" ? { head: "a".repeat(40) } : {}) }, delivery: { text: "" } });
   const res = await pub(run(171, "needs-user"));
   assert.equal(res.comment, "posted");
   assert.equal(res.state, undefined);

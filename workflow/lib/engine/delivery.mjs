@@ -23,7 +23,8 @@ import { extractReport, FENCE, reportText } from "../report.mjs";
 import { commentBody } from "./comment-body.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
-import { verifiedFor, COMPLETED } from "../verdict.mjs";
+import { verdictInfoFor, COMPLETED } from "../verdict.mjs";
+import { askSettledOf } from "./decisions.mjs";
 import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, strictQuotaRejection, suspendRun } from "./recovery.mjs";
 import { readBinding } from "./implementers.mjs";
 import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
@@ -572,6 +573,7 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
   const prefix = engine.config?.branchPrefix || "";
   const jobs = [];
   const mergedByEngine = mergedChecker(engine.state, engine.now?.());
+  const askSettled = askSettledOf(engine.state);
   for (const pr of snap.prs || []) {
     if (pr.isDraft || !pr.headRefOid) continue;
     const n = prefix && pr.headRefName?.startsWith(prefix) ? Number(pr.headRefName.slice(prefix.length)) || null : null;
@@ -589,7 +591,7 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     // A verifier subscribed (waits.mjs): it starts again when its signal holds. A new head gets its own verifier, which ends the wait.
     if (mine.some((r) => r.wait && (!r.wait.head || r.wait.head === pr.headRefOid))) continue;
     if (mine.some((r) => [...ACTIVE_STATES, ...OPEN_STATES].includes(r.state))) continue;
-    if (mine.some((r) => r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status) && r.reconciliation?.status !== "mismatch")) continue;
+    if (mine.some((r) => r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status) && r.reconciliation?.status !== "mismatch" && !(r.result.status === "needs-user" && askSettled?.(r.run)))) continue;
     if (engine.state && readStalls(engine.state).some((s) => s.key === verifierMismatchStallKey(pr.number))) continue;
     if (pending.some((j) => j.role === "verifier" && j.pr === pr.number)) continue;
     // The engine's own sync of the approved head (GitHub's clean merge with the default branch) inherits its verdict.
@@ -607,7 +609,9 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     );
     if (stalledRoute && !obsoleteOrUnverifiable && (!pr.headAt || String(latest.times?.admitted) > pr.headAt)) continue;
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
-    if (verifiedFor(items, pr.headRefOid, engine.config)) continue;
+    // A needs-user whose card is settled (the maintainer answered) is no verdict: the verifier runs again.
+    const verdict = verdictInfoFor(items, pr.headRefOid, engine.config);
+    if (verdict && !(verdict.status === "needs-user" && askSettled?.(verdict.run))) continue;
     if (startHold(engine, snap, { role: "verifier", pr: pr.number })) continue;
     // The snapshot can predate the engine's own merge of this PR (same tick, merge step first): it merged, so no verifier.
     if (mergedByEngine(pr.number)) continue;
