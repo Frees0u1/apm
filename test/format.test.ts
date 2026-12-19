@@ -1,19 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, mergingOrder, neededPreview, reviewBadge, reviewSections, reviewsWhileVerifying, stageOf } from "../client/format.ts";
+import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, reviewsWhileVerifying, stageOf } from "../client/format.ts";
 import { bodyExcerpt } from "../server/logic.ts";
 import { inboxSchema, runsFeedSchema } from "../shared/panel.ts";
-
-test("mergingOrder: queued PRs by position per repository, the rest after in input order", () => {
-  const e = (pr: number, position: number) => ({ pr, position, head: null, approvedHead: null, stage: "next" as const, why: "", needsYou: false });
-  const pr = (repo: string, number: number) => ({ repo, number });
-  const items = [pr("a/x", 5), pr("a/x", 2), pr("b/y", 2), pr("a/x", 9), pr("b/y", 7)];
-  const queues = new Map([["a/x", { snapshotAt: null, prs: [e(2, 1), e(5, 2)], holds: [], merged: [] }], ["b/y", null]]);
-  assert.deepEqual(mergingOrder(items, queues).map((i) => `${i.repo}#${i.number}`), ["a/x#2", "a/x#5", "a/x#9", "b/y#2", "b/y#7"]);
-  assert.deepEqual(mergingOrder(items, new Map()).map((i) => `${i.repo}#${i.number}`), ["a/x#5", "a/x#2", "a/x#9", "b/y#2", "b/y#7"], "a repository's rows stay together");
-  const two = new Map([["a/x", { snapshotAt: null, prs: [e(1, 1), e(2, 2)], holds: [], merged: [] }], ["b/y", { snapshotAt: null, prs: [e(1, 1), e(2, 2)], holds: [], merged: [] }]]);
-  assert.deepEqual(mergingOrder([pr("a/x", 2), pr("b/y", 2), pr("a/x", 1), pr("b/y", 1)], two).map((i) => `${i.repo}#${i.number}`), ["a/x#1", "a/x#2", "b/y#1", "b/y#2"]);
-});
 
 test("card age is compact and rounds down", () => {
   const now = Date.parse("2026-12-04T12:00:00Z");
@@ -185,14 +174,14 @@ test("Reviews places routine verification in Working and keeps completed verdict
   assert.deepEqual(sections.map((s) => [s.title, s.items.map((p) => p.number)]), [["To review", [4, 5, 6]], ["Agents revising", [1, 2, 3]]]);
 });
 
-test("Reviews sections: To review first, revise before working, empty sections left out", () => {
+test("For you sections: To review first, revise before working, no Merging section, empty sections left out", () => {
   const pr = (id: number, column: "review" | "revise" | "working" | "merge") => ({ id, column });
   const all = [pr(1, "merge"), pr(2, "working"), pr(3, "review"), pr(4, "revise"), pr(5, "review")];
   const sections = reviewSections(all);
-  assert.deepEqual(sections.map((s) => s.title), ["To review", "Agents revising", "Merging"]);
+  assert.deepEqual(sections.map((s) => s.title), ["To review", "Agents revising"]);
   assert.deepEqual(sections[0].items.map((p) => p.id), [3, 5]);
   assert.deepEqual(sections[1].items.map((p) => p.id), [4, 2]);
-  assert.deepEqual(sections[2].items.map((p) => p.id), [1]);
+  assert.deepEqual(reviewSections([pr(1, "merge")]), [], "a merge-column PR has no list section");
   assert.deepEqual(reviewSections([pr(1, "working")]).map((s) => s.key), ["revising"]);
   assert.deepEqual(reviewSections([]), []);
 });

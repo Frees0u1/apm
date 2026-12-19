@@ -10,21 +10,22 @@ export type FlowLayout = { nodes: FlowNode[]; links: FlowLink[]; height: number 
 export type FlowSize = { width: number; plot: number; nodeW: number; gap: number; minH: number; cols?: [number, number, number, number] };
 
 type Def = { id: string; label: string; col: number; tone: FlowTone };
-// Top to bottom within a column, ordered by where the ribbons come from (Whitelist, Blacklist, Escalated), so few cross. A node with no request is dropped, with the ribbons that touch it.
+// Top to bottom within a column, grouped by category so few ribbons cross: the rule stage is Whitelist, Escalated, Blacklist;
+// the end nodes are the allow group, then Denied, then the other nodes. A node with no request is dropped, with the ribbons that touch it.
 const DEFS: Def[] = [
   { id: "requests", label: "Requests", col: 0, tone: "neutral" },
   { id: "whitelist", label: "Whitelist", col: 1, tone: "allow" },
-  { id: "blacklist", label: "Blacklist", col: 1, tone: "deny" },
   { id: "escalated", label: "Escalated", col: 1, tone: "ask" },
+  { id: "blacklist", label: "Blacklist", col: 1, tone: "deny" },
   { id: "autopilot", label: "Autopilot", col: 2, tone: "allow" },
   { id: "later", label: "Later rule", col: 2, tone: "neutral" },
   { id: "human", label: "Human", col: 2, tone: "ask" },
   { id: "unrecorded", label: "No decision", col: 2, tone: "neutral" },
   { id: "allowed", label: "Allowed", col: 3, tone: "allow" },
-  { id: "denied", label: "Denied", col: 3, tone: "deny" },
   { id: "once", label: "Allowed once", col: 3, tone: "allow" },
   { id: "always", label: "Always allowed", col: 3, tone: "allow" },
   { id: "advance", label: "Allowed in advance", col: 3, tone: "allow" },
+  { id: "denied", label: "Denied", col: 3, tone: "deny" },
   { id: "answered", label: "Answered", col: 3, tone: "neutral" },
   { id: "closed", label: "Closed in Paseo", col: 3, tone: "neutral" },
   { id: "open", label: "Open or ended", col: 3, tone: "neutral" },
@@ -48,7 +49,8 @@ export function flowEdges(f: PermissionFlow): [string, string, number][] {
 
 // Node heights follow the counts, with a floor so a small flow stays visible; a ribbon is as thick at each end as its share
 // of that node. The third column starts level with the Escalated node. Nothing overlaps: a column is a stack with gaps.
-export function layoutFlow(f: PermissionFlow, size: FlowSize): FlowLayout {
+// `order` is the stacking order of the nodes; tests pass another one to compare crossings.
+export function layoutFlow(f: PermissionFlow, size: FlowSize, order: string[] = DEFS.map((d) => d.id)): FlowLayout {
   const edges = flowEdges(f);
   const value = new Map<string, number>();
   for (const [from, to, n] of edges) {
@@ -57,7 +59,7 @@ export function layoutFlow(f: PermissionFlow, size: FlowSize): FlowLayout {
   }
   const total = value.get("requests") ?? 0;
   if (!total) return { nodes: [], links: [], height: 0 };
-  const defs = DEFS.filter((d) => value.has(d.id));
+  const defs = DEFS.filter((d) => value.has(d.id)).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   const scale = size.plot / total;
   const cols = size.cols ?? [0, 1 / 3, 2 / 3, 1];
   const colX = (col: number) => cols[col] * (size.width - size.nodeW);
@@ -94,6 +96,38 @@ export function layoutFlow(f: PermissionFlow, size: FlowSize): FlowLayout {
     links.push({ from: l.from, to: l.to, value: l.n, tone: from.tone === "neutral" ? to.tone : from.tone, ...start.get(`${l.from}>${l.to}`)!, y1: s.y, t1: s.t });
   }
   return { nodes, links, height: Math.max(...nodes.map((n) => n.y + n.h)) };
+}
+
+// How many pairs of ribbons cross. A ribbon is its centre line: it runs from the column of its source to the column of its
+// target, and eases from one y to the other (the shape of `ribbonPath`). Two ribbons cross where that line changes side.
+export function flowCrossings(l: FlowLayout): number {
+  const at = new Map(l.nodes.map((n) => [n.id, n]));
+  const ribbons = l.links.map((k) => ({ c0: at.get(k.from)!.col, c1: at.get(k.to)!.col, a: k.y0 + k.t0 / 2, b: k.y1 + k.t1 / 2 }));
+  const y = (r: (typeof ribbons)[number], c: number) => {
+    const t = (c - r.c0) / (r.c1 - r.c0);
+    return r.a + (r.b - r.a) * t * t * (3 - 2 * t);
+  };
+  let n = 0;
+  for (let i = 0; i < ribbons.length; i++) {
+    for (let j = i + 1; j < ribbons.length; j++) {
+      const p = ribbons[i];
+      const q = ribbons[j];
+      const from = Math.max(p.c0, q.c0);
+      const to = Math.min(p.c1, q.c1);
+      if (to <= from) continue;
+      let side = 0;
+      for (let s = 0; s <= 20; s++) {
+        const d = y(p, from + ((to - from) * s) / 20) - y(q, from + ((to - from) * s) / 20);
+        if (Math.abs(d) < 1e-9) continue;
+        if (side && Math.sign(d) !== side) {
+          n++;
+          break;
+        }
+        side = Math.sign(d);
+      }
+    }
+  }
+  return n;
 }
 
 // The outline of one ribbon, from the right edge of its source node to the left edge of its target node.

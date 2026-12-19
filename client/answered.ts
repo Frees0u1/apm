@@ -75,7 +75,7 @@ export function createAnswered(timer: (f: () => void, ms: number) => void = (f, 
       recs = recs.filter((r) => r.id !== id);
       changed();
     },
-    // What a refused card answer said. It lives here, not in a component, so it survives leaving the Reviews tab.
+    // What a refused card answer said. It lives here, not in a component, so it survives leaving the For you tab.
     fail(repo: string, key: string, message: string) { failures.set(cardId(repo, key), message); changed(); },
     failure: (repo: string, key: string): string | undefined => failures.get(cardId(repo, key)),
     // The inbox without the cards that have a pending answer. Merge holds are not answered by a button, so they stay.
