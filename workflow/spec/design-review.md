@@ -15,6 +15,8 @@ These rules apply to the **first design review and every revision** of a design 
 
 6. **Only the maintainer accepts.** Converting the draft to Ready for review is the only acceptance ([states.md](states.md)). No agent or bot comment counts as acceptance and none reads like it: a comment by an agent or bot on a `PendingDesign` draft never uses approval words (`LGTM`, `approved`, `no change requested`) and ends with the sentence "The design still waits for the maintainer: convert the draft to Ready for review to accept." A draft that waits more than 1 hour raises a `design-wait` fact in the watch ([supervisor.md](supervisor.md#3-the-watch)), and the supervisor tells the maintainer. The board shows a "Design waits for you" chip on the Reviews row.
 
+7. **After the accept, no more `design-review`.** When the PR is no longer a draft, the design is accepted. The engine refuses a `design-review` report from the implementer for that PR and asks again. The implementer implements the accepted design on the same PR and then hands back `awaiting-approval`. A design-only issue with no code left hands back `awaiting-approval` at once. The publisher then moves a PR and issue that still carry `PendingDesign` to `PendingReview` ([states.md](states.md)).
+
 ## 2. Hosting screenshots
 
 GitHub's attachment upload (`gh pr edit --attach`, `gh pr create --attach`) rejects GitHub App installation tokens with HTTP 404, which `gh` reports as "attaching files requires write access to the repository" regardless of App permissions ([cli/cli issue #14309](https://github.com/cli/cli/issues/14309)). Agents operating under `identity: app` therefore host screenshots on the `pr-assets` branch after opening the draft PR.

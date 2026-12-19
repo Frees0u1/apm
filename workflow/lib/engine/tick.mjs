@@ -441,7 +441,7 @@ export function route(engine, runs, snap = null, { closedRuns = null, skillsDrif
         if (r.state === "no_report") {
           // The same session was re-asked (collect); a missing report never replaces the agent.
           endTurn(engine.state, r.ref.issue, r.run, r.state, now);
-          next = closedRuns?.has(r.run) ? "none" : (stallBinding(engine.state, r.ref.issue, `no report from the implementer session after ${engine.reasks ?? 2} re-asks (run ${r.run})${evidenceText(r)}`, now, { run: r.run }), "stall");
+          next = closedRuns?.has(r.run) ? "none" : (stallBinding(engine.state, r.ref.issue, `no report from the implementer session after ${engine.reasks ?? 2} re-asks (run ${r.run})${r.delivery?.refusal ? `; its report was refused: ${r.delivery.refusal}` : ""}${evidenceText(r)}`, now, { run: r.run }), "stall");
         } else {
           requeueTurn(engine.state, r, what, now);
           next = "retry";
