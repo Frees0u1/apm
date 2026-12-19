@@ -61,12 +61,14 @@ test("the chosen replay speed is kept for the session: a read after a write give
   assert.equal(readSpeed(), 10);
 });
 
-test("lanes: needs you first, then the furthest along, then the longest waiting there", () => {
+test("lanes: needs you first, then the crates with a robot (newest first), then the furthest along and longest waiting", () => {
   const order = laneOrder([
     crate(1, "plan", 10, [agent("a")]), crate(2, "review", 50, [agent("b")]), crate(3, "implement", 90, [agent("c", "attention")]),
     crate(4, "merge", 70, [], [], true), crate(5, "review", 20, [agent("d")]),
   ]).map((c) => c.issue);
-  assert.deepEqual(order, [4, 3, 5, 2, 1]);
+  assert.deepEqual(order, [4, 3, 2, 5, 1]);
+  const quiet = laneOrder([crate(6, "plan", 5), crate(7, "merge", 9), crate(8, "merge", 3), crate(9, "implement", 99, [agent("e")])]).map((c) => c.issue);
+  assert.deepEqual(quiet, [9, 8, 7, 6]);
 });
 
 test("when the lanes do not fit, the quiet crates fold into the queue; opened, every crate has a lane; shipped ones never do", () => {
@@ -75,7 +77,7 @@ test("when the lanes do not fit, the quiet crates fold into the queue; opened, e
   const folded = lanes(g, crates, false);
   assert.deepEqual([folded.lanes.map((c) => c.issue), folded.queue.map((c) => c.issue)], [[4, 1], [3, 2]]);
   assert.deepEqual(queueCounts(folded.queue), [1, 1, 0, 0, 0]);
-  assert.deepEqual(lanes(g, crates, true).lanes.map((c) => c.issue), [4, 3, 1, 2]);
+  assert.deepEqual(lanes(g, crates, true).lanes.map((c) => c.issue), [4, 1, 3, 2]);
   assert.deepEqual(lanes(g, crates.slice(0, 3), false), { lanes: laneOrder(crates.slice(0, 3)), queue: [] });
 });
 

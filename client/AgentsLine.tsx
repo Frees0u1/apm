@@ -89,7 +89,7 @@ function Line(p: { data: LineData | null; loading: boolean; error: string | null
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
           <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} /> : null}
+            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} openAgent={live ? p.openAgent : undefined} /> : null}
           </View>
           {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
@@ -189,7 +189,7 @@ type Open = { kind: "profile"; agent: CardAgent; ref: string } | { kind: "list";
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
 // Memoized: a replay step changes only the time, not the frame, so Play at 60x does not render every lane each step.
 const Floor = memo(FloorView);
-function FloorView({ g, data, loading, tread, fresh }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals }) {
+function FloorView({ g, data, loading, tread, fresh, openAgent }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; openAgent?: (agentId: string) => void }) {
   const [open, setOpen] = useState<Open>(null);
   const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
@@ -206,7 +206,9 @@ function FloorView({ g, data, loading, tread, fresh }: { g: Geometry; data: Line
   const extra = shown.queue.length || (expanded && folds) ? 1 : 0;
   const contentW = (shown.lanes.length + extra) * g.laneW;
   const stations = new Map((data?.stations ?? []).map((s) => [s.station, s]));
-  const openCrate = (c: Crate) => setOpen(c.agents.length === 1 ? { kind: "profile", agent: c.agents[0], ref: `#${c.issue}` } : { kind: "list", crate: c });
+  const refOf = (c: Crate) => `#${c.issue} ${c.title}`;
+  const openCrate = (c: Crate) => setOpen(c.agents.length === 1 ? { kind: "profile", agent: c.agents[0], ref: refOf(c) } : { kind: "list", crate: c });
+  const goOpen = open?.kind === "profile" && open.agent.open === "self" && openAgent ? () => openAgent(open.agent.id) : null;
   return (
     <View style={{ height: g.height, flexDirection: "row" }} aria-busy={loading}>
       <Rows g={g} />
@@ -223,10 +225,10 @@ function FloorView({ g, data, loading, tread, fresh }: { g: Geometry; data: Line
       {!loading && data && !shown.lanes.length && !shown.queue.length ? (
         <Text style={{ position: "absolute", left: g.side, right: 0, top: bandTop(g, 0) + 32, textAlign: "center", fontSize: type.body.fontSize, color: F.muted }}>No work on the line</Text>
       ) : null}
-      {open?.kind === "profile" ? <AgentProfile agent={open.agent} refText={open.ref} onOpen={null} onClose={() => setOpen(null)} /> : null}
+      {open?.kind === "profile" ? <AgentProfile agent={open.agent} refText={open.ref} onOpen={goOpen} onClose={() => setOpen(null)} /> : null}
       {open?.kind === "list" ? (
-        <AgentsSheet title={`#${open.crate.issue} ${open.crate.title}`} list={open.crate.agents} refText={`#${open.crate.issue}`} open onClose={() => setOpen(null)}
-          onProfile={(a) => setOpen({ kind: "profile", agent: a, ref: `#${open.crate.issue}` })} />
+        <AgentsSheet title={`#${open.crate.issue} ${open.crate.title}`} list={open.crate.agents} refText={refOf(open.crate)} open onClose={() => setOpen(null)}
+          onProfile={(a) => setOpen({ kind: "profile", agent: a, ref: refOf(open.crate) })} />
       ) : null}
     </View>
   );
