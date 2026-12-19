@@ -36,7 +36,7 @@ function checkExtra(value, where, errors, depth = 0) {
     if (depth > 4) errors.push(`${where}: too-deep`);
     else
       for (const [k, x] of Object.entries(value)) {
-        if (!ID.test(k)) errors.push(`${where}.${k}: bad-key`);
+        if (!ID.test(k) || k === "__proto__") errors.push(`${where}.${k}: bad-key`);
         else checkExtra(x, `${where}.${k}`, errors, depth + 1);
       }
   } else if (value !== null && typeof value !== "boolean" && !(typeof value === "number" && Number.isFinite(value))) errors.push(`${where}: bad-type`);
@@ -129,7 +129,7 @@ export function validateSample(rec, options) {
   for (const k of Object.keys(rec)) {
     if (KNOWN.includes(k)) continue;
     if (minor <= SAMPLE_VERSION.minor) errors.push(`${k}: unknown-field`);
-    else if (!ID.test(k)) errors.push(`${k}: bad-key`);
+    else if (!ID.test(k) || k === "__proto__") errors.push(`${k}: bad-key`);
     else {
       checkExtra(rec[k], k, errors);
       extra[k] = rec[k];

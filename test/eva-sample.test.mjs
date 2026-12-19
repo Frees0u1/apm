@@ -122,6 +122,13 @@ test("an extra field in the same minor version is rejected; a later minor field 
   assert.match(errorsOf(make({ v: "1.1", note: "/Users/someone/x" })), /private-content \(home path\)/);
 });
 
+test("a __proto__ key in an unknown field is rejected, not dropped", () => {
+  const text = JSON.stringify(make({ v: "1.1" })).replace(/^\{/, '{"__proto__":{"a":1},');
+  assert.throws(() => parseSample(text, OPTS), /__proto__: bad-key/);
+  const nested = JSON.stringify(make({ v: "1.1" })).replace(/^\{/, '{"extra":{"__proto__":1},');
+  assert.throws(() => parseSample(nested, OPTS), /extra.__proto__: bad-key/);
+});
+
 test("an unknown major version and bad version strings are rejected", () => {
   assert.match(errorsOf(make({ v: "2.0" })), /v: unsupported-major \(2\)/);
   assert.match(errorsOf(make({ v: "0.9" })), /unsupported-major/);
