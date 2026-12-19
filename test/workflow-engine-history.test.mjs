@@ -156,6 +156,58 @@ test("lineEvents: a hold and its release come from the config store's runtime en
   assert.deepEqual(events.map((e) => [e.kind, e.issue, e.text]), [["hold", 12, "held #12: wait for #5"], ["hold.cleared", 12, "#12 released"]]);
 });
 
+// The supervisor: created at minute 5, mode autopilot at 6, rotated at 20, off at 40, created again at 60.
+function supervised() {
+  const state = history();
+  const add = (e, m) => state.events.append(e, min(m));
+  add({ kind: "supervisor.created", agentId: "s1", provider: "agy:gemini" }, 5);
+  add({ kind: "supervisor.mode", mode: "autopilot", from: "copilot" }, 6);
+  add({ kind: "supervisor.approve", pr: 30, head: "abc", by: "x" }, 15);
+  add({ kind: "supervisor.created", agentId: "s2", provider: "claude" }, 20);
+  add({ kind: "supervisor.escalate", key: "k", eventKind: "review", ref: { pr: 30 }, reason: "retries" }, 25);
+  add({ kind: "supervisor.allow", role: "implementer", for: "30m" }, 30);
+  add({ kind: "supervisor.confine", file: "docs/a.md", problems: [] }, 35);
+  add({ kind: "supervisor.retired", key: "k" }, 36);
+  add({ kind: "supervisor.off", agentId: "s2" }, 40);
+  add({ kind: "supervisor.created", agentId: "s3", provider: "other-tool" }, 60);
+  return state;
+}
+
+test("lineAt: the supervisor is the agent the latest supervisor.created made, null after supervisor.off", () => {
+  const state = supervised();
+  const at = (m) => lineAt(state, iso(min(m))).supervisor;
+  assert.equal(at(4), null);
+  assert.deepEqual(at(5), { agentId: "s1", provider: "agy", since: iso(min(5)), mode: "copilot", status: "running" });
+  assert.equal(at(7).mode, "autopilot");
+  assert.equal(at(7).status, "running");
+  state.events.append({ kind: "supervisor.mode", mode: "idle", from: "autopilot" }, min(65));
+  assert.deepEqual([at(66).mode, at(66).status], ["idle", "idle"]);
+  // Rotation: the newest agent shows, once; the mode carries over.
+  assert.deepEqual([at(21).agentId, at(21).provider, at(21).mode], ["s2", "claude", "autopilot"]);
+  // supervisor.retired retires a tracked item, not the agent.
+  assert.equal(at(37).agentId, "s2");
+  assert.equal(at(41), null);
+  assert.deepEqual([at(61).agentId, at(61).provider], ["s3", "other"]);
+});
+
+test("lineEvents: supervisor approve and escalate are events of their item, allow and confine of the repository", () => {
+  const state = supervised();
+  const sup = lineEvents(state, {}).events.filter((e) => e.kind.startsWith("supervisor."));
+  assert.deepEqual(sup.map((e) => [e.kind, e.issue, e.pr, e.text]), [
+    ["supervisor.start", null, null, "supervisor started"],
+    ["supervisor.mode", null, null, "supervisor mode autopilot"],
+    ["supervisor.approve", 7, 30, "supervisor approved PR 30"],
+    ["supervisor.start", null, null, "supervisor started"],
+    ["supervisor.escalate", 7, 30, "supervisor escalated PR 30"],
+    ["supervisor.allow", null, null, "supervisor allowed implementer for 30m"],
+    ["supervisor.confine", null, null, "supervisor confined docs/a.md"],
+    ["supervisor.stop", null, null, "supervisor stopped"],
+    ["supervisor.start", null, null, "supervisor started"],
+  ]);
+  // The issue filter keeps the item events only.
+  assert.deepEqual(lineEvents(state, { issue: 7 }).events.filter((e) => e.kind.startsWith("supervisor.")).map((e) => e.kind), ["supervisor.approve", "supervisor.escalate"]);
+});
+
 test("truncated: a time before the first day kept says so; inside retention it does not", () => {
   const state = history();
   assert.equal(lineAt(state, iso(min(40))).truncated, false);
