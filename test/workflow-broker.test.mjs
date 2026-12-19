@@ -1922,3 +1922,60 @@ test("broker: rule gaps closed for shell-c unwrap, cd cwd, loops, echo $?, awk, 
     assert.equal(d.response.message.includes("UNIQUE_SECRET_CMD"), false, cmd);
   }
 });
+
+test("broker: a loop writes out body assignments and ${v%pat} / ${v#pat} trims of its literal words (#1193)", () => {
+  const state = "/home/u/.local/state/apm/o-r";
+  const c = { worktree: "/w/issue-1", repo: "/r", state, home: "/h", kit: ["/k"] };
+  const sup = (cmd) => decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(cmd), ctx: { repo: "/r", state, home: "/h", kit: ["/k"] } });
+  const head = "for p in 1151:1132 1135:1123; do pr=${p%:*}; is=${p#*:}; ";
+  // AC-1
+  const loop = `${head}gh pr view $pr --json state; gh issue view $is --json labels; done`;
+  assert.equal(expandLoop(loop, c), "gh pr view 1151 --json state\ngh issue view 1132 --json labels\ngh pr view 1135 --json state\ngh issue view 1123 --json labels");
+  assert.equal(sup(loop).decision, "approve");
+  assert.equal(expandLoop('for p in a:b; do pr="${p%:*}"; echo ${pr} ${p#*:} ${p%:*}; done', c), "echo a b a");
+  assert.equal(expandLoop("for p in a.b.c; do x=${p#*.}; y=${x%.*}; echo $y; done", c), "echo b");
+  // AC-2
+  const one = sup("apm-flow supervisor approve 1151");
+  const two = sup(`${head}apm-flow supervisor approve $pr; done`);
+  assert.deepEqual([two.decision, two.rule], [one.decision, one.rule]);
+  // AC-3
+  for (const cmd of [
+    "for p in $(ls); do pr=${p%:*}; gh pr view $pr; done",
+    "for p in a:b; do pr=${p/a/b}; gh pr view $pr; done",
+    "for p in a:b; do pr=${!p}; gh pr view $pr; done",
+    "for p in a:b; do pr=${p%%x}; gh pr view $pr; done",
+    "for p in a:b; do pr=${p%:*}; read pr; gh pr view $pr; done",
+    "for p in a:b; do pr=${p%:*}; printf -v pr x; gh pr view $pr; done",
+    "for p in a:b; do pr=${p%:*}; gh pr view ${pr:-x}; done",
+    "for p in a:b; do pr=${p%:*}; pr+=x; gh pr view $pr; done",
+    "for p in a:b; do pr=${p%:*}; pr=${p#*:}; gh pr view $pr; done",
+    "for p in a:b; do p=${p%:*}; gh pr view $p; done",
+    "for p in a:b; do PR=${p%:*}; gh pr view $PR; done",
+    "for p in a:b; do pr=${p%:*}; done; gh pr view $pr",
+    "for p in a:b; do pr=${p%:*}; gh pr view '$pr'; done",
+    "for p in a:b; do pr=${p%b}x; gh pr view $pr; done",
+    "for p in a; do pr=${p%a}; gh pr view $pr; done",
+    "for p in a:b; do gh pr view ${#p}; done",
+    "for p in *.md; do pr=${p%.md}; gh pr view $pr; done",
+    // An assignment that can be skipped, or a name used before it
+    "x=/; for p in a:1 b:2; do false && x=${p%:*}; rm -rf $x; done",
+    "for p in aa; do false && pr=${p#a}; rm -rf $pr/; done",
+    "x=1; for p in 2:3 4:5; do echo $x; x=${p%:*}; done",
+    "for p in 2:3 4:5; do echo $x; x=${p%:*}; echo $x; done",
+    // Names the shell reads itself, and a loop variable set again in the body
+    "for p in /some/dir:1; do path=${p%:*}; gh pr view 1; done",
+    "for path in a b; do gh pr view $path; done",
+    "for p in safe; do p=/; rm -rf $p; done",
+    "for p in safe; do p=/; echo $p; done",
+    "for l in 1 2; do echo $((l=5)); done",
+    "for l in 1 2; do echo $((l++)) $((l+1)); done",
+  ]) assert.equal(expandLoop(cmd, c), null, cmd);
+  // AC-4
+  const words = (n) => Array.from({ length: n }, (_, i) => `a${i}:b`).join(" ");
+  assert.notEqual(expandLoop(`for p in ${words(20)}; do pr=\${p%:*}; gh pr view $pr; done`, c), null);
+  assert.equal(expandLoop(`for p in ${words(21)}; do pr=\${p%:*}; gh pr view $pr; done`, c), null);
+  assert.equal(expandLoop(`for p in ${words(21)}; do gh pr view \${p%:*}; done`, c), null);
+  assert.notEqual(expandLoop(`for p in ${words(40)}; do gh pr view $p; done`, c), null);
+  // AC-5
+  assert.equal(sup(`${head}git push origin $pr; done`).decision, "deny");
+});
