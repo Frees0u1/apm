@@ -101,7 +101,7 @@ engine:
     delaysSeconds: [30, 120]  # wait before each retry; the last delay repeats when count is larger
 ```
 
-The engine retries only after the host answered a list request. The card opens when the last retry also fails, and it lists every error. Set the keys in a local profile (policy scope).
+The engine retries only after the host answered a list request. After the last retry fails, the engine waits one more delay and checks that Paseo did not create the agent anyway. It adopts an agent it finds. The card opens only when none exists, and it lists every error. Set the keys in a local profile (policy scope).
 
 ## Profiles, overrides and the runtime layer
 

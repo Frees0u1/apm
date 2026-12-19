@@ -114,7 +114,8 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
           if (heldRun(engine, snap, r, now, { rateLimited })) continue;
           const status = recoveryProviderStatus(engine, now);
           const gates = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }), skillsDrift });
-          gates.active[r.role]--;          const impl = r.role === "implementer";
+          gates.active[r.role]--;
+          const impl = r.role === "implementer";
           const d = admit({ ...job, provider: r.provider, model: r.model, effort: r.thinking, continuation: true, resumeRun: r.run, ...(impl ? { pinned: true } : {}) }, gates);
           // A replacement implementer intent (it names the session it replaces): the bound session is asked again first,
           // so a session the backend could not see last tick (a disconnect) takes its turn instead of being replaced.
