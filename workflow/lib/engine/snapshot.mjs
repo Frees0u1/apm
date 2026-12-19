@@ -12,7 +12,7 @@ export const SNAPSHOT_VERSION = 1;
 // A snapshot older than this is not used by `status` (the engine refreshes it every tick, 30 s by default).
 export const SNAPSHOT_MAX_AGE_MS = 120_000;
 const PAGE = 50;
-const COMMENTS = 50;
+export const COMMENTS = 50;
 const REVIEWS = 50;
 const REVIEW_COMMENTS = 20;
 
