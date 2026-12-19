@@ -6,7 +6,7 @@ import { fileUrlInTree } from "../workflow/lib/broker-vars.mjs";
 import { rolePolicy } from "../workflow/lib/policy.mjs";
 
 const wt = "/h/.paseo/worktrees/x/agent-issue-1";
-const ctx = { worktree: wt, repo: "/r", home: "/h", kit: ["/h/.claude/skills", "/h/.agents/skills"], defaultBranch: "main" };
+const ctx = { worktree: wt, repo: "/r", home: "/h", kit: ["/h/.claude/skills", "/h/.agents/skills"], realpath: (p) => p, defaultBranch: "main" };
 const bash = (command) => ({ id: "p1", provider: "claude", name: "Bash", kind: "tool", input: { command } });
 const d = (command, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx });
 const SKILL = "oil-motion-effect/scripts/motion_check.mjs";

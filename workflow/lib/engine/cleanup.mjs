@@ -161,28 +161,43 @@ function projectRoot(p, roots, repoRoot) {
 }
 
 // Archives every workspace (of any backend that lists them) whose directory is inside `roots`, except one a run that
-// owns work still holds. Returns the archived ids; a list that fails throws.
-async function archiveWorkspacesIn(engine, roots, kept = []) {
+// owns work still holds. Returns the archived ids; a list that fails throws. `budget` ({ left, archived, deferred },
+// shared by one sweep) caps the archive calls: a workspace past the cap is counted in `deferred` and left for the next
+// tick. `memo` ({ archived, failed }, kept in the cleanup state while the issue waits) holds what earlier ticks did:
+// an id that failed is not tried again (it uses no slot and does not hold the issue back), and the ids archived so far
+// are part of the result.
+async function archiveWorkspacesIn(engine, roots, kept = [], budget = null, memo = { archived: [], failed: [] }) {
   const held = new Set([...listRuns(engineState(engine)).filter(ownsTarget).map((r) => r.backend?.workspaceId).filter(Boolean), ...kept.map((k) => k.workspaceId).filter(Boolean)]);
   // A live external session may have no workspace id on its handle: its folder protects the workspace on it.
   const keptCwds = kept.map((k) => k.cwd).filter((c) => typeof c === "string" && path.isAbsolute(c)).map(real);
-  const out = [];
+  const out = [...memo.archived];
   for (const backend of Object.values(engine.backends ?? {})) {
     if (typeof backend?.listWorkspaces !== "function" || typeof backend.archiveWorkspace !== "function") continue;
     for (const w of await backend.listWorkspaces()) {
+      if (memo.failed.includes(w.id)) continue;
       if (!w.directory || held.has(w.id) || (path.isAbsolute(w.directory) && keptCwds.some((c) => inside(real(w.directory), c) || inside(c, real(w.directory)))) ||!path.isAbsolute(w.directory) || !roots.some((r) => inside(real(w.directory), r))) continue;
+      if (budget) {
+        if (budget.left <= 0) {
+          budget.deferred += 1;
+          continue;
+        }
+        budget.left -= 1; // a failed call still loaded the daemon: it uses its slot
+      }
       try {
         await backend.archiveWorkspace(w.id);
         out.push(w.id);
+        memo.archived.push(w.id);
+        if (budget) budget.archived += 1;
       } catch (e) {
         ignore("a workspace that cannot be archived only stays listed", e);
+        memo.failed.push(w.id);
       }
     }
   }
   return out;
 }
 
-const readState = (where) => ({ cleaned: {}, goneAt: {}, archived: {}, kept: {}, ...stateOf(where).doc("cleanup").get({}) });
+const readState = (where) => ({ cleaned: {}, goneAt: {}, archived: {}, kept: {}, partial: {}, ...stateOf(where).doc("cleanup").get({}) });
 
 // Cleans issue `n`: archives its agents and workspaces, removes its worktrees, deletes its local branches. `closed`:
 // the caller knows it is closed (the merge pass); otherwise a fresh read of GitHub must say closed and not Manual before
@@ -190,7 +205,7 @@ const readState = (where) => ({ cleaned: {}, goneAt: {}, archived: {}, kept: {},
 // binding the caller just retired. `state`: the cleanup.json record, changed in place (the caller saves it).
 // Returns { done: the issue.cleaned record } or { done: null, left: [what remains] }; `left` is empty while the
 // cleanup only waits for GitHub's answer (the next tick asks again).
-export async function cleanIssue(engine, n, { state, trees = null, closed = false, heads = [], binding = false, confirm = null } = {}) {
+export async function cleanIssue(engine, n, { state, trees = null, closed = false, heads = [], binding = false, confirm = null, budget = null } = {}) {
   const { config, dir } = engine;
   const now = engine.now();
   const git = engine.git ?? defaultGit;
@@ -216,13 +231,22 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
     external = found.kept.length > 0;
     const roots = issueRoots(engine, { mine, runsOf, found });
     let spaces = [];
+    const deferredBefore = budget?.deferred ?? 0;
+    const memo = { archived: [...(state.partial[key]?.archived ?? [])], failed: [...(state.partial[key]?.failed ?? [])] };
     try {
-      spaces = await archiveWorkspacesIn(engine, roots, found.kept);
+      spaces = await archiveWorkspacesIn(engine, roots, found.kept, budget, memo);
+      // A workspace put off by the per-tick cap keeps the issue unarchived: the next tick archives the rest.
+      // Nothing else of the issue goes either: its worktree and checkouts are the paths that find the put-off workspaces.
+      if ((budget?.deferred ?? 0) > deferredBefore) {
+        state.partial[key] = memo;
+        return { done: null, left };
+      }
     } catch (e) {
       ignore("a workspace list that failed is tried again by the next cleanup", e);
       waiting = true;
     }
     if (found.listFailed) waiting = true;
+    if (!left.length && !waiting) delete state.partial[key];
     if (!left.length && !waiting) state.archived[key] = { agents, workspaces: [...new Set([...runsOf.map((r) => r.backend?.workspaceId).filter(Boolean), ...spaces])], roots, projects: [] };
   }
 
@@ -430,16 +454,19 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
 export async function cleanMerged(engine, n, { head, binding = false } = {}) {
   if (!engine.cleanup || !n) return { done: null, left: [] };
   const state = readState(engineState(engine));
-  for (const k of ["cleaned", "archived", "kept", "goneAt"]) delete state[k][String(n)];
+  for (const k of ["cleaned", "archived", "kept", "goneAt", "partial"]) delete state[k][String(n)];
   const out = await cleanIssue(engine, n, { state, closed: true, heads: head ? [head] : [], binding });
   engineState(engine).doc("cleanup").set(state);
   return out;
 }
 
 // The sweep for an issue closed without a merge (by the maintainer, or `drop`), after `stopClosedWork` (which retires
-// live runs and bindings first). Returns the issues cleaned this tick.
+// live runs and bindings first). Archives at most `engine.cleanupArchivesPerTick` workspaces per call (default 3); the
+// rest wait for the next tick and one `cleanup.deferred` event says how many. Returns the issues cleaned this tick;
+// the array's `deferred` property holds the number of workspaces put off.
 export async function cleanClosedIssues(engine, snap) {
   if (!snap) return [];
+  const budget = { left: engine.config?.engine?.cleanupArchivesPerTick ?? 3, archived: 0, deferred: 0 };
   const { config, dir } = engine;
   const now = engine.now();
   const git = engine.git ?? defaultGit;
@@ -460,7 +487,7 @@ export async function cleanClosedIssues(engine, snap) {
     const key = String(n);
     // An issue that is open again starts over: what was recorded about its earlier close no longer applies.
     if (open.has(n)) {
-      for (const k of ["cleaned", "archived", "kept", "goneAt"]) if (state[k][key]) { delete state[k][key]; dirty = true; }
+      for (const k of ["cleaned", "archived", "kept", "goneAt", "partial"]) if (state[k][key]) { delete state[k][key]; dirty = true; }
       continue;
     }
     if (state.cleaned[key]) continue;
@@ -495,11 +522,13 @@ export async function cleanClosedIssues(engine, snap) {
         if (at - Date.parse(state.goneAt[key]) < 2 * 60_000) continue;
       }
     }
-    const r = await cleanIssue(engine, n, { state, trees, confirm });
+    const r = await cleanIssue(engine, n, { state, trees, confirm, budget });
     dirty = true;
     if (r.done) out.push(r.done);
   }
   if (dirty) engineState(engine).doc("cleanup").set(state);
+  Object.defineProperty(out, "deferred", { value: budget.deferred, enumerable: false });
+  if (budget.deferred > 0) stateOf(dir).events.append({ kind: "cleanup.deferred", archived: budget.archived, deferred: budget.deferred }, now);
   return out;
 }
 

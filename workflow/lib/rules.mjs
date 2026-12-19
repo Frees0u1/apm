@@ -455,6 +455,8 @@ const READ = ["read-search", "git-read", "gh-read", "web-search", "skill configu
 // The free Figma tools the design-review path uses (workflow/spec/design-review.md section 3), on any Figma server name
 // (`figma`, `claude_ai_Figma`). Generative and read-metered tools are not listed, so they keep their decision.
 const FIGMA_FREE = ["whoami", "generate_figma_design", "send_code_to_figma", "create_new_file"].flatMap((t) => [`mcp *figma*/${t}`, `mcp *Figma*/${t}`]);
+// The read-only Paseo MCP tools. `capture_terminal` is not among them: it can show terminal content.
+const PASEO_READ = ["list_*", "get_*", "inspect_*"].map((t) => `mcp paseo/${t}`);
 export const KIT_RULES = {
   implementer: [...deny("echo-exit-code", "inline-script outside", "shell-c", "heredoc-write outside"),...allow(...READ, "write worktree", "scratch-media", "figma-upload", "local-command", "tree-files", "git-worktree", "git-push agent-branch", "gh-write", ...FIGMA_FREE), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside")],
   setup: [...deny(...BAD_FORMS), ...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
@@ -462,5 +464,6 @@ export const KIT_RULES = {
   reviewer: [...deny(...BAD_FORMS), ...allow(...READ, "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],
   // The planner only reads: the engine files a split's children from its plan (publisher.mjs).
   planner: [...deny(...BAD_FORMS), ...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
-  supervisor: [...deny(...BAD_FORMS), ...allow(...READ, "gh-write"), { match: "git-sync", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
+  // The supervisor also reads Paseo state (list_*, get_*, inspect_*); control and write tools keep their decision.
+  supervisor: [...deny(...BAD_FORMS), ...allow(...READ, "gh-write"), { match: "git-sync", decision: "allow", beyondPolicy: true }, ...PASEO_READ.map((match) => ({ match, decision: "allow", beyondPolicy: true })), ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };
