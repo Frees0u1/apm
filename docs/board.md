@@ -200,6 +200,8 @@ The **Agents** tab, after **APM**, shows the production line of the repository t
 
 The tab reads `apm.line.at` for now and `apm.line.events` for Today. It reads both again each time the engine status for the repository changes. It reads nothing while another tab is shown. A robot that leaves a crate fades out, and a robot that arrives rises onto it. With reduce motion, only the fade stays.
 
+On a phone the station column is narrow. Each plate shows a lamp, a short name and the slots. Press the column to show the full plates, and press it again to shorten them. The lanes share the rest of the width, so at least three lanes show in full and the line has no sideways scroll for them. The rows and the lane head are shorter than on wide screens.
+
 Each station has a plate with one word, for example **Running**, **Quota wait** or **Needs approval**, and its slots (`2 of 3`). The control booth above the line shows the engine state in the words of the Engine panel header, for example **Paused (quota)**. The booth then gives the tick age, the holds and whether live updates are on. For a quota pause, it also gives the provider usage and the time that the engine resumes. The tab builds both from the same engine feeds as the **APM** tab. The history gives the words only until the first engine status arrives.
 
 The tab shows these states:
@@ -215,10 +217,10 @@ The Log (wide screens) and the track show the events of the range. The range sta
 
 - **Range** opens a sheet with three groups: **Today**, **An issue's life** (the items on the line) and **Since a merge** (the merges of Today). A new range loads its events and shows the line at its first event.
 - **The track** has one tick for each event. Ticks less than 8 px apart share one tick. A shared tick jumps to its last event. Press a tick, or drag the knob and lift your finger, to show the line at that event. While you drag, only the knob and the label move.
-- **Play** steps from event to event at 1.6 s for each event. The speed button cycles 1×, 4× and 16×. **Next event** jumps one event. At the last event, Play goes back to live on Today and stops on another range.
+- **Play** steps from event to event. One event takes 1.6 s at 1×. The speed button cycles 1×, 5×, 10×, 30× and 60×. Replay starts at 10×. The speed stays the same while the page is open, also after you switch tab or repository. A speed change while Play runs applies at the next step. **Next event** jumps one event. At the last event, Play goes back to live on Today and stops on another range.
 - **Replay** is shown in the title row as `Replay · 09:42`. **Now** (wide screens) or the × of that tag goes back to live and stops Play.
 
-A frame read takes seconds. The tab runs one read at a time. The line shows the newest frame that loaded, so at 4× and 16× some frames do not show. The knob, the label and the Log keep the pace. A failed frame read keeps the frame on screen under the banner. **Retry** reads again. The live line keeps updating while you replay.
+A frame read takes seconds. The tab runs one read at a time. The line shows the newest frame that loaded, so at 10× and faster some frames do not show. The knob, the label and the Log keep the pace. A failed frame read keeps the frame on screen under the banner. **Retry** reads again. The live line keeps updating while you replay.
 
 <picture>
   <img alt="Agents tab on a wide screen in replay: station plates on the left, one lane for each work item with stamps at each station, the control booth above, and the replay console below" src="design/agents-replay-wide.png">

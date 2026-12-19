@@ -10,15 +10,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { lineAt, lineEvents, webhookStatus } from "../shared/contracts";
 import { useRepoEngineSnapshot } from "./Apm";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
-import { arrivals, frameScheduler, nextEventAt, replayEvents, type FrameScheduler, type LineData } from "./agents-line";
+import { arrivals, frameScheduler, nextEventAt, nextSpeed, readSpeed, replayEvents, stepMs, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
 
 export const LINE_KEY = ["apm", "line"] as const;
 const NO_DATA: LineData = { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, repo: [] };
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const STEP_MS = 1600; // one event at 1x
-const SPEEDS = [1, 4, 16];
 const MAX_ISSUES = 30; // issues offered in the range sheet
 
 // The client's local midnight, as the start of Today.
@@ -44,7 +42,7 @@ export function AgentsTab({ repo }: { repo: string }) {
   // `at` is the replayed time (epoch ms), null when live.
   const [at, setAt] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(readSpeed);
   const [frame, setFrame] = useState<{ at: number; data: LineData } | null>(null);
   const [frameError, setFrameError] = useState<string | null>(null);
   const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => fetchLine({ repo, at: new Date().toISOString() }), staleTime: 0 });
@@ -131,7 +129,7 @@ export function AgentsTab({ repo }: { repo: string }) {
       if (t !== null) go(t);
       else if (rangeKey === "today") goLive();
       else setPlaying(false);
-    }, STEP_MS / speed);
+    }, stepMs(speed));
     return () => clearTimeout(id);
   }, [playing, at, speed, list, rangeKey, go, goLive]);
 
@@ -149,7 +147,7 @@ export function AgentsTab({ repo }: { repo: string }) {
       if (at === null || nextEventAt(list, at) === null) go(list[0].at);
       setPlaying(true);
     },
-    onSpeed: () => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]),
+    onSpeed: () => { const s = nextSpeed(speed); writeSpeed(s); setSpeed(s); },
     onNext: () => {
       const t = at === null ? list[0]?.at ?? null : nextEventAt(list, at);
       if (t !== null) go(t);

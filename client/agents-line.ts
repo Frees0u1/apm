@@ -21,13 +21,36 @@ export type Geometry = {
   crateW: number; crateH: number; robot: number; track: number; fit: number;
 };
 
+// On a phone the station column is narrow and the lanes share the rest: at least three lanes, each as wide as the room
+// allows, so no lane is ever cut off at the right edge. Wide keeps its fixed lane width.
+const PHONE_MIN_LANE = 80;
+const PHONE_LANES = 3;
+
 export function lineGeometry(compact: boolean, width: number): Geometry {
   // Sized so the whole line fits a 390 x 844 phone (or 1280 x 800) between the booth and the replay console.
-  const d = compact
-    ? { side: 100, laneW: 76, headH: 40, bandH: 96, binH: 44, crateW: 56, crateH: 32, robot: 24, track: 10 }
-    : { side: 152, laneW: 100, headH: 44, bandH: 96, binH: 44, crateW: 64, crateH: 36, robot: 26, track: 12 };
+  if (compact) {
+    const side = 60;
+    const fit = Math.max(PHONE_LANES, Math.floor((width - side) / PHONE_MIN_LANE));
+    const d = { side, laneW: Math.floor((width - side) / fit), headH: 28, bandH: 64, binH: 36, crateW: 48, crateH: 24, robot: 18, track: 10 };
+    return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit };
+  }
+  const d = { side: 152, laneW: 100, headH: 44, bandH: 96, binH: 44, crateW: 64, crateH: 36, robot: 26, track: 12 };
   return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit: Math.max(1, Math.floor((width - d.side) / d.laneW)) };
 }
+
+/* ---------- Replay speed ---------- */
+
+// Replay steps from event to event; one step takes STEP_MS at 1x, and the speed divides it.
+export const STEP_MS = 1600;
+export const SPEEDS = [1, 5, 10, 30, 60] as const;
+export const DEFAULT_SPEED = 10;
+export const nextSpeed = (s: number) => SPEEDS[(SPEEDS.indexOf(s as (typeof SPEEDS)[number]) + 1) % SPEEDS.length];
+export const stepMs = (speed: number) => STEP_MS / speed;
+
+// The speed the maintainer chose, kept while the page lives (it survives a tab or repository switch, not a reload).
+let sessionSpeed = DEFAULT_SPEED;
+export const readSpeed = () => sessionSpeed;
+export const writeSpeed = (s: number) => { sessionSpeed = s; };
 
 // The top of station row `i` (STATIONS.length is the Shipped row).
 export const bandTop = (g: Geometry, i: number) => g.headH + i * g.bandH;
