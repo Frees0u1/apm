@@ -7,6 +7,7 @@ export function memoryState({ store = null, now = () => Date.now(), root = null 
   const spaces = new Map();
   const space = (name) => spaces.get(name) ?? spaces.set(name, new Map()).get(name);
   const log = [];
+  const lines = {};
   const toMs = (t) => (typeof t === "number" ? t : Date.parse(t));
   const prims = {
     get: (name, key) => clone(space(name).get(String(key))) ?? null,
@@ -23,6 +24,8 @@ export function memoryState({ store = null, now = () => Date.now(), root = null 
       log.push(event);
       return clone(event);
     },
+    appendLine: (name, record) => void (lines[name] ??= []).push(clone(record)),
+    readLines: (name) => (lines[name] ?? []).map(clone),
     eventDays: () => [...new Set(log.map((e) => e.at.slice(0, 10)))].sort(),
     prune: ({ first }) => {
       const keep = log.filter((e) => e.at.slice(0, 10) >= first);

@@ -17,6 +17,8 @@ import fs from "node:fs";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
 import { acceptsOutputSchema, BYPASS_MODES, paseoModeAlias } from "../../providers/index.mjs";
 import { toPaseo } from "../models.mjs";
+import { isTransportError } from "../../../../shared/transport.mjs";
+import { ignore } from "../../../../shared/ignore.mjs";
 import path from "node:path";
 
 export const PASEO_KIND = "paseo";
@@ -197,7 +199,15 @@ export function usageFromReports(payload) {
 }
 
 
-export function paseoBackend(api, { client = null, log = () => {}, now = () => Date.now() } = {}) {
+// The waits before each reconnect of a read that failed on a broken connection: at most this many tries, 3.5 s in all.
+export const RECONNECT_BACKOFF_MS = [500, 1000, 2000];
+
+// `reconnect` (optional, from connectEngine): (delayMs) => Promise<{ api, client }>, a new connection made after the
+// wait (the engine itself never waits, so the wait belongs to the connection). With it, a daemon read (modes, models,
+// list, status) that fails on a broken connection reconnects with a capped backoff and runs again.
+export function paseoBackend(initialApi, { client: initialClient = null, reconnect = null, log = () => {}, now = () => Date.now() } = {}) {
+  let api = initialApi;
+  let client = initialClient;
   const models = new Map();
   const modes = new Map();
   const failures = new Map();
@@ -206,6 +216,39 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
   // costs no timeline read on the next list/status.
   const history = new Map();
   const subscriptions = new Map();
+  // One swap at a time: reads that fail together (reconcile lists runs in parallel) share one reconnect.
+  let generation = 0;
+  let swapping = null;
+  const swap = (seen, delayMs) => {
+    if (generation !== seen) return Promise.resolve();
+    swapping ??= (async () => {
+      try {
+        const next = await reconnect(delayMs);
+        // Timeline subscriptions belong to the old API: drop them so `watch` subscribes again on the new one.
+        for (const off of subscriptions.values()) { try { off?.(); } catch (e) { ignore("the old connection is gone", e); } }
+        subscriptions.clear();
+        api = next.api;
+        client = next.client ?? client;
+        generation++;
+      } finally {
+        swapping = null;
+      }
+    })();
+    return swapping;
+  };
+  // Runs a daemon read; on a transport error reconnects (RECONNECT_BACKOFF_MS) and runs it again. Writes never use it.
+  async function withReconnect(read) {
+    for (let tries = 0; ; tries++) {
+      const seen = generation;
+      try {
+        return await read();
+      } catch (e) {
+        if (typeof reconnect !== "function" || !isTransportError(e) || tries >= RECONNECT_BACKOFF_MS.length) throw e;
+        log(`paseo: ${String(e?.message ?? e).split("\n")[0]}; reconnecting (try ${tries + 1} of ${RECONNECT_BACKOFF_MS.length})`);
+        await swap(seen, RECONNECT_BACKOFF_MS[tries]).catch((err) => log(`paseo: reconnect failed: ${String(err?.message ?? err).split("\n")[0]}`));
+      }
+    }
+  }
   // The Paseo workspace source for a launcher worktree spec. Paseo makes the worktree before the first agent, so the
   // engine can confine it before the agent's first turn (see create).
   const workspaceSource = (spec, cwd) => {
@@ -285,7 +328,7 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
   // Paseo needs "provider/model": an empty model is the catalog's default.
   const modelOf = async (provider, model) => {
     if (model) return model;
-    const list = (await cached(models, provider, () => api.providers.listModels(provider))).models ?? [];
+    const list = (await cached(models, provider, () => withReconnect(() => api.providers.listModels(provider)))).models ?? [];
     const m = list.find((x) => x.isDefault) ?? list[0];
     if (!m) throw new Error(`Paseo lists no model for ${provider}`);
     return m.id;
@@ -293,7 +336,7 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
   const modeOf = async (provider, mode) => {
     if (!mode) return { modeId: null, defaultModeId: null };
     try {
-      const list = (await cached(modes, provider, () => api.providers.listModes(provider))).modes ?? [];
+      const list = (await cached(modes, provider, () => withReconnect(() => api.providers.listModes(provider)))).modes ?? [];
       const modeId = pickMode(list, paseoModeAlias(provider, mode) ?? mode);
       const defaultModeId = list.find((m) => m.isDefault)?.id ?? null;
       return { modeId, defaultModeId };
@@ -310,7 +353,7 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
     const out = [];
     let cursor;
     for (let page = 0; page < MAX_PAGES; page++) {
-      const res = await api.agents.list({ filter: { labels, includeArchived: true, includeBackground: true }, page: { limit: PAGE, ...(cursor ? { cursor } : {}) } });
+      const res = await withReconnect(() => api.agents.list({ filter: { labels, includeArchived: true, includeBackground: true }, page: { limit: PAGE, ...(cursor ? { cursor } : {}) } }));
       out.push(...res.entries.map((e) => e.agent));
       if (!res.pageInfo?.hasMore || !res.pageInfo.nextCursor) return out;
       cursor = res.pageInfo.nextCursor;
@@ -518,7 +561,7 @@ export function paseoBackend(api, { client = null, log = () => {}, now = () => D
       watch(handle.agentId);
       let r;
       try {
-        r = await api.agents.ref(handle.agentId).refresh();
+        r = await withReconnect(() => api.agents.ref(handle.agentId).refresh());
       } catch (e) {
         // The daemon answers a deleted agent with an error: that is "no such agent" (null); every other error stays an error.
         if (/agent\b.*\bnot found|no such agent|unknown agent/i.test(String(e?.message ?? e))) return null;

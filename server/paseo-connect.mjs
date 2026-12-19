@@ -21,22 +21,42 @@ export function readCredential(home = paseoHome()) {
   }
 }
 
-// sdk: { DaemonClient, createPaseoApi } from @getpaseo/client. Returns { api, client, close }.
+// sdk: { DaemonClient, createPaseoApi } from @getpaseo/client. Returns { api, client, close, reconnect }.
+// `reconnect(delayMs)` waits, then makes a new client and API (a closed SDK client cannot connect again; the credential is read again),
+// closes the old pair and returns { api, client }. `api`, `client` and `close` follow the newest pair.
 export async function connectPaseo(sdk, { env = process.env, clientId = "apm-engine", reconnect = false } = {}) {
   const home = paseoHome(env);
-  const client = new sdk.DaemonClient({
-    url: paseoUrl(env), clientId, clientType: "cli",
-    localCredential: () => readCredential(home),
-    reconnect: { enabled: reconnect, baseDelayMs: 1000, maxDelayMs: 30_000 },
-  });
-  await client.connect();
-  const api = sdk.createPaseoApi(client);
-  return {
-    api,
-    client,
-    close: async () => {
-      await api.dispose().catch(() => {});
+  const open = async () => {
+    const client = new sdk.DaemonClient({
+      url: paseoUrl(env), clientId, clientType: "cli",
+      localCredential: () => readCredential(home),
+      reconnect: { enabled: reconnect, baseDelayMs: 1000, maxDelayMs: 30_000 },
+    });
+    try {
+      await client.connect();
+    } catch (e) {
+      // A client that never connected is dropped here: nothing else holds it, so close it before the error goes on.
       await client.close().catch(() => {});
+      throw e;
+    }
+    return { api: sdk.createPaseoApi(client), client };
+  };
+  const shut = async (pair) => {
+    await pair.api.dispose().catch(() => {});
+    await pair.client.close().catch(() => {});
+  };
+  const conn = {
+    ...(await open()),
+    close: () => shut(conn),
+    reconnect: async (delayMs = 0) => {
+      if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
+      const old = { api: conn.api, client: conn.client };
+      const next = await open();
+      conn.api = next.api;
+      conn.client = next.client;
+      await shut(old);
+      return next;
     },
   };
+  return conn;
 }

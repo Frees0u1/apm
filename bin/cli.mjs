@@ -170,7 +170,7 @@ const FLAGS = {
   "hold list": { "--json": false },
   supervisor: { "--force": false, "--id": true },
   "supervisor say": { "--now": true, "--stuck": true, "--needs": true },
-  "supervisor watch": { "--json": false }, "supervisor ack": { "--reason": true },
+  "supervisor watch": { "--json": false }, "supervisor dead-letters": { "--json": false }, "supervisor ack": { "--reason": true },
   "supervisor mode": { "--by": true, "--json": false, "--authorize": false },
   "supervisor approve": { "--head": true, "--reason": true },
   "supervisor allow": { "--role": true, "--for": true, "--reason": true }, "supervisor answer": { "--reason": true },
@@ -1394,7 +1394,7 @@ async function main() {
         const paseo = flag("--paseo") ? await paseoOrFail() : null;
         let r;
         try {
-          r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
+          r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, reconnect: paseo.reconnect, log: (m) => console.error(m) }) : null }));
         } finally {
           await paseo?.close();
         }
