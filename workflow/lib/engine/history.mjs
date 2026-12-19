@@ -339,7 +339,7 @@ const agentOf = (f, t, title = null) => {
   const agentId = f.run.backend?.agentId ?? null;
   const live = f.stateAt(t) !== null && (LIVE.includes(f.stateAt(t)) || f.stateAt(t) === "suspended");
   const ref = f.issue ? ` #${f.issue}${title ? ` ${title}` : ""}` : f.pr ? ` PR ${f.pr}` : "";
-  return { id: agentId ?? f.run.run, name: `${f.run.phase ?? f.run.role}${ref ? ` ·${ref}` : ""}`, role: f.run.role, provider: providerOf(f.run.provider), model: f.run.model ?? null, status: f.stateAt(t) === "suspended" ? "idle" : "running", since: iso(f.start), open: agentId && live ? "self" : null };
+  return { id: agentId ?? f.run.run, run: f.run.run, name: `${f.run.phase ?? f.run.role}${ref ? ` ·${ref}` : ""}`, role: f.run.role, provider: providerOf(f.run.provider), model: f.run.model ?? null, status: f.stateAt(t) === "suspended" ? "idle" : "running", since: iso(f.start), open: agentId && live ? "self" : null };
 };
 
 // Where a crate with no live run waits, from its trail (stamps by report time). The stamps after the newest implement stamp

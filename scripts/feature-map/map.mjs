@@ -137,7 +137,7 @@ export const GROUPS = [
     controls: [["Close", "Close engine control"], ["Resume engine", "Resume engine", 2], ["Resume without restarting", "Resume without restarting stopped runs"]],
   },
   { view: "Supervisor mode", file: "SupervisorMode.tsx", component: "SupervisorModeSwitch", controls: [["Switch mode", "Supervisor mode "]] },
-  { view: "Task brief", file: "TaskBrief.tsx", component: "TaskBrief", sheets: [["Task brief", "{r ? runTitle(r) : \"Run\"}"]] },
+  { view: "Task brief", file: "TaskBrief.tsx", component: "TaskBrief", sheets: [["Task brief", "{t?.title ?? \"Run\"}"]] },
   { view: "Task brief", file: "TaskBrief.tsx", component: "HandOff", controls: [["Hand off", "Hand off "]] },
   {
     view: "Task brief", file: "TaskBrief.tsx", component: "RunButtons",
@@ -160,6 +160,7 @@ export const GROUPS = [
   { view: "Booth", file: "AgentsLine.tsx", component: "SupervisorRobot", controls: [["Open supervisor", "{`${label}. Open its conversation`}"], ["Open supervisor profile", "{`${label}. Open profile`}"]] },
   { view: "Station column", file: "AgentsLine.tsx", component: "StationColumn", controls: [["Full station names", "{full ? \"Stations, full names. Press to shorten\" : \"Stations. Press for full names\"}"]] },
   { view: "Crate rider", file: "AgentsLine.tsx", component: "CrateRider", controls: [["Open", "{`${label}. Open`}"]] },
+  { view: "Crate rider", file: "AgentsLine.tsx", component: "Rider", controls: [["Open robot", "{label}"]] },
   { view: "Queue lane", file: "AgentsLine.tsx", component: "QueueLane", controls: [["Show", "Show "]] },
   { view: "Fold lane", file: "AgentsLine.tsx", component: "FoldLane", controls: [["Fold", "Fold the queued items"]] },
   {
