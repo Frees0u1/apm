@@ -40,13 +40,18 @@ const section = (body, name) => {
   return Boolean(m && m[1].trim());
 };
 
+const byTime = (items) => [...items].sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
+// The index of the newest non-engine `apm:blocked` comment in a list sorted by time, or -1. `known()` and
+// `currentBlockerNote` both use it.
+const newestNote = (list) => list.findLastIndex((c) => BLOCKER_NOTE.test(c.body || "") && !ENGINE_NOTE.test(c.body || ""));
+
 // The issue's newest non-engine `apm:blocked` comment, when it still stands: trusted author (a maintainer, or the App
 // bot), a non-empty **Reason** and **Needed**, and nothing after it that answers or replaces it (a decision, a resume,
 // a later blocker note or a maintainer comment). Comments cut off or unknown: null, the note cannot be shown current.
 export function currentBlockerNote(items, complete, config) {
   if (!Array.isArray(items) || complete === false) return null;
-  const list = [...items].sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
-  const k = list.findLastIndex((c) => BLOCKER_NOTE.test(c.body || "") && !ENGINE_NOTE.test(c.body || ""));
+  const list = byTime(items);
+  const k = newestNote(list);
   if (k < 0) return null;
   const note = list[k];
   if (!isTrustedActor(note.login ?? "", note.bot, config) || !section(note.body, "Reason") || !section(note.body, "Needed")) return null;
@@ -121,7 +126,9 @@ export function handBlockedStep(engine, snap) {
 // What is known about the issue, in one sentence: its labels, its PR and the newest blocker note a person wrote.
 function known(config, i, prs) {
   const pr = prs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number);
-  const note = [...(i.items || [])].reverse().find((c) => BLOCKER_NOTE.test(c.body || "") && !ENGINE_NOTE.test(c.body || ""));  const first = note ? String(note.body).replace(BLOCKER_NOTE, "").split("\n").map((l) => l.trim()).find(Boolean) : null;
+  const list = byTime(i.items || []);
+  const note = list[newestNote(list)];
+  const first = note ? String(note.body).replace(BLOCKER_NOTE, "").split("\n").map((l) => l.trim()).find(Boolean) : null;
   return [
     `labels ${names(i).join(", ") || "none"}`,
     pr ? `PR #${pr.number}` : "no PR",
