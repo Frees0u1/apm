@@ -109,6 +109,21 @@ export const refusedEntries = (bindings) => bindings.filter((b) => refusalOf(b))
   role: "implementer", phase: b.refusal.kind ?? null, issue: b.issue, pr: b.pr ?? null, attempt: 1, at: b.refusal.at ?? null, reasons: b.refusal.reasons, selfClearing: b.refusal.selfClearing,
 }));
 
+// The text of a sync-main event (a conflict, or a refused merge): `cause` says why, then the one instruction both share.
+// The handover lines repeat apm-work-issue steps 7 and 8 for a merge head, because verifiers often fail a sync for them.
+export function syncMainText(cause, base) {
+  return [
+    cause,
+    "",
+    `Bring the branch up to date with ${base || "the default branch"}: merge it in and resolve any conflict. Never rebase or force-push.`,
+    "Before you hand back awaiting-approval, complete the merge handover (apm-work-issue steps 7 and 8):",
+    "- Self-review: add an entry whose range ends at the merge head. Run `git show --remerge-diff <merge commit>` and state its result. Count only the conflict resolution of the merge, not the code it brings in.",
+    "- Tests: run the full suite on the merge head. Make the local test record name that head.",
+    "- Verification: make the Verification artifacts (for example an engine trace or screenshots) cover that head, or state why they do not apply.",
+    "Then push, and hand back awaiting-approval: the new head is verified and approved anew.",
+  ].join("\n");
+}
+
 const remember = (b, what, now, extra = {}) => {
   b.history = [...(b.history || []), { at: new Date(now).toISOString(), what, ...extra }].slice(-HISTORY_MAX);
 };

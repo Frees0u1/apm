@@ -1,7 +1,7 @@
 // Implementer events the engine derives from the snapshot of a bound issue's PR: a red CI (ci-fix) and a conflict with
 // the default branch (sync-main). Both go through postEvent, whose keys keep each from being sent twice.
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
-import { postEvent, listBindings, stallBinding, setWait, clearWait } from "./implementers.mjs";
+import { postEvent, listBindings, stallBinding, setWait, clearWait, syncMainText } from "./implementers.mjs";
 import { ciState, failedChecks, redChecks } from "./snapshot.mjs";
 import { reviewersOut } from "./reviews.mjs";
 import { listRuns } from "./runs.mjs";
@@ -94,7 +94,7 @@ export function conflictEvents(engine, snap) {
     if ((end && Date.parse(end.at) >= Date.parse(snap.at)) || (b.seen || []).includes(`sync-main:${pr.headRefOid}`)) continue;
     const { added } = postEvent(engine.state, b.issue, {
       key: `sync-main:conflict:${pr.headRefOid}:${snap.defaultBranchOid ?? ""}`, kind: "sync-main", head: pr.headRefOid, source: "engine", pr: pr.number,
-      text: `PR #${pr.number} conflicts with ${base} at head ${pr.headRefOid.slice(0, 12)}, so GitHub runs no CI on it. Bring the branch up to date with ${base} (merge it in and resolve the conflicts; never rebase or force-push), run the tests, push, and hand back awaiting-approval: the new head is verified and approved anew.`,
+      text: syncMainText(`PR #${pr.number} conflicts with ${base} at head ${pr.headRefOid.slice(0, 12)}, so GitHub runs no CI on it.`, base),
     }, engine.now());
     if (added) out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid });
   }

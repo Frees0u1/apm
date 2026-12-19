@@ -32,7 +32,7 @@ import { signalOpts } from "../status.mjs";
 import { verifiedFor } from "../verdict.mjs";
 import { verifierOverrideOf } from "./verifier-loop.mjs";
 import { runtimeGates } from "./admit.mjs";
-import { postEvent, readBinding, refusalText, unbind } from "./implementers.mjs";
+import { postEvent, readBinding, refusalText, syncMainText, unbind } from "./implementers.mjs";
 import { closesOpenIssue } from "./link.mjs";
 
 // What the gate reports when no verdict was needed or given. Never carried over a sync as a real verdict.
@@ -517,7 +517,7 @@ async function failed(engine, gh, rec, error) {
     editMerge(engine.state, rec.pr, (r) => ({ ...r, ...rec, state: "refused", error: raw, at: new Date(now).toISOString() }));
     postEvent(engine.state, rec.issue, {
       key: `sync-main:${rec.head}`, kind: "sync-main", head: rec.head, source: "engine", pr: rec.pr,
-      text: `The engine could not merge PR #${rec.pr} at head ${short(rec.head)}. GitHub said:\n\n${raw}\n\nBring the branch up to date with ${rec.base ?? "the default branch"} (merge it in and resolve any conflict; never rebase or force-push), run the tests, push, and hand back awaiting-approval: the new head is verified and approved anew.`,
+      text: syncMainText(`The engine could not merge PR #${rec.pr} at head ${short(rec.head)}. GitHub said:\n\n${raw}`, rec.base),
     }, now);
     return { pr: rec.pr, issue: rec.issue, state: "refused", routed: "sync-main", error: firstLine(raw) };
   }

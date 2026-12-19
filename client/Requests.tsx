@@ -325,7 +325,7 @@ function ComposeSheet(p: {
   const [chosen, setChosen] = useState<string | null>(null);
   const [images, setImages] = useState<RequestImage[]>([]);
   const [picking, setPicking] = useState(false);
-  // The field is uncontrolled (see Multiline in Screen.tsx): a controlled `value` inside the sheet arrives a render
+  // The field is uncontrolled (see Multiline in TaskBoard.tsx): a controlled `value` inside the sheet arrives a render
   // late and overwrites newer typing, which breaks IME composition and moves the caret. Each open gives it a new key
   // and the draft, set during render so it mounts once with the right text; `initial` stays fixed while it is mounted.
   const [field, setField] = useState({ key: -1, initial: "" });

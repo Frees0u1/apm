@@ -1,0 +1,156 @@
+// The APM tab's Merge queue (workflow/spec/merge.md section 3a, docs/design.md section 9): one row per PR that waits to merge, then the
+// 2 most recent merges in their own group. A row is a position badge, the PR title, a stage chip, the step, warning badges and quiet
+// facts; the old dotted meta line is gone. Rows glide in and out (never on the first load or a refresh with the same PRs), the chip
+// cross-fades when the stage changes, and reduce motion keeps only the fades.
+import { useRpc } from "@getpaseo/plugin/client";
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { useLayoutEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Animated, Text, View } from "react-native";
+import { ago, MERGE_STAGE, mergeBadges, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, shortSha, webhookStatus, type Inbox, type MergeBadge, type MergeEntry } from "../shared/contracts";
+import { Group, Row, RunPresence, Title } from "./Apm";
+import { InlineError, open, Skeleton, TABULAR, useUi } from "./kit";
+import { exitMs, usePresence, useAnimatedValue } from "./motion";
+import { radius, space, type } from "./tokens";
+import { useNow } from "./useNow";
+
+const gh = (repo: string, n: number) => `https://github.com/${repo}/pull/${n}`;
+type Look = { word: string; icon: string; color: string };
+
+// The stage chip: word and icon in the stage color on a tinted frame. When the stage changes the frame's color eases and the old
+// word fades into the new; the old copy is hidden from assistive tech, and the label names the new stage at once.
+function MergeStagePill({ stage }: { stage: string }) {
+  const { c, reduceMotion } = useUi();
+  const s = MERGE_STAGE[stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held;
+  const look: Look = { word: s.word, icon: s.icon, color: c[s.color] };
+  const [shown, setShown] = useState<{ cur: Look; prev: Look | null }>({ cur: look, prev: null });
+  const t = useAnimatedValue(1);
+  if (shown.cur.word !== look.word || shown.cur.color !== look.color) setShown({ cur: look, prev: reduceMotion ? null : shown.cur });
+  const moving = shown.prev !== null;
+  useLayoutEffect(() => {
+    if (!moving) return;
+    t.setValue(0);
+    Animated.timing(t, { toValue: 1, duration: exitMs("glide"), useNativeDriver: false }).start(({ finished }) => finished && setShown((x) => ({ ...x, prev: null })));
+    return () => t.stopAnimation();
+  }, [shown.cur, moving, t]);
+  const { cur, prev } = shown;
+  const content = (l: Look) => (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+      <Icon name={l.icon} size={12} color={l.color} />
+      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: l.color }}>{l.word}</Text>
+    </View>
+  );
+  const hidden = { "aria-hidden": true, accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants", pointerEvents: "none" } as const;
+  return (
+    <Animated.View accessible accessibilityLabel={`Stage: ${look.word}`} style={{ alignSelf: "flex-start", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, justifyContent: "center",
+      borderColor: t.interpolate({ inputRange: [0, 1], outputRange: [(prev ?? cur).color, cur.color] }) }}>
+      <View>
+        <Animated.View style={{ opacity: prev ? t : 1 }}>{content(cur)}</Animated.View>
+        {prev ? (
+          <>
+            <View {...hidden} style={{ height: 0, overflow: "hidden" }}>{content(prev)}</View>
+            <Animated.View {...hidden} style={{ position: "absolute", left: 0, top: 0, opacity: t.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }}>{content(prev)}</Animated.View>
+          </>
+        ) : null}
+      </View>
+    </Animated.View>
+  );
+}
+
+function Badge({ b }: { b: MergeBadge }) {
+  const { c } = useUi();
+  const color = b.tone === "warning" ? c.statusWarning : c.foregroundMuted;
+  return <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "500", color, borderWidth: 1, borderColor: color, borderRadius: radius.control, paddingHorizontal: space[2] }}>{b.text}</Text>;
+}
+
+// The queue position as a small outlined box with a bare tabular number (1 is the head), so it is not mistaken for the PR number
+// in the title. The outline, not a fill, keeps it visible on the head row's raised background.
+function Position({ n }: { n: number }) {
+  const { c } = useUi();
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ minWidth: 24, alignItems: "center", paddingHorizontal: space[1], borderRadius: radius.control, borderWidth: 1, borderColor: c.border }}>
+      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{n}</Text>
+    </View>
+  );
+}
+
+const Name = ({ text }: { text: string }) => {
+  const { c } = useUi();
+  return <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{text}</Text>;
+};
+
+function QueueRow({ repo, e, first, head, now }: { repo: string; e: MergeEntry; first: boolean; head: boolean; now: number }) {
+  const { c } = useUi();
+  const step = mergeStepText(e, now), badges = mergeBadges(e), facts = mergeFacts(e, now);
+  const word = (MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held).word;
+  const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
+  return (
+    <Row first={first} highlight={head} onPress={() => open(gh(repo, e.pr))}
+      label={mergeRowLabel(e, word, step)}
+      title={<View style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: space[2] }}>{e.position ? <Position n={e.position} /> : null}<Name text={mergeTitle(e)} /></View>}
+      right={<MergeStagePill stage={e.stage} />}>
+      {step || e.clears ? (
+        <View style={{ gap: space[1] }}>
+          {step ? <Text style={{ ...small, color: c.foreground }}>{step}</Text> : null}
+          {e.clears ? <Text style={{ ...small, color: c.foregroundMuted }}>{`clears when ${e.clears}`}</Text> : null}
+        </View>
+      ) : null}
+      {badges.length ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{badges.map((b) => <Badge key={b.key} b={b} />)}</View> : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space[3], rowGap: space[1], minWidth: 0 }}>
+        {facts.map((f) => <Text key={f} style={{ ...small, color: e.approvedHead && e.approvedHead !== e.head && f.startsWith("approved") ? c.statusWarning : c.foregroundMuted, fontVariant: TABULAR }}>{f}</Text>)}
+      </View>
+    </Row>
+  );
+}
+
+type Merged = ReturnType<typeof mergePanelRows>["merged"][number];
+function Queue({ repo, queue, hook }: { repo: string; queue: NonNullable<Inbox["mergeQueue"]>; hook: string | null }) {
+  const { c } = useUi();
+  const now = useNow(1000);
+  const { queued, head, merged } = mergePanelRows(queue);
+  // The lists start over without motion when the repository changes; a PR the record adds or drops animates, a refresh with the same PRs does not.
+  const q = usePresence(queued, (e) => String(e.pr), false, repo);
+  const m = usePresence(merged, (x: Merged) => `${x.pr}-${x.sha ?? ""}`, false, repo);
+  const header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
+  return (
+    <View style={{ gap: space[2] }}>
+      <Title text="Merge queue" count={queued.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
+      {!q.shown.length && !m.shown.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : null}
+      {q.shown.length ? (
+        <Group>
+          {q.shown.map((e, i) => (
+            <RunPresence key={e.key} leaving={e.leaving} fresh={e.fresh} onGone={() => q.gone(e.key)} onSettled={() => q.settled(e.key)}>
+              <QueueRow repo={repo} e={e.item} first={i === 0} head={e.item.pr === head} now={now} />
+            </RunPresence>
+          ))}
+        </Group>
+      ) : null}
+      {m.shown.length ? (
+        <View style={{ gap: space[2] }}>
+          <Text accessibilityRole="header" style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>Recently merged</Text>
+          <Group>
+            {m.shown.map((e, i) => (
+              <RunPresence key={e.key} leaving={e.leaving} fresh={e.fresh} onGone={() => m.gone(e.key)} onSettled={() => m.settled(e.key)}>
+                <Row first={i === 0} icon="Check" iconColor={c.statusSuccess} onPress={() => open(gh(repo, e.item.pr))} label={`Open merged PR #${e.item.pr}${e.item.title ? ` ${e.item.title}` : ""} on GitHub, merged ${ago(e.item.at, now)}`}
+                  title={<Name text={mergeTitle(e.item)} />} meta={`merged ${shortSha(e.item.sha)} · ${ago(e.item.at, now)}`} />
+              </RunPresence>
+            ))}
+          </Group>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+// Loading and a failed read show; only a successful read without a record leaves the section out.
+export function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | null }) {
+  const read = useRpc(webhookStatus);
+  const hookQuery = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 30_000 });
+  if (!box) return <View style={{ gap: space[2] }}><Title text="Merge queue" /><Skeleton h={88} r={radius.panel} /></View>;
+  const queue = box.mergeQueue;
+  if (!queue) return box.error ? <View style={{ gap: space[2] }}><Title text="Merge queue" /><InlineError text={`Couldn't read the merge queue: ${box.error}`} /></View> : null;
+  // Live updates is on when the listener is up; with no delivery for this repository yet the engine keeps its normal snapshot.
+  const d = hookQuery.data;
+  const hook = d?.listening ? (d.repos.find((r) => r.repo.toLowerCase() === repo.toLowerCase())?.lastDelivery ? "Live updates on" : "Live updates on · no delivery yet") : d ? "Live updates off" : null;
+  return <Queue repo={repo} queue={queue} hook={hook} />;
+}

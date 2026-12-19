@@ -36,7 +36,7 @@ export function useHandBack({ onFallback }: { onFallback(target: HandBackTarget)
 }
 
 // The agent is optional: an empty field and no chip hands back with no agent. A refusal keeps the sheet open and the item Manual.
-// The field is uncontrolled and remounted by `resets` when a chip fills it (see Multiline in Screen.tsx for why).
+// The field is uncontrolled and remounted by `resets` when a chip fills it (see Multiline in TaskBoard.tsx for why).
 function HandBackSheet({ state, onClose, onRefresh }: { state: { target: HandBackTarget; check: HandbackCheck } | null; onClose(): void; onRefresh(target: HandBackTarget): void }) {
   const { c, compact } = useUi();
   const toast = useToast();

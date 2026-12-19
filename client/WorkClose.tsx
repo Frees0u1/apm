@@ -27,7 +27,7 @@ export function RunWorkButtons({ repo, issue, state, runtime, a, toast, onClose 
 }
 
 // Close is for good (the PR closes, its branch goes, the issue closes), so it asks for a reason and stays disabled until one is typed.
-// The field is uncontrolled and remounted by `resets` (see Multiline in Screen.tsx for why).
+// The field is uncontrolled and remounted by `resets` (see Multiline in TaskBoard.tsx for why).
 export function CloseWorkDialog({ target, onClose, onDone }: {
   target: { repo: string; issue: number } | null; onClose(): void; onDone(message: string): void;
 }) {
