@@ -99,9 +99,7 @@ export const GROUPS = [
   },
   { view: "Request toast", file: "Requests.tsx", component: "RequestToast", controls: [["Toast", "{a11y}"], ["Dismiss", "Dismiss"]] },
   { view: "Requests indicator", file: "Requests.tsx", component: "RequestsIndicator", controls: [["Indicator", "{label}", 2], ["Open requests", "Requests: "]] },
-  { view: "New request button", file: "Requests.tsx", component: "NewRequestButton", controls: [["New request", "New request"]] },
-  { view: "New request fab", file: "Requests.tsx", component: "RequestFab", controls: [["New request", "New request"]] },
-  { view: "Requests sheet", file: "Requests.tsx", component: "RequestsList", sheets: [["Requests sheet", "Requests"]] },
+  { view: "Requests sheet", file: "Requests.tsx", component: "RequestsList", sheets: [["Requests sheet", "Requests"]], controls: [["New request", "New request"]] },
   {
     view: "Request row", file: "Requests.tsx", component: "RequestRowCard",
     controls: [
