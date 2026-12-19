@@ -243,8 +243,8 @@ test("engine backends import only models.mjs from workflow/lib/engine", async ()
   assert.deepEqual(restricted(await messages('import { a } from "./runs.mjs";\nexport { a };\n', "workflow/lib/engine/x.mjs")), []);
 });
 
-test("broker.mjs, policy.mjs and the provider adapters do no IO: no fs, child_process, os or process, and console.log still fails", async () => {
-  for (const file of ["workflow/lib/broker.mjs", "workflow/lib/policy.mjs", "workflow/lib/providers/claude.mjs", "workflow/lib/providers/tool-rules.mjs"]) {
+test("the broker modules, policy.mjs and the provider adapters do no IO: no fs, child_process, os or process, and console.log still fails", async () => {
+  for (const file of ["workflow/lib/broker.mjs", "workflow/lib/broker-paths.mjs", "workflow/lib/broker-request.mjs", "workflow/lib/broker-classify.mjs", "workflow/lib/broker-local.mjs", "workflow/lib/policy.mjs", "workflow/lib/providers/claude.mjs", "workflow/lib/providers/tool-rules.mjs"]) {
     for (const spec of ["node:fs", "node:child_process", "node:os"]) {
       const ms = restricted(await messages(`import x from "${spec}";\nexport { x };\n`, file));
       assert.ok(ms.some((m) => /do no IO/.test(m.message) && /hostContext/.test(m.message)), `${file} ${spec}`);
