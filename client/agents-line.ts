@@ -31,7 +31,7 @@ export function lineGeometry(compact: boolean, width: number): Geometry {
   if (compact) {
     const side = 60;
     const fit = Math.max(PHONE_LANES, Math.floor((width - side) / PHONE_MIN_LANE));
-    const d = { side, laneW: Math.floor((width - side) / fit), headH: 28, bandH: 64, binH: 36, crateW: 48, crateH: 24, robot: 18, track: 10 };
+    const d = { side, laneW: Math.floor((width - side) / fit), headH: 28, bandH: 68, binH: 36, crateW: 48, crateH: 29, robot: 18, track: 10 };
     return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit };
   }
   const d = { side: 152, laneW: 100, headH: 44, bandH: 96, binH: 44, crateW: 64, crateH: 36, robot: 26, track: 12 };

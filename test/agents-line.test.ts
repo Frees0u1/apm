@@ -14,8 +14,10 @@ const line = (crates: Crate[]): LineData => ({ crates, stations: [], engine: { w
 
 test("the line is five station rows under the lane heads and above the Shipped row; it fits a phone", () => {
   const g = lineGeometry(true, 390);
-  assert.deepEqual([bandTop(g, 0), bandTop(g, 4), bandTop(g, 5), g.height], [28, 284, 348, 384]);
+  assert.deepEqual([bandTop(g, 0), bandTop(g, 4), bandTop(g, 5), g.height], [28, 300, 368, 404]);
   assert.ok(g.headH <= 28 && g.bandH <= 68);
+  // The crate holds its stencil (line 13), a 1 px gap and the PR sticker (line 11) inside its 2 px border.
+  assert.ok(g.crateH - 4 >= 13 + 1 + 11);
   const w = lineGeometry(false, 964);
   assert.deepEqual([w.side, w.laneW, w.fit, w.headH, w.bandH], [152, 100, 8, 44, 96]); // wide does not change
 });
@@ -32,9 +34,9 @@ test("on a phone at least three lanes show in full and they share the width: no 
 
 test("a crate stands low in its station's row, so its robots stand above it in the same row; shipped, in the bin", () => {
   const g = lineGeometry(true, 390);
-  assert.equal(crateTop(g, "plan"), 28 + 64 - 24 - 6);
-  assert.equal(crateTop(g, "verify"), 156 + 64 - 24 - 6);
-  assert.equal(crateTop(g, "shipped"), 348 + 6);
+  assert.equal(crateTop(g, "plan"), 28 + 68 - 29 - 6);
+  assert.equal(crateTop(g, "verify"), 164 + 68 - 29 - 6);
+  assert.equal(crateTop(g, "shipped"), 368 + 3.5);
   // The robots stand directly above the crate (rider height 12 + 1.18 * robot) and stay inside their row, on a phone and wide.
   for (const compact of [true, false]) {
     const w = lineGeometry(compact, 390);

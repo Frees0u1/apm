@@ -6,7 +6,7 @@
 // line's run history and its right end is now. One theme of its own (the factory floor), not the host's.
 // Display only: it takes the line as props; agents-line.ts computes every place, so this file only draws and animates.
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Platform, Text, View } from "react-native";
 import { AGENT_COLORS, agentWho, ROLE_ICON, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
 import { AgentProfile, AgentsSheet, Face, providerRadius, VendorMark } from "./Agents";
@@ -168,7 +168,9 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
 type Open = { kind: "profile"; agent: CardAgent; ref: string } | { kind: "list"; crate: Crate } | null;
 
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
-function Floor({ g, data, loading, tread, fresh }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals }) {
+// Memoized: a replay step changes only the time, not the frame, so Play at 60x does not render every lane each step.
+const Floor = memo(FloorView);
+function FloorView({ g, data, loading, tread, fresh }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals }) {
   const [open, setOpen] = useState<Open>(null);
   const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
@@ -234,9 +236,17 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
   const short = g.compact && !full;
   const plates = (
     <View style={{ width: g.compact && full ? FULL_SIDE : g.side, backgroundColor: F.plate, borderRightWidth: 2, borderColor: F.edge, ...(g.compact ? { position: "absolute", left: 0, top: 0, bottom: 0 } : null) }}>
-      <View style={{ height: g.headH, justifyContent: "flex-end", paddingHorizontal: short ? 4 : space[2], paddingBottom: g.compact ? 3 : 6 }}>
-        <Text numberOfLines={1} style={{ fontSize: g.compact ? 9 : type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: g.compact ? 0.2 : 1 }}>{short ? "STN" : "STATION"}</Text>
-      </View>
+      {g.compact ? (
+        // Only the head cell is the button, so each plate below keeps its own accessible label.
+        <Press accessibilityRole="button" accessibilityLabel={full ? "Stations, full names. Press to shorten" : "Stations. Press for full names"} onPress={() => setFull((f) => !f)} hover={false} dim={false} hitSlop={6}
+          style={{ height: g.headH, justifyContent: "flex-end", paddingHorizontal: short ? 4 : space[2], paddingBottom: 3 }}>
+          <Text numberOfLines={1} style={{ fontSize: 9, fontWeight: "800", color: F.muted, letterSpacing: 0.2 }}>{short ? "STN" : "STATION"}</Text>
+        </Press>
+      ) : (
+        <View style={{ height: g.headH, justifyContent: "flex-end", paddingHorizontal: space[2], paddingBottom: 6 }}>
+          <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1 }}>STATION</Text>
+        </View>
+      )}
       {STATIONS.map((s) => {
         const st = stations.get(s);
         const tone = st?.tone ?? "muted";
@@ -247,9 +257,9 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
               <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.compact ? (short ? 9 : 10) : type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: g.compact ? 0 : 1 }}>{(short ? SHORT_LABEL[s] : STATION_LABEL[s]).toUpperCase()}</Text>
             </View>
             {short || loading ? (loading ? <View style={{ width: "80%" }}><Skeleton h={8} r={2} /></View> : null)
-              : <Text numberOfLines={2} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: "600", color: tone === "muted" ? F.muted : toneColor(tone) }}>{st?.word ?? "—"}</Text>}
+              : <Text numberOfLines={g.compact ? 1 : 2} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: "600", color: tone === "muted" ? F.muted : toneColor(tone) }}>{st?.word ?? "—"}</Text>}
             {st?.slots && !loading ? <Text style={{ fontSize: 10, color: F.muted, fontFamily: MONO }}>{st.slots}</Text> : null}
-            {short ? null : <View style={{ position: "absolute", left: space[2], bottom: 6 }}><Icon name="ChevronsDown" size={11} color={F.roller} /></View>}
+            {g.compact ? null : <View style={{ position: "absolute", left: space[2], bottom: 6 }}><Icon name="ChevronsDown" size={11} color={F.roller} /></View>}
           </View>
         );
       })}
@@ -259,13 +269,7 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
       </View>
     </View>
   );
-  if (!g.compact) return <View style={{ width: g.side, zIndex: 1 }}>{plates}</View>;
-  return (
-    <Press accessibilityRole="button" accessibilityLabel={full ? "Stations, full names. Press to shorten" : "Stations. Press for full names"} onPress={() => setFull((f) => !f)} hover={false} dim={false}
-      style={{ width: g.side, zIndex: 2 }}>
-      {plates}
-    </Press>
-  );
+  return <View style={{ width: g.side, zIndex: g.compact ? 2 : 1 }}>{plates}</View>;
 }
 
 // One item's lane: its head (number and title), its conveyor running down through the stations with the part already
