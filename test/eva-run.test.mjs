@@ -297,17 +297,48 @@ test("an aborted worker cannot spend the budget, so it cannot change another wor
   assert.match(cleanupError.message, /no longer part of this run/);
 });
 
-test("a failed write leaves no temp file and the old report", { skip: process.getuid?.() === 0 }, async () => {
+test("a write that fails half way leaves no temp file and the old report", async () => {
   await run([ok("a")]);
   const before = fs.readFileSync(reportPath());
-  fs.chmodSync(store, 0o500);
-  try {
-    await assert.rejects(run([ok("b")]));
-  } finally {
-    fs.chmodSync(store, 0o700);
-  }
+  const io = {
+    write: (fd, text) => {
+      fs.writeSync(fd, text.slice(0, 5)); // a partial file is on disk when the write fails
+      throw new Error("disk full");
+    },
+  };
+  await assert.rejects(run([ok("b")], { io }), /disk full/);
   assert.deepEqual(fs.readFileSync(reportPath()), before);
   assert.deepEqual(fs.readdirSync(store), ["report.json"]);
+});
+
+test("the report is flushed before the rename", async () => {
+  const calls = [];
+  const io = {
+    write: (fd, text) => (calls.push("write"), fs.writeSync(fd, text)),
+    fsync: (fd) => (calls.push("fsync"), fs.fsyncSync(fd)),
+    rename: (a, b) => (calls.push("rename"), fs.renameSync(a, b)),
+  };
+  await run([ok("a")], { io });
+  assert.deepEqual(calls, ["write", "fsync", "rename"]);
+});
+
+test("a file over maxFileBytes is truncated coverage; the sibling worker is not aborted", async () => {
+  const big = path.join(tmp, "big.txt");
+  fs.writeFileSync(big, "x".repeat(50));
+  const reader = { id: "r", run: async (ctx) => ctx.read(big) };
+  const sibling = { id: "s", run: async () => new Promise((r) => setTimeout(() => r("s"), 20)) };
+  const r = await run([reader, sibling], { limits: { maxFileBytes: 10 } });
+  assert.deepEqual(r.collectors.map((c) => c.status), ["partial", "ok"]);
+  assert.equal(r.collectors[0].coverage.truncated, 1);
+});
+
+test("a spent byte limit aborts the sibling workers with its own reason", async () => {
+  const f = path.join(tmp, "data.txt");
+  fs.writeFileSync(f, "0123456789");
+  const reader = { id: "r", run: async (ctx) => (await new Promise((res) => setTimeout(res, 5)), ctx.read(f)) };
+  const sibling = { id: "s", run: (ctx) => new Promise((_, rej) => ctx.signal.addEventListener("abort", () => rej(new Error("aborted")))) };
+  const r = await run([reader, sibling], { limits: { maxBytes: 10, maxConcurrency: 2 } });
+  assert.deepEqual(r.collectors.map((c) => [c.status, c.reason ?? null]), [["ok", null], ["cancelled", "budget:maxBytes"]]);
 });
 
 test("the harness and the budget import no network or engine module", () => {

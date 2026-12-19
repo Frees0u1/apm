@@ -52,8 +52,8 @@ function atomicWrite(root, name, text, io) {
     // Write through a descriptor and flush it before the rename, so a crash cannot leave an empty report.json.
     const fd = fs.openSync(tmp, "wx");
     try {
-      fs.writeSync(fd, text);
-      fs.fsyncSync(fd);
+      io.write(fd, text);
+      io.fsync(fd);
     } finally {
       fs.closeSync(fd);
     }
@@ -78,8 +78,10 @@ export async function runCollectors({
   signal = null,
   runId = crypto.randomBytes(6).toString("hex"),
   now = Date.now,
-  io = { rename: fs.renameSync },
+  io: ioOverride = {},
 } = {}) {
+  // The file operations of the report write; tests replace them to fail a write or to check the order.
+  const io = { rename: fs.renameSync, write: fs.writeSync, fsync: fs.fsyncSync, ...ioOverride };
   if (!snapshot || typeof snapshot.revision !== "string") throw new Error("a snapshot is required");
   const ids = collectors.map((c) => c.id);
   if (new Set(ids).size !== ids.length) throw new Error("collector ids must be unique");
