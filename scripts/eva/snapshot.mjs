@@ -237,7 +237,8 @@ function readEvents(dir, win, b, cov) {
         continue;
       }
       if (ev.kind !== "merged") continue;
-      if (!b.take(cov)) break outer;
+      // At the limit the rest of this file is left; each later file is counted as truncated by the budget.
+      if (!b.take(cov)) continue outer;
       const p = projectMerged(ev, cov);
       if (!p) {
         cov.invalid++;
