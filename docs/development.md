@@ -70,6 +70,21 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
 Paths and process ids are normalized for deterministic output. `test/workflow-engine-trace.test.mjs` asserts determinism and equality against `test/fixtures/engine-trace.jsonl`. Run `npm run trace -- --update` when engine behavior changes intentionally, and `npm run trace -- --ref origin/main [--out <dir>]` to generate `trace.base.jsonl` and `trace.diff` for PR verification on `workflow/lib/engine/**` or `workflow/lib/broker*.mjs`. `--ref` extracts every folder that the engine reads (`TRACE_PATHS` in `scripts/trace/scenarios.mjs`, `skills/` included), so a tree and its ref with the same engine code give the same trace.
 
+### Delivery snapshot
+
+`npm run eva:snapshot` reads the engine state directory and prints one JSON snapshot to stdout. The command is offline and read-only. It reads the run records and the `merged` events of one fixed UTC window. It makes no GitHub call. It never migrates or writes the state directory. Later Eva scripts read the snapshot and do not read the engine state.
+
+```sh
+npm run eva:snapshot -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z > .apm/tmp/snapshot.json
+```
+
+- `--since` and `--until` are required ISO instants with a time zone. The window is half open: `[since, until)`. `--until` is the cutoff. The command never uses the current time.
+- `--state-dir` names the state directory. The default is the state directory of the current repository. The command does not create it.
+- `--max-bytes`, `--max-file-bytes` and `--max-records` set the read limits. The reader checks the size of a file before it reads the file.
+- `--repo <owner/name>` sets the `repo` field. The default is `null`.
+
+The `coverage` object counts `missing`, `invalid`, `truncated` and `afterCutoff` input for runs and for events. The snapshot contains no free text and no absolute path. [Delivery snapshot](../workflow/spec/report.md#delivery-snapshot) gives the format. `test/eva-snapshot.test.mjs` tests the reader.
+
 ### Layout and CI
 
 Repository layout:
