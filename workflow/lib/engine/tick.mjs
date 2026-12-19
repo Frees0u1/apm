@@ -805,7 +805,7 @@ async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = eng
       if (!turnOver(r)) continue;
       b = endTurn(engine.state, b.issue, b.turn.run, r?.result?.status ?? r?.state ?? "missing", now) ?? b;
     }
-    if (b.stall || b.paused || b.wait || !b.inbox.length || loopCardOpen(engineState(engine), b.issue) || openDecisions(engineState(engine)).some((d) => d.kind === "ask" && d.target === `issue-${b.issue}` && (isHandbackCard(d) || b.inbox.every((e) => e.source !== "maintainer")))) continue;
+    if (b.stall || b.paused || b.wait || !b.inbox.length || (loopCardOpen(engineState(engine), b.issue) && b.inbox.every((e) => e.source !== "maintainer")) || openDecisions(engineState(engine)).some((d) => d.kind === "ask" && d.target === `issue-${b.issue}` && (isHandbackCard(d) || b.inbox.every((e) => e.source !== "maintainer")))) continue;
     if (snap && !snap.issues.some((i) => i.number === b.issue)) continue; // closed: stopClosedWork unbinds it
     const prObj = snap ? snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue)) ?? null : undefined;
     const head = prObj?.headRefOid ?? null;
