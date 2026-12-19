@@ -74,12 +74,13 @@ test("only npm's 8-character hash counts as a retired sibling", () => {
   assert.deepEqual(retiredSiblings(root, () => [".apm-AbC123xy", ".apm-backup-2", ".apm-", ".apm-short"]), [".apm-AbC123xy"]);
 });
 
-test("the real entry exits 75 with the marker when the CLI module cannot load, and runs it otherwise", async () => {
-  const { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } = await import("node:fs");
+test("the real entry exits 75 with the marker when the CLI module cannot load, and runs it otherwise", async (t) => {
+  const { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
   const { spawnSync } = await import("node:child_process");
   const { tmpdir } = await import("node:os");
   const path = await import("node:path");
   const dir = mkdtempSync(path.join(tmpdir(), "kit-entry-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const d of ["bin", "workflow/lib", "shared"]) mkdirSync(path.join(dir, d), { recursive: true });
   const here = (p) => new URL(`../${p}`, import.meta.url);
   copyFileSync(here("bin/apm-flow.mjs"), path.join(dir, "bin/apm-flow.mjs"));
