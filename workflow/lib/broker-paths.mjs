@@ -157,13 +157,24 @@ const inTree = (w, ctx) => {
   return inside(file, ctx.worktree) && !inGitDir(file, ctx);
 };
 
-export { ARITH, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
+export { ARITH, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inScratch, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
 // Whether a `NAME=value` in front of a command only sets data. A harmless editor (`GIT_EDITOR=true`) is data. NODE_PATH
 // is data when every `:`-separated entry is a readable directory (not a read-only one: node loads code from it). Any
 // other value may not expand, except `$PWD`, and a value that is a path (starts with `/` or `.`, has a `..` segment or a
 // `~`) must lie in the worktree: a name the list does not know may still hold a program or an output file.
+// A literal relative path that lies in the worktree's `.apm/tmp` (nothing expands, no `~`, no `..`), on a line that has
+// not left the worktree. Names the scratch directories a state, cache or data variable and a profiler may use.
+const inScratch = (value, ctx) => {
+  const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
+  if (!ctx.worktree || !base || ctx.leaves || !value || value.startsWith("/") || value.includes("~") || expands(value) || value.split("/").includes("..")) return false;
+  return inside(path.resolve(base, value), path.join(ctx.worktree, ".apm", "tmp"));
+};
+// Where git, gh and apm-flow keep state, cache and data: a scratch directory when it is in `.apm/tmp`. XDG_CONFIG_HOME
+// stays a loader variable: git and gh read programs (`core.fsmonitor`, aliases) from the config it names.
+const SCRATCH_ENV = /^XDG_(?:STATE|CACHE|DATA)_HOME$/;
 const dataEnv = (e, ctx) => {
   if (PROGRAM_ENV.test(e.name)) return HARMLESS_EDITOR.test(e.value.trim());
+  if (SCRATCH_ENV.test(e.name)) return inScratch(e.value, ctx);
   if (LOADER_ENV.test(e.name)) return false;
   const value = withPwd(e.value, ctx);
   if (e.name === "NODE_PATH") return value.split(":").every((d) => d !== "" && readable(d, ctx, { readOnly: false }));
