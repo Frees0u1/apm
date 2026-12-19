@@ -186,7 +186,9 @@ Work
   supervisor say --now <text> --stuck <text> --needs <text>
                                             the supervisor's status for the maintainer, in plain words: what runs, what
                                             is stuck and why, what the maintainer needs to do (the board's APM panel)
-  supervisor watch [--json]                 what the engine sees now: stalls, slow turns, quota waits, idle work,
+  supervisor ack <id...> [--reason <text>]  record that a briefed event is handled; the engine never briefs an acked
+                                            event again (an unknown or acked id is no error)
+  supervisor watch [--json]               what the engine sees now: stalls, slow turns, quota waits, idle work,
                                             unanswered decisions, red CI with no turn, no-report rates, merges
   merge <pr> [--paseo] [--json]             merge an approved PR the way the engine does: only when a maintainer
                                             approved its head, no verifier Fail is on it and its checks are green;

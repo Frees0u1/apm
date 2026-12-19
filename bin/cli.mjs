@@ -170,7 +170,7 @@ const FLAGS = {
   "hold list": { "--json": false },
   supervisor: { "--force": false, "--id": true },
   "supervisor say": { "--now": true, "--stuck": true, "--needs": true },
-  "supervisor watch": { "--json": false },
+  "supervisor watch": { "--json": false }, "supervisor ack": { "--reason": true },
   "supervisor mode": { "--by": true, "--json": false, "--authorize": false },
   "supervisor approve": { "--head": true, "--reason": true },
   "supervisor allow": { "--role": true, "--for": true, "--reason": true }, "supervisor answer": { "--reason": true },
