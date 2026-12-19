@@ -1362,7 +1362,8 @@ test("broker: an inner list word from an outer loop variable and $(basename $lit
   for (const cmd of ['for _ in a; do echo ..; for f in $_/*; do cp "$f" .apm/tmp/out/; done; done', 'for _ in a; do cat "$_"; done', "for _ in $(ls .apm); do cat \"$_\"; done",
     'for d in a; do d=..; for f in $d/*; do rm "$f"; done; done', 'for d in a; do read d; for f in $d/*; do rm "$f"; done; done',
     'for d in a; do printf -v d %s ..; for f in $d/*; do rm "$f"; done; done', 'for d in a; do echo ${d:=..}; for f in $d/*; do rm "$f"; done; done',
-    'for d in a; do for e in b; do d=..; done; for f in $d/*; do cat "$f"; done; done']) {
+    'for d in a; do for e in b; do d=..; done; for f in $d/*; do cat "$f"; done; done',
+    'for d in a; do printf -v d %s -x; cat $(basename $d); done', 'for d in a; do read d; cat "$(basename "$d")"; done']) {
     assert.equal(expandLoop(cmd, c), null, cmd);
     assert.notEqual(decision(cmd), "approve", cmd);
   }

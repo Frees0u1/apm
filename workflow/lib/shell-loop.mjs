@@ -84,7 +84,7 @@ const refsOf = (cmd, name) => [...cmd.matchAll(new RegExp(`\\$\\{${name}\\}|\\$$
 });
 // Whether a loop in `items` (at any depth) has a list word that names `$name`.
 const usedInList = (items, name) => items.some((it) => ("cmd" in it ? false : it.arms ? it.arms.some((a) => usedInList(a, name)) : (!it.lsLine && it.words.some((w) => new RegExp(`\\$\\{?${name}(?![A-Za-z0-9_])`).test(w))) || usedInList(it.body, name)));
-const cmdsOf =(items) => items.flatMap((it) => ("cmd" in it ? [it.cmd] : it.arms ? it.arms.flatMap(cmdsOf) : cmdsOf(it.body)));
+const cmdsOf = (items) => items.flatMap((it) => ("cmd" in it ? [it.cmd] : it.arms ? it.arms.flatMap(cmdsOf) : cmdsOf(it.body)));
 // Shell keywords: one standing alone as a word of a plain command (`a || for ...`, `while`, `if`) is a construct this
 // unroller does not read.
 const SHELL_KEYWORDS = new Set(["for", "do", "done", "while", "until", "if", "then", "else", "elif", "fi", "case", "esac", "select", "function", "{", "}", "!", "time", "coproc"]);
@@ -369,8 +369,8 @@ export function expandLoop(command, ctx = {}, opts = {}) {
         loops++;
         const body = parse(true);
         if (ls) limitBody(m[1], body, cwdAtLoop);
-        else if (usedInList(body, m[1])) {
-          // An inner list word is filled from the loop's own word, so nothing in the body may set the variable again
+        else if (usedInList(body, m[1]) || cmdsOf(body).some((c) => new RegExp(`\\$\\(basename +"?\\$\\{?${m[1]}(?![A-Za-z0-9_])`).test(c))) {
+          // An inner list word or a `$(basename $d)` is filled from the loop's own word, so nothing in the body may set the variable again
           // (`d=..`, `read d`, `printf -v d`, `${d:=x}`): every mention must be a plain `$d` or `${d}`.
           const own = new RegExp(`\\$\\{${m[1]}\\}|\\$${m[1]}(?![A-Za-z0-9_])`, "g");
           if (cmdsOf(body).some((c) => new RegExp(`(?<![\\w-])${m[1]}(?![\\w])`).test(c.replace(own, "")))) fail();
