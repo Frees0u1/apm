@@ -31,7 +31,7 @@ Every issue is planned before implementation starts. The engine starts a planner
 - Local test commands and results are recorded for the head.
 - Repository rules are checked independently of plan non-goals: if a user-visible PR misses a required docs or spec update, the verifier blocks it even when a plan non-goal excluded it, unless a maintainer comment explicitly waived it. It does not flag a non-goal violation when the diff satisfies a repository rule recorded in **Deviations from the plan**.
 
-The engine gives the verifier the handover range and reviewer count. The verifier runs no tests and does not judge code quality, test coverage, or CI.
+The engine gives the verifier the handover range, the reviewer count and the answered maintainer decisions of the PR and its issue. The verifier does not ask again a question that an answered decision covers, unless the facts changed. The verifier runs no tests and does not judge code quality, test coverage, or CI.
 
 **Verdict labels.** The verifier runs read-only on an engine-prepared detached checkout pinned to the expected PR head and returns its report directly in its final message without fetching, switching commits, or writing files. When the engine publishes the report, the workflow sets `Verdict:Pass` or `Verdict:Fail` and removes the other. A verdict holds only for the commit named in `head`:
 

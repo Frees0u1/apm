@@ -169,7 +169,7 @@ Agent comments begin with one or more **leading marker lines** of the form `<!--
 1. its author is in `maintainers`, and
 2. it is not agent text: the author is not a bot (`user.type == "Bot"`), the first line is not a marker, and the text does not start with an agent prefix such as `[claude]`.
 
-Comments by bots, non-maintainers, or agents are never signals. Rule 2 prevents agent comments from acting as signals under `identity: human`.
+Comments by bots, non-maintainers, or agents are never signals. Rule 2 prevents agent comments from acting as signals under `identity: human`. One exception exists, and it is not a signal. The engine posts a maintainer's answer to a decision as an `<!-- apm:decision -->` comment. The verifier treats that comment as maintainer input when the decision is in its brief. The comment starts or stops no phase.
 
 | Signal (newest maintainer input after newest phase marker) | Action |
 |---|---|
