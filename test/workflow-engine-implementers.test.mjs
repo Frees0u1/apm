@@ -515,8 +515,8 @@ test("decisions: a stalled implementer gets a stalled decision; the supervisor's
   await tick(engine);
   assert.match(impl.readBinding(filesState(dir), 12).stall.reason, /reported failed/);
   const [d] = decisions.openDecisions(dir);
-  assert.deepEqual([d.kind, d.target, d.options.map((o) => o.id)], ["stalled", "issue-12", ["retry", "fresh", "hold", "drop"]]);
-  assert.deepEqual(d.options.filter((o) => o.maintainerOnly).map((o) => o.id), ["fresh", "drop"], "the same session's retry is the supervisor's too");
+  assert.deepEqual([d.kind, d.target, d.options.map((o) => o.id)], ["stalled", "issue-12", ["retry", "fresh", "hold", "drop", "close"]]);
+  assert.deepEqual(d.options.filter((o) => o.maintainerOnly).map((o) => o.id), ["fresh", "drop", "close"], "the same session's retry is the supervisor's too");
   assert.equal(d.maintainerOnly, undefined, "the supervisor may answer it");
   assert.equal(d.facts.original, impl.readBinding(filesState(dir), 12).provider + (impl.readBinding(filesState(dir), 12).model ? `/${impl.readBinding(filesState(dir), 12).model}` : ""));
   assert.equal(d.facts.proposed, d.facts.original, "retry stays on the pinned model");

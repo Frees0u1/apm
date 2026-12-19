@@ -25,7 +25,7 @@ import { openDecisions } from "./decisions.mjs";
 import { approveReplacement, bindAgent, dropStale, editBinding, postEvent, readBinding, requeueTurn } from "./implementers.mjs";
 import { mergerOf, retireBinding } from "./merge.mjs";
 import { rewindQueuedReviewer, rewindReviewer } from "./reviews.mjs";
-import { listRuns, ownsTarget } from "./runs.mjs";
+import { listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { externalLive } from "./stop.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
@@ -81,6 +81,12 @@ export function heldReason(store, gh, config, issue) {
 // Records a request { action: "pause" | "resume", issue, by, reason, waitFor? } to carry out. One per issue: the latest wins. `dir` is
 // the state directory (the event log still takes one).
 export function requestWork(dir, req, now = Date.now()) {
+  // A pending close is final: a pause or resume of the same issue must not replace it (the card that asked for the
+  // close is already marked applied, so nothing would record it again).
+  if (req.action !== "close" && readWorks(dir).some((x) => x.issue === req.issue && x.action === "close")) {
+    stateOf(dir).events.append({ kind: `work.${req.action}.ignored`, issue: req.issue, by: req.by, reason: "a close is pending" }, now);
+    return;
+  }
   edit(dir, (all) => [...all.filter((x) => x.issue !== req.issue), { ...req, at: new Date(now).toISOString(), error: null }]);
   stateOf(dir).events.append({ kind: `work.${req.action}.request`, issue: req.issue, by: req.by, ...(req.reason ? { reason: req.reason } : {}), ...(req.waitFor?.length ? { waitFor: req.waitFor } : {}) }, now);
 }
@@ -273,6 +279,9 @@ async function close(engine, snap, req, { rateLimited }) {
   const held = await holdAndStop(engine, snap, req);
   // Marked so the board shows "Closing" with no Resume: a resume would replace the pending close request.
   const entry = engine.store.updateRuntime(held.id, (cur) => ({ ...cur, closing: true })) ?? held;
+  // A planner, reviewer or verifier run waiting on a signal owns nothing (holdAndStop skips it), so its wait would
+  // queue the role again later in this tick from the snapshot that still shows the issue open.
+  for (const r of listRuns(stateOf(dir)).filter((x) => x.wait && x.ref?.issue === req.issue)) updateRun(stateOf(dir), r.run, { wait: null }, engine.now());
   if (rateLimited) return false; // the hold is up and stops all work on the issue and PR
   const binding = readBinding(state, req.issue);
   const why = `closed by ${req.by}: ${req.reason}`;
