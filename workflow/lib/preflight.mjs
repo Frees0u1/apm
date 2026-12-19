@@ -20,7 +20,8 @@ import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
 import { capabilityGaps, providerFor, SETTINGS_PROVIDERS } from "./providers/index.mjs";
 import { describeOrphan, findOrphans, mergeKeptOrphans, snapshotProblem } from "./orphans.mjs";
 import { readJson, writeJson } from "./state.mjs";
-import { VERSION } from "./skills.mjs";
+import { compat } from "./devversion.mjs";
+import { COMMIT, CONTRACT, PACKAGE_ROOT, VERSION } from "./skills.mjs";
 
 export const PREFLIGHT = "preflight.json";
 export const PREFLIGHT_MAX_AGE_MS = 10 * 60_000;
@@ -138,18 +139,29 @@ export function engineCheck(dir, now = Date.now()) {
 const hotUpdateNote = (q) => `hot update in progress (engine quiesced until ${q.until}${q.reason ? `: ${q.reason}` : ""})`;
 
 // `quiet`: the active quiesce marker, if any. During a hot update the new CLI runs next to the old engine for a while:
-// that is a warning, not an error, so a handover can go on.
-export function engineVersionCheck(health, currentVersion = VERSION, quiet = null) {
+// that is a warning, not an error, so a handover can go on. A running engine of another build but the same kit
+// contract works with this CLI: a warning too. commit, contract and root: this CLI's, known for its own version only.
+// health.root names the copy the engine ticked with: this CLI's package means the next tick catches up by itself;
+// another one is the plugin's bundled copy, a global install of another npm prefix, or this CLI is a checkout.
+export function engineVersionCheck(health, currentVersion = VERSION, quiet = null, { commit = currentVersion === VERSION ? COMMIT : null, contract = currentVersion === VERSION ? CONTRACT : null, root = currentVersion === VERSION ? PACKAGE_ROOT : null } = {}) {
+  const current = { version: currentVersion, commit, contract };
   const drift = Array.isArray(health?.skillsDrift) ? health.skillsDrift.filter(Boolean) : [];
-  const versionMismatch = Boolean(health?.cliVersion && health.cliVersion !== currentVersion);
-  if (versionMismatch || drift.length) {
+  const relation = health?.cliVersion ? compat({ version: health.cliVersion, commit: health.commit, contract: health.contract }, current) : "same";
+  const elsewhere = Boolean(health?.root && root && health.root !== root);
+  const builds = `running engine is ${health?.cliVersion}${health?.commit ? ` at ${health.commit}` : ""}${elsewhere ? ` from ${health.root}` : ""}, on-disk CLI is ${currentVersion}`;
+  const align = elsewhere
+    ? `the engine ticks with another apm-flow than this one (${health.root}); the engine host takes the global install of the npm on the Paseo daemon's PATH when it speaks the board's protocol, else the plugin's bundled copy (paseo plugin logs apm shows the choice): install the same build there, or update the plugin (paseo plugin update apm --yes)`
+    : "the next engine tick runs this CLI; if this stays, paseo plugin reload apm";
+  if (relation === "contract" || drift.length) {
     const parts = [
-      ...(versionMismatch ? [`running engine is ${health.cliVersion}, on-disk CLI is ${currentVersion}`] : []),
+      ...(relation === "contract" ? [builds] : []),
       ...(drift.length ? [`skills drift: ${drift.join("; ")}`] : []),
     ];
     if (quiet) return check("engine.version", false, `${hotUpdateNote(quiet)}; ${parts.join("; ")}`, "wait for the hot update to finish", "warn");
-    return check("engine.version", false, parts.join("; "), "paseo plugin reload apm", "error", "paseo plugin reload apm");
+    if (relation !== "contract") return check("engine.version", false, parts.join("; "), "apm-flow skills update for each provider named above", "error");
+    return check("engine.version", false, parts.join("; "), align, "error", elsewhere ? null : "paseo plugin reload apm");
   }
+  if (relation === "build") return check("engine.version", false, `${builds}; same kit contract ${current.contract}, so runs go on`, align, "warn");
   if (!health?.cliVersion) return check("engine.version", true, health ? "engine.json predates cliVersion" : "no engine.json yet");
   return check("engine.version", true, `engine CLI ${health.cliVersion} matches on-disk ${currentVersion}`);
 }

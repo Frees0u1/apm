@@ -309,7 +309,12 @@ export function acceptRefusal(
   const n = pr.number;
   if (pr.state !== "OPEN") return `#${n} is no longer open.`;
   const designed = newestPhase(pr.comments) === "design-review";
-  if (!pr.isDraft && !designed) return `#${n} is already ready for review.`;
+  if (!pr.isDraft && !designed) {
+    // Ready for review but still labeled PendingDesign: the design was accepted already; only the agent's handover or an approval moves it on.
+    return pr.labels.includes(DESIGN_STATE)
+      ? `#${n} was already accepted (it is ready for review). It waits for the agent's handover or for your approval.`
+      : `#${n} is already ready for review.`;
+  }
   const waiting = pr.labels.includes(DESIGN_STATE) || pr.labels.includes(REVIEW_STATE);
   if (!waiting) return pr.isDraft ? `#${n} is not waiting on design review any more. Refresh the board.` : `#${n} is already ready for review.`;
   if (pr.headRefOid !== headSha) return STALE_DESIGN;

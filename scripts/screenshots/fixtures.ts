@@ -108,9 +108,10 @@ const out = {
   [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
     repo: REPO, profile: "claude-only", revision: "r1", warnings: [], errors: [], file: "profiles/claude-only.yml",
-    config: { dispatch: { capacity: { implementer: 2 }, provider: "claude", permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"] },
+    config: { dispatch: { capacity: { implementer: 2, planner: 1, verifier: 2 }, maxOpenIssues: null, provider: "claude", permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"] },
     sources: {
       "dispatch.capacity.implementer": { layer: "runtime", id: "o1", by: "maintainer", reason: "land one at a time", until: "2026-12-11T18:00:00Z" },
+      "dispatch.capacity.planner": { layer: "profile", profile: "claude-only" }, "dispatch.capacity.verifier": { layer: "kit" }, "dispatch.maxOpenIssues": { layer: "kit" },
       "dispatch.provider": { layer: "profile", profile: "claude-only" }, "dispatch.backlog.enabled": { layer: "kit" }, "dispatch.permissionMode": { layer: "profile", profile: "claude-only" },
       "quota.enabled": { layer: "kit" }, "quota.pausePercent": { layer: "profile", profile: "claude-only" }, "review.maxReviewers": { layer: "kit" }, maintainers: { layer: "repo", file: ".github/apm.example.yml" },
     },

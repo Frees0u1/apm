@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-89 views, 297 sites.
+90 views, 299 sites.
 
 ## Board
 
@@ -691,6 +691,15 @@ Component `MenuTrigger` in `client/ApmSettings.tsx`.
 | Name | Kind |
 |---|---|
 | Setting menu trigger › Menu | control |
+
+## Capacity quick controls
+
+Component `CapacityRow` in `client/ApmSettings.tsx`.
+
+| Name | Kind |
+|---|---|
+| Capacity quick controls › Step value | control |
+| Capacity quick controls › Override for a while | control |
 
 ## Setting value row
 

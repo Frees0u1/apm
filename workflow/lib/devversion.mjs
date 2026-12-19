@@ -48,11 +48,20 @@ export function buildCommit(v) {
   return m ? m[1] : null;
 }
 
-// Whether a stamped version and a running build are the same build. Both with a known commit: the commits agree
-// (the global CLI is the authority, so a checkout engine at another commit is drift even at the same base). Either
-// without one (a release, or a build that cannot name its commit): the release bases agree.
-export function sameBuild(stamp, { version, commit = null }) {
-  const stamped = buildCommit(stamp);
+// Whether a stamped version and a running build are the same build. Both with a known commit: the commits agree.
+// Either without one (a release, or a build that cannot name its commit): the release bases agree.
+function sameBuild(stamp, { version, commit = null }) {
+  const stamped = stamp.commit || buildCommit(stamp.version);
   if (stamped && commit) return commit.startsWith(stamped) || stamped.startsWith(commit);
-  return baseVersion(stamp) === baseVersion(version);
+  return baseVersion(stamp.version) === baseVersion(version);
+}
+
+// How a stamped build (installed skills, the running engine's engine.json) relates to a running build.
+// stamp and build: { version, commit?, contract? }; contract is the kit contract (kitContract in skills.mjs).
+// "same": one build. "build": two builds of one kit contract, which work together. "contract": they do not.
+// Without a contract on both sides (a stamp from before the contract) only the same build is known to work.
+export function compat(stamp, build) {
+  const same = sameBuild(stamp, build);
+  if (stamp.contract && build.contract) return stamp.contract !== build.contract ? "contract" : same ? "same" : "build";
+  return same ? "same" : "contract";
 }

@@ -189,6 +189,10 @@ export const GROUPS = [
   },
   { view: "Overrides strip", file: "ApmSettings.tsx", component: "OverridesStrip", controls: [["Remove override", "Remove the override of "]] },
   { view: "Setting menu trigger", file: "ApmSettings.tsx", component: "MenuTrigger", controls: [["Menu", "{label}"]] },
+  {
+    view: "Capacity quick controls", file: "ApmSettings.tsx", component: "CapacityRow",
+    controls: [["Step value", "{`${label} ${row.key}`}"], ["Override for a while", "Override "]],
+  },
   { view: "Setting value row", file: "ApmSettings.tsx", component: "ValueRow", controls: [["Value", "{row.key}", 2]] },
   {
     view: "Setting menu", file: "ApmSettings.tsx", component: "RowMenu",
