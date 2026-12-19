@@ -100,7 +100,7 @@ function SingleRun(p: Body) {
   const shown = useKeyedRead(run && readKey(p.t), () => get({ repo: p.repo, run: run! }) as Promise<RunDetail>);
   return (
     <>
-      {shown?.error ? <InlineError text={`Couldn't read the run: ${shown.error}`} /> : !shown?.data ? <Skeleton h={56} /> : (
+      {!run ? <Note text="This run's details are not available" /> : shown?.error ? <InlineError text={`Couldn't read the run: ${shown.error}`} /> : !shown?.data ? <Skeleton h={56} /> : (
         <View style={{ gap: space[1] }}>
           {shown.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
             <View key={i} style={{ flexDirection: "row", gap: space[3] }}>

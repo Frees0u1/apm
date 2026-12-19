@@ -108,7 +108,9 @@ export const rowBrief = (row: RunRow, title: string): BriefTarget => ({ issue: b
 export function robotBrief(agent: CardAgent, issue: number | null, title: string, runs: RunRow[] | null): BriefTarget {
   const id = agent.run ?? agent.id;
   const row = runs?.find((r) => r.run === id || (!agent.run && r.agentId === id)) ?? null;
-  return { issue, title, run: row?.run ?? id, row, sub: [agent.role, agent.provider, agent.model].filter(Boolean).join(" · ") };
+  // An older engine sends no `run`, and a robot with a Paseo agent (`open` set) has that agent's id in `id`: with no row
+  // its run is unknown, not the agent id. With no Paseo agent, `id` is the run id.
+  return { issue, title, run: row?.run ?? agent.run ?? (agent.open ? null : agent.id), row, sub: [agent.role, agent.provider, agent.model].filter(Boolean).join(" · ") };
 }
 
 // A crate: its item, with the run of its newest live robot selected, or none (the brief then selects the newest run).

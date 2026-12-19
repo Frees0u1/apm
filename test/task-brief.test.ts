@@ -119,6 +119,14 @@ test("a robot of an older engine (no run id) finds its row by Paseo agent id; wi
   assert.equal(robotBrief(robot("r8", "r8"), 7, "t", null).row, null);
 });
 
+test("an older engine's robot with a Paseo agent and no feed row has no run (its id is the agent's); a crate then selects the newest run", () => {
+  const lost = robotBrief(robot("agent-9", undefined), 7, "t", []);
+  assert.deepEqual([lost.run, lost.row], [null, null]);
+  assert.equal(selectedRun(ended, lost.run), "r5");
+  const bare = robotBrief({ ...robot("r4", undefined), open: null }, 7, "t", []);
+  assert.equal(bare.run, "r4", "no Paseo agent: the id is the run id");
+});
+
 test("a run with no feed row gets no action, and a setup robot shows its single run", () => {
   const lone = robotBrief(robot("r8", "r8"), 7, "t", []);
   assert.deepEqual(briefActions(lone.row, lone.run, false), { retry: false, handOff: false, cancel: false, open: false });
