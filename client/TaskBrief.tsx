@@ -1,0 +1,232 @@
+// The task brief (docs/design.md 10.11): one item's whole timeline from `apm.line.brief`, the pressed run selected, and the
+// selected run's delivery sources and Retry / Hand off / Cancel / Open conversation. Hand off is the only way a run waiting
+// for quota moves to another provider: the engine itself waits in place. A run with no issue (setup) has no item: the sheet
+// shows that run's own events. The Runs row opens it; `readOnly` (replay) hides every action.
+import { useRpc } from "@getpaseo/plugin/client";
+import { Icon, type ToastApi } from "@getpaseo/plugin/client/ui";
+import { useEffect, useState } from "react";
+import { Text, View } from "react-native";
+import type { LineBrief } from "../shared/agents-line";
+import {
+  clock, eventText, lineBrief, needsAttention, runCancel, runGet, runHandoff, runRetry, startedByText,
+  type RunDetail, type RunRow, type RuntimeEntry,
+} from "../shared/contracts";
+import type { Act } from "./act";
+import { Btn, InlineError, MONO, msg, Sheet, Skeleton, useUi } from "./kit";
+import { RunDiagnostics } from "./RunDenials";
+import { RunAvatar, runAge, runTitle, StatePill } from "./run-ui";
+import { briefActions, briefIssue, briefView, type BriefRow } from "./task-brief";
+import { optical, radius, space, type } from "./tokens";
+import { useNow } from "./useNow";
+import { RunWorkButtons } from "./WorkClose";
+
+type Shown<T> = { key: string; data?: T; error?: string };
+const FAILED_STATES = ["lost", "no_report", "failed"];
+const TIME_W = 52; // the time column; a wait's dashed segment lines up with the text after it, so the lane mark's column is not counted
+
+// A read that belongs to one run in one state: a change of either shows the loading block again, and the read runs again.
+function useRunRead<T>(r: RunRow | null, read: (r: RunRow) => Promise<T>): Shown<T> | null {
+  const [shown, setShown] = useState<Shown<T> | null>(null);
+  const key = r ? `${r.run}:${r.state}` : null;
+  useEffect(() => {
+    if (!r) return;
+    let live = true;
+    const k = `${r.run}:${r.state}`;
+    read(r).then((data) => live && setShown({ key: k, data }), (e) => live && setShown({ key: k, error: msg(e) }));
+    return () => { live = false; };
+  }, [r?.run, r?.state]); // eslint-disable-line react-hooks/exhaustive-deps -- refetch when the run changes state
+  return shown && shown.key === key ? shown : null;
+}
+
+type Props = {
+  repo: string; run: RunRow | null; readOnly?: boolean; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi;
+  openAgent?: (agentId: string) => void; onClose(): void;
+};
+
+export function TaskBrief(p: Props) {
+  const r = p.run;
+  const now = useNow(1000);
+  // "Sure" (the cancel confirmation) belongs to one run in one state.
+  const [sure, setSure] = useState(false);
+  const sureKey = r ? `${r.run}:${r.state}` : null;
+  const [seen, setSeen] = useState(sureKey);
+  if (seen !== sureKey) { setSeen(sureKey); setSure(false); }
+  const issue = briefIssue(r);
+  return (
+    <Sheet title={r ? runTitle(r) : "Run"} open={!!r} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ gap: space[3] }}>
+      {r ? (
+        <>
+          <RunHeadline r={r} me={p.me} now={now} />
+          {issue !== null ? <BriefBody {...p} r={r} issue={issue} now={now} sure={sure} onSure={() => setSure(true)} /> : <SingleRun {...p} r={r} now={now} sure={sure} onSure={() => setSure(true)} />}
+        </>
+      ) : null}
+    </Sheet>
+  );
+}
+
+type Body = Props & { r: RunRow; now: number; sure: boolean; onSure(): void };
+
+// The item's timeline, then the selected run's own details and actions.
+function BriefBody(p: Body & { issue: number }) {
+  const read = useRpc(lineBrief);
+  const shown = useRunRead(p.r, () => read({ repo: p.repo, issue: p.issue }) as Promise<LineBrief>);
+  if (shown?.error) return <InlineError text={`Couldn't read the brief: ${shown.error}`} />;
+  if (!shown?.data) return <Skeleton h={120} />;
+  const brief = shown.data;
+  const { rows, selected } = briefView(brief, p.r.run, p.now);
+  return (
+    <>
+      {brief.truncated ? <Note text="Earlier history is cut off" /> : null}
+      {rows.length ? <Timeline rows={rows} /> : <Note text="No history yet" />}
+      <Selected {...p} selected={selected} />
+    </>
+  );
+}
+
+// A run with no issue: its own events, with the same details and actions.
+function SingleRun(p: Body) {
+  const { c } = useUi();
+  const get = useRpc(runGet);
+  const shown = useRunRead(p.r, (r) => get({ repo: p.repo, run: r.run }) as Promise<RunDetail>);
+  return (
+    <>
+      {shown?.error ? <InlineError text={`Couldn't read the run: ${shown.error}`} /> : !shown?.data ? <Skeleton h={56} /> : (
+        <View style={{ gap: space[1] }}>
+          {shown.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
+            <View key={i} style={{ flexDirection: "row", gap: space[3] }}>
+              <Text style={{ width: 44, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{e.at ? clock(e.at, p.now) : ""}</Text>
+              <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, color: e.to && FAILED_STATES.includes(e.to) ? c.statusDanger : c.foreground }}>{eventText(e)}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+      <Selected {...p} selected={p.r.run} />
+    </>
+  );
+}
+
+// The selected run's delivery and actions: only for the run the brief selects, never for another run of the timeline.
+function Selected(p: Body & { selected: string | null }) {
+  const { r } = p;
+  const act = briefActions(r, p.selected, p.readOnly);
+  return (
+    <>
+      <DeliveryLine r={r} />
+      <RunDiagnostics evidence={r.delivery?.evidence} denials={r.denials} />
+      {act.handOff ? <HandOff {...p} /> : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+        <RunButtons {...p} act={act} />
+        {p.readOnly || p.selected !== r.run ? null : <RunWorkButtons repo={p.repo} issue={r.ref?.issue ?? null} state={r.state} runtime={p.runtime} a={p.a} toast={p.toast} onClose={p.onClose} />}
+      </View>
+    </>
+  );
+}
+
+function Note({ text }: { text: string }) {
+  const { c } = useUi();
+  return <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{text}</Text>;
+}
+
+// One column, the time on the left, the lane mark and its line between time and text: the same on a phone and wide.
+function Timeline({ rows }: { rows: BriefRow[] }) {
+  const { c } = useUi();
+  return (
+    <View style={{ gap: space[2] }}>
+      {rows.map((row, i) => {
+        if (row.kind === "round") return <Text key={`r${i}`} style={{ marginTop: space[2], fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{`↩ Round ${row.round}`}</Text>;
+        if (row.kind === "gap") return <Dashed key={`g${i}`} text={row.text} />;
+        const color = row.badge?.color ?? c.foregroundMuted;
+        return (
+          <View key={row.key} accessible accessibilityLabel={`${row.time} ${row.title}`} style={{ flexDirection: "row", gap: space[3], opacity: row.selected || row.run === null ? 1 : 0.85 }}>
+            <View style={{ width: TIME_W }}>
+              <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{row.time}</Text>
+              {row.since ? <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{`+${row.since}`}</Text> : null}
+            </View>
+            <View style={{ width: 20, height: 20, borderRadius: radius.pill, backgroundColor: color, alignItems: "center", justifyContent: "center", borderWidth: row.selected ? 2 : 0, borderColor: c.foreground }}>
+              {row.badge?.icon ? <Icon name={row.badge.icon} size={11} color="#fff" /> : null}
+            </View>
+            <View style={{ flex: 1, gap: optical }}>
+              <Text selectable style={{ fontSize: type.body.fontSize, fontWeight: row.selected ? "600" : "400", color: row.fail ? c.statusDanger : c.foreground }}>{`${row.fail ? "✕ " : ""}${row.title}`}</Text>
+              {row.detail ? <Text selectable style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{row.detail}</Text> : null}
+              {row.waits.map((w, j) => <Dashed key={j} text={w.text} />)}
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+// A wait: a dashed segment with its length.
+function Dashed({ text }: { text: string }) {
+  const { c } = useUi();
+  return (
+    <View style={{ marginLeft: TIME_W + space[3], borderLeftWidth: 2, borderStyle: "dashed", borderColor: c.border, paddingLeft: space[2] }}>
+      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{text}</Text>
+    </View>
+  );
+}
+
+function RunHeadline({ r, me, now }: { r: RunRow; me: string | null; now: number }) {
+  const { c } = useUi();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      <RunAvatar r={r} />
+      <View style={{ flex: 1 }}><Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{`run ${r.run} · ${[r.provider, r.model].filter(Boolean).join(" · ")} · attempt ${r.attempt} · started by ${startedByText(r, me)} ${runAge(r, now)} ago`}</Text></View>
+      <StatePill state={r.state} run={r} />
+    </View>
+  );
+}
+
+// Where the run's report came from, once there is a delivery or the run lost its report.
+function DeliveryLine({ r }: { r: RunRow }) {
+  const { c } = useUi();
+  const del = r.delivery;
+  if (!del && !["lost", "no_report"].includes(r.state)) return null;
+  const checked = Array.isArray(del?.checked) ? (del!.checked as unknown[]).map(String).join(" · ") : null;
+  return (
+    <Text selectable style={{ fontSize: type.meta.fontSize, color: needsAttention(r) ? c.statusDanger : c.foregroundMuted }}>
+      Delivery: {del?.source ? `report from ${del.source}` : "no report yet"}{checked ? ` · checked ${checked}` : ""}{del?.lastError ? ` · ${del.lastError}` : ""}{del?.publishError ? ` · publish failed: ${del.publishError}` : ""}
+    </Text>
+  );
+}
+
+// A run waiting for quota: wait in place, or hand it to a provider that has quota.
+function HandOff(p: Body) {
+  const { c } = useUi();
+  const handoff = useRpc(runHandoff);
+  const { r } = p;
+  const targets = r.handoff ?? [];
+  return (
+    <View style={{ gap: space[2] }}>
+      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>
+        {`Waiting for ${r.queueReason?.pool ?? r.provider ?? "its provider"} quota${r.queueReason?.resetsAt ? ` (resets ${clock(r.queueReason.resetsAt, p.now)})` : ""}. It resumes here by itself, or hand it off to a provider with quota:`}
+      </Text>
+      {targets.length ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+          {targets.map((t) => (
+            <Btn key={t.target} kind={t.available ? "secondary" : "quiet"} label={`Hand off to ${t.target}${t.available ? "" : " (no quota)"}`} a11y={`Hand off ${runTitle(r)} to ${t.target}`} disabled={!!p.a.busy}
+              onPress={() => void p.a.act(r.run, () => handoff({ repo: p.repo, run: r.run, to: t.target })).then((ok) => ok && p.onClose())} />
+          ))}
+        </View>
+      ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No other provider in the active profile.</Text>}
+    </View>
+  );
+}
+
+// Retry, Open conversation and Cancel (which asks once more before it cancels).
+function RunButtons(p: Body & { act: ReturnType<typeof briefActions> }) {
+  const retry = useRpc(runRetry);
+  const cancel = useRpc(runCancel);
+  const { r, act } = p;
+  const busy = !!p.a.busy;
+  const then = (call: () => Promise<{ message?: string }>) => () => void p.a.act(r.run, call).then((ok) => ok && p.onClose());
+  return (
+    <>
+      {act.retry ? <Btn kind="accent" label="Retry" a11y={`Retry ${runTitle(r)}`} disabled={busy} onPress={then(() => retry({ repo: p.repo, run: r.run }))} /> : null}
+      {act.open && p.openAgent ? <Btn kind="secondary" label="Open conversation" a11y="Open the agent's conversation" onPress={() => { p.onClose(); p.openAgent!(r.agentId!); }} /> : null}
+      {act.cancel && p.sure ? <Btn kind="danger" label="Cancel the run and archive its agent" a11y="Confirm cancel" disabled={busy} onPress={then(() => cancel({ repo: p.repo, run: r.run }))} /> : null}
+      {act.cancel && !p.sure ? <Btn kind="quiet" label="Cancel run" a11y={`Cancel ${runTitle(r)}`} onPress={p.onSure} /> : null}
+    </>
+  );
+}
