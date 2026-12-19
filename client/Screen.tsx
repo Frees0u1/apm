@@ -43,7 +43,7 @@ import { boardGate, loginState, type ConfigData } from "./login";
 import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS, SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { AgentsTab } from "./AgentsTab";
 import { PrAgents, refreshStats, StatsView, usePrAgents } from "./Stats";
-import { NewRequestButton, OpenRequests, RequestFab, RequestsIndicator, RequestsProvider } from "./Requests";
+import { OpenRequests, RequestsIndicator, RequestsProvider } from "./Requests";
 import { age, approvalConfirmation, enterChoice, firstLine, matchesRepo, neededPreview, reviewBadge, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
 import { MergeSummaries, useMergeQueueView } from "./MergeQueueView";
@@ -285,7 +285,6 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           </ReposContext.Provider>
           </LiveContext.Provider>
         </HighlightContext.Provider>
-        {ui.compact && !panel ? <RequestFab /> : null}
         </RepoEnginesProvider>
       </RequestsProvider>
     );
@@ -320,7 +319,6 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
         <View style={{ flex: 1 }} />
         {one ? <SupervisorOutbox repo={one} /> : null}
         <RequestsIndicator />
-        {compact ? null : <NewRequestButton />}
         {compact ? null : (
           <IconButton icon="RefreshCw" label="Refresh" busy={press.refreshing} onPress={press.start} />
         )}
@@ -477,7 +475,7 @@ function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { picked?: 
     <AgentsProvider items={q.data?.issues ?? NO_ISSUES} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
-        empty={<Empty title="No open issues"><NewRequestButton /></Empty>}
+        empty={<Empty title="No open issues" />}
         cols={columns.map(([state, items]) => ({
           key: state, title: state === NONE ? "No state" : columnTitle(state), name: state === NONE ? "No state" : state, items, family: families.get(state) ?? null,
           shape: stateShape(state === NONE ? null : state, blockedLabels),
