@@ -9,6 +9,7 @@ import { handBacks } from "../client/agents-line.ts";
 import { lineBriefSchema } from "../shared/agents-line.ts";
 import { lineAt, lineBrief, lineEvents } from "../workflow/lib/engine/history.mjs";
 import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
+import { recordClosed } from "../workflow/lib/engine/snapshot.mjs";
 import { readOnlyState } from "../workflow/lib/engine/state/files.mjs";
 import { memoryState } from "../workflow/lib/engine/state/index.mjs";
 import { engineRead } from "../workflow/lib/engine/reads.mjs";
@@ -154,6 +155,58 @@ test("lineEvents: a hold and its release come from the config store's runtime en
   state.events.append({ type: "runtime.add", entry: { id: "pause-1", kind: "pause", provider: "claude" } }, min(2));
   const { events } = lineEvents(state, {});
   assert.deepEqual(events.map((e) => [e.kind, e.issue, e.text]), [["hold", 12, "held #12: wait for #5"], ["hold.cleared", 12, "#12 released"]]);
+});
+
+// The supervisor: created at minute 5, mode autopilot at 6, rotated at 20, off at 40, created again at 60.
+function supervised() {
+  const state = history();
+  const add = (e, m) => state.events.append(e, min(m));
+  add({ kind: "supervisor.created", agentId: "s1", provider: "agy:gemini" }, 5);
+  add({ kind: "supervisor.mode", mode: "autopilot", from: "copilot" }, 6);
+  add({ kind: "supervisor.approve", pr: 30, head: "abc", by: "x" }, 15);
+  add({ kind: "supervisor.created", agentId: "s2", provider: "claude" }, 20);
+  add({ kind: "supervisor.escalate", key: "k", eventKind: "review", ref: { pr: 30 }, reason: "retries" }, 25);
+  add({ kind: "supervisor.allow", role: "implementer", for: "30m" }, 30);
+  add({ kind: "supervisor.confine", file: "docs/a.md", problems: [] }, 35);
+  add({ kind: "supervisor.retired", key: "k" }, 36);
+  add({ kind: "supervisor.off", agentId: "s2" }, 40);
+  add({ kind: "supervisor.created", agentId: "s3", provider: "other-tool" }, 60);
+  return state;
+}
+
+test("lineAt: the supervisor is the agent the latest supervisor.created made, null after supervisor.off", () => {
+  const state = supervised();
+  const at = (m) => lineAt(state, iso(min(m))).supervisor;
+  assert.equal(at(4), null);
+  assert.deepEqual(at(5), { agentId: "s1", provider: "agy", since: iso(min(5)), mode: "copilot", status: "running" });
+  assert.equal(at(7).mode, "autopilot");
+  assert.equal(at(7).status, "running");
+  state.events.append({ kind: "supervisor.mode", mode: "idle", from: "autopilot" }, min(65));
+  assert.deepEqual([at(66).mode, at(66).status], ["idle", "idle"]);
+  // Rotation: the newest agent shows, once; the mode carries over.
+  assert.deepEqual([at(21).agentId, at(21).provider, at(21).mode], ["s2", "claude", "autopilot"]);
+  // supervisor.retired retires a tracked item, not the agent.
+  assert.equal(at(37).agentId, "s2");
+  assert.equal(at(41), null);
+  assert.deepEqual([at(61).agentId, at(61).provider], ["s3", "other"]);
+});
+
+test("lineEvents: supervisor approve and escalate are events of their item, allow and confine of the repository", () => {
+  const state = supervised();
+  const sup = lineEvents(state, {}).events.filter((e) => e.kind.startsWith("supervisor."));
+  assert.deepEqual(sup.map((e) => [e.kind, e.issue, e.pr, e.text]), [
+    ["supervisor.start", null, null, "supervisor started"],
+    ["supervisor.mode", null, null, "supervisor mode autopilot"],
+    ["supervisor.approve", 7, 30, "supervisor approved PR 30"],
+    ["supervisor.start", null, null, "supervisor started"],
+    ["supervisor.escalate", 7, 30, "supervisor escalated PR 30"],
+    ["supervisor.allow", null, null, "supervisor allowed implementer for 30m"],
+    ["supervisor.confine", null, null, "supervisor confined docs/a.md"],
+    ["supervisor.stop", null, null, "supervisor stopped"],
+    ["supervisor.start", null, null, "supervisor started"],
+  ]);
+  // The issue filter keeps the item events only.
+  assert.deepEqual(lineEvents(state, { issue: 7 }).events.filter((e) => e.kind.startsWith("supervisor.")).map((e) => e.kind), ["supervisor.approve", "supervisor.escalate"]);
 });
 
 test("truncated: a time before the first day kept says so; inside retention it does not", () => {
@@ -439,3 +492,77 @@ test("engine line --brief: usage errors, a read that writes nothing, and truncat
 function iso(t) {
   return new Date(t).toISOString();
 }
+
+// A closed issue leaves the line, with or without a merge event.
+const snapOf = (repo, numbers, at) => ({ v: 1, repo, at: iso(at), issues: numbers.map((number) => ({ number, title: `T${number}` })), prs: [] });
+function closedWithoutMerge() {
+  const state = memoryState();
+  walk(state, finish("i9", "implementer", 9, 40, 0, { status: "awaiting-approval" }));
+  walk(state, finish("v9", "verifier", 9, 40, 10, { status: "pass" }));
+  return state;
+}
+
+test("lineAt: an issue closed without a merge event is shipped, not waiting on you (#1119)", () => {
+  const state = closedWithoutMerge();
+  assert.equal(stationsOf(lineAt(state, iso(min(30))), 9).station, "merge");
+  state.snapshot.set(snapOf("o/r", [], min(100)));
+  const crate = stationsOf(lineAt(state, iso(min(200))), 9);
+  assert.equal(crate.station, "shipped");
+  assert.equal(crate.waitsOnYou, undefined);
+});
+
+test("lineAt: a closed issue with no close event ships from its last activity; with no snapshot nothing ships (#1119)", () => {
+  const state = closedWithoutMerge();
+  assert.equal(stationsOf(lineAt(state, iso(min(200))), 9).station, "merge");
+  state.snapshot.set(snapOf("o/r", [], min(100)));
+  assert.equal(stationsOf(lineAt(state, iso(min(14))), 9).station, "verify");
+  assert.equal(stationsOf(lineAt(state, iso(min(40))), 9).station, "shipped");
+  state.snapshot.set(snapOf("o/r", [9], min(100)));
+  assert.equal(stationsOf(lineAt(state, iso(min(200))), 9).station, "merge");
+});
+
+test("lineAt: an issue.closed event ships the crate from its time on, not before (#1119)", () => {
+  const state = closedWithoutMerge();
+  state.events.append({ kind: "issue.closed", issue: 9, title: "Nine", pr: null }, min(60));
+  assert.equal(stationsOf(lineAt(state, iso(min(59))), 9).station, "merge");
+  assert.equal(stationsOf(lineAt(state, iso(min(60))), 9).station, "shipped");
+  assert.equal(stationsOf(lineAt(state, iso(min(500))), 9).station, "shipped");
+  assert.ok(lineEvents(state).events.some((e) => e.kind === "close" && e.issue === 9 && e.text === "#9 closed"));
+});
+
+test("lineAt: an issue reopened after its close waits on you again while it is open (#1119)", () => {
+  const state = closedWithoutMerge();
+  state.events.append({ kind: "issue.closed", issue: 9, title: "Nine", pr: null }, min(5));
+  state.snapshot.set(snapOf("o/r", [9], min(100)));
+  const crate = stationsOf(lineAt(state, iso(min(200))), 9);
+  assert.equal(crate.station, "merge");
+  assert.equal(crate.waitsOnYou, true);
+  state.events.append({ kind: "issue.closed", issue: 9, title: "Nine", pr: null }, min(150));
+  state.snapshot.set(snapOf("o/r", [], min(160)));
+  assert.equal(stationsOf(lineAt(state, iso(min(200))), 9).station, "shipped");
+});
+
+test("lineAt: a live run on a shipped issue keeps its lane, and its robot opens its Paseo agent (#1119)", () => {
+  const state = closedWithoutMerge();
+  state.events.append({ kind: "issue.closed", issue: 9, title: "Nine", pr: null }, min(30));
+  walk(state, { run: "v10", role: "verifier", issue: 9, pr: 40, steps: [["queued", 40], ["starting", 40], ["running", 41]] });
+  const crate = stationsOf(lineAt(state, iso(min(50))), 9);
+  assert.equal(crate.station, "verify");
+  assert.equal(crate.agents[0].id, "a");
+  assert.equal(crate.agents[0].open, "self");
+  assert.match(crate.agents[0].name, /#9 Nine/);
+});
+
+test("recordClosed: one issue.closed per issue that left the open set; none without a previous snapshot or for another repo (#1119)", () => {
+  const state = memoryState();
+  state.events.append({ kind: "merged", pr: 12, issue: 2, base: "main", sha: "s" }, min(1));
+  const prev = snapOf("o/r", [1, 2, 3], min(10));
+  assert.deepEqual(recordClosed(state, null, snapOf("o/r", [], min(20))), []);
+  assert.deepEqual(recordClosed(state, snapOf("o/x", [1], min(10)), snapOf("o/r", [], min(20))), []);
+  const made = recordClosed(state, prev, snapOf("o/r", [3], min(20)));
+  assert.deepEqual(made.map((e) => [e.issue, e.pr]), [[1, null], [2, 12]]);
+  assert.deepEqual(recordClosed(state, snapOf("o/r", [3], min(20)), snapOf("o/r", [3], min(21))), []);
+  // A reopened issue that closes again is recorded again.
+  assert.equal(recordClosed(state, snapOf("o/r", [1, 3], min(30)), snapOf("o/r", [3], min(31))).length, 1);
+  assert.equal(state.events.read({ kind: "issue.closed" }).length, 3);
+});

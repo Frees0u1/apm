@@ -302,10 +302,10 @@ const backendBans = {
     },
   ],
 };
-// broker.mjs and policy.mjs are pure: no file, process or host access. Fix the cause, not the import: the caller
+// The broker modules (broker*.mjs) and policy.mjs are pure: no file, process or host access. Fix the cause, not the import: the caller
 // passes the host facts in (ctx for the broker, vars for the policy; engine/permissions.mjs hostContext builds them).
 const PURE_MESSAGE =
-  "broker.mjs and policy.mjs do no IO. Read it in the caller and pass it in: through ctx (broker) or vars (policy); see hostContext in engine/permissions.mjs.";
+  "The broker modules and policy.mjs do no IO. Read it in the caller and pass it in: through ctx (broker) or vars (policy); see hostContext in engine/permissions.mjs.";
 const pureBans = bans(["fs", "child_process", "os"], PURE_MESSAGE);
 const noProcess = [{ selector: "Identifier[name='process']", message: PURE_MESSAGE }];
 // The engine never waits (workflow/spec/engine.md): the host re-ticks, locked() retries locks.
@@ -417,7 +417,7 @@ for (const block of [
   },
   {
     name: "constraints: pure broker, policy and provider adapters",
-    files: ["workflow/lib/broker.mjs", "workflow/lib/policy.mjs", "workflow/lib/providers/**/*.mjs"],
+    files: ["workflow/lib/broker*.mjs", "workflow/lib/policy.mjs", "workflow/lib/providers/**/*.mjs"],
     rules: {
       "@typescript-eslint/no-restricted-imports": imports(pureBans),
       "no-restricted-syntax": syntax(noConsoleLog, noProcess),

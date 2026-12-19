@@ -97,6 +97,7 @@ After installation, open the board and select your repositories. Use a directory
 | MCP server inventory and authorization | [MCP auth](docs/mcp-auth.md) · [MCP spec](workflow/spec/mcp.md) |
 | Design review and Figma capture | [Design review](docs/figma-design-review.md) |
 | Board views, controls, and feature names | [Board](docs/board.md) · [Board feature map](docs/board-feature-map.md) |
+| Code layout, handovers, and cost for parallel agents | [Best practices](docs/best-practices.md) |
 | Feedback, development, and releases | [Development](docs/development.md) |
 
 See [Contributing](CONTRIBUTING.md), [Agent instructions](AGENTS.md), and [Security](SECURITY.md).

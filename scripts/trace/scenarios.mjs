@@ -1,13 +1,17 @@
 // The run trace: a few fixed scenarios driven through the engine tick on the memory backend, with a fixed clock and a
 // fixed id sequence, written as one JSON line per tick (events in, state, events out). The same code gives the same
 // bytes, so a change to the engine shows up as a diff of the trace (docs/development.md, "Run trace").
-// The engine code is loaded from `root` (a checkout, or the extracted workflow/ of another ref), so one scenario file
-// traces either side of a change.
+// The engine code is loaded from `root` (a checkout, or the paths of TRACE_PATHS extracted from another ref), so one
+// scenario file traces either side of a change.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+
+// Every path under the package root that the traced engine code reads. `npm run trace -- --ref` extracts these from the
+// ref; a test traces a copy that holds only these, so a path the engine reads but the list lacks fails there.
+export const TRACE_PATHS = ["workflow", "shared", "server", "skills", "package.json"];
 
 const START = Date.parse("2026-12-06T10:00:00Z");
 const STEP_MS = 30_000;

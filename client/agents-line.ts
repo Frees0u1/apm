@@ -67,9 +67,12 @@ const urgent = (c: Crate) => (c.waitsOnYou || c.agents.some((a) => a.status === 
 // A crate nobody works on and nobody waits for: it can fold into the queue.
 export const quiet = (c: Crate) => !c.waitsOnYou && !c.agents.length;
 
-// Needs you first (a robot asking, or the crate held for you), then the furthest along, then the longest waiting there.
-// Furthest first makes the lanes a staircase: the crates step up from left to right.
-export const laneOrder = (list: readonly Crate[]) => [...list].sort((a, b) => urgent(a) - urgent(b) || step(b) - step(a) || a.since - b.since || a.issue - b.issue);
+// Needs you first (a robot asking, or the crate held for you), then the crates a robot works on (newest first), then the
+// rest: the furthest along, then the longest waiting there. Furthest first makes the quiet lanes a staircase.
+export const laneOrder = (list: readonly Crate[]) => [...list].sort((a, b) => {
+  const live = (c: Crate) => (urgent(c) === 0 || !c.agents.length ? 1 : 0);
+  return urgent(a) - urgent(b) || live(a) - live(b) || (!live(a) ? b.since - a.since : step(b) - step(a) || a.since - b.since) || a.issue - b.issue;
+});
 
 // One lane per item on the line, in laneOrder. When they do not fit side by side, the quiet ones fold into the queue,
 // drawn as one lane of piles at the end, unless the maintainer opened it (`expanded`). Shipped crates have no lane.

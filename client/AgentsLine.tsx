@@ -10,6 +10,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Platform, Text, View } from "react-native";
 import { AGENT_COLORS, agentWho, ROLE_ICON, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
 import { AgentProfile, AgentsSheet, Face, providerRadius, VendorMark } from "./Agents";
+import type { Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
   bandTop, crateTop, drawnCrew, eventAt, handBacks, lanes, lineGeometry, nearestEvent, queueCounts, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, trackTicks, visitsNow,
@@ -50,7 +51,7 @@ const LOG_W = 280; // the log beside the line on wide
 // lane's exit back long after the crate looks still.
 const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
 
-export function AgentsLine(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps }) {
+export function AgentsLine(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps; openAgent?: (agentId: string) => void }) {
   const ui = useUi();
   const factory = useMemo(() => ({ ...ui, c: FACTORY_C, base: FACTORY_C }), [ui]);
   return (
@@ -60,7 +61,7 @@ export function AgentsLine(p: { data: LineData | null; loading: boolean; error: 
   );
 }
 
-function Line(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps }) {
+function Line(p: { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps; openAgent?: (agentId: string) => void }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   const live = p.replay.live;
@@ -83,12 +84,12 @@ function Line(p: { data: LineData | null; loading: boolean; error: string | null
         {live ? <ModeTag lamp={F.ok} label="Live" />
           : <ModeTag lamp={F.hazard} label={`Replay · ${atEvent?.clock ?? "start"}`} onNow={p.replay.onNow} />}
       </View>
-      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} loading={p.loading} error={!!p.error && !p.data} />
+      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} openAgent={live ? p.openAgent : undefined} loading={p.loading} error={!!p.error && !p.data} />
       {p.error ? <View style={{ paddingHorizontal: space[4], paddingBottom: space[2] }}><Banner text="Couldn't read the engine's records" detail={p.error} onRetry={p.onRetry} /></View> : null}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
           <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} /> : null}
+            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} openAgent={live ? p.openAgent : undefined} /> : null}
           </View>
           {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
@@ -130,8 +131,25 @@ function Rivets() {
   );
 }
 
-// The control booth: the engine's lamp and word, its facts, and the robots that work for the whole repository (setup).
-function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: CardAgent[]; loading: boolean; error: boolean }) {
+// The supervisor's robot in the booth. Its label names the mode and the state. Live, with Paseo navigation, a press opens
+// its conversation; in replay (its agent may be archived) or without Paseo navigation, a press opens its profile.
+function SupervisorRobot({ sup, openAgent }: { sup: Supervisor; openAgent?: (agentId: string) => void }) {
+  const [profile, setProfile] = useState(false);
+  const agent: CardAgent = { id: sup.agentId ?? "supervisor", name: "supervisor", role: "setup", provider: sup.provider, model: null, status: sup.status, since: sup.since, open: null };
+  const label = `Supervisor, ${sup.mode} mode, ${stateWord(agent)}`;
+  const body = <Robot agent={agent} size={22} icon="Eye" />;
+  const id = sup.agentId;
+  if (openAgent && id) return <Press accessibilityRole="button" accessibilityLabel={`${label}. Open its conversation`} title={`Supervisor, ${sup.mode}`} onPress={() => openAgent(id)} hover={false} hitSlop={8}>{body}</Press>;
+  return (
+    <>
+      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open profile`} title={`Supervisor, ${sup.mode}`} onPress={() => setProfile(true)} hover={false} hitSlop={8}>{body}</Press>
+      {profile ? <AgentProfile agent={agent} refText="the repository" roleLabel="Supervisor" onOpen={null} onClose={() => setProfile(false)} /> : null}
+    </>
+  );
+}
+
+// The control booth: the engine's lamp and word, its facts, the supervisor, and the robots that work for the whole repository (setup).
+function Booth({ head, repo, supervisor, openAgent, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; openAgent?: (agentId: string) => void; loading: boolean; error: boolean }) {
   const { compact } = useUi();
   const [open, setOpen] = useState<CardAgent | null>(null);
   const tone: Tone = error ? "danger" : head?.tone ?? "muted";
@@ -149,8 +167,9 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
         </View>
         {facts ? <Text numberOfLines={compact ? 2 : 1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted, fontFamily: MONO }}>{facts}</Text> : null}
       </View>
-      {repo.length ? (
+      {repo.length || supervisor ? (
         <View style={{ flexDirection: "row", gap: space[1] + optical }}>
+          {supervisor ? <SupervisorRobot sup={supervisor} openAgent={openAgent} /> : null}
           {repo.map((a) => (
             <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => setOpen(a)} hover={false} hitSlop={8}>
               <Robot agent={a} size={22} />
@@ -170,7 +189,7 @@ type Open = { kind: "profile"; agent: CardAgent; ref: string } | { kind: "list";
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
 // Memoized: a replay step changes only the time, not the frame, so Play at 60x does not render every lane each step.
 const Floor = memo(FloorView);
-function FloorView({ g, data, loading, tread, fresh }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals }) {
+function FloorView({ g, data, loading, tread, fresh, openAgent }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; openAgent?: (agentId: string) => void }) {
   const [open, setOpen] = useState<Open>(null);
   const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
@@ -187,7 +206,9 @@ function FloorView({ g, data, loading, tread, fresh }: { g: Geometry; data: Line
   const extra = shown.queue.length || (expanded && folds) ? 1 : 0;
   const contentW = (shown.lanes.length + extra) * g.laneW;
   const stations = new Map((data?.stations ?? []).map((s) => [s.station, s]));
-  const openCrate = (c: Crate) => setOpen(c.agents.length === 1 ? { kind: "profile", agent: c.agents[0], ref: `#${c.issue}` } : { kind: "list", crate: c });
+  const refOf = (c: Crate) => `#${c.issue} ${c.title}`;
+  const openCrate = (c: Crate) => setOpen(c.agents.length === 1 ? { kind: "profile", agent: c.agents[0], ref: refOf(c) } : { kind: "list", crate: c });
+  const goOpen = open?.kind === "profile" && open.agent.open === "self" && openAgent ? () => openAgent(open.agent.id) : null;
   return (
     <View style={{ height: g.height, flexDirection: "row" }} aria-busy={loading}>
       <Rows g={g} />
@@ -204,10 +225,10 @@ function FloorView({ g, data, loading, tread, fresh }: { g: Geometry; data: Line
       {!loading && data && !shown.lanes.length && !shown.queue.length ? (
         <Text style={{ position: "absolute", left: g.side, right: 0, top: bandTop(g, 0) + 32, textAlign: "center", fontSize: type.body.fontSize, color: F.muted }}>No work on the line</Text>
       ) : null}
-      {open?.kind === "profile" ? <AgentProfile agent={open.agent} refText={open.ref} onOpen={null} onClose={() => setOpen(null)} /> : null}
+      {open?.kind === "profile" ? <AgentProfile agent={open.agent} refText={open.ref} onOpen={goOpen} onClose={() => setOpen(null)} /> : null}
       {open?.kind === "list" ? (
-        <AgentsSheet title={`#${open.crate.issue} ${open.crate.title}`} list={open.crate.agents} refText={`#${open.crate.issue}`} open onClose={() => setOpen(null)}
-          onProfile={(a) => setOpen({ kind: "profile", agent: a, ref: `#${open.crate.issue}` })} />
+        <AgentsSheet title={`#${open.crate.issue} ${open.crate.title}`} list={open.crate.agents} refText={refOf(open.crate)} open onClose={() => setOpen(null)}
+          onProfile={(a) => setOpen({ kind: "profile", agent: a, ref: refOf(open.crate) })} />
       ) : null}
     </View>
   );
@@ -505,7 +526,7 @@ function Rider({ agent, size, paused, fresh, leaving, onGone, overlap }: { agent
 // The agent as a robot: an antenna whose lamp says its state (green running, amber asking, dark idle), a head in its
 // provider's shape and color with a dark visor and the provider's face glowing in it, bolts for ears, and a body with
 // its role's icon. `size` is the head's width.
-function Robot({ agent: a, size: s }: { agent: CardAgent; size: number }) {
+function Robot({ agent: a, size: s, icon }: { agent: CardAgent; size: number; icon?: string }) {
   const fill = AGENT_COLORS[a.provider][a.role];
   const headH = Math.round(0.78 * s);
   const visorH = Math.round(0.62 * headH);
@@ -531,7 +552,7 @@ function Robot({ agent: a, size: s }: { agent: CardAgent; size: number }) {
       </View>
       <View style={{ width: Math.round(0.3 * s), height: 2, backgroundColor: F.steel }} />
       <View style={{ width: Math.round(0.64 * s), height: bodyH, borderRadius: 3, backgroundColor: fill, borderWidth: 1, borderColor: "rgba(0,0,0,0.35)", alignItems: "center", justifyContent: "center" }}>
-        <Icon name={ROLE_ICON[a.role]} size={Math.max(8, Math.round(0.32 * s))} color="#fff" />
+        <Icon name={icon ?? ROLE_ICON[a.role]} size={Math.max(8,Math.round(0.32 * s))} color="#fff" />
       </View>
     </View>
   );
