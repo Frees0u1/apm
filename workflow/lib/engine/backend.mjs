@@ -72,15 +72,19 @@ export function runLabels(run) {
   return l;
 }
 
-// An agent's name in Paseo: the role first, as its workspace already names the issue (workspaceTitle): `Verifier`,
-// `Implementer · revise`, `Implementer · attempt 2`. A run with a PR but no issue says which PR. The machine-readable
-// facts are the apm.* labels, never the name.
-const ROLE_NAMES = { implementer: "Implementer", verifier: "Verifier", planner: "Planner", reviewer: "Reviewer", setup: "Setup", supervisor: "Supervisor" };
-export function runTitle(run) {
-  const parts = [ROLE_NAMES[run.role] ?? run.role];
+// An agent's name in Paseo: `#<issue>/<role> <issue title>` (`PR #<pr>/<role> <title>` for a PR without an issue; the
+// role key alone for a run with neither), so the flat agents list shows the issue, the role and the task. A reviewer
+// adds its slot (`#88/reviewer 2 <title>`); a revise or a retry adds ` · revise` and ` · attempt N` after the title.
+// The machine-readable facts are the apm.* labels, never the name.
+export const RUN_TITLE_MAX = 80;
+export function runTitle(run, title = "") {
+  const role = run.role === "reviewer" && run.review ? `reviewer ${run.review.slot + 1}` : run.role;
+  const prefix = run.ref?.issue ? `#${run.ref.issue}/${role}` : run.ref?.pr ? `PR #${run.ref.pr}/${role}` : role;
+  let task = !run.ref?.issue && !run.ref?.pr ? "" : String(title ?? "").replace(/\s+/g, " ").trim();
+  if (task.length > RUN_TITLE_MAX) task = `${task.slice(0, RUN_TITLE_MAX - 1).trimEnd()}…`;
+  const parts = [task ? `${prefix} ${task}` : prefix];
   if (run.role === "implementer" && run.phase === "revise") parts.push("revise");
   if ((run.attempt ?? 1) > 1) parts.push(`attempt ${run.attempt}`);
-  if (!run.ref?.issue && run.ref?.pr) parts.push(`PR #${run.ref.pr}`);
   return parts.join(" · ");
 }
 
