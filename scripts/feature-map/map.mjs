@@ -142,8 +142,11 @@ export const GROUPS = [
   },
   { view: "Merge queue", file: "Apm.tsx", component: "MergeQueuePanel" },
   { view: "Runs", file: "RunsMore.tsx", component: "RunsMore", controls: [["Show more", "Show "]] },
+  { view: "Runs", file: "RunSlots.tsx", component: "RoleGroup", controls: [["Change capacity", "Change "]] },
+  { view: "Runs", file: "RunSlots.tsx", component: "Cell", controls: [["Slot", "Run "]] },
+  { view: "Runs", file: "RunSlots.tsx", component: "EndedCell", controls: [["Ended run", "Ended run "]] },
+  { view: "Run card", file: "RunSlots.tsx", component: "Card", sheets: [["Run card", "{name}"]], controls: [["Open run", "Open run details for "], ["Open conversation", "Open the agent's conversation"], ["Card", "{name}"]] },
   { view: "Providers", file: "Apm.tsx", component: "Providers", controls: [["Pause or resume provider", "{`${x.pause ? \"Resume\" : \"Pause\"} ${x.name}`}"]] },
-  { view: "Capacity", file: "Apm.tsx", component: "Capacity", controls: [["Change capacity", "Change capacity"]] },
   { view: "Runtime", file: "Apm.tsx", component: "Runtime", controls: [["Extend", "Extend "], ["Override action", "{`${runtimeAction(e)}: ${runtimeWhat(e)}`}"]] },
   { view: "Agent row", file: "Agents.tsx", component: "AgentRow", controls: [["Agent", "{label}", 2], ["Show all agents", "{`${list.length} agents on ${refText}, show all`}"]] },
   { view: "Agent profile", file: "Agents.tsx", component: "AgentProfile", sheets: [["Agent profile sheet", "Agent profile"]], controls: [["Open agent", "{agentLabel(a, p.refText, true)}"]] },
@@ -186,6 +189,10 @@ export const GROUPS = [
   },
   { view: "Overrides strip", file: "ApmSettings.tsx", component: "OverridesStrip", controls: [["Remove override", "Remove the override of "]] },
   { view: "Setting menu trigger", file: "ApmSettings.tsx", component: "MenuTrigger", controls: [["Menu", "{label}"]] },
+  {
+    view: "Capacity quick controls", file: "ApmSettings.tsx", component: "CapacityRow",
+    controls: [["Step value", "{`${label} ${row.key}`}"], ["Override for a while", "Override "]],
+  },
   { view: "Setting value row", file: "ApmSettings.tsx", component: "ValueRow", controls: [["Value", "{row.key}", 2]] },
   {
     view: "Setting menu", file: "ApmSettings.tsx", component: "RowMenu",

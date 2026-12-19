@@ -4,7 +4,8 @@
 //                    engine set Blocked (publisher.mjs) is kept on the card.
 //                    A verifier's needs-user opens its card on the PR (`pr-<n>`); merge.mjs opens one for a refused merge
 //                    of a PR outside APM (context.role "merge"). A PR card lives while the PR is open at its head.
-//   (blocked.mjs     opens a card, context.unexplained, for a Blocked issue the engine has no record for: its Unblock and
+//   (verifier-loop.mjs opens a card on a PR the verifier failed too often in a row; its answers go to applyVerifierLoopAnswer)
+//   (blocked.mjs    opens a card, context.unexplained, for a Blocked issue the engine has no record for: its Unblock and
 //                    Reply answers lift that Blocked although the engine did not set it)
 //   askStep          a tick step, after the drop step. For every answered card: post the `<!-- apm:decision -->`
 //                    comment, give the work up on `drop`, else lift the Blocked label the engine set (back to the prior
@@ -28,6 +29,7 @@ import { subscriptionText } from "./subscription.mjs";
 import { readRun, updateRun } from "./runs.mjs";
 import { OUTSIDE_ROLE } from "./outside-blocked.mjs";
 import { applyStageAnswer, isStageCard } from "./stage-accept.mjs";
+import { applyVerifierLoopAnswer, isVerifierLoopCard } from "./verifier-loop.mjs";
 import { applyHandbackAnswer, dismissHandbackCards, isHandbackCard } from "./handback.mjs";
 export { stageAcceptStep } from "./stage-accept.mjs";
 export { handbackHold, handedBack, isHandbackCard, postQueuedEvent } from "./handback.mjs";
@@ -186,7 +188,8 @@ export async function askStep(engine, snap) {
   for (const d of allDecisions(engineState(engine)).filter((x) => isAsk(x) && x.status === "answered")) {
     const now = engine.now();
     // Checked here too, not only by applyDecision in route(): a tick whose route step failed still runs this step.
-    if (!authorizedMaintainer(engine, d.answer)) {
+    // On a verifier-loop card only Approve anyway is the maintainer's: the supervisor may answer Rework and Hold.
+    if (!authorizedMaintainer(engine, d.answer) && !(isVerifierLoopCard(d) && d.answer.option !== "approve")) {
       reopenDecision(engineState(engine), d.id, "rejected-unauthorized", now);
       continue;
     }
@@ -205,6 +208,10 @@ export async function askStep(engine, snap) {
       const gh = await mergerOf(engine);
       if (ctx.stage) {
         await applyStageAnswer(engine, snap, gh, d, o, now);
+        continue;
+      }
+      if (isVerifierLoopCard(d)) {
+        await applyVerifierLoopAnswer(engine, gh, d, o, now);
         continue;
       }
       if (isHandbackCard(d)) {

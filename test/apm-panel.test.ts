@@ -6,7 +6,7 @@ import { createApm, inboxCount, LAST_READ_MAX_MS, partOf, refusalOf, sidebarHand
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
-  canCancel, capacityOverride, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, sourceBadge,
+  canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
   decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergePanelRows, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -564,6 +564,23 @@ test("merge queue: the hold card says approved only when the approval covers the
   const none = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: null, approvedBy: null });
   assert.equal(holdTitle(none), "PR #7 held: blocked");
   assert.match(holdMeta(none), /not approved/);
+});
+
+test("panel view: Capacity quick controls come first, once each, and step within the schema bounds", () => {
+  assert.equal(groupOf("dispatch.maxOpenIssues"), "Capacity");
+  const src = { layer: "kit" } as const;
+  const sources = Object.fromEntries(["dispatch.backlog.enabled", "dispatch.maxOpenIssues", "dispatch.capacity.verifier", "dispatch.capacity.implementer", "dispatch.capacity.planner"].map((k) => [k, src]));
+  const rows = configRows({ config: { dispatch: { backlog: { enabled: true }, maxOpenIssues: null, capacity: { implementer: 5, planner: 1, verifier: 0 } } }, sources });
+  const { steppers, rest } = capacityRows(rows.get("Capacity")!);
+  assert.deepEqual(steppers.map((r) => r.key), ["dispatch.capacity.implementer", "dispatch.capacity.planner", "dispatch.capacity.verifier", "dispatch.maxOpenIssues"]);
+  assert.deepEqual(rest.map((r) => r.key), ["dispatch.backlog.enabled"]);
+  assert.equal(steppers.length + rest.length, rows.get("Capacity")!.length);
+  assert.deepEqual([stepMin("dispatch.capacity.implementer"), stepMin("dispatch.maxOpenIssues")], [0, 1]);
+  assert.deepEqual([stepValue("dispatch.capacity.implementer", 2, 1), stepValue("dispatch.capacity.implementer", 2, -1), stepValue("dispatch.capacity.implementer", 0, -1)], [3, 1, 0]);
+  assert.deepEqual([canStepDown("dispatch.capacity.verifier", 0), canStepDown("dispatch.capacity.verifier", 1), canStepDown("dispatch.maxOpenIssues", null), canStepDown("dispatch.maxOpenIssues", 1)], [false, true, false, true]);
+  assert.deepEqual([stepValue("dispatch.maxOpenIssues", null, 1), stepValue("dispatch.maxOpenIssues", 1, -1), stepValue("dispatch.maxOpenIssues", 4, -1), stepValue("dispatch.maxOpenIssues", null, -1)], [1, null, 3, null]);
+  assert.deepEqual([stepText(null), stepText(3)], ["auto", "3"]);
+  for (const [k, v] of [["dispatch.maxOpenIssues", stepValue("dispatch.maxOpenIssues", null, 1)], ["dispatch.capacity.planner", stepValue("dispatch.capacity.planner", 1, -1)]] as const) assert.deepEqual(changeErrors(k, v), []);
 });
 
 test("panel view: config rows are grouped, badges name their source, values parse and validate by the schema", () => {
@@ -1149,4 +1166,62 @@ test("watchSidebar: pushes the last reads at once when every repository has one,
   await settle();
   assert.equal(got2.length, 1);
   ctl2.abort();
+});
+
+test("runSlots: free, filled and over-capacity slots, from the engine's slot flag", () => {
+  const a = run({ run: "a", slot: true, times: { admitted: iso(3000), started: iso(3000) } });
+  const b = run({ run: "b", slot: true, times: { admitted: iso(2000), started: iso(2000) } });
+  const plainWait = run({ run: "c", state: "waiting", slot: false });
+  const other = run({ run: "d", role: "verifier", slot: true });
+  const [impl, ver, rev] = runSlots([{ role: "implementer", max: 3 }, { role: "verifier", max: 1 }, { role: "reviewer", max: 2 }], [b, plainWait, a, other]);
+  assert.deepEqual(impl.filled.map((r) => r.run), ["a", "b"]); // oldest first, a plain wait holds none
+  assert.equal(impl.over, 0);
+  assert.equal(ver.filled.length, 1);
+  assert.deepEqual([rev.filled.length, rev.over], [0, 0]);
+  const over = runSlots([{ role: "implementer", max: 1 }], [a, b]);
+  assert.deepEqual([over[0].filled.length, over[0].over], [2, 1]);
+  // A row from an older engine has no slot flag: the Active filter decides.
+  // It follows the engine's rule: a published, an unrouted failed and a plain waiting run hold none; a permission wait holds one.
+  const old = runSlots([{ role: "implementer", max: 2 }], [
+    run({ run: "x", state: "running" }), run({ run: "y", state: "published" }), run({ run: "z", state: "failed" }),
+    run({ run: "w", state: "waiting", note: "waiting for claude quota" }), run({ run: "p", state: "waiting", note: "permission: npm view x" }),
+  ]);
+  assert.deepEqual(old[0].filled.map((r) => r.run).sort(), ["p", "x"]);
+  assert.equal(old[0].over, 0);
+});
+
+test("run rows without title and slot still parse", () => {
+  const row = run();
+  assert.equal(runsFeedSchema.parse({ repo: "acme/widgets", runs: [row], error: null }).runs[0].slot, undefined);
+  assert.equal(runsFeedSchema.parse({ repo: "acme/widgets", runs: [{ ...row, title: null, slot: false }], error: null }).runs[0].slot, false);
+});
+
+test("runs panel helpers: ended block, caption, card role row, leaving cells, empty line and the Active count", () => {
+  const a = run({ run: "a", slot: true });
+  const waiting = run({ run: "w", state: "waiting", slot: false });
+  const quota = run({ run: "q", state: "suspended", slot: false });
+  const done = run({ run: "d", state: "published", slot: false });
+  const failed = run({ run: "f", state: "failed", slot: false });
+  const slots = runSlots([{ role: "implementer", max: 1 }], [a, waiting, quota, done, failed]);
+  // The Active count is the runs that fill a cell; the ended block holds only finished runs without a slot.
+  assert.deepEqual([...slotRuns(slots)], ["a"]);
+  assert.deepEqual(endedRuns([a, waiting, quota, done, failed], slots).map((r) => r.run), ["d", "f"]);
+  // The caption follows refText: the issue for an implementer, the PR for the other roles, the role without either.
+  assert.equal(runCaption(run({ ref: { issue: 1059, pr: 1097 } })), "#1059");
+  assert.equal(runCaption(run({ role: "reviewer", ref: { issue: 1059, pr: 1097 } })), "#1097");
+  assert.equal(runCaption(run({ role: "reviewer", ref: { issue: 5, pr: null } })), "#5");
+  assert.equal(runCaption(run({ role: "reviewer", ref: { issue: null, pr: null } })), "reviewer");
+  // The card's Role row comes from the newest row: it changes when the run stops holding its slot.
+  assert.equal(slotWhere(slots, a), "implementer, slot 1 of 1");
+  const over = { ...a, state: "published", slot: false };
+  assert.equal(slotWhere(runSlots([{ role: "implementer", max: 1 }], [over]), over), "ended, holds no slot");
+  assert.equal(slotWhere(slots, waiting), "implementer, holds no slot");
+  // A leaving cell keeps its place but takes no slot: the new run is not over capacity during the exit.
+  assert.deepEqual(cellPlan([true, false, false], 2), [{ over: false, divider: false }, { over: false, divider: false }, { over: false, divider: false }]);
+  assert.deepEqual(cellPlan([false, false, false, true], 2), [{ over: false, divider: false }, { over: false, divider: false }, { over: true, divider: true }, { over: false, divider: false }]);
+  // The empty line: Needs attention is empty only without an attention run, the other filters without a filled cell.
+  assert.equal(runsEmpty("attention", 1, 0), false);
+  assert.equal(runsEmpty("attention", 0, 2), true);
+  assert.equal(runsEmpty("active", 0, 0), true);
+  assert.equal(runsEmpty("all", 0, 1), false);
 });

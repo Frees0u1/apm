@@ -907,6 +907,12 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "default": 20
+        },
+        "failsTolerated": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "how many verifier fails in a row on one PR the engine answers with a revise turn; the next fail opens a decision card (Rework, Approve anyway, Hold) in place of a revise turn; 0 opens the card on the first fail",
+          "default": 2
         }
       },
       "x-apm-scope": "policy"

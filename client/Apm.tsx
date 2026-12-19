@@ -3,14 +3,14 @@
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Pressable, Text, View } from "react-native";
 import {
-  ago, boardChanges, canCancel, canHandOff, canRetry, capacityOverride, clock, ENGINE, engineHeader, engineStatus, engineTickNow, filterRuns, inbox, needsAttention, runAvatarState,
-  MERGE_STAGE, mergePanelRows, mergeMeta, mergeStepText, mergeTitle, shortSha, supervisorStart, panelSupervisorMode, providerPause, refText, RUN_FILTERS, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
+  ago, boardChanges, canCancel, canHandOff, canRetry, clock, ENGINE, engineHeader, engineStatus, engineTickNow, inbox, needsAttention, runAvatarState,
+  MERGE_STAGE, mergePanelRows, mergeMeta, mergeStepText, mergeTitle, shortSha, supervisorStart, panelSupervisorMode, providerPause, refText, runCancel, runGet, runHandoff, runPill, runRetry, runsFeed, runtimeAction, runtimeExtend, providerWord, supervisorMode, whoami, runLabel,
   eventText, type RunDetail,
-  holdRelease, holdWho, splitHolds, runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
+  holdRelease, holdWho, splitHolds, runtimeFeed, runtimeRelease, runtimeWhat, startedByText, untilText, webhookStatus, type EngineStatus, type Inbox, type ProviderBlock, type QueuedJob, type RepoEngineSnapshot, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { answered } from "./answered";
 import { QuotaMeters } from "./QuotaMeters";
@@ -22,11 +22,11 @@ import { EngineBanners } from "./EngineBanners";
 import { SupervisorModeSwitch } from "./SupervisorMode";
 import { RunWorkButtons } from "./WorkClose";
 import { RunDiagnostics } from "./RunDenials";
-import { exitMs, meterFraction, useAnimatedNumber, useAnimatedValue, useMeter, usePresence, useRowMotion } from "./motion";
-import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Segmented, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
+import { exitMs, useAnimatedNumber, useAnimatedValue, useRowMotion } from "./motion";
+import { Banner, Btn, IconButton, InlineError, MONO, msg, open, PickRow, Sheet, TABULAR, useUi, type C, Press, Skeleton } from "./kit";
 import { cachedTone, stateFamily } from "./tint";
 import { useNow } from "./useNow";
-import { RunsMore } from "./RunsMore";
+import { RunSlotsPanel } from "./RunSlots";
 import { useRunsPaging } from "./useRunsPaging";
 import { optical, radius, space, type } from "./tokens";
 
@@ -121,12 +121,11 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
   const queue = <MergeQueuePanel repo={p.repo} inbox={box.data} />;
-  const runsPanel = <Runs data={runs} me={me} onOpen={setSheet} more={more} />;
+  const runsPanel = <RunSlotsPanel data={runs} status={status.data} me={me} onOpen={setSheet} more={more} openAgent={p.openAgent} onSettings={p.onSettings} />;
   const promoted = <><Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} /><Relays repo={p.repo} items={status.data?.panel?.relays ?? null} /></>;
   const engine = <Header repo={p.repo} data={status.data} runs={runs} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
   const side = (
     <>
-      <Capacity data={status.data} onSettings={p.onSettings} />
       <Providers data={status.data} repo={p.repo} a={a} />
       <Runtime repo={p.repo} entries={runtime.data?.entries ?? null} error={runtime.data?.error ?? null} a={a} />
       <SupervisorSays narrative={status.data?.panel?.narrative ?? null} facts={status.data?.panel?.watch?.facts ?? []} />
@@ -517,7 +516,7 @@ export function StatePill({ state, run }: { state: string; run?: RunRow | null }
 
 // The run's provider as the shared avatar (2.6): no role badge (the row title has the role), no outline of its own; the
 // state pill names the state, the avatar shows only the running or attention ring.
-function RunAvatar({ r }: { r: RunRow }) {
+export function RunAvatar({ r }: { r: RunRow }) {
   return (
     <View style={{ margin: space[1] }}>
       <ProviderAvatar provider={providerOf((r.provider ?? "?").split(":")[0])} state={runAvatarState(r)} size={28} />
@@ -526,82 +525,14 @@ function RunAvatar({ r }: { r: RunRow }) {
 }
 
 const runTitle = (r: RunRow) => runLabel(r.ref, r.role, " · ");
-const runSub = (r: RunRow) => r.note ?? r.result?.summary ?? (r.delivery?.lastError ? `no report: ${r.delivery.lastError}` : "");
-const runAge = (r: RunRow, now: number) => ago(r.times.started ?? r.times.admitted ?? null, now).replace(" ago", "");
+export const runAge = (r: RunRow, now: number) => ago(r.times.started ?? r.times.admitted ?? null, now).replace(" ago", "");
 
 // One run row inside the presence list: it glides in when the feed adds the run and fades out on the exit curve when the feed
 // drops it; a leaving row cannot be pressed.
-function RunPresence({ leaving, fresh, onGone, onSettled, children }: { leaving: boolean; fresh: boolean; onGone(): void; onSettled(): void; children: ReactNode }) {
+export function RunPresence({ leaving, fresh, onGone, onSettled, children }: { leaving: boolean; fresh: boolean; onGone(): void; onSettled(): void; children: ReactNode }) {
   const { reduceMotion } = useUi();
   const style = useRowMotion({ leaving, fresh, reduceMotion, onGone, onSettled });
   return <Animated.View pointerEvents={leaving ? "none" : "auto"} accessibilityElementsHidden={leaving} style={style}>{children}</Animated.View>;
-}
-
-// Runs (9.3.2): a table like Stats By role; two-line rows on compact. Only a run the feed adds or drops animates.
-function Runs({ data, me, onOpen, more }: { data: RunRow[] | null; me: string | null; onOpen(r: RunRow): void; more: { count: number; loading: boolean; error: string | null; onPress(): void } }) {
-  const { c, compact } = useUi();
-  const [filter, setFilter] = useState<RunFilter>("active");
-  const now = useNow(1000);
-  const shown = useMemo(() => (data ? filterRuns(data, filter) : []), [data, filter]);
-  const { shown: rows, gone, settled } = usePresence(shown, (r) => r.run, !data, filter);
-  if (!data) return <View style={{ gap: space[2] }}><Title text="Runs" /><Skeleton h={132} r={radius.panel} /></View>;
-  const count = (f: RunFilter) => filterRuns(data, f).length;
-  const label = (f: RunFilter) => (f === "active" ? `Active ${count(f)}` : f === "attention" ? `${compact ? "Attention" : "Needs attention"} ${count(f)}` : compact ? "All" : "All · 24 h");
-  const pills = (
-    <View style={{ width: compact ? undefined : 400 }}>
-      <Segmented<RunFilter> a11y="Show runs" value={filter} onChange={setFilter} options={RUN_FILTERS.map((f): { value: RunFilter; label: string } => ({ value: f, label: label(f) }))} />
-    </View>
-  );
-  const head = (t: string, flex: number) => <Text style={{ flex, fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t}</Text>;
-  return (
-    <View style={{ gap: space[2] }}>
-      <Title text="Runs" count={shown.length} right={compact ? null : pills} />
-      {compact ? pills : null}
-      {!rows.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{filter === "attention" ? "No run needs attention." : filter === "active" ? "No run is active." : "No runs in the last 24 hours."}</Text> : (
-        <Group>
-          {compact ? null : (
-            <View style={{ flexDirection: "row", gap: space[3], paddingHorizontal: space[4], paddingVertical: space[2], paddingLeft: space[4] + space[7] + space[1] + space[3] }}>
-              {head("Run", 3)}{head("Provider", 2)}{head("State", 2)}{head("Age", 1)}{head("Started by", 1.4)}
-            </View>
-          )}
-          {rows.map((e, i) => {
-            const r = e.item;
-            return (
-              <RunPresence key={e.key} leaving={e.leaving} fresh={e.fresh} onGone={() => gone(e.key)} onSettled={() => settled(e.key)}>
-                <Row first={compact && i === 0} onPress={e.leaving ? undefined : () => onOpen(r)} label={`${runTitle(r)}, ${runPill(r.state, r).word}. Open details`}>
-                  {compact ? (
-                    <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
-                      <RunAvatar r={r} />
-                      <View style={{ flex: 1, gap: space[1], minWidth: 0 }}>
-                        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-                          <Text numberOfLines={1} style={{ flex: 1, fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
-                          <StatePill state={r.state} run={r} />
-                        </View>
-                        <Meta text={[r.queueReason?.detail, r.provider, r.model, runAge(r, now), startedByText(r, me)].filter(Boolean).join(" · ")} />
-                      </View>
-                    </View>
-                  ) : (
-                    <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
-                      <RunAvatar r={r} />
-                      <View style={{ flex: 3, minWidth: 0 }}>
-                        <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{runTitle(r)}</Text>
-                        {runSub(r) ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{runSub(r)}</Text> : null}
-                      </View>
-                      <Text numberOfLines={1} style={{ flex: 2, fontSize: type.body.fontSize, color: c.foregroundMuted }}>{[r.provider, r.model].filter(Boolean).join(" · ")}</Text>
-                      <View style={{ flex: 2 }}><StatePill state={r.state} run={r} /></View>
-                      <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{runAge(r, now)}</Text>
-                      <Text numberOfLines={1} style={{ flex: 1.4, fontSize: type.body.fontSize, color: c.foregroundMuted }}>{startedByText(r, me)}</Text>
-                    </View>
-                  )}
-                </Row>
-              </RunPresence>
-            );
-          })}
-        </Group>
-      )}
-      {filter === "all" ? <RunsMore {...more} /> : null}
-    </View>
-  );
 }
 
 // The run sheet (9.3.3): timeline, delivery sources, and Retry / Hand off / Cancel / Open conversation. Hand off is
@@ -741,43 +672,6 @@ function Providers({ data, repo, a }: { data: EngineStatus | null; repo: string;
   );
 }
 
-
-// Capacity (9.3.5): busy and allowed slots per role, with a live override marked; Change opens the APM configuration page.
-function Capacity({ data, onSettings }: { data: EngineStatus | null; onSettings(): void }) {
-  const now = useNow();
-  if (!data?.panel) return null;
-  return (
-    <View style={{ gap: space[2] }}>
-      <Title text="Capacity" right={<Btn kind="quiet" label="Change" a11y="Change capacity" onPress={onSettings} />} />
-      <Group>
-        {data.panel.capacity.map((x, i) => <CapacityRow key={x.role} first={i === 0} role={x.role} active={x.active} max={x.max} over={capacityOverride(x.role, data.overrides, now)} />)}
-      </Group>
-    </View>
-  );
-}
-
-function CapacityRow({ first, role, active, max, over }: { first: boolean; role: string; active: number; max: number; over: string | null | undefined }) {
-  const { c, reduceMotion } = useUi();
-  const shownActive = useAnimatedNumber(active, reduceMotion);
-  const shownMax = useAnimatedNumber(max, reduceMotion);
-  return (
-    <Row first={first} icon="Gauge" title={role} meta={over ?? undefined} metaColor={c.statusWarning}
-      right={<Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: active >= max ? c.foreground : c.foregroundMuted, fontVariant: TABULAR }}>{shownActive} of {shownMax}</Text>}>
-      <Meter fraction={meterFraction(active, max)} label={`${role} ${active} of ${max} busy`} color={active >= max ? c.foreground : c.foregroundMuted} />
-    </Row>
-  );
-}
-
-// A thin meter: the fill is full width, scaled from the left. useMeter starts at the current fraction (no mount animation).
-function Meter({ fraction, label, color }: { fraction: number; label: string; color: string }) {
-  const { c, reduceMotion } = useUi();
-  const scale = useMeter(fraction, reduceMotion);
-  return (
-    <View accessibilityLabel={label} style={{ height: 4, borderRadius: radius.control, backgroundColor: c.surface2, overflow: "hidden" }}>
-      <Animated.View style={{ height: 4, backgroundColor: color, transformOrigin: "left", transform: [{ scaleX: scale }] }} />
-    </View>
-  );
-}
 
 // Runtime (9.3.6): pauses, holds, deferrals, rules and overrides, with reason, author and expiry. Expired entries stay
 // ten minutes, struck through, without actions.

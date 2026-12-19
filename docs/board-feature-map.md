@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-86 views, 291 sites.
+90 views, 299 sites.
 
 ## Board
 
@@ -457,6 +457,41 @@ Component `RunsMore` in `client/RunsMore.tsx`.
 |---|---|
 | Runs › Show more | control |
 
+## Runs
+
+Component `RoleGroup` in `client/RunSlots.tsx`.
+
+| Name | Kind |
+|---|---|
+| Runs › Change capacity | control |
+
+## Runs
+
+Component `Cell` in `client/RunSlots.tsx`.
+
+| Name | Kind |
+|---|---|
+| Runs › Slot | control |
+
+## Runs
+
+Component `EndedCell` in `client/RunSlots.tsx`.
+
+| Name | Kind |
+|---|---|
+| Runs › Ended run | control |
+
+## Run card
+
+Component `Card` in `client/RunSlots.tsx`.
+
+| Name | Kind |
+|---|---|
+| Run card | view |
+| Run card › Open run | control |
+| Run card › Open conversation | control |
+| Run card › Card | control |
+
 ## Providers
 
 Component `Providers` in `client/Apm.tsx`.
@@ -464,14 +499,6 @@ Component `Providers` in `client/Apm.tsx`.
 | Name | Kind |
 |---|---|
 | Providers › Pause or resume provider | control |
-
-## Capacity
-
-Component `Capacity` in `client/Apm.tsx`.
-
-| Name | Kind |
-|---|---|
-| Capacity › Change capacity | control |
 
 ## Runtime
 
@@ -664,6 +691,15 @@ Component `MenuTrigger` in `client/ApmSettings.tsx`.
 | Name | Kind |
 |---|---|
 | Setting menu trigger › Menu | control |
+
+## Capacity quick controls
+
+Component `CapacityRow` in `client/ApmSettings.tsx`.
+
+| Name | Kind |
+|---|---|
+| Capacity quick controls › Step value | control |
+| Capacity quick controls › Override for a while | control |
 
 ## Setting value row
 

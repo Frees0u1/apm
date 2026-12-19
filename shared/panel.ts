@@ -2,7 +2,7 @@
 // `apm-flow engine panel --json` and `apm-flow config --sources --json`, and the pure steps the panel draws from them.
 // No Node imports: the client loads it. The RPC contracts are in contracts.ts.
 import { z } from "zod";
-import { nodeAt, notAKey, validateValue } from "./config-schema.mjs";
+import { DISPATCH_ROLES, nodeAt, notAKey, validateValue } from "./config-schema.mjs";
 
 /* ---------- Shapes ---------- */
 
@@ -50,6 +50,8 @@ export type Denial = z.infer<typeof denialSchema>;
 export const runRowSchema = z.object({
   run: z.string(), role: z.string(), phase: z.string().nullable().optional(), ref, state: z.string(), attempt: z.number(),
   provider: z.string().nullable(), model: z.string().nullable(),
+  // The title of the issue or PR the run works on, and whether the run holds a capacity slot (older engines send neither).
+  title: z.string().nullable().optional(), slot: z.boolean().optional(),
   startedBy: z.object({ kind: z.string(), cause: z.string().nullable().optional(), by: z.string().optional() }).passthrough().nullable(),
   times: z.record(z.string(), z.string().nullable()), note: z.string().nullable(), agentId: z.string().nullable(),
   result: z.object({ status: z.string().nullable(), summary: z.string().nullable() }).nullable(),
@@ -544,6 +546,52 @@ export function filterRuns(runs: RunRow[], f: RunFilter): RunRow[] {
   if (f === "attention") return runs.filter(needsAttention);
   return runs.filter((r) => ACTIVE.includes(r.state) || needsAttention(r));
 }
+// The slot cells of the Runs panel (docs/design.md 9.3.1): per capacity role, the runs that hold a slot, oldest first
+// (so a cell keeps its place while others come and go), and how many of them are past `max`. The engine says which runs
+// hold a slot (`slot`). A row without it (an older engine) counts as the engine's rule does, as far as the row shows it:
+// queued, starting and running runs, and a run waiting on a permission answer (its note starts with `permission:`).
+export type RoleSlots = { role: string; max: number; filled: RunRow[]; over: number };
+export function runSlots(capacity: { role: string; max: number }[], runs: RunRow[]): RoleSlots[] {
+  const holds = (r: RunRow) => r.slot ?? (["queued", "starting", "running"].includes(r.state) || (r.state === "waiting" && (r.note ?? "").startsWith("permission:")));
+  const started = (r: RunRow) => r.times.started ?? r.times.admitted ?? "";
+  return capacity.map(({ role, max }) => {
+    const filled = runs.filter((r) => r.role === role && holds(r)).sort((a, b) => started(a).localeCompare(started(b)) || a.run.localeCompare(b.run));
+    return { role, max, filled, over: Math.max(0, filled.length - max) };
+  });
+}
+// The states of a run that is over: it holds no slot and nothing more will happen to it.
+export const FINISHED_STATES = ["ended", "reported", "published", "recorded", "failed", "lost", "no_report", "cancelled"];
+// The runs that fill a cell (the Active count), and the runs of the "Ended in the last 24 h" block: finished ones with no slot.
+export const slotRuns = (slots: RoleSlots[]): Set<string> => new Set(slots.flatMap((s) => s.filled.map((r) => r.run)));
+export const endedRuns = (runs: RunRow[], slots: RoleSlots[]): RunRow[] => {
+  const holding = slotRuns(slots);
+  return runs.filter((r) => !holding.has(r.run) && FINISHED_STATES.includes(r.state));
+};
+// The cell caption: the issue for an implementer and the PR for the other roles (as `refText` does), else the role.
+export const runCaption = (r: RunRow): string => {
+  const n = r.role === "implementer" ? r.ref?.issue ?? r.ref?.pr : r.ref?.pr ?? r.ref?.issue;
+  return n ? `#${n}` : r.role;
+};
+// The Role row of the run card, from the run's newest row: its slot, or why it holds none.
+export function slotWhere(slots: RoleSlots[], r: RunRow): string {
+  const s = slots.find((x) => x.role === r.role);
+  const i = s ? s.filled.findIndex((f) => f.run === r.run) : -1;
+  if (s && i >= 0) return `${s.role}, slot ${i + 1} of ${s.max}`;
+  return FINISHED_STATES.includes(r.state) ? "ended, holds no slot" : `${r.role}, holds no slot`;
+}
+// For the cells of one role in order, where `leaving[i]` is true while a run's exit plays: a leaving cell keeps its place but
+// takes no slot, so a cell is `over` only when `max` runs that stay come before it, and the divider sits before the first such cell.
+export function cellPlan(leaving: boolean[], max: number): { over: boolean; divider: boolean }[] {
+  let kept = 0;
+  return leaving.map((gone) => {
+    const over = !gone && kept >= max;
+    const divider = over && kept === max;
+    if (!gone) kept++;
+    return { over, divider };
+  });
+}
+// The line under the groups when nothing shows: Needs attention is empty only without an attention run, the others without a filled cell.
+export const runsEmpty = (filter: RunFilter, attention: number, filled: number): boolean => (filter === "attention" ? attention === 0 : filled === 0);
 // The state pill: word plus icon. family: a client/tint.ts state family name; outline: a status token
 // drawn as a 1px outline and text; neither: muted.
 export type Pill = { word: string; icon: string; family?: "working" | "blocked" | "ready"; outline?: "statusDanger" };
@@ -579,7 +627,7 @@ export type ConfigRow = { key: string; value: unknown; source: Source; editable:
 const GROUP_OF: [RegExp, ConfigGroup][] = [
   [/^dispatch\.(provider|providers)$|^providers\./, "Providers and policy"],
   [/^dispatch\.roles\.|^supervisor\./, "Roles and models"],
-  [/^dispatch\.(capacity|backlog)/, "Capacity"],
+  [/^dispatch\.(capacity|backlog|maxOpenIssues$)/, "Capacity"],
   [/^quota\./, "Quota"],
   [/^review\./, "Review"],
   [/^permissions\.|^dispatch\.permissionMode$/, "Permissions"],
@@ -598,6 +646,37 @@ export function configRows(view: Pick<ConfigView, "config" | "sources">): Map<Co
   }
   return out;
 }
+// The Capacity group (docs/design.md 9.4.2): the keys with a stepper come first (each role's capacity in DISPATCH_ROLES
+// order, then maxOpenIssues); the rest stay generic rows. The two lists never share a key.
+export const isStepperKey = (key: string) => key === "dispatch.maxOpenIssues" || /^dispatch\.capacity\.[^.]+$/.test(key);
+export function capacityRows(rows: ConfigRow[]): { steppers: ConfigRow[]; rest: ConfigRow[] } {
+  const rank = (k: string) => {
+    const i = k === "dispatch.maxOpenIssues" ? DISPATCH_ROLES.length : DISPATCH_ROLES.indexOf(k.slice("dispatch.capacity.".length));
+    return i < 0 ? DISPATCH_ROLES.length + 1 : i;
+  };
+  const steppers = rows.filter((r) => r.editable && isStepperKey(r.key)).sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
+  return { steppers, rest: rows.filter((r) => !steppers.includes(r)) };
+}
+// The smallest value a stepper key takes, from its schema node (a union takes its integer variant's minimum).
+export function stepMin(key: string): number {
+  const n = nodeAt(key) as { t?: string; min?: number; variants?: { t: string; min?: number }[] } | null;
+  const m = n?.t === "union" ? n.variants?.find((v) => v.t === "integer")?.min : n?.min;
+  return m ?? 0;
+}
+// A stepper's value as shown: maxOpenIssues at null reads `auto`.
+export const stepText = (v: unknown) => (v === null || v === undefined ? "auto" : String(v));
+// One press: +1 or -1. maxOpenIssues: + on null gives its minimum, - on its minimum gives null (auto). Elsewhere never below the minimum.
+export function stepValue(key: string, v: unknown, dir: 1 | -1): unknown {
+  const min = stepMin(key);
+  const nullable = key === "dispatch.maxOpenIssues";
+  if (v === null || v === undefined) return dir > 0 ? min : null;
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n)) return v;
+  if (dir < 0 && n <= min) return nullable ? null : min;
+  return n + dir;
+}
+// A press at the minimum does nothing for a capacity role; maxOpenIssues steps down to null, then stays.
+export const canStepDown = (key: string, v: unknown) => (key === "dispatch.maxOpenIssues" ? v !== null && v !== undefined : typeof v === "number" && v > stepMin(key));
 export function valueAt(obj: unknown, key: string): unknown {
   let o: unknown = obj;
   for (const p of key.split(".")) {

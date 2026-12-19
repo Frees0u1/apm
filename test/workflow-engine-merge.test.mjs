@@ -10,7 +10,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
-import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
+import { decide, markApplied, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
 import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges } from "../workflow/lib/engine/merge.mjs";
 import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, readMergeQueue, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
@@ -1481,4 +1481,19 @@ test("trackerSweep closes a Blocked split parent when its last child closes, and
   assert.deepEqual(trackerSweep({ gh, dir, now: () => Date.now() }, { issues: [issues[10]] }), [10]);
   assert.equal(issues[10].state, "closed");
   assert.ok(gh.calls.includes("state 10"), "the state labels are cleared");
+});
+
+test("merge queue (#1092): an Approve anyway on the head is its approval, so the entry has an approver and queues under a pause", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const card = requestDecision(engine.state, {
+    kind: "ask", key: "ask:verifier-loop:pr-30@a", target: "pr-30", ref: { issue: 12, pr: 30 }, question: "q",
+    options: [{ id: "approve", label: "Approve anyway", effect: "e", maintainerOnly: true }, { id: "hold", label: "Hold", effect: "e" }],
+    context: { role: "verifier-loop", issue: 12, pr: 30, head: H },
+  }, Date.parse("2026-12-06T10:00:00Z")).decision;
+  const failed = prOf({ reviewItems: [], comments: [report("fail")] });
+  assert.equal(mergeQueue(engine, snapOf([failed]), { paused: "freeze" }).holds[0].code, "verifier-fail", "no override yet");
+  decide(engine.state, card.id, "approve", { by: "alice", maintainers: ["alice"], now: Date.parse("2026-12-06T10:01:00Z") });
+  markApplied(engine.state, card.id, "approve", Date.parse("2026-12-06T10:02:00Z"));
+  const q = mergeQueue(engine, snapOf([failed]), { paused: "freeze" });
+  assert.deepEqual(q.prs.map((e) => [e.pr, e.stage, e.approvedBy, e.approvedHead]), [[30, "held", "alice", H]]);
 });

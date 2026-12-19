@@ -152,7 +152,10 @@ export const SCHEMA = obj({
   notify: list(str(), { scope: "policy", default: [] }),
   engine: obj({ intervalSeconds: int({ default: 30, min: 5 }) }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
-  verifier: obj({ timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }) }, { scope: "policy" }),
+  verifier: obj({
+    timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }),
+    failsTolerated: int({ default: 2, min: 0, doc: "how many verifier fails in a row on one PR the engine answers with a revise turn; the next fail opens a decision card (Rework, Approve anyway, Hold) in place of a revise turn; 0 opens the card on the first fail" }),
+  }, { scope: "policy" }),
   supervisor: obj({
     provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS),
     rotateAfterBriefs: int({ default: 20, min: 0, doc: "briefs after which the engine replaces its supervisor agent with a fresh one; 0 turns this trigger off" }),

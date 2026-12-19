@@ -11,7 +11,7 @@ import { kitDefaults } from "../shared/config-schema.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
 import { recommend, requestDecision } from "../workflow/lib/engine/decisions.mjs";
-import { panelState } from "../workflow/lib/engine/panel.mjs";
+import { panelState, slimRun } from "../workflow/lib/engine/panel.mjs";
 import { usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
 import { allSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
@@ -695,4 +695,19 @@ test("panel: toApprove excludes approved red CI, queued ci-fix, and fresh-pass P
   });
   const p = panelState({ config, dir, store, now: T0 + 200 });
   assert.deepEqual(p.toApprove.map((x) => x.pr), [720]);
+});
+
+test("slimRun: slot is true for the runs the capacity count counts, and title comes from the snapshot", () => {
+  const live = { backend: { kind: "memory", agentId: "a1" } };
+  const rows = {
+    running: { run: "r1", role: "implementer", ref: { issue: 7, pr: null }, state: "running", times: {} },
+    permission: { run: "r2", role: "verifier", ref: { issue: null, pr: 8 }, state: "waiting", waitReason: "permission", ...live, times: {} },
+    plain: { run: "r3", role: "verifier", ref: { issue: null, pr: 8 }, state: "waiting", waitReason: "quota", ...live, times: {} },
+    suspended: { run: "r4", role: "implementer", ref: { issue: 7, pr: null }, state: "suspended", times: {} },
+  };
+  const snap = { issues: [{ number: 7, title: "Issue seven" }], prs: [{ number: 8, title: "PR eight" }] };
+  const slim = Object.fromEntries(Object.entries(rows).map(([k, r]) => [k, slimRun(r, null, snap)]));
+  assert.deepEqual(Object.values(slim).map((r) => r.slot), [true, true, false, false]);
+  assert.deepEqual([slim.running.title, slim.permission.title], ["Issue seven", "PR eight"]);
+  assert.equal(slimRun(rows.running, null).title, null);
 });

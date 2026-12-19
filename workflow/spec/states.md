@@ -34,6 +34,7 @@ stateDiagram-v2
   PendingDesign --> Working: draft converted to Ready for review, or feedback
   Working --> PendingReview: PR opened or revised, handed over, or manual work handed back (work handback)
   PendingReview --> Working: feedback (revise)
+  PendingDesign --> PendingReview: accepted design handed over with awaiting-approval, PR no longer a draft
   Working --> Blocked: stuck, needs a maintainer
   Backlog --> Blocked: scheduled but missing input
   Triage --> Blocked: scheduled but missing input
@@ -71,6 +72,7 @@ stateDiagram-v2
 | Any → `Working` | Implementer | Add `Working` and remove all other state labels. A revise turn moves the PR to `Working` as well. |
 | `Working` → `PendingDesign` | Design agent | Update the draft PR description per [design-review.md](design-review.md), hand back `design-review` (the engine publisher adds `<!-- apm:design-review -->` to the posted report, then moves issue and PR to `PendingDesign`). |
 | `Working` → `PendingReview` | Implementer | Push the PR head, hand back `awaiting-approval` (the engine publisher adds `<!-- apm:awaiting-approval -->` to the posted report, then moves issue and PR to `PendingReview`; the label moves after the marked comment, so maintainer input made once the label shows counts as new) (a revised design draft hands back `design-review`, gets `<!-- apm:design-review -->` and returns to `PendingDesign`; while an agent revises the draft, or a job for it waits, the draft is not listed for review, even if it still carries `PendingDesign`). GitHub CI judges on the PR; the engine does not merge a red head. Until handover, the PR stays `Working` and is not listed for review (the board lists it once it carries `Verdict:Pass` on its current head). If the agent dies before handover, the issue stays `Working` and the engine's run timeout recovers it. |
+| `PendingDesign` → `PendingReview` | Engine publisher | The design was accepted (the PR is no longer a draft) but the labels still show `PendingDesign`. The implementer hands back `awaiting-approval`. After it posts the report, the publisher moves issue and PR to `PendingReview`. A draft PR in `PendingDesign` does not move. |
 | Any → `Blocked` | Engine, maintainer | A worker's `needs-user` or `failed` report keeps the issue's current phase label while its `ask` or `stalled` decision card is open ([engine.md](engine.md#decision-requests)). `Blocked` is set only when the maintainer parks the issue (`work pause`, the `Block (park)` option on an `ask` card, or manually). When blocking manually, post the blocker comment **first** (section 4), swap the issue label, and label any open PR `Blocked`. An unexplained `Blocked` label (no blocker comment, open decision, stall, run, pause, quota cause, or `Manual` label) receives an `ask` card (Unblock to `board.unblockTo`, Reply, or Drop) and is flagged by `apm-flow doctor`. |
 | `PendingReview` → `Ready` / closed | Engine | A maintainer answers a stage card (`accept`, `close`; section 1.3). |
 | `Blocked` → prior state | Engine | After a maintainer answers an unexplained-`Blocked` card, a stand-alone PR merge-refusal card, or a legacy `engineBlocked` `ask` card, `Blocked` returns to the prior state (hand-set `Blocked` or paused work stays) and the worker wakes once. |
@@ -176,6 +178,8 @@ Comments by bots, non-maintainers, or agents are never signals. Rule 2 prevents 
 | On a PR authored by a maintainer (GitHub forbids self-approval): a comment that is exactly `/approve`, newer than the head (first seen by the engine, or commit date without a snapshot) | `approve` |
 | Draft PR whose newest phase marker is `apm:design-review` is converted to Ready for review | `design-ok` (implement on the same PR) |
 | Any other text, Request changes review, or inline comment | `revise` |
+
+The engine refuses an implementer `design-review` report on a PR that is no longer a draft, because that report would start a new `design-ok` turn. It asks the agent again to implement the accepted design and then hand back `awaiting-approval` (or `needs-user`). The refusal stays on the run, so a stall for no report names it. A design-only issue with no code left hands back `awaiting-approval` on the same PR.
 
 A `/approve` older than the head is stale and ignored. Feedback newer than the newest approval overrides it: the signal becomes `revise` and the engine does not merge ([merge.md](merge.md)). Agents never convert their own draft PRs to Ready for review and never approve. Before accepting a design draft, verify its rendered description: inline **Before** and **After** screenshots hosted on `pr-assets` (or GitHub attachments), no review-only screenshot files in the diff, and a Figma link or the reason there is none ([design-review.md](design-review.md) section 1). On the board, **Accept** (Reviews sheet) converts the draft to Ready for review at the head commit shown.
 
