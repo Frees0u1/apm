@@ -220,6 +220,8 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     ? "quota"
     : null;
   const previousAgentId = lock?.previousAgent?.agentId ?? null;
+  // The supervisor's quiet period (engine/supervisor-agent.mjs supervisorQuiet), kept in supervisor.json.
+  const quiet = supMode === "idle" ? null : stateOf(dir).doc("supervisor").get()?.quiet ?? null;
   const decisionTitle = (d) => {
     if (d.title) return d.title;
     if (d.ref?.issue) {
@@ -320,13 +322,14 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     // agent the engine created. online: either is there.
     supervisorMode: supMode,
     supervisorDeadLetters: state.deadLetters.list().length,
-    supervisor: (lock || authorizePending || supWaiting || needsAuthorization) ? {
+    supervisor: (lock || authorizePending || supWaiting || needsAuthorization || quiet) ? {
       id: lock?.id ?? null, host: lock?.host ?? null, since: lock?.since ?? null, seen: lock?.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock?.agent?.agentId || null,
       online: hasSupervisorAgent,
       ...(authorizePending ? { authorizePending: true } : {}),
       ...(needsAuthorization ? { needsAuthorization: true } : {}),
       ...(supWaiting ? { waiting: supWaiting } : {}),
+      ...(quiet ? { quiet: { until: quiet.until ?? null, reason: quiet.reason } } : {}),
       ...(previousAgentId ? { previousAgentId } : {}),
       // Only for the agent the engine created (not a claiming session): its provider and why it was chosen.
       ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),

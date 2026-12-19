@@ -27,7 +27,7 @@ import { loadOf, pickProvider } from "./balancer.mjs";
 import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
 import { sendNotify } from "../notify.mjs";
 import { bindAuthorizedAgent, clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf, transferAuthorizedAgent } from "../supervisor-mode.mjs";
-import { buildSupervisorPanel, commitSupervisorDelivery, evaluateSupervisor, formatEventLines, idleAckSupervisor } from "./supervisor.mjs";
+import { ackQuietPeriod, buildSupervisorPanel, commitSupervisorDelivery, evaluateSupervisor, formatEventLines, idleAckSupervisor } from "./supervisor.mjs";
 import { engineState } from "./state/index.mjs";
 import { readWatch } from "./watch.mjs";
 import { SUPERVISOR_KEY, SUPERVISOR_WORKSPACE_TITLE } from "./backend.mjs";
@@ -62,6 +62,38 @@ export function supervisorAvailability(engine, now = engine.now()) {
   const statusOf = recoveryProviderStatus(engine, now);
   const pauseOf = (t) => ctx.paused?.providers?.[t] ?? ctx.paused?.providers?.[parseTarget(t).provider] ?? null;
   return (target) => !pauseOf(target) && statusOf(target).available;
+}
+
+const toMs = (t) => (typeof t === "number" ? t : typeof t === "string" ? Date.parse(t) : NaN);
+
+// The quiet period: `{ until, reason }` while the provider the supervisor runs on is out of quota or paused, else null.
+// The supervisor runs on its agent's provider; with no agent of the engine's, on the first available candidate, so
+// the period holds only while every candidate is unavailable. A claiming session is the maintainer's chat and is never
+// quiet. `until` (ISO or null) is the end of the latest known pause or quota reset of the provider (the earliest such end
+// across candidates); null when an end is unknown. `reason` is "paused" when a pause is in force, else "exhausted".
+export function supervisorQuiet(engine, lock, now = engine.now(), { agentGone = false } = {}) {
+  if (activeSession(engine.dir, now)?.paseoAgentId) return null;
+  const targets = lock?.agent?.agentId && !agentGone
+    ? [lock.agent.provider ?? supervisorChoice(engine.config).provider]
+    : supervisorCandidates(engine.config);
+  const available = supervisorAvailability(engine, now);
+  if (!targets.length || targets.some((t) => available(t))) return null;
+  const statusOf = recoveryProviderStatus(engine, now);
+  let pauses = [];
+  try {
+    pauses = engine.store ? engine.store.runtime({ kind: "pause" }).filter((e) => e.provider) : [];
+  } catch {
+    pauses = [];
+  }
+  const endOf = (target) => {
+    const mine = pauses.filter((e) => e.provider === target || e.provider === parseTarget(target).provider);
+    const ends = [...mine.map((e) => toMs(e.until)), toMs(statusOf(target).resetsAt)].filter((t) => Number.isFinite(t));
+    return mine.some((e) => !Number.isFinite(toMs(e.until))) || !ends.length ? null : Math.max(...ends);
+  };
+  const ends = targets.map(endOf);
+  const until = ends.every((t) => t !== null) ? new Date(Math.min(...ends)).toISOString() : null;
+  const paused = targets.some((t) => pauses.some((e) => e.provider === t || e.provider === parseTarget(t).provider));
+  return { until, reason: paused ? "paused" : "exhausted" };
 }
 
 // The model and effort the supervisor runs on when `supervisor.model` / `supervisor.effort` are not set: the provider's
@@ -439,9 +471,30 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   let fresh = watch.facts.filter((f) => !seen.has(f.key)).map((f) => f.key);
   const watchDue = Boolean(watch.at) && watch.digest !== (lock?.watch?.digest ?? null)
     && (fresh.length > 0 || (Boolean(lock?.watch?.at) && now - Date.parse(lock.watch.at) >= SUPERVISOR_CHECK_MS));
+  // An agent that is archived is replaced (on another provider where its own has none), so its provider's quota is no wait.
+  let agentGone = false;
+  if (lock?.agent?.agentId) {
+    try {
+      agentGone = !alive(await backend.status(lock.agent));
+    } catch (error) {
+      ignore("the supervisor's status is unknown: keep it, as the lookup below does", error);
+    }
+  }
+  const quiet = supervisorQuiet(engine, lock, now, { agentGone });
   const supEval = (snap || panel)
-    ? evaluateSupervisor(engine, { panel: panel ?? buildSupervisorPanel(engine, snap, now), snap, mode: supMode, now, enqueueJob })
+    ? evaluateSupervisor(engine, { panel: panel ?? buildSupervisorPanel(engine, snap, now), snap, mode: supMode, now, enqueueJob, quiet })
     : null;
+  // A quiet period: no brief, no new agent, no decision marked briefed, no delivery committed. The ledger keeps its events
+  // (the clock is stopped); events of a brief that failed on quota are acked, so the brief after the period is built again
+  // from the live view.
+  if (quiet) {
+    const inFlight = lock?.briefIntent?.events ?? [];
+    if (inFlight.length) {
+      ackQuietPeriod(engine, inFlight, now);
+      if (!stored((cur) => (cur?.briefIntent ? { ...cur, briefIntent: { ...cur.briefIntent, events: [] } } : cur))) return { waiting: null };
+    }
+    return open.length || watchDue || lock?.briefIntent || authorizePending ? { waiting: lock?.agent?.agentId ?? null } : null;
+  }
   const supFresh = supEval
     ? supEval.fresh.filter((x) => x.kind !== "decision" && !(x.kind === "review" && supEval.queuedReverify.includes(x.fact?.pr)))
     : [];
@@ -550,7 +603,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     agentId = found.handle.agentId;
     const ids = pending.map((d) => d.id);
     const evDigest = supFresh.length ? `:${supFresh.map((x) => x.key).sort().join(",")}` : "";
-    const message = intent ?? { agentId, ids, id: messageId(agentId, `brief:${quota?.turn ?? "initial"}:${ids.join(",")}:${watchMark?.digest ?? ""}${evDigest}`) };
+    const message = intent ?? { agentId, ids, events: supFresh.map((x) => x.key), id: messageId(agentId, `brief:${quota?.turn ?? "initial"}:${ids.join(",")}:${watchMark?.digest ?? ""}${evDigest}`) };
     if (!intent) {
       if (!await readyToSend(backend, found.handle, found.view)) return { waiting: agentId };
       if (!stored((cur) => ({ ...cur, briefIntent: { ...message, sessionKey: found.view.sessionKey ?? null } }))) return { waiting: agentId };
@@ -564,7 +617,10 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       if (!rejected) throw error;
       recordQuotaRejection(engine.dir, rejected, now);
       quota = { ...rejected, turn: message.id, agentId, observedAt: new Date(now).toISOString() };
-      if (!stored((cur) => ({ ...cur, briefIntent: message, quota }))) return { waiting: agentId };
+      // The events of this brief were not delivered and the period that follows is quiet: ack them first, then drop them
+      // from the intent (a retry after a refused write acks nothing twice).
+      ackQuietPeriod(engine, message.events ?? [], now);
+      if (!stored((cur) => ({ ...cur, briefIntent: { ...message, events: [] }, quota }))) return { waiting: agentId };
       return { waiting: agentId };
     }
   } else {

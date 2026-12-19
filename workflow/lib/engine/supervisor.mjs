@@ -269,7 +269,10 @@ export function ledgerOf(doc, now = Date.now()) {
 // Selects what is due from `out` against the `prior` ledger. Returns the next ledger, the events due for delivery, the
 // events to escalate (permission and review only), the entries that just became dead and the retired entries. Decision
 // events keep their own channel.
-export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { notified = () => false, live = null, delivery = deliveryOf(null) } = {}) {
+// During a quiet period (`quiet`: the supervisor's provider is out of quota or paused) nothing is due, dead or escalated and
+// no delivery is added; retirement goes on. An entry's `pausedMs` is the quiet time it lived through: the due, dead and
+// "busy" tests add it to the entry's clock (see `shiftLedger`).
+export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { notified = () => false, live = null, delivery = deliveryOf(null), quiet = false } = {}) {
   const { max, windowMs } = delivery;
   const ledger = {};
   const due = [];
@@ -282,10 +285,12 @@ export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { n
     const item = ledger[key] = { id: key, deliveries: [], acked: null, first: now, ...prior[key], kind, subject: event.fact ?? event.msg };
     if (item.acked) continue;
     if (notified(event)) item.alerted = true;
+    if (quiet) continue;
     const escalates = kind === "permission" || kind === "review";
+    const paused = item.pausedMs ?? 0;
     // An alert about a busy supervisor is not delivery. Keep unsent work eligible without suppressing later retries.
     if (!item.deliveries.length) {
-      if (escalates && !item.alerted && !item.undeliveredAlerted && now - item.first >= UNDELIVERED_ALERT_MS) alerts.push(event);
+      if (escalates && !item.alerted && !item.undeliveredAlerted && now - item.first - paused >= UNDELIVERED_ALERT_MS) alerts.push(event);
       due.push(event);
       continue;
     }
@@ -294,7 +299,7 @@ export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { n
       if (escalates && !item.alerted) alerts.push(event);
       continue;
     }
-    const first = Date.parse(item.deliveries[0]);
+    const first = Date.parse(item.deliveries[0]) + paused;
     if (now - first >= windowMs) {
       item.dead = { at: iso(now) };
       dead.push(event);
@@ -310,6 +315,19 @@ export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { n
     } else retired.push({ key, kind: old.kind });
   }
   return { ledger, due, alerts, dead, retired };
+}
+
+// The ledger after a quiet period that began at `since` and ends at `now`: each entry's clock is moved by the part of the
+// period it lived through (from `since`, or from its own start when it began during the period). Applied once, on the
+// end of the period.
+export function shiftLedger(ledger, since, now) {
+  const out = {};
+  for (const [key, item] of Object.entries(ledger)) {
+    const started = item.deliveries?.length ? Date.parse(item.deliveries[0]) : item.first;
+    const lived = now - Math.max(since, Number.isFinite(started) ? started : since);
+    out[key] = lived > 0 ? { ...item, pausedMs: (item.pausedMs ?? 0) + lived } : item;
+  }
+  return out;
 }
 
 export function markEventsDelivered(ledger, events, now = Date.now()) {
@@ -344,6 +362,12 @@ export function ackSupervisorEvents(state, ids, { by, reason = "", now = Date.no
   });
   if (result.acked.length) state.events.append({ kind: "supervisor.ack", ids: result.acked, by, reason }, now);
   return result;
+}
+
+// A brief that failed on quota left its events undelivered for the whole period: the engine acks them (reason
+// "quiet-period"), so they are neither briefed again nor dead letters. The supervisor checks the live state after the period.
+export function ackQuietPeriod(engine, keys, now = engine.now()) {
+  return keys.length ? ackSupervisorEvents(engineState(engine), keys, { by: "engine", reason: "quiet-period", now }) : { acked: [], already: [] };
 }
 
 // Idle mode: the engine acks every live event (reason "idle") so a later switch to copilot or autopilot starts with no
@@ -437,26 +461,42 @@ export function buildSupervisorPanel(engine, snap, now = engine.now()) {
 // Runs one supervisor event evaluation pass inside the engine: selects events, reconciles leases, escalates stuck
 // items to the maintainer via `sendNotify`, and (in autopilot) queues a one-time verifier re-run for stale-target PRs.
 // Returns { state, fresh, alerts, reverified } to feed into `briefSupervisor`.
-export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now(), enqueueJob = null }) {
+// `quiet` is `{ until, reason }` while the supervisor's provider is out of quota or paused, else null. The period is kept
+// in supervisor.json (`quiet: { since, until, reason }`), so a restart does not lose it.
+export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now(), enqueueJob = null, quiet = null }) {
   const st = engineState(engine);
   // The whole read-modify-write runs under the state lock, so an ack that the CLI wrote earlier is in `old.ledger` and a
   // concurrent ack waits for the lock. Only the notification, which starts a process, runs after the lock.
   const notices = [];
   let result = null;
   st.doc("supervisor").update((cur) => {
-    result = evaluateLocked(engine, st, cur ?? {}, { panel, snap, mode, now, enqueueJob, notices });
+    result = evaluateLocked(engine, st, cur ?? {}, { panel, snap, mode, now, enqueueJob, notices, quietNow: quiet });
     return result.persisted;
   });
   for (const [title, message] of notices) sendNotify(engine.config, title, message);
   return result.value;
 }
 
-function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, notices }) {
+function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, notices, quietNow }) {
   const { quota, out, idleSince } = selectSupervisorEvents(panel, snap, old, now, { mode });
+  // The quiet period: `since` stays while it lasts, `until` follows the reset time. When it ends, each entry's clock moves
+  // by the time it lived through, once, here under the lock.
+  let ledgerIn = ledgerOf(old, now);
+  let quiet = old.quiet ?? null;
+  if (quietNow) {
+    const next = { since: quiet?.since ?? now, until: quietNow.until ?? null, reason: quietNow.reason };
+    if (!quiet) st.events.append({ kind: "supervisor.quiet", phase: "start", until: next.until, reason: next.reason }, now);
+    else if (quiet.until !== next.until || quiet.reason !== next.reason) st.events.append({ kind: "supervisor.quiet", phase: "update", until: next.until, reason: next.reason }, now);
+    quiet = next;
+  } else if (quiet) {
+    ledgerIn = shiftLedger(ledgerIn, quiet.since, now);
+    st.events.append({ kind: "supervisor.quiet", phase: "end", until: quiet.until, reason: quiet.reason, pausedMs: now - quiet.since }, now);
+    quiet = null;
+  }
   // Retirement follows the widest selection, so a copilot tick keeps the entries (and acks) of events only autopilot selects.
   const live = mode === "autopilot" ? null : new Set(selectSupervisorEvents(panel, snap, old, now, { mode: "autopilot" }).out.map((x) => x.key));
   const delivery = deliveryOf(engine.config);
-  const { ledger, due, alerts, dead, retired } = reconcileSupervisorEvents(out, ledgerOf(old, now), now, { live, delivery });
+  const { ledger, due, alerts, dead, retired } = reconcileSupervisorEvents(out, ledgerIn, now, { live, delivery, quiet: Boolean(quiet) });
   for (const r of retired) st.events.append({ kind: "supervisor.retired", key: r.key, eventKind: r.kind }, now);
   const escalated = [];
   if (mode === "autopilot") {
@@ -523,7 +563,7 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
   // Keep `old.quota` on disk until `commitSupervisorDelivery` succeeds when a fresh quota transition is pending, so a
   // busy or quota-paused supervisor agent never loses the transition before it is delivered.
   const hasFreshQuota = fresh.some((x) => x.kind === "quota");
-  const persisted = { quota: hasFreshQuota ? (old.quota ?? { mode: "active", until: 0 }) : quota, idleSince, ledger, reverified };
+  const persisted = { quota: hasFreshQuota ? (old.quota ?? { mode: "active", until: 0 }) : quota, idleSince, ledger, reverified, ...(quiet ? { quiet } : {}) };
   return { persisted, value: { state: { ...persisted, pendingQuota: quota }, fresh, escalated, queuedReverify } };
 }
 

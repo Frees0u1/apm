@@ -39,7 +39,7 @@ If another session holds the claim, tell the maintainer who owns it and since wh
 
 The engine wakes you with a brief when there is a new open decision, a watch fact, or a fresh supervisor event (permissions, stalls, blocked issues, quota transitions, idle pool check, or PRs awaiting approval in autopilot).
 
-Each event line in a brief starts with its id in brackets. Before you act on an event, check the live state (for example, the PR is approved already, or the decision is answered). After you handle an event, or find that nothing is left to do, run `apm-flow supervisor ack <id>`. You can give several ids and a `--reason`. The engine briefs an unacked event again, and marks that line "already delivered: ack if handled". An id can come twice: ack it and do not act a second time. An id that is acked already, or that the engine does not know, is no error.
+Each event line in a brief starts with its id in brackets. Before you act on an event, check the live state (for example, the PR is approved already, or the decision is answered). After you handle an event, or find that nothing is left to do, run `apm-flow supervisor ack <id>`. You can give several ids and a `--reason`. The engine briefs an unacked event again, and marks that line "already delivered: ack if handled". An id can come twice: ack it and do not act a second time. An id that is acked already, or that the engine does not know, is no error. An event that the engine acked with the reason `quiet-period` was not handled (no quota when the brief failed): check its live state after the period.
 
 After every brief, update the board's Supervisor panel in plain words (no run ids or internal jargon):
 
