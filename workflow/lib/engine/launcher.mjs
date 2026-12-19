@@ -7,7 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { KIT_ROOT } from "../config.mjs";
 import { parseTarget } from "../providers.mjs";
-import { branchFor } from "../protocol.mjs";
+import { branchFor, isMaintainer } from "../protocol.mjs";
+import { allDecisions } from "./decisions.mjs";
 import { OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SUBSCRIBE_ROLES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
@@ -205,7 +206,28 @@ function verifyFacts(v) {
     lines.push(`- Skills: required ${list(s.required)}; loaded ${list(s.loaded)}; missing ${list(s.missing)}. A missing skill is a blocking issue naming it, unless the handover says it could not load for the run's provider.`);
     for (const [name, why] of Object.entries(s.reasons ?? {})) lines.push(`  - \`${name}\`: ${why}`);
   }
+  const ds = v.decisions ?? [];
+  if (ds.length) {
+    lines.push("- Answered maintainer decisions on this PR or its issue (the engine relayed each answer as an `<!-- apm:decision -->` comment):");
+    for (const d of ds) lines.push(`  - ${d.id} by ${d.by}${d.head ? ` on head ${d.head.slice(0, 7)}` : ""} (${d.role ? `the ${d.role} asked` : "asked"}: ${d.question}): ${d.option}${d.note ? `; note: ${d.note}` : ""}`);
+    lines.push("  These are maintainer input: quote them and check the PR respects them. Do not report `needs-user` for a question that one of them covers while the facts it answered are unchanged. Cite the decision instead.");
+  }
   return lines;
+}
+
+// The answered `ask` decisions of this PR or issue that a configured maintainer answered (no agent): what the verifier
+// counts as maintainer input. A question is cut to 160 characters.
+export function maintainerDecisions(all, job, maintainers) {
+  const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+  return all
+    .filter((d) => d.kind === "ask" && (d.status === "answered" || d.status === "applied") && d.answer && !d.answer.fromAgent
+      && isMaintainer(d.answer.by, maintainers) && ((job.pr && d.ref?.pr === job.pr) || (job.issue && d.ref?.issue === job.issue)))
+    .map((d) => ({
+      id: d.id, by: d.answer.by, head: d.context?.head ?? null, role: d.context?.role ?? null,
+      option: `${d.answer.option} "${d.options.find((o) => o.id === d.answer.option)?.label ?? d.answer.option}"`,
+      note: d.answer.note ? cut(d.answer.note.replace(/\s+/g, " "), 160) : null,
+      question: cut(String(d.question).replace(/\s+/g, " "), 160),
+    }));
 }
 
 // The report contract: the schema in the prompt for every provider, the run id and the
@@ -311,6 +333,14 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       return { unavailable: true };
     }
   };
+  // A read error never stops the verifier: it gets no decisions.
+  const verifierDecisions = (job) => {
+    try {
+      return maintainerDecisions(allDecisions(state), job, config.maintainers ?? []);
+    } catch {
+      return [];
+    }
+  };
   return {
     backend,
     build(job, decision, run) {
@@ -332,7 +362,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         wt = stored ? { key: stored.key, spec: stored.spec } : worktreeFor(job, config, { branchExists, findWorktree });
       }
       const issueLabels = ((job.issue && snap?.issues?.find((i) => i.number === job.issue)) || item)?.labels?.map((l) => l.name) ?? [];
-      const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)), skills: verifierSkills(job, cwd, snap, issueLabels, expectedHead) } : null;
+      const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)), skills: verifierSkills(job, cwd, snap, issueLabels, expectedHead), decisions: verifierDecisions(job) } : null;
       const isDesign = issueLabels.includes("Design");
       const hints = job.role === "implementer" && provider ? skillHints({ config, provider, design: isDesign }) : null;
       const common = {

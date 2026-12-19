@@ -374,6 +374,36 @@ test("verifier prompt: the engine's facts name the handover range and the review
   assert.doesNotMatch(l.build({ role: "implementer", issue: 12 }, { job: {} }, { run: "i" }).prompt, /Engine facts/);
 });
 
+test("verifier prompt: lists the maintainer-answered ask decisions of the PR, not agent, dismissed or foreign ones", async () => {
+  const { requestDecision, decide, dismissDecisions } = await import("../workflow/lib/engine/decisions.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-verify-dec-"));
+  const st = filesState(dir);
+  const x = "x".repeat(40);
+  const ask = (key, pr, issue, extra = {}) => requestDecision(st, {
+    kind: "ask", key, target: `pr-${pr}-${key}`, ref: { issue, pr }, maintainerOnly: false,
+    question: `Question ${key}?`, options: [{ id: "A", label: "Keep it", effect: "keeps" }, { id: "B", label: "Drop it", effect: "drops" }],
+    context: { role: "verifier", pr, issue, head: x }, ...extra,
+  }).decision.id;
+  const mine = ask("mine", 30, 12);
+  decide(st, mine, "A", { note: "the design stays", by: "maint", maintainers: ["maint"] });
+  const agent = ask("agent", 30, 12);
+  decide(st, agent, "A", { by: "bot", fromAgent: true });
+  const gone = ask("gone", 30, 12);
+  dismissDecisions(st, (d) => d.id === gone, "settled");
+  const other = ask("other", 31, 13);
+  decide(st, other, "A", { by: "maint", maintainers: ["maint"] });
+  const l = createLauncher({ ...config, maintainers: ["maint"] }, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/checkout" });
+  const job = { role: "verifier", issue: 12, pr: 30 };
+  const p = l.build(job, { job }, { run: "v1" }).prompt;
+  assert.match(p, new RegExp(`${mine} by maint on head ${x.slice(0, 7)} \\(the verifier asked: Question mine\\?\\): A "Keep it"; note: the design stays`));
+  assert.match(p, /Do not report `needs-user` for a question that one of them covers/);
+  for (const id of [agent, gone, other]) assert.doesNotMatch(p, new RegExp(`${id} by`));
+  // With no qualifying decision the prompt has no decisions line.
+  const none = fs.mkdtempSync(path.join(os.tmpdir(), "apm-verify-none-"));
+  const q = createLauncher({ ...config, maintainers: ["maint"] }, none, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/checkout" }).build(job, { job }, { run: "v2" }).prompt;
+  assert.doesNotMatch(q, /Answered maintainer decisions/);
+});
+
 test("verifier rolePrompt includes repository-rules-over-non-goals guidance", () => {
   const prompt = rolePrompt({ role: "verifier", issue: 12, pr: 30 }, "run-v", config);
   assert.match(prompt, /independently of plan non-goals/);
