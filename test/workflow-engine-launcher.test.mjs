@@ -274,7 +274,7 @@ test("engine: a queued start is admitted and launched on the next tick, with lab
   assert.equal(run.state, "running");
   assert.match(run.startedBy.cause, /^start:alice@/);
   const agent = backend.byRun(run.run);
-  assert.equal(agent.spec.title, "Verifier");
+  assert.equal(agent.spec.title, "#12/verifier Add export");
   assert.equal(agent.spec.workspaceTitle, "#12 Add export · verifier");
   assert.equal(agent.spec.worktreeKey, null, "a verifier never shares the issue's workspace");
   assert.equal(agent.spec.worktree, null);
