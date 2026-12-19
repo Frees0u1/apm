@@ -59,6 +59,7 @@ import { dropStep } from "./drop.mjs";
 import { askStep, authorizedMaintainer, handbackHold, handedBack, isHandbackCard, postQueuedEvent, settleAsks, stageAcceptStep } from "./asks.mjs";
 import { quotaWaitStep } from "./quota-waits.mjs";
 import { workStep } from "./work.mjs";
+import { verifierFailJob } from "./verifier-loop.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests, noteBypass, reconcileBoundSessions } from "./permissions.mjs";
 export { noteBypass };
@@ -417,11 +418,10 @@ export function route(engine, runs, snap = null, { closedRuns = null, skillsDrif
       else if (rt.next === "verify" && res.pr) jobs.push({ role: "verifier", issue: r.ref?.issue ?? res.issue, pr: res.pr, cause: r.run });
       else if (rt.next === "implementer" && (r.ref?.pr || res.pr) && (r.ref?.issue ?? res.issue)) { // no issue: outside APM, nobody is bound to the PR
         // A verifier fail: a revise event for the issue's bound implementer, about the head the verifier checked.
-        jobs.push({
-          role: "implementer", phase: "revise", issue: r.ref?.issue ?? res.issue, pr: r.ref?.pr ?? res.pr, cause: r.run,
-          head: res.head ?? null, source: "verifier",
-          text: `The verifier failed head ${res.head ? res.head.slice(0, 12) : "(unknown)"}: ${res.summary}. Fix every blocking item and nit in its report on the PR.`,
-        });
+        // Past verifier.failsTolerated fails in a row the maintainer chooses (verifier-loop.mjs): no revise turn until then.
+        const revise = verifierFailJob(engine, r, res, now);
+        if (revise) jobs.push(revise);
+        else next = "decision";
       } else if (rt.next === "retry" && bound) {
         next = closedRuns?.has(r.run) ? "none" : (stallBinding(engine.state, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}${denialsClause(r)}`, now, { run: r.run }), "stall");
       } else if (rt.next === "retry" && r.role !== "reviewer") {

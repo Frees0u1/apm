@@ -12,7 +12,7 @@
 //     provider, model, thinking                                    pinned when the session is first created
 //     worktree, worktreeKey, since, lastHandoverHead, handoverPending, handovers,
 //     inbox: [event], turn: { run, kind, head, events, previousHandoverHead, at } | null,
-//     counts: { turns, revisions, syncMain, ciFix: { <head>: n }, recoveries },
+//     counts: { turns, syncMain, ciFix: { <head>: n }, recoveries },
 //     paused: { by, at, reason } | null (work.mjs: no turn is sent, no slot taken, no recovery counted),
 //     wait: { signal: SIGNALS, target, since, by, why } | null (subscription.mjs; waits.mjs: no turn is
 //                                                                  sent and no slot taken until it holds or a maintainer writes),
@@ -32,9 +32,10 @@ import { SIGNALS, checkedSubscription, subscriptionOf } from "./subscription.mjs
 export const TURN_KINDS = ["implement", "review-fix", "revise", "ci-fix", "sync-main"];
 // A merged turn takes the kind of its most urgent event.
 const PRIORITY = ["sync-main", "ci-fix", "revise", "review-fix", "implement"];
-// Bounded loops (section 11.6): revisions after a verifier fail, CI fixes per head, merge syncs, turns per issue, and
-// automatic recoveries in a row (a turn whose session was lost or could not start is sent again).
-export const LIMITS = { turns: 15, revisions: 3, ciFixPerHead: 3, syncMain: 3, recoveries: 2 };
+// Bounded loops (section 11.6): CI fixes per head, merge syncs, turns per issue, and automatic recoveries in a row (a
+// turn whose session was lost or could not start is sent again). Verifier fails in a row are bounded by a decision card
+// (verifier-loop.mjs), not by a budget here.
+export const LIMITS = { turns: 15, ciFixPerHead: 3, syncMain: 3, recoveries: 2 };
 const SEEN_MAX = 200;
 const HISTORY_MAX = 100;
 
@@ -62,7 +63,7 @@ export function activeBindings(state, runs = []) {
   return listBindings(state).filter((b) => !bindingWaits(b, (run) => runStates.get(run) ?? null));
 }
 
-const emptyCounts = () => ({ turns: 0, revisions: 0, syncMain: 0, ciFix: {}, recoveries: 0 });
+const emptyCounts = () => ({ turns: 0, syncMain: 0, ciFix: {}, recoveries: 0 });
 export const newBinding = (issue, now = Date.now()) => ({
   v: 1, issue, pr: null, agent: null, provider: null, model: null, thinking: null, worktree: null, worktreeKey: null,
   since: new Date(now).toISOString(), lastHandoverHead: null, handovers: 0,
@@ -231,7 +232,6 @@ export function planTurn(b, head) {
 export function overBudget(b, { events, head }) {
   const c = { ...emptyCounts(), ...(b.counts || {}) };
   if (c.turns + 1 > LIMITS.turns) return `turn budget spent (${LIMITS.turns} turns on this issue)`;
-  if (events.some((e) => e.kind === "revise" && e.source === "verifier") && c.revisions + 1 > LIMITS.revisions) return `revision budget spent (${LIMITS.revisions} revisions after a verifier fail)`;
   if (events.some((e) => e.kind === "ci-fix") && (c.ciFix[head ?? "-"] ?? 0) + 1 > LIMITS.ciFixPerHead) return `CI fix budget spent (${LIMITS.ciFixPerHead} fixes for head ${String(head).slice(0, 12)})`;
   if (events.some((e) => e.kind === "sync-main") && c.syncMain + 1 > LIMITS.syncMain) return `merge sync budget spent (${LIMITS.syncMain} syncs with the default branch)`;
   return null;
@@ -253,7 +253,6 @@ function countTurn(counts, events, head, sign) {
   const c = { ...emptyCounts(), ...(counts || {}) };
   const at = head ?? "-";
   c.turns = Math.max(0, c.turns + sign);
-  if (events.some((e) => e.kind === "revise" && e.source === "verifier")) c.revisions = Math.max(0, c.revisions + sign);
   if (events.some((e) => e.kind === "ci-fix")) c.ciFix = { ...c.ciFix, [at]: Math.max(0, (c.ciFix[at] ?? 0) + sign) };
   if (events.some((e) => e.kind === "sync-main")) c.syncMain = Math.max(0, c.syncMain + sign);
   return c;
