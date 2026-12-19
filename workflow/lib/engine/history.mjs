@@ -27,10 +27,11 @@ function sourceOf(state) {
   return { events: (f) => state.events.read(f), runs: () => state.runs.list(), snapshot: () => state.snapshot.get(), range: () => state.range() };
 }
 
-// A run's moves, oldest first: its `run` events, else (its events are past retention) what its record's times say.
-function timelineOf(run, events) {
+// A run's moves, oldest first: its `run` events (`moves`, in log order), else (its events are past retention) what its
+// record's times say.
+function timelineOf(run, moves) {
   // Sorted here too, so a source that lists a legacy file after the day files cannot put an end before its start.
-  const own = events.filter((e) => e.kind === "run" && e.run === run.run).map((e) => ({ at: ms(e.at), to: e.to })).filter((x) => Number.isFinite(x.at)).sort((a, b) => a.at - b.at);
+  const own = moves.map((e) => ({ at: ms(e.at), to: e.to })).filter((x) => Number.isFinite(x.at)).sort((a, b) => a.at - b.at);
   if (own.length) return own;
   const t = run.times ?? {};
   const synth = [["admitted", "queued"], ["starting", "starting"], ["started", "running"], ["ended", ENDED.includes(run.state) ? run.state : "ended"], ["reported", "reported"], ["published", "published"], ["recorded", "recorded"]];
@@ -38,8 +39,8 @@ function timelineOf(run, events) {
 }
 
 // What one run did: when it began, ended and reported (ms, null when it has not), and the state it was in at each move.
-function factsOf(run, events) {
-  const line = timelineOf(run, events);
+function factsOf(run, moves) {
+  const line = timelineOf(run, moves);
   const first = (states) => line.find((x) => states.includes(x.to))?.at ?? null;
   const station = STATION_OF[run.role] ?? null;
   const status = run.result?.status ?? null;
@@ -58,9 +59,17 @@ function factsOf(run, events) {
   };
 }
 
-// Every run's facts, and the issue each PR belongs to (a run of a PR may name only the PR).
+// Every run's facts, and the issue each PR belongs to (a run of a PR may name only the PR). The `run` events are grouped
+// by run in one pass, so the fold is linear in runs plus events (design 10.12.1), not runs times events.
 function foldRuns(source, events) {
-  const facts = source.runs().map((r) => factsOf(r, events)).filter((f) => Number.isFinite(f.start));
+  const moves = new Map();
+  for (const e of events) {
+    if (e.kind !== "run") continue;
+    const own = moves.get(e.run);
+    if (own) own.push(e);
+    else moves.set(e.run, [e]);
+  }
+  const facts = source.runs().map((r) => factsOf(r, moves.get(r.run) ?? [])).filter((f) => Number.isFinite(f.start));
   const issueOfPr = new Map();
   for (const f of facts) if (f.issue && f.pr) issueOfPr.set(f.pr, f.issue);
   for (const e of events) if (e.kind === "merged" && e.issue && e.pr) issueOfPr.set(e.pr, e.issue);
@@ -113,7 +122,20 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
   const out = [];
   const add = (at, kind, f = {}) => out.push({ at: iso(at), kind, issue: f.issue ?? null, pr: f.pr ?? null, role: f.role ?? null, station: f.station ?? null, run: f.run ?? null, outcome: f.outcome ?? null, provider: f.provider ?? null, text: f.text });
   const seen = new Set();
-  for (const f of facts.sort((a, b) => a.start - b.start)) {
+  const sorted = facts.sort((a, b) => a.start - b.start);
+  // The run before each run on its issue: the issue's newest run with a station that started earlier (of several at that
+  // time, the first). One pass, a start time at a time, so a run never counts one that started with it.
+  const newest = new Map();
+  const beforeOf = new Map();
+  for (let i = 0; i < sorted.length;) {
+    let j = i;
+    while (j < sorted.length && sorted[j].start === sorted[i].start) j += 1;
+    const group = sorted.slice(i, j);
+    for (const f of group) if (f.issue) beforeOf.set(f, newest.get(f.issue));
+    for (const f of group.toReversed()) if (f.issue && f.station) newest.set(f.issue, f);
+    i = j;
+  }
+  for (const f of sorted) {
     const r = f.run;
     const base = { issue: f.issue, pr: f.pr, role: r.role, station: f.station, run: r.run, provider: r.provider ?? null };
     add(f.start, "run.start", { ...base, text: `${r.role} started on ${label(f)}` });
@@ -121,7 +143,7 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
       seen.add(`bind:${f.issue}`);
       add(f.start, "bind", { ...base, text: `implementer bound to #${f.issue}` });
     }
-    const before = facts.filter((x) => x.issue && x.issue === f.issue && x.station && x.start < f.start).sort((a, b) => b.start - a.start)[0];
+    const before = beforeOf.get(f);
     if (f.station && before && before.station !== f.station) add(f.start, "handover", { ...base, text: `${before.station} handed #${f.issue} to ${f.station}` });
     if (f.reported !== null) add(f.reported, "verdict", { ...base, outcome: f.outcome, text: `${r.role} ${VERDICT_WORD[f.outcome]} ${label(f)}` });
     if (f.end !== null) add(f.end, "run.end", { ...base, outcome: f.line.at(-1)?.to ?? null, text: `${r.role} ended on ${label(f)}` });
