@@ -174,7 +174,7 @@ A pending request marks the run `waiting` with `waitReason: "permission"` and qu
 | `github.quota` | the GitHub GraphQL budget is low, or the engine backs off after a rate limit (warning) |
 | `orphans` | an agent or worktree that APM made has no owner (warning; fix: `apm-flow cleanup --orphans`) |
 | `engine` | `engine.json` is stale (Paseo does not restart a crashed plugin); a warning when the engine never ticked |
-| `engine.version` | `engine.json` `cliVersion` differs from the on-disk CLI `VERSION` or `skillsDrift` is non-empty (fix: `paseo plugin reload apm`); merged live into the panel's `preflight.failed` |
+| `engine.version` | `engine.json` (`cliVersion`, `commit`, `contract`) judged against the on-disk CLI by `compat` (#1084): another kit contract is an error, and a non-empty `skillsDrift` is an error whose fix is `apm-flow skills update`; another build of the same contract is a warning. The fix depends on `engine.json` `root`: this CLI's package means the next tick runs this CLI (then `paseo plugin reload apm` if it stays, with that command); another package means the engine host ticks with the plugin's own copy (install `apm-flow` globally, or `paseo plugin update apm --yes`; no command). An `engine.json` without a contract is an error unless it is the same build. Merged live into the panel's `preflight.failed` |
 
 `apm-flow doctor` also runs `provider.capabilities` (`providerCapabilitiesCheck`, exported by `workflow/lib/preflight.mjs`): a warning when a participating provider has a capability gap, so only the broker enforces it. `preflightChecks()` does not run it, so `preflight.json` never holds it.
 

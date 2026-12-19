@@ -400,7 +400,9 @@ test("engine host: logs deduplicated version and skills drift on startup and tic
   await clock.advance(0);
   assert.equal(logs.filter((l) => /engine host: version drift/.test(l)).length, 1);
   assert.equal(logs.filter((l) => /engine acme\/widgets: version drift/.test(l)).length, 1);
-  assert.ok(logs.every((l) => /paseo plugin reload apm/.test(l)));
+  // The plugin's loaded code against its own disk asks for a reload; a tick's skills drift names its fix in the detail.
+  assert.ok(logs.find((l) => /engine host: version drift/.test(l))?.includes("paseo plugin reload apm"));
+  assert.match(logs.find((l) => /engine acme\/widgets: version drift/.test(l)) ?? "", /skills drift: agy/);
 
   // Second tick with the same drift is deduplicated.
   await clock.advance(30_000);
@@ -414,7 +416,7 @@ test("engine host: logs deduplicated version and skills drift on startup and tic
     tick: async () => {
       if (mode === "throw") throw new Error("boom");
       if (mode === "skipped") return { skipped: "lease", errors: [] };
-      return { errors: [], health: { intervalSeconds: 30, cliVersion: "0.7.0" } };
+      return { errors: [], health: { intervalSeconds: 30, cliVersion: "0.7.0", skillsDrift: ["agy: built for 0.7.1, CLI is 0.7.0"] } };
     },
     expectedVersion: () => "0.7.1",
     log: (m) => logs.push(m),
@@ -435,8 +437,9 @@ test("engine host: logs deduplicated version and skills drift on startup and tic
   assert.equal(host2Logs.filter((l) => /version drift cleared/.test(l)).length, 0);
   void host2.stop();
 
+  // The tick runs the engine's CLI (the global one), so a version other than the plugin's is no drift by itself.
   // Clearing drift logs once.
-  health = { intervalSeconds: 30, cliVersion: "0.7.1" };
+  health = { intervalSeconds: 30, cliVersion: "0.6.9" };
   await clock.advance(30_000);
   assert.equal(logs.filter((l) => /version drift cleared/.test(l)).length, 1);
 

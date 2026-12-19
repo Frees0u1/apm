@@ -1,6 +1,9 @@
 {
   "name": "apm",
   "private": true,
+  "apm": {
+    "engineHost": 1
+  },
   "version": "0.7.1",
   "files": [
     "paseo-plugin.json",
