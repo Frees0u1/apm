@@ -6,7 +6,7 @@ import YAML from "yaml";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { prLabel } from "../workflow/lib/ops.mjs";
 import { reportComment } from "../workflow/lib/report.mjs";
-import { describeVerdict, sweepVerdicts, syncVerdict, verdictEdits, verdictFor, VERDICT_LABELS } from "../workflow/lib/verdict.mjs";
+import { describeVerdict, sweepVerdicts, syncVerdict, verdictEdits, verdictFor, verifiedFor, VERDICT_LABELS } from "../workflow/lib/verdict.mjs";
 
 const OLD = "1".repeat(40);
 const NEW = "2".repeat(40);
@@ -40,9 +40,13 @@ test("verdict: the newest trusted verifier report for exactly the current head d
   // needs-user on the head clears it; failed (could not finish) is no verdict and leaves the earlier one.
   assert.equal(verdictFor([bot(report("pass", NEW), "2026-12-05T10:00:00Z"), bot(report("needs-user", NEW), "2026-12-05T11:00:00Z")], NEW, config), null);
   assert.equal(verdictFor([bot(report("pass", NEW), "2026-12-05T10:00:00Z"), bot(report("failed", NEW), "2026-12-05T11:00:00Z")], NEW, config), "pass");
-  // A needs-user without a head cannot be pinned, so it clears (it never sets one); a later verdict on the head wins.
-  assert.equal(verdictFor([bot(report("fail", NEW), "2026-12-05T10:00:00Z"), bot(report("needs-user", null), "2026-12-05T11:00:00Z")], NEW, config), null);
+  // A legacy needs-user without a head counts for no head: it neither clears nor holds a verdict on any head.
+  assert.equal(verdictFor([bot(report("fail", NEW), "2026-12-05T10:00:00Z"), bot(report("needs-user", null), "2026-12-05T11:00:00Z")], NEW, config), "fail");
   assert.equal(verdictFor([bot(report("needs-user", null), "2026-12-05T10:00:00Z"), bot(report("fail", NEW), "2026-12-05T11:00:00Z")], NEW, config), "fail");
+  assert.equal(verifiedFor([bot(report("needs-user", null), "2026-12-05T10:00:00Z")], NEW, config), null);
+  // A needs-user holds only the head it names: after a push the new head has no verdict.
+  assert.equal(verifiedFor([bot(report("needs-user", OLD), "2026-12-05T10:00:00Z")], OLD, config), "needs-user");
+  assert.equal(verifiedFor([bot(report("needs-user", OLD), "2026-12-05T10:00:00Z")], NEW, config), null);
   // A maintainer may post it too (identity human); a stranger, another bot, a report without a head or the marker may not.
   assert.equal(verdictFor([{ body: report("fail", NEW), at: "2026-12-05T10:00:00Z", login: "Alice", bot: false }], NEW, config), "fail");
   assert.equal(verdictFor([{ body: report("fail", NEW), at: "2026-12-05T10:00:00Z", login: "mallory", bot: false }], NEW, config), null);

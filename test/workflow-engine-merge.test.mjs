@@ -1608,3 +1608,72 @@ test("merge queue (#1092): an Approve anyway on the head is its approval, so the
   const q = mergeQueue(engine, snapOf([failed]), { paused: "freeze" });
   assert.deepEqual(q.prs.map((e) => [e.pr, e.stage, e.approvedBy, e.approvedHead]), [[30, "held", "alice", H]]);
 });
+
+// A verifier's needs-user holds only the head it names, and a question the maintainer answered waits for the verifier.
+const askReport = (head, run, at = "2026-12-06T09:30:00Z") => ({
+  body: `<!-- apm:report -->\n\`\`\`apm-report\n${JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "which?", summary: "s", run, ...(head ? { head } : {}) })}\n\`\`\``,
+  at, login: "alice", bot: false,
+});
+
+test("merge gate (#1254): a headless needs-user holds no head, and a verifier starts on the pushed head", (t) => {
+  const NOW = Date.parse("2026-12-06T10:05:00Z");
+  const headless = askReport(null, "r1");
+  const onY = prOf({ headRefOid: H2, reviewItems: [approve(H2)], comments: [headless] });
+  const gate = (pr, extra = {}) => mergeGate(pr, { config, snap: snapOf([pr]), items: pr.comments, now: NOW, ...extra });
+  // (a) a headless question, then a push: no needs-user hold on the new head.
+  assert.equal(gate(onY).ok, true);
+  const { engine } = engineFor(t, fakeGh());
+  const unapproved = prOf({ headRefOid: H2, reviewItems: [], comments: [headless] });
+  assert.equal(mergeQueue(engine, snapOf([unapproved])).holds[0].code, "no-verdict");
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([unapproved]), []).map((j) => [j.role, j.pr, j.cause]), [["verifier", 30, "pending-review"]]);
+  // (b) a question answered on X, a pass on X, then a push to Y: no hold on Y.
+  const answered = [askReport(H, "r2", "2026-12-06T09:20:00Z"), report("pass", H, "2026-12-06T09:40:00Z")];
+  assert.equal(gate(prOf({ headRefOid: H2, reviewItems: [approve(H2)], comments: answered })).ok, true);
+  // (c) the engine's sync of X to Y carries the pass over; a headless question does not hide it.
+  const sync = { approval: { by: "alice", sha: H, at: "2026-12-06T10:00:00Z" }, verdict: "pass" };
+  const synced = gate(prOf({ headRefOid: H2, reviewItems: [], comments: [headless, report("pass", H)] }), { sync });
+  assert.deepEqual([synced.ok, synced.verdict], [true, "pass"]);
+  // A question that names the head still holds it.
+  assert.equal(gate(prOf({ comments: [askReport(H, "r3")] })).code, "verifier-needs-user");
+});
+
+test("merge gate (#1254): a needs-user whose card is answered waits for the verifier and asks nobody again", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const comments = [askReport(H, "r4")];
+  const open = requestDecision(engine.state, {
+    kind: "ask", key: "ask:r4", target: "pr-30", ref: { issue: 12, pr: 30 }, run: "r4", maintainerOnly: true, question: "which?",
+    options: [{ id: "A", label: "A", effect: "e" }, { id: "B", label: "B", effect: "e" }], context: { role: "verifier", run: "r4", issue: 12, pr: 30, head: H },
+  }, Date.parse("2026-12-06T09:31:00Z")).decision;
+  const entryOf = (pr) => judge(engine, snapOf([pr])).prs[0];
+  // Card open: the maintainer is asked, approved or not.
+  assert.deepEqual([entryOf(prOf({ comments })).code, entryOf(prOf({ comments })).needsYou], ["verifier-needs-user", true]);
+  assert.equal(entryOf(prOf({ comments, reviewItems: [] })).code, "verifier-needs-user");
+  decide(engine.state, open.id, "A", { by: "alice", maintainers: ["alice"], now: Date.parse("2026-12-06T09:40:00Z") });
+  // Card answered: the verifier runs again; the PR waits for it, does not need the maintainer, and does not merge.
+  const approved = entryOf(prOf({ comments }));
+  assert.deepEqual([approved.code, approved.needsYou, approved.stage], ["verifier-running", false, "waiting"]);
+  const unapproved = entryOf(prOf({ comments, reviewItems: [] }));
+  assert.deepEqual([unapproved.code, unapproved.needsYou], ["verifier-running", false]);
+  const settled = mergeGate(prOf({ comments }), { config, snap: snapOf([prOf({ comments })]), items: comments, askSettled: (run) => run === "r4" });
+  assert.deepEqual([settled.ok, settled.code, settled.wait], [false, "verifier-running", true]);
+  // Delivery starts a verifier for it when none runs.
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([prOf({ comments, reviewItems: [] })]), []).map((j) => j.role), ["verifier"]);
+});
+
+test("merge gate: a legacy headless question with an open card still holds; a card answered Give up starts no verifier", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const comments = [askReport(null, "r5")];
+  const card = requestDecision(engine.state, {
+    kind: "ask", key: "ask:r5", target: "pr-30", ref: { issue: 12, pr: 30 }, run: "r5", maintainerOnly: true, question: "which?",
+    options: [{ id: "A", label: "A", effect: "e" }, { id: "drop", label: "Give up", effect: "e" }], context: { role: "verifier", run: "r5", issue: 12, pr: 30, head: null },
+  }, Date.parse("2026-12-06T09:31:00Z")).decision;
+  const entry = (pr) => judge(engine, snapOf([pr])).prs[0];
+  // Approved head, open legacy card: the PR does not merge and the maintainer is asked.
+  assert.deepEqual([entry(prOf({ comments })).code, entry(prOf({ comments })).needsYou], ["verifier-needs-user", true]);
+  assert.equal(entry(prOf({ comments, reviewItems: [] })).code, "verifier-needs-user");
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([prOf({ comments, reviewItems: [] })]), []), []);
+  // Answered Give up: the PR is being dropped, so no verifier starts for it.
+  decide(engine.state, card.id, "drop", { by: "alice", maintainers: ["alice"], now: Date.parse("2026-12-06T09:40:00Z") });
+  const dropped = [askReport(H, "r5")];
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([prOf({ comments: dropped, reviewItems: [] })]), []), []);
+});

@@ -117,7 +117,7 @@ test("launcher: Codex's schema is the role's flat envelope; a bare JSON answer i
     assert.ok(o.required.includes("subscribe"), role);
   }
   assert.equal(codexOutputSchema({ role: "implementer", issue: 1 }, "r").properties.subscribe, undefined);
-  const bare = JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which?", summary: "s", run: "run-2", head: null, options: null, recommend: null });
+  const bare = JSON.stringify({ v: 1, role: "verifier", issue: 12, pr: 30, status: "needs-user", next: "maintainer", needs: "Which?", summary: "s", run: "run-2", head: "a".repeat(40), options: null, recommend: null });
   assert.equal(extractReport(bare, { lenient: true }).report.status, "needs-user");
   assert.equal(extractReport(bare).report, null); // strict readers still want the block
 });
@@ -214,8 +214,8 @@ test("the prompt hashes ignore task content and differ between the arms (AC-2)",
 
 test("skillPreflight off keeps the prompt hashes and experimentVersion at their pre-switch values", () => {
   // Literals taken from main before the switch existed (the experiment's freeze rule). They moved once when the report
-  // schema in the prompt gained option pros/cons and recommendWhy; the switch itself still changes nothing.
-  const PINNED = { template: "d6422b18bf4a97ee", layout: "d6422b18bf4a97ee", preflightTemplate: "a0e75eafb40c3a1c", preflight: "7d0cffa9d3f6cd77" };
+  // schema in the prompt gained option pros/cons and recommendWhy, and once more when a verifier's needs-user began to require head; the switch itself still changes nothing.
+  const PINNED = { template: "1e1a2617b92443cb", layout: "1e1a2617b92443cb", preflightTemplate: "92b3e78cbf9373fd", preflight: "7d0cffa9d3f6cd77" };
   const got = {
     template: promptHashes(config).template, layout: promptHashes(config).layout,
     preflightTemplate: promptHashes(config, { handoverPreflight: true }).template,

@@ -38,7 +38,7 @@ The engine gives the verifier the handover range, the reviewer count and the ans
 - A push clears it: `apm-flow pr-label` (after every push) and `apm-flow verdict <pr>` clear it. `apm-flow verdict` with no PR re-syncs every open PR carrying a verdict label to catch out-of-band pushes.
 - A late report for an older head never sets a verdict label.
 - If a verifier `pass` (or moved-head `failed` report) has disagreeing admission target head, reported head, and live PR head, the engine does not publish `Verdict:Pass`. It refreshes the snapshot, schedules at most one eligible re-verification for the current head, and surfaces a persistent mismatch as an explicit stall (`verifier-mismatch:pr-<pr>`).
-- A verifier `needs-user`, or a report without `head`, sets neither label.
+- A verifier `needs-user` sets neither label. Every verifier report carries `head`, and a report counts only for that head. A `needs-user` question holds only its own head. After the maintainer answers it, the PR waits for the new verifier run and does not ask again.
 - A draft PR has neither label, and a design draft's verdict no longer counts once the draft is accepted.
 
 To turn off verdict labels, remove both labels from `labels` in `.github/apm.example.yml`. The board then shows no shield and places PRs without verdicts ([board.md](board.md)); existing labels on GitHub stay until you delete them.
