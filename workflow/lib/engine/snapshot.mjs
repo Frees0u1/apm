@@ -251,10 +251,8 @@ export function recordClosed(where, prev, snap) {
   if (!closed.length) return [];
   const { events } = stateOf(where);
   const log = events.read({});
-  const seen = new Set(log.filter((e) => e.kind === "issue.closed").map((e) => e.issue));
   const out = [];
   for (const i of closed) {
-    if (seen.has(i.number)) continue;
     const merged = log.findLast((e) => e.kind === "merged" && e.issue === i.number);
     const event = { kind: "issue.closed", repo: snap.repo ?? null, issue: i.number, title: i.title ?? null, pr: merged?.pr ?? null };
     events.append(event, Date.parse(snap.at));

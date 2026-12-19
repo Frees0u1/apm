@@ -288,6 +288,18 @@ test("lineAt: an issue.closed event ships the crate from its time on, not before
   assert.ok(lineEvents(state).events.some((e) => e.kind === "close" && e.issue === 9 && e.text === "#9 closed"));
 });
 
+test("lineAt: an issue reopened after its close waits on you again while it is open (#1119)", () => {
+  const state = closedWithoutMerge();
+  state.events.append({ kind: "issue.closed", issue: 9, title: "Nine", pr: null }, min(5));
+  state.snapshot.set(snapOf("o/r", [9], min(100)));
+  const crate = stationsOf(lineAt(state, iso(min(200))), 9);
+  assert.equal(crate.station, "merge");
+  assert.equal(crate.waitsOnYou, true);
+  state.events.append({ kind: "issue.closed", issue: 9, title: "Nine", pr: null }, min(150));
+  state.snapshot.set(snapOf("o/r", [], min(160)));
+  assert.equal(stationsOf(lineAt(state, iso(min(200))), 9).station, "shipped");
+});
+
 test("lineAt: a live run on a shipped issue keeps its lane, and its robot opens its Paseo agent (#1119)", () => {
   const state = closedWithoutMerge();
   state.events.append({ kind: "issue.closed", issue: 9, title: "Nine", pr: null }, min(30));
@@ -307,6 +319,8 @@ test("recordClosed: one issue.closed per issue that left the open set; none with
   assert.deepEqual(recordClosed(state, snapOf("o/x", [1], min(10)), snapOf("o/r", [], min(20))), []);
   const made = recordClosed(state, prev, snapOf("o/r", [3], min(20)));
   assert.deepEqual(made.map((e) => [e.issue, e.pr]), [[1, null], [2, 12]]);
-  assert.deepEqual(recordClosed(state, prev, snapOf("o/r", [3], min(21))), []);
-  assert.equal(state.events.read({ kind: "issue.closed" }).length, 2);
+  assert.deepEqual(recordClosed(state, snapOf("o/r", [3], min(20)), snapOf("o/r", [3], min(21))), []);
+  // A reopened issue that closes again is recorded again.
+  assert.equal(recordClosed(state, snapOf("o/r", [1, 3], min(30)), snapOf("o/r", [3], min(31))).length, 1);
+  assert.equal(state.events.read({ kind: "issue.closed" }).length, 3);
 });

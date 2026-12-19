@@ -5,8 +5,8 @@
 // (memoryState, or a files state) or `readOnlyState(dir)` (state/files.mjs), which also folds and migrates nothing.
 //
 // Sources: the `run` transition events and the run records (when a run began, ended and reported, its role, its
-// provider and its report), `run.suspended` and `run.resumed` (quota waits), `merged` (merges) and the config store's
-// `runtime.add` and `runtime.remove` entries of kind hold (holds). Only the history `state.keepDays` keeps is there;
+// provider and its report), `run.suspended` and `run.resumed` (quota waits), `merged` (merges), `issue.closed` (closes) and the
+// config store's `runtime.add` and `runtime.remove` entries of kind hold (holds). Only the history `state.keepDays` keeps is there;
 // a time before its first day answers `truncated: true`.
 import { providerFor } from "../providers/index.mjs";
 
@@ -158,7 +158,8 @@ function restStation(trail) {
 
 // The line at time `t` (ISO or ms): `LineData` of client/agents-line.ts plus `at`, `range` and `truncated`. One crate per
 // issue with work at or before `t`. Its station is where its live run works; with no live run, the next station after its
-// last stamp (a fail stamp sends it back to implement); a merged one is shipped. Its trail holds the stamps at or before
+// last stamp (a fail stamp sends it back to implement); a merged or closed one is shipped (`merged`, `issue.closed`, or the
+// last activity of an issue the snapshot no longer lists as open). Its trail holds the stamps at or before
 // `t`, so a verifier fail followed by a new implementer run reads as a hand-back.
 export function lineAt(state, t) {
   const at = ms(t);
@@ -171,16 +172,18 @@ export function lineAt(state, t) {
   const titles = new Map([...(snap.issues ?? []), ...(snap.prs ?? [])].map((x) => [x.number, x.title]));
   const facts = all.filter((f) => f.start <= at);
   const live = (f) => f.stateAt(at) !== null && (LIVE.includes(f.stateAt(at)) || f.stateAt(at) === "suspended");
-  // A crate ships at its first `merged` or `issue.closed` event at or before `t`. An issue with neither event that is not
-  // open now (the snapshot holds the open issues) shipped at its last recorded activity. Without a snapshot nothing ships
-  // by that rule.
+  // A crate ships at its newest `merged` or `issue.closed` event at or before `t`. An issue that is open now (the snapshot
+  // holds the open issues) ignores the events older than its newest run at `t`: it was reopened, or the merged PR did not
+  // close it, and its work went on. An issue with neither event that is not open now shipped at its last recorded
+  // activity. Without a snapshot nothing ships by that rule.
   const closed = full.filter((e) => e.kind === "issue.closed" && ms(e.at) <= at);
   const shipEvents = [...merged, ...closed];
   const everShipped = new Set(full.filter((e) => e.kind === "issue.closed" || e.kind === "merged").map((e) => e.issue ?? issueOfPr.get(e.pr)).filter(Boolean));
   const openNow = Array.isArray(snap.issues) ? new Set(snap.issues.map((i) => i.number)) : null;
   const lastActivity = (issue) => Math.max(...all.filter((f) => f.issue === issue).flatMap((f) => [f.start, f.end, f.reported]).filter((x) => Number.isFinite(x)));
   const shipTime = (issue) => {
-    const own = shipEvents.filter((e) => e.issue === issue).map((e) => ms(e.at));
+    const newestRun = openNow?.has(issue) ? Math.max(-Infinity, ...facts.filter((f) => f.issue === issue).map((f) => f.start)) : -Infinity;
+    const own = shipEvents.filter((e) => e.issue === issue).map((e) => ms(e.at)).filter((x) => x >= newestRun);
     if (own.length) return Math.max(...own);
     if (openNow && !openNow.has(issue) && !everShipped.has(issue)) {
       const last = lastActivity(issue);
