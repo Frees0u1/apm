@@ -23,20 +23,29 @@ export const isTransientStartError = (error) => TRANSIENT_START.test(String(erro
 // The one place a start error is handled (launch, createAgent, reconcile). A connection error keeps the run `starting`
 // with its start intent and sets `retryAt`; reconcile retries after the host answered. After `engine.startRetry.count`
 // retries the run fails with every error in its note, and the route opens one stalled card. Other errors fail at once.
-export function startFailure(engine, run, error, at) {
+// `created` marks an error from backend.create: Paseo may have made the agent anyway (a lost reply). After the last
+// try such a run stays `starting` with `startSettling`; reconcile adopts a listed agent or fails the run (failSettled)
+// once the host answered and shows none, so a failed run never leaves a live agent behind.
+export function startFailure(engine, run, error, at, { created = false } = {}) {
   const message = String(error?.message ?? error).split("\n")[0];
   const current = readRun(engineState(engine), run.run) ?? run;
   const { count = 2, delaysSeconds = [30, 120] } = engine.config?.engine?.startRetry ?? {};
   const tries = [...(current.startRetries ?? []), { at, error: message }];
   if (!current.startIntent || !isTransientStartError(error)) return transition(engineState(engine), run.run, "failed", { note: `start failed: ${message}` }, at);
-  if (tries.length > count) {
-    if (tries.length === 1) return transition(engineState(engine), run.run, "failed", { note: `start failed: ${message}` }, at);
-    const all = tries.map((t, i) => `${i + 1}) ${t.error}`).join(" ");
-    return transition(engineState(engine), run.run, "failed", { startRetries: tries, retryAt: null, note: `start failed after ${tries.length} tries: ${all}` }, at);
-  }
   const delay = (delaysSeconds[tries.length - 1] ?? delaysSeconds[delaysSeconds.length - 1] ?? 0) * 1000;
-  return updateRun(engineState(engine), run.run, { startRetries: tries, retryAt: at + delay, note: `waiting: start retry ${tries.length} of ${count} after: ${message}` }, at);
+  if (tries.length <= count) {
+    return updateRun(engineState(engine), run.run, { startRetries: tries, retryAt: at + delay, note: `waiting: start retry ${tries.length} of ${count} after: ${message}` }, at);
+  }
+  if (created) {
+    return updateRun(engineState(engine), run.run, { startRetries: tries, retryAt: at + delay, startSettling: true, note: `waiting: confirming that no agent was created after: ${message}` }, at);
+  }
+  return transition(engineState(engine), run.run, "failed", { startRetries: tries, retryAt: null, note: startFailedNote(tries) }, at);
 }
+
+const startFailedNote = (tries) => (tries.length === 1 ? `start failed: ${tries[0].error}` : `start failed after ${tries.length} tries: ${tries.map((t, i) => `${i + 1}) ${t.error}`).join(" ")}`);
+
+// Reconcile found no agent under a settling run's label after the host answered: the last create did not succeed.
+export const failSettled = (engine, run, at) => transition(engineState(engine), run.run, "failed", { retryAt: null, startSettling: false, note: startFailedNote(run.startRetries ?? []) }, at);
 
 // Starts one admitted job on the launcher's backend. Returns the run. An implementer job is a turn of the issue's bound
 // session (launchTurn).
@@ -185,7 +194,7 @@ export async function createAgent(engine, run, backend, built) {
       return updateRun(engineState(engine), run.run, { note: "waiting: GitHub rate limited" }, at);
     }
     // A transport failure cannot tell us whether Create succeeded. Reuse its idempotency key on a later tick.
-    return startFailure(engine, run, error, at);
+    return startFailure(engine, run, error, at, { created: true });
   }
   if (!hasHandle({ ...handle, kind: backend.kind })) {
     return transition(engineState(engine), run.run, "failed", { note: "start failed: backend returned no agent handle" }, engine.now());

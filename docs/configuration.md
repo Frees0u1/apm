@@ -14,7 +14,7 @@ Run `apm-flow config` to print the effective result. `apm-flow init` creates the
 This repository's `verification` list has four entries:
 
 - `screenshots` (`client/**`): before and after screenshots (`npm run screenshots`).
-- `engine-trace` (`workflow/lib/engine/**`, `workflow/lib/broker.mjs`): engine run trace and diff (`npm run trace -- --ref origin/main --out .apm/tmp/trace`).
+- `engine-trace` (`workflow/lib/engine/**`, `workflow/lib/broker*.mjs`): engine run trace and diff (`npm run trace -- --ref origin/main --out .apm/tmp/trace`).
 - `policy-diff` (`workflow/lib/permissions.mjs`, `workflow/lib/policy.mjs`, `workflow/lib/rules.mjs`, `workflow/lib/providers/**`): compiled permission policy diff across every role and provider (`npm run policy-diff -- --ref origin/main --out .apm/tmp/policy`, writing `policy.diff`).
 - `state-chart` (`workflow/spec/states.md`, `shared/contracts.ts`, `workflow/lib/lifecycle.mjs`): regenerated lifecycle chart (`npm run state-chart`).
 
