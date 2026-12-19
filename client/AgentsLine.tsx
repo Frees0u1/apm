@@ -63,22 +63,28 @@ type LineProps = { data: LineData | null; loading: boolean; error: string | null
 export function AgentsLine(p: LineProps) {
   const ui = useUi();
   const factory = useMemo(() => ({ ...ui, c: FACTORY_C, base: FACTORY_C }), [ui]);
-  return (
-    <UiContext.Provider value={factory}>
-      <Line {...p} />
-    </UiContext.Provider>
-  );
-}
-
-function Line(p: LineProps) {
-  const { compact, reduceMotion } = useUi();
-  const [width, setWidth] = useState(0);
   const live = p.replay.live;
-  // A robot or a crate opens the task brief (docs/design.md 10); the floor memoizes on these two, so they change only with the runs feed.
+  // A robot or a crate opens the task brief (docs/design.md 10). The sheet is the host's, not the factory's, so it sits
+  // outside the line's theme. The floor memoizes on the two openers, so they change only with the runs feed.
   const [target, setTarget] = useState<BriefTarget | null>(null);
   const runs = p.brief.runs;
   const onRobot = useCallback((a: CardAgent, c: Crate | null) => setTarget(robotBrief(a, c?.issue ?? null, c ? `#${c.issue} ${c.title}` : agentWho(a, "the repository"), runs)), [runs]);
   const onCrate = useCallback((c: Crate) => setTarget(crateBrief(c, runs)), [runs]);
+  return (
+    <>
+      <UiContext.Provider value={factory}>
+        <Line {...p} onRobot={onRobot} onCrate={onCrate} />
+      </UiContext.Provider>
+      <TaskBrief repo={p.brief.repo} target={target} readOnly={!live} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={live ? p.openAgent : undefined} onClose={() => setTarget(null)} />
+    </>
+  );
+}
+
+function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void }) {
+  const { compact, reduceMotion } = useUi();
+  const [width, setWidth] = useState(0);
+  const live = p.replay.live;
+  const { onRobot, onCrate } = p;
   const atEvent = p.replay.events[eventAt(p.replay.events, p.replay.at)];
   const running = !!p.data?.engine.running && !p.loading;
   // The one ambient loop of the tab: the belts' slats run down while the engine runs, and stand still when it pauses.
@@ -109,7 +115,6 @@ function Line(p: LineProps) {
         </View>
       </ScrollView>
       <ReplayBar {...p.replay} />
-      <TaskBrief repo={p.brief.repo} target={target} readOnly={!live} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={live ? p.openAgent : undefined} onClose={() => setTarget(null)} />
     </View>
   );
 }
