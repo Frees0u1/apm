@@ -14,7 +14,7 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import { openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { clearStall, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { requestDrop } from "../workflow/lib/engine/drop.mjs";
-import { enqueueJobs } from "../workflow/lib/engine/tick.mjs";
+import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
 import { planItem } from "./plan-helper.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 

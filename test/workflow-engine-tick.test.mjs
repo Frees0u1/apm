@@ -30,7 +30,8 @@ import { PLAN, planItem } from "./plan-helper.mjs";
 import { releaseLease } from "../workflow/lib/engine/lease.mjs";
 import { endQuiesce, quiesced, quiescedTick, startQuiesce } from "../workflow/lib/engine/quiesce.mjs";
 import { engineStateDirs, leaseFree, quiesceCommand, waitLeaseFree } from "../workflow/lib/quiesce-cli.mjs";
-import { acquireLease, conflictEvents, engineStale, enqueueJobs, GONE_GRACE_MS, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
+import { acquireLease, conflictEvents, engineStale, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
+import { enqueueJobs, GONE_GRACE_MS } from "../workflow/lib/engine/queue.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -641,7 +642,7 @@ test("tick: a Working issue without a run takes no slot; it is adopted as a lost
 });
 
 test("closed work: a live verifier on a merged PR is stopped after the grace, releasing its workspace (live acceptance)", async () => {
-  const { stopClosedWork } = await import("../workflow/lib/engine/tick.mjs");
+  const { stopClosedWork } = await import("../workflow/lib/engine/work-stops.mjs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-gone-"));
   let clock = Date.parse("2026-12-06T14:44:00Z");
   const archived = [];
@@ -681,7 +682,7 @@ test("closed work: a live verifier on a merged PR is stopped after the grace, re
 });
 
 test("closed work: GitHub saying closed stops a run and retires a binding at once; open or a failed read keeps the grace", async () => {
-  const { stopClosedWork } = await import("../workflow/lib/engine/tick.mjs");
+  const { stopClosedWork } = await import("../workflow/lib/engine/work-stops.mjs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-gone-"));
   const clock = Date.parse("2026-12-06T14:44:00Z");
   const answers = new Map();
@@ -2976,7 +2977,7 @@ test("same reviewer cause launched twice in one tick and across two ticks create
   // Across two ticks: first run is in `starting` with no `review` field yet and no agent handle.
   const starting = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 296, pr: 729, role: "reviewer", provider: "claude", startedBy: { kind: "engine", cause: "review:pr-729:0:0" }, run: "rv-starting" }, engine.now()), engine.now());
   runs.transition(dir, starting.run, "starting", {}, engine.now());
-  const { fill } = await import("../workflow/lib/engine/tick.mjs");
+  const { fill } = await import("../workflow/lib/engine/queue.mjs");
   const out = await fill(engine, [jobA, jobB], null);
   assert.equal(out.started.length, 0, "second tick starts no duplicate while first run is in starting without review/handle");
   assert.equal(runs.listRuns(dir, { role: "reviewer", pr: 729 }).length, 1);
@@ -2989,7 +2990,8 @@ test("a starting run whose backend.create returns no agent handle fails with a r
   const origCreate = mem.create.bind(mem);
   mem.create = async () => ({ cwd: dir }); // no agentId
 
-  const { fill, reconcile } = await import("../workflow/lib/engine/tick.mjs");
+  const { reconcile } = await import("../workflow/lib/engine/tick.mjs");
+  const { fill } = await import("../workflow/lib/engine/queue.mjs");
   const out = await fill(engine, [job], null);
   assert.equal(out.started.length, 1);
   const r1 = runs.readRun(dir, out.started[0].run);
@@ -4041,7 +4043,7 @@ test("no card opens when no other provider of the role has quota", async (t) => 
 
 test("run.created carries why for a balancer pick and none for a plain first choice (#838 AC-5)", async (t) => {
   const { dir, engine } = setup(t, { issues: [], prs: [] });
-  const { fill } = await import("../workflow/lib/engine/tick.mjs");
+  const { fill } = await import("../workflow/lib/engine/queue.mjs");
   engine.config = { ...config, balancer: { enabled: true, loadWeight: 10, unknownHeadroom: 50 }, dispatch: { ...config.dispatch, providers: ["claude", "codex"], roles: { verifier: ["claude", "codex"] }, capacity: { verifier: 2 } } };
   const out = await fill(engine, [{ role: "verifier", issue: 296, pr: 729, cause: "verify:pr-729", attempt: 1 }], null);
   assert.equal(out.started.length, 1);

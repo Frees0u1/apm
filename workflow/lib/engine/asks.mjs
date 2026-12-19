@@ -22,7 +22,7 @@ import { signalOpts } from "../status.mjs";
 import { allDecisions, dismissDecisions, markApplied, markLifted, markStep, openDecisions, recommend, reopenDecision, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
 import { requestWork } from "./work.mjs";
-import { enqueueJobs } from "./tick.mjs";
+import { enqueueJobs } from "./queue.mjs";
 import { approvalOf, editMerge, issueNumberOf, mergerOf } from "./merge.mjs";
 import { postEvent, readBinding, setWait } from "./implementers.mjs";
 import { subscriptionText } from "./subscription.mjs";

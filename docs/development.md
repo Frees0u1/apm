@@ -54,7 +54,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 ### Ratchets
 
 - **Suppression ratchet (`eslint-suppressions.json`)**: ESLint bulk suppressions are currently empty (`{}`). Any new violation fails lint, and any stale entry fails too (`npx eslint . --prune-suppressions` prunes entries). Never raise counts or run `--suppress-all`. Tested by `test/lint-rules.test.mjs`.
-- **File-size ratchet (`apm/max-lines`)**: Source files outside `test/` may not exceed 1000 lines (`wc -l`). Split by responsibility instead of compressing code. Four legacy files are pinned in `MAX_LINES_PINS` in `eslint.config.mjs` and may not grow; lower or delete pins as files shrink. `test/lint-rules.test.mjs` fails on stale, missing, or unnecessary pins.
+- **File-size ratchet (`apm/max-lines`)**: Source files outside `test/` may not exceed 1000 lines (`wc -l`). Split by responsibility instead of compressing code. Legacy files over the limit are pinned in `MAX_LINES_PINS` in `eslint.config.mjs` and may not grow; lower or delete pins as files shrink. `test/lint-rules.test.mjs` fails on stale, missing, or unnecessary pins.
 - **Skill-size ratchet (`npm run lint:skills`)**: Total lines across `skills/*/SKILL.md` and `agents/*.md` may not exceed `TOTAL_LINES_LIMIT` in `workflow/lib/lint.mjs`. Keep only judgment-bearing rules in skills, cite one canonical location for shared rules, and lower the pin when shrinking text. Tested by `test/skills-line-ratchet.test.mjs`.
 
 ### Run trace

@@ -8,7 +8,7 @@
 //   decisions/        open and answered decision requests (decisions.mjs)
 //   snapshot.json     the last GitHub snapshot (snapshot.mjs)
 //   engine.json       engine health: host, pid, last tick, duration, error (tick.mjs)
-//   queue.json        jobs routing made that could not start yet (tick.mjs): retried on every tick
+//   queue.json        jobs routing made that could not start yet (queue.mjs): retried on every tick
 //   implementers/     one binding per issue: its implementer session, inbox and budgets (implementers.mjs)
 //   stalls.json       stall facts the engine recorded (stalls.mjs)
 //   merges.json       the engine's merges in flight: intent, backoff, a head GitHub refused (merge.mjs)
