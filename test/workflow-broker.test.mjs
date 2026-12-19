@@ -1936,6 +1936,8 @@ test("a quoted literal heredoc body in a double-quoted word is one literal word 
   // The body is the word's value: trailing newlines drop, text stays literal.
   assert.equal(parseCommand(`gh issue create --body ${body("a $(id)\n`x`\n")}`).words.at(-1), "a $(id)\n`x`");
   assert.equal(parseCommand(`gh issue create --body ${body("a")}`).hasSubstitution, false);
+  // A `#` inside quotes (an issue number in the title) is text, not a comment.
+  assert.equal(ask("implementer", bash(`gh pr create --title "[claude] Fix (#1192)" --body ${body("hi")}`)).decision, "approve");
   // Quotes and `&&` in the body stay text.
   assert.equal(parseCommand(`gh issue create --body ${body("say \"hi\" && 'x'")}`).words.at(-1), `say "hi" && 'x'`);
 });
@@ -1951,6 +1953,15 @@ test("near-miss heredoc substitutions stay pending (#1192)", () => {
     `gh issue create --body $(cat <<'EOF'\nhi\nEOF\n)`,
     `gh issue create --body '$(cat <<'EOF'\nhi\nEOF\n)'`,
     `gh issue create --body "$(cat <<'EOF'\nhi\nEOF\n) $(id)" --x <<'Y'\nz\nY`,
+    // A `#` comment before the span: the shell opens no heredoc and runs the next lines as commands.
+    `gh issue create --body-x # "$(cat <<'EOF'\ntouch pwned\nEOF\n)"`,
+    `echo ok && gh issue create --body-x # "$(cat <<'EOF'\ntouch pwned\nEOF\n)"`,
+    `echo ok; gh issue create --body-x #"$(cat <<'EOF'\ntouch pwned\nEOF\n)"`,
+    `# note\ngh issue create --body "$(cat <<'EOF'\nhi\nEOF\n)"`,
+    // An earlier substitution, or a quote that is not open at the span, is not tracked: not read as a literal.
+    `gh issue create --title "$(id)" --body "$(cat <<'EOF'\nhi\nEOF\n)"`,
+    `gh issue create --title "a" --body "b" "$(cat <<'EOF'\nhi\nEOF\n)" "`,
+    `gh issue create --x $'a\\'' --body "$(cat <<'EOF'\nhi\nEOF\n)"`,
     // The shell ends the heredoc only at the exact delimiter line; a blank or a carriage return hides `touch pwned`.
     `gh issue create --body "$(cat <<'EOF'\n EOF\n)\nEOF\ntouch pwned\n)"`,
     `gh issue create --body "$(cat <<'EOF'\nEOF \n)\nEOF\ntouch pwned\n)"`,

@@ -279,6 +279,24 @@ const MARK_OPEN = "\uE002";
 const MARK_CLOSE = "\uE003";
 const CAT_HEREDOC = /\$\(\s*cat\s+<<\s*(['"])([A-Za-z_][\w-]*)\1\s*$/;
 
+// True when `text` (the command up to a `$(cat <<'X'`) ends inside an open double-quoted word and nothing before it can
+// change that reading: no unquoted `#` comment (the shell would then run the following lines as commands), no earlier
+// substitution or backtick (their own quotes are not tracked here). Anything unclear answers false: the span is not read.
+function opensDoubleQuote(text) {
+  let state = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\" && state !== "'") i++;
+    else if (state === "'") { if (c === "'") state = ""; }
+    else if (c === "`" || (c === "$" && text[i + 1] === "(")) return false;
+    else if (state === '"') { if (c === '"') state = ""; }
+    else if (c === "$" && text[i + 1] === "'") return false; // `$'..'` has its own escapes: not tracked
+    else if (c === "'" || c === '"') state = c;
+    else if (c === "#" && /^[\s;&|(]?$/.test(text[i - 1] ?? "")) return false;
+  }
+  return state === '"';
+}
+
 function cutHeredocs(src) {
   const bodies = [];
   const lits = [];
@@ -292,6 +310,9 @@ function cutHeredocs(src) {
       while (j < lines.length && lines[j] !== c[2]) j++;
       const close = j + 1 < lines.length ? /^\s*\)(.*)$/.exec(lines[j + 1]) : null;
       if (close && !close[1].includes("<<")) {
+        // The span has the literal shape but does not sit in an open double-quoted word (a comment, a single quote, an
+        // earlier substitution): the shell may run its lines as commands, so the line is unreadable.
+        if (!opensDoubleQuote([...out, lines[i].slice(0, c.index)].join("\n"))) return null;
         lits.push(lines.slice(i + 1, j).join("\n").replace(/\n+$/, ""));
         out.push(lines[i].slice(0, c.index) + MARK_OPEN + (lits.length - 1) + MARK_CLOSE + close[1]);
         i = j + 1;
