@@ -15,7 +15,7 @@ import { appendEvent } from "./store.mjs";
 import { editQueue, enqueueJobs } from "./queue.mjs";
 import { activeDispatchPause } from "./work-stops.mjs";
 
-import { stopAgent } from "./stop.mjs";
+import { stopForCancel } from "./stop.mjs";
 // The states a retry starts again from: the run ended without a result the engine could route.
 export const RETRYABLE = ["failed", "lost", "no_report", "cancelled"];
 
@@ -56,16 +56,10 @@ export async function cancelRun(engine, run, { by, backend = null, note: customN
   const r = readRun(engineState(engine), run);
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   if (!ownsTarget(r)) throw Object.assign(new Error(`run ${run} is ${r.state}; only a ${ACTIVE_STATES.join(", ")} run or a quota-suspended run can be cancelled`), { code: "ENDED" });
-  let note = customNote || `cancelled by ${by}`;
-  if (backend && hasHandle(r.backend)) {
-    try {
-      await stopAgent(backend, r.backend, r);
-    } catch (e) {
-      note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
-    }
-  }
+  const note = customNote || `cancelled by ${by}`;
+  const stop = backend && hasHandle(r.backend) ? await stopForCancel(backend, r.backend, r, note) : { note };
   const now = engine.now();
-  const next = transition(engineState(engine), run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by } }, now);
+  const next = transition(engineState(engine), run, "cancelled", { ...stop, routed: { at: new Date(now).toISOString(), next: "none", by } }, now);
   engineState(engine).events.append({ kind: "run.cancel", run, by, ...(customNote ? { reason: customNote } : {}) }, now);
   return next;
 }

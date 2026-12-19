@@ -8,7 +8,7 @@ import { handedBack } from "./asks.mjs";
 import { ACTIVE_STATES, createRun, hasHandle, listRuns, newRun, ownsTarget, transition, updateRun } from "./runs.mjs";
 import { editBinding, listBindings, readBinding } from "./implementers.mjs";
 import { engineState } from "./state/index.mjs";
-import { isExternal, stopAgent } from "./stop.mjs";
+import { isExternal, stopForCancel } from "./stop.mjs";
 import { GONE_GRACE_MS, openTarget } from "./queue.mjs";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
@@ -68,14 +68,10 @@ export async function stopClosedWork(engine, snap, runsList) {
       }
       if (at - Date.parse(r.goneAt) < GONE_GRACE_MS) continue;
     }
-    let note = `stopped by the engine: ${gone}`;
+    let stop = { note: `stopped by the engine: ${gone}` };
     const backend = engine.backends?.[r.backend?.kind];
     if (backend && hasHandle(r.backend)) {
-      try {
-        await stopAgent(backend, r.backend, r);
-      } catch (e) {
-        note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
-      }
+      stop = await stopForCancel(backend, r.backend, r, stop.note);
       if (r.backend?.workspaceId && !isExternal(r.backend) && typeof backend.archiveWorkspace === "function") {
         const shared = listRuns(engineState(engine)).some((x) => ownsTarget(x) && x.run !== r.run && x.backend?.workspaceId === r.backend.workspaceId);
         if (!shared) {
@@ -87,7 +83,7 @@ export async function stopClosedWork(engine, snap, runsList) {
         }
       }
     }
-    transition(engineState(engine), r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    transition(engineState(engine), r.run, "cancelled", { ...stop, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
     engineState(engine).events.append({ kind: "run.cancel", run: r.run, by: "engine", reason: gone }, now);
     out.push({ run: r.run, role: r.role, ref: r.ref, gone });
   }
@@ -132,16 +128,10 @@ export async function stopManualWork(engine, snap, runsList) {
     const linkedPr = !pr && issueNum && prefix ? (snap.prs || []).find((p) => issueFromBranch(prefix, p.headRefName) === issueNum) ?? null : null;
     if (!hasManualLabel(issue) && !hasManualLabel(pr) && !hasManualLabel(linkedPr)) continue;
     const reason = "Manual label added";
-    let note = `stopped by the engine: ${reason}`;
+    let stop = { note: `stopped by the engine: ${reason}` };
     const backend = engine.backends?.[r.backend?.kind];
-    if (backend && hasHandle(r.backend)) {
-      try {
-        await stopAgent(backend, r.backend, r);
-      } catch (e) {
-        note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
-      }
-    }
-    transition(engineState(engine), r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
+    if (backend && hasHandle(r.backend)) stop = await stopForCancel(backend, r.backend, r, stop.note);
+    transition(engineState(engine), r.run, "cancelled", { ...stop, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
     engineState(engine).events.append({ kind: "run.cancel", run: r.run, by: "engine", reason }, now);
     out.push({ run: r.run, role: r.role, ref: r.ref, reason });
   }
