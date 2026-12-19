@@ -26,7 +26,7 @@ const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.
 // a planner run): from then on the issue asks for a plan again, so the planner run that asked (admitted before the
 // answer) no longer covers it. -Infinity when none. Other decisions (stalls, merges, model changes) do not count.
 export const answeredAt = (engine, issue) => allDecisions(engineState(engine))
-  .filter((d) => d.kind === "ask" && d.context?.role === "planner" && d.ref?.issue === issue && d.answer?.at && d.status !== "superseded" && !["block", "drop"].includes(d.answer.option))
+  .filter((d) => d.kind === "ask" && d.context?.role === "planner" && d.ref?.issue === issue && d.answer?.at && d.status !== "superseded" && !["block", "drop", "close"].includes(d.answer.option))
   .reduce((m, d) => Math.max(m, Date.parse(d.answer.at) || -Infinity), -Infinity);
 
 // Issues that are waiting on the maintainer or a pending work pause: open issue-targeted ask/stalled decision,
@@ -34,7 +34,7 @@ export const answeredAt = (engine, issue) => allDecisions(engineState(engine))
 export function waitingIssues(engine, runsList = listRuns(engineState(engine))) {
   const out = new Map();
   for (const w of readWorks(engineState(engine))) {
-    if (w.action === "pause" && w.issue) out.set(w.issue, "pause pending");
+    if ((w.action === "pause" || w.action === "close") && w.issue) out.set(w.issue, `${w.action} pending`);
   }
   for (const d of openDecisions(engineState(engine))) {
     if (["ask", "stalled"].includes(d.kind) && !String(d.target).startsWith("pr-") && d.ref?.issue) {

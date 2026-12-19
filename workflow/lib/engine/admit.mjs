@@ -361,7 +361,7 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
     ? openDecisions(state).find((d) => ["ask", "stalled"].includes(d.kind) && !String(d.target).startsWith("pr-") && d.ref?.issue === job.issue) ?? null
     : null;
   const pendingPause = job.issue
-    ? readWorks(state).find((w) => w.action === "pause" && w.issue === job.issue) ?? null
+    ? readWorks(state).find((w) => (w.action === "pause" || w.action === "close") && w.issue === job.issue) ?? null
     : null;
   return {
     config, now, runs, activeRuns, active, bound: new Set(listBindings(state).map((b) => b.issue)),

@@ -2735,6 +2735,20 @@ test("answering close on a planner's ask card records one work close, lifts no B
   assert.equal(readWorks(dir).length, 1, "and records no second request");
 });
 
+test("answering close on a planner's ask card of a Ready issue queues no planner in the same tick or the next (#1107 AC-3)", async (t) => {
+  const { planJobs } = await import("../workflow/lib/engine/planning.mjs");
+  const { readWorks } = await import("../workflow/lib/engine/work.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  engine.mergeGh = askGh({ blockedNotes: [], labels: ["Ready"] });
+  const d = await ask(engine, "planner", "p1", {}, {});
+  decisions.decide(dir, d.id, "close", { by: "alice" });
+  const res = await tick(engine);
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "close");
+  assert.deepEqual(res.started.filter((s) => s.job?.role === "planner"), []);
+  assert.deepEqual(planJobs(engine, { issues: [issue(12, ["Ready"])], prs: [] }), [], "the pending close covers the issue");
+  assert.equal(readWorks(dir).filter((w) => w.action === "close").length, 1);
+});
+
 test("a verifier's ask card offers no close option (#1107 AC-1)", async (t) => {
   const { engine } = setup(t, { issues: [issue(12, ["PendingReview"])] });
   const { openAsk } = await import("../workflow/lib/engine/asks.mjs");
