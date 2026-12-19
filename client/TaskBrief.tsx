@@ -66,20 +66,28 @@ export function TaskBrief(p: Props) {
 
 type Body = Props & { r: RunRow; now: number; sure: boolean; onSure(): void };
 
-// The item's timeline, then the selected run's own details and actions.
+// The item's timeline, then the pressed run's own details and actions. The brief read decides only the timeline: the
+// details and actions are drawn once, here, whatever the read does (loading, error or data).
 function BriefBody(p: Body & { issue: number }) {
+  return (
+    <>
+      <BriefTimeline {...p} />
+      <Selected {...p} selected={p.r.run} />
+    </>
+  );
+}
+
+function BriefTimeline(p: Body & { issue: number }) {
   const read = useRpc(lineBrief);
   const shown = useRunRead(p.r, () => read({ repo: p.repo, issue: p.issue }) as Promise<LineBrief>);
-  // The brief decides only the timeline: the pressed run's details and actions show while it loads and when its read fails.
-  if (shown?.error) return <><InlineError text={`Couldn't read the brief: ${shown.error}`} /><Selected {...p} selected={p.r.run} /></>;
-  if (!shown?.data) return <><Skeleton h={120} /><Selected {...p} selected={p.r.run} /></>;
+  if (shown?.error) return <InlineError text={`Couldn't read the brief: ${shown.error}`} />;
+  if (!shown?.data) return <Skeleton h={120} />;
   const brief = shown.data;
-  const { rows, selected } = briefView(brief, p.r.run, p.now);
+  const { rows } = briefView(brief, p.r.run, p.now);
   return (
     <>
       {brief.truncated ? <Note text="Earlier history is cut off" /> : null}
       {rows.length ? <Timeline rows={rows} /> : <Note text="No history yet" />}
-      <Selected {...p} selected={selected} />
     </>
   );
 }
