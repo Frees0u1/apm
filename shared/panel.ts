@@ -70,7 +70,7 @@ export type RunRow = z.infer<typeof runRowSchema>;
 
 // A decision (docs/architecture-v3 section 10): implementer-handoff (a model change, maintainer-only), quota-handoff (a run
 // waiting 2 hours for quota, moved to another provider or kept waiting, maintainer-only), stalled
-// (retry or hold) or ask (a worker's question, maintainer-only; context.role is the worker). Its facts and each
+// (retry or hold), host-fault (repeated Paseo connection errors at start, one card; retry is maintainer-only) or ask (a worker's question, maintainer-only; context.role is the worker). Its facts and each
 // option's effect are shown on the card; the recommendation, when someone made one, is the primary button. An option
 // with needsNote is answered only with a note.
 export const decisionSchema = z.object({
@@ -221,6 +221,7 @@ const supervisorSchema = z.object({
   authorizePending: z.boolean().optional(),
   needsAuthorization: z.boolean().optional(),
   waiting: z.string().nullable().optional(),
+  quiet: z.object({ until: z.string().nullable(), reason: z.string() }).optional(), // the provider is out of quota or paused: no brief until `until`
   previousAgentId: z.string().nullable().optional(),
   provider: z.string().nullable().optional(),
   providerReason: z.string().optional(),

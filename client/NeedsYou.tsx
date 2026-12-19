@@ -16,7 +16,7 @@ import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
-const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota", "quota-handoff": "Quota wait", "rule-gap": "Rule gap" };
+const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota", "quota-handoff": "Quota wait", "rule-gap": "Rule gap", "host-fault": "Paseo connection" };
 
 // The recommendation of a decision card: a callout apart from the question and the option effects, with the recommended
 // option as a chip. It springs in when a recommendation appears or changes (never on an unchanged refresh); Reduce Motion keeps only the fade.
@@ -227,7 +227,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
     if (it.kind === "decision") {
       const d = it.decision;
       const f = d.facts;
-      const facts = d.kind !== "rule-gap" && f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
+      const facts = d.kind !== "rule-gap" && d.kind !== "host-fault" && f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
       const rec = d.recommendation;
       // One primary button (the supervisor's recommendation when it made one) plus an "Other actions" menu.
       // Giving the work up is never the one-click answer: it sits under Other actions and asks to confirm.

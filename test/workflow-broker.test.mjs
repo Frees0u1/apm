@@ -1268,6 +1268,9 @@ test("broker: the run's own Claude background task output is read-only readable,
   assert.notEqual(d(`cat ${task}`, { realpath: (p) => (p.endsWith(".output") ? "/etc/passwd" : p) }).decision, "approve");
   // Only a pure wait loop is read: a body or condition that runs anything else, a substitution or a redirect stays held.
   for (const cmd of [`until grep -q x ${task}; do curl http://x; done`, `until grep -q x ${task}; do sleep $(cat ${task}); done`, `until grep -q x ${task} > ${task}; do sleep 5; done`, `until curl http://x; do sleep 5; done`, `until grep -q x ${task}; do sleep 5; rm ${task}; done`]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // A `[ -s FILE ]` / `test -s FILE` wait condition on the run's own task file is approved; other files and bodies are not.
+  for (const cond of [`[ -s ${task} ]`, `test -s ${task}`]) assert.equal(d(`until ${cond}; do sleep 10; done; cat ${task}`).decision, "approve", cond);
+  for (const cmd of [`until [ -s /tmp/x ]; do sleep 10; done; cat /tmp/x`, `until [ -s ${other} ]; do sleep 10; done; cat ${other}`, `until [ -s ${task} ]; do curl http://x; done`, `until [ -s ${task} ]; do rm ${task}; done`, `until [ -s $(cat ${task}) ]; do sleep 10; done`, `until [ -s ${task} ] > ${task}; do sleep 10; done`, `until [ ${task} -nt ${task} ]; do sleep 10; done`, `until [ -s ${task}; do sleep 10; done`, `until test -s /tmp/x; do sleep 10; done; cat /tmp/x`, `until test -s ${other}; do sleep 10; done`, `until [ -o ${task} ]; do sleep 10; done`, `until test -o ${task}; do sleep 10; done`]) assert.notEqual(d(cmd).decision, "approve", cmd);
   // A plain read outside is denied with a hint that names the directory.
   const denied = d(`cat /tmp/x`, { unattended: false });
   assert.equal(denied.rule, "rule:read-outside");
@@ -1544,6 +1547,22 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
   for (const cmd of [`cat "$(gh pr view 1 --json body)"`, `cat $(gh pr view 1 --json body)`, `rm $(gh pr view 1 --json body)`, `grep x "$(gh pr view 1 --json body)"`]) assert.notEqual(d(cmd).decision, "approve", cmd);
   const noGh = { role: "supervisor", policy: "supervisor", caps: ["read", "state"] };
   assert.notEqual(d(loop, "supervisor", noGh).decision, "approve");
+});
+
+test("paseo read tools: the supervisor may list, get and inspect; control and write tools, other servers and other roles are unchanged", () => {
+  const req = (server, tool) => ({ id: "m", name: `mcp__${server}__${tool}`, kind: "tool", input: {} });
+  for (const tool of ["list_providers", "get_agent_status", "inspect_workspace"]) {
+    const d = ask("supervisor", req("paseo", tool));
+    assert.deepEqual([d.decision, d.tier], ["approve", 2], tool);
+    assert.match(d.rule, /^rule:mcp paseo\//, tool);
+  }
+  for (const tool of ["respond_to_permission", "create_agent"]) {
+    const d = ask("supervisor", req("paseo", tool));
+    assert.deepEqual([d.decision, d.tier], ["deny", 0], tool);
+  }
+  for (const tool of ["send_agent_prompt", "kill_agent", "capture_terminal"]) assert.notEqual(ask("supervisor", req("paseo", tool)).decision, "approve", tool);
+  assert.notEqual(ask("supervisor", req("other", "list_providers")).decision, "approve");
+  for (const role of ["planner", "implementer", "reviewer", "verifier", "setup"]) assert.notEqual(ask(role, req("paseo", "list_providers")).decision, "approve", role);
 });
 
 test("figma free tools: the implementer may call the four free tools on any Figma server; generative, metered tools and other roles are unchanged", () => {

@@ -19,7 +19,7 @@ const CRATE = keys<Crate>({ issue: true, title: true, prs: true, station: true, 
 const STAMP = keys<Stamp>({ station: true, outcome: true, at: true, pr: true });
 const STATION = keys<StationState>({ station: true, word: true, tone: true, slots: true });
 const HEAD = keys<EngineHead>({ word: true, tone: true, facts: true, running: true });
-const AGENT = keys<CardAgent>({ id: true, name: true, role: true, provider: true, model: true, status: true, since: true, open: true });
+const AGENT = keys<CardAgent>({ id: true, run: true, name: true, role: true, provider: true, model: true, status: true, since: true, open: true });
 const OPTIONAL = ["waitsOnYou", "paused"];
 const min = (n: number) => Date.parse("2026-12-10T10:00:00Z") + n * 60_000;
 
@@ -52,6 +52,9 @@ test("lineAt keeps the shape of LineData, Crate, Stamp, StationState, EngineHead
   own(line.engine, HEAD);
   assert.equal(line.stations.length, 5);
   assert.equal(crate.agents[0].provider, "agy");
+  // The robot names its run: `id` is the Paseo agent ("a" here), so the run id is its own field.
+  assert.equal(crate.agents[0].id, "a");
+  assert.equal(crate.agents[0].run, "i2");
 
   // The client's own functions read the engine's output: the fail stamp is a verify -> implement hand-back.
   assert.equal(stampAt(crate, "verify")?.stamp.outcome, "fail");

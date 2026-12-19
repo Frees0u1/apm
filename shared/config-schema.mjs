@@ -158,6 +158,10 @@ export const SCHEMA = obj({
       count: int({ default: 2, min: 0, doc: "how many times the engine retries a worker start that failed on a connection error before the run fails and a stalled card opens; 0 turns the retry off" }),
       delaysSeconds: list(int({ min: 0 }), { default: [30, 120], doc: "seconds to wait before each retry; when count is larger than this list, the last delay repeats" }),
     }, { doc: "retry of a worker start that failed on a connection error" }),
+    transportFault: obj({
+      failures: int({ default: 3, min: 1, doc: "how many different runs must fail to start on a Paseo connection error inside the window before the engine records the host fault `paseo-transport` and opens one card for it, in place of one stalled card for each run" }),
+      windowMinutes: int({ default: 10, min: 1, doc: "the window, in minutes, in which those failures count" }),
+    }, { doc: "when repeated Paseo connection errors at worker start become one host fault" }),
   }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
   verifier: obj({
