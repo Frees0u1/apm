@@ -122,6 +122,48 @@ test("an extra field in the same minor version is rejected; a later minor field 
   assert.match(errorsOf(make({ v: "1.1", note: "/Users/someone/x" })), /private-content \(home path\)/);
 });
 
+test("a later minor version may add a field in detector, target, observation and input", () => {
+  const rec = make({
+    v: "1.2",
+    detector: { id: "hotspot", version: "0.1.0", build: 7 },
+    target: { path: "workflow/lib/state.mjs", column: 3 },
+    observation: { at: "2026-12-01T00:00:00Z", revision: SHA, branch: "main" },
+    input: { kind: "eva.snapshot", v: 1, window: "w1" },
+  });
+  const sample = parseSample(JSON.stringify(rec), OPTS);
+  assert.equal(sample.detector.build, 7);
+  assert.equal(sample.target.column, 3);
+  assert.equal(sample.observation.branch, "main");
+  assert.equal(sample.input.window, "w1");
+  assert.equal(serializeSample(parseSample(serializeSample(sample), OPTS)), serializeSample(sample));
+  // The same fields in a 1.0 record are rejected.
+  assert.match(errorsOf({ ...rec, v: "1.0" }), /target.column: unknown-field/);
+});
+
+test("a later minor field value is an ID: prose, an absolute path, a relative path and a URL are rejected", () => {
+  for (const value of ["这是一段说明", "a\u200Bb", "/srv/build/agent/x", "../../x", "https://host/x", "a_long_sentence_".repeat(8)]) {
+    assert.match(errorsOf(make({ v: "1.1", note: value })), /note: free-text/, value);
+  }
+  assert.equal(validateSample(make({ v: "1.1", note: "tag_1.2" }), OPTS).ok, true);
+});
+
+test("a later minor value of domain or size is kept as unknown; the current minor rejects it", () => {
+  const r = validateSample(make({ v: "1.1", domain: "mobile", size: "XL" }), OPTS);
+  assert.equal(r.ok, true);
+  assert.equal(r.sample.domain, "unknown");
+  assert.equal(r.sample.size, "unknown");
+  assert.match(errorsOf(make({ domain: "mobile" })), /domain: bad-value/);
+  assert.match(errorsOf(make({ v: "1.1", domain: 5 })), /domain: bad-value/);
+});
+
+test("a target path must be canonical: one file has one path and one id", () => {
+  for (const p of ["./a", "a//b", "a/./b", "a/b/", ".", "/"]) {
+    assert.match(errorsOf(make({ target: { path: p } })), /target.path: unsafe-path/, p);
+  }
+  assert.equal(validateSample(make({ target: { path: "a/b.mjs" } }), OPTS).ok, true);
+  assert.equal(validateSample(make({ target: { path: ".github/apm.yml" } }), OPTS).ok, true);
+});
+
 test("a __proto__ key in an unknown field is rejected, not dropped", () => {
   const text = JSON.stringify(make({ v: "1.1" })).replace(/^\{/, '{"__proto__":{"a":1},');
   assert.throws(() => parseSample(text, OPTS), /__proto__: bad-key/);

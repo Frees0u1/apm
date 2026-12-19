@@ -12,8 +12,6 @@ export const MAX_EVIDENCE = 100;
 
 const VERSION = /^(\d{1,4})\.(\d{1,4})$/;
 const SYMBOL = /^[\w.$#:-]{1,100}$/;
-// A value of an unknown field: no whitespace, so it cannot hold free text.
-const EXTRA_STRING = /^\S{1,200}$/;
 const KNOWN = ["v", "kind", "id", "source", "domain", "size", "repository", "detector", "class", "target", "evidence", "observation", "input"];
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -28,7 +26,8 @@ export function sampleId(rec) {
 
 function checkExtra(value, where, errors, depth = 0) {
   if (typeof value === "string") {
-    if (!EXTRA_STRING.test(value)) errors.push(`${where}: free-text`);
+    // A value of an unknown field is an ID: ASCII, no "/", no spaces, at most 64 characters. It cannot hold prose or a path.
+    if (!ID.test(value)) errors.push(`${where}: free-text`);
   } else if (Array.isArray(value)) {
     if (depth > 4) errors.push(`${where}: too-deep`);
     else value.forEach((x, i) => checkExtra(x, `${where}[${i}]`, errors, depth + 1));
@@ -79,28 +78,29 @@ export function validateSample(rec, options) {
 
   if (rec.kind !== SAMPLE_KIND) errors.push("kind: bad-value");
   const source = rec.source === "unknown" ? "unknown" : str(rec.source, ID, "source");
-  const domain = oneOf(rec.domain, DOMAINS, "domain");
-  const size = oneOf(rec.size, SIZES, "size");
+  // A later minor version may add a domain or size value. This reader keeps it as "unknown".
+  const later = minor > SAMPLE_VERSION.minor;
+  const domain = later && typeof rec.domain === "string" && !DOMAINS.includes(rec.domain) ? "unknown" : oneOf(rec.domain, DOMAINS, "domain");
+  const size = later && typeof rec.size === "string" && !SIZES.includes(rec.size) ? "unknown" : oneOf(rec.size, SIZES, "size");
   const repository = str(rec.repository, REPO, "repository");
   const cls = str(rec.class, ID, "class");
 
   let detector = null;
   if (isObject(rec.detector)) {
     detector = { id: str(rec.detector.id, ID, "detector.id"), version: str(rec.detector.version, ID, "detector.version") };
-    for (const k of Object.keys(rec.detector)) if (k !== "id" && k !== "version") errors.push(`detector.${k}: unknown-field`);
   } else errors.push("detector: missing");
 
   let target = null;
   if (isObject(rec.target)) {
     target = { path: null };
-    if (typeof rec.target.path === "string" && SAFE_PATH.test(rec.target.path)) target.path = rec.target.path;
+    // A canonical path only: the id hashes the string, so "./a" and "a" must not both pass.
+    if (typeof rec.target.path === "string" && SAFE_PATH.test(rec.target.path) && rec.target.path.split("/").every((s) => s !== "" && s !== ".")) target.path = rec.target.path;
     else errors.push(`target.path: ${rec.target.path == null ? "missing" : "unsafe-path"}`);
     if (rec.target.line != null) {
       if (posInt(rec.target.line)) target.line = rec.target.line;
       else errors.push("target.line: bad-value");
     }
     if (rec.target.symbol != null) target.symbol = str(rec.target.symbol, SYMBOL, "target.symbol");
-    for (const k of Object.keys(rec.target)) if (!["path", "line", "symbol"].includes(k)) errors.push(`target.${k}: unknown-field`);
   } else errors.push("target: missing");
 
   let evidence = [];
@@ -114,27 +114,33 @@ export function validateSample(rec, options) {
     const at = typeof rec.observation.at === "string" && rec.observation.at.endsWith("Z") ? parseInstant(rec.observation.at) : null;
     if (at == null) errors.push("observation.at: bad-time");
     observation = { at: at == null ? null : new Date(at).toISOString(), revision: str(rec.observation.revision, SHA, "observation.revision") };
-    for (const k of Object.keys(rec.observation)) if (k !== "at" && k !== "revision") errors.push(`observation.${k}: unknown-field`);
   } else errors.push("observation: missing");
 
   let input = null;
   if (isObject(rec.input)) {
     input = { kind: str(rec.input.kind, ID, "input.kind"), v: posInt(rec.input.v) ? rec.input.v : null };
     if (input.v == null) errors.push("input.v: bad-value");
-    for (const k of Object.keys(rec.input)) if (k !== "kind" && k !== "v") errors.push(`input.${k}: unknown-field`);
   } else errors.push("input: missing");
 
-  // A newer minor version may add top-level fields. The same or an older minor may not.
+  // A newer minor version may add fields, at the top level and in each object. The same or an older minor may not.
   const extra = {};
-  for (const k of Object.keys(rec)) {
-    if (KNOWN.includes(k)) continue;
-    if (minor <= SAMPLE_VERSION.minor) errors.push(`${k}: unknown-field`);
-    else if (!ID.test(k) || k === "__proto__") errors.push(`${k}: bad-key`);
-    else {
-      checkExtra(rec[k], k, errors);
-      extra[k] = rec[k];
+  const keepExtras = (src, known, dest, where) => {
+    for (const k of Object.keys(src)) {
+      if (known.includes(k)) continue;
+      const name = where ? `${where}.${k}` : k;
+      if (minor <= SAMPLE_VERSION.minor) errors.push(`${name}: unknown-field`);
+      else if (!ID.test(k) || k === "__proto__") errors.push(`${name}: bad-key`);
+      else {
+        checkExtra(src[k], name, errors);
+        dest[k] = src[k];
+      }
     }
-  }
+  };
+  keepExtras(rec, KNOWN, extra, "");
+  if (detector) keepExtras(rec.detector, ["id", "version"], detector, "detector");
+  if (target) keepExtras(rec.target, ["path", "line", "symbol"], target, "target");
+  if (observation) keepExtras(rec.observation, ["at", "revision"], observation, "observation");
+  if (input) keepExtras(rec.input, ["kind", "v"], input, "input");
 
   if (!errors.length) {
     const expected = sampleId({ repository, detector, class: cls, target });

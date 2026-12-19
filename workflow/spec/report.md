@@ -139,9 +139,9 @@ A detector reads a snapshot and emits delivery samples. [`scripts/eva/sample.mjs
 **Format.** `{ v, kind, id, source, domain, size, repository, detector, class, target, evidence, observation, input }`.
 
 - `v` is a string `"<major>.<minor>"`. The current version is `"1.0"`. `kind` is `"eva.sample"`.
-- `source` is an ID or `"unknown"`. `domain` is `frontend`, `backend`, `docs`, `workflow` or `unknown`. `size` is `S`, `M`, `L` or `unknown`. A value that the reader does not know is stored as `"unknown"`. It is not dropped.
+- `source` is an ID or `"unknown"`. `domain` is `frontend`, `backend`, `docs`, `workflow` or `unknown`. `size` is `S`, `M`, `L` or `unknown`. A detector writes `"unknown"` when it does not know a value.
 - `repository` is `owner/name`. `detector` is `{ id, version }`. `class` is an ID.
-- `target` is `{ path, line?, symbol? }`. `path` is a safe relative path. An absolute path, a `~` path, a `..` segment, a drive letter and a scheme are rejected.
+- `target` is `{ path, line?, symbol? }`. `path` is a safe relative path in canonical form. An absolute path, a `~` path, a `..` segment, a drive letter and a scheme are rejected. An empty segment (`a//b`), a `.` segment (`./a`) and a trailing `/` are rejected, so one file has one `path` and one `id`.
 - `evidence` is a list of at most 100 IDs. The reader sorts the list and removes duplicates.
 - `observation` is `{ at, revision }`. `at` is a UTC time that ends in `Z`. `revision` is a git SHA.
 - `input` is `{ kind, v }`. It names the input version that the detector read, for example `eva.snapshot` version `1`.
@@ -153,12 +153,15 @@ A detector reads a snapshot and emits delivery samples. [`scripts/eva/sample.mjs
 **Compatibility.**
 
 - A reader rejects an unknown major version.
-- A new field in a later minor version is compatible. A reader keeps the field in a round trip. The value of such a field must have no whitespace, so it cannot hold free text.
+- A new field in a later minor version is compatible. The field can be at the top level or in `detector`, `target`, `observation` or `input`. A reader keeps the field in a round trip.
+- The value of such a field is a boolean, a number, `null`, or an ID string. An ID string has at most 64 characters of `A-Z`, `a-z`, `0-9`, `_`, `.`, `:` and `-`. A list or an object holds the same kinds of value. So the value cannot hold free text or a path.
 - A record of the current minor version or an older minor version has no unknown field.
-- A new value for `domain` or `size` needs a new minor version.
+- A new value for `domain` or `size` needs a new minor version. A reader of an older minor version stores the new value as `"unknown"`. A record of the current minor version or an older minor version with such a value is rejected.
 - The sample version, the input version (`input.v`) and the detector version (`detector.version`) are independent. A change of one does not change the others.
 
 `serializeSample` writes canonical JSON with sorted keys. `parseSample` and `serializeSample` give a stable round trip.
+
+## Quality metrics
 
 `apm-flow stats --quality` measures the inner loop from GitHub alone ([`workflow/lib/quality.mjs`](../lib/quality.mjs)), reading merged PRs in the window (`--since`, up to `--limit`) and regression issues. Without `--quality`, `stats` makes no GitHub calls.
 
