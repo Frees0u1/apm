@@ -381,3 +381,22 @@ test("handback: a bound external session in the primary checkout or a foreign fo
     assert.equal(readStalls(filesState(s.dir))[0].sessionGone, true, "the stall offers a new session");
   }
 });
+
+test("verifier loop (#1092): an open verifier-loop card holds an engine event; a maintainer event and a closed card let the turn start", async (t) => {
+  const { dir, mem, engine, state, advance } = setup(t, { issues: [issue(12)], prs: [pr(30, 12, H1)] });
+  impl.editBinding(state, 12, (b) => ({ ...b, replaceApproved: true }), T0);
+  const { decision } = decisions.requestDecision(dir, {
+    kind: "ask", key: "ask:verifier-loop:pr-30@x", target: "pr-30", ref: { issue: 12, pr: 30 }, question: "q",
+    options: [{ id: "rework", label: "Rework", effect: "e" }, { id: "hold", label: "Hold", effect: "e" }],
+    context: { role: "verifier-loop", issue: 12, pr: 30, head: H1 },
+  }, T0);
+  post(state, "v1", "revise", "verifier", "failed");
+  advance(30_000);
+  assert.deepEqual((await tick(engine)).started, [], "the engine event waits for the card");
+  assert.equal(implementers(mem).length, 0);
+  assert.equal(impl.readBinding(state, 12).inbox.length, 1, "and stays in the inbox");
+  post(state, "m1", "revise", "maintainer", "please look");
+  advance(30_000);
+  assert.ok((await tick(engine)).started.find((s) => s.job.role === "implementer"), "a maintainer's word still starts a turn");
+  decisions.dismissDecisions(dir, (d) => d.id === decision.id, "test", T0);
+});

@@ -25,6 +25,7 @@ import { approveReplacement, freshSession, moveImplementer, postEvent, readBindi
 import { prLink } from "./link.mjs";
 import { outsideBlockedStep } from "./outside-blocked.mjs";
 import { retryMerge } from "./merge.mjs";
+import { isVerifierLoopCard } from "./verifier-loop.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { readReview, retryReviewers, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
 import { ACTIVE_STATES, listRuns, OPEN_STATES, readRun, updateRun } from "./runs.mjs";
@@ -331,7 +332,8 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     return done(`allow:${safePattern}`);
   }
   // A worker's question: a maintainer's answer is carried out by the ask step (asks.mjs); any other is reopened.
-  if (d.kind === "ask") return authorized ? [] : reject();
+  // A verifier-loop card is the exception: only its Approve anyway option is the maintainer's (verifier-loop.mjs).
+  if (d.kind === "ask") return authorized || (isVerifierLoopCard(d) && opt !== "approve") ? [] : reject();
   if (d.kind !== "stalled") return done("ignored");
   if (!stall) return done("ignored-lifted");
   const chosen = d.options.find((o) => o.id.toLowerCase() === opt);

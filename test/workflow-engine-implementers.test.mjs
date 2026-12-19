@@ -95,7 +95,7 @@ test("budgets: past a bounded loop the binding stalls; the maintainer's next eve
   assert.match(impl.overBudget(b, { events: ci, head: H1 }), /CI fix budget spent/);
   assert.equal(impl.overBudget(b, { events: ci, head: H0 }), null, "the CI budget is per head");
   assert.match(impl.overBudget({ ...b, counts: { ...b.counts, turns: impl.LIMITS.turns } }, { events: [], head: H1 }), /turn budget spent/);
-  assert.match(impl.overBudget({ ...b, counts: { ...b.counts, revisions: 3 } }, { events: [{ kind: "revise", source: "verifier" }], head: H1 }), /revision budget/);
+  assert.equal(impl.overBudget({ ...b, counts: { ...b.counts, turns: 1 } }, { events: [{ kind: "revise", source: "verifier" }], head: H1 }), null, "a verifier fail has no revision budget: the decision card bounds it (verifier-loop.mjs)");
   assert.match(impl.overBudget({ ...b, counts: { ...b.counts, syncMain: 3 } }, { events: [{ kind: "sync-main" }], head: H1 }), /merge sync budget/);
   impl.stallBinding(filesState(dir), 12, "CI fix budget spent", T0);
   assert.deepEqual(readStalls(filesState(dir)).map((s) => [s.key, s.reason]), [["implementer:12", "CI fix budget spent"]]);
@@ -311,7 +311,7 @@ test("tick: dispatch.maxOpenIssues counts the active queue: a standby after a ha
   assert.equal(impl.bindingWaits({ turn: { run: "r9" }, inbox: [], history: [] }, () => "running"), false);
 });
 
-test("budgets: a recovered turn counts once; a lost revise turn plus 3 verifier fails stalls only on the 4th fail", (t) => {
+test("budgets: a recovered turn counts once; verifier fails have no revision budget here (the decision card bounds them)", (t) => {
   const dir = tmp(t);
   const fail = (n) => impl.postEvent(filesState(dir), 12, { key: `v${n}`, kind: "revise", head: H1, source: "verifier", text: `fail ${n}` }, T0);
   const turn = (run) => {
@@ -326,18 +326,15 @@ test("budgets: a recovered turn counts once; a lost revise turn plus 3 verifier 
   assert.equal(turn("r1"), null);
   // The session is lost: the turn goes back to the inbox with the budgets it used, and is sent again.
   impl.requeueTurn(filesState(dir), { run: "r1", role: "implementer", phase: "revise", ref: { issue: 12, pr: 30 } }, "lost", T0);
-  assert.deepEqual(impl.readBinding(filesState(dir), 12).counts.revisions, 0);
+  assert.equal(impl.readBinding(filesState(dir), 12).counts.turns, 0);
   assert.equal(turn("r1b"), null);
   impl.endTurn(filesState(dir), 12, "r1b", "awaiting-approval", T0);
-  assert.equal(impl.readBinding(filesState(dir), 12).counts.revisions, 1, "one real revision");
-  assert.equal(impl.readBinding(filesState(dir), 12).counts.turns, 1);
-  for (const n of [2, 3]) {
+  assert.equal(impl.readBinding(filesState(dir), 12).counts.turns, 1, "one real turn");
+  for (const n of [2, 3, 4]) {
     fail(n);
     assert.equal(turn(`r${n}`), null, `fail ${n} gets its revision`);
     impl.endTurn(filesState(dir), 12, `r${n}`, "awaiting-approval", T0);
   }
-  fail(4);
-  assert.match(turn("r4"), /revision budget spent \(3 revisions/);
 });
 
 test("ci red: a new failure on the same head is a new event; failures left red after a ci-fix turn stall the issue", (t) => {
