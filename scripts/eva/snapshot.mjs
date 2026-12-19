@@ -14,11 +14,12 @@ const SNAPSHOT_LIMITS = ["maxBytes", "maxFileBytes", "maxRecords"];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const EVENT_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const LEGACY_EVENTS = ["events.1.jsonl", "events.jsonl"];
-const ID = /^[\w.:-]{1,64}$/;
+// The field patterns are shared with the sample format (scripts/eva/sample.mjs).
+export const ID = /^[\w.:-]{1,64}$/;
 const MODEL = /^(?!\/)(?![A-Za-z]:)(?!.*:\/)(?!.*\.\.)[\w.:/-]{1,64}$/;
-const SHA = /^[0-9a-f]{7,40}$/;
-const REPO = /^[\w.-]{1,64}\/[\w.-]{1,100}$/;
-const SAFE_PATH = /^(?![/~])(?!.*(^|\/)\.\.(\/|$))[\w.@+/-]{1,200}$/;
+export const SHA = /^[0-9a-f]{7,40}$/;
+export const REPO = /^[\w.-]{1,64}\/[\w.-]{1,100}$/;
+export const SAFE_PATH = /^(?![/~])(?!.*(^|\/)\.\.(\/|$))[\w.@+/-]{1,200}$/;
 const MAX_FILES_PER_PR = 200;
 
 const isObject = (v) => v && typeof v === "object" && !Array.isArray(v);

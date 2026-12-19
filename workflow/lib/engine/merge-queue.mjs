@@ -360,6 +360,17 @@ export function recentMerges(state, now = Date.now(), n = 2) {
   return events.slice(-n).reverse().map((e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at }));
 }
 
+// What the panel and `apm-flow status` show: the record from the last tick, without the PRs that merged in the last
+// RECENT_MERGES_MS (the record keeps a merged PR as `merging` until a later snapshot shows it closed), plus the live
+// `merged` tail. The merge step and the queue events read the raw record, not this view. Null without a record.
+export function queueView(state, now = Date.now()) {
+  const queue = readMergeQueue(state);
+  if (!queue) return null;
+  const merged = new Set(mergedSince(state, now).map((e) => e.pr));
+  const prs = merged.size ? fifo((queue.prs || []).filter((e) => !merged.has(e.pr))) : queue.prs;
+  return { ...queue, prs, merged: recentMerges(state, now) };
+}
+
 // The status text of the record (+ its `merged` tail): the section `apm-flow status` prints.
 export function formatMergeQueue(q, now = Date.now()) {
   const age = q.snapshotAt ? `${Math.max(0, Math.round((now - Date.parse(q.snapshotAt)) / 1000))}s old at the last merge pass` : "no snapshot";

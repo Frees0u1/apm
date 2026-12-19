@@ -91,6 +91,10 @@ The `coverage` object counts `missing`, `invalid`, `truncated` and `afterCutoff`
 
 A complete run replaces `.apm/eva/report.json` in one atomic rename. An incomplete run keeps the old `report.json` and writes `.apm/eva/incomplete.json` with `coverage.complete: false` and a reason for each collector. The run is offline and has no new command. [Run budget](../workflow/spec/report.md#run-budget) gives the details. `test/eva-run.test.mjs` tests the harness with fixtures in a temporary directory.
 
+### Delivery sample
+
+`scripts/eva/sample.mjs` defines the record that an Eva detector emits after it reads a snapshot. It exports `validateSample`, `parseSample`, `serializeSample`, `sampleId` and `SAMPLE_VERSION`. It is a library for later scripts and has no command. [Delivery sample](../workflow/spec/report.md#delivery-sample) gives the format, the identity rule and the compatibility rules. `test/eva-sample.test.mjs` tests the module.
+
 ### Layout and CI
 
 Repository layout:

@@ -94,7 +94,8 @@ test("blockedCheck lists a Blocked issue the engine has no record for, and passe
   try {
     const config = { branchPrefix: "agent/issue-" };
     const issues = (...items) => ({ ok: true, out: JSON.stringify([items.map(([number, ...labels]) => ({ number, labels: labels.map((name) => ({ name })) }))]) });
-    const probe = (list) => ({ run: (cmd, args) => (args[0] === "api" ? list : { ok: true, out: "[]" }) });
+    // The list call gets the issues; the per-issue comment and dependency reads get `extra[path]`, else an empty page.
+    const probe = (list, extra = {}) => ({ run: (cmd, args) => (args[0] !== "api" ? { ok: true, out: "[]" } : /\/issues\/\d+\//.test(args[1]) ? { ok: true, out: JSON.stringify([extra[args[1].replace("repos/{owner}/{repo}/issues/", "")] ?? []]) } : list) });
     const store = { runtime: () => [] };
     const found = blockedCheck(config, probe(issues([7, "Blocked"], [8, "Working"], [9, "Blocked", "Manual"])), { dir, root: "/repo", slug: "acme/widgets", store });
     assert.equal(found.ok, false);
@@ -103,6 +104,20 @@ test("blockedCheck lists a Blocked issue the engine has no record for, and passe
     assert.doesNotMatch(found.detail, /#8|#9/);
     assert.match(found.fix, /apm-flow decide list/);
     assert.equal(blockedCheck(config, probe(issues([8, "Working"])), { dir, root: "/repo", slug: "acme/widgets", store }).ok, true);
+    // The engine's two other explanations: an open native dependency, and a valid current blocker note.
+    const cfg = { ...config, maintainers: ["alice"], identity: "human", dependsPattern: "Depends on #(\\d+)" };
+    const note = { body: "<!-- apm:blocked -->\n[claude] x\n\n**Reason**\n\nwaiting\n\n**Needed**\n\nan answer", created_at: "2026-12-06T09:00:00Z", user: { login: "alice", type: "User" } };
+    const run = (extra) => blockedCheck(cfg, probe(issues([7, "Blocked"], [8, "Working"]), extra), { dir, root: "/repo", slug: "acme/widgets", store });
+    assert.equal(run({ "7/dependencies/blocked_by": [{ number: 8 }] }).ok, true, "open dependency");
+    assert.equal(run({ "7/comments": [note] }).ok, true, "valid note");
+    assert.equal(run({ "7/comments": [note, { ...note, body: "ok go", created_at: "2026-12-06T10:00:00Z" }] }).ok, false, "answered note");
+    assert.equal(run({ "7/dependencies/blocked_by": [{ number: 99 }] }).ok, false, "dependency not open");
+    assert.equal(run({}).ok, false, "genuinely unexplained");
+    // More comments than the engine snapshot keeps: cut off, as in the engine, so the note does not count.
+    const filler = (n) => ({ body: `c${n}`, created_at: `2026-12-06T09:${String(10 + n).padStart(2, "0")}:00Z`, user: { login: "carol", type: "User" } });
+    const many = (n) => [note, ...Array.from({ length: n }, (_, k) => filler(k))];
+    assert.equal(run({ "7/comments": many(49) }).ok, true, "50 comments: complete");
+    assert.equal(run({ "7/comments": many(50) }).ok, false, "51 comments: the engine would see only the newest 50");
     assert.equal(blockedCheck(config, probe({ ok: false, out: "" }), { dir, root: "/repo", slug: "acme/widgets", store }).ok, true, "not checked offline or without access");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

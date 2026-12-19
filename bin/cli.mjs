@@ -53,7 +53,7 @@ import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/r
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { sayCommand } from "../workflow/lib/engine/relay.mjs";
 import { describeMerge, mergeNow } from "../workflow/lib/engine/merge.mjs";
-import { formatMergeQueue, readMergeQueue, recentMerges } from "../workflow/lib/engine/merge-queue.mjs";
+import { formatMergeQueue, queueView, readMergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
 import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
@@ -1239,8 +1239,7 @@ async function main() {
       const openDecisions = engineDecisions.showDecisions(engineDecisions.openDecisions(dir), sum.supervisorMode);
       const promotions = recentPromotions(dir);
       const { driftText, liveText, runsText, queuedText, pausedText, stoppedText, heldText, promotedText } = formatStatusSections({ dir, live, attention, queued, pauses, stoppedRuns: off.stopped || [], held: gates.held, promotions });
-      const queue = readMergeQueue(filesState(dir));
-      const mergeQueue = queue ? { ...queue, merged: recentMerges(filesState(dir)) } : null;
+      const mergeQueue = queueView(filesState(dir));
       const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
       // `decisions` in --json is the full open records on purpose, over the summary's short cards.
       console.log(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, queued, off, paused: gates.paused, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, mergeQueue, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${driftText}${liveText}${runsText}${queuedText}${pausedText}${stoppedText}${heldText}${mergeQueue ? `\n\n${formatMergeQueue(mergeQueue)}` : ""}${promotedText}`);
