@@ -69,3 +69,29 @@ test("the entry loads the CLI after the guard, and a failed load exits 75 with t
   assert.deepEqual(exits, [INSTALL_IN_PROGRESS_EXIT]);
   assert.ok(errs[0].startsWith(INSTALL_IN_PROGRESS_MARKER) && errs[0].includes("Cannot find module 'x'") && !errs[0].includes("at y"));
 });
+
+test("only npm's 8-character hash counts as a retired sibling", () => {
+  assert.deepEqual(retiredSiblings(root, () => [".apm-AbC123xy", ".apm-backup-2", ".apm-", ".apm-short"]), [".apm-AbC123xy"]);
+});
+
+test("the real entry exits 75 with the marker when the CLI module cannot load, and runs it otherwise", async () => {
+  const { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } = await import("node:fs");
+  const { spawnSync } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+  const dir = mkdtempSync(path.join(tmpdir(), "kit-entry-"));
+  for (const d of ["bin", "workflow/lib", "shared"]) mkdirSync(path.join(dir, d), { recursive: true });
+  const here = (p) => new URL(`../${p}`, import.meta.url);
+  copyFileSync(here("bin/apm-flow.mjs"), path.join(dir, "bin/apm-flow.mjs"));
+  copyFileSync(here("workflow/lib/kit-intact.mjs"), path.join(dir, "workflow/lib/kit-intact.mjs"));
+  copyFileSync(here("shared/install-marker.mjs"), path.join(dir, "shared/install-marker.mjs"));
+  const run = () => spawnSync(process.execPath, [path.join(dir, "bin/apm-flow.mjs")], { encoding: "utf8" });
+  writeFileSync(path.join(dir, "bin/cli.mjs"), 'import "./missing.mjs";\nexport const main = async () => {};\n');
+  const broken = run();
+  assert.equal(broken.status, INSTALL_IN_PROGRESS_EXIT);
+  assert.ok(broken.stderr.startsWith(INSTALL_IN_PROGRESS_MARKER));
+  writeFileSync(path.join(dir, "bin/cli.mjs"), 'export const main = async () => { console.log("ran"); };\n');
+  const ok = run();
+  assert.equal(ok.status, 0);
+  assert.equal(ok.stdout.trim(), "ran");
+});

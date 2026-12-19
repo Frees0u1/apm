@@ -11,11 +11,12 @@ export { INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER };
 
 const defaultRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-// The names of npm's retired siblings of `root`: `.<basename>-<hash>`.
+// The names of npm's retired siblings of `root`: `.<basename>-<hash>`, the hash being 8 letters or digits (npm's
+// retire-path.js). A longer or odd suffix (`.apm-backup-2`) is somebody's own folder and must not stop the CLI.
 export function retiredSiblings(root, readdir = fs.readdirSync) {
   const prefix = `.${path.basename(root)}-`;
   try {
-    return readdir(path.dirname(root)).filter((n) => n.startsWith(prefix) && n.length > prefix.length);
+    return readdir(path.dirname(root)).filter((n) => n.startsWith(prefix) && /^[A-Za-z0-9]{8}$/.test(n.slice(prefix.length)));
   } catch {
     return []; // an unreadable parent says nothing: the other checks still run
   }
