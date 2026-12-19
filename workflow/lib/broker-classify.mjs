@@ -446,9 +446,16 @@ function isConfiguredTest(cmd, ctx) {
 
 // Whether a command of a known class is still refused for what its words ask: a browser or an environment dump of gh, a
 // read option that writes or runs something, or a path that is not readable.
+// `git diff --no-index a b` with exactly two path operands is a read of those paths (checked as every path word is); the
+// option stays unsafe for any other command or shape, where it reads any file.
+const noIndexDiff = (cmd, words) => {
+  const w = words || cmd.split(/\s+/);
+  return w[0] === "git" && w[1] === "diff" && !w.includes("--") && w.slice(2).filter((x) => !x.startsWith("-")).length === 2;
+};
+const readUnsafe = (cmd, words) => READ_UNSAFE.test(noIndexDiff(cmd, words) ? cmd.replace(/\s--no-index\b/g, "") : cmd);
 const refused = (c, cmd, words, ctx) =>
   (c === "gh-read" && (GH_WEB.test(cmd) || (GH_TEMPLATE.test(cmd) && GH_ENV.test(cmd)))) ||
-  (c === "read" && (READ_UNSAFE.test(cmd) || SORT_WRITE.test(cmd) || !pathWords(cmd, words).every((w) => readable(w, ctx))));
+  (c === "read" && (readUnsafe(cmd, words) || SORT_WRITE.test(cmd) || !pathWords(cmd, words).every((w) => readable(w, ctx))));
 
 // The first listed command shape the line matches; null when none does.
 function byShape(cmd, ctx, words) {
