@@ -14,7 +14,7 @@ import { openDecisions, showDecisions } from "./decisions.mjs";
 import { supervisorModeOf, readMode } from "../supervisor-mode.mjs";
 import { supervisorAvailability, supervisorCandidates } from "./supervisor-agent.mjs";
 import { readMerges } from "./merge.mjs";
-import { readMergeQueue, recentMerges } from "./merge-queue.mjs";
+import { queueView, readMergeQueue } from "./merge-queue.mjs";
 import { filesState } from "./state/index.mjs";
 import { readStalls } from "./stalls.mjs";
 import { readNarrative, readOutbox, readWatch, reportRates } from "./watch.mjs";
@@ -351,7 +351,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     permissions,
     noVerdict,
     toApprove,
-    mergeQueue: queue ? { ...queue, merged: recentMerges(state, now) } : null,
+    mergeQueue: queueView(state, now),
     runs: shownRuns.map((r) => slimRun(r, { config, dir, now: () => now }, snap)),
     // Raw times (epoch ms) of the issues opened and the PRs merged in the last LOCAL_DAY_MS: the board's sidebar counts "today"
     // in the client's own time zone, so the engine keeps no time-zone logic.
