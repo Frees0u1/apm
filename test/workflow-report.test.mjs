@@ -16,7 +16,7 @@ test("report: a valid block at the end parses to one routing line", () => {
   assert.deepEqual(errors, []);
   assert.equal(formatLine(report), "#12 implementer awaiting-approval -> verify");
   assert.equal(routeOf(report).next, "verify");
-  const needs = { ...base, role: "verifier", status: "needs-user", next: "maintainer", needs: "Merge conflict in\nconfig: keep A or B?" };
+  const needs = { ...base, role: "verifier", status: "needs-user", next: "maintainer", needs: "Merge conflict in\nconfig: keep A or B?", head: "a".repeat(40) };
   assert.equal(formatLine(extractReport(msg(needs)).report), "#12 verifier needs-user -> maintainer · needs: Merge conflict in config: keep A or B?");
   assert.equal(formatLine(extractReport(msg({ ...base, role: "setup", issue: null, pr: null, status: "ready", next: "none", summary: "doctor green" })).report), "setup setup ready -> none");
 });
@@ -44,7 +44,7 @@ test("report: missing, malformed and off-enum blocks are rejected with the reaso
 });
 
 const opts = [{ id: "A", label: "CSV", does: "Exports CSV." }, { id: "B", label: "JSON", does: "Exports JSON." }];
-const ask = (role, extra) => ({ ...base, role, status: "needs-user", next: "maintainer", needs: "Which?", ...extra });
+const ask = (role, extra) => ({ ...base, role, status: "needs-user", next: "maintainer", needs: "Which?", ...(role === "verifier" ? { head: "a".repeat(40) } : {}), ...extra });
 
 test("report: options and recommend are valid on needs-user of implementer, planner and verifier", () => {
   for (const role of ["implementer", "planner", "verifier"]) {
@@ -300,7 +300,9 @@ test("report template prints a valid block for every role and status", () => {
   const filled = reportTemplate("verifier", "fail", { pr: 4 });
   assert.ok(filled.includes(HEAD_PLACEHOLDER));
   assert.match(extractReport(filled).errors.join(), /head is the full SHA/);
-  assert.ok(!reportTemplate("verifier", "needs-user", { pr: 4 }).includes('"head"'));
+  // A verifier's needs-user holds only the head it names: the template asks for one too.
+  assert.ok(reportTemplate("verifier", "needs-user", { pr: 4 }).includes(HEAD_PLACEHOLDER));
+  assert.ok(reportTemplate("verifier", "needs-user", { pr: 4, head: "d".repeat(40) }).includes("d".repeat(40)));
   assert.ok(reportTemplate("implementer", "awaiting-approval", { issue: 1, head: "c".repeat(40) }).includes("c".repeat(40)), "the implementer may name its handover head");
   assert.throws(() => reportTemplate("planner", "planned", { issue: 1, head: "c".repeat(40) }), /only for the verifier, the implementer and the reviewer/);
 });
@@ -314,8 +316,10 @@ test("report head: required on a verifier's pass and fail, optional for the impl
   assert.match(extractReport(block({ ...v, status: "pass" })).errors.join(), /head is the full SHA/);
   assert.match(extractReport(block({ ...v, status: "fail", next: "implementer" })).errors.join(), /head is the full SHA/);
   for (const bad of [sha.slice(0, 7), sha.toUpperCase(), `${sha}0`, 42, null]) assert.match(extractReport(block({ ...v, status: "pass", head: bad })).errors.join(), /head is the full SHA/, String(bad));
-  // Optional on the verifier's other statuses; never on another role.
+  // Required on a verifier's needs-user too: without it the question would hold every later head.
   assert.deepEqual(extractReport(block({ ...v, status: "needs-user", needs: "which?", head: sha })).errors, []);
+  assert.match(extractReport(block({ ...v, status: "needs-user", needs: "which?" })).errors.join(), /head is the full SHA/);
+  // Optional on the verifier's failed status; never on another role.
   assert.deepEqual(extractReport(block({ ...v, status: "failed", next: "retry" })).errors, []);
   const impl = { v: 1, role: "implementer", issue: 1, pr: 4, status: "awaiting-approval", next: "verify", needs: null, summary: "ok" };
   assert.deepEqual(extractReport(block({ ...impl, head: sha })).errors, [], "the implementer's handover head");
