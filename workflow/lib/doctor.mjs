@@ -489,6 +489,31 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   return results;
 }
 
+// A Blocked issue (not Manual) from the REST list, with what explains it besides the engine's records: its comments (as
+// the snapshot's `items`) and its native "blocked by" numbers. A failed read leaves that part unknown: no comments, and
+// dependencies from the body only.
+function withBlockedEvidence(p, issue) {
+  const names = (issue.labels || []).map((l) => (typeof l === "string" ? l : l.name));
+  if (!names.includes("Blocked") || names.includes("Manual")) return issue;
+  const out = { ...issue };
+  const read = (path) => {
+    try {
+      const r = p.run("gh", ["api", path, "--paginate", "--slurp"]);
+      return r.ok ? JSON.parse(r.out).flat() : null;
+    } catch {
+      return null;
+    }
+  };
+  const comments = read(`repos/{owner}/{repo}/issues/${issue.number}/comments`);
+  if (comments) {
+    out.items = comments.map((c) => ({ body: c.body || "", at: c.created_at || "", login: c.user?.login ?? "", bot: c.user?.type === "Bot" }));
+    out.complete = true;
+  }
+  const deps = read(`repos/{owner}/{repo}/issues/${issue.number}/dependencies/blocked_by`);
+  if (deps) out.blockedBy = deps.map((d) => d.number);
+  return out;
+}
+
 // Open Blocked issues the engine has no record for (engine/blocked.mjs): the engine opens a card for each; until it is
 // answered they wait for nobody. A warning, never a failure.
 export function blockedCheck(config, p, { dir, root, slug, now = Date.now(), store = new ConfigStore({ root, slug }) }) {
@@ -497,7 +522,7 @@ export function blockedCheck(config, p, { dir, root, slug, now = Date.now(), sto
   try {
     const issues = p.run("gh", ["api", "repos/{owner}/{repo}/issues?state=open&per_page=100", "--paginate", "--slurp"]);
     if (!issues.ok) return check(id, true, "not checked: cannot list the open issues");
-    const open = JSON.parse(issues.out).flat().filter((i) => !i.pull_request);
+    const open = JSON.parse(issues.out).flat().filter((i) => !i.pull_request).map((i) => withBlockedEvidence(p, i));
     const prs = p.run("gh", ["pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName"]);
     const found = unexplainedBlocked({ config, issues: open, prs: prs.ok ? JSON.parse(prs.out || "[]") : [], dir, store, now });
     return check(id, !found.length, found.length ? `${found.map((i) => `#${i.number}`).join(", ")} Blocked with no record in the engine` : "every Blocked issue has a reason on record", fix, "warn");

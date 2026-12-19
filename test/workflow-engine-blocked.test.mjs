@@ -201,6 +201,75 @@ test("no card for a Blocked issue that is Manual, paused, stalled, running, quot
   assert.equal(decisions.allDecisions(dir).find((d) => d.key === "blocked:12").status, "dismissed");
 });
 
+const VALID = "<!-- apm:blocked -->\n[claude] Waiting.\n\n**Reason**\n\nthe vendor has not answered\n\n**Needed**\n\nA. wait / B. drop\n";
+const note = (over = {}) => ({ at: "2026-12-06T09:00:00Z", login: "alice", bot: false, body: VALID, ...over });
+const later = (body, login = "bob", bot = false) => ({ at: "2026-12-06T09:30:00Z", login, bot, body });
+const unexplained = (dir, i, others = []) => unexplainedBlocked({ config, issues: [i, ...others], prs: [], dir, now: NOW }).filter((x) => x.number === i.number).length;
+
+test("an open dependency explains a Blocked issue; a closed one does not (#1243 AC-1)", (t) => {
+  const { dir } = setup(t);
+  const open13 = { number: 13, title: "Dep", body: "", labels: [{ name: "Working" }], items: [], complete: true };
+  const dep = (extra) => ({ ...issue(), ...extra });
+  assert.equal(unexplained(dir, dep({ body: "Depends on #13" }), [open13]), 0, "body line");
+  assert.equal(unexplained(dir, dep({ blockedBy: [13] }), [open13]), 0, "native relation");
+  assert.equal(unexplained(dir, dep({ body: "Depends on #13" })), 1, "the dependency is not open");
+  assert.equal(unexplained(dir, dep({ body: "Depends on #12" })), 1, "itself does not count");
+});
+
+test("a trusted, well-formed, current blocker note explains a Blocked issue (#1243 AC-2)", (t) => {
+  const { dir } = setup(t);
+  assert.equal(unexplained(dir, issue(["Blocked"], [note()])), 0, "a maintainer's note");
+  assert.equal(unexplained(dir, issue(["Blocked"], [note({ login: "apm-bot[bot]", bot: true })])), 1, "an App bot is trusted only with identity app");
+  const app = { ...config, identity: "app", appSlug: "apm-bot" };
+  assert.equal(unexplainedBlocked({ config: app, issues: [issue(["Blocked"], [note({ login: "apm-bot[bot]", bot: true })])], prs: [], dir, now: NOW }).length, 0, "the App bot");
+  assert.equal(unexplained(dir, issue(["Blocked"], [note(), later("thanks", "carol")])), 0, "a stranger's comment does not answer it");
+});
+
+test("an untrusted, malformed, stale, engine or cut-off note explains nothing (#1243 AC-3)", (t) => {
+  const { dir } = setup(t);
+  const cases = {
+    stranger: issue(["Blocked"], [note({ login: "mallory" })]),
+    "no Reason": issue(["Blocked"], [note({ body: "<!-- apm:blocked -->\n**Needed**\n\nx\n" })]),
+    "empty Needed": issue(["Blocked"], [note({ body: "<!-- apm:blocked -->\n**Reason**\n\nx\n\n**Needed**\n\n" })]),
+    "maintainer reply": issue(["Blocked"], [note(), later("go on", "alice")]),
+    decision: issue(["Blocked"], [note(), later("<!-- apm:decision -->\nUnblock")]),
+    resumed: issue(["Blocked"], [note(), later("<!-- apm:resumed -->\nback")]),
+    "later note of another kind": issue(["Blocked"], [note(), later("<!-- apm:blocked -->\nno sections", "carol")]),
+    engine: issue(["Blocked"], [note({ body: `${VALID}<!-- apm:engine-blocked -->` })]),
+    "cut off": { ...issue(["Blocked"], [note()]), complete: false },
+    "no comments": { ...issue(["Blocked"], [note()]), items: undefined },
+  };
+  for (const [name, i] of Object.entries(cases)) assert.equal(unexplained(dir, i), 1, name);
+});
+
+test("evidence appearing dismisses only that card, and a card opens again two ticks after it goes (#1243 AC-4, AC-5)", (t) => {
+  const { dir, wrote, engine } = setup(t);
+  const other = decisions.requestDecision(dir, { kind: "ask", key: "ask:y", ref: { issue: 99 }, question: "Q?", options: [{ id: "a", label: "A", effect: "e" }, { id: "b", label: "B", effect: "e" }] }, NOW).decision;
+  const bare = snap();
+  blockedStep(engine, bare);
+  assert.equal(blockedStep(engine, bare).length, 1, "genuinely unexplained: exactly one card");
+  assert.equal(cards(dir).length, 1);
+  const withNote = snap(["Blocked"], [note()]);
+  assert.deepEqual(blockedStep(engine, withNote), []);
+  assert.equal(cards(dir).length, 0, "dismissed once a valid note stands");
+  assert.equal(decisions.readDecision(dir, other.id).status, "open", "other decisions stay");
+  assert.deepEqual(blockedStep(engine, bare), [], "evidence removed: seen once");
+  assert.equal(blockedStep(engine, bare).length, 1, "a card again after two ticks");
+  const withDep = { issues: [{ ...issue(), body: "Depends on #13" }, { number: 13, title: "D", body: "", labels: [{ name: "Working" }], items: [], complete: true }], prs: [] };
+  blockedStep(engine, withDep);
+  assert.equal(cards(dir).length, 0, "an open dependency dismisses it");
+  assert.deepEqual(wrote.states, [], "no label is written");
+});
+
+test("a note or dependency does not change what handBlockedStep sees as a person's Blocked (#1243 AC-4)", (t) => {
+  const { dir, engine } = setup(t);
+  implementers.bindAgent(filesState(dir), 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: null }, "start", NOW);
+  implementers.postEvent(filesState(dir), 12, { key: "reply:12", kind: "implement", source: "maintainer", text: "go" }, NOW);
+  const s = snap(["Blocked"], [note()]);
+  handBlockedStep(engine, s);
+  assert.deepEqual(handBlockedStep(engine, s), [12]);
+});
+
 test("a Blocked split parent (task breakdown) is explained: no card, not listed as unexplained (#837)", (t) => {
   const { engine } = setup(t);
   const parent = { ...issue(), body: "Tracker.\n\n## Children\n\n- [ ] #13 Part <!-- apm:child A -->" };

@@ -1,10 +1,10 @@
 // A Blocked issue the engine has no record for: a person set the label, or the record is gone (an old doctor run). It
 // gets one maintainer-only `ask` card (kind ask, key blocked:<issue>, context.unexplained) listing what is known, with
 // Unblock, Reply and Drop; asks.mjs carries the answer out. `unexplainedBlocked` is also what `apm-flow doctor` lists.
-// An open Blocked issue is explained by any of: a Manual label; an open or just answered decision on it or its PR; a
+// An open Blocked issue is explained by any of: a Manual label; an open dependency; a valid current blocker note; an open or just answered decision on it or its PR; a
 // stall; a run that owns it or whose report is still being delivered; a turn or event waiting in its bound session or a
 // queued job; a pause; or a quota cause (ops.mjs restores it).
-import { issueFromBranch, STATES } from "../protocol.mjs";
+import { isMaintainer, isTrustedActor, issueDependencies, issueFromBranch, STATES } from "../protocol.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { engineBlockedNow, quotaBlocked } from "../ops.mjs";
 import { allDecisions, dismissDecisions, requestDecision } from "./decisions.mjs";
@@ -32,7 +32,26 @@ const ENGINE_NOTE = /<!--\s*apm:engine-blocked\s*-->/;
 // `since`: when the issues were read. A decision answered, applied or dismissed since then changed the issue after the
 // read (an unblock, a drop), so the read is stale for it and it explains the issue.
 export function unexplainedBlocked(opts) {
-  return blockedFacts(opts).filter((f) => !f.engine && !f.live).map((f) => f.issue);
+  return blockedFacts(opts).filter((f) => !f.engine && !f.live && !f.waits.deps.length && !f.waits.note).map((f) => f.issue);
+}
+
+const section = (body, name) => {
+  const m = new RegExp(`\\*\\*${name}\\*\\*[ \\t]*\\r?\\n([\\s\\S]*?)(?=\\n[ \\t]*\\*\\*[A-Za-z][^*\\n]*\\*\\*[ \\t]*(?:\\r?\\n|$)|$)`).exec(body);
+  return Boolean(m && m[1].trim());
+};
+
+// The issue's newest non-engine `apm:blocked` comment, when it still stands: trusted author (a maintainer, or the App
+// bot), a non-empty **Reason** and **Needed**, and nothing after it that answers or replaces it (a decision, a resume,
+// a later blocker note or a maintainer comment). Comments cut off or unknown: null, the note cannot be shown current.
+export function currentBlockerNote(items, complete, config) {
+  if (!Array.isArray(items) || complete === false) return null;
+  const list = [...items].sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
+  const k = list.findLastIndex((c) => BLOCKER_NOTE.test(c.body || "") && !ENGINE_NOTE.test(c.body || ""));
+  if (k < 0) return null;
+  const note = list[k];
+  if (!isTrustedActor(note.login ?? "", note.bot, config) || !section(note.body, "Reason") || !section(note.body, "Needed")) return null;
+  const answered = list.slice(k + 1).some((c) => /<!--\s*apm:(decision|resumed|blocked)\s*-->/.test(c.body || "") || isMaintainer(c.login, config.maintainers));
+  return answered ? null : note;
 }
 
 // What is about to start or end on work: runs, queued jobs and drops, read once per pass. `workFacts().live(issue, pr)` is
@@ -59,6 +78,7 @@ export function blockedFacts({ config, issues, prs = [], dir, state = filesState
   const decisions = allDecisions(stateOf(dir)).filter((d) => (["open", "answered"].includes(d.status) && !OWN(d)) || closedAt(d) >= since);
   const paused = store ? pausedWork(store) : [];
   const out = [];
+  const openNumbers = new Set(issues.map((x) => x.number));
   for (const i of issues) {
     const labels = names(i);
     if (!labels.includes("Blocked") || labels.includes("Manual")) continue;
@@ -72,7 +92,9 @@ export function blockedFacts({ config, issues, prs = [], dir, state = filesState
     const live = liveOn(i.number, pr);
     const engine = stalls.some(mine) || decisions.some((d) => mine(d.ref ?? {})) || quotaBlocked(issueRuns.filter((r) => r.ref?.issue === i.number), now);
     // A snapshot read back without comments cannot tell the engine's Blocked from a person's: no marker means "engine's".
-    out.push({ issue: i, engine: Boolean(engine), marker: !i.items || i.complete === false || engineBlockedNow(i.items), live, paused: Boolean(b?.paused) });
+    const deps = issueDependencies(i, config.dependsPattern).filter((n) => openNumbers.has(n));
+    const note = Boolean(currentBlockerNote(i.items, i.complete, config));
+    out.push({ issue: i, waits: { deps, note }, engine: Boolean(engine), marker: !i.items || i.complete === false || engineBlockedNow(i.items), live, paused: Boolean(b?.paused) });
   }
   return out;
 }
@@ -99,8 +121,7 @@ export function handBlockedStep(engine, snap) {
 // What is known about the issue, in one sentence: its labels, its PR and the newest blocker note a person wrote.
 function known(config, i, prs) {
   const pr = prs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number);
-  const note = [...(i.items || [])].reverse().find((c) => BLOCKER_NOTE.test(c.body || "") && !ENGINE_NOTE.test(c.body || ""));
-  const first = note ? String(note.body).replace(BLOCKER_NOTE, "").split("\n").map((l) => l.trim()).find(Boolean) : null;
+  const note = [...(i.items || [])].reverse().find((c) => BLOCKER_NOTE.test(c.body || "") && !ENGINE_NOTE.test(c.body || ""));  const first = note ? String(note.body).replace(BLOCKER_NOTE, "").split("\n").map((l) => l.trim()).find(Boolean) : null;
   return [
     `labels ${names(i).join(", ") || "none"}`,
     pr ? `PR #${pr.number}` : "no PR",
