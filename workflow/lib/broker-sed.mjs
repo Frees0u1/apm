@@ -132,8 +132,11 @@ const bsdFirstOk = (word) => {
   if (!/^[A-Za-z._]/.test(word) || /[;\n{}]/.test(word)) return false;
   const c = word[0];
   if (c === "e") return false;
-  // `w`, `W`, `r`, `R`: the rest is a file name; it must stay below the worktree.
-  if (/[wWrR]/.test(c)) { const f = word.slice(1).trimStart(); return !f.startsWith("/") && !f.startsWith("~") && !f.split("/").includes(".."); }
+  // `w`, `W`, `r`, `R`: the rest is a file name; it must stay below the worktree and outside `.git` (compared without case).
+  if (/[wWrR]/.test(c)) {
+    const f = word.slice(1).trimStart();
+    return !f.startsWith("/") && !f.startsWith("~") && !f.split("/").some((p) => p === ".." || p.toLowerCase() === ".git");
+  }
   // `s`, `y`: not a command unless the delimiter (the second character) comes twice more (three times in all).
   if (c === "s" || c === "y") return word.length > 1 && word.split(word[1]).length - 1 < 3;
   return true;
@@ -149,11 +152,16 @@ export function sedScripts(words, wordOk) {
     const w = words[i];
     if (/^-[nErsuz]*i$/.test(w)) {
       const next = words[i + 1] ?? "";
-      // BSD sed reads `-e` here as the suffix and the script word after it as the script: the same script as GNU's.
-      if (next === "-e") continue;
+      // BSD sed reads `-e` here as the suffix and the script word after it as the script: the same script as GNU's. That
+      // holds for one `-e` only and no option after it: BSD stops reading options there, so a later `-e` value is a file.
+      if (next === "-e") {
+        if (eScript || words.slice(i + 3).some((f) => f.startsWith("-"))) return { idx: [], bad: true };
+        continue;
+      }
       if (next !== "" && !/^[\w.~]+$/.test(next)) {
         const files = words.slice(i + 2);
-        if (eScript || !wordOk(i + 1) || !sedScriptOk(next) || !files.length || files.some((f) => f === "" || f.startsWith("-")) || !bsdFirstOk(files[0])) return { idx: [], bad: true };
+        // BSD sed makes the script word the backup suffix: `<file><suffix>` must not leave the worktree by a `..`.
+        if (eScript || next.includes("..") || !wordOk(i + 1) || !sedScriptOk(next) || !files.length || files.some((f) => f === "" || f.startsWith("-")) || !bsdFirstOk(files[0])) return { idx: [], bad: true };
         return { idx: [i + 1], bad: false };
       }
       i++;

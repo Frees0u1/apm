@@ -110,6 +110,17 @@ test("broker: sed -i with no suffix reads as script and files, guarded against t
     "sed -i 's/a/b/' '1w ../y' f",
     "sed -i 's/a/b/' 'd;w ../y' f",
     "sed -i 's/a/b/w ../x' f",
+    // The BSD reading: a first file word `w.git` writes into .git, in any case.
+    "sed -i 's/a/b/' w.git f",
+    "sed -i 's/a/b/' w.GIT/x f",
+    "sed -i 's/a/b/' 'w .git/x' f",
+    // The BSD reading: the script word is the backup suffix, so `..` in it leaves the worktree.
+    "sed -i 's/../../g' p f",
+    "sed -i 's,../..,x,' p f",
+    // The BSD reading: a later -e value is a file.
+    "sed -i -e p -e '/x/d' f",
+    "sed -i -e p -n f",
+    "sed -e p -i -e 's/a/b/' f",
     "sed -i 's/a/b/'",
     "sed -i 's/a/b/' -n f",
     "sed -e 'p' -i 's/a/b/' f",
