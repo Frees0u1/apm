@@ -299,7 +299,8 @@ Every GitHub write goes through one injected `gh` layer (`github.mjs` shape); te
   - the head's checks are red (the implementer's `ci-fix` comes first; a live verifier on that head is cancelled) or still running, or the issue's implementer is in a turn or has events waiting: a verifier starts only on a handed-over, green head (the start hold, Fill);
   - a verifier run's result, or a trusted `apm:report` on the PR, completed a verification of the current head (`pass`, `fail`, or `needs-user`, which waits on the maintainer);
   - a verifier job for the PR is already queued or routed this tick;
-  - the newest verifier run for the PR, admitted after the head commit, stalled on the current head (`routed.next` is `stall` or legacy `decision`, not an obsolete or unverifiable head): its `stalled` decision is answered, and a new head starts over; a `Manual` label or runtime `hold` also keeps `pendingReviewJobs()` from queueing recovery.
+  - the newest verifier run for the PR, admitted after the head commit, stalled on the current head (`routed.next` is `stall` or legacy `decision`, not an obsolete or unverifiable head): its `stalled` decision is answered, and a new head starts over; a `Manual` label or runtime `hold` also keeps `pendingReviewJobs()` from queueing recovery;
+  - the engine merged the PR in the last hour (a `merged` or `merge.done` event). The tick reads one snapshot, and the merge step runs before the pending-review step. So the snapshot can list the PR as open on the head that the merge sync made, after the merge deleted the record that carried the verdict. Fill also drops a queued verifier or reviewer job for such a PR, with the reason `PR #<n> was merged by the engine`, also when the job was queued in the same tick.
 
 ## Reviewers
 

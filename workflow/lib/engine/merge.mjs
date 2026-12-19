@@ -160,6 +160,15 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
 // The pin outlives the record's state (a back-off or a refusal on the synced head keeps its carried approval).
 export const syncOf = (rec, pr) => (rec?.approval && rec.syncedHead && rec.syncedHead === pr?.headRefOid ? rec : null);
 
+// Whether the engine merged this PR in the last MERGED_LOOKBACK_MS (a `merged` or `merge.done` event). A merged PR never
+// reopens, so one event is final. The tick's snapshot can predate the merge and still list the PR open, and finish() has
+// deleted the merge record by then. Without engine state (the panel passes only records) the answer is false.
+export const MERGED_LOOKBACK_MS = 60 * 60_000;
+export function mergedByEngine(state, pr, now = Date.now()) {
+  if (!state?.events || !pr) return false;
+  return state.events.since(now - MERGED_LOOKBACK_MS, ["merged", "merge.done"]).some((e) => e.pr === pr);
+}
+
 // How many commits the default branch has that the head lacks (GitHub's compare). An answer without a number throws:
 // nothing merges on a head whose freshness is unknown.
 export function behindBy(gh, base, head) {

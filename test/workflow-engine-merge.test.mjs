@@ -1102,6 +1102,18 @@ test("freshness (#624): GitHub's verified merge of the approved head with main k
   assert.equal(readMerge(filesState(dir), 30), null);
 });
 
+test("freshness (#1120): after the engine merged a synced PR, a tick on the pre-merge snapshot makes no verifier", async (t) => {
+  const gh = syncGh({ behind: 1, commits: { [Y]: webflow() } });
+  const { dir, engine } = engineFor(t, gh);
+  await mergeStep(engine, snapOf([prOf()]));
+  const syncedPr = prOf({ headRefOid: Y, reviewItems: [approve(H)], comments: [report("pass", H)] });
+  const stale = snapOf([syncedPr]);
+  const [m] = await mergeStep(engine, stale);
+  assert.equal(m.state, "merged");
+  assert.equal(readMerge(filesState(dir), 30), null, "finish() deleted the record that carried the verdict");
+  assert.deepEqual(pendingReviewJobs(engine, stale, []), [], "the snapshot still lists the PR open at the synced head");
+});
+
 test("freshness (#624): a carried approval still yields to the maintainer's words, a verifier fail and red CI on the synced head", async (t) => {
   const gh = syncGh({ behind: 1, commits: { [Y]: webflow() } });
   const { engine } = engineFor(t, gh);

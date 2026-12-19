@@ -6,6 +6,7 @@ import { parseTarget, roleProviders } from "../providers.mjs";
 import { admit, capacityFor, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { checkVerifierStartHead, startHold } from "./delivery.mjs";
 import { openDecisions } from "./decisions.mjs";
+import { mergedByEngine } from "./merge.mjs";
 import { discardClosedSyncMainTurn } from "./post-merge.mjs";
 import { answeredAt, readyFromSnapshot, readySplit, waitingIssues } from "./planning.mjs";
 import { jobKey } from "./reviews.mjs";
@@ -117,6 +118,13 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
         continue;
       }
       job = t.job;
+    }
+    // A verifier or reviewer job for a PR the engine merged: dropped, also when queued this tick on a pre-merge snapshot.
+    if ((job.role === "verifier" || job.role === "reviewer") && job.pr && mergedByEngine(engine.state, job.pr, engine.now?.())) {
+      if (key) done.add(key);
+      const reason = `PR #${job.pr} was merged by the engine`;
+      out.dropped.push({ job, reason });
+      continue;
     }
     // The start hold (delivery.mjs): a red head drops a verifier job; anything else keeps the job waiting.
     let pr = snap

@@ -30,7 +30,7 @@ import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./
 import { ciState } from "./snapshot.mjs";
 import { subscriptionOf } from "./subscription.mjs";
 import { closesOpenIssue, prLink } from "./link.mjs";
-import { readMerges, syncOf, WAIVED_VERDICT } from "./merge.mjs";
+import { mergedByEngine, readMerges, syncOf, WAIVED_VERDICT } from "./merge.mjs";
 import { latestApproval } from "./merge-queue.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { clearStall, readStalls, recordStall } from "./stalls.mjs";
@@ -608,6 +608,8 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
     if (verifiedFor(items, pr.headRefOid, engine.config)) continue;
     if (startHold(engine, snap, { role: "verifier", pr: pr.number })) continue;
+    // The snapshot can predate the engine's own merge of this PR (same tick, merge step first): it merged, so no verifier.
+    if (mergedByEngine(engine.state, pr.number, engine.now?.())) continue;
     jobs.push({ role: "verifier", issue: n, pr: pr.number, cause: "pending-review" });
   }
   return jobs;
