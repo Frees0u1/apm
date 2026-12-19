@@ -24,7 +24,7 @@ import { commentBody } from "./comment-body.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
 import { verdictInfoFor, COMPLETED } from "../verdict.mjs";
-import { askSettledOf } from "./decisions.mjs";
+import { askOpenOf, askSettledOf } from "./decisions.mjs";
 import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, strictQuotaRejection, suspendRun } from "./recovery.mjs";
 import { readBinding } from "./implementers.mjs";
 import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
@@ -574,6 +574,7 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
   const jobs = [];
   const mergedByEngine = mergedChecker(engine.state, engine.now?.());
   const askSettled = askSettledOf(engine.state);
+  const askOpen = askOpenOf(engine.state);
   for (const pr of snap.prs || []) {
     if (pr.isDraft || !pr.headRefOid) continue;
     const n = prefix && pr.headRefName?.startsWith(prefix) ? Number(pr.headRefName.slice(prefix.length)) || null : null;
@@ -612,6 +613,8 @@ export function pendingReviewJobs(engine, snap, runs, pending = []) {
     // A needs-user whose card is settled (the maintainer answered) is no verdict: the verifier runs again.
     const verdict = verdictInfoFor(items, pr.headRefOid, engine.config);
     if (verdict && !(verdict.status === "needs-user" && askSettled?.(verdict.run))) continue;
+    // A legacy question without a head still waits for the maintainer while its card is open.
+    if (!verdict && askOpen?.(pr.number, pr.headRefOid)) continue;
     if (startHold(engine, snap, { role: "verifier", pr: pr.number })) continue;
     // The snapshot can predate the engine's own merge of this PR (same tick, merge step first): it merged, so no verifier.
     if (mergedByEngine(pr.number)) continue;

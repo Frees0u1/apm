@@ -1659,3 +1659,21 @@ test("merge gate (#1254): a needs-user whose card is answered waits for the veri
   // Delivery starts a verifier for it when none runs.
   assert.deepEqual(pendingReviewJobs(engine, snapOf([prOf({ comments, reviewItems: [] })]), []).map((j) => j.role), ["verifier"]);
 });
+
+test("merge gate: a legacy headless question with an open card still holds; a card answered Give up starts no verifier", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const comments = [askReport(null, "r5")];
+  const card = requestDecision(engine.state, {
+    kind: "ask", key: "ask:r5", target: "pr-30", ref: { issue: 12, pr: 30 }, run: "r5", maintainerOnly: true, question: "which?",
+    options: [{ id: "A", label: "A", effect: "e" }, { id: "drop", label: "Give up", effect: "e" }], context: { role: "verifier", run: "r5", issue: 12, pr: 30, head: null },
+  }, Date.parse("2026-12-06T09:31:00Z")).decision;
+  const entry = (pr) => judge(engine, snapOf([pr])).prs[0];
+  // Approved head, open legacy card: the PR does not merge and the maintainer is asked.
+  assert.deepEqual([entry(prOf({ comments })).code, entry(prOf({ comments })).needsYou], ["verifier-needs-user", true]);
+  assert.equal(entry(prOf({ comments, reviewItems: [] })).code, "verifier-needs-user");
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([prOf({ comments, reviewItems: [] })]), []), []);
+  // Answered Give up: the PR is being dropped, so no verifier starts for it.
+  decide(engine.state, card.id, "drop", { by: "alice", maintainers: ["alice"], now: Date.parse("2026-12-06T09:40:00Z") });
+  const dropped = [askReport(H, "r5")];
+  assert.deepEqual(pendingReviewJobs(engine, snapOf([prOf({ comments: dropped, reviewItems: [] })]), []), []);
+});

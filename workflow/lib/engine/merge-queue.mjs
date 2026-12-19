@@ -9,7 +9,7 @@ import { readBinding, refusalText } from "./implementers.mjs";
 import { duplicateOf, manualWaiver, prLink } from "./link.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { CHECKS_GRACE_MS, ciState } from "./snapshot.mjs";
-import { askSettledOf, openDecisions } from "./decisions.mjs";
+import { askOpenOf, askSettledOf, openDecisions } from "./decisions.mjs";
 import { engineState } from "./state/index.mjs";
 import { verifierRefusalText } from "./store.mjs";
 import { verifierOverrideOf } from "./verifier-loop.mjs";
@@ -97,14 +97,14 @@ const noVerdictWhy = (engine, pr) => verifierRefusalText(engine.dir, pr.number) 
 
 // For a PR with no maintainer approval of its head: the first other hold, { code, why }, in the order a merge would meet
 // them, or null when the approval is the only thing missing. Reads only the engine's own files and the snapshot.
-function unapprovedHold(engine, pr, { gate, items, now, askSettled = null }) {
+function unapprovedHold(engine, pr, { gate, items, now, askSettled = null, askOpen = null }) {
   const n = issueNumberOf(pr, engine.config);
   // The verifier's question to the maintainer comes first: nothing else clears it, and it must stay in "Your review".
   // Once the card is settled the maintainer has answered: the verifier runs again, and the PR waits for it.
   const info = verdictInfoFor(items, pr.headRefOid, engine.config);
   const verdict = info?.status ?? null;
   if (verdict === "needs-user" && askSettled?.(info.run)) return { code: "verifier-running", why: "the verifier asked the maintainer and runs again on the answer" };
-  if (verdict === "needs-user") return { code: "verifier-needs-user", why: "the verifier asked the maintainer" };
+  if (verdict === "needs-user" || (!info && askOpen?.(pr.number, pr.headRefOid))) return { code: "verifier-needs-user", why: "the verifier asked the maintainer" };
   const implementer = implementerHoldOf(engine, pr);
   if (implementer) return implementer;
   const reviewers = reviewGate(engine.state, pr.number, n);
@@ -135,6 +135,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
   const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
   const records = readMerges(engine.state);
   const askSettled = askSettledOf(engine.state);
+  const askOpen = askOpenOf(engine.state);
   const dups = duplicateOf(snap, config);
   const entries = [];
   const holds = [];
@@ -159,7 +160,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const approval = carried && !approvalOf(pr, config) ? { ...carried.approval, sha: pr.headRefOid } : override && latest?.sha !== pr.headRefOid ? { by: override.by, sha: pr.headRefOid, at: override.at } : latest;
     const closed = linkedBy ? (snap.issues || []).find((i) => i.number === link.issue) : null;
     if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview") && !names(closed).includes("PendingReview")) continue;
-    const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now, sync, override, askSettled });
+    const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now, sync, override, askSettled, askOpen });
     const partial = pr.complete === false && !items.has(pr.number);
     const onHead = rec?.head === pr.headRefOid ? rec : null;
     const approvedHead = approval ? approval.sha : null;
@@ -214,7 +215,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     } else if (gate.code === "no-approval") {
       // Unapproved: the approval is the only thing missing only when nothing else holds the PR. Otherwise the first
       // hold someone else clears, in the order a merge would meet them, is the entry's reason.
-      const other = unapprovedHold(engine, pr, { gate, items: items.get(pr.number) ?? pr.comments ?? [], now, askSettled });
+      const other = unapprovedHold(engine, pr, { gate, items: items.get(pr.number) ?? pr.comments ?? [], now, askSettled, askOpen });
       if (other) [stage, code, why] = ["waiting", other.code, other.why];
       else {
         [code, why] = [gate.code, gate.why];

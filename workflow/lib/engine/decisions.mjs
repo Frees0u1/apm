@@ -30,10 +30,19 @@ export const answeredDecisions = (st) => allDecisions(st).filter((d) => d.status
 export const readDecision = (st, id) => stateOf(st).decisions.get(id);
 // A test "is the ask card of this run settled?" (answered, superseded or dismissed: its status is not open). A run
 // with no card is not settled. Reads the decisions once; null when the engine has no state (tests of the gate alone).
+// A card answered with "drop" (Give up) is not settled: the engine closes the PR next, so no verifier must start.
 export function askSettledOf(st) {
   if (!st) return null;
-  const runs = new Set(allDecisions(st).filter((d) => d.kind === "ask" && d.run && d.status !== "open").map((d) => d.run));
+  const runs = new Set(allDecisions(st).filter((d) => d.kind === "ask" && d.run && d.status !== "open" && d.answer?.option !== "drop").map((d) => d.run));
   return (run) => Boolean(run) && runs.has(run);
+}
+
+// A test "does PR `pr` have an open verifier question that names no head (a legacy one) or this head?" A legacy
+// needs-user report has no head, so the report cannot hold the head, but its open card still asks the maintainer.
+export function askOpenOf(st) {
+  if (!st) return null;
+  const open = openDecisions(st).filter((d) => d.kind === "ask" && d.context?.role === "verifier");
+  return (pr, head) => open.some((d) => d.target === `pr-${pr}` && (!d.context?.head || d.context.head === head));
 }
 
 // The target a decision is about (the caller may name it): its issue, else its PR.

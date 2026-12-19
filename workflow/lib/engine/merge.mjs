@@ -48,7 +48,7 @@ import { enqueue } from "./signals.mjs";
 import { cleanMerged } from "./cleanup.mjs";
 import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
-import { askSettledOf, openDecisions, requestDecision } from "./decisions.mjs";
+import { askOpenOf, askSettledOf, openDecisions, requestDecision } from "./decisions.mjs";
 
 // Transient failures in a row before the merge is recorded as a stall (it keeps backing off).
 export const MERGE_ATTEMPTS = 5;
@@ -120,8 +120,9 @@ function laterWords(approval, items, config) {
 // items: the PR's comment items (the verifier reports); snap: for the issue and the default branch.
 // sync: the merges.json record of a confirmed engine sync of this head (syncOf): it carries the approval and the verdict.
 // override: the maintainer's Approve anyway on this head (verifierOverrideOf): { head, by, at } or null.
+// askOpen: (pr, head) => boolean, whether an open verifier question on the PR names no head or this head (askOpenOf).
 // askSettled: (run) => boolean, whether the ask card of a verifier report's run is no longer open (askSettledOf).
-export function mergeGate(pr, { config, snap = null, items = pr?.comments || [], now = Date.now(), sync = null, override = null, askSettled = null }) {
+export function mergeGate(pr, { config, snap = null, items = pr?.comments || [], now = Date.now(), sync = null, override = null, askSettled = null, askOpen = null }) {
   // `code` is the stable hold code (HOLDS); it is not enumerable so the result's shape for existing callers is unchanged.
   const no = (code, why, wait = false) => Object.defineProperty({ ok: false, ...(wait ? { wait: true } : {}), why }, "code", { value: code });
   if (!pr?.headRefOid) return no("no-head", "no head");
@@ -148,6 +149,8 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
   // The maintainer's answer queues a verifier run: until it reports, the PR waits for it and asks nobody.
   if (info?.status === "needs-user" && askSettled?.(info.run)) return no("verifier-running", "the verifier asked the maintainer and runs again on the answer", true);
   if (verdict === "needs-user") return no("verifier-needs-user", "the verifier asked the maintainer");
+  // A legacy question without a head names no head, but its card is still open: the maintainer has not answered yet.
+  if (!info && askOpen?.(pr.number, pr.headRefOid)) return no("verifier-needs-user", "the verifier asked the maintainer");
   // A PR linked only by a closing reference (link.mjs) never merges on an approval alone: it needs a verdict on its head,
   // unless it is Manual or closes only Manual issues (no verifier runs for those; a fail above still holds).
   if (!verdict && snap && closesOpenIssue(pr, snap, config)) return no("no-verdict", `no verifier verdict on head ${short(pr.headRefOid)} yet (outside APM, closes an open issue)`, true);
@@ -734,7 +737,7 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
     const items = pr.complete === false && engine.gh?.issueItems ? engine.gh.issueItems(pr.number) : pr.comments || [];
     seen?.set(pr.number, items);
     const rec = readMerge(engine.state, pr.number);
-    const gate = mergeGate(pr, { config: engine.config, snap, items, now, sync: syncOf(rec, pr), override: verifierOverrideOf(engine.state, pr.number, pr.headRefOid), askSettled: askSettledOf(engine.state) });
+    const gate = mergeGate(pr, { config: engine.config, snap, items, now, sync: syncOf(rec, pr), override: verifierOverrideOf(engine.state, pr.number, pr.headRefOid), askSettled: askSettledOf(engine.state), askOpen: askOpenOf(engine.state) });
     if (!gate.ok) {
       if (gate.wait) out.push({ pr: pr.number, state: "waiting", why: gate.why });
       // The engine's own sync landed and CI runs on the synced head: the PR keeps its turn, so no later PR moves main under it.
@@ -798,7 +801,7 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
     return { pr: prNumber, state: "not-ready", why: `cannot read issue #${unreadable[0]} that the PR closes: not merging on a partial view` };
   }
   const rec = readMerge(engine.state, prNumber);
-  const gate = mergeGate(pr, { config: engine.config, snap, items: read.issueItems(prNumber), now: engine.now(), sync: syncOf(rec, pr), override: verifierOverrideOf(engine.state, prNumber, pr.headRefOid), askSettled: askSettledOf(engine.state) });
+  const gate = mergeGate(pr, { config: engine.config, snap, items: read.issueItems(prNumber), now: engine.now(), sync: syncOf(rec, pr), override: verifierOverrideOf(engine.state, prNumber, pr.headRefOid), askSettled: askSettledOf(engine.state), askOpen: askOpenOf(engine.state) });
   if (!gate.ok) return { pr: prNumber, state: "not-ready", why: gate.why };
   const hold = implementerHold(engine, pr);
   if (hold) return { pr: prNumber, state: "not-ready", why: hold };
