@@ -34,6 +34,16 @@ When the window ends and no one acked the event, the event becomes a dead letter
 
 A permission request is delivered again later than in earlier versions. The first redelivery now comes after about 8.6 min, not after 90 s.
 
+## Quiet period
+
+A quiet period starts when the provider of the supervisor has no quota, or is paused. The quota-protection pause is one such pause. During the period the engine sends no brief and creates no supervisor agent. The engine also stops the clock for redelivery. No event becomes a dead letter, and no notification about a busy supervisor goes to you.
+
+When the quota returns, the supervisor gets one brief. It holds only the events that are still live. The redelivery schedule continues where it stopped.
+
+If a brief fails because the quota ran out, the engine acks its events with the reason `quiet-period`. The supervisor did not handle these events. After the period, the first brief lists each such event that is still live one more time, with a note to check the live state.
+
+`apm-flow supervisor status` shows `quiet period (<reason>) until <time>`. The board shows "Quiet until HH:MM" in the engine panel.
+
 ## Commands
 
 Use `apm-flow supervisor <subcommand>` to inspect and operate the supervisor:

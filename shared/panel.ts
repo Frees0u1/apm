@@ -221,6 +221,7 @@ const supervisorSchema = z.object({
   authorizePending: z.boolean().optional(),
   needsAuthorization: z.boolean().optional(),
   waiting: z.string().nullable().optional(),
+  quiet: z.object({ until: z.string().nullable(), reason: z.string() }).optional(), // the provider is out of quota or paused: no brief until `until`
   previousAgentId: z.string().nullable().optional(),
   provider: z.string().nullable().optional(),
   providerReason: z.string().optional(),

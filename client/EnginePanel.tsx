@@ -92,6 +92,7 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
   const setMode = useRpc(supervisorMode);
   const panel = p.data.panel;
   const reason = panel?.supervisor?.providerReason;
+  const quiet = panel?.supervisor?.quiet;
   return (
     <Group>
       <Row first icon="Info" title={<Text selectable style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{p.h.line}</Text>} />
@@ -103,6 +104,7 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
         </Row>
       ) : null}
       {(panel?.supervisorDeadLetters ?? 0) > 0 ? <Row icon="TriangleAlert" title={`${panel?.supervisorDeadLetters} dead ${panel?.supervisorDeadLetters === 1 ? "letter" : "letters"}`} /> : null}
+      {quiet ? <Row icon="Clock" title={quiet.until ? `Quiet until ${new Date(quiet.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Quiet"} meta={`supervisor ${quiet.reason}`} /> : null}
       {reason ? <Row icon="Shuffle" title="Supervisor provider" meta={`${panel?.supervisor?.provider ?? ""} · ${reason}`} /> : null}
       {p.actions}
     </Group>
