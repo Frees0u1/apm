@@ -34,6 +34,7 @@ Use `apm-flow supervisor <subcommand>` to inspect and operate the supervisor:
 - `apm-flow supervisor claim` / `apm-flow supervisor release`: claim or release the repository's supervisor session.
 - `apm-flow supervisor checkpoint`: verify no open decision remains unanswered before ending a supervisor turn.
 - `apm-flow supervisor say --now <t> --stuck <t> --needs <t>`: update the supervisor's plain-language status summary shown in the board's APM panel. Each `say` also adds the message to the outbox history (the newest 50, in `supervisor-outbox.json`), which the board's toolbar **Outbox** lists.
+- `apm-flow supervisor ack <id...> [--reason <text>]`: record that you handled a briefed event. Each event line in a brief starts with its id in brackets. The engine never briefs an acked event again. It briefs an unacked event again after a wait (at most 2 deliveries), with the note "already delivered: ack if handled". The command always succeeds: an id that is acked already, or that the engine does not know, is no error. In `idle` mode the engine acks the live events itself, so a switch to `copilot` or `autopilot` starts with no backlog.
 - `apm-flow supervisor watch`: print the current operational facts the engine tracks.
 - `apm-flow supervisor approve`: Autopilot-only gated PR approval command.
 - `apm-flow supervisor allow`: Autopilot-only gated worktree-scoped worker permission command (at most 6 hours).

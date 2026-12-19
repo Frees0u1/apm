@@ -72,9 +72,10 @@ export { readQueue };
 import { engineState, retention, stateOf } from "./state/index.mjs";
 import { enqueueJobs, fill, promoteBacklog } from "./queue.mjs";
 import { activeDispatchPause, adoptOrphans, stopClosedWork, stopManualWork } from "./work-stops.mjs";
-import { createAgent, sendToBound } from "./launch.mjs";
+import { createAgent, failSettled, sendToBound, startFailure } from "./launch.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
+export const DEFAULT_SLOW_TICK_SECONDS = 60;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
 export const readyKey = (job) => `ready:${job.role}:${job.pr ? `pr-${job.pr}` : `issue-${job.issue}`}`;
 export { collect, reask, reportMatches } from "./delivery.mjs";
@@ -104,6 +105,13 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
         if (!agent && r.backend?.agentId) agent = await backend.status(r.backend);
         if (!agent && r.state === "starting" && r.startIntent && engine.launcher?.backend === kind) {
           const { job } = r.startIntent;
+          // A start retry waits for its delay; this branch only runs after backend.list answered.
+          if (r.retryAt && now < r.retryAt) continue;
+          // The retries are used up and the host answered with no agent under this run's label: the last create failed.
+          if (r.startSettling) {
+            out.push({ run: r.run, from: r.state, to: failSettled(engine, r, now).state });
+            continue;
+          }
           if (heldRun(engine, snap, r, now, { rateLimited })) continue;
           const status = recoveryProviderStatus(engine, now);
           const gates = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store, job, now, providerStatus: (target, opts) => status(target, { ...opts, resumeRun: r.run }), skillsDrift });
@@ -131,8 +139,8 @@ export async function reconcile(engine, runs, snap = null, { rateLimited = false
             } catch (e) {
               if (isRateLimitError(e)) updateRun(engineState(engine), r.run, { note: "waiting: GitHub rate limited" }, engine.now());
               else {
-                transition(engineState(engine), r.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
-                out.push({ run: r.run, from: r.state, to: "failed" });
+                const failed = startFailure(engine, r, e, engine.now());
+                if (failed.state !== r.state) out.push({ run: r.run, from: r.state, to: failed.state });
               }
             }
           }
@@ -243,7 +251,14 @@ export function route(engine, runs, snap = null, { closedRuns = null, skillsDrif
   let refreshSnapshot = false;
   // With a publisher, a report is routed once it is on GitHub (a revise reads it there); without one, once reported.
   const routable = engine.publisher ? ["published"] : ["reported", "published"];
-  for (const r of runs) {
+  for (const listed of runs) {
+    let r = listed;
+    if (!r.routed) {
+      // The list is the tick's cached read, older than this point: another process (`engine retry`, a cancel) may have
+      // routed or moved the run since. Read the record itself (this also refreshes the cache) and act on that.
+      r = readRun(engineState(engine), listed.run);
+      if (!r || r.routed || r.state !== listed.state) continue;
+    }
     if (r.routed) {
       if (r.state === "published") transition(engineState(engine), r.run, "recorded", {}, now);
       continue;
@@ -381,7 +396,8 @@ export async function tick(engine) {
   const got = acquireLease(engineState(engine), { now: engine.now(), host: engine.host ?? os.hostname() });
   if (!got.ok) return { skipped: "lease", holder: got.holder, errors: [] };
   try {
-    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await tickOnce(engine);
+    // The steps read the run records once, into the per-tick cache (state/common.mjs, runs.withCache).
+    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await engineState(engine).runs.withCache(() => tickOnce(engine));
   } finally {
     releaseLease(engineState(engine), got.lease);
   }
@@ -549,7 +565,7 @@ async function tickOnce(engine) {
   const rateLimit = snap?.rateLimit ?? prevHealth?.rateLimit ?? null;
   const health = buildHealth({
     host: engine.host ?? os.hostname(), ended, started, errors, runs: counts, snapshotAt: snap?.at ?? null,
-    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff,
+    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff,
   });
   try {
     engineState(engine).health.set(health);
@@ -563,4 +579,19 @@ async function tickOnce(engine) {
 export function engineStale(health, now = Date.now()) {
   if (!health?.lastTick) return true;
   return now - Date.parse(health.lastTick) > 3 * (health.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS) * 1000;
+}
+
+// The one rule for engine health alerts (apm-flow status, engine status, the panel, doctor): a stale heartbeat, and a
+// last tick that took longer than engine.slowTickSeconds. An engine.json without slowTickSeconds uses the default.
+export function engineAlerts(health, now = Date.now()) {
+  if (!health) return [];
+  const alerts = [];
+  if (engineStale(health, now)) {
+    alerts.push({ kind: "stale", text: `stale: no tick for three intervals${health.lastTick ? ` since ${health.lastTick}` : ""}` });
+  }
+  const limit = health.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS;
+  if (typeof health.durationMs === "number" && health.durationMs > limit * 1000) {
+    alerts.push({ kind: "slow-tick", text: `last tick took ${Math.round(health.durationMs / 1000)} s (limit ${limit} s)` });
+  }
+  return alerts;
 }

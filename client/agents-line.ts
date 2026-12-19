@@ -41,6 +41,26 @@ export function lineGeometry(compact: boolean, width: number): Geometry {
 /* ---------- Replay speed ---------- */
 
 // Replay steps from event to event; one step takes STEP_MS at 1x, and the speed divides it.
+// The client's local midnight, as the start of Today.
+export function dayStart(now: number): string {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  return d.toISOString();
+}
+
+export type RangeQuery = { since: string } | { issue: number } | { sinceMerge: number };
+
+// The `apm.line.events` input a range key names: Today, one issue's life (`issue:212`) or what followed a merge (`merge:228`).
+// A key without a positive whole number gives null, so no request carries a NaN (JSON turns it into null, which the server refuses).
+export function rangeQuery(key: string, now = Date.now()): RangeQuery | null {
+  if (key === "today") return { since: dayStart(now) };
+  const m = /^(issue|merge):([1-9]\d*)$/.exec(key);
+  if (!m) return null;
+  const n = Number(m[2]);
+  if (!Number.isSafeInteger(n)) return null;
+  return m[1] === "issue" ? { issue: n } : { sinceMerge: n };
+}
+
 export const STEP_MS = 1600;
 export const SPEEDS = [1, 5, 10, 30, 60] as const;
 export const DEFAULT_SPEED = 10;

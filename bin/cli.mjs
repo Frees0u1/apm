@@ -61,7 +61,7 @@ import { answerSupervisorPermission, supervisorChoice } from "../workflow/lib/en
 import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import * as webhook from "../workflow/lib/webhook.mjs";
-import { brokerPass, readQueue, tick as engineTick } from "../workflow/lib/engine/tick.mjs"; import { listBindings } from "../workflow/lib/engine/implementers.mjs"; import { readReview } from "../workflow/lib/engine/reviews.mjs";
+import { brokerPass, engineAlerts, readHealth, readQueue, tick as engineTick } from "../workflow/lib/engine/tick.mjs"; import { listBindings } from "../workflow/lib/engine/implementers.mjs"; import { readReview } from "../workflow/lib/engine/reviews.mjs";
 import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission, formatPermissionAnswer, parseAnswersOption, resolvePermissionTarget } from "../workflow/lib/engine/permissions.mjs";
@@ -170,7 +170,7 @@ const FLAGS = {
   "hold list": { "--json": false },
   supervisor: { "--force": false, "--id": true },
   "supervisor say": { "--now": true, "--stuck": true, "--needs": true },
-  "supervisor watch": { "--json": false },
+  "supervisor watch": { "--json": false }, "supervisor ack": { "--reason": true },
   "supervisor mode": { "--by": true, "--json": false, "--authorize": false },
   "supervisor approve": { "--head": true, "--reason": true },
   "supervisor allow": { "--role": true, "--for": true, "--reason": true }, "supervisor answer": { "--reason": true },
@@ -1227,7 +1227,7 @@ async function main() {
       const runs = listEngineRuns(dir);
       const rawQueued = readQueue(dir);
       const queued = queuedList(dir);
-      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), runs, queued: rawQueued, bindings: listBindings(filesState(dir)), reviews: (pr) => readReview(filesState(dir), pr) ?? null, paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.configuredSupervisorMode(() => config, dir)), waits: listWaits(dir), supervisorMode: engineDecisions.configuredSupervisorMode(() => config, dir) });
+      const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), runs, queued: rawQueued, bindings: listBindings(filesState(dir)), reviews: (pr) => readReview(filesState(dir), pr) ?? null, paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.configuredSupervisorMode(() => config, dir)), waits: listWaits(dir), supervisorMode: engineDecisions.configuredSupervisorMode(() => config, dir), engineAlerts: engineAlerts(readHealth(dir)) });
       // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
       // report. Pauses and holds come from the runtime layer; decisions from the engine.
       const live = runs.filter((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended");
@@ -1394,7 +1394,7 @@ async function main() {
         const paseo = flag("--paseo") ? await paseoOrFail() : null;
         let r;
         try {
-          r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null }));
+          r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, reconnect: paseo.reconnect, log: (m) => console.error(m) }) : null }));
         } finally {
           await paseo?.close();
         }

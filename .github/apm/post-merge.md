@@ -2,7 +2,7 @@
 
 Maintainer checklists for upgrading this machine after a PR merges to `main`. The engine does not run these steps: its merge only merges, cleans up, and records a `merged` event (`workflow/spec/merge.md`). Choose the checklist that matches your deployment track and run one command per shell call.
 
-On the maintainer's own machine, `node scripts/hot-update.mjs [--pr <number>] [--dry-run]` automates the local hot-update flow from a clean checkout. The script does these steps in order:
+On the maintainer's own machine, `node scripts/hot-update.mjs [--pr <number>] [--dry-run]` automates the local hot-update flow from a checkout with no changes to tracked files. Untracked files do not stop the script. It lists them. The script does these steps in order:
 
 1. Switch to `main` and fast-forward to `origin/main`.
 2. Record that commit as the repository config base, so label sync and `doctor` read the new `main`.

@@ -27,7 +27,7 @@ import { loadOf, pickProvider } from "./balancer.mjs";
 import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
 import { sendNotify } from "../notify.mjs";
 import { bindAuthorizedAgent, clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf, transferAuthorizedAgent } from "../supervisor-mode.mjs";
-import { buildSupervisorPanel, commitSupervisorDelivery, evaluateSupervisor, formatEventLines } from "./supervisor.mjs";
+import { buildSupervisorPanel, commitSupervisorDelivery, evaluateSupervisor, formatEventLines, idleAckSupervisor } from "./supervisor.mjs";
 import { engineState } from "./state/index.mjs";
 import { readWatch } from "./watch.mjs";
 import { SUPERVISOR_KEY, SUPERVISOR_WORKSPACE_TITLE } from "./backend.mjs";
@@ -163,7 +163,7 @@ export function supervisorBrief({ repo, rules = [], decisions = [], pause = null
     ...(notice ? [notice] : []),
     rules.length ? `Rules in force:\n${rules.map(ruleLine).join("\n")}` : "No standing rules.",
     ...decisions.map(describeDecision),
-    ...(events.length ? [`Supervisor events (extracted facts, not authorization; verify live state before acting):\n${events.map((line) => `- ${line}`).join("\n")}`] : []),
+    ...(events.length ? [`Supervisor events (extracted facts, not authorization; verify live state before acting). When you have handled an event, or checked that nothing is left to do, run \`apm-flow supervisor ack <id>\` with its id in brackets; the engine briefs an unacked event again:\n${events.map((line) => `- ${line}`).join("\n")}`] : []),
     ...(facts ? [facts.length
       ? `What the engine sees now (new since your last brief marked *):\n${facts.map((f) => `- ${isNew.has(f.key) ? "* " : ""}${f.text}`).join("\n")}`
       : "The engine sees nothing stuck."] : []),
@@ -403,7 +403,11 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   let lock = readSession(engine.dir);
   const modeRec = readMode(engine.dir);
   const supMode = supervisorModeOf(engine.config, engine.dir);
-  if (supMode === "idle") return switchOff(engine, backend, lock, now);
+  if (supMode === "idle") {
+    // Idle acks what is live, so a later switch to copilot or autopilot starts with no backlog.
+    if (snap || panel) idleAckSupervisor(engine, { panel: panel ?? buildSupervisorPanel(engine, snap, now), snap, now });
+    return switchOff(engine, backend, lock, now);
+  }
   if (activePause(engine.store)?.hard) return { off: true, hardOff: true };
   // Maintainer clicked Autopilot / Start supervisor: archive any previous engine agent so the new Autopilot session
   // starts fresh and gets bound to `authorizedAgentId`.
@@ -441,7 +445,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   const supFresh = supEval
     ? supEval.fresh.filter((x) => x.kind !== "decision" && !(x.kind === "review" && supEval.queuedReverify.includes(x.fact?.pr)))
     : [];
-  const supEventLines = supEval ? formatEventLines(supFresh, supEval.state.items) : [];
+  const supEventLines = supEval ? formatEventLines(supFresh, supEval.state.ledger) : [];
   // A rotation archived the bound agent but its replacement is not created yet: the rights move to that replacement.
   let rotatedFrom = supMode === "autopilot" && !authorizePending && !lock?.agent && lock?.previousAgent?.rotated && modeRec?.authorizedAgentId === lock.previousAgent.agentId
     ? lock.previousAgent.agentId

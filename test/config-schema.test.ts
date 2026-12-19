@@ -16,6 +16,7 @@ test("config schema: kit defaults equal the defaults the old validator fills in"
   for (const key of Object.keys(legacy).filter((k) => !["maintainers", "labels"].includes(k))) assert.deepEqual(kit[key], legacy[key], key);
   assert.deepEqual((kit.engine as { intervalSeconds: number }).intervalSeconds, 30);
   assert.equal((kit.verifier as { timeoutMinutes: number }).timeoutMinutes, 20);
+  assert.deepEqual((kit.engine as { startRetry: unknown }).startRetry, { count: 2, delaysSeconds: [30, 120] });
 });
 
 test("config schema: unknown keys are warnings with a suggestion, wrong types are errors", () => {
