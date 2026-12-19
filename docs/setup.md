@@ -54,6 +54,7 @@ When `apm-flow setup` passes, it prints only the **What is left** items that app
 3. Commit the new `.github` files on a branch and open a PR (the `apm-setup` skill does this). Your personal settings stay in your local profile outside the checkout.
 4. Optional: remove unused unlisted GitHub labels with `apm-flow labels sync --prune` or `apm-flow setup --prune-labels`.
 5. Set up a [bot identity](bot-identity.md) for your agents.
+6. Optional: read [best-practices.md](best-practices.md) to adapt your code layout, docs and settings for parallel agents.
 
 You can also delegate setup to your agent. Paste this prompt into Claude Code, Codex, or Antigravity CLI in your repository:
 
