@@ -1943,8 +1943,12 @@ test("broker: only a plain `time` or `time -p` is looked through by the classifi
 });
 
 test("broker: only --cpu-prof and --cpu-prof-dir in .apm/tmp are looked through in front of bin/apm-flow.mjs (#1196)", () => {
-  assert.equal(verdict("node --cpu-prof bin/apm-flow.mjs engine line --at 1"), "approve");
   assert.equal(verdict("node --cpu-prof --cpu-prof-dir=.apm/tmp/p bin/apm-flow.mjs engine line --at 1"), "approve");
+  // The profile is a file: a role without `write` waits, and a bare --cpu-prof (it writes into the working directory) is not looked through.
+  assert.notEqual(verdict("node --cpu-prof --cpu-prof-dir=.apm/tmp/p bin/apm-flow.mjs status", "reviewer"), "approve");
+  assert.notEqual(verdict("node --cpu-prof bin/apm-flow.mjs status", "reviewer"), "approve");
+  assert.notEqual(verdict("cd ../.. && node --cpu-prof bin/apm-flow.mjs engine line --at 1"), "approve");
+  assert.notEqual(verdict("cd ../.. && node --cpu-prof --cpu-prof-dir=.apm/tmp/p bin/apm-flow.mjs engine line --at 1"), "approve");
   for (const cmd of [
     "node --cpu-prof --cpu-prof-dir=/tmp/p bin/apm-flow.mjs engine line --at 1",
     "node --cpu-prof --cpu-prof-dir=../p bin/apm-flow.mjs engine line --at 1",

@@ -161,15 +161,21 @@ export function plainTiming(words) {
 
 const APM_FLOW_SCRIPT = /(?:^|\/)bin\/apm-flow\.mjs$/;
 // `node --cpu-prof --cpu-prof-dir=<dir> bin/apm-flow.mjs …` is `node bin/apm-flow.mjs …` for the checks: the two profiler
-// options are removed when `dirOk` accepts every directory. Any other option, or a command that is not the apm-flow
-// script, is returned as it was.
-export function withoutNodeProfiling(words, dirOk = () => true) {
+// options are removed when `dirOk` accepts every directory, and at least one `--cpu-prof-dir` is given (a bare
+// `--cpu-prof` writes its file into the working directory). Without `dirOk` (Tier 0) both options are always removed.
+// Any other option, or a command that is not the apm-flow script, is returned as it was.
+export function withoutNodeProfiling(words, dirOk = null) {
   if (words[0] !== "node") return words;
   let i = 1;
+  let dirs = 0;
   while (i < words.length && /^--cpu-prof(?:-dir=.*)?$/.test(words[i])) {
-    if (words[i].startsWith("--cpu-prof-dir=") && !dirOk(words[i].slice(15))) return words;
+    if (words[i].startsWith("--cpu-prof-dir=")) {
+      dirs += 1;
+      if (dirOk && !dirOk(words[i].slice(15))) return words;
+    }
     i += 1;
   }
+  if (dirOk && dirs === 0) return words;
   return i > 1 && APM_FLOW_SCRIPT.test(words[i] ?? "") ? ["node", ...words.slice(i)] : words;
 }
 

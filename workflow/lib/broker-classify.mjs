@@ -398,7 +398,9 @@ function classifyPart(part, ctx) {
   const words = withoutNodeProfiling(stripped.words, (d) => inScratch(d, ctx));
   const git = words === stripped.words ? stripped : { ...stripped, words };
   const c = classifyGit(part, git, ctx);
-  if (fileWrites(part).length === 0) return c;
+  // A profile is a file the command writes: like a redirect, it needs the role's `write`.
+  const profiles = words !== stripped.words;
+  if (fileWrites(part).length === 0) return profiles && c && "apm" in c ? (c.apm ? { ...c, redirect: true } : null) : c;
   // An apm-flow command keeps its manifest entry; `judge` asks the role for `write` as for any other redirect.
   if (c && "apm" in c) return c.apm && writesIntoTree(part, ctx) ? { ...c, redirect: true } : null;
   return c && ["read", "gh-read"].includes(c.cap) ? { cap: "write", redirect: true } : null;
