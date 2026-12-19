@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { permissionFlowSchema, type PermissionFlow } from "../shared/stats.ts";
-import { flowEdges, flowSummary, layoutFlow, ribbonPath } from "../client/permission-flow.ts";
+import { flowCrossings, flowEdges, flowSummary, layoutFlow, ribbonPath } from "../client/permission-flow.ts";
 
 const flow = (o: Partial<PermissionFlow> = {}): PermissionFlow => ({
   requests: 100, whitelist: 60, blacklist: 10, escalated: 30, autopilot: 8,
@@ -48,6 +48,25 @@ test("layoutFlow: nodes with no request are dropped, with their ribbons", () => 
   const l = layoutFlow(flow({ blacklist: 0, requests: 90, autopilot: 0, human: { once: 6, always: 0, denied: 0, answered: 0, advance: 0 }, later: { allowed: 0, denied: 0 }, unrecorded: { closed: 0, open: 0 }, escalated: 6, whitelist: 84 }), SIZE);
   assert.deepEqual(l.nodes.map((n) => n.id).sort(), ["allowed", "escalated", "human", "once", "requests", "whitelist"]);
   assert.ok(l.links.every((x) => x.value > 0));
+});
+
+const top = (l: ReturnType<typeof layoutFlow>, col: number) => l.nodes.filter((n) => n.col === col).sort((a, b) => a.y - b.y).map((n) => n.id);
+
+test("layoutFlow: the rule stage reads whitelist, escalated, blacklist from the top", () => {
+  assert.deepEqual(top(layoutFlow(flow(), SIZE), 1), ["whitelist", "escalated", "blacklist"]);
+});
+
+test("layoutFlow: the end nodes group the allow nodes, then denied, then the others", () => {
+  assert.deepEqual(top(layoutFlow(flow(), SIZE), 3), ["allowed", "once", "always", "advance", "denied", "answered", "closed", "open"]);
+  const few = layoutFlow(flow({ autopilot: 0, human: { once: 0, always: 4, denied: 0, answered: 1, advance: 0 }, later: { allowed: 0, denied: 0 }, unrecorded: { closed: 0, open: 1 } }), SIZE);
+  assert.deepEqual(top(few, 3), ["allowed", "always", "denied", "answered", "open"]);
+});
+
+// The grouped order trades crossings for categories (maintainer decision d-302): the old order crossed 2 ribbons on this flow, the grouped one crosses 6.
+test("flowCrossings: records the crossings of the grouped order and of the old order", () => {
+  const old = ["requests", "whitelist", "blacklist", "escalated", "autopilot", "later", "human", "unrecorded", "allowed", "denied", "once", "always", "advance", "answered", "closed", "open"];
+  assert.equal(flowCrossings(layoutFlow(flow(), SIZE, old)), 2);
+  assert.equal(flowCrossings(layoutFlow(flow(), SIZE)), 6);
 });
 
 test("layoutFlow: no requests is an empty layout", () => {

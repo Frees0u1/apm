@@ -44,8 +44,8 @@ export function usePrs(enabled: boolean, ms: number) {
 export const HighlightContext = createContext<string | null>(null);
 // The one repository the Board shows, as a list of one (docs/design.md section 7): every view reads its repository here.
 export const ReposContext = createContext<string[]>([]);
-// Opens the Reviews view focused on a PR (expanding its summary) from a Tasks card's Review / Review design button.
-// consume clears the request once the Reviews list has opened it.
+// Opens the For you view focused on a PR (expanding its summary) from a Tasks card's Review / Review design button.
+// consume clears the request once the For you list has opened it.
 export const FocusPrContext = createContext<{ focus: { key: string; nonce: number } | null; consume(): void }>({ focus: null, consume: () => {} });
-// Opens the Reviews view scrolled to Needs you (the engine chip with cards waiting). The nonce changes on every request.
+// Opens the For you view scrolled to Needs you (the engine chip with cards waiting). The nonce changes on every request.
 export const OpenNeedsContext = createContext<{ nonce: number; open(): void }>({ nonce: 0, open: () => {} });

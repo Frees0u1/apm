@@ -1,4 +1,4 @@
-// The APM tab's Merge queue (workflow/spec/merge.md section 3a, docs/design.md section 9): one row per PR that waits to merge, then the
+// The For you tab's Merge queue (workflow/spec/merge.md section 3a, docs/design.md section 9): one row per PR that waits to merge, then the
 // 2 most recent merges in their own group. A row is a position badge, the PR title, a stage chip, the step, warning badges and quiet
 // facts; the old dotted meta line is gone. Rows glide in and out (never on the first load or a refresh with the same PRs), the chip
 // cross-fades when the stage changes, and reduce motion keeps only the fades.
@@ -144,9 +144,10 @@ function Queue({ repo, queue, hook }: { repo: string; queue: NonNullable<Inbox["
 }
 
 // Loading and a failed read show; only a successful read without a record leaves the section out.
-export function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | null }) {
+export function MergeQueuePanel({ repo, inbox: box, error }: { repo: string; inbox: Inbox | null; error?: string | null }) {
   const read = useRpc(webhookStatus);
   const hookQuery = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 30_000 });
+  if (!box && error) return <View style={{ gap: space[2] }}><Title text="Merge queue" /><InlineError text={`Couldn't read the merge queue: ${error}`} /></View>;
   if (!box) return <View style={{ gap: space[2] }}><Title text="Merge queue" /><Skeleton h={88} r={radius.panel} /></View>;
   const queue = box.mergeQueue;
   if (!queue) return box.error ? <View style={{ gap: space[2] }}><Title text="Merge queue" /><InlineError text={`Couldn't read the merge queue: ${box.error}`} /></View> : null;

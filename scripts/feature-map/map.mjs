@@ -45,9 +45,9 @@ export const GROUPS = [
     controls: [["Agent", "Agent ", 1], ["Agent ID", "Agent ID"], ["Cancel", "Cancel"], ["Hand back", "{target ? `${label} #${target.number}` : label}"]],
   },
 
-  // ── Reviews ──────────────────────────────────────────────────
+  // ── For you (view id "reviews") ──────────────────────────────────────────────────
   { view: "Review section", file: "ReviewBoard.tsx", component: "ReviewSection", controls: [["Collapse or expand", "{`${open ? \"Collapse\" : \"Expand\"} ${title}, ${items.length}`}"]] },
-  { view: "Merge summary", file: "MergeQueueView.tsx", component: "MergeSummaries", controls: [["Open merge queue", "Merge queue of "]] },
+  { view: "Merge queue", file: "MergeQueuePanel.tsx", component: "MergeQueuePanel" },
   { view: "Review row", file: "ReviewBoard.tsx", component: "ReviewRowBody", controls: [["Review", "Review PR "], ["Open agent", "Open the agent on PR "], ["Open PR", "Open PR "], ["Open review", "Open review of PR "]] },
   {
     view: "Review sheet", file: "ReviewBoard.tsx", component: "ReviewSheet", sheets: [["Review sheet", "{`${pr.title} ${refOf(pr, multi)}`}"]],
@@ -72,7 +72,7 @@ export const GROUPS = [
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "NeedsYou",
     controls: [
-      ["Open PR", "Open PR #"], ["Deny", "Deny: "], ["Allow once", "Allow once: "],
+      ["Open review", "Open review of PR #"], ["Deny", "Deny: "], ["Allow once", "Allow once: "],
       ["Always allow", "{always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`}"],
       ["Cancel", "Cancel"], ["Answer", "Answer ", 3], ["Other actions", "Other actions for "], ["Details", "{`${detailsOpen ? \"Hide\" : \"Show\"} details for ${d.id}`}"], ["Open chat", "Open chat for ", 2], ["Confirm", "Confirm "],
       ["Note", "{noteLabel}"], ["Send note", "Send "], ["Cancel note", "Cancel the note for "],
@@ -143,7 +143,6 @@ export const GROUPS = [
     view: "Task brief", file: "TaskBrief.tsx", component: "RunButtons",
     controls: [["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Cancel", "Cancel "]],
   },
-  { view: "Merge queue", file: "MergeQueuePanel.tsx", component: "MergeQueuePanel" },
   { view: "Runs", file: "RunsMore.tsx", component: "RunsMore", controls: [["Show more", "Show "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "RoleGroup", controls: [["Change capacity", "Change "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "Cell", controls: [["Slot", "Run "]] },

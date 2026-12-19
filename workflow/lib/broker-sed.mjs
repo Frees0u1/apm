@@ -123,6 +123,24 @@ export function sedScriptOk(script) {
 // and is not `bad`: its file stays a path word. A bare `-i` takes the next word as the backup suffix on BSD (macOS) sed and
 // the script is the word after it, so that word must be `''` or a plain suffix (`.bak`), never a script: a script read as a
 // suffix (`-i p 'w ../x' f`) would hide the real one from the grammar.
+// `sed -i <script> <files>` with no suffix reads on GNU sed as script and files, and on BSD sed as suffix, script and
+// files: the script word is the suffix and the first file word the script. It is accepted only when the script is in the
+// grammar, a file word follows, none is an option, and the first file word, read as a script, cannot write, read or run
+// a file outside the worktree (`bsdFirstOk`).
+const bsdFirstOk = (word) => {
+  if (sedScriptOk(word)) return true;
+  if (!/^[A-Za-z._]/.test(word) || /[;\n{}]/.test(word)) return false;
+  const c = word[0];
+  if (c === "e") return false;
+  // `w`, `W`, `r`, `R`: the rest is a file name; it must stay below the worktree and outside `.git` (compared without case).
+  if (/[wWrR]/.test(c)) {
+    const f = word.slice(1).trimStart();
+    return !f.startsWith("/") && !f.startsWith("~") && !f.split("/").some((p) => p === ".." || p.toLowerCase() === ".git");
+  }
+  // `s`, `y`: not a command unless the delimiter (the second character) comes twice more (three times in all).
+  if (c === "s" || c === "y") return word.length > 1 && word.split(word[1]).length - 1 < 3;
+  return true;
+};
 export function sedScripts(words, wordOk) {
   const out = { idx: [], bad: false };
   if (words[0] !== "sed") return out;
@@ -133,7 +151,19 @@ export function sedScripts(words, wordOk) {
   for (; i < words.length; i++) {
     const w = words[i];
     if (/^-[nErsuz]*i$/.test(w)) {
-      if (words[i + 1] !== "" && !/^[\w.~]+$/.test(words[i + 1] ?? "")) return { idx: [], bad: true };
+      const next = words[i + 1] ?? "";
+      // BSD sed reads `-e` here as the suffix and the script word after it as the script: the same script as GNU's. That
+      // holds for one `-e` only and no option after it: BSD stops reading options there, so a later `-e` value is a file.
+      if (next === "-e") {
+        if (eScript || words.slice(i + 3).some((f) => f.startsWith("-"))) return { idx: [], bad: true };
+        continue;
+      }
+      if (next !== "" && !/^[\w.~]+$/.test(next)) {
+        const files = words.slice(i + 2);
+        // BSD sed makes the script word the backup suffix: `<file><suffix>` must not leave the worktree by a `..`.
+        if (eScript || next.includes("..") || !wordOk(i + 1) || !sedScriptOk(next) || !files.length || files.some((f) => f === "" || f.startsWith("-")) || !bsdFirstOk(files[0])) return { idx: [], bad: true };
+        return { idx: [i + 1], bad: false };
+      }
       i++;
       continue;
     }
