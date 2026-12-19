@@ -109,6 +109,16 @@ test("memory-write: a cd to a memory directory that does not exist keeps its dec
   const onFile = { ...ctxFor("supervisor"), memoryDir: asFile };
   const f = decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(`cd ${asFile}; sed -i '' 's/a/b/' file.md`), ctx: onFile });
   assert.notEqual(f.decision, "approve");
+  // A directory without search permission cannot be entered either (a process that runs as root enters any directory).
+  if (process.getuid?.() !== 0) {
+    const closed = path.join(base, "memory-closed");
+    fs.mkdirSync(closed);
+    fs.chmodSync(closed, 0o000);
+    const onClosed = { ...ctxFor("supervisor"), memoryDir: closed };
+    const c = decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(`cd ${closed}; sed -i '' 's/a/b/' file.md`), ctx: onClosed });
+    fs.chmodSync(closed, 0o700);
+    assert.notEqual(c.decision, "approve");
+  }
   // The `cd` of the real directory does not fail, so the relative file is judged there only.
   assert.equal(ask("supervisor", bash(`cd ${memory}; sed -i '' 's/a/b/' file.md`)).decision, "approve");
 });
