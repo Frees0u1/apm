@@ -45,16 +45,18 @@ export const inDoubleQuotes = (text, at) => quoteAt(text, at) === "double";
 const BARE = /^[\w./:@=+%,*?-]+$/;
 // A list word of a `for` loop is bare text, optionally with quoted parts, and may name the variable of an enclosing loop
 // (`$d`, `${d}`): it is filled in, and checked as a bare word, when the loop is written out.
-const REF = String.raw`\$[a-z_][a-z0-9_]*(?!\w)|\$\{[a-z_][a-z0-9_]*\}`;
+// `_` is never a loop variable: the shell sets `$_` again after every command, to that command's last argument.
+const NAME = String.raw`(?!_(?![a-z0-9_]))[a-z_][a-z0-9_]*`;
+const REF = String.raw`\$${NAME}(?!\w)|\$\{${NAME}\}`;
 const WCH = String.raw`[\w./:@=+%,*?-]|${REF}`;
 const FOR_WORD = String.raw`(?:${WCH}|"(?:${WCH})+")+|'[\w./:@=+%,*?-]+'`;
-const FOR_HEAD = new RegExp(String.raw`^for ([a-z_][a-z0-9_]*) in ((?:${FOR_WORD})(?: +(?:${FOR_WORD}))*)$`);
+const FOR_HEAD = new RegExp(String.raw`^for (${NAME}) in ((?:${FOR_WORD})(?: +(?:${FOR_WORD}))*)$`);
 const LIST_TOKEN = /(?:"[^"]*"|'[^']*'|[^\s"'])+/g;
-const REF_IN_WORD = /\$\{([a-z_][a-z0-9_]*)\}|\$([a-z_][a-z0-9_]*)/g;
+const REF_IN_WORD = new RegExp(String.raw`\$\{(${NAME})\}|\$(${NAME})`, "g");
 // `$(basename $v)` / `$(basename "$v")`: [1..4] the variable name.
 const BASENAME_SUB = /\$\(basename +(?:"\$\{(\w+)\}"|"\$(\w+)"|\$\{(\w+)\}|\$(\w+))\)/g;
 // `for NAME in $(ls [-1ArtScu...] [dir] [| head -N])`: [2] the options, [3] the directory.
-const LS_HEAD = /^for ([a-z_][a-z0-9_]*) in \$\(ls((?: +-[1ArtScu]+)*)(?: +([\w./:@=+%,~][\w./:@=+%,~-]*))?(?: *\| *head +(?:-n +|-)[1-9]\d*)?\)$/;
+const LS_HEAD = /^for ((?!_(?![a-z0-9_]))[a-z_][a-z0-9_]*) in \$\(ls((?: +-[1ArtScu]+)*)(?: +([\w./:@=+%,~][\w./:@=+%,~-]*))?(?: *\| *head +(?:-n +|-)[1-9]\d*)?\)$/;
 const DIR_WORD = /^[\w./:@=+%,~][\w./:@=+%,~-]*$/;
 // A listed file name may look like an option (`--files0-from=x`): where the body uses `$NAME`, it only runs these.
 const LIST_PROGRAMS = new Set(["cat", "head", "tail", "wc", "grep", "ls", "stat", "echo", "printf", "tr", "cut"]);
@@ -80,7 +82,9 @@ const refsOf = (cmd, name) => [...cmd.matchAll(new RegExp(`\\$\\{${name}\\}|\\$$
   const after = next === undefined || /[\s;]/.test(next) || (next === '"' && quoted && (cmd[end + 1] === undefined || /[\s;]/.test(cmd[end + 1])));
   return { quoted, whole: before && after };
 });
-const cmdsOf = (items) => items.flatMap((it) => ("cmd" in it ? [it.cmd] : it.arms ? it.arms.flatMap(cmdsOf) : cmdsOf(it.body)));
+// Whether a loop in `items` (at any depth) has a list word that names `$name`.
+const usedInList = (items, name) => items.some((it) => ("cmd" in it ? false : it.arms ? it.arms.some((a) => usedInList(a, name)) : (!it.lsLine && it.words.some((w) => new RegExp(`\\$\\{?${name}(?![A-Za-z0-9_])`).test(w))) || usedInList(it.body, name)));
+const cmdsOf =(items) => items.flatMap((it) => ("cmd" in it ? [it.cmd] : it.arms ? it.arms.flatMap(cmdsOf) : cmdsOf(it.body)));
 // Shell keywords: one standing alone as a word of a plain command (`a || for ...`, `while`, `if`) is a construct this
 // unroller does not read.
 const SHELL_KEYWORDS = new Set(["for", "do", "done", "while", "until", "if", "then", "else", "elif", "fi", "case", "esac", "select", "function", "{", "}", "!", "time", "coproc"]);
@@ -88,7 +92,7 @@ export const MAX_LOOP_WORDS = 40;
 const FAIL = Symbol("loop");
 
 // `<ls listing> | while read [-r] NAME`: [1] the listing (checked as the list of a `for` loop), [2] the name.
-const WHILE_HEAD = /^(ls\b.*?) *\| *while +read(?: +-r)? +([a-z_][a-z0-9_]*)$/;
+const WHILE_HEAD = /^(ls\b.*?) *\| *while +read(?: +-r)? +((?!_(?![a-z0-9_]))[a-z_][a-z0-9_]*)$/;
 // An inline function `NAME(){ BODY; }`, written out at every call. Names the shell gives a meaning of its own stay out.
 const FN_HEAD = /^([a-z_][a-z0-9_]*) *\( *\) *\{ *(.*)$/;
 const FN_RESERVED = new Set(["cd", "pushd", "popd", "read", "eval", "exec", "source", "set", "unset", "export", "alias", "unalias", "command", "builtin", "type", "trap", "wait", "exit", "return", "shift", "local", "declare", "typeset", "test", "true", "false", "umask", "ulimit", "enable", "hash", "let", "mapfile", "readarray", "getopts", "kill", "fg", "bg", "jobs", "disown", "bind", "complete", "compgen", "caller", "dirs", "history", "logout", "printf", "echo"]);
@@ -365,6 +369,12 @@ export function expandLoop(command, ctx = {}, opts = {}) {
         loops++;
         const body = parse(true);
         if (ls) limitBody(m[1], body, cwdAtLoop);
+        else if (usedInList(body, m[1])) {
+          // An inner list word is filled from the loop's own word, so nothing in the body may set the variable again
+          // (`d=..`, `read d`, `printf -v d`, `${d:=x}`): every mention must be a plain `$d` or `${d}`.
+          const own = new RegExp(`\\$\\{${m[1]}\\}|\\$${m[1]}(?![A-Za-z0-9_])`, "g");
+          if (cmdsOf(body).some((c) => new RegExp(`(?<![\\w-])${m[1]}(?![\\w])`).test(c.replace(own, "")))) fail();
+        }
         items.push({ name: m[1], words, body, lsLine, cwd: cwdAtLoop });
         continue;
       }
