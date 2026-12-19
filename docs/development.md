@@ -59,15 +59,16 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
 ### Run trace
 
-`npm run trace` runs five fixed scenarios through engine `tick` on the memory backend with a fixed clock and run-id sequence (`setIdSource` in `workflow/lib/engine/store.mjs`) and writes `.apm/tmp/trace/trace.jsonl`:
+`npm run trace` runs six fixed scenarios through engine `tick` on the memory backend with a fixed clock and run-id sequence (`setIdSource` in `workflow/lib/engine/store.mjs`) and writes `.apm/tmp/trace/trace.jsonl`:
 
 1. Implementer start and handover with a permission wait.
 2. Verifier pass.
 3. Verifier fail (implementer receives the next turn).
 4. Broker decisions (allow, deny, escalate).
-5. Worktree confinement (`run.confine` and written provider settings).
+5. Hand-back handling.
+6. Worktree confinement (`run.confine` and written provider settings).
 
-Paths and process ids are normalized for deterministic output. `test/workflow-engine-trace.test.mjs` asserts determinism and equality against `test/fixtures/engine-trace.jsonl`. Run `npm run trace -- --update` when engine behavior changes intentionally, and `npm run trace -- --ref origin/main [--out <dir>]` to generate `trace.base.jsonl` and `trace.diff` for PR verification on `workflow/lib/engine/**` or `workflow/lib/broker.mjs`.
+Paths and process ids are normalized for deterministic output. `test/workflow-engine-trace.test.mjs` asserts determinism and equality against `test/fixtures/engine-trace.jsonl`. Run `npm run trace -- --update` when engine behavior changes intentionally, and `npm run trace -- --ref origin/main [--out <dir>]` to generate `trace.base.jsonl` and `trace.diff` for PR verification on `workflow/lib/engine/**` or `workflow/lib/broker.mjs`. `--ref` extracts every folder that the engine reads (`TRACE_PATHS` in `scripts/trace/scenarios.mjs`, `skills/` included), so a tree and its ref with the same engine code give the same trace.
 
 ### Layout and CI
 
