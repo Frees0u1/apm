@@ -1932,6 +1932,10 @@ test("near-miss heredoc substitutions stay pending (#1192)", () => {
     `gh issue create --body $(cat <<'EOF'\nhi\nEOF\n)`,
     `gh issue create --body '$(cat <<'EOF'\nhi\nEOF\n)'`,
     `gh issue create --body "$(cat <<'EOF'\nhi\nEOF\n) $(id)" --x <<'Y'\nz\nY`,
+    // The shell ends the heredoc only at the exact delimiter line; a blank or a carriage return hides `touch pwned`.
+    `gh issue create --body "$(cat <<'EOF'\n EOF\n)\nEOF\ntouch pwned\n)"`,
+    `gh issue create --body "$(cat <<'EOF'\nEOF \n)\nEOF\ntouch pwned\n)"`,
+    `gh issue create --body "$(cat <<'EOF'\nEOF\r\n)\nEOF\ntouch pwned\n)"`,
   ]) {
     assert.equal(ask("implementer", bash(cmd)).decision, "pending", cmd);
   }

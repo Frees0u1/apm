@@ -288,7 +288,8 @@ function cutHeredocs(src) {
     const c = CAT_HEREDOC.exec(lines[i]);
     if (c && lines[i].indexOf("<<") === c.index + c[0].indexOf("<<") && !/(?:^|[^\\])(?:\\\\)*\\$/.test(lines[i].slice(0, c.index))) {
       let j = i + 1;
-      while (j < lines.length && lines[j].trim() !== c[2]) j++;
+      // The shell ends a `<<` heredoc only on a line that is exactly the delimiter: no blank, no carriage return.
+      while (j < lines.length && lines[j] !== c[2]) j++;
       const close = j + 1 < lines.length ? /^\s*\)(.*)$/.exec(lines[j + 1]) : null;
       if (close && !close[1].includes("<<")) {
         lits.push(lines.slice(i + 1, j).join("\n").replace(/\n+$/, ""));
