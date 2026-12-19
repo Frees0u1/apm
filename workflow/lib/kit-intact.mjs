@@ -1,0 +1,55 @@
+// Kit integrity guard. `npm install -g` retires the old package folder with one rename (`<root>/.<name>-<hash>`),
+// extracts the new one in place, and deletes the retired folder last. While that runs, a CLI started from the
+// package can load old and new files together. This module records the identity of the package folder at start
+// (import it first in bin/apm-flow.mjs) and refuses to act when the folder was replaced or a retired sibling exists.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER } from "../../shared/install-marker.mjs";
+
+export { INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER };
+
+const defaultRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+// The names of npm's retired siblings of `root`: `.<basename>-<hash>`.
+export function retiredSiblings(root, readdir = fs.readdirSync) {
+  const prefix = `.${path.basename(root)}-`;
+  try {
+    return readdir(path.dirname(root)).filter((n) => n.startsWith(prefix) && n.length > prefix.length);
+  } catch {
+    return []; // an unreadable parent says nothing: the other checks still run
+  }
+}
+
+function inodeOf(root, stat) {
+  try {
+    return stat(root).ino;
+  } catch {
+    return null;
+  }
+}
+
+export function recordKitIdentity({ root = defaultRoot, stat = fs.statSync, readdir = fs.readdirSync } = {}) {
+  return { root, ino: inodeOf(root, stat), retired: retiredSiblings(root, readdir) };
+}
+
+// Returns null when the kit is intact, else the reason.
+export function kitProblem(start, { stat = fs.statSync, readdir = fs.readdirSync } = {}) {
+  if (start.retired.length) return `retired package folder present at start (${start.retired[0]})`;
+  const now = retiredSiblings(start.root, readdir);
+  if (now.length) return `retired package folder present (${now[0]})`;
+  const ino = inodeOf(start.root, stat);
+  if (ino !== start.ino) return "package folder was replaced";
+  return null;
+}
+
+let recorded = null;
+export function assertKitIntact({ start = recorded ??= recordKitIdentity(), stat, readdir, exit = process.exit, err = console.error } = {}) {
+  const why = kitProblem(start, { stat, readdir });
+  if (!why) return true;
+  err(`${INSTALL_IN_PROGRESS_MARKER} (${why})`);
+  exit(INSTALL_IN_PROGRESS_EXIT);
+  return false;
+}
+
+recorded = recordKitIdentity();

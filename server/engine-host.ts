@@ -11,7 +11,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ignore } from "../shared/ignore.mjs";
-import { locateEngineCli, moduleDir } from "./stats.ts";
+import { INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER } from "../shared/install-marker.mjs";
+import { locateCli, locateEngineCli, moduleDir } from "./stats.ts";
 
 export function readOnDiskVersion(): string | null {
   try {
@@ -319,13 +320,35 @@ export function parseTick(stdout: string, stderr = ""): HostTick {
 // Runs the engine's apm-flow (locateEngineCli: the global one, else the bundled one) in a checkout with this process's
 // runtime: the board's one way into the engine and ConfigStore, which the plugin bundle cannot import. Resolves with stdout and stderr; a
 // non-zero exit rejects with its last line of stderr, with stdout attached (an engine tick prints its result either way).
-export async function runCli(checkout: string, args: string[], { cli: given = null, timeout = 60_000 }: { cli?: string | null; timeout?: number } = {}): Promise<{ stdout: string; stderr: string }> {
-  const cli = given ?? (await locateEngineCli());
+//
+// While `npm i -g` replaces the global package, that copy can fail before it acts: Node cannot load a module, or the
+// kit guard (workflow/lib/kit-intact.mjs) refuses. Only such a failure runs again, once, with the bundled copy. Any other
+// failure (a tick that printed its result, a timeout, a failed write) is never retried, so no write runs twice.
+const LOAD_ERROR = /ERR_MODULE_NOT_FOUND|ERR_PACKAGE_PATH_NOT_EXPORTED|ERR_UNSUPPORTED_DIR_IMPORT|MODULE_NOT_FOUND|Cannot find (?:module|package)|does not provide an export named|SyntaxError: /;
+export function isLoadFailure(err: { code?: unknown; killed?: boolean; stdout?: string; stderr?: string }): boolean {
+  if (err.killed || (err.stdout ?? "").trim()) return false; // timed out, or the CLI acted and printed a result
+  const text = err.stderr ?? "";
+  return err.code === INSTALL_IN_PROGRESS_EXIT || text.includes(INSTALL_IN_PROGRESS_MARKER) || LOAD_ERROR.test(text);
+}
+
+type Exec = (bin: string, args: string[], opts: Record<string, unknown>) => Promise<{ stdout: string; stderr: string }>;
+export async function runCli(checkout: string, args: string[], { cli: given = null, timeout = 60_000, exec = execFileP as Exec, bundled = () => locateCli(), locate = () => locateEngineCli(), log = (line: string) => console.warn(line) }: { cli?: string | null; timeout?: number; exec?: Exec; bundled?: () => Promise<string | null>; locate?: () => Promise<string | null>; log?: (line: string) => void } = {}): Promise<{ stdout: string; stderr: string }> {
+  const cli = given ?? (await locate());
   if (!cli) throw new Error("Couldn't find apm-flow: no global install (npm root -g) and no bundled bin/apm-flow.mjs.");
   const opts = { cwd: checkout, timeout, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } };
-  const attempt = (bin: string) => execFileP(bin, [cli, ...args], opts);
+  const run = (file: string) => {
+    const attempt = (bin: string) => exec(bin, [file, ...args], opts);
+    return attempt(process.execPath).catch((e: { code?: string }) => (e.code === "ENOENT" || e.code === "EACCES" ? attempt("node") : Promise.reject(e)));
+  };
   try {
-    return await attempt(process.execPath).catch((e: { code?: string }) => (e.code === "ENOENT" || e.code === "EACCES" ? attempt("node") : Promise.reject(e)));
+    try {
+      return await run(cli);
+    } catch (e) {
+      const fallback = given || !isLoadFailure(e as Record<string, never>) ? null : await bundled().catch(() => null);
+      if (!fallback || fallback === cli) throw e;
+      log(`engine host: apm-flow global copy is being reinstalled; used the bundled copy for \`${args.slice(0, 2).join(" ")}\``);
+      return await run(fallback);
+    }
   } catch (e) {
     const err = e as { killed?: boolean; stdout?: string; stderr?: string; message: string };
     if (err.killed) throw Object.assign(new Error(`apm-flow ${args[0]} timed out after ${Math.round(timeout / 1000)} s`), { stdout: err.stdout ?? "" });

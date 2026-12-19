@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // apm-flow: the APM workflow kit's CLI. `apm-flow help` lists the commands.
-import fs from "node:fs";
+import { assertKitIntact } from "../workflow/lib/kit-intact.mjs"; import fs from "node:fs"; // the guard first: it records the package folder before other modules load
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -291,7 +291,7 @@ const byLogin = (root) => {
   return actor({ by: given, maintainers });
 };
 // The engine's own Paseo connection, or the command ends with why there is none.
-const paseoOrFail = () => connectEngine().catch((e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`));
+const paseoOrFail = () => connectEngine().then((p) => (assertKitIntact(), p), (e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`));
 function emit(cmd, run) {
   let r;
   try {
@@ -633,7 +633,7 @@ function reportCommand(sub) {
 }
 
 async function main() {
-  if (CLI_COMMANDS.includes(argv[0]) && !["help", "version"].includes(argv[0])) checkArgs(argv[0], argv.slice(1));
+  assertKitIntact(); if (CLI_COMMANDS.includes(argv[0]) && !["help", "version"].includes(argv[0])) checkArgs(argv[0], argv.slice(1));
   const [cmd, sub, ...rest] = argv;
   switch (cmd) {
     case undefined:

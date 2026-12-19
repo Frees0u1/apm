@@ -398,6 +398,15 @@ The engine host ticks every repository of the board with one CLI and one plugin 
 - The tick reads the marker under the lease. A tick that began before the marker holds the lease until it ends. A tick that begins after the marker sees it.
 - `--wait` returns when no tick holds a lease in any of the directories. The command then writes the marker again, so the wait does not use up the window.
 - At `--timeout` (default 10 minutes, the tick timeout), the command removes the markers and exits 1. It changes nothing else.
+
+### Reinstall of the global copy
+
+A manual `npm i -g` does not set the marker. npm renames the old package folder to `<root>/.apm-<hash>`. Then npm extracts the new package into a new `<root>/apm` file by file, and deletes the renamed folder last. A CLI that starts in this window can load old and new files together.
+
+- **Kit guard** (`workflow/lib/kit-intact.mjs`). `bin/apm-flow.mjs` imports it first. It records the inode of the package folder and the retired sibling folders. `assertKitIntact()` fails when a retired sibling exists, or when the inode changed. A failure prints `apm-flow: install in progress` and exits with code 75. The CLI checks once before it runs a command. `engine broker --paseo` and `engine tick --paseo` check again after the backend connects and before they answer a request.
+- **One retry** (`runCli` in `server/engine-host.ts`). All callers use `runCli`: tick, broker, panel reads and writes, and `model --light`. When the global copy fails before it acts, `runCli` runs the same arguments once with the bundled copy. A failure before it acts is a Node module-load error, or the guard's exit code or marker, with no stdout. A tick that printed its result, a timeout and any other error are never retried, so no write runs twice. The host logs each retry. A CLI path that `APM_ENGINE_CLI` or the caller names is never retried.
+- **Cost.** The bundled copy can be older, so its permission policy applies to that one pass. An older copy refuses a state directory with a newer version. It does not write to that directory.
+- A retired folder that npm left behind after a crash makes every global call fall back to the bundled copy. Remove the folder, or reinstall.
 - `engine quiesce --off` removes the markers.
 - A marker past its `until` has no effect. A crashed update therefore never leaves the engine stopped. `scripts/hot-update.mjs` also removes the marker on SIGINT and SIGTERM.
 - `engine status` shows an active marker.
