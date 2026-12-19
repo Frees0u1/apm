@@ -835,17 +835,17 @@ async function main() {
           if (flag("--json")) return console.log(JSON.stringify({ ...r, allowed: [...r.allowed], denied: [...r.denied], granted: [...r.granted] }, null, 2));
           return console.log(permExplain.formatReplay(r, { profile: store.active() ?? "default", since }));
         }
+        const [tool, rawInput, providerOpt, cwdOpt, asJson] = [option("--tool", null), option("--input", "{}"), option("--provider", null), option("--cwd", root), flag("--json")]; // options first: positional would take `--tool <name>` for the command
         const [role, command] = positional(2);
-        const tool = option("--tool", null);
         if (!role || !policy.POLICY_ROLES.includes(role) || (command == null) === (tool == null)) fail(`permissions explain <role> '<command>' | <role> --tool <name> [--input <json>] [--provider <name>] [--cwd <dir>] [--json]  (roles: ${policy.POLICY_ROLES.join(", ")})`);
         let input = {};
         try {
-          input = JSON.parse(option("--input", "{}"));
+          input = JSON.parse(rawInput);
         } catch {
           fail("--input must be JSON");
         }
-        const e = permExplain.explain({ config, grants: store.grants(), role, provider: parseTarget(option("--provider", role === "supervisor" ? config.supervisor?.provider || supervisorChoice(config).provider : config.dispatch.provider)).provider, command, tool, input, cwd: path.resolve(option("--cwd", root)), state: dir });
-        return console.log(flag("--json") ? JSON.stringify(e, null, 2) : permExplain.formatExplain(e));
+        const e = permExplain.explain({ config, grants: store.grants(), role, provider: parseTarget(providerOpt ?? (role === "supervisor" ? config.supervisor?.provider || supervisorChoice(config).provider : config.dispatch.provider)).provider, command, tool, input, cwd: path.resolve(cwdOpt), state: dir });
+        return console.log(asJson ? JSON.stringify(e, null, 2) : permExplain.formatExplain(e));
       }
       if (["ls", "list", "grant", "revoke"].includes(sub)) {
         const { store, root } = v2ctx();

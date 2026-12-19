@@ -1546,6 +1546,22 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
   assert.notEqual(d(loop, "supervisor", noGh).decision, "approve");
 });
 
+test("paseo read tools: the supervisor may list, get and inspect; control and write tools, other servers and other roles are unchanged", () => {
+  const req = (server, tool) => ({ id: "m", name: `mcp__${server}__${tool}`, kind: "tool", input: {} });
+  for (const tool of ["list_providers", "get_agent_status", "inspect_workspace"]) {
+    const d = ask("supervisor", req("paseo", tool));
+    assert.deepEqual([d.decision, d.tier], ["approve", 2], tool);
+    assert.match(d.rule, /^rule:mcp paseo\//, tool);
+  }
+  for (const tool of ["respond_to_permission", "create_agent"]) {
+    const d = ask("supervisor", req("paseo", tool));
+    assert.deepEqual([d.decision, d.tier], ["deny", 0], tool);
+  }
+  for (const tool of ["send_agent_prompt", "kill_agent", "capture_terminal"]) assert.notEqual(ask("supervisor", req("paseo", tool)).decision, "approve", tool);
+  assert.notEqual(ask("supervisor", req("other", "list_providers")).decision, "approve");
+  for (const role of ["planner", "implementer", "reviewer", "verifier", "setup"]) assert.notEqual(ask(role, req("paseo", "list_providers")).decision, "approve", role);
+});
+
 test("figma free tools: the implementer may call the four free tools on any Figma server; generative, metered tools and other roles are unchanged", () => {
   const req = (server, tool) => ({ id: "m", name: `mcp__${server}__${tool}`, kind: "tool", input: {} });
   for (const server of ["figma", "claude_ai_Figma"]) {
