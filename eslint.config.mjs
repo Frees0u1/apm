@@ -37,7 +37,7 @@ export const MAX_LINES_PINS = {
   "client/Screen.tsx": 2000,
   "bin/cli.mjs": 1873,
   "workflow/lib/mcp.mjs": 1159,
-  "workflow/lib/engine/tick.mjs": 1172,
+  "workflow/lib/engine/tick.mjs": 1162,
 };
 
 const TS = "**/*.{ts,tsx,mts}";

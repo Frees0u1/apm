@@ -108,7 +108,7 @@ apm-flow config --sources                   # every value with the layer it came
 apm-flow pause --no-new --reason "wind down" # no new issues from Ready/Backlog; in-flight PRs finish revise and verify, and approved ones merge
 apm-flow pause --reason "away" --for 3h     # graceful off (drain): live runs finish and report; nothing new starts
 apm-flow pause --now --reason "release"     # hard off: cancel and archive live runs now, keeping worktrees and queue
-apm-flow resume                             # turn back on; add --drop-stopped or --drop <run,...> to skip stopped runs
+apm-flow resume                             # turn back on; add --drop-stopped or --drop <run,...> to skip stopped runs (a dropped planner run is replaced on the next tick unless the issue is held, deferred or Manual)
 apm-flow pause --provider codex --for 1h    # codex gets no work; admission falls back to the next provider
 apm-flow defer 135 --reason "size it first" --until-label 'Size:*'
 apm-flow rules add "Size:S first, then M"

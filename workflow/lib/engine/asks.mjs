@@ -38,6 +38,7 @@ export { handbackHold, handedBack, isHandbackCard, postQueuedEvent } from "./han
 const REPLY = "reply";
 const BLOCK = "block";
 const DROP = "drop";
+const CLOSE = "close";
 const ASKERS = ["implementer", "planner", "verifier"];
 const RETRY = "retry";
 const ENGINE_BLOCKED = /<!--\s*apm:engine-blocked\s*-->/;
@@ -61,14 +62,16 @@ export function openAsk(engine, run, res, now = engine.now()) {
   if (!target) return null;
   const onIssue = !target.startsWith("pr-");
   const blockOption = { id: BLOCK, label: "Block (park)", effect: "the issue is parked in Blocked and its runs stop until you resume it" };
+  const closeOption = { id: CLOSE, label: "Close (not planned)", effect: `the engine stops all work on #${issue}, closes its PR and closes the issue as not planned` };
   const options = res.options?.length
     ? [
       ...res.options.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.subscribe ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) })),
       ...(onIssue && !res.options.some((o) => o.id === BLOCK) ? [blockOption] : []),
+      ...(onIssue ? [closeOption] : []),
     ]
     : [
       { id: REPLY, label: "Reply", needsNote: true, effect: res.role === "verifier" ? "your answer (the note) is posted on the PR and the verifier runs again" : "your answer (the note) is posted on the issue and the worker goes on with it" },
-      ...(onIssue ? [blockOption] : []),
+      ...(onIssue ? [blockOption, closeOption] : []),
       { id: DROP, label: "Give up", effect: res.role === "verifier" ? "the PR is given up: its runs stop and it closes" : "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
     ];
   // What the publisher recorded when it set Blocked for this report. When Blocked was already there (an earlier,
@@ -235,6 +238,16 @@ export async function askStep(engine, snap) {
       if (ctx.role === OUTSIDE_ROLE) {
         // The maintainer takes the branch: the comment is the record; no label changes and no worker wakes.
         markApplied(engineState(engine), d.id, o.id, now);
+        continue;
+      }
+      if (o.id === CLOSE && !onPr && issue) {
+        // The engine's own close path (work.mjs close): stops runs and queued jobs, closes the PR and the issue as not
+        // planned. Nothing is lifted and no worker wakes.
+        if (!done.has("close")) {
+          requestWork(engine.dir, { action: "close", issue, by: d.answer.by || "maintainer", reason: d.answer.note || d.question }, now);
+          markStep(engineState(engine), d.id, "close", now);
+        }
+        markApplied(engineState(engine), d.id, CLOSE, now);
         continue;
       }
       if (o.id === BLOCK) {

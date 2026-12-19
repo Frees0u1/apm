@@ -8,6 +8,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { admit } from "../workflow/lib/engine/admit.mjs";
 import { commentBody } from "../workflow/lib/engine/publisher.mjs";
 import { planJobs, readySkipped, readySplit } from "../workflow/lib/engine/planning.mjs";
+import { stopForCancel } from "../workflow/lib/engine/stop.mjs";
 import { launch } from "../workflow/lib/engine/tick.mjs";
 import { decide, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
@@ -135,6 +136,35 @@ test("readySplit: one rule with planJobs, reasons from the run's state; readySki
   assert.deepEqual(split.skipped.map((s) => s.reason), ["planner running", "planner run failed, stalled", "planner queued"]);
   const snap = { issues: [issue(5, ["Ready", "Manual"]), issue(6, ["Ready"], { body: "Depends on #5" })], prs: [] };
   assert.deepEqual(readySkipped(engine, snap, [], []).map((s) => [s.issue, s.reason]), [[5, "Manual"], [6, "waiting on #5"]]);
+});
+
+test("planning: a cancelled planner run never covers the issue; live, ended, failed, lost and no_report runs still do (#1106)", (t) => {
+  const { engine, snap } = engineFor(t, [issue(1)]);
+  const run = (state, extra = {}) => ({ role: "planner", ref: { issue: 1 }, state, times: { admitted: "2026-02-15T00:00:00Z" }, ...extra });
+  // AC-1: a cancelled run admitted after `since` gets a new planner and is actionable.
+  assert.deepEqual(planJobs(engine, snap, [run("cancelled")]).map((j) => j.issue), [1]);
+  assert.deepEqual(readySplit([issue(1)], config, [run("cancelled")]).actionable.map((i) => i.number), [1]);
+  // A cancelled run whose agent could not be archived may still run: it keeps covering.
+  assert.deepEqual(planJobs(engine, snap, [run("cancelled", { archiveFailed: true })]), []);
+  // AC-2: live and reported runs cover it.
+  for (const state of ["running", "waiting", "ended"]) assert.deepEqual(planJobs(engine, snap, [run(state)]), [], state);
+  // AC-3: failed, lost and no_report keep covering, with the stall reason.
+  for (const state of ["failed", "lost", "no_report"]) {
+    assert.deepEqual(planJobs(engine, snap, [run(state)]), [], state);
+    assert.equal(readySplit([issue(1)], config, [run(state)]).skipped[0].reason, "planner run failed, stalled", state);
+  }
+  // AC-4: a queued planner job or an open stall decision holds a cancelled run's issue back.
+  assert.deepEqual(planJobs(engine, snap, [run("cancelled")], [{ role: "planner", issue: 1 }]), []);
+  assert.equal(readySplit([issue(1)], config, [run("cancelled")], { queued: new Set([1]) }).skipped[0].reason, "planner queued");
+  assert.equal(readySplit([issue(1)], config, [run("cancelled")], { waiting: new Map([[1, "stalled, waiting for the maintainer"]]) }).skipped[0].reason, "stalled, waiting for the maintainer");
+});
+
+test("stopForCancel: a failed archive is noted and flagged archiveFailed, a clean stop is not (#1106)", async () => {
+  const handle = { kind: "memory", agentId: "a1" };
+  const ok = await stopForCancel({ archive: async () => {} }, handle, null, "cancelled by x");
+  assert.deepEqual(ok, { note: "cancelled by x" });
+  const bad = await stopForCancel({ archive: async () => { throw new Error("paseo down\nmore"); } }, handle, null, "cancelled by x");
+  assert.deepEqual(bad, { note: "cancelled by x (archiving its agent failed: paseo down)", archiveFailed: true });
 });
 
 test("planning: an issue with an open dependency gets no planner until the dependency closes", (t) => {
