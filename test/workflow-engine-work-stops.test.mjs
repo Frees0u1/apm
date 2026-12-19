@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { pause as pauseCmd, resume as resumeCmd } from "../workflow/lib/config/commands.mjs";
 import { requeueStoppedRuns } from "../workflow/lib/engine/control.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
@@ -17,7 +16,7 @@ import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { enqueueJobs, GONE_GRACE_MS } from "../workflow/lib/engine/queue.mjs";
-import { bare, config, issue, report, setup, stalledDecisions } from "./engine-tick-helper.mjs";
+import { attachStore, bare, config, issue, report, setup, stalledDecisions } from "./engine-tick-helper.mjs";
 
 test("tick: a v1 ledger line for closed work rebuilds a lost run through lostRunsFromLedger and starts nothing (A12)", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [] });
@@ -145,10 +144,7 @@ test("closed work: GitHub saying closed stops a run and retires a binding at onc
 test("tick: drain (graceful off) lets live implementer and verifier finish and report, but starts nothing routed (#199)", async (t) => {
   const openPr = { number: 50, title: "PR 50", isDraft: false, author: { login: "bot" }, headRefName: "agent/issue-11", baseRefName: "main", isCrossRepository: false, headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], reviewItems: [], complete: true };
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(10, ["Ready"]), issue(11, ["PendingReview"]), issue(12, ["Ready"])], prs: [openPr] });
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-drain-home-"));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
-  engine.store = store;
+  const store = attachStore(t, engine);
 
   // Start implementer (issue 10) and verifier (PR 50).
   const t1 = await tick(engine);
@@ -182,10 +178,7 @@ test("tick: drain (graceful off) lets live implementer and verifier finish and r
 test("tick: hard off stops and archives live implementer and verifier within one tick, and resume continues both (#199)", async (t) => {
   const openPr = { number: 50, title: "PR 50", isDraft: false, author: { login: "bot" }, headRefName: "agent/issue-11", baseRefName: "main", isCrossRepository: false, headRefOid: "a".repeat(40), labels: [{ name: "PendingReview" }], comments: [], reviewItems: [], complete: true };
   const { dir, mem, engine, built, advance } = setup(t, { issues: [issue(10, ["Ready"]), issue(11, ["PendingReview"])], prs: [openPr] });
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-hardoff-home-"));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
-  engine.store = store;
+  const store = attachStore(t, engine);
 
   // Start implementer (issue 10) and verifier (PR 50).
   const t1 = await tick(engine);
@@ -242,10 +235,7 @@ test("tick: hard off stops and archives live implementer and verifier within one
 
 test("tick: hard-off stopped snapshots survive plain pause, expiry, and preserve hand-queued provider jobs (#199)", async (t) => {
   const { dir, engine, advance } = setup(t, { issues: [issue(10, ["Ready"])] });
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-hardoff-edge-"));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
-  engine.store = store;
+  const store = attachStore(t, engine);
 
   // pause --now rejects --for / --until.
   assert.throws(() => pauseCmd(store, { by: "alice", now: true, for: "1h" }), /cannot be combined with --for or --until/);

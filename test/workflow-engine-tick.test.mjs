@@ -19,7 +19,7 @@ import { endQuiesce, quiesced, quiescedTick, startQuiesce } from "../workflow/li
 import { releaseLease } from "../workflow/lib/engine/lease.mjs";
 import { engineStateDirs, leaseFree, quiesceCommand, waitLeaseFree } from "../workflow/lib/quiesce-cli.mjs";
 import { acquireLease, conflictEvents, engineStale, LEASE_MS, readHealth, readQueue, reask, reportMatches, tick, brokerPass } from "../workflow/lib/engine/tick.mjs";
-import { bare, config, issue, report, setup, stalledDecisions } from "./engine-tick-helper.mjs";
+import { attachStore, bare, config, issue, report, setup, stalledDecisions } from "./engine-tick-helper.mjs";
 
 test("backend: the interface is checked; labels, title and agent status mapping", () => {
   assert.throws(() => assertBackend({ kind: "x", create() {} }), /lacks list, status, lastTurn, send, respondToPermission, archive/);
@@ -305,9 +305,7 @@ test("tick: run, permission and merged signals nobody acks expire; a waiting per
 
 test("tick: the pause signal outlives the age limit while the pause lasts", async (t) => {
   const { dir, engine, advance } = setup(t, { issues: [], prs: [] });
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-pause-home-"));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  attachStore(t, engine);
   const p = pauseCmd(engine.store, { by: "alice", reason: "x" });
   await tick(engine);
   advance(3 * 24 * 60 * 60 * 1000);
@@ -486,9 +484,7 @@ test("tick: under a dispatch-wide pause the merge queue still records, and says 
   const H = "a".repeat(40);
   const pr = { ...bare(30, 12), headRefOid: H, labels: [{ name: "PendingReview" }], reviewItems: [{ login: "alice", approved: true, changes: false, commit: H, at: "2026-12-06T09:00:00Z", bot: false }], statusCheckRollup: [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }] };
   const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [pr] });
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-mq-home-"));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  attachStore(t, engine);
   pauseCmd(engine.store, { by: "alice", reason: "freeze", now: true });
   await tick(engine);
   const q = JSON.parse(fs.readFileSync(path.join(dir, "merge-queue.json"), "utf8"));

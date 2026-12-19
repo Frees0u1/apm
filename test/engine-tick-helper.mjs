@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
@@ -22,6 +23,13 @@ export const issue = (number, labels) => {
 export const bare = (number, issueNo) => ({ number, title: `PR ${number}`, isDraft: false, author: { login: "bot" }, headRefName: `agent/issue-${issueNo}`, baseRefName: "main", isCrossRepository: false, headRefOid: "f".repeat(40), labels: [], comments: [], reviewItems: [], complete: true });
 // The open decisions as [kind, target, option ids].
 export const stalledDecisions = (dir) => decisions.openDecisions(dir).map((d) => [d.kind, d.target, d.options.map((o) => o.id).join(",")]);
+// Give the engine a ConfigStore under its own temp home (removed after the test); returns the store.
+export function attachStore(t, engine) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  engine.store = new ConfigStore({ root: engine.dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  return engine.store;
+}
 export function setup(t, { launcher = true, issues = [], prs = [] } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

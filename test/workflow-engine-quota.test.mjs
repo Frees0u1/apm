@@ -1,10 +1,6 @@
 // Engine ticks under provider quota: rejection, suspension, probing, resume, reconcile and Hand off (workflow/lib/engine/recovery.mjs, docs/architecture-v2/09 section 9.8).
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
-import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { handOffRun, handoffTargets } from "../workflow/lib/engine/control.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
@@ -15,7 +11,7 @@ import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
-import { bare, issue, report, setup, stalledDecisions } from "./engine-tick-helper.mjs";
+import { attachStore, bare, issue, report, setup, stalledDecisions } from "./engine-tick-helper.mjs";
 
 test("quota rejection recognizes structured and explicit provider limits, but not transient throttles", () => {
   const now = Date.parse("2026-12-06T10:00:00Z");
@@ -179,10 +175,7 @@ async function droppedImplementer(t) {
   await tick(engine);
   assert.equal(runs.readRun(dir, run).state, "suspended");
   const useStore = () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
-    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-    engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
-    return engine.store;
+    return attachStore(t, engine);
   };
   toClaude(engine);
   return { ...ctx, run, useStore };
@@ -342,9 +335,7 @@ test("a suspended verifier on a provider the profile dropped resumes on its own 
   const { dir, mem, engine, advance, verifier } = await suspendedVerifier(t);
   const agents = mem.agents.size;
   toClaude(engine);
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  attachStore(t, engine);
   engine.store.addRuntime({ kind: "drain", provider: "agy", reason: "finish", by: "alice" });
   advance(61_000);
   const resumed = await tick(engine);
@@ -429,9 +420,7 @@ test("Hand off works through the CLI's stateless engine: a waiting implementer t
 
 test("a lost verifier stalls at once with what it left behind; the supervisor may hold, a fresh run is the maintainer's", async (t) => {
   const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-tick-home-"));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  engine.store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
+  attachStore(t, engine);
   const first = (await tick(engine)).started[0].run;
   mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "awaiting-approval", next: "verify" }), new Date(engine.now()).toISOString());
   snapshot.prs.push(bare(55, 12));
@@ -654,11 +643,8 @@ test("Slice 5: a historical run gets at most two quota probes, and is not probed
 test("Slice 5: manual pause auto-resumes on quota recovery and respects --no-auto-resume / non-quota pauses", async (t) => {
   const { pause } = await import("../workflow/lib/config/commands.mjs");
   const { normalizeUsage, syncManualQuotaPauses } = await import("../workflow/lib/engine/quota.mjs");
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-s5-home-"));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") }, now: engine.now });
-  engine.store = store;
+  const { mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const store = attachStore(t, engine);
   engine.config = { ...engine.config, quota: { ...engine.config.quota, enabled: true, pausePercent: 90 } };
 
   // Non-quota pause (quotaArmed: false) stays manual even when usage is healthy.
