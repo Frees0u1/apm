@@ -18,7 +18,7 @@ test("only the shared avatar module draws the ring; RunAvatar draws no border of
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".tsx") && n !== "Agents.tsx")) {
     assert.doesNotMatch(readFileSync(new URL(f, dir), "utf8"), /<RunningRing|<AttentionRing/, `${f} uses a ring directly`);
   }
-  const apm = readFileSync(new URL("Apm.tsx", dir), "utf8");
+  const apm = readFileSync(new URL("run-ui.tsx", dir), "utf8");
   const start = apm.indexOf("function RunAvatar");
   const body = apm.slice(start, apm.indexOf("\n}\n", start));
   assert.ok(start > 0 && body.includes("<ProviderAvatar"), "RunAvatar renders the shared avatar");
