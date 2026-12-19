@@ -124,8 +124,49 @@ test("report: a lenient read drops null options and recommend", () => {
   assert.equal("options" in r2.report || "recommend" in r2.report, false);
 });
 
-test("report: the JSON Schema links recommend to options", () => {
-  assert.deepEqual(reportSchema().dependentRequired, { recommend: ["options"] });
+test("report: the JSON Schema links recommend to options and recommendWhy to recommend", () => {
+  assert.deepEqual(reportSchema().dependentRequired, { recommend: ["options"], recommendWhy: ["recommend"] });
+});
+
+test("report: option pros, cons and recommendWhy are accepted on a needs-user report", () => {
+  const rich = [{ ...opts[0], pros: ["fast"], cons: ["flat", "lossy", "old"] }, { ...opts[1], pros: ["full"] }];
+  const { report, errors } = extractReport(msg(ask("implementer", { options: rich, recommend: "B", recommendWhy: "Keeps all data." })));
+  assert.deepEqual(errors, []);
+  assert.deepEqual(report.options[0].cons, ["flat", "lossy", "old"]);
+  assert.equal(report.recommendWhy, "Keeps all data.");
+  // A report without the new fields stays valid.
+  assert.deepEqual(extractReport(msg(ask("implementer", { options: opts, recommend: "A" }))).errors, []);
+});
+
+test("report: pros, cons and recommendWhy are rejected when malformed or elsewhere", () => {
+  const cases = [
+    [ask("implementer", { options: [{ ...opts[0], pros: [] }, opts[1]] }), /pros and \.cons/],
+    [ask("implementer", { options: [{ ...opts[0], cons: ["a", "b", "c", "d"] }, opts[1]] }), /pros and \.cons/],
+    [ask("implementer", { options: [{ ...opts[0], pros: [" "] }, opts[1]] }), /pros and \.cons/],
+    [ask("implementer", { options: [{ ...opts[0], pros: "fast" }, opts[1]] }), /pros and \.cons/],
+    [ask("implementer", { options: opts, recommendWhy: "x" }), /recommendWhy needs recommend/],
+    [ask("implementer", { options: opts, recommend: "A", recommendWhy: "" }), /recommendWhy is a non-empty/],
+    [{ ...base, recommendWhy: "x" }, /only on a needs-user report/],
+    [{ ...base, options: opts }, /only on a needs-user report/],
+  ];
+  for (const [r, re] of cases) {
+    const { report, errors } = extractReport(msg(r));
+    assert.equal(report, null, JSON.stringify(r));
+    assert.match(errors.join("; "), re);
+  }
+});
+
+test("report: a lenient read treats null or empty pros, cons and recommendWhy as absent", () => {
+  const raw = JSON.stringify({ ...ask("implementer", { options: [{ ...opts[0], pros: null, cons: [] }, { ...opts[1], pros: ["full"], cons: null, subscribe: null }], recommend: "B", recommendWhy: "" }) });
+  const { report, errors } = extractReport(raw, { lenient: true });
+  assert.deepEqual(errors, []);
+  assert.equal("recommendWhy" in report, false);
+  assert.equal("pros" in report.options[0] || "cons" in report.options[0], false);
+  assert.deepEqual(report.options[1].pros, ["full"]);
+  assert.equal("cons" in report.options[1] || "subscribe" in report.options[1], false);
+  const nul = extractReport(JSON.stringify(ask("planner", { options: opts, recommend: "A", recommendWhy: null })), { lenient: true });
+  assert.deepEqual(nul.errors, []);
+  assert.equal("recommendWhy" in nul.report, false);
 });
 
 test("report: the committed JSON Schema is generated from the routing table", () => {

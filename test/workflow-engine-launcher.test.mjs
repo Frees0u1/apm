@@ -97,6 +97,16 @@ test("launcher: Codex's schema is the role's flat envelope; a bare JSON answer i
   const sub = codexOutputSchema({ role: "implementer", issue: 1 }, "r").properties.options.items;
   assert.ok(sub.required.includes("subscribe"), "required for strict mode");
   assert.deepEqual(sub.properties.subscribe.type, ["object", "null"]);
+  for (const k of ["pros", "cons"]) {
+    assert.ok(sub.required.includes(k), `${k} is required for strict mode`);
+    assert.deepEqual(sub.properties[k], { type: ["array", "null"], items: { type: "string" } });
+  }
+  for (const role of ["implementer", "planner", "verifier"]) {
+    const o = codexOutputSchema({ role, issue: 1 }, "r");
+    assert.deepEqual(o.properties.recommendWhy, { type: ["string", "null"] }, role);
+    assert.ok(o.required.includes("recommendWhy"), role);
+  }
+  assert.equal(codexOutputSchema({ role: "reviewer", issue: 1 }, "r").properties.recommendWhy, undefined);
   assert.deepEqual(sub.properties.subscribe.properties.signal.enum, ["main-green", "issue-closed", "pr-merged", "pr-closed", "pr-ci-finished"]);
   for (const role of ["planner", "verifier"]) assert.deepEqual(codexOutputSchema({ role, issue: 1 }, "r").properties.options.items.properties.subscribe.type, ["object", "null"], role);
   for (const role of ["reviewer"]) assert.equal(codexOutputSchema({ role, issue: 1 }, "r").properties.options, undefined);
@@ -203,8 +213,9 @@ test("the prompt hashes ignore task content and differ between the arms (AC-2)",
 });
 
 test("skillPreflight off keeps the prompt hashes and experimentVersion at their pre-switch values", () => {
-  // Literals taken from main before the switch existed (the experiment's freeze rule).
-  const PINNED = { template: "d985decf97698a36", layout: "d985decf97698a36", preflightTemplate: "2cec9a7c42640277", preflight: "7d0cffa9d3f6cd77" };
+  // Literals taken from main before the switch existed (the experiment's freeze rule). They moved once when the report
+  // schema in the prompt gained option pros/cons and recommendWhy; the switch itself still changes nothing.
+  const PINNED = { template: "d6422b18bf4a97ee", layout: "d6422b18bf4a97ee", preflightTemplate: "a0e75eafb40c3a1c", preflight: "7d0cffa9d3f6cd77" };
   const got = {
     template: promptHashes(config).template, layout: promptHashes(config).layout,
     preflightTemplate: promptHashes(config, { handoverPreflight: true }).template,
