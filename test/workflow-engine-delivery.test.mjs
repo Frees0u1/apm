@@ -1322,3 +1322,24 @@ test("collect: a refused design-review handover past the re-ask budget leaves th
   assert.equal(got.state, "no_report");
   assert.match(got.delivery.refusal, /Ready for review, so its design is accepted/);
 });
+
+test("merged PR (#1120): a pre-merge snapshot admits no verifier or reviewer for a PR the engine merged", async (t) => {
+  const { appendEvent } = await import("../workflow/lib/engine/store.mjs");
+  const { fill } = await import("../workflow/lib/engine/queue.mjs");
+  const h = setup(t, { prs: [openPr(["PendingReview"])] });
+  assert.equal(pendingReviewJobs(h.engine, h.snapshot, [], []).length, 1, "control: without a merge event the verifier is made");
+  appendEvent(h.dir, { kind: "merged", pr: 30, issue: 12, sha: "c".repeat(40) }, h.engine.now());
+  h.advance(30_000);
+  assert.deepEqual(pendingReviewJobs(h.engine, h.snapshot, [], []), [], "merged: no verifier, though the snapshot lists the PR open");
+  assert.equal(pendingReviewJobs({ config, merges: {} }, h.snapshot, [], []).length, 1, "no engine state (the panel): unchanged");
+  for (const kind of ["merge.unknown", "merge.failed"]) {
+    const other = setup(t, { prs: [openPr(["PendingReview"])] });
+    appendEvent(other.dir, { kind, pr: 30, head: HEAD }, other.engine.now());
+    assert.equal(pendingReviewJobs(other.engine, other.snapshot, [], []).length, 1, `${kind} is not a merge`);
+  }
+  for (const role of ["verifier", "reviewer"]) {
+    const out = await fill(h.engine, [{ role, issue: 12, pr: 30, cause: "test" }], h.snapshot);
+    assert.equal(out.started.length, 0, role);
+    assert.match(out.dropped[0].reason, /PR #30 was merged by the engine/, role);
+  }
+});
