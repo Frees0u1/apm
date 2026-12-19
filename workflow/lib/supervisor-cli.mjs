@@ -5,6 +5,8 @@ import * as sessionLock from "./supervisor-session.mjs";
 import * as supervisorMode from "./supervisor-mode.mjs";
 import { allowWorkerGated, answerPermissionGated, approvePrGated } from "./supervisor-gates.mjs";
 import { checkpoint, supervisorStart } from "./engine/session.mjs";
+import { ackSupervisorEvents } from "./engine/supervisor.mjs";
+import { stateOf } from "./engine/state/index.mjs";
 import { readNarrative, readWatch, writeNarrative } from "./engine/watch.mjs";
 
 function readConfigSafe(ctx) {
@@ -121,10 +123,19 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
       return fail(e.message);
     }
   }
+  if (sub === "ack") {
+    // `ack <id...> [--reason <t>]`: an event that was handled is never briefed again. Always exits 0: an id that is acked
+    // already, or that the ledger does not know, is no error.
+    const ids = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason");
+    if (!ids.length) return fail("supervisor ack <id...> [--reason <t>]");
+    const by = paseoAgentId ? `supervisor:${paseoAgentId}` : (process.env.USER || "maintainer");
+    const res = ackSupervisorEvents(stateOf(dir), ids, { by, reason: option("--reason", "") });
+    return print(`acked: ${res.acked.join(" ") || "none"}; already acked: ${res.already.join(" ") || "none"}`);
+  }
   if (sub === "watch") {
     const w = readWatch(dir);
     if (flag("--json")) return print(JSON.stringify({ ...w, narrative: readNarrative(dir) }, null, 2));
     return print(w.facts.length ? w.facts.map((f) => `- ${f.text}`).join("\n") : `nothing stuck${w.at ? ` (as of ${w.at})` : " (the engine has not ticked yet)"}`);
   }
-  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny|ask --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | say --now <t> --stuck <t> --needs <t> | watch [--json]");
+  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny|ask --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | ack <id...> [--reason <t>] | say --now <t> --stuck <t> --needs <t> | watch [--json]");
 }
