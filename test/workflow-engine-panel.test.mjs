@@ -45,6 +45,14 @@ function setup(t) {
   return { dir, store, config, backend, engine, start, tick: (ms) => (clock += ms) };
 }
 
+test("panel: supervisorDeadLetters counts the lines of the dead-letter log (#1155)", (t) => {
+  const { dir, store, config, engine } = setup(t);
+  assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 0);
+  engine.state.deadLetters.append({ id: "a", kind: "blocked", subject: null, deliveries: [], deadAt: new Date(T0).toISOString(), lastError: "e" });
+  engine.state.deadLetters.append({ id: "b", kind: "review", subject: null, deliveries: [], deadAt: new Date(T0).toISOString(), lastError: "e" });
+  assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 2);
+});
+
 test("panel: a pending request is a Waits-on-you item; Always allow writes a grant for every profile and answers it", async (t) => {
   const { dir, store, config, backend, engine, start } = setup(t);
   const r = start({ issue: 98, role: "implementer" });
