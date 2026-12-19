@@ -113,7 +113,7 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     const lock = sessionLock.activeSession(dir);
     const agent = sessionLock.readSession(dir)?.agent;
     const mode = supervisorMode.supervisorModeOf(readConfigSafe(ctx), dir);
-    const quiet = stateOf(dir).doc("supervisor").get()?.quiet;
+    const quiet = mode === "idle" ? null : stateOf(dir).doc("supervisor").get()?.quiet;
     const quietNote = quiet ? `; quiet period (${quiet.reason}) until ${quiet.until ?? "unknown"}` : "";
     return print(`${lock ? sessionLock.describe(lock) : "no supervisor session online"}${agent ? `; the engine's supervisor agent is ${agent.agentId}` : ""}; mode: ${mode}${quietNote}`);
   }
