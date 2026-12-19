@@ -89,7 +89,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
-    panel: p ? { health: p.health, stale: p.stale, supervisorMode: panelSupervisorMode(p), supervisor: p.supervisor ?? p.overseer ?? null, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], relays: p.relays ?? [], narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } : null,
+    panel: p ? { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisor: p.supervisor ?? p.overseer ?? null, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, promotions: p.promotions ?? [], relays: p.relays ?? [], narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: p?.decisions.filter((d) => (d.notifySupervisor ?? d.notifyOverseer) !== false).length ?? 0,

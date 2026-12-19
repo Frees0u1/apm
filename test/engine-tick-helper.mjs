@@ -7,7 +7,7 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
-import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { PLAN, planItem } from "./plan-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -40,7 +40,7 @@ export function setup(t, { launcher = true, issues = [], prs = [] } = {}) {
   const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues, prs };
   writeSnapshot(dir, snapshot);
   const engine = {
-    dir, state: filesState(dir), config, repo: "acme/widgets", now, backends: { memory: mem },
+    dir, state: stateOf(dir), config, repo: "acme/widgets", now, backends: { memory: mem },
     launcher: launcher ? { backend: "memory", build: (job, d, run) => (built.push({ job, d, run: run.run }), { prompt: `work on ${job.issue}`, cwd: "/tmp/wt", title: "Fix it" }) } : null,
     github: { refresh: () => ({ ...snapshot, at: new Date(clock).toISOString() }) },
   };
