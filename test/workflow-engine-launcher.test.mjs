@@ -203,8 +203,9 @@ test("the prompt hashes ignore task content and differ between the arms (AC-2)",
 });
 
 test("skillPreflight off keeps the prompt hashes and experimentVersion at their pre-switch values", () => {
-  // Literals taken from main before the switch existed (the experiment's freeze rule).
-  const PINNED = { template: "d985decf97698a36", layout: "d985decf97698a36", preflightTemplate: "2cec9a7c42640277", preflight: "7d0cffa9d3f6cd77" };
+  // Literals taken from main before the switch existed (the experiment's freeze rule). They moved once when the report
+  // schema in the prompt gained option pros/cons and recommendWhy (#1245); the switch itself still changes nothing.
+  const PINNED = { template: "d6422b18bf4a97ee", layout: "d6422b18bf4a97ee", preflightTemplate: "a0e75eafb40c3a1c", preflight: "7d0cffa9d3f6cd77" };
   const got = {
     template: promptHashes(config).template, layout: promptHashes(config).layout,
     preflightTemplate: promptHashes(config, { handoverPreflight: true }).template,

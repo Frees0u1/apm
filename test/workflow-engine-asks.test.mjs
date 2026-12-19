@@ -216,6 +216,20 @@ test("an implementer's needs-user opens one maintainer-only ask with its options
   assert.equal(decisions.openDecisions(dir).length, 1, "a second route of the run opens no second card");
 });
 
+test("an ask stores each option's pros and cons and the recommendation's reason (#1245 AC-3)", async (t) => {
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const rich = [{ ...OPTS[0], pros: ["small"], cons: ["old"] }, { ...OPTS[1], pros: ["clean", "fast"] }];
+  const d = await ask(engine, "implementer", "r1", { options: rich, recommend: "B", recommendWhy: "Clean beats small." });
+  const stored = decisions.readDecision(dir, d.id);
+  assert.deepEqual([stored.options[0].pros, stored.options[0].cons, stored.options[1].pros, "cons" in stored.options[1]], [["small"], ["old"], ["clean", "fast"], false]);
+  assert.equal(stored.recommendation.why, "Clean beats small.");
+  // Without them: no keys on the options, and the old fallback reason.
+  const plain = await ask(engine, "planner", "r2", { recommend: "A" });
+  const p = decisions.readDecision(dir, plain.id);
+  assert.equal(p.options.some((o) => "pros" in o || "cons" in o), false);
+  assert.equal(p.recommendation.why, "the planner recommends it");
+});
+
 test("a planner's needs-user opens an ask on the issue; a verifier's opens one on its PR with the report's options (#571 AC-1)", async (t) => {
   const { dir, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const planner = await ask(engine, "planner", "p1");

@@ -55,7 +55,9 @@ const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
 // severity or fix verdict; the implementer addresses every one). Only the reviewer has them.
 // The decision card of a needs-user report (implementer, planner, verifier): `options` ([{ id, label, does }], 2-6, ids
 // A-F) and `recommend` (the id of one option). `needs` stays the one-line question.
-const OPTIONAL = ["head", "run", "focus", "findings", "options", "recommend", "subscribe"];
+// An option may also carry `pros` and `cons` (1-3 short strings each), and the report `recommendWhy` (the decisive
+// trade-off behind `recommend`). The engine stores them on the decision card.
+const OPTIONAL = ["head", "run", "focus", "findings", "options", "recommend", "recommendWhy", "subscribe"];
 const REVIEWER_KEYS = ["focus", "findings"];
 export const OPTION_ROLES = ["implementer", "planner", "verifier"];
 export const OPTION_IDS = ["A", "B", "C", "D", "E", "F"];
@@ -63,6 +65,9 @@ export const OPTION_ID = /^[A-F]$/;
 export const OPTIONS_MIN = 2;
 export const OPTIONS_MAX = 6;
 const OPTION_KEYS = ["id", "label", "does"];
+const OPTION_LISTS = ["pros", "cons"];
+export const TRADEOFFS_MAX = 3;
+const tradeoffs = (v) => Array.isArray(v) && v.length >= 1 && v.length <= TRADEOFFS_MAX && v.every(str);
 // An implementer's option may also carry `subscribe` { signal, target }: picking it makes the engine register that wait
 // instead of waking the implementer (workflow/spec/report.md).
 const SUBSCRIBE_KEYS = ["signal", "target"];
@@ -94,7 +99,7 @@ export function findingErrors(findings) {
 export function optionErrors(r) {
   const errors = [];
   if (!allowsOptions(r)) {
-    const stray = ["options", "recommend"].filter((k) => k in r);
+    const stray = ["options", "recommend", "recommendWhy"].filter((k) => k in r);
     return stray.length ? [`${stray.join(" and ")} only on a needs-user report of the implementer, the planner or the verifier`] : [];
   }
   const ids = [];
@@ -103,7 +108,8 @@ export function optionErrors(r) {
     if (!Array.isArray(o) || o.length < OPTIONS_MIN || o.length > OPTIONS_MAX) errors.push(`options is a list of ${OPTIONS_MIN}-${OPTIONS_MAX} { id, label, does }`);
     else
       o.forEach((x, i) => {
-        if (!x || typeof x !== "object" || Array.isArray(x) || OPTION_KEYS.some((k) => !str(x[k])) || Object.keys(x).some((k) => !OPTION_KEYS.includes(k) && !(k === "subscribe" && OPTION_ROLES.includes(r.role))) || !OPTION_ID.test(x.id)) errors.push(`options[${i}] is { id (A-F), label, does }, all non-empty strings, and optionally subscribe`);
+        if (!x || typeof x !== "object" || Array.isArray(x) || OPTION_KEYS.some((k) => !str(x[k])) || Object.keys(x).some((k) => !OPTION_KEYS.includes(k) && !OPTION_LISTS.includes(k) && !(k === "subscribe" && OPTION_ROLES.includes(r.role))) || !OPTION_ID.test(x.id)) errors.push(`options[${i}] is { id (A-F), label, does }, all non-empty strings, and optionally pros, cons and subscribe`);
+        else if (OPTION_LISTS.some((k) => k in x && !tradeoffs(x[k]))) errors.push(`options[${i}].pros and .cons are lists of 1-${TRADEOFFS_MAX} non-empty strings`);
         else if ("subscribe" in x && !validSubscribe(x.subscribe)) errors.push(`options[${i}].subscribe is { signal (${SIGNALS.join(", ")}), target }: a positive integer target, none for main-green`);
         else if (ids.includes(x.id)) errors.push(`options[${i}] repeats id ${x.id}`);
         else ids.push(x.id);
@@ -112,6 +118,10 @@ export function optionErrors(r) {
   if ("recommend" in r) {
     if (!("options" in r)) errors.push("recommend needs options");
     else if (typeof r.recommend !== "string" || !ids.includes(r.recommend)) errors.push("recommend is the id of one of the options");
+  }
+  if ("recommendWhy" in r) {
+    if (!("recommend" in r)) errors.push("recommendWhy needs recommend");
+    else if (!str(r.recommendWhy)) errors.push("recommendWhy is a non-empty string");
   }
   return errors;
 }
@@ -163,11 +173,14 @@ export function validateReport(r) {
 export function completeReport(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return r;
   const route = ROUTES[r.role]?.[r.status];
-  const { head, focus, findings, options, recommend, subscribe, ...rest } = r;
-  // A null head, focus, findings, options or recommend (Codex's strict schema makes every key required) is none, and so
-  // is an empty options list or recommend string, which Codex may send instead of null.
-  const set = (k, v) => (v === null || v === undefined || (k === "options" && Array.isArray(v) && !v.length) || (k === "recommend" && v === "") ? {} : { [k]: v });
-  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...set("options", Array.isArray(options) ? options.map((o) => (o && typeof o === "object" && o.subscribe == null ? Object.fromEntries(Object.entries(o).filter(([k]) => k !== "subscribe")) : o)) : options), ...set("recommend", recommend), ...set("subscribe", subscribe) };
+  const { head, focus, findings, options, recommend, recommendWhy, subscribe, ...rest } = r;
+  // A null head, focus, findings, options, recommend or recommendWhy (Codex's strict schema makes every key required) is
+  // none, and so is an empty options list or recommend string, which Codex may send instead of null. The same holds for an
+  // option's null or empty subscribe, pros and cons.
+  const set = (k, v) => (v === null || v === undefined || (k === "options" && Array.isArray(v) && !v.length) || ((k === "recommend" || k === "recommendWhy") && v === "") ? {} : { [k]: v });
+  const absent = (k, v) => v == null || (k === "subscribe" ? false : Array.isArray(v) ? !v.length : v === "");
+  const cleanOption = (o) => (o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([k, v]) => !(["subscribe", ...OPTION_LISTS].includes(k) && absent(k, v)))) : o);
+  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...set("options", Array.isArray(options) ? options.map(cleanOption) : options), ...set("recommend", recommend), ...set("recommendWhy", recommendWhy), ...set("subscribe", subscribe) };
 }
 
 // A valid block to fill in, for `apm-flow report template`. A verifier's pass or fail carries `head`: the given SHA,
@@ -324,13 +337,14 @@ export const pidAlive = (pid) => {
 // JSON Schema of the envelope, derived from ROUTES. workflow/spec/report.schema.json is this, and a test keeps it so.
 export function reportSchema() {
   const num = { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] };
+  const tradeoffList = { type: "array", minItems: 1, maxItems: TRADEOFFS_MAX, items: { type: "string", minLength: 1 } };
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     title: "APM agent report envelope",
     type: "object",
     additionalProperties: false,
     required: KEYS,
-    dependentRequired: { recommend: ["options"] },
+    dependentRequired: { recommend: ["options"], recommendWhy: ["recommend"] },
     properties: {
       v: { const: 1 },
       role: { enum: ROLES },
@@ -354,6 +368,7 @@ export function reportSchema() {
         items: {
           type: "object", additionalProperties: false, required: OPTION_KEYS,
           properties: { id: { type: "string", pattern: OPTION_ID.source }, label: { type: "string", minLength: 1 }, does: { type: "string", minLength: 1 },
+            pros: tradeoffList, cons: tradeoffList,
             subscribe: {
               type: "object", additionalProperties: false, required: ["signal"],
               properties: { signal: { enum: SIGNALS }, target: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] } },
@@ -362,6 +377,7 @@ export function reportSchema() {
         },
       },
       recommend: { type: "string", pattern: OPTION_ID.source },
+      recommendWhy: { type: "string", minLength: 1 },
       subscribe: {
         type: "object", additionalProperties: false, required: ["signal"],
         properties: { signal: { enum: SIGNALS }, target: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] } },
@@ -377,7 +393,7 @@ export function reportSchema() {
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
           ...(needsHead({ role, status }) ? { required: role === "reviewer" ? ["head", "findings"] : ["head"] } : {}),
           ...(() => {
-            const barred = [...(allowsOptions({ role, status }) ? [] : ["options", "recommend"]), ...(allowsSubscribe({ role, status }) ? [] : ["subscribe"])];
+            const barred = [...(allowsOptions({ role, status }) ? [] : ["options", "recommend", "recommendWhy"]), ...(allowsSubscribe({ role, status }) ? [] : ["subscribe"])];
             return barred.length ? { not: { anyOf: barred.map((k) => ({ required: [k] })) } } : {};
           })(),
         })),

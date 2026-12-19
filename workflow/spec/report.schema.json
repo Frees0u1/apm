@@ -16,6 +16,9 @@
   "dependentRequired": {
     "recommend": [
       "options"
+    ],
+    "recommendWhy": [
+      "recommend"
     ]
   },
   "properties": {
@@ -153,6 +156,24 @@
             "type": "string",
             "minLength": 1
           },
+          "pros": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "cons": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
           "subscribe": {
             "type": "object",
             "additionalProperties": false,
@@ -188,6 +209,10 @@
     "recommend": {
       "type": "string",
       "pattern": "^[A-F]$"
+    },
+    "recommendWhy": {
+      "type": "string",
+      "minLength": 1
     },
     "subscribe": {
       "type": "object",
@@ -274,6 +299,11 @@
                 },
                 {
                   "required": [
+                    "recommendWhy"
+                  ]
+                },
+                {
+                  "required": [
                     "subscribe"
                   ]
                 }
@@ -306,6 +336,11 @@
                 },
                 {
                   "required": [
+                    "recommendWhy"
+                  ]
+                },
+                {
+                  "required": [
                     "subscribe"
                   ]
                 }
@@ -334,6 +369,11 @@
                 {
                   "required": [
                     "recommend"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommendWhy"
                   ]
                 },
                 {
@@ -389,6 +429,11 @@
                 {
                   "required": [
                     "recommend"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommendWhy"
                   ]
                 },
                 {
@@ -455,6 +500,11 @@
                 },
                 {
                   "required": [
+                    "recommendWhy"
+                  ]
+                },
+                {
+                  "required": [
                     "subscribe"
                   ]
                 }
@@ -486,6 +536,11 @@
                 {
                   "required": [
                     "recommend"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommendWhy"
                   ]
                 },
                 {
@@ -541,6 +596,11 @@
                 {
                   "required": [
                     "recommend"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommendWhy"
                   ]
                 }
               ]
@@ -604,6 +664,11 @@
                 },
                 {
                   "required": [
+                    "recommendWhy"
+                  ]
+                },
+                {
+                  "required": [
                     "subscribe"
                   ]
                 }
@@ -655,6 +720,11 @@
                 {
                   "required": [
                     "recommend"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommendWhy"
                   ]
                 }
               ]
@@ -714,6 +784,11 @@
                 },
                 {
                   "required": [
+                    "recommendWhy"
+                  ]
+                },
+                {
+                  "required": [
                     "subscribe"
                   ]
                 }
@@ -742,6 +817,11 @@
                 {
                   "required": [
                     "recommend"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommendWhy"
                   ]
                 }
               ]
@@ -816,6 +896,11 @@
                 },
                 {
                   "required": [
+                    "recommendWhy"
+                  ]
+                },
+                {
+                  "required": [
                     "subscribe"
                   ]
                 }
@@ -849,6 +934,11 @@
                 },
                 {
                   "required": [
+                    "recommendWhy"
+                  ]
+                },
+                {
+                  "required": [
                     "subscribe"
                   ]
                 }
@@ -877,6 +967,11 @@
                 {
                   "required": [
                     "recommend"
+                  ]
+                },
+                {
+                  "required": [
+                    "recommendWhy"
                   ]
                 },
                 {
