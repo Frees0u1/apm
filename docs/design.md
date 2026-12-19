@@ -1591,3 +1591,59 @@ States: loading shows a skeleton. A read error shows an inline error. `truncated
 
 Reference screenshots: [wide](design/brief-wide.png) and [phone](design/brief-phone.png).
 
+### 10.12 Activity projection (issue #1167)
+
+Status: slice (a), the linear fold, is **built** (PR #1178). Slice (b), the projection, is **not designed yet**: [#1206](https://github.com/Frees0u1/apm/issues/1206) designs and builds it (10.12.2). The board RPCs, `LineData` and `ReplayEvent` do not change. No view changes.
+
+**Problem.** Each read of the line folds all of `runs/` and `events/` again. The engine writes more of both every day, so each read gets slower. On 2026-12-19 after 02:30Z, `apm.line.*` took 10 to 30 s and often timed out.
+
+#### 10.12.1 Baseline (measured)
+
+A copy of the state directory at 2026-12-19 06:30Z, read with `XDG_STATE_HOME=<copy> apm-flow engine line` on the engine host:
+
+| Source | Size |
+| --- | --- |
+| `events/` | 14 day files, 77,213 lines, 15.4 MB. 22,310 lines are `run` transitions. The other kinds that the line reads are about 1 % of the lines. |
+| `runs/` | 3,104 run records, 26 MB |
+
+| Read | Wall time | CPU (user) |
+| --- | --- | --- |
+| `engine line --at 2026-12-19T06:00:00Z`, first run (cold file cache) | 28.0 s | 8.5 s |
+| the same, again (warm cache) | 3.9 s | 3.7 s |
+| `engine line --events --since 2026-12-18T16:00:00Z` (warm) | 5.3 s | 5.1 s |
+
+A CPU profile of the warm `--at` read (`node --cpu-prof`) gives the cost:
+
+| Part | Self time |
+| --- | --- |
+| `timelineOf` in `history.mjs` (the filter over the whole event log, once for each run) | 3.2 s of 3.7 s |
+| reading and parsing the files (`readFileUtf8`, `readEvents`, `readJson`) | 0.3 s |
+| the rest (module load, `spawnSync`, the other folds) | 0.2 s |
+
+The `--events` profile has the same shape (2.9 s of 3.3 s in `timelineOf`). So most of today's cost is a fold that is quadratic (runs × events), not the storage. The cold run also shows that reading 41 MB from disk on a busy host can cost many seconds.
+
+Two costs must go:
+
+1. **The quadratic fold (built, slice (a)).** `foldRuns` groups the `run` events by run in one pass (a `Map`), and `lineEvents` finds the run before each run of an issue in one sorted pass. On the same copy, the output of `--at`, `--events --since` and `--events` is byte for byte the same as before, and the CPU time fell:
+
+   | Read | CPU (user) before | CPU (user) after |
+   | --- | --- | --- |
+   | `engine line --at 2026-12-19T06:00:00Z` | 8.0 s | 0.9 s |
+   | `engine line --events --since 2026-12-18T16:00:00Z` | 8.2 s | 0.9 s |
+
+   These runs were on a host under heavy load, so the wall times (5 to 38 s) say more about the host than about the code. CPU time does not depend on the load. The fold does not stop the growth: the read stays linear in all of `runs/` and `events/`, which grow with throughput up to `state.keepDays`.
+2. **The source read (slice (b), #1206).** The line reads a small projection that holds only what the line needs (about 1 % of the event lines and a few fields of each run record), not the 41 MB source.
+
+#### 10.12.2 The projection (slice (b), #1206)
+
+The first draft of the projection design (the file layout, the write path, the rebuild rules and the readers, at commit 804718fd of PR #1178) got 14 reviewer findings. Most of them come from its write model: each process writes the projection at the time of its own write, before the source. The maintainer moved the projection design to [#1206](https://github.com/Frees0u1/apm/issues/1206) (decision C on PR #1178). #1206 chooses the write model, answers the 14 findings and then builds the projection. These parts of the first draft stay valid input for #1206:
+
+- **Stats.** A projection holds run facts, not totals for each day, because a PR's delivery numbers need all of its runs, which can span days.
+- **Reads stay read-only.** A reader never writes. Without a valid projection it folds the source with the linear fold above.
+- **The board (contract for #1169).** `apm.line.at` and `apm.line.events` keep their schemas (`shared/agents-line.ts`). The board server folds the projection in its own process, and after each tick that changed it, it sends `apm.line.changed { repo, at }`. The Agents tab reads on that push and does not poll.
+
+#### 10.12.3 Decisions on PR #1178
+
+1. **Split.** The work is split. (a) The linear fold of 10.12.1 (Size S) is built in PR #1178 and adds no file to the state directory. (b) The projection is [#1206](https://github.com/Frees0u1/apm/issues/1206).
+2. **Stats.** A projection holds run facts, not totals for each day (10.12.2). This departs from the issue's words "summaries for each day".
+3. **The write model.** It is open. The first draft wrote the projection in each process, before the source. The reviewers' 14 findings on that model go to #1206, which decides the model (decision C).
