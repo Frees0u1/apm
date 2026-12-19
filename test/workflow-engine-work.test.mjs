@@ -14,7 +14,7 @@ import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { createRun, listRuns, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
+import { createRun, listRuns, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { readReview } from "../workflow/lib/engine/reviews.mjs";
 import { readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { enqueueJobs, readQueue } from "../workflow/lib/engine/tick.mjs";
@@ -341,6 +341,37 @@ test("close: PR closed with a comment, branch, worktree, binding and hold gone, 
   assert.equal(pausedEntry(s.store, 12), null);
   assert.ok(s.gh.log.some((c) => c[0] === "state" && c[1] === 12 && c[2] === null));
   assert.ok(readEvents(s.dir, { kind: "work.close" }).length);
+});
+
+test("close: a pending close is not replaced by a later pause or resume of the issue (#1107)", async (t) => {
+  const s = closeSetup(t);
+  requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
+  requestWork(s.dir, { action: "pause", issue: 12, by: "engine", reason: "later" }, T0);
+  requestWork(s.dir, { action: "resume", issue: 12, by: "bob" }, T0);
+  assert.deepEqual(readWorks(s.dir).map((w) => [w.action, w.issue]), [["close", 12]]);
+  assert.deepEqual(await workStep(s.engine, s.snap), [{ issue: 12, action: "close", done: true }]);
+});
+
+test("close: a planner run waiting on a signal loses its wait, so no planner is queued from it (#1107)", async (t) => {
+  const s = closeSetup(t);
+  const r = newRun({ repo: "acme/widgets", issue: 12, role: "planner", provider: "claude", backend: { kind: "memory" } }, T0);
+  createRun(s.dir, r, T0);
+  transition(s.dir, r.run, "starting", {}, T0);
+  transition(s.dir, r.run, "running", { backend: s.mem.create({ labels: { "apm.run": "planner" }, idempotencyKey: "planner" }) }, T0);
+  transition(s.dir, r.run, "ended", { result: { status: "needs-user" } }, T0);
+  updateRun(s.dir, r.run, { wait: { signal: "main-green", target: null, since: new Date(T0).toISOString(), by: "maintainer" } }, T0);
+  requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
+  assert.deepEqual(await workStep(s.engine, s.snap), [{ issue: 12, action: "close", done: true }]);
+  assert.equal(readRun(s.dir, r.run).wait, null);
+});
+
+test("a pending close keeps planning and admission off the issue, and its answer does not re-plan (#1107)", async (t) => {
+  const { waitingIssues, answeredAt } = await import("../workflow/lib/engine/planning.mjs");
+  const s = closeSetup(t);
+  requestWork(s.dir, { action: "close", issue: 12, by: "alice", reason: "stop" }, T0);
+  assert.equal(waitingIssues(s.engine).get(12), "close pending");
+  assert.ok(reasons(s, { role: "planner", issue: 12 }).some((x) => /pending/.test(x)));
+  assert.equal(answeredAt(s.engine, 12), -Infinity);
 });
 
 test("close: a live external session is only cancelled; its worktree and local branch stay for the cleanup", async (t) => {
