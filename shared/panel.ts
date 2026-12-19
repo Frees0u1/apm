@@ -548,10 +548,11 @@ export function filterRuns(runs: RunRow[], f: RunFilter): RunRow[] {
 }
 // The slot cells of the Runs panel (docs/design.md 9.3.1): per capacity role, the runs that hold a slot, oldest first
 // (so a cell keeps its place while others come and go), and how many of them are past `max`. The engine says which runs
-// hold a slot (`slot`); a row without it (an older engine) counts when the Active filter would show it.
+// hold a slot (`slot`). A row without it (an older engine) counts as the engine's rule does, as far as the row shows it:
+// queued, starting and running runs, and a run waiting on a permission answer (its note starts with `permission:`).
 export type RoleSlots = { role: string; max: number; filled: RunRow[]; over: number };
 export function runSlots(capacity: { role: string; max: number }[], runs: RunRow[]): RoleSlots[] {
-  const holds = (r: RunRow) => r.slot ?? filterRuns([r], "active").length > 0;
+  const holds = (r: RunRow) => r.slot ?? (["queued", "starting", "running"].includes(r.state) || (r.state === "waiting" && (r.note ?? "").startsWith("permission:")));
   const started = (r: RunRow) => r.times.started ?? r.times.admitted ?? "";
   return capacity.map(({ role, max }) => {
     const filled = runs.filter((r) => r.role === role && holds(r)).sort((a, b) => started(a).localeCompare(started(b)) || a.run.localeCompare(b.run));

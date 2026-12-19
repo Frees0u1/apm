@@ -1164,8 +1164,13 @@ test("runSlots: free, filled and over-capacity slots, from the engine's slot fla
   const over = runSlots([{ role: "implementer", max: 1 }], [a, b]);
   assert.deepEqual([over[0].filled.length, over[0].over], [2, 1]);
   // A row from an older engine has no slot flag: the Active filter decides.
-  const old = runSlots([{ role: "implementer", max: 2 }], [run({ run: "x", state: "running" }), run({ run: "y", state: "published" }), run({ run: "z", state: "failed", routed: { next: "none" } })]);
-  assert.equal(old[0].filled.length, 2);
+  // It follows the engine's rule: a published, an unrouted failed and a plain waiting run hold none; a permission wait holds one.
+  const old = runSlots([{ role: "implementer", max: 2 }], [
+    run({ run: "x", state: "running" }), run({ run: "y", state: "published" }), run({ run: "z", state: "failed" }),
+    run({ run: "w", state: "waiting", note: "waiting for claude quota" }), run({ run: "p", state: "waiting", note: "permission: npm view x" }),
+  ]);
+  assert.deepEqual(old[0].filled.map((r) => r.run).sort(), ["p", "x"]);
+  assert.equal(old[0].over, 0);
 });
 
 test("run rows without title and slot still parse", () => {

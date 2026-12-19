@@ -1391,6 +1391,7 @@ Status: **implemented** (`client/RunSlots.tsx`, with `runSlots` in `shared/panel
   - The phone card is the host's `Sheet` with a footer for the two buttons. The sheet opens with the host's own motion.
   - The card is a labelled menu on wide and a labelled sheet on compact. Focus handling is the host's.
   - The cell caption is `#<issue>` for an implementer and `#<PR>` for the other roles. The card shows the number and the title.
+  - **Active** counts the runs that fill a cell. A run that waits on you shows under **Needs attention**. A run that waits for quota (`suspended`) holds no slot and shows in no list of this panel. The **Ended in the last 24 h** block holds only finished runs.
 
 #### 9.3.2 Mockups
 
