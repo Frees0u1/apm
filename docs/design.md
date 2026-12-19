@@ -1632,7 +1632,7 @@ Each delta has `k` (its kind) and `at`:
 | `hold` | `id`, `issue`, `pr`, `paused`, `reason` | The config store appends `runtime.add` of kind `hold` |
 | `unhold` | `id` | The config store appends `runtime.remove` of kind `hold` |
 
-**The day header.** The first write that creates a day file writes a `rec` line first for each run in `runs/active.json` (the live and unrouted runs, at most a few dozen). So each day file holds the facts of every run that was live on that day. The prune can remove an old day file and no live run loses its facts.
+**The day header.** The first write that creates a day file writes a `rec` line first for each run in `runs/active.json` (the live and unrouted runs, at most a few dozen). Today's file is never pruned, so it always holds the facts of every live run. The prune can remove an old day file and no live run loses its facts. Two processes that create the file at the same time both write the header. The fold below makes the copy harmless.
 
 **The fold is idempotent.** The reader folds the deltas by key: a `run` delta by `run`, `at` and `to`; a `rec` by `run`, and the newest `at` wins; `merged` by `pr` and `at`; `closed` by `issue` and `at`; `quota` by `run`, `at` and `wait`; `hold` and `unhold` by `id` and `at`. A delta that is written two times folds to the same result as one delta. The crash rules and the rebuild depend on this.
 
@@ -1680,13 +1680,21 @@ The rebuild reads `events/` and the run records and writes the deltas that the i
 | A new UTC day (the same once-a-day gate as `retention`) | The closed days after `through`, normally only yesterday. This removes crash leftovers and duplicates from those days. |
 | `apm-flow engine projection rebuild` | Everything, on request (maintainer, or a fix after a bug). |
 
+What a rebuild writes for one day:
+
+- the `run`, `merged`, `closed`, `quota`, `hold` and `unhold` deltas of that day's events, the same as the incremental writes;
+- one `rec` for each run that has a delta on that day, from the record as it is now. The source keeps only the current record, not each version of it. A rebuild therefore cannot write the older `rec` lines again. The fold keeps only the newest `rec` of a run, so the result is the same. The line reads a run's facts without regard to `t` already: the report shows only from its report time.
+- for today's file only, the day header.
+
+So "a rebuild equals the incremental writes" means that the two folds are equal, not the bytes of the files. The test compares the folds.
+
 How a rebuild writes:
 
 1. For each **closed day** (before today), it writes the day file to a temporary file and renames it over the old file. No writer appends to a closed day, so nothing is lost.
 2. For **today**, it **appends** the deltas from the source to today's file. It does not replace the file, because writers append to it at the same time. The idempotent fold makes the copies harmless. The next daily rebuild writes today's file again without them.
 3. It writes `line/meta.json` last. A crash before this step leaves the old `v`, or no file, and the next tick rebuilds again.
 
-The full rebuild reads all of the source once: on the baseline, about 1 to 2 s, once after an upgrade. The daily rebuild reads one day of events and the run records of that day. The daily prune reads every run record already.
+The full rebuild reads all of the source once: on the baseline, about 1 to 2 s, once after an upgrade. The daily rebuild reads one day of events and the records of the runs that those events name. The daily prune reads every run record already.
 
 `LINE_VERSION` changes when the delta format or the fold changes. The state layout version (`state.json`) does not change: an older binary ignores `line/`, and a newer one rebuilds it.
 
@@ -1701,6 +1709,8 @@ The full rebuild reads all of the source once: on the baseline, about 1 to 2 s, 
 | `lineAt`, `lineEvents` (`history.mjs`) | Fold all of `events/` and every run record | Fold all of `line/` (bounded by retention) into the same run facts, then the same line code. The output is the same as today's (test on the history fixtures). |
 | `lineEvents --since <day>` | The same full fold | The same full fold of `line/`. A read of only the days from `since` would change `bind` and `handover`, which look at earlier runs of the issue. The full projection is small enough. |
 | `apm-flow stats`, delivery history | `listRuns` of every run record, and the `merged` events | The `rec` facts and the `merged` deltas of the window and the window before it. A delivery number needs all runs of a PR, which can span days, so the day files hold run facts and no pre-computed totals for each day. |
+
+The line still reads `snapshot.json` for the titles and the open issues. `range` comes from the `line/` day files.
 
 Expected result on the baseline copy: under 0.5 s for `engine line --at` and `--events --since` (about 0.15 s of it is the CLI process start). The implementation measures and reports the numbers.
 
