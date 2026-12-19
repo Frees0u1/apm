@@ -43,6 +43,8 @@ export function trackDirs(prep, ctx, command, h) {
       if (!CD.test(w[0])) continue;
       cands = dedupe(cands.map((c) => step(c, w, direct.at(-1))));
       seen = dedupe([...seen, ...cands]);
+      // A `cd` to the supervisor's memory directory, which exists on disk, does not fail: no earlier directory stays a candidate.
+      if (direct.at(-1) && ctx.memoryDir && ctx.realpath?.(ctx.memoryDir) && cands.length === 1 && cands[0].dir === path.resolve(ctx.memoryDir)) seen = cands;
       moved = true;
     }
   });
