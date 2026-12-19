@@ -172,8 +172,8 @@ export type WatchFact = z.infer<typeof watchFactSchema>;
 export const watchSchema = z.object({ at: z.string().nullable(), digest: z.string().nullable(), facts: z.array(watchFactSchema) });
 export const modelRateSchema = z.object({ role: z.string(), provider: z.string(), model: z.string().nullable(), runs: z.number(), noReport: z.number(), rate: z.number() });
 
-// The merge queue record (workflow/spec/merge.md section 3a): one entry per PR that waits to merge, plus the merges of
-// the last 15 minutes. Null: the engine has not written a record.
+// The merge queue record (workflow/spec/merge.md section 3a): one entry per PR that waits to merge, plus the 2 most
+// recent merges. Null: the engine has not written a record.
 export const MERGE_STAGES = ["merging", "syncing", "next", "backing-off", "held"] as const;
 export type MergeStage = (typeof MERGE_STAGES)[number];
 // The stages of a PR outside the queue (`holds`): what keeps it from being queued. An old record may also list them in `prs`.

@@ -93,7 +93,8 @@ test("merges: a record is made, edited, retried and removed; the merge queue and
   assert.equal(readMergeQueue(state).v, 2);
   state.events.append({ kind: "merged", pr: 5, sha: "s", issue: 1 }, T0 - 60 * 60_000);
   state.events.append({ kind: "merged", pr: 6, sha: "t", issue: null }, T0 - 60_000);
-  assert.deepEqual(recentMerges(state, T0).map((m) => m.pr), [6]);
+  assert.deepEqual(recentMerges(state, T0).map((m) => m.pr), [6, 5], "the 2 newest merges, newest first, whatever their age");
+  assert.deepEqual(recentMerges(state, T0, 1).map((m) => m.pr), [6]);
 });
 
 test("drops: a request is recorded once per target and read back", () => {

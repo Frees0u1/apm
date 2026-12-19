@@ -665,8 +665,9 @@ const implementerHold = (engine, pr) => implementerHoldOf(engine, pr)?.why ?? nu
 export const runningVerifier = (engine, pr) => listRuns(engineState(engine)).find((r) => r.role === "verifier" && ACTIVE_STATES.includes(r.state) && (r.ref?.pr === pr.number) && (!r.targetHead || r.targetHead === pr.headRefOid));
 
 // The tick's merge step. First the merges a tick left unfinished (an intent whose outcome is unknown, a cleanup cut
-// short), then at most one PR whose gate passes: GitHub settles one merge before the next PR is judged against the new
-// default branch. Nothing merges while a dispatch-wide pause holds, or for a held PR or issue. Returns the outcomes,
+// short), then the queue in FIFO order, one PR at a time: the first PR whose gate passes holds its turn while it syncs, backs off,
+// merges or is checked after the merge, and no later PR syncs or merges meanwhile. A PR that fails the gate, a refused
+// head, a hold and a running verifier are passed over. Nothing merges while a dispatch-wide pause holds, or for a held PR or issue. Returns the outcomes,
 // with the PRs that wait (checks pending, backing off).
 export async function mergeStep(engine, snap, { items: seen = null } = {}) {
   if (!snap || !engine.mergeGh || engine.dryRun) return [];
@@ -685,7 +686,8 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
     const pr = snap.prs.find((p) => p.number === rec.pr);
     if (["refused", "waiting"].includes(rec.state) && (!open.has(rec.pr) || pr?.headRefOid !== rec.head)) editMerge(engine.state, rec.pr, () => null);
   }
-  if (out.some((o) => o.state === "merged")) return out;
+  // A merge still being checked holds the queue as a finished merge does: no later PR syncs or merges this tick.
+  if (out.some((o) => o.state === "merged" || o.state === "checking")) return out;
   await confirmSyncs(engine, snap, merger);
   const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
   // FIFO: the PRs of the queue record in its order first (the head first), then the others in snapshot order.
@@ -728,15 +730,14 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
     }
     if (rec?.state === "waiting" && rec.head === pr.headRefOid && Date.parse(rec.until) > now) {
       out.push({ pr: pr.number, state: "waiting", why: `backing off until ${rec.until}` });
-      continue;
+      break;
     }
     const fresh = await freshness(engine, await merger(), await merger(), pr, gate, rec);
     if (fresh) {
-      // A sync does not move the default branch: the PRs after this one are still judged this tick, so a sync GitHub
-      // never acts on cannot block the queue (it stalls after SYNC_ATTEMPTS requests). Once the sync landed, the PR
-      // holds its turn while CI runs on the synced head (the gate.wait break above).
+      // The head syncs (or its freshness is unknown): it holds its turn, so no later PR syncs or merges under it. A sync
+      // GitHub never acts on still stalls after SYNC_ATTEMPTS requests, and the maintainer can hold the PR.
       out.push(fresh);
-      continue;
+      break;
     }
     out.push({ ...(await mergePr(engine, pr, { gh: await merger() })), approvedBy: gate.approval.by, verdict: gate.verdict });
     break;

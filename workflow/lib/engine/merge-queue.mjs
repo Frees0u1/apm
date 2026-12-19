@@ -329,7 +329,7 @@ export function recordMergeQueue(engine, snap, opts = {}) {
       keptPartial = true;
       continue;
     }
-    const merged = (opts.outcomes || []).some((o) => o.pr === was.pr && o.state === "merged") || recentMerges(state, now).some((e) => e.pr === was.pr);
+    const merged = (opts.outcomes || []).some((o) => o.pr === was.pr && o.state === "merged") || mergedSince(state, now).some((e) => e.pr === was.pr);
     if (merged) continue;
     const pr = (snap?.prs || []).find((p) => p.number === was.pr);
     state.events.append({ kind: "merge.queue.removed", pr: was.pr, issue: was.issue ?? null, head: was.head ?? null, reason: removalReason(was, hold, pr, readMerge(state, was.pr)) }, now);
@@ -344,8 +344,17 @@ export function recordMergeQueue(engine, snap, opts = {}) {
 }
 // The `merged` events of the last RECENT_MERGES_MS, oldest first.
 const mergedSince = (state, now) => state.events.since(now - RECENT_MERGES_MS, ["merged"]);
-export const recentMerges = (state, now = Date.now()) =>
-  mergedSince(state, now).map((e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at }));
+// The `merged` tail: the newest n merges, newest first, whatever their age. The panel polls often and the files backend
+// reads one file per day, so the window grows (1 day, 30 days, all) and stops once n merges are found.
+const TAIL_WINDOWS_MS = [86_400_000, 30 * 86_400_000, Infinity];
+export function recentMerges(state, now = Date.now(), n = 2) {
+  let events = [];
+  for (const w of TAIL_WINDOWS_MS) {
+    events = state.events.since(Number.isFinite(w) ? now - w : 0, ["merged"]);
+    if (events.length >= n) break;
+  }
+  return events.slice(-n).reverse().map((e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at }));
+}
 
 // The status text of the record (+ its `merged` tail): the section `apm-flow status` prints.
 export function formatMergeQueue(q, now = Date.now()) {
@@ -360,6 +369,6 @@ export function formatMergeQueue(q, now = Date.now()) {
     lines.push(`  ${e.position ? `${e.position}. ` : ""}PR #${e.pr}  ${e.stage}${e.needsYou ? " (needs you)" : ""}${step}: ${e.why}${e.clears ? `; clears when ${e.clears}` : ""} [head ${short(e.head)}${approved}]${retry}${outside}${dup}`);
   }
   if (!q.prs?.length) lines.push("  (none)");
-  if (q.merged?.length) lines.push("Merged (15 min):", ...q.merged.map((m) => `  PR #${m.pr}${m.issue ? ` (#${m.issue})` : ""} at ${short(m.sha)}, ${m.at}`));
+  if (q.merged?.length) lines.push("Recently merged:", ...q.merged.map((m) => `  PR #${m.pr}${m.issue ? ` (#${m.issue})` : ""} at ${short(m.sha)}, ${m.at}`));
   return lines.join("\n");
 }
