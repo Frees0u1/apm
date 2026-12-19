@@ -148,6 +148,24 @@ test("lineEvents: the events come back in time order, with each filter", () => {
   assert.throws(() => lineEvents(state, { sinceMerge: 99 }), /no merge of PR 99/);
 });
 
+test("lineEvents: runs that start at one time hand over from the run before them, and the next run from the first of them", () => {
+  const state = memoryState();
+  walk(state, finish("i20", "implementer", 20, 50, 0, { status: "awaiting-approval" }));
+  // A reviewer and a verifier start in the same minute: neither hands over to the other.
+  walk(state, finish("ra20", "reviewer", 20, 50, 10, { status: "reviewed", findings: [] }));
+  walk(state, finish("vb20", "verifier", 20, 50, 10, { status: "pass" }));
+  walk(state, finish("i21", "implementer", 20, 50, 20, { status: "awaiting-approval" }));
+  // Another issue's runs in between change nothing on issue 20.
+  walk(state, finish("p22", "planner", 22, null, 15, { status: "planned" }));
+  const handovers = lineEvents(state, { issue: 20 }).events.filter((e) => e.kind === "handover").map((e) => [e.run, e.text]);
+  assert.deepEqual(handovers, [
+    ["ra20", "implement handed #20 to review"],
+    ["vb20", "implement handed #20 to verify"],
+    ["i21", "review handed #20 to implement"],
+  ]);
+  assert.equal(lineEvents(state, { issue: 22 }).events.some((e) => e.kind === "handover"), false);
+});
+
 test("lineEvents: a hold and its release come from the config store's runtime entries", () => {
   const state = memoryState();
   state.events.append({ type: "runtime.add", entry: { id: "hold-1", kind: "hold", issue: 12, reason: "wait for #5", by: "alice" } }, min(1));

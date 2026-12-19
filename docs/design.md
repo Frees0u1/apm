@@ -1591,9 +1591,9 @@ States: loading shows a skeleton. A read error shows an inline error. `truncated
 
 Reference screenshots: [wide](design/brief-wide.png) and [phone](design/brief-phone.png).
 
-### 10.12 Activity projection (issue #1167, design draft)
+### 10.12 Activity projection (issue #1167)
 
-Status: **design draft**. Nothing in this section is built. The board RPCs, `LineData` and `ReplayEvent` do not change. No view changes.
+Status: **accepted** (PR #1178, with the recommended decisions of 10.12.6). Slice (a), the linear fold, is **built** (PR #1178). Slice (b), the projection of 10.12.2 to 10.12.5, is **not built**: [#1206](https://github.com/Frees0u1/apm/issues/1206) builds it. The board RPCs, `LineData` and `ReplayEvent` do not change. No view changes.
 
 **Problem.** Each read of the line folds all of `runs/` and `events/` again. The engine writes more of both every day, so each read gets slower. On 2026-12-19 after 02:30Z, `apm.line.*` took 10 to 30 s and often timed out.
 
@@ -1624,7 +1624,14 @@ The `--events` profile has the same shape (2.9 s of 3.3 s in `timelineOf`). So m
 
 The projection must remove both costs:
 
-1. **The quadratic fold.** The fold groups the events by run once (one pass, a `Map`), and finds the previous station of an issue from one sorted pass. From the profile, this change alone can bring the warm read to about 0.6 s today (an estimate). It does not stop the growth: the read stays linear in all of `runs/` and `events/`, which grow with throughput up to `state.keepDays`.
+1. **The quadratic fold (built, slice (a)).** `foldRuns` groups the `run` events by run in one pass (a `Map`), and `lineEvents` finds the run before each run of an issue in one sorted pass. On the same copy, the output of `--at`, `--events --since` and `--events` is byte for byte the same as before, and the CPU time fell:
+
+   | Read | CPU (user) before | CPU (user) after |
+   | --- | --- | --- |
+   | `engine line --at 2026-12-19T06:00:00Z` | 8.0 s | 0.9 s |
+   | `engine line --events --since 2026-12-18T16:00:00Z` | 8.2 s | 0.9 s |
+
+   These runs were on a host under heavy load, so the wall times (5 to 38 s) say more about the host than about the code. CPU time does not depend on the load. The fold does not stop the growth: the read stays linear in all of `runs/` and `events/`, which grow with throughput up to `state.keepDays`.
 2. **The source read.** The line reads a small projection that holds only what the line needs (about 1 % of the event lines and a few fields of each run record), not the 41 MB source.
 
 #### 10.12.2 File layout and format
@@ -1732,10 +1739,12 @@ Expected result on the baseline copy: under 0.5 s for `engine line --at` and `--
 
 **The board (contract for #1169).** `apm.line.at` and `apm.line.events` keep their schemas (`shared/agents-line.ts`). #1169 moves the read into the board server process: it folds `line/` itself and keeps the folded run facts in memory, keyed by `meta.json` and the size of today's file. Then a read only appends the new bytes of today's file to the fold. For a live view, the board server sends `apm.line.changed { repo, at }` after each tick that changed the size of today's file. The Agents tab reads `apm.line.at` once for each such push and does not poll. A replay reads on a scrub only, as today (10.5).
 
-#### 10.12.6 Decisions for the maintainer
+#### 10.12.6 Decisions (accepted on PR #1178)
 
-1. **Write order:** the projection before the source (10.12.3). Recommended, because a missing delta can keep a run `running` on the line for up to a day, and an extra delta corrects itself at the next write.
-2. **Stats:** the day files hold run facts, not daily totals (10.12.5). Recommended, because a total for one day is wrong when a PR's runs span days. This departs from the issue's words "summaries for each day".
-3. **Size and split.** The design is more than one Size M PR. Recommended split:
-   - (a) The linear fold of 10.12.1 (Size S). By the estimate it brings today's read from 3.9 s to about 0.6 s at once, and it adds no file to the state directory.
-   - (b) The projection: `line-projection.mjs`, the write hooks, the tick step and `engine projection rebuild`, the prune, `history.mjs` and stats on the projection, with the rebuild-equals-incremental test and the benchmark (Size M).
+The maintainer accepted the draft with these recommendations.
+
+1. **Write order:** the projection before the source (10.12.3), because a missing delta can keep a run `running` on the line for up to a day, and an extra delta corrects itself at the next write.
+2. **Stats:** the day files hold run facts, not daily totals (10.12.5), because a total for one day is wrong when a PR's runs span days. This departs from the issue's words "summaries for each day".
+3. **Size and split.** The design is more than one Size M PR, so it is split:
+   - (a) The linear fold of 10.12.1 (Size S): built in PR #1178. It adds no file to the state directory.
+   - (b) The projection: `line-projection.mjs`, the write hooks, the tick step and `engine projection rebuild`, the prune, `history.mjs` and stats on the projection, with the rebuild-equals-incremental test and the benchmark (Size M): [#1206](https://github.com/Frees0u1/apm/issues/1206).
