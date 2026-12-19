@@ -2,7 +2,7 @@
 // `apm-flow engine panel --json` and `apm-flow config --sources --json`, and the pure steps the panel draws from them.
 // No Node imports: the client loads it. The RPC contracts are in contracts.ts.
 import { z } from "zod";
-import { nodeAt, notAKey, validateValue } from "./config-schema.mjs";
+import { DISPATCH_ROLES, nodeAt, notAKey, validateValue } from "./config-schema.mjs";
 
 /* ---------- Shapes ---------- */
 
@@ -579,7 +579,7 @@ export type ConfigRow = { key: string; value: unknown; source: Source; editable:
 const GROUP_OF: [RegExp, ConfigGroup][] = [
   [/^dispatch\.(provider|providers)$|^providers\./, "Providers and policy"],
   [/^dispatch\.roles\.|^supervisor\./, "Roles and models"],
-  [/^dispatch\.(capacity|backlog)/, "Capacity"],
+  [/^dispatch\.(capacity|backlog|maxOpenIssues$)/, "Capacity"],
   [/^quota\./, "Quota"],
   [/^review\./, "Review"],
   [/^permissions\.|^dispatch\.permissionMode$/, "Permissions"],
@@ -598,6 +598,37 @@ export function configRows(view: Pick<ConfigView, "config" | "sources">): Map<Co
   }
   return out;
 }
+// The Capacity group (docs/design.md 9.4.2): the keys with a stepper come first (each role's capacity in DISPATCH_ROLES
+// order, then maxOpenIssues); the rest stay generic rows. The two lists never share a key.
+export const isStepperKey = (key: string) => key === "dispatch.maxOpenIssues" || /^dispatch\.capacity\.[^.]+$/.test(key);
+export function capacityRows(rows: ConfigRow[]): { steppers: ConfigRow[]; rest: ConfigRow[] } {
+  const rank = (k: string) => {
+    const i = k === "dispatch.maxOpenIssues" ? DISPATCH_ROLES.length : DISPATCH_ROLES.indexOf(k.slice("dispatch.capacity.".length));
+    return i < 0 ? DISPATCH_ROLES.length + 1 : i;
+  };
+  const steppers = rows.filter((r) => r.editable && isStepperKey(r.key)).sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
+  return { steppers, rest: rows.filter((r) => !steppers.includes(r)) };
+}
+// The smallest value a stepper key takes, from its schema node (a union takes its integer variant's minimum).
+export function stepMin(key: string): number {
+  const n = nodeAt(key) as { t?: string; min?: number; variants?: { t: string; min?: number }[] } | null;
+  const m = n?.t === "union" ? n.variants?.find((v) => v.t === "integer")?.min : n?.min;
+  return m ?? 0;
+}
+// A stepper's value as shown: maxOpenIssues at null reads `auto`.
+export const stepText = (v: unknown) => (v === null || v === undefined ? "auto" : String(v));
+// One press: +1 or -1. maxOpenIssues: + on null gives its minimum, - on its minimum gives null (auto). Elsewhere never below the minimum.
+export function stepValue(key: string, v: unknown, dir: 1 | -1): unknown {
+  const min = stepMin(key);
+  const nullable = key === "dispatch.maxOpenIssues";
+  if (v === null || v === undefined) return dir > 0 ? min : null;
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n)) return v;
+  if (dir < 0 && n <= min) return nullable ? null : min;
+  return n + dir;
+}
+// A press at the minimum does nothing for a capacity role; maxOpenIssues steps down to null, then stays.
+export const canStepDown = (key: string, v: unknown) => (key === "dispatch.maxOpenIssues" ? v !== null && v !== undefined : typeof v === "number" && v > stepMin(key));
 export function valueAt(obj: unknown, key: string): unknown {
   let o: unknown = obj;
   for (const p of key.split(".")) {

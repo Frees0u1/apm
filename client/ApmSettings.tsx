@@ -6,11 +6,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
-  changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, profileDiff, profileExport,
-  profileNew, profileSave, profileUse, runtimeRelease, runtimeWhat, showValue, sourceBadge, untilText, valueAt,
+  canStepDown, capacityRows, changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, profileDiff, profileExport,
+  profileNew, profileSave, profileUse, runtimeRelease, runtimeWhat, showValue, sourceBadge, stepMin, stepText, stepValue, untilText, valueAt,
   type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
-import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
+import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, Press, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
 import { optical, radius, space, type } from "./tokens";
 import { useRequests } from "./Requests";
 import { nowMs, useNow } from "./useNow";
@@ -37,7 +37,8 @@ export function ApmConfigPage({ repo, onBack, onDirty }: { repo: string; onBack(
   const clear = () => { setEdits({}); setGen((g) => g + 1); };
   const [review, setReview] = useState(false);
   const [menu, setMenu] = useState<{ row: ConfigRow; anchor: Box } | null>(null);
-  const [overriding, setOverriding] = useState<ConfigRow | null>(null);
+  // The key being overridden and the draft value a stepper put there (undefined: the dialog starts from the current value).
+  const [overriding, setOverriding] = useState<{ row: ConfigRow; initial?: unknown } | null>(null);
   const [explaining, setExplaining] = useState<string | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: KEY(repo) });
   const v = q.data;
@@ -46,6 +47,12 @@ export function ApmConfigPage({ repo, onBack, onDirty }: { repo: string; onBack(
   if (q.error && !v) return <View style={{ padding: pad }}><Banner text={`Couldn't read the run settings of ${repo}: ${msg(q.error)}`} onRetry={() => void q.refetch()} /></View>;
   if (!v || !rows) return <View style={{ padding: pad, gap: space[3] }}>{[0, 1, 2].map((i) => <Skeleton key={i} h={88} r={radius.panel} />)}</View>;
   const changed = Object.keys(edits);
+  const editKey = (r: ConfigRow, val: unknown) => setEdits((e) => {
+    const next = { ...e };
+    if (JSON.stringify(val) === JSON.stringify(r.value)) delete next[r.key];
+    else next[r.key] = val;
+    return next;
+  });
   // The repository's own values show in About (docs/design.md 2.4.2); this page holds what the profile and overrides change.
   const groups = CONFIG_GROUPS.filter((g) => g !== REPOSITORY_GROUP && ((rows.get(g)?.length ?? 0) > 0 || g === "Permissions"));
   return (
@@ -59,21 +66,22 @@ export function ApmConfigPage({ repo, onBack, onDirty }: { repo: string; onBack(
           {v.errors.map((e) => <Banner key={e} text={e} />)}
           <Profiles view={v} toast={toast} onChanged={refresh} />
           <OverridesStrip repo={repo} view={v} toast={toast} onChanged={refresh} />
-          {groups.map((g) => (
-            <SettingGroup key={g} title={g}>
-              {g === "Permissions" ? <Grants repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
-              {(rows.get(g) ?? []).map((r) => (
-                <ValueRow key={r.key} row={r} gen={gen} edit={r.key in edits ? edits[r.key] : undefined}
-                  onEdit={(val) => setEdits((e) => {
-                    const next = { ...e };
-                    if (JSON.stringify(val) === JSON.stringify(r.value)) delete next[r.key];
-                    else next[r.key] = val;
-                    return next;
-                  })}
-                  onMenu={(anchor) => setMenu({ row: r, anchor })} />
-              ))}
-            </SettingGroup>
-          ))}
+          {groups.map((g) => {
+            const { steppers, rest } = g === "Capacity" ? capacityRows(rows.get(g) ?? []) : { steppers: [], rest: rows.get(g) ?? [] };
+            return (
+              <SettingGroup key={g} title={g}>
+                {g === "Permissions" ? <Grants repo={repo} view={v} toast={toast} onChanged={refresh} /> : null}
+                {steppers.map((r) => (
+                  <CapacityRow key={r.key} row={r} edit={r.key in edits ? edits[r.key] : undefined} onEdit={(val) => editKey(r, val)}
+                    onMenu={(anchor) => setMenu({ row: r, anchor })} onOverride={() => setOverriding({ row: r, initial: r.key in edits ? edits[r.key] : undefined })} />
+                ))}
+                {rest.map((r) => (
+                  <ValueRow key={r.key} row={r} gen={gen} edit={r.key in edits ? edits[r.key] : undefined} onEdit={(val) => editKey(r, val)}
+                    onMenu={(anchor) => setMenu({ row: r, anchor })} />
+                ))}
+              </SettingGroup>
+            );
+          })}
         </View>
       </ScrollView>
       <View style={{ borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: pad, paddingVertical: space[3] }}>
@@ -92,9 +100,9 @@ export function ApmConfigPage({ repo, onBack, onDirty }: { repo: string; onBack(
       </View>
       <SaveDialog open={review} repo={repo} view={v} edits={edits} toast={toast} onClose={() => setReview(false)} onSaved={() => { clear(); void refresh(); }} />
       <RowMenu row={menu?.row ?? null} anchor={menu?.anchor ?? null} repo={repo} view={v} toast={toast} onClose={() => setMenu(null)} onChanged={refresh}
-        onOverride={(r) => { setMenu(null); setOverriding(r); }} onExplain={(k) => { setMenu(null); setExplaining(k); }}
+        onOverride={(r) => { setMenu(null); setOverriding({ row: r }); }} onExplain={(k) => { setMenu(null); setExplaining(k); }}
         onEdit={() => setMenu(null)} />
-      <OverrideDialog row={overriding} repo={repo} toast={toast} onClose={() => setOverriding(null)} onDone={() => { setOverriding(null); void refresh(); }} />
+      <OverrideDialog row={overriding?.row ?? null} initial={overriding?.initial} repo={repo} toast={toast} onClose={() => setOverriding(null)} onDone={() => { setOverriding(null); void refresh(); }} />
       <ExplainSheet repo={repo} k={explaining} onClose={() => setExplaining(null)} />
     </View>
   );
@@ -359,6 +367,39 @@ function ValueRow({ row, gen, edit, onEdit, onMenu }: { row: ConfigRow; gen: num
   );
 }
 
+// A Capacity quick-control row (docs/design.md 9.4.2): a number stepper and a direct Override for a while…. A press edits the draft only;
+// the value is written by Review and save, like any other key. The ⋯ menu keeps Reset to base and Explain.
+function CapacityRow({ row, edit, onEdit, onMenu, onOverride }: { row: ConfigRow; edit: unknown; onEdit(v: unknown): void; onMenu(anchor: Box): void; onOverride(): void }) {
+  const { c, touch, compact } = useUi();
+  const edited = edit !== undefined;
+  const value = edited ? edit : row.value;
+  const errors = edited ? changeErrors(row.key, value) : [];
+  const min = stepMin(row.key);
+  const size = touch ? 44 : 36;
+  const step = (label: string, icon: string, dir: 1 | -1) => (
+    <Press accessibilityRole="button" accessibilityLabel={`${label} ${row.key}`} disabled={dir < 0 && !canStepDown(row.key, value)} onPress={() => onEdit(stepValue(row.key, value, dir))}
+      style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+      <Icon name={icon} size={16} color={dir < 0 && !canStepDown(row.key, value) ? c.foregroundMuted : c.foreground} />
+    </Press>
+  );
+  return (
+    <SettingRow label={row.key} mono wrapLabel error={errors.length ? errors.join("; ") : null}
+      badge={<SourceBadge source={row.source} />} trailing={<MenuTrigger label={`More for ${row.key}`} onOpen={onMenu} />}
+      note={edited ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foregroundMuted }}>● edited</Text> : null}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], alignSelf: compact ? "stretch" : "flex-start" }}>
+        <View role="group" accessibilityLabel={`${row.key}, min ${min}`} style={{ flexDirection: "row", alignItems: "center", height: size, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0 }}>
+          {step("Decrease", "Minus", -1)}
+          <Text accessibilityLiveRegion="polite" style={{ minWidth: 32, textAlign: "center", fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground, fontVariant: ["tabular-nums"] }}>{stepText(value)}</Text>
+          {step("Increase", "Plus", 1)}
+        </View>
+        <View style={compact ? { alignSelf: "stretch", flexBasis: "100%" } : undefined}>
+          <Btn kind="secondary" label="Override for a while…" a11y={`Override ${row.key} for a while`} full={compact} onPress={onOverride} />
+        </View>
+      </View>
+    </SettingRow>
+  );
+}
+
 // The row menu: Change in profile, Override for a while, Reset to base, Explain. Wide opens from the ⋯ trigger; compact is a bottom sheet.
 function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; view: ConfigView; toast: ToastApi; onClose(): void; onChanged(): void; onOverride(r: ConfigRow): void; onExplain(k: string): void; onEdit(): void }) {
   const { c, compact } = useUi();
@@ -507,7 +548,7 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
 
 const FOR_TEXT: Record<OverrideFor, string> = { "1h": "1 h", "2h": "2 h", tomorrow: "Until 09:00", custom: "Custom" };
 
-function OverrideDialog(p: { row: ConfigRow | null; repo: string; toast: ToastApi; onClose(): void; onDone(): void }) {
+function OverrideDialog(p: { row: ConfigRow | null; initial?: unknown; repo: string; toast: ToastApi; onClose(): void; onDone(): void }) {
   const { c } = useUi();
   const add = useRpc(overrideAdd);
   const [text, setText] = useState<string | null>(null);
@@ -517,7 +558,8 @@ function OverrideDialog(p: { row: ConfigRow | null; repo: string; toast: ToastAp
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const r = p.row;
-  const value = r ? parseValue(text ?? showValue(r.value), r.key) : null;
+  const start = r ? showValue(p.initial !== undefined ? p.initial : r.value) : "";
+  const value = r ? parseValue(text ?? start, r.key) : null;
   const errors = r ? changeErrors(r.key, value) : [];
   const now = useNow();
   const until = overrideUntil(choice, custom, now);
@@ -548,7 +590,7 @@ function OverrideDialog(p: { row: ConfigRow | null; repo: string; toast: ToastAp
             <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{showValue(r.value)}</Text>
             <Icon name="ArrowRight" size={12} color={c.foregroundMuted} />
           </View>
-          <TextInput defaultValue={showValue(r.value)} onChangeText={setText} accessibilityLabel="New value" autoCapitalize="none" />
+          <TextInput key={`${r.key}:${start}`} defaultValue={start} onChangeText={setText} accessibilityLabel="New value" autoCapitalize="none" />
           {errors.length ? <InlineError text={errors.join("; ")} /> : null}
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>For</Text>
           <View accessibilityRole="radiogroup" style={{ flexDirection: "row", alignSelf: "flex-start", backgroundColor: c.surface2, borderRadius: radius.card, padding: optical }}>
