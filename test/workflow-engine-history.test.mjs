@@ -8,6 +8,7 @@ import test from "node:test";
 import { handBacks } from "../client/agents-line.ts";
 import { lineAt, lineEvents } from "../workflow/lib/engine/history.mjs";
 import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
+import { recordClosed } from "../workflow/lib/engine/snapshot.mjs";
 import { readOnlyState } from "../workflow/lib/engine/state/files.mjs";
 import { memoryState } from "../workflow/lib/engine/state/index.mjs";
 import { engineRead } from "../workflow/lib/engine/reads.mjs";
@@ -249,3 +250,63 @@ test("engine line: a bad argument is a usage error (exit 2) and prints nothing",
 function iso(t) {
   return new Date(t).toISOString();
 }
+
+// A closed issue leaves the line, with or without a merge event.
+const snapOf = (repo, numbers, at) => ({ v: 1, repo, at: iso(at), issues: numbers.map((number) => ({ number, title: `T${number}` })), prs: [] });
+function closedWithoutMerge() {
+  const state = memoryState();
+  walk(state, finish("i9", "implementer", 9, 40, 0, { status: "awaiting-approval" }));
+  walk(state, finish("v9", "verifier", 9, 40, 10, { status: "pass" }));
+  return state;
+}
+
+test("lineAt: an issue closed without a merge event is shipped, not waiting on you (#1119)", () => {
+  const state = closedWithoutMerge();
+  assert.equal(stationsOf(lineAt(state, iso(min(30))), 9).station, "merge");
+  state.snapshot.set(snapOf("o/r", [], min(100)));
+  const crate = stationsOf(lineAt(state, iso(min(200))), 9);
+  assert.equal(crate.station, "shipped");
+  assert.equal(crate.waitsOnYou, undefined);
+});
+
+test("lineAt: a closed issue with no close event ships from its last activity; with no snapshot nothing ships (#1119)", () => {
+  const state = closedWithoutMerge();
+  assert.equal(stationsOf(lineAt(state, iso(min(200))), 9).station, "merge");
+  state.snapshot.set(snapOf("o/r", [], min(100)));
+  assert.equal(stationsOf(lineAt(state, iso(min(14))), 9).station, "verify");
+  assert.equal(stationsOf(lineAt(state, iso(min(40))), 9).station, "shipped");
+  state.snapshot.set(snapOf("o/r", [9], min(100)));
+  assert.equal(stationsOf(lineAt(state, iso(min(200))), 9).station, "merge");
+});
+
+test("lineAt: an issue.closed event ships the crate from its time on, not before (#1119)", () => {
+  const state = closedWithoutMerge();
+  state.events.append({ kind: "issue.closed", issue: 9, title: "Nine", pr: null }, min(60));
+  assert.equal(stationsOf(lineAt(state, iso(min(59))), 9).station, "merge");
+  assert.equal(stationsOf(lineAt(state, iso(min(60))), 9).station, "shipped");
+  assert.equal(stationsOf(lineAt(state, iso(min(500))), 9).station, "shipped");
+  assert.ok(lineEvents(state).events.some((e) => e.kind === "close" && e.issue === 9 && e.text === "#9 closed"));
+});
+
+test("lineAt: a live run on a shipped issue keeps its lane, and its robot opens its Paseo agent (#1119)", () => {
+  const state = closedWithoutMerge();
+  state.events.append({ kind: "issue.closed", issue: 9, title: "Nine", pr: null }, min(30));
+  walk(state, { run: "v10", role: "verifier", issue: 9, pr: 40, steps: [["queued", 40], ["starting", 40], ["running", 41]] });
+  const crate = stationsOf(lineAt(state, iso(min(50))), 9);
+  assert.equal(crate.station, "verify");
+  assert.equal(crate.agents[0].id, "a");
+  assert.equal(crate.agents[0].open, "self");
+  assert.match(crate.agents[0].name, /#9 Nine/);
+});
+
+test("recordClosed: one issue.closed per issue that left the open set; none without a previous snapshot or for another repo (#1119)", () => {
+  const state = memoryState();
+  state.events.append({ kind: "merged", pr: 12, issue: 2, base: "main", sha: "s" }, min(1));
+  const prev = snapOf("o/r", [1, 2, 3], min(10));
+  assert.deepEqual(recordClosed(state, null, snapOf("o/r", [], min(20))), []);
+  assert.deepEqual(recordClosed(state, snapOf("o/x", [1], min(10)), snapOf("o/r", [], min(20))), []);
+  const made = recordClosed(state, prev, snapOf("o/r", [3], min(20)));
+  assert.deepEqual(made.map((e) => [e.issue, e.pr]), [[1, null], [2, 12]]);
+  assert.deepEqual(recordClosed(state, prev, snapOf("o/r", [3], min(21))), []);
+  assert.equal(state.events.read({ kind: "issue.closed" }).length, 2);
+});
