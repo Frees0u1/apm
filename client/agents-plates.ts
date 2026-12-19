@@ -14,9 +14,10 @@
 //   8. Admitted      queued jobs of the role that admission has not refused, with a free slot
 //   9. Queued        queued jobs of the role that admission refused, or with no free slot
 //  10. Idle
-import { STATIONS, type EngineHead, type LineData, type Station, type StationState, type Tone } from "../shared/agents-line.ts";
+import { providerOf } from "../shared/agents.ts";
+import { STATIONS, type EngineHead, type LineData, type Station, type StationState, type Supervisor, type Tone } from "../shared/agents-line.ts";
 import type { RepoEngineSnapshot } from "../shared/cards.ts";
-import { ENGINE, ago, engineHeader, isQuotaPause, type EngineStatus, type MergeEntry, type RunRow, type RuntimeEntry } from "../shared/panel.ts";
+import { ENGINE, ago, engineHeader, isQuotaPause, panelSupervisorMode, type EngineStatus, type MergeEntry, type RunRow, type RuntimeEntry } from "../shared/panel.ts";
 
 const ROLE: Record<Exclude<Station, "merge">, string> = { plan: "planner", implement: "implementer", verify: "verifier", review: "reviewer" };
 const LIVE_RUN = new Set(["starting", "running", "waiting"]);
@@ -114,5 +115,20 @@ export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | n
 // words stay, so a slow feed never blanks the plates.
 export function liveLine(data: LineData, snap: RepoEngineSnapshot, live: boolean | null, now: number): LineData {
   if (!snap.status) return data;
-  return { ...data, stations: plates(snap, now), engine: booth(snap.status, snap.runtime, live, now) };
+  return { ...data, stations: plates(snap, now), engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
+}
+
+// The supervisor of the status feed: none without an agent id. It waits (`attention`) for the maintainer's authorization or
+// an answer, and is `idle` when it is not online or its mode is idle. A panel that is not there yet keeps the history's
+// supervisor; a panel with no provider (a claiming session) keeps the history's provider for the same agent.
+function supervisorNow(status: EngineStatus, before: Supervisor | null): Supervisor | null {
+  if (!status.panel) return before;
+  const sup = status.panel.supervisor;
+  if (!sup?.agentId) return null;
+  const mode = panelSupervisorMode(status.panel);
+  const provider = sup.provider ? providerOf(sup.provider) : before?.agentId === sup.agentId ? before.provider : "other";
+  return {
+    agentId: sup.agentId, provider, mode, since: sup.since,
+    status: sup.needsAuthorization || sup.waiting ? "attention" : sup.online && mode !== "idle" ? "running" : "idle",
+  };
 }

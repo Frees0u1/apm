@@ -190,7 +190,7 @@ const FLAGS = {
   "engine runs": { "--all": false, "--range": false, "--state": true, "--json": false, "--rows": false, "--since": true, "--before": true, "--limit": true },
   "engine asks": { "--json": false },
   "engine signals": { "--all": false, "--json": false },
-  "engine line": { "--at": true, "--events": false, "--since": true, "--issue": true, "--since-merge": true, "--json": false },
+  "engine line": { "--at": true, "--events": false, "--brief": false, "--since": true, "--issue": true, "--since-merge": true, "--json": false },
   "engine ack": { "--by": true },
   "engine panel": { "--json": false }, "engine run": { "--json": false },
   "engine retry": { "--by": true },
@@ -1350,7 +1350,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");

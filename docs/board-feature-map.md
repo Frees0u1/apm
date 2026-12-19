@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-89 views, 299 sites.
+97 views, 293 sites.
 
 ## Board
 
@@ -361,7 +361,7 @@ Component `SupervisorOutbox` in `client/SupervisorOutbox.tsx`.
 
 ## APM row
 
-Component `Row` in `client/Apm.tsx`.
+Component `Row` in `client/panel-kit.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -378,33 +378,64 @@ Component `EngineBanners` in `client/EngineBanners.tsx`.
 
 ## Engine control
 
-Component `Header` in `client/Apm.tsx`.
+Component `EngineActions` in `client/EnginePanel.tsx`.
 
 | Name | Kind |
 |---|---|
-| Engine control sheet | view |
-| Set up APM sheet | view |
 | Engine control › On/off menu | control |
 | Engine control › Tick now | control |
 | Engine control › Start supervisor | control |
 | Engine control › Set up APM | control |
 | Engine control › Open supervisor | control |
+
+## Engine control
+
+Component `EngineBody` in `client/EnginePanel.tsx`.
+
+| Name | Kind |
+|---|---|
+| Set up APM sheet | view |
+| Engine control › Copy command | control |
+
+## Engine control
+
+Component `EngineControlSheet` in `client/EngineControl.tsx`.
+
+| Name | Kind |
+|---|---|
+| Engine control sheet | view |
+
+## Engine control
+
+Component `MenuStep` in `client/EngineControl.tsx`.
+
+| Name | Kind |
+|---|---|
 | Engine control › Finish in-flight | control |
 | Engine control › Drain | control |
 | Engine control › Stop now | control |
 | Engine control › Resume | control |
-| Engine control › Finish in-flight reason | control |
-| Engine control › Drain reason | control |
-| Engine control › Stop now reason | control |
-| Engine control › Resume automatically (×3) | control |
-| Engine control › Back to menu (×3) | control |
-| Engine control › Confirm finish in-flight | control |
-| Engine control › Confirm drain | control |
-| Engine control › Confirm stop now | control |
+
+## Engine control
+
+Component `PausePanel` in `client/EngineControl.tsx`.
+
+| Name | Kind |
+|---|---|
+| Engine control › Pause reason | control |
+| Engine control › Resume automatically | control |
+| Engine control › Back to menu | control |
+| Engine control › Confirm pause | control |
+
+## Engine control
+
+Component `ResumeStep` in `client/EngineControl.tsx`.
+
+| Name | Kind |
+|---|---|
 | Engine control › Close | control |
 | Engine control › Resume engine (×2) | control |
 | Engine control › Resume without restarting | control |
-| Engine control › Copy command | control |
 
 ## Supervisor mode
 
@@ -416,12 +447,26 @@ Component `SupervisorModeSwitch` in `client/SupervisorMode.tsx`.
 
 ## Run sheet
 
-Component `RunSheet` in `client/Apm.tsx`.
+Component `RunSheet` in `client/RunSheet.tsx`.
 
 | Name | Kind |
 |---|---|
 | Run sheet | view |
+
+## Run sheet
+
+Component `HandOff` in `client/RunSheet.tsx`.
+
+| Name | Kind |
+|---|---|
 | Run sheet › Hand off | control |
+
+## Run sheet
+
+Component `RunButtons` in `client/RunSheet.tsx`.
+
+| Name | Kind |
+|---|---|
 | Run sheet › Retry | control |
 | Run sheet › Open agent | control |
 | Run sheet › Confirm cancel | control |
@@ -479,7 +524,7 @@ Component `Card` in `client/RunSlots.tsx`.
 
 ## Providers
 
-Component `Providers` in `client/Apm.tsx`.
+Component `ProviderRow` in `client/ApmSide.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -487,7 +532,7 @@ Component `Providers` in `client/Apm.tsx`.
 
 ## Runtime
 
-Component `Runtime` in `client/Apm.tsx`.
+Component `Runtime` in `client/ApmSide.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -543,6 +588,15 @@ Component `Booth` in `client/AgentsLine.tsx`.
 | Name | Kind |
 |---|---|
 | Booth › Open agent | control |
+
+## Booth
+
+Component `SupervisorRobot` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Booth › Open supervisor | control |
+| Booth › Open supervisor profile | control |
 
 ## Station column
 

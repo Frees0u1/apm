@@ -3,7 +3,7 @@ import { TextInput, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { runWorkControls, workClose, workPause, workResume, type RuntimeEntry } from "../shared/contracts";
-import type { Act } from "./Apm";
+import type { Act } from "./act";
 import { Btn, INPUT_FONT_COMPACT, InlineError, msg, Sheet, useUi } from "./kit";
 import { optical, radius, space, type } from "./tokens";
 
