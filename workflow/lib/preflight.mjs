@@ -9,6 +9,7 @@
 // Each check is { id, ok, level, detail, fix } as doctor.mjs makes them.
 import fs from "node:fs";
 import { ignore } from "../../shared/ignore.mjs";
+import { skillsDriftTexts } from "../../shared/skills-drift.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -145,7 +146,7 @@ const hotUpdateNote = (q) => `hot update in progress (engine quiesced until ${q.
 // another one is the plugin's bundled copy, a global install of another npm prefix, or this CLI is a checkout.
 export function engineVersionCheck(health, currentVersion = VERSION, quiet = null, { commit = currentVersion === VERSION ? COMMIT : null, contract = currentVersion === VERSION ? CONTRACT : null, root = currentVersion === VERSION ? PACKAGE_ROOT : null } = {}) {
   const current = { version: currentVersion, commit, contract };
-  const drift = Array.isArray(health?.skillsDrift) ? health.skillsDrift.filter(Boolean) : [];
+  const drift = skillsDriftTexts(health?.skillsDrift);
   const relation = health?.cliVersion ? compat({ version: health.cliVersion, commit: health.commit, contract: health.contract }, current) : "same";
   const elsewhere = Boolean(health?.root && root && health.root !== root);
   const builds = `running engine is ${health?.cliVersion}${health?.commit ? ` at ${health.commit}` : ""}${elsewhere ? ` from ${health.root}` : ""}, on-disk CLI is ${currentVersion}`;

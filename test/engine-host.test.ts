@@ -382,6 +382,37 @@ test("engine host: repeated identical errors are logged once with a repeat count
   void host.stop();
 });
 
+test("engine host: logs skills drift objects by their detail, never [object Object]", async () => {
+  const clock = fakeClock();
+  const logs: string[] = [];
+  const host = createEngineHost({
+    repos: async () => ["acme/widgets"],
+    checkoutOf: async () => "/repo",
+    tick: async () => ({
+      errors: [],
+      health: {
+        intervalSeconds: 30,
+        cliVersion: "0.7.0",
+        skillsDrift: [
+          { provider: "agy", scope: "user", count: 3, installed: "0.7.0", cli: "0.7.1", detail: "agy: built for 0.7.0, CLI is 0.7.1 (apm-flow skills update --provider agy --scope user)" },
+          { provider: "codex", scope: "user", count: 1, installed: "0.7.0", cli: "0.7.1" },
+        ],
+      },
+    }),
+    pluginVersion: "0.7.0",
+    expectedVersion: () => "0.7.0",
+    log: (m) => logs.push(m),
+    ...clock,
+  });
+  await host.start();
+  await clock.advance(0);
+  const line = logs.find((l) => /engine acme\/widgets: version drift/.test(l)) ?? "";
+  assert.doesNotMatch(line, /\[object Object\]/);
+  assert.match(line, /agy: built for 0\.7\.0.*apm-flow skills update --provider agy/);
+  assert.match(line, /codex \(0\.7\.0 != 0\.7\.1\)/);
+  void host.stop();
+});
+
 test("engine host: logs deduplicated version and skills drift on startup and ticks", async () => {
   const clock = fakeClock();
   const logs: string[] = [];

@@ -130,6 +130,19 @@ test("preflight: engine.version detects cliVersion mismatch and skillsDrift, and
   assert.deepEqual([drift.ok, drift.fix, drift.command], [false, "apm-flow skills update for each provider named above", undefined]);
   assert.match(drift.detail, /skills drift: agy: built for 0\.7\.2, CLI is 0\.7\.1/);
 
+  // engine.json holds the objects skillsDrift() in doctor.mjs returns: the detail names the provider and the fix.
+  const objDrift = engineVersionCheck({
+    cliVersion: "0.7.1",
+    skillsDrift: [
+      { provider: "agy", scope: "user", count: 3, installed: "0.7.0", cli: "0.7.1", detail: "agy: 3 unit(s) built for 0.7.0, CLI is 0.7.1 (apm-flow skills update --provider agy --scope user)" },
+      { provider: "codex", scope: "user", count: 1, installed: "0.7.0", cli: "0.7.1" },
+    ],
+  }, "0.7.1");
+  assert.equal(objDrift.ok, false);
+  assert.doesNotMatch(objDrift.detail, /\[object Object\]/);
+  assert.match(objDrift.detail, /agy: 3 unit\(s\).*apm-flow skills update --provider agy/);
+  assert.match(objDrift.detail, /codex \(0\.7\.0 != 0\.7\.1\)/);
+
   // another build of the same kit contract warns with the pin and holds nothing; another contract is an error.
   const build = engineVersionCheck({ cliVersion: "0.7.1", commit: "8d3b3e3", contract: "c1" }, "0.7.1-ci.9.g57bf59e", null, { commit: "57bf59e", contract: "c1" });
   assert.deepEqual([build.ok, build.level, build.fix], [false, "warn", "the next engine tick runs this CLI; if this stays, paseo plugin reload apm"]);
