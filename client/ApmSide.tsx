@@ -5,14 +5,15 @@ import { useEffect, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Text, View } from "react-native";
 import {
-  ago, boardChanges, clock, holdRelease, holdWho, providerPause, providerWord, runLabel, runtimeAction, runtimeExtend, runtimeRelease, runtimeWhat, splitHolds, untilText, webhookStatus,
+  ago, boardChanges, holdRelease, holdWho, providerPause, providerWord, runtimeAction, runtimeExtend, runtimeRelease, runtimeWhat, splitHolds, untilText, webhookStatus,
   type EngineStatus, type ProviderBlock, type RuntimeEntry,
 } from "../shared/contracts";
 import { answered } from "./answered";
 import { VendorMark } from "./Agents";
 import type { Act } from "./act";
 import { Btn, InlineError, open, Skeleton, TABULAR, useUi } from "./kit";
-import { Group, plural, Row, Title } from "./panel-kit";
+import { providerMeta } from "./engine-text";
+import { Group, Row, Title } from "./panel-kit";
 import { QuotaMeters } from "./QuotaMeters";
 import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
@@ -29,46 +30,44 @@ export function Providers({ data, repo, a }: { data: EngineStatus | null; repo: 
   useEffect(() => { if (live) answered.settlePauses(repo, live.map((x) => ({ name: x.name, paused: !!x.pause }))); }, [repo, live]);
   if (!data?.panel) return data ? null : <View style={{ gap: space[2] }}><Title text="Providers" /><Skeleton h={96} r={radius.panel} /></View>;
   const list = data.panel.providers.map((x) => answered.overlayProvider(repo, x));
-  const word = (x: ProviderBlock) => {
-    const w = providerWord(x);
-    return { t: w.text, col: w.tone === "warning" ? c.statusWarning : w.tone === "success" ? c.statusSuccess : c.foregroundMuted };
-  };
   return (
     <View style={{ gap: space[2] }}>
       <Title text="Providers" count={list.length} />
       {!list.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No provider in the active profile.</Text> : (
         <Group>
-          {list.map((x, i) => {
-            const w = word(x);
-            const detail = !x.pause && x.status?.available === false
-              ? [x.status.pausePercent != null ? `Pause threshold ${x.status.pausePercent}%` : x.status.detail, x.status.resetsAt ? `resumes ${clock(x.status.resetsAt, now)}` : null].filter(Boolean).join(" · ")
-              : "";
-            const meta = [
-              x.running.length ? `${plural(x.running.length, "run")} on it${!x.allowed ? ` (${x.running.map((r) => runLabel(r.ref, r.role, " · ")).join(", ")})` : ""}` : null,
-              x.pause?.until ? untilText(x.pause.until, now) : null,
-              x.quota?.error ? `quota: ${x.quota.error}` : null,
-              detail || null,
-            ].filter(Boolean).join(" · ");
-            const vendor = vendorOf(x.name);
-            return (
-              <Row key={x.name} first={i === 0}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-                  {vendor ? <VendorMark vendor={vendor} size={16} /> : <Icon name="Cpu" size={16} color={c.foregroundMuted} />}
-                  <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{x.name}</Text>
-                  {x.quota?.plan ? <Text numberOfLines={1} style={{ flexShrink: 1, paddingHorizontal: space[2], borderRadius: radius.pill, backgroundColor: c.surface2, fontSize: type.caption.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{x.quota.plan}</Text> : null}
-                  {w.t !== "allowed" ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "500", color: w.col }}>{w.t}</Text> : null}
-                  <View style={{ flex: 1 }} />
-                  <Btn kind="quiet" label={x.pause ? "Resume" : "Pause"} a11y={`${x.pause ? "Resume" : "Pause"} ${x.name}`} disabled={!!a.busy}
-                    onPress={() => { const id = !x.pause || x.pause.provider === x.name ? answered.pause(repo, x.name, !x.pause) : undefined; /* a pool-level pause (agy:gemini under agy) is not lifted by this Resume: wait for the snapshot */ void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }), undefined, () => answered.drop(id)); }} />
-                </View>
-                {meta ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{meta}</Text> : null}
-                <QuotaMeters provider={x} now={now} />
-              </Row>
-            );
-          })}
+          {list.map((x, i) => (
+            <ProviderRow key={x.name} x={x} first={i === 0} now={now} busy={!!a.busy}
+              onToggle={() => {
+                const id = !x.pause || x.pause.provider === x.name ? answered.pause(repo, x.name, !x.pause) : undefined; /* a pool-level pause (agy:gemini under agy) is not lifted by this Resume: wait for the snapshot */
+                void a.act(`p:${x.name}`, () => pause({ repo, provider: x.name, pause: !x.pause }), undefined, () => answered.drop(id));
+              }} />
+          ))}
         </Group>
       )}
     </View>
+  );
+}
+
+function ProviderRow({ x, first, now, busy, onToggle }: { x: ProviderBlock; first: boolean; now: number; busy: boolean; onToggle(): void }) {
+  const { c } = useUi();
+  const word = providerWord(x);
+  const wordColor = word.tone === "warning" ? c.statusWarning : word.tone === "success" ? c.statusSuccess : c.foregroundMuted;
+  const vendor = vendorOf(x.name);
+  const meta = providerMeta(x, now);
+  const verb = x.pause ? "Resume" : "Pause";
+  return (
+    <Row first={first}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+        {vendor ? <VendorMark vendor={vendor} size={16} /> : <Icon name="Cpu" size={16} color={c.foregroundMuted} />}
+        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{x.name}</Text>
+        {x.quota?.plan ? <Text numberOfLines={1} style={{ flexShrink: 1, paddingHorizontal: space[2], borderRadius: radius.pill, backgroundColor: c.surface2, fontSize: type.caption.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{x.quota.plan}</Text> : null}
+        {word.text !== "allowed" ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "500", color: wordColor }}>{word.text}</Text> : null}
+        <View style={{ flex: 1 }} />
+        <Btn kind="quiet" label={verb} a11y={`${verb} ${x.name}`} disabled={busy} onPress={onToggle} />
+      </View>
+      {meta ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{meta}</Text> : null}
+      <QuotaMeters provider={x} now={now} />
+    </Row>
   );
 }
 

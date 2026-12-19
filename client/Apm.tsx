@@ -9,12 +9,12 @@ import {
   engineStatus, inbox, runsFeed, runtimeFeed, supervisorStart, whoami,
   type EngineStatus, type Inbox, type QueuedJob, type RepoEngineSnapshot, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
-import { useAct } from "./act";
+import { useAct, type Act } from "./act";
 import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
 import { Providers, RecentActivity, Runtime } from "./ApmSide";
 import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
-import { Banner, msg, useUi, type C } from "./kit";
+import { Banner, msg, useUi } from "./kit";
 import { MergeQueuePanel } from "./MergeQueuePanel";
 import { RunSheet } from "./RunSheet";
 import { RunSlotsPanel } from "./RunSlots";
@@ -88,16 +88,9 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const lost = status.state.status === "error" && !status.data;
   const queue = <MergeQueuePanel repo={p.repo} inbox={box.data} />;
   const runsPanel = <RunSlotsPanel data={runs} status={status.data} me={me} onOpen={setSheet} more={more} openAgent={p.openAgent} onSettings={p.onSettings} />;
-  const promoted = <><Promotions repo={p.repo} items={status.data?.panel?.promotions ?? null} /><Relays repo={p.repo} items={status.data?.panel?.relays ?? null} /></>;
+  const promoted = <Promoted repo={p.repo} panel={status.data?.panel} />;
   const engine = <EnginePanel repo={p.repo} data={status.data} runs={runs} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
-  const side = (
-    <>
-      <Providers data={status.data} repo={p.repo} a={a} />
-      <Runtime repo={p.repo} entries={runtime.data?.entries ?? null} error={runtime.data?.error ?? null} a={a} />
-      <SupervisorSays narrative={status.data?.panel?.narrative ?? null} facts={status.data?.panel?.watch?.facts ?? []} />
-      <RecentActivity repo={p.repo} />
-    </>
-  );
+  const side = <SidePanels repo={p.repo} status={status.data} runtime={runtime.data} a={a} />;
   const gap = compact ? space[4] : space[5];
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[6], paddingTop: space[2], paddingBottom: space[7] }}>
@@ -116,4 +109,19 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   );
 }
 
-export type { C };
+type Panel = NonNullable<EngineStatus["panel"]>;
+
+function Promoted({ repo, panel }: { repo: string; panel?: Panel | null }) {
+  return <><Promotions repo={repo} items={panel?.promotions ?? null} /><Relays repo={repo} items={panel?.relays ?? null} /></>;
+}
+
+function SidePanels({ repo, status, runtime, a }: { repo: string; status: EngineStatus | null; runtime: { entries: RuntimeEntry[]; error: string | null } | null; a: Act }) {
+  return (
+    <>
+      <Providers data={status} repo={repo} a={a} />
+      <Runtime repo={repo} entries={runtime?.entries ?? null} error={runtime?.error ?? null} a={a} />
+      <SupervisorSays narrative={status?.panel?.narrative ?? null} facts={status?.panel?.watch?.facts ?? []} />
+      <RecentActivity repo={repo} />
+    </>
+  );
+}
