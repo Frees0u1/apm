@@ -57,7 +57,7 @@ Chosen on #286 by the maintainer: the prototype in `docs/design/redesign.html` (
 | --- | --- | --- | --- |
 | `snap` | 503.6 / 39.5 | 229 ms · 0% | Press, toggles, tab ink, segmented thumb, chips |
 | `glide` | 223.8 / 29.9 | 497 ms · 0% | Sheets, toasts, a card moving between columns, sections that expand |
-| `flow` | 157.9 / 25.1 | 592 ms · 0% | View switches (Reviews, Tasks, Stats, APM), large moves |
+| `flow` | 157.9 / 25.1 | 592 ms · 0% | View switches (For you, Tasks, APM, Agents, Stats), large moves |
 | `pop` | 385.5 / 26.7 | 351 ms · 5.4% | Count changes, the filed check mark; small things only |
 
 Exits use `cubic-bezier(0.55, 0, 1, 0.45)` and take 60–70% of the entry time. With reduced motion, translate and scale land at once and only fades remain.
@@ -364,7 +364,7 @@ The state icon on the card repeats the column's, so a card still tells its state
 
 #### 2.2.6 State icon
 
-`client/state-icon.ts` draws it as an inline SVG (`stateIcon`), in the family's hue (`iconColor`, at least 3:1 against canvas and card in both default themes, tested). The shape alone tells the state: **Triage** a dashed ring, **Ready** an empty ring, **In progress** a ring with a filled half (`PendingDesign` too, in its magenta), **In review** a ring with three quarters filled, **Blocked** a filled disc with a bar, **Backlog** a dotted gray ring. A repository's own state, and no state, is an empty ring. On Reviews the columns use the same shapes: To review three quarters, Revise dashed, Working half, Pending merge a ring.
+`client/state-icon.ts` draws it as an inline SVG (`stateIcon`), in the family's hue (`iconColor`, at least 3:1 against canvas and card in both default themes, tested). The shape alone tells the state: **Triage** a dashed ring, **Ready** an empty ring, **In progress** a ring with a filled half (`PendingDesign` too, in its magenta), **In review** a ring with three quarters filled, **Blocked** a filled disc with a bar, **Backlog** a dotted gray ring. A repository's own state, and no state, is an empty ring. On For you the columns use the same shapes: To review three quarters, Revise dashed, Working half. The merge column has no list row.
 
 #### 2.2.3 Move control
 
@@ -413,7 +413,7 @@ The columns are fixed: **To review / Revise / Working / Pending merge** (`shared
 | 4 | Managed non-manual PR with active/queued implementer or reviewer run, binding turn/inbox, open reviewer gate, red CI, merge conflict, or `Verdict:Fail` (wins over `PendingReview` and over a current approval) | **Agents revising** | `revise` |
 | 5 | Active/queued verifier or `noVerdict` (when current head is not `Verdict:Pass`) | **Agents revising** | `working` |
 | 6 | Accepted in `mergeQueue.prs` for current head (`merging`, `syncing` including pending CI after sync, `next`, `backing-off`, queue-eligible `held`); `holds`-only records never establish membership | Merge queue (no list section) | `merge` |
-| 7 | Fallback without engine queue/hold data: approved on current head with non-failing checks/verdict and non-pending CI | Merge queue (no list section) | `merge` |
+| 7 | Fallback without engine queue/hold data: approved on current head with non-failing checks/verdict and non-pending CI | None: the `merge` column has no list section, and the Merge queue panel lists only `mergeQueue.prs` (it is left out with no record) | `merge` |
 | 8 | Managed PR with pending CI or missing verdict outside the merge queue | **Agents revising** | `working` |
 | 9 | Green checks, no conflict, passing verdict (or verdicts off), no active/queued work (`Manual` and standalone PRs preserve their review paths) | **To review** | `review` |
 
@@ -421,7 +421,7 @@ The columns are fixed: **To review / Revise / Working / Pending merge** (`shared
 
 The verdict is the PR's `Verdict:Pass` or `Verdict:Fail` label (both at once count as fail). The workflow sets it from the verifier's trusted report and keeps it to the head commit the report names, clearing it when the head moves (`workflow/lib/verdict.mjs`), so the board reads labels only and makes no extra request. Drafts, `Blocked` and an accepted design (`PendingDesign` on a ready PR) are not moved by a verdict.
 
-The columns above decide where a PR sits; the For you view shows them as a list in two sections (issue #293, the "Design direction" Reviews views): **To review** and **Agents revising** (Revise, then Working). The `merge` column has no list section (issue #1175). Sections are in that order, show a count, fold on `glide` (a chevron turns on `snap`) and are left out when empty; an empty list says "No pull requests". Above the sections sit the **Needs you** cards (9.3.1). A code review whose verifier is queued or running stays in Working until it has a verdict. The `reviewSections` helper in `client/format.ts` is the mapping. Below the sections sits the **Merge queue** panel of the selected repository (9.3.1), also when the empty list shows "No pull requests". An approved PR that the engine has not queued yet (a tick behind GitHub) shows nowhere in the view until it is queued. Rows are not draggable. Pressing a row, or its **Review** button, opens the review sheet (2.3.2).
+The columns above decide where a PR sits; the For you view shows them as a list in two sections (issue #293, the "Design direction" Reviews views): **To review** and **Agents revising** (Revise, then Working). The `merge` column has no list section (issue #1175). Sections are in that order, show a count, fold on `glide` (a chevron turns on `snap`) and are left out when empty; an empty list says "No pull requests". Above the sections sit the **Needs you** cards (9.3.1). A code review whose verifier is queued or running stays in Working until it has a verdict. The `reviewSections` helper in `client/format.ts` is the mapping. Below the sections sits the **Merge queue** panel of the selected repository (9.3.1), also when the empty list shows "No pull requests". A PR in the `merge` column that is not in `mergeQueue.prs` shows nowhere in the view: an approved PR the engine has not queued yet (a tick behind GitHub), an approved Manual or unmanaged PR (placement checks it before the queue, also while its CI runs), and every approved PR when the engine sends no queue record (rows 6 and 7). Placement and the Needs you count do not change. Rows are not draggable. Pressing a row, or its **Review** button, opens the review sheet (2.3.2).
 
 #### 2.3.1 PR row
 
@@ -429,7 +429,7 @@ The list has a header row (Pull request, Agent, Checks, Verifier, Updated). A ro
 
 | Element | Spec |
 | --- | --- |
-| State icon | `CircleDot` (waits on you), `CircleDashed` (revising), `GitMerge` (merging), `OctagonAlert` in `statusDanger` for a blocked PR; 16. |
+| State icon | `CircleDot` (waits on you), `CircleDashed` (revising), `OctagonAlert` in `statusDanger` for a blocked PR; 16. |
 | Title | `#231` (`owner/name#231` with several repositories) in muted tabular text, then the title, 14/500, one line (two on compact). Pressing it opens the sheet. Under it, 12 muted: the "Needed" preview of a blocked PR, else the progress line (its detail is the hover text). |
 | Flags | **Manual** badge, the stage chip (**Code review**, **Design review**, **Coding**, **Designing**, **Draft**, **Waiting on maintainer**; outlined, 12/600), "Your PR" and "You requested changes" as 12/500 muted. On compact they sit under the title. |
 | Agent | The agent avatars (`AgentRow`); hidden on compact. |
@@ -1156,7 +1156,7 @@ The two Stats frames (wide, compact) show the view of issue #725: they are rende
 
 ### 8.1 Where it lives
 
-- **A third segment, `Stats`**, last in the toolbar's segmented control (decision 1). The app today orders the segments `Reviews | Tasks` (`client/Screen.tsx`); the prototype still draws section 2.1's `Tasks | Reviews`. Either way Stats comes last. Section 2.1 kept Settings out of the segments because it is visited once and would weigh as much as the boards. Stats is not like that: it is a board-level view of the same repository that a maintainer reads regularly ("what did the agents cost this week"), more often than Settings and less often than Reviews. It carries no count.
+- **A third segment, `Stats`**, last in the toolbar's segmented control (decision 1). The app now orders the segments `For you | Tasks | APM | Agents | Stats` (`client/Screen.tsx`, formerly `Reviews | Tasks`); the prototype still draws section 2.1's `Tasks | Reviews`. Either way Stats comes last. Section 2.1 kept Settings out of the segments because it is visited once and would weigh as much as the boards. Stats is not like that: it is a board-level view of the same repository that a maintainer reads regularly ("what did the agents cost this week"), more often than Settings and less often than Reviews. It carries no count.
 - The toolbar is otherwise unchanged: the repo link, Refresh (refetches the statistics, bypassing the server cache, 8.5) and Settings. On compact the three segments fit 390 wide at 36 high.
 - From a PR: the **Agents** section in its expanded summary (8.4). From an issue: its row in **By issue** (decision 2).
 
@@ -1349,7 +1349,7 @@ Between the stops, the heat moves on the log of the speed, so equal steps in tim
 
 Status: **implemented** (`client/RunSlots.tsx`, with `runSlots` in `shared/panel.ts`). The Runs panel is the one panel for runs and capacity. The engine sends `title` and `slot` on each run row (`workflow/spec/engine.md`). A cell is filled by a run with `slot: true`, so the cells match the engine's `active` count. A row without `slot` (an older engine) counts when the Active filter shows it. The text below is the direction that the build follows. Where the build differs, the list at the end of this section says so. Sources: `oil-ui` (visual) and `oil-motion-effect` (motion). Mockup: [`capacity-slots.html`](design/capacity-slots.html) (`?size=wide|compact&theme=light|dark&motion=reduce&state=normal|over|override|attention|loading|empty|stale|many&filter=active|attention|all&open=<role>:<n>`; `open` shows the card of the *n*th run of a role, and a press on a slot opens it too).
 
-**Chosen: collapsed slots, with a card under the slot you press.** One panel, **Runs**, replaces the separate **Runs** and **Capacity** panels. The side column loses Capacity. The main column keeps Merge queue first, then this panel. The panel shows no run list by default. It shows slots only. Detail comes from a press on one slot.
+**Chosen: collapsed slots, with a card under the slot you press.** One panel, **Runs**, replaces the separate **Runs** and **Capacity** panels. The side column loses Capacity. The main column keeps this panel first (the Merge queue moved to the For you tab in #1175). The panel shows no run list by default. It shows slots only. Detail comes from a press on one slot.
 
 - **Anatomy.** The panel header has the title **Runs**, the `Segmented` filter (Active, Needs attention, All (24 h). "Attention" and "All" on compact) and the refresh age. Below it is one group for each role, in the order of the profile. A group has:
   - a header: the role (`type.title`), `active of max` (`2 of 3`, the active count in 600, eased by `useAnimatedNumber`), the `capacityOverride` marker as before (`override → 1 until 18:00`, `statusWarning`, 1px outline) and **Change** at the right (opens the configuration page, 9.4);
@@ -1439,7 +1439,7 @@ The board's server (`server/apm.ts`) cannot import the engine (the plugin bounda
 
 ## 10. Agents tab (issue #460)
 
-One screen for the whole agent production line: who works on what, who is idle, what the engine waits for, and how an item got from plan to merge. Today that answer is spread over Tasks (avatars on cards), Reviews and the APM tab (Runs, Merge queue).
+One screen for the whole agent production line: who works on what, who is idle, what the engine waits for, and how an item got from plan to merge. Today that answer is spread over Tasks (avatars on cards), For you (with the Merge queue) and the APM tab (Runs).
 
 Status: **implemented** (design in #461, built by #913 to #917; PRs #1071, #1078, #1079 and #1083). Third direction: a factory floor seen from above, one conveyor lane per item running down through a row per role. The first draft (a roles-by-items matrix) showed each item's way down through the roles; the second (a zig-zag line) made it a factory but lost that way and the hand-offs between roles, so the lanes bring it back with the factory's materials. The prototype is the real client on fixtures: `client/AgentsLine.tsx` (the view and its theme), `client/agents-line.ts` (the floor's geometry, lane order and the queue, a crate's stamps and hand-backs, what is new, the scrubber's track; tested in `test/agents-line.test.ts`) and `scripts/screenshots/agents-fixtures.ts`. `npm run screenshots -- --views agents [--states live,engine,crowded,many,empty,loading,error,stale]` renders it through its own page (`scripts/screenshots/agents-harness.tsx`), one picture per state and size (`agents-<state>-<size>.png`). The board's tab bar shows the tab. The reference pictures `docs/design/agents-<state>-<size>.png` (states live, replay, empty and error, sizes phone and wide) come from that command and are embedded in [board.md](board.md#agents-tab).
 

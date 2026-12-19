@@ -64,8 +64,8 @@ export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked"> &
   : !pr.state ? (pr.draft ? "Draft" : null)
   : pr.draft ? "Designing" : "Coding";
 
-// The Reviews list: sections in reading order, each holding the PR columns it shows (docs/design.md 2.3). Empty
-// sections are left out, and PRs keep their column order within a section, then their input order.
+// The For you list: sections in reading order, each holding the PR columns it shows (docs/design.md 2.3). The merge
+// column has no section: the Merge queue panel shows it. Empty sections are left out, and PRs keep their column order within a section, then their input order.
 export const REVIEW_SECTIONS = [
   { key: "waits", title: "To review", columns: ["review"] },
   { key: "revising", title: "Agents revising", columns: ["revise", "working"] },
@@ -82,8 +82,8 @@ export function reviewBadge(inboxes: readonly (Inbox | null | undefined)[]): num
 }
 
 // Reconcile the server's PR list with live engine feeds (mergeQueue, runs, queued, noVerdict) via the shared
-// placement module. Live engine work or red CI can move a To review / Merging row into Agents revising, while
-// missing client-side binding/review facts never promote an already-revising row back into To review or Merging.
+// placement module. Live engine work or red CI can move a To review / merge column row into Agents revising, while
+// missing client-side binding/review facts never promote an already-revising row back into To review or the merge column.
 export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column" | "draft" | "verdict" | "manual"> & Partial<Pick<Pr, "headSha" | "checks" | "blocked" | "state" | "changes" | "issues" | "conflicting">> & { optimistic?: PrActKind }>(
   prs: readonly T[], engines: ReadonlyMap<string, Pick<RepoEngineSnapshot, "inbox" | "runs" | "queued">>,
 ): (T & { verifying?: boolean; reason?: string })[] {
@@ -114,7 +114,7 @@ export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column"
       } : null,
     });
     // An approval just clicked is still behind in the engine's holds (awaiting-approval / stale-approval): keep the card
-    // in Merging until the server catches up; real failures or rework (revise / working) still demote it.
+    // in the merge column until the server catches up; real failures or rework (revise / working) still demote it.
     const optimisticApproval = pr.column === "merge" && (pr.optimistic === "approve" || pr.optimistic === "own") && placed.column === "review";
     const demoted = (pr.column === "review" && (placed.column === "revise" || placed.column === "working"))
       || (pr.column === "merge" && placed.column !== "merge" && !optimisticApproval);
