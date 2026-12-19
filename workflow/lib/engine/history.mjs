@@ -142,24 +142,28 @@ function waitsOf(f, log) {
   const quota = [];
   for (const e of log) {
     if (e.run !== id) continue;
-    if (e.kind === "run.suspended") quota.push({ from: ms(e.at), to: null, pool: e.pool ?? null });
+    // `run.quota_reconciled` (recovery) suspends a run too, unless it only requeued it.
+    if ((e.kind === "run.suspended" || (e.kind === "run.quota_reconciled" && !e.requeued)) && !quota.some((q) => q.to === null)) quota.push({ from: ms(e.at), to: null, pool: e.pool ?? null });
     else if (e.kind === "run.resumed") {
       const open = quota.findLast((q) => q.to === null);
       if (open) open.to = ms(e.at);
     }
   }
-  const asks = log.filter((e) => e.run === id && e.kind === "permission" && !e.again).map((e) => ({ at: ms(e.at), request: e.request ?? null, subject: e.subject ?? null }));
-  const answers = log.filter((e) => e.run === id && e.kind === "permission.answer");
+  // One wait per request the broker left pending, closed by the answer, the resolution (the agent moved on) or a repeat
+  // decision with its `waitMs`. A `permission.timeout` only notes the wait, so it does not close it.
   const permission = [];
-  const moves = log.filter((e) => e.kind === "run" && e.run === id).map((e) => ({ at: ms(e.at), to: e.to, note: e.note ?? null })).sort((a, b) => a.at - b.at);
-  moves.forEach((m, i) => {
-    if (m.to !== "waiting" || !String(m.note ?? "").startsWith("permission:")) return;
-    const ask = asks.filter((a) => a.at <= m.at).at(-1) ?? null;
-    const answer = ask ? answers.find((a) => a.request === ask.request) ?? null : null;
-    const to = moves.slice(i + 1).find((x) => x.to !== "waiting")?.at ?? null;
-    const waitMs = answer?.waitMs ?? RUN_STAMP_MS(m.at, to);
-    permission.push({ from: m.at, to, request: ask?.request ?? null, subject: ask?.subject ?? String(m.note).replace(/^permission:\s*/, "") ?? null, decision: ask ? (log.find((e) => e.run === id && e.kind === "permission" && e.request === ask.request && !e.again)?.decision ?? null) : null, answer: answer?.answer ?? null, by: answer?.by ?? null, waitMs });
-  });
+  for (const e of log) {
+    if (e.run !== id) continue;
+    if (e.kind === "permission" && e.decision === "pending" && !e.again) permission.push({ from: ms(e.at), to: null, request: e.request ?? null, subject: e.subject ?? null, decision: "pending", answer: null, by: null, waitMs: null });
+    else if (e.kind === "permission.answer" || e.kind === "permission.resolved" || (e.kind === "permission" && e.again)) {
+      const open = permission.find((p) => p.to === null && p.request === (e.request ?? null));
+      if (!open) continue;
+      open.to = ms(e.at);
+      open.answer = e.answer ?? e.resolution ?? e.decision ?? null;
+      open.by = e.by ?? null;
+      open.waitMs = e.waitMs ?? RUN_STAMP_MS(open.from, open.to);
+    }
+  }
   return { quota, permission };
 }
 
@@ -183,36 +187,51 @@ export function lineBrief(state, { issue } = {}) {
   }
   const roundAt = (t) => starts.filter((s) => s.at <= t).at(-1)?.round ?? 1;
 
+  // Entries at one time keep the order the engine made them in: its position in the log (a run entry takes the position of
+  // its first `run` move; a handover comes just before the run it leads to).
   const out = [];
-  const push = (at, e) => out.push({ at, e, seq: out.length });
+  const push = (at, e, idx = -1, sub = 1) => out.push({ at, e, idx, sub });
+  const firstMove = new Map();
+  log.forEach((e, i) => { if (e.kind === "run" && !firstMove.has(e.run)) firstMove.set(e.run, i); });
+  // A run can end, be asked for its report again, and end again (delivery), or wait for quota after an end: its end is the
+  // last ended move before its first report move, else the last ended move.
+  const endOf = (f) => {
+    const reportedAt = f.line.find((x) => REPORTED.includes(x.to))?.at ?? Infinity;
+    const ends = f.line.filter((x) => ENDED.includes(x.to));
+    return (ends.filter((x) => x.at <= reportedAt).at(-1) ?? ends.at(-1))?.at ?? null;
+  };
+  for (const f of mine) f.endAt = endOf(f);
   const runWaits = new Map();
   const live = [];
   mine.forEach((f, i) => {
     const r = f.run;
     const before = mine.slice(0, i).findLast((x) => x.station);
-    if (f.station && before && before.station !== f.station) push(f.start, { kind: "handover", pr: f.pr, text: `${before.station} handed #${issue} to ${f.station}` });
+    const idx = firstMove.get(r.run) ?? -1;
+    if (f.station && before && before.station !== f.station) push(f.start, { kind: "handover", pr: f.pr, text: `${before.station} handed #${issue} to ${f.station}` }, idx, 0);
     const w = waitsOf(f, log);
     runWaits.set(r.run, w);
     const started = f.line.find((x) => x.to === "running")?.at ?? null;
     const reportedAt = f.line.find((x) => REPORTED.includes(x.to))?.at ?? null;
     const endMove = [...log].reverse().find((e) => e.kind === "run" && e.run === r.run && ENDED.includes(e.to) && e.note);
     const note = endMove?.note ?? (ENDED.includes(r.state) && r.note && !String(r.note).startsWith("permission:") ? r.note : null);
-    live.push({ role: r.role, from: f.start, to: f.end ?? Infinity });
+    live.push({ role: r.role, from: f.start, to: f.endAt ?? Infinity });
     push(f.start, {
       kind: "run", run: r.run, role: r.role, station: f.station, provider: r.provider ?? null, model: r.model ?? null, attempt: r.attempt ?? 1, pr: f.pr,
-      queued: iso(f.start), started: isoOrNull(started), ended: isoOrNull(f.end), reported: isoOrNull(reportedAt),
+      queued: iso(f.start), started: isoOrNull(started), ended: isoOrNull(f.endAt), reported: isoOrNull(reportedAt),
       status: r.result?.status ?? null, findings: r.role === "reviewer" ? (Array.isArray(r.result?.findings) ? r.result.findings.length : 0) : null,
       head: r.result?.head ?? null, note,
       quotaWaits: w.quota.map((q) => ({ from: iso(q.from), to: isoOrNull(q.to), pool: q.pool, ms: RUN_STAMP_MS(q.from, q.to) })),
       permissionWaits: w.permission.map((p) => ({ from: iso(p.from), to: isoOrNull(p.to), request: p.request, subject: p.subject, decision: p.decision, answer: p.answer, by: p.by, waitMs: p.waitMs })),
-    });
+    }, idx, 1);
   });
 
   const merged = log.some((e) => e.kind === "merged" && issueOf(e) === issue);
   const holds = new Map();
   const mark = [];
-  for (const e of log) {
+  const pushAt = push;
+  for (const [i, e] of log.entries()) {
     const at = ms(e.at);
+    const push = (t, x) => pushAt(t, x, i);
     const h = holdEntry(e);
     if (h) holds.set(h.id, h);
     if (h && (h.issue === issue || issueOfPr.get(h.pr) === issue)) push(at, { kind: "hold", pr: h.pr ?? null, by: h.by ?? null, text: `${h.paused ? "paused" : "held"} #${issue}${h.reason ? `: ${h.reason}` : ""}` });
@@ -228,7 +247,7 @@ export function lineBrief(state, { issue } = {}) {
     } else if (e.kind === "issue.cleaned" && e.issue === issue && !merged) push(at, { kind: "closed", pr: null, text: `#${issue} closed` });
   }
 
-  const list = out.sort((a, b) => a.at - b.at || a.seq - b.seq);
+  const list = out.sort((a, b) => a.at - b.at || a.idx - b.idx || a.sub - b.sub);
   let prev = null;
   const entries = list.map(({ at, e }) => {
     const entry = { at: iso(at), sinceMs: prev === null ? null : at - prev, round: roundAt(at), issue, ...e };
@@ -247,8 +266,8 @@ export function lineBrief(state, { issue } = {}) {
     const permission = w.permission.reduce((s, p) => s + (p.waitMs ?? 0), 0);
     const began = f.line.find((x) => x.to === "running")?.at ?? f.start;
     // Only the part of a quota wait inside started..ended comes off the role's time (a run waits for quota before it runs).
-    const inside = f.end === null ? 0 : w.quota.reduce((s, q) => s + Math.max(0, Math.min(q.to ?? f.end, f.end) - Math.max(q.from, began)), 0);
-    if (f.end !== null) row.roles[f.run.role] = (row.roles[f.run.role] ?? 0) + Math.max(0, f.end - began - inside);
+    const inside = f.endAt === null ? 0 : w.quota.reduce((s, q) => s + Math.max(0, Math.min(q.to ?? f.endAt, f.endAt) - Math.max(q.from, began)), 0);
+    if (f.endAt !== null) row.roles[f.run.role] = (row.roles[f.run.role] ?? 0) + Math.max(0, f.endAt - began - inside);
     row.quotaWait += quota;
     row.permissionWait += permission;
   }
@@ -256,7 +275,7 @@ export function lineBrief(state, { issue } = {}) {
   const closeAt = (from, extra) => [...mark.filter((m) => m.at > from).map((m) => m.at), ...mine.filter((f) => f.start > from).map((f) => f.start), ...extra].sort((a, b) => a - b)[0] ?? null;
   for (const f of mine) {
     const status = f.run.result?.status;
-    const when = f.line.find((x) => REPORTED.includes(x.to))?.at ?? f.end;
+    const when = f.line.find((x) => REPORTED.includes(x.to))?.at ?? f.endAt;
     if (when === null || when === undefined) continue;
     if (f.run.role === "verifier" && status === "pass") waitSpans.push({ why: "pass", from: when, to: closeAt(when, []) });
     else if (status === "needs-user") waitSpans.push({ why: "needs-user", from: when, to: mine.find((x) => x.start > when)?.start ?? null });
@@ -264,10 +283,13 @@ export function lineBrief(state, { issue } = {}) {
   const spans = waitSpans.map((s) => ({ why: s.why, from: iso(s.from), to: isoOrNull(s.to), ms: RUN_STAMP_MS(s.from, s.to) }));
   const range = source.range();
   const first = range.from ? Date.parse(range.from) : null;
+  // A run queued before the first day kept still has its later moves: its first move kept is not `queued`, or its record says
+  // it was admitted before that day.
+  const partial = mine.some((f) => f.line[0]?.to !== "queued" || (first !== null && ms(f.run.times?.admitted ?? "") < first));
   return {
     issue, entries,
     durations: { rounds: [...rounds.values()].sort((a, b) => a.round - b.round), maintainerWait: { totalMs: spans.reduce((s, x) => s + (x.ms ?? 0), 0), spans } },
-    range, truncated: fallback || (first !== null && list.length > 0 && list[0].at < first),
+    range, truncated: fallback || partial || (first !== null && list.length > 0 && list[0].at < first),
   };
 }
 

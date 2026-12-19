@@ -315,13 +315,61 @@ test("lineBrief: a quota wait is on its run and does not count as role time; per
   // A run asks twice; the answers are told apart by request.
   const s = memoryState();
   walk(s, { run: "ia", role: "implementer", issue: 30, steps: [["queued", 0], ["starting", 0], ["running", 1], ["waiting", 3, { note: "permission: git push" }], ["running", 8], ["waiting", 10, { note: "permission: rm -rf x" }], ["running", 11], ["ended", 20], ["reported", 21, { result: { status: "awaiting-approval" } }]] });
-  s.events.append({ kind: "permission", run: "ia", request: "q1", decision: "ask", subject: "git push" }, min(3));
-  s.events.append({ kind: "permission", run: "ia", request: "q2", decision: "ask", subject: "rm -rf x" }, min(10));
+  s.events.append({ kind: "permission", run: "ia", request: "q1", decision: "pending", subject: "git push" }, min(3));
+  s.events.append({ kind: "permission", run: "ia", request: "q2", decision: "pending", subject: "rm -rf x" }, min(10));
+  s.events.append({ kind: "permission", run: "ia", request: "q3", decision: "allow", subject: "ls" }, min(10));
   s.events.append({ kind: "permission.answer", run: "ia", request: "q2", answer: "deny", by: "bob", waitMs: 60_000 }, min(11));
   s.events.append({ kind: "permission.answer", run: "ia", request: "q1", answer: "once", by: "alice", waitMs: 300_000 }, min(8));
   const entry = lineBrief(s, { issue: 30 }).entries.find((e) => e.run === "ia");
-  assert.deepEqual(entry.permissionWaits.map((p) => [p.request, p.subject, p.decision, p.answer, p.by, p.waitMs]), [["q1", "git push", "ask", "once", "alice", 300_000], ["q2", "rm -rf x", "ask", "deny", "bob", 60_000]]);
-  assert.equal(lineBrief(s, { issue: 30 }).durations.rounds[0].permissionWait, 360_000);
+  assert.deepEqual(entry.permissionWaits.map((p) => [p.request, p.subject, p.decision, p.answer, p.by, p.waitMs]), [["q1", "git push", "pending", "once", "alice", 300_000], ["q2", "rm -rf x", "pending", "deny", "bob", 60_000]]);
+  assert.equal(lineBrief(s, { issue: 30 }).durations.rounds[0].permissionWait, 360_000, "a request the broker allowed at once is no wait");
+});
+
+test("lineBrief: a second request while the run already waits is its own wait; a resolution closes a wait", () => {
+  const s = memoryState();
+  walk(s, { run: "ib", role: "implementer", issue: 32, steps: [["queued", 0], ["starting", 0], ["running", 1], ["waiting", 3, { note: "permission: a" }], ["running", 9], ["ended", 20]] });
+  s.events.append({ kind: "permission", run: "ib", request: "A", decision: "pending", subject: "a" }, min(3));
+  s.events.append({ kind: "permission", run: "ib", request: "B", decision: "pending", subject: "b" }, min(4));
+  s.events.append({ kind: "permission.answer", run: "ib", request: "A", answer: "once", by: "al", waitMs: 120_000 }, min(5));
+  s.events.append({ kind: "permission.resolved", run: "ib", request: "B", waitMs: 300_000, resolution: "paseo" }, min(9));
+  const waits = lineBrief(s, { issue: 32 }).entries.find((e) => e.run === "ib").permissionWaits;
+  assert.deepEqual(waits.map((p) => [p.request, p.answer, p.waitMs]), [["A", "once", 120_000], ["B", "paseo", 300_000]]);
+});
+
+test("lineBrief: a run asked again for its report ends at its last end; a quota reconcile opens a quota wait", () => {
+  const s = memoryState();
+  walk(s, { run: "ic", role: "implementer", issue: 33, steps: [["queued", 0], ["starting", 0], ["running", 1], ["ended", 5], ["running", 6], ["ended", 10], ["reported", 11, { result: { status: "awaiting-approval" } }]] });
+  s.events.append({ kind: "run.quota_reconciled", run: "ic", pool: "claude" }, min(7));
+  s.events.append({ kind: "run.resumed", run: "ic", pool: "claude" }, min(8));
+  s.events.append({ kind: "supervisor.allow", role: "implementer", for: "1h", by: "sup" }, min(9));
+  const brief = lineBrief(s, { issue: 33 });
+  const entry = brief.entries.find((e) => e.run === "ic");
+  assert.equal(entry.ended, iso(min(10)));
+  assert.deepEqual(entry.quotaWaits.map((q) => q.ms), [60_000]);
+  assert.equal(brief.durations.rounds[0].roles.implementer, 8 * 60_000, "1..10 less the 1 minute quota wait");
+  assert.equal(brief.entries.some((e) => e.kind === "supervisor.allow"), true, "the run is live until its last end");
+});
+
+test("lineBrief: entries at one time keep log order; a run whose start is before the first day kept is truncated", () => {
+  const s = memoryState();
+  walk(s, finish("ie", "implementer", 34, 80, 0, { status: "awaiting-approval" }));
+  s.events.append({ kind: "merge.failed", pr: 80, issue: 34, failure: "conflict" }, min(30));
+  walk(s, { run: "if", role: "implementer", issue: 34, pr: 80, steps: [["queued", 30], ["starting", 30], ["running", 31]] });
+  const kinds = lineBrief(s, { issue: 34 }).entries.map((e) => e.kind === "run" ? `run:${e.run}` : e.kind);
+  assert.deepEqual(kinds.slice(-2), ["merge.failed", "run:if"]);
+  // Files: a run admitted on a pruned day, its later moves kept.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-brief-"));
+  try {
+    fs.mkdirSync(path.join(dir, "events"));
+    fs.mkdirSync(path.join(dir, "runs", "2026-12-10"), { recursive: true });
+    const run = newRun({ run: "cut", role: "implementer", issue: 35, provider: "claude", startedBy: { kind: "engine" } }, Date.parse("2026-12-08T10:00:00Z"));
+    fs.writeFileSync(path.join(dir, "runs", "2026-12-10", "cut.json"), JSON.stringify({ ...run, state: "ended" }));
+    fs.writeFileSync(path.join(dir, "runs", "active.json"), JSON.stringify({ cut: "2026-12-10" }));
+    fs.writeFileSync(path.join(dir, "events", "2026-12-10.jsonl"), `${JSON.stringify({ at: iso(min(2)), kind: "run", run: "cut", from: "running", to: "ended", role: "implementer", ref: { issue: 35, pr: null } })}\n`);
+    assert.equal(lineBrief(readOnlyState(dir), { issue: 35 }).truncated, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("lineBrief: a needs-user report waits on the maintainer until the next run starts", () => {
