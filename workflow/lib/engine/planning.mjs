@@ -52,9 +52,10 @@ export function waitingIssues(engine, runsList = listRuns(engineState(engine))) 
 
 // The planner run that covers the issue (planJobs starts none while there is one, readySplit says why nothing can
 // start): a live run, a run waiting on a signal set at or after `since`, or a run admitted at or after `since`.
-// A cancelled run never covers (the engine cancels it when the issue closes, so a reopened issue must get a planner;
-// the other cancel paths are held back by a queued job or an open decision).
-export const coveringPlanner = (runsList, issue, since) => runsList.find((r) => r.role === "planner" && r.ref?.issue === issue && r.state !== "cancelled" &&
+// A cancelled run does not cover (the engine cancels it when the issue closes, so a reopened issue must get a planner;
+// the other cancel paths are held back by a queued job or an open decision), unless its agent could not be archived
+// (`archiveFailed`): that agent may still run, so a second planner must not start beside it.
+export const coveringPlanner = (runsList, issue, since) => runsList.find((r) => r.role === "planner" && r.ref?.issue === issue && (r.state !== "cancelled" || r.archiveFailed) &&
   (isActive(r) || (r.wait && !(Date.parse(r.wait.since) < since)) || !(Date.parse(r.times?.admitted) < since))) ?? null;
 
 const sinceOf = (st, answered) => Math.max(st.since ? Date.parse(st.since) : -Infinity, answered);
