@@ -10,6 +10,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
+import { fill } from "../workflow/lib/engine/queue.mjs";
 import { decide, markApplied, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
 import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges, retryMerge, SYNC_ATTEMPTS } from "../workflow/lib/engine/merge.mjs";
@@ -1112,6 +1113,10 @@ test("freshness (#1120): after the engine merged a synced PR, a tick on the pre-
   assert.equal(m.state, "merged");
   assert.equal(readMerge(filesState(dir), 30), null, "finish() deleted the record that carried the verdict");
   assert.deepEqual(pendingReviewJobs(engine, stale, []), [], "the snapshot still lists the PR open at the synced head");
+  // A verifier routed in the same tick reaches the PR only through fill.
+  const out = await fill(engine, [{ role: "verifier", issue: 12, pr: 30, cause: "test" }], stale);
+  assert.deepEqual(out.started, []);
+  assert.match(out.dropped[0]?.reason, /PR #30 was merged by the engine/);
 });
 
 test("freshness (#624): a carried approval still yields to the maintainer's words, a verifier fail and red CI on the synced head", async (t) => {

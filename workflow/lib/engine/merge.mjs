@@ -160,13 +160,18 @@ export function mergeGate(pr, { config, snap = null, items = pr?.comments || [],
 // The pin outlives the record's state (a back-off or a refusal on the synced head keeps its carried approval).
 export const syncOf = (rec, pr) => (rec?.approval && rec.syncedHead && rec.syncedHead === pr?.headRefOid ? rec : null);
 
-// Whether the engine merged this PR in the last MERGED_LOOKBACK_MS (a `merged` or `merge.done` event). A merged PR never
-// reopens, so one event is final. The tick's snapshot can predate the merge and still list the PR open, and finish() has
-// deleted the merge record by then. Without engine state (the panel passes only records) the answer is false.
+// A test "did the engine merge this PR in the last MERGED_LOOKBACK_MS?" (a `merged` or `merge.done` event). A merged PR
+// never reopens, so one event is final. The tick's snapshot can predate the merge and still list the PR open, and finish()
+// has deleted the merge record by then. The event log is read at most once per checker, on its first call that needs it:
+// make one checker per pendingReviewJobs or fill call. Without engine state (the panel passes only records) it is false.
 export const MERGED_LOOKBACK_MS = 60 * 60_000;
-export function mergedByEngine(state, pr, now = Date.now()) {
-  if (!state?.events || !pr) return false;
-  return state.events.since(now - MERGED_LOOKBACK_MS, ["merged", "merge.done"]).some((e) => e.pr === pr);
+export function mergedChecker(state, now = Date.now()) {
+  let merged = null;
+  return (pr) => {
+    if (!state?.events || !pr) return false;
+    merged ??= new Set(state.events.since(now - MERGED_LOOKBACK_MS, ["merged", "merge.done"]).map((e) => e.pr));
+    return merged.has(pr);
+  };
 }
 
 // How many commits the default branch has that the head lacks (GitHub's compare). An answer without a number throws:

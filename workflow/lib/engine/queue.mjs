@@ -6,7 +6,7 @@ import { parseTarget, roleProviders } from "../providers.mjs";
 import { admit, capacityFor, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
 import { checkVerifierStartHead, startHold } from "./delivery.mjs";
 import { openDecisions } from "./decisions.mjs";
-import { mergedByEngine } from "./merge.mjs";
+import { mergedChecker } from "./merge.mjs";
 import { discardClosedSyncMainTurn } from "./post-merge.mjs";
 import { answeredAt, readyFromSnapshot, readySplit, waitingIssues } from "./planning.mjs";
 import { jobKey } from "./reviews.mjs";
@@ -91,6 +91,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
   const extra = {};
   const ready = [];
   const fillRuns = listRuns(engineState(engine));
+  const mergedByEngine = mergedChecker(engine.state, engine.now?.());
   for (const i of readyFromSnapshot(snap, engine.config, fillRuns, { waiting: waitingIssues(engine, fillRuns) })) {
     // A bound issue back in Ready: a turn for its own implementer. Who changed the issue is not known here, so the
     // event is the engine's: it never lifts a stall (a stalled binding gets none; the maintainer's reply lifts it).
@@ -120,7 +121,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
       job = t.job;
     }
     // A verifier or reviewer job for a PR the engine merged: dropped, also when queued this tick on a pre-merge snapshot.
-    if ((job.role === "verifier" || job.role === "reviewer") && job.pr && mergedByEngine(engine.state, job.pr, engine.now?.())) {
+    if ((job.role === "verifier" || job.role === "reviewer") && job.pr && mergedByEngine(job.pr)) {
       if (key) done.add(key);
       const reason = `PR #${job.pr} was merged by the engine`;
       out.dropped.push({ job, reason });
