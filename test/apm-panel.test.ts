@@ -503,7 +503,7 @@ test("merge queue panel: tail first, head last, merges newest first", () => {
 test("merge queue: badges and facts replace the dotted meta", () => {
   assert.deepEqual(mergeBadges(entry()), []);
   assert.deepEqual(mergeBadges(entry({ needsYou: true, outside: true, partial: true, duplicateOf: [3, 4], approvedHead: "bbbbbbb2222" })).map((b) => [b.key, b.text]), [
-    ["needs-you", "needs you"], ["outside", "outside APM"], ["stale", "stale approval"], ["duplicate", "duplicate of PR #3, PR #4"], ["partial", "partial"],
+    ["needs-you", "needs you"], ["outside", "outside APM"], ["stale", "stale approval"], ["duplicate", "duplicate of PR #3, PR #4"], ["partial", "partial: comments not read"],
   ]);
   assert.equal(mergeBadges(entry({ partial: true }))[0].tone, "muted");
   assert.deepEqual(mergeFacts(entry(), NOW), ["head aaaaaaa", "approved by maint"]);

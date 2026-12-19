@@ -502,7 +502,7 @@ export function mergeBadges(e: MergeEntry): MergeBadge[] {
   if (e.outside) out.push({ key: "outside", text: "outside APM", tone: "warning" });
   if (e.approvedHead && e.approvedHead !== e.head) out.push({ key: "stale", text: "stale approval", tone: "warning" });
   if (e.duplicateOf?.length) out.push({ key: "duplicate", text: `duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}`, tone: "warning" });
-  if (e.partial) out.push({ key: "partial", text: "partial", tone: "muted" });
+  if (e.partial) out.push({ key: "partial", text: "partial: comments not read", tone: "muted" });
   return out;
 }
 // The quiet facts under a queue row, each a short piece: head, who approved it (a stale approval is a badge, not here),

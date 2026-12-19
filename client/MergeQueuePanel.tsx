@@ -63,12 +63,13 @@ function Badge({ b }: { b: MergeBadge }) {
   return <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "500", color, borderWidth: 1, borderColor: color, borderRadius: radius.control, paddingHorizontal: space[2] }}>{b.text}</Text>;
 }
 
-// The queue position as a small tabular box (`#1` is the head).
+// The queue position as a small outlined box with a bare tabular number (1 is the head), so it is not mistaken for the PR number
+// in the title. The outline, not a fill, keeps it visible on the head row's raised background.
 function Position({ n }: { n: number }) {
   const { c } = useUi();
   return (
-    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ minWidth: 28, alignItems: "center", paddingHorizontal: space[1], borderRadius: radius.control, backgroundColor: c.surface2 }}>
-      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{`#${n}`}</Text>
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ minWidth: 24, alignItems: "center", paddingHorizontal: space[1], borderRadius: radius.control, borderWidth: 1, borderColor: c.border }}>
+      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{n}</Text>
     </View>
   );
 }
@@ -84,7 +85,8 @@ function QueueRow({ repo, e, first, head, now }: { repo: string; e: MergeEntry; 
   const word = (MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held).word;
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
   return (
-    <Row first={first} highlight={head} onPress={() => open(gh(repo, e.pr))} label={`Open PR #${e.pr} on GitHub, ${word}`}
+    <Row first={first} highlight={head} onPress={() => open(gh(repo, e.pr))}
+      label={[`Open PR #${e.pr}${e.title ? ` ${e.title}` : ""} on GitHub`, e.position ? `position ${e.position}` : null, word, step, e.clears ? `clears when ${e.clears}` : null, ...badges.map((b) => b.text)].filter(Boolean).join(", ")}
       title={<View style={{ flexShrink: 1, flexDirection: "row", alignItems: "center", gap: space[2] }}>{e.position ? <Position n={e.position} /> : null}<Name text={mergeTitle(e)} /></View>}
       right={<MergeStagePill stage={e.stage} />}>
       {step || e.clears ? (
@@ -129,7 +131,7 @@ function Queue({ repo, queue, hook }: { repo: string; queue: NonNullable<Inbox["
           <Group>
             {m.shown.map((e, i) => (
               <RunPresence key={e.key} leaving={e.leaving} fresh={e.fresh} onGone={() => m.gone(e.key)} onSettled={() => m.settled(e.key)}>
-                <Row first={i === 0} icon="Check" iconColor={c.statusSuccess} onPress={() => open(gh(repo, e.item.pr))} label={`Open merged PR #${e.item.pr} on GitHub`}
+                <Row first={i === 0} icon="Check" iconColor={c.statusSuccess} onPress={() => open(gh(repo, e.item.pr))} label={`Open merged PR #${e.item.pr}${e.item.title ? ` ${e.item.title}` : ""} on GitHub, merged ${ago(e.item.at, now)}`}
                   title={<Name text={mergeTitle(e.item)} />} meta={`merged ${shortSha(e.item.sha)} · ${ago(e.item.at, now)}`} />
               </RunPresence>
             ))}
