@@ -1465,7 +1465,7 @@ Direction, in the six lines of oil-ui:
 | Part | Phone (390x844) | Wide (1280x800) |
 | --- | --- | --- |
 | Title row | `Agents`, and on the right the mode tag: `● Live` (green lamp), or `● Replay · 09:42 ×` (hazard lamp; pressing it goes back to now) | The same |
-| Control booth | A riveted steel panel: the engine's lamp, `ENGINE` and its word in its tone, then the facts in monospace on one line; on the right the robots that work for the repository (setup) | The same on one row |
+| Control booth | A riveted steel panel: the engine's lamp, `ENGINE` and its word in its tone, then the facts in monospace on one line; on the right the supervisor's robot and the robots that work for the repository (setup) | The same on one row |
 | The floor | Five station rows top to bottom (plan, implement, verify, review, merge, 68 px each) and the Shipped row under a hazard edge; the station plates in a pinned column on the left (60 px; pressing its head cell, `STN`, opens the full plates over the lanes, and each plate keeps its own accessible label); one lane per item down the floor, at least three in view. The lanes share the width left of the column (80 px or more each, so 4 on a 390 px phone), so no lane is cut off at the edge, and the rest is a sideways scroll. The whole floor fits between the booth and the console (404 px) | The same rows; 152 px plates, 100 px lanes, eight in view; the **Log** on the right (280 px), the last twelve events up to the shown time |
 | Lane head | `#212` in monospace and the title on one line; a hazard lamp when the item needs you | The same |
 | Lane | A conveyor down the middle of the lane, its slats running while the engine runs; the part the item has travelled lit green | The same |
@@ -1507,7 +1507,7 @@ Per station, two or three words in the station's tone, and the slots (`2 of 3`):
 
 On the live line (built, #916) the plates come from the engine feeds the board already keeps open (status, inbox, runs, runtime), in `client/agents-plates.ts`; the first rule that matches sets the word, in this order: Paused, Permission ask, Needs approval, Backing off, Quota wait, Running, Next, Admitted, Queued, Idle. A replayed frame keeps the words of the run history, because a panel shows only now.
 
-The booth is the engine's own state, with the words of the Engine panel header (9.2, the `ENGINE` table): Running, No new work, Draining, Paused, Paused (quota), Off, Engine error, Supervisor missing, Not set up; then the facts: tick age, holds, live updates on or off, and for a quota pause the provider, its usage and when it resumes (`claude 5h 92% · resumes 17:20`). The supervisor has no robot: there is one per repository and it is never on an item, so the booth's facts name it when it matters (Supervisor missing).
+The booth is the engine's own state, with the words of the Engine panel header (9.2, the `ENGINE` table): Running, No new work, Draining, Paused, Paused (quota), Off, Engine error, Supervisor missing, Not set up; then the facts: tick age, holds, live updates on or off, and for a quota pause the provider, its usage and when it resumes (`claude 5h 92% · resumes 17:20`). The supervisor has its own robot in the booth, next to the setup robots. There is one supervisor for each repository and it is never on an item, so it never stands on a crate. The robot has an eye badge. Its lamp shows the state: green when the supervisor is online, amber when it waits for you (it needs authorization or an answer), and off when it is not online. Its accessible label gives the mode and the state (`Supervisor, autopilot mode, running`). Live, pressing the robot opens the supervisor's Paseo conversation. In replay the robot is only drawn, because the agent of a past time can be archived. The booth draws no robot when there is no supervisor agent, and the facts still say Supervisor missing when it matters. In replay, the robot shows the supervisor of the shown time: its provider and its mode come from the `supervisor.created` and `supervisor.mode` events. The track and the Log show the supervisor's acts: approve and escalate as events of their item, and allow and confine as events of the repository, with its start, stop and mode changes (`workflow/spec/engine.md`, Line history).
 
 ### 10.5 Replay
 
@@ -1528,6 +1528,7 @@ The replay is the line's run history: the same line as it stood at an earlier ti
 | Error | The booth's lamp red, `No records`; the kit `Banner` under it: "Couldn't read the engine's records" with the cause and **Retry**. The floor stands empty with `—` on its plates; the console stays |
 | Engine paused | The booth `Paused (quota)` in amber with the provider's usage and resume time; the belts stop; the paused robots dim with an hourglass |
 | Several robots on a crate | Two, then `+N` (10.3); setup robots in the booth |
+| Supervisor | A robot in the booth when a supervisor agent exists (lamp: green online, amber waiting for you, off not online); none otherwise. Live it opens the conversation; in replay it is not pressable |
 | 30+ items | Once the lanes outnumber what fits (at least three on a phone, four at 390 px; eight wide), the quiet crates fold into the queue lane with a pile per station; crates with robots and crates that need you always keep a lane, scrolling sideways if they must |
 
 ### 10.7 Motion
@@ -1554,7 +1555,7 @@ Checked again on the shipped tab container (the `agents.html` page of `npm run s
 
 ### 10.8 Decisions (the open questions of #460)
 
-1. **What gets a station, what gets a robot:** the five stations are the item's path (plan, implement, verify, review, merge), and every agent on an item is a robot on its crate. Setup works for the repository, so its robot stands in the booth. The supervisor gets no robot (one per repository, never on an item); the booth names it when it is missing.
+1. **What gets a station, what gets a robot:** the five stations are the item's path (plan, implement, verify, review, merge), and every agent on an item is a robot on its crate. Setup and the supervisor work for the repository, so their robots stand in the booth. The supervisor never stands on a crate (one per repository, never on an item), and its acts show on the track.
 2. **Order of the lanes:** needs you first, then the furthest along, then the longest waiting. The queue lane only ever hides quiet crates. Splits show as separate lanes, each with its own PRs.
 3. **The station words:** the table in 10.4, two or three words each, colored by tone and never by color alone (the words and lamps carry it too).
 4. **Replay on a phone:** the console is at the bottom in thumb reach. The track compresses gaps over 30 minutes and Play skips quiet time. "Now" is the right end with its green lamp; in replay the title row's tag reads `Replay · 09:42 ×` and its × returns to live.

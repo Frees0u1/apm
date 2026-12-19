@@ -72,6 +72,36 @@ const holdEntry = (e) => (e.type === "runtime.add" && e.entry?.kind === "hold" ?
 const label = (f) => (f.pr ? `PR ${f.pr}` : f.issue ? `#${f.issue}` : "the repository");
 const VERDICT_WORD = { done: "passed", fail: "failed" };
 
+// The supervisor's acts and moves (design 10.4). Approve and escalate belong to the item they act on. Allow and confine
+// name a role or a file, so they are events of the repository (issue null).
+const SUPERVISOR_KINDS = ["supervisor.approve", "supervisor.escalate", "supervisor.allow", "supervisor.confine", "supervisor.created", "supervisor.off", "supervisor.mode"];
+function supervisorEvent(e, issueOfPr) {
+  if (e.kind === "supervisor.approve") return { kind: e.kind, pr: e.pr ?? null, issue: issueOfPr.get(e.pr) ?? null, text: `supervisor approved PR ${e.pr}` };
+  if (e.kind === "supervisor.escalate") {
+    const pr = e.ref?.pr ?? null;
+    const issue = e.ref?.issue ?? issueOfPr.get(pr) ?? null;
+    return { kind: e.kind, pr, issue, text: `supervisor escalated ${pr ? `PR ${pr}` : issue ? `#${issue}` : "a request"}` };
+  }
+  if (e.kind === "supervisor.allow") return { kind: e.kind, text: `supervisor allowed ${e.role ?? "a role"}${e.for ? ` for ${e.for}` : ""}` };
+  if (e.kind === "supervisor.confine") return { kind: e.kind, text: `supervisor confined ${e.file ?? "a file"}` };
+  if (e.kind === "supervisor.created") return { kind: "supervisor.start", provider: e.provider ?? null, text: "supervisor started" };
+  if (e.kind === "supervisor.off") return { kind: "supervisor.stop", text: "supervisor stopped" };
+  return { kind: "supervisor.mode", text: `supervisor mode ${e.mode}` };
+}
+
+// The supervisor at `t`: the agent the latest `supervisor.created` made, unless a `supervisor.off` came after it, and the
+// latest mode (copilot, the default, with none). `supervisor.retired` retires a tracked item, not the agent, so it is not read.
+function supervisorAt(log, at) {
+  const seen = log.filter((e) => SUPERVISOR_KINDS.includes(e.kind) && ms(e.at) <= at).sort((a, b) => ms(a.at) - ms(b.at));
+  const agentEvent = seen.filter((e) => e.kind === "supervisor.created" || e.kind === "supervisor.off").at(-1);
+  if (agentEvent?.kind !== "supervisor.created") return null;
+  const mode = seen.filter((e) => e.kind === "supervisor.mode").at(-1)?.mode;
+  return {
+    agentId: agentEvent.agentId ?? null, provider: providerOf(agentEvent.provider), since: iso(ms(agentEvent.at)),
+    mode: ["idle", "copilot", "autopilot"].includes(mode) ? mode : "copilot",
+  };
+}
+
 // The events of a range, oldest first: { events, range: { from, to }, truncated }. `since` / `until` (ISO or ms) bound it,
 // `issue` keeps one item's events, `sinceMerge` starts after the merge of that PR. `truncated`: the range starts before
 // the first day the history keeps.
@@ -108,6 +138,9 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
       const h = holdEntry(e);
       holds.set(h.id, h);
       add(at, "hold", { issue: h.issue ?? issueOfPr.get(h.pr) ?? null, pr: h.pr ?? null, text: `${h.paused ? "paused" : "held"} ${h.issue ? `#${h.issue}` : `PR ${h.pr}`}${h.reason ? `: ${h.reason}` : ""}` });
+    } else if (SUPERVISOR_KINDS.includes(e.kind)) {
+      const s = supervisorEvent(e, issueOfPr);
+      add(at, s.kind, s);
     } else if (e.type === "runtime.remove" && e.kind === "hold") {
       const h = holds.get(e.id);
       add(at, "hold.cleared", { issue: h?.issue ?? null, pr: h?.pr ?? null, text: `${h ? (h.issue ? `#${h.issue}` : `PR ${h.pr}`) : "a hold"} released` });
@@ -213,6 +246,7 @@ export function lineAt(state, t) {
     engine: { ...engine, facts: liveRuns.length ? [`${liveRuns.length} run${liveRuns.length === 1 ? "" : "s"} live`] : [], running: running || waiting },
     shipped: new Set(merged.map((e) => e.pr)).size,
     repo: facts.filter((f) => f.run.role === "setup" && live(f)).map((f) => agentOf(f, at)),
+    supervisor: supervisorAt(full, at),
     range, truncated: first !== null && at < first,
   };
 }

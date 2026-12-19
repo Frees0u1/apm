@@ -41,9 +41,19 @@ export type StationState = z.infer<typeof stationStateSchema>;
 export const engineHeadSchema = z.object({ word: z.string(), tone: toneSchema, facts: z.array(z.string()), running: z.boolean() });
 export type EngineHead = z.infer<typeof engineHeadSchema>;
 
-// `repo`: agents that work for the repository rather than an item (setup), shown in the control booth.
+// The repository's supervisor, drawn in the control booth: its Paseo agent (null for no agent id), provider, mode and, live,
+// its state (`attention`: it waits for the maintainer). `since` is when its agent started.
+export const supervisorSchema = z.object({
+  agentId: z.string().nullable(), provider: z.enum([...AGENT_PROVIDERS, "other"]), mode: z.enum(["idle", "copilot", "autopilot"]),
+  since: z.string().nullable(), status: z.enum(["running", "idle", "attention"]).default("running"),
+});
+export type Supervisor = z.infer<typeof supervisorSchema>;
+
+// `repo`: agents that work for the repository rather than an item (setup), shown in the control booth. `supervisor`: null
+// with no supervisor agent; the default keeps the output of an older engine parsing.
 export const lineDataSchema = z.object({
   crates: z.array(crateSchema), stations: z.array(stationStateSchema), engine: engineHeadSchema, shipped: z.number(), repo: z.array(cardAgentSchema),
+  supervisor: supervisorSchema.nullable().default(null),
 });
 export type LineData = z.infer<typeof lineDataSchema>;
 
