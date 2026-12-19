@@ -2225,6 +2225,9 @@ test("tick: a CONFLICTING PR gets one sync-main per (PR head, default-branch hea
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()])).map((e) => e.pr), [30]);
   assert.equal(inbox().length, 1);
   assert.equal(inbox()[0].head, "f".repeat(40));
+  // The shared sync-main text, the same builder as the refused merge's.
+  assert.equal(inbox()[0].text, implementers.syncMainText(`PR #30 conflicts with main at head ${"f".repeat(12)}, so GitHub runs no CI on it.`, "main"));
+  for (const words of [/Never rebase or force-push/, /git show --remerge-diff/, /local test record name that head/, /Verification artifacts/]) assert.match(inbox()[0].text, words);
   assert.deepEqual(conflictEvents(engine, snapOf([prOf()])), [], "the same heads send nothing more");
   assert.equal(inbox().length, 1);
   assert.equal(conflictEvents(engine, snapOf([prOf()], "c".repeat(40))).length, 1, "a new default-branch head is a new event");
