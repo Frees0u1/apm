@@ -59,7 +59,7 @@ import { dropStep } from "./drop.mjs";
 import { askStep, authorizedMaintainer, handbackHold, handedBack, isHandbackCard, postQueuedEvent, settleAsks, stageAcceptStep } from "./asks.mjs";
 import { quotaWaitStep } from "./quota-waits.mjs";
 import { workStep } from "./work.mjs";
-import { verifierFailJob } from "./verifier-loop.mjs";
+import { loopCardOpen, settleLoopCards, verifierFailJob } from "./verifier-loop.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests, noteBypass, reconcileBoundSessions } from "./permissions.mjs";
 export { noteBypass };
@@ -389,6 +389,7 @@ export function route(engine, runs, snap = null, { closedRuns = null, skillsDrif
       const res = r.result;
       const rt = routeOf(res);
       if (!rt) continue;
+      settleLoopCards(engine, r, res, now);
       if (r.role === "verifier" && (res.status === "pass" || (res.status === "failed" && !res.subscribe))) {
         const vr = routeVerifierReconciliation(engine, r, runs, snap, now);
         if (vr.handled) {
@@ -418,8 +419,7 @@ export function route(engine, runs, snap = null, { closedRuns = null, skillsDrif
       else if (rt.next === "verify" && res.pr) jobs.push({ role: "verifier", issue: r.ref?.issue ?? res.issue, pr: res.pr, cause: r.run });
       else if (rt.next === "implementer" && (r.ref?.pr || res.pr) && (r.ref?.issue ?? res.issue)) { // no issue: outside APM, nobody is bound to the PR
         // A verifier fail: a revise event for the issue's bound implementer, about the head the verifier checked.
-        // Past verifier.failsTolerated fails in a row the maintainer chooses (verifier-loop.mjs): no revise turn until then.
-        const revise = verifierFailJob(engine, r, res, now);
+        const revise = verifierFailJob(engine, r, res, now); // null: the fails in a row opened a card, no revise turn
         if (revise) jobs.push(revise);
         else next = "decision";
       } else if (rt.next === "retry" && bound) {
@@ -805,7 +805,7 @@ async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = eng
       if (!turnOver(r)) continue;
       b = endTurn(engine.state, b.issue, b.turn.run, r?.result?.status ?? r?.state ?? "missing", now) ?? b;
     }
-    if (b.stall || b.paused || b.wait || !b.inbox.length || openDecisions(engineState(engine)).some((d) => d.kind === "ask" && d.target === `issue-${b.issue}` && (isHandbackCard(d) || b.inbox.every((e) => e.source !== "maintainer")))) continue;
+    if (b.stall || b.paused || b.wait || !b.inbox.length || loopCardOpen(engineState(engine), b.issue) || openDecisions(engineState(engine)).some((d) => d.kind === "ask" && d.target === `issue-${b.issue}` && (isHandbackCard(d) || b.inbox.every((e) => e.source !== "maintainer")))) continue;
     if (snap && !snap.issues.some((i) => i.number === b.issue)) continue; // closed: stopClosedWork unbinds it
     const prObj = snap ? snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue)) ?? null : undefined;
     const head = prObj?.headRefOid ?? null;

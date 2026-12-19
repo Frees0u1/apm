@@ -148,10 +148,13 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     // it keeps its place and the approval it carries instead of looking like a foreign push.
     const unconfirmed = rec?.awaiting && rec.from && rec.approval && pr.headRefOid !== rec.from ? rec : null;
     const carried = sync ?? unconfirmed;
-    const approval = carried && !approvalOf(pr, config) ? { ...carried.approval, sha: pr.headRefOid } : latestApproval(pr, config);
+    // The maintainer's Approve anyway on this head is its approval, as in mergeGate.
+    const override = verifierOverrideOf(engine.state, pr.number, pr.headRefOid);
+    const latest = latestApproval(pr, config);
+    const approval = carried && !approvalOf(pr, config) ? { ...carried.approval, sha: pr.headRefOid } : override && latest?.sha !== pr.headRefOid ? { by: override.by, sha: pr.headRefOid, at: override.at } : latest;
     const closed = linkedBy ? (snap.issues || []).find((i) => i.number === link.issue) : null;
     if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview") && !names(closed).includes("PendingReview")) continue;
-    const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now, sync, override: verifierOverrideOf(engine.state, pr.number, pr.headRefOid) });
+    const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now, sync, override });
     const partial = pr.complete === false && !items.has(pr.number);
     const onHead = rec?.head === pr.headRefOid ? rec : null;
     const approvedHead = approval ? approval.sha : null;

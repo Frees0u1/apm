@@ -11,8 +11,8 @@
 //   verifierOverrideOf       the override for one PR head, or null
 import { marker } from "../protocol.mjs";
 import { engineState } from "./state/index.mjs";
-import { allDecisions, markApplied, markStep, requestDecision } from "./decisions.mjs";
-import { eventFromJob, postEvent, readBinding } from "./implementers.mjs";
+import { allDecisions, dismissDecisions, markApplied, markStep, openDecisions, requestDecision } from "./decisions.mjs";
+import { eventFromJob, postEvent } from "./implementers.mjs";
 import { listRuns } from "./runs.mjs";
 import { requestWork } from "./work.mjs";
 
@@ -34,6 +34,17 @@ function reworkedAt(st, pr) {
     .filter((d) => isLoopOn(d, pr) && d.answer?.option === REWORK && d.answer.at)
     .map((d) => d.answer.at);
   return times.sort().at(-1) ?? null;
+}
+
+// Whether an open card waits on this issue's PR: the implementer's turns wait with it (a conflict or red CI would push a
+// new head, which dismisses the unanswered card and costs a verifier run on the same findings).
+export const loopCardOpen = (st, issue) => openDecisions(st).some((d) => isVerifierLoopCard(d) && d.ref?.issue === issue);
+
+// A verifier `pass` on the head the card asked about settles it: a Rework would revise a head that passed.
+export function settleLoopCards(engine, run, res, now = engine.now()) {
+  if (run.role !== "verifier" || res.status !== "pass" || !res.head) return;
+  const pr = run.ref?.pr ?? res.pr;
+  dismissDecisions(engineState(engine), (d) => isLoopOn(d, pr) && d.context.head === res.head, "the verifier passed the head", now);
 }
 
 // The fails in a row on a PR: [{ head, run, summary, text }], newest first. A pass ends the count. Two fails on one head
@@ -116,7 +127,8 @@ export async function applyVerifierLoopAnswer(engine, gh, d, o, now) {
     markStep(st, d.id, "comment", now);
   }
   if (o.id === REWORK && !done.has("wake")) {
-    if (readBinding(engine.state, ctx.issue)) postEvent(engine.state, ctx.issue, { ...eventFromJob(ctx.job), ...(d.answer.note ? { text: `${ctx.job.text} The maintainer chose Rework and wrote: ${d.answer.note}` } : {}) }, now);
+    // postEvent creates a missing binding, as the revise of a fail did before the card.
+    postEvent(engine.state, ctx.issue, { ...eventFromJob(ctx.job), ...(d.answer.note ? { text: `${ctx.job.text} The maintainer chose Rework and wrote: ${d.answer.note}` } : {}) }, now);
     markStep(st, d.id, "wake", now);
   } else if (o.id === APPROVE && !done.has("override")) {
     st.events.append({ kind: "verifier.override", pr: ctx.pr, issue: ctx.issue, head: ctx.head, by, decision: d.id }, now);

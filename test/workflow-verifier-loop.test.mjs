@@ -11,8 +11,8 @@ import * as impl from "../workflow/lib/engine/implementers.mjs";
 import { mergeGate, OVERRIDDEN_VERDICT, WAIVED_VERDICT } from "../workflow/lib/engine/merge.mjs";
 import { listRuns, newRun, createRun } from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
-import { route } from "../workflow/lib/engine/tick.mjs";
-import { failStreak, isVerifierLoopCard, verifierOverrideOf } from "../workflow/lib/engine/verifier-loop.mjs";
+import { conflictEvents, route } from "../workflow/lib/engine/tick.mjs";
+import { failStreak, isVerifierLoopCard, loopCardOpen, verifierOverrideOf } from "../workflow/lib/engine/verifier-loop.mjs";
 import { readWorks } from "../workflow/lib/engine/work.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -111,7 +111,8 @@ test("verifier loop: Rework sends the held revise and starts the count again (AC
   await askStep(s.engine, null);
   assert.equal(decisions.readDecision(s.state, d.id).status, "applied");
   assert.equal(s.comments.filter((c) => /Maintainer decision/.test(c.body)).length, 1);
-  assert.equal(impl.readBinding(s.state, 11), null, "no binding in this fixture: nothing to wake, nothing breaks");
+  const [held] = impl.readBinding(s.state, 11).inbox;
+  assert.match(held.text, /The verifier failed head 333333333333/, "a missing binding is created, as the revise of a fail did before the card");
   s.verify(4, "fail", sha("4"));
   assert.equal(revisesFor(s.routeAll().jobs).length, 1, "the next fail revises again");
   s.verify(5, "fail", sha("5"));
@@ -119,6 +120,34 @@ test("verifier loop: Rework sends the held revise and starts the count again (AC
   s.verify(6, "fail", sha("6"));
   assert.equal(revisesFor(s.routeAll().jobs).length, 0, "the third fail after Rework opens a card");
   assert.equal(s.cards().length, 1);
+});
+
+test("verifier loop: a verifier pass on the card's head closes the card, so Rework cannot revise a passed head", (t) => {
+  const s = setup(t);
+  for (const n of [1, 2, 3]) s.verify(n, "fail", sha(String(n)));
+  s.routeAll();
+  assert.equal(s.cards().length, 1);
+  s.verify(4, "pass", sha("2"));
+  s.routeAll();
+  assert.equal(s.cards().length, 1, "a pass on another head leaves it");
+  s.verify(5, "pass", sha("3"));
+  s.routeAll();
+  assert.equal(s.cards().length, 0);
+});
+
+test("verifier loop: the implementer's turns and conflict syncs wait while the card is open", (t) => {
+  const s = setup(t);
+  impl.bindAgent(s.state, 11, { agentId: "a1", provider: "claude", model: "m" }, T0);
+  assert.equal(loopCardOpen(s.state, 11), false);
+  for (const n of [1, 2, 3]) s.verify(n, "fail", sha(String(n)));
+  s.routeAll();
+  assert.equal(loopCardOpen(s.state, 11), true);
+  assert.equal(loopCardOpen(s.state, 12), false);
+  const snap = { at: new Date(s.engine.now()).toISOString(), defaultBranch: "main", issues: [], prs: [{ number: 50, headRefOid: sha("3"), headRefName: "agent/issue-11", mergeable: "CONFLICTING", isDraft: false, labels: [] }] };
+  assert.deepEqual(conflictEvents(s.engine, snap), [], "no sync-main while the card waits");
+  const [d] = s.cards();
+  decisions.decide(s.state, d.id, "hold", { by: "alice", maintainers: ["alice"], now: s.engine.now() });
+  assert.equal(loopCardOpen(s.state, 11), false, "an answered card holds nothing");
 });
 
 test("verifier loop: Rework posts the held event to the bound implementer", async (t) => {
