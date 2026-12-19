@@ -207,6 +207,15 @@ test("broker: read means the worktree, the repository and the APM state, nothing
   for (const cmd of ["find . -delete", "find . -exec rm {} +", "find . -name x", "git log --output=/tmp/x", "git diff --no-index /etc/passwd x", "rg --pre=sh x"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
+  // `git diff --no-index` with two readable paths is a read; any other shape of it is not.
+  for (const cmd of ["git diff --no-index a.md b.md", "git diff --no-index --word-diff a.md b.md"]) {
+    const r = askc("verifier", bash(cmd));
+    assert.equal(r.decision, "approve", cmd);
+    assert.equal(r.rule, "rule:git-read", cmd);
+  }
+  for (const cmd of ["git diff --no-index --output=x a b", "git diff --no-index --ext-diff a b", "git diff --no-index --textconv a b", "git diff --no-index a", "git diff --no-index a b c", "git diff --no-index -- a b", "git grep --no-index x"]) {
+    assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
+  }
   // gh output templates can print GH_TOKEN; --web opens a browser.
   for (const cmd of ["gh pr view 5 --jq env", "gh pr view 5 -q '$ENV.GH_TOKEN'", "gh api repos/o/r/pulls/5 --jq env"]) assert.equal(askc("verifier", bash(cmd)).rule, "invariant:gh-env-template", cmd);
   for (const cmd of ["gh issue view 5 --web", "gh pr view 5 -w"]) {
