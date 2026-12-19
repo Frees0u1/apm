@@ -43,7 +43,16 @@ export const inDoubleQuotes = (text, at) => quoteAt(text, at) === "double";
 // metacharacter inside, so pasting one into the body cannot open a quote or start a command. The variable name is
 // lowercase: `IFS`, `PATH`, `HOME` and the other variables the shell itself reads are never a loop variable.
 const BARE = /^[\w./:@=+%,*?-]+$/;
-const FOR_HEAD = /^for ([a-z_][a-z0-9_]*) in ((?:[\w./:@=+%,*?-]+|"[\w./:@=+%,*?-]+"|'[\w./:@=+%,*?-]+')(?: +(?:[\w./:@=+%,*?-]+|"[\w./:@=+%,*?-]+"|'[\w./:@=+%,*?-]+'))*)$/;
+// A list word of a `for` loop is bare text, optionally with quoted parts, and may name the variable of an enclosing loop
+// (`$d`, `${d}`): it is filled in, and checked as a bare word, when the loop is written out.
+const REF = String.raw`\$[a-z_][a-z0-9_]*(?!\w)|\$\{[a-z_][a-z0-9_]*\}`;
+const WCH = String.raw`[\w./:@=+%,*?-]|${REF}`;
+const FOR_WORD = String.raw`(?:${WCH}|"(?:${WCH})+")+|'[\w./:@=+%,*?-]+'`;
+const FOR_HEAD = new RegExp(String.raw`^for ([a-z_][a-z0-9_]*) in ((?:${FOR_WORD})(?: +(?:${FOR_WORD}))*)$`);
+const LIST_TOKEN = /(?:"[^"]*"|'[^']*'|[^\s"'])+/g;
+const REF_IN_WORD = /\$\{([a-z_][a-z0-9_]*)\}|\$([a-z_][a-z0-9_]*)/g;
+// `$(basename $v)` / `$(basename "$v")`: [1..4] the variable name.
+const BASENAME_SUB = /\$\(basename +(?:"\$\{(\w+)\}"|"\$(\w+)"|\$\{(\w+)\}|\$(\w+))\)/g;
 // `for NAME in $(ls [-1ArtScu...] [dir] [| head -N])`: [2] the options, [3] the directory.
 const LS_HEAD = /^for ([a-z_][a-z0-9_]*) in \$\(ls((?: +-[1ArtScu]+)*)(?: +([\w./:@=+%,~][\w./:@=+%,~-]*))?(?: *\| *head +(?:-n +|-)[1-9]\d*)?\)$/;
 const DIR_WORD = /^[\w./:@=+%,~][\w./:@=+%,~-]*$/;
@@ -204,11 +213,11 @@ export function expandLoop(command, ctx = {}, opts = {}) {
   const fail = () => { throw FAIL; };
   // The directory the shell is in (null: unknown) and the directory `dir` names from it.
   let cwd = ctx.worktree ?? ctx.repo ?? ctx.state ?? null;
-  const globOk = (w) => {
+  const globOk = (w, at = cwd) => {
     if (!/[*?]/.test(w)) return true;
     if (dotGlob(w) || w.split("/").includes("..")) return false;
-    if (ctx.worktree && !path.isAbsolute(w) && cwd && inside(cwd, ctx.worktree)) return inside(path.resolve(cwd, w), ctx.worktree);
-    const target = path.isAbsolute(w) ? path.resolve(w) : cwd ? path.resolve(cwd, w) : null;
+    if (ctx.worktree && !path.isAbsolute(w) && at && inside(at, ctx.worktree)) return inside(path.resolve(at, w), ctx.worktree);
+    const target = path.isAbsolute(w) ? path.resolve(w) : at ? path.resolve(at, w) : null;
     return !!target && !!opts.readable?.(target);
   };
   const dirOf = (dir) => {
@@ -344,8 +353,9 @@ export function expandLoop(command, ctx = {}, opts = {}) {
           words = [path.join(cwd, "ls-item")];
           lsLine = `ls${ls[2]}${ls[3] ? ` ${ls[3]}` : ""}`;
         } else {
-          words = (m[2].match(/"[^"]*"|'[^']*'|\S+/g) || []).map((w) => w.replace(/^["']|["']$/g, ""));
-          if (!words.length || words.length > MAX_LOOP_WORDS || !words.every((w) => BARE.test(w) && globOk(w))) fail();
+          words = (m[2].match(LIST_TOKEN) || []).map((w) => w.replace(/["']/g, ""));
+          // A word with a variable is checked once the variable is filled in (`emit`).
+          if (!words.length || words.length > MAX_LOOP_WORDS || !words.every((w) => w.includes("$") || (BARE.test(w) && globOk(w)))) fail();
         }
         pos++;
         const doSeg = segs[pos];
@@ -355,7 +365,7 @@ export function expandLoop(command, ctx = {}, opts = {}) {
         loops++;
         const body = parse(true);
         if (ls) limitBody(m[1], body, cwdAtLoop);
-        items.push({ name: m[1], words, body, lsLine });
+        items.push({ name: m[1], words, body, lsLine, cwd: cwdAtLoop });
         continue;
       }
       items.push(command1(t, inLoop));
@@ -371,12 +381,24 @@ export function expandLoop(command, ctx = {}, opts = {}) {
     if (!item.cmd) {
       const n = product * item.words.length;
       if (n > MAX_LOOP_WORDS) fail();
-      return item.words.flatMap((w) => [...(item.lsLine ? [item.lsLine] : []), ...emit(item.body, [...vars, [item.name, w]], n)]);
+      // A list word that names an enclosing loop's variable gets that word, and must then be a bare word as any other.
+      // Only a literal, non-glob word may be filled in: a glob stands for many names, an `ls` item for any name.
+      const words = item.lsLine ? item.words : item.words.map((w) => {
+        if (!w.includes("$")) return w;
+        const filled = w.replace(REF_IN_WORD, (m, braced, bare) => {
+          const v = vars.findLast((x) => x[0] === (braced ?? bare));
+          if (!v || v[2] || /[*?]/.test(v[1])) fail();
+          return v[1];
+        });
+        if (filled.includes("$") || !BARE.test(filled) || !globOk(filled, item.cwd)) fail();
+        return filled;
+      });
+      return words.flatMap((w) => [...(item.lsLine ? [item.lsLine] : []), ...emit(item.body, [...vars, [item.name, w, !!item.lsLine]], n)]);
     }
     // One pass over the original text, so a word never runs into the name after it (`$a$b` with b = `1`); the innermost
     // loop's word wins for a repeated name.
     const bound = new Map(vars);
-    const line = item.cmd.replace(/\$\{(\w+)\}|\$([A-Za-z_]\w*)/g, (m, braced, bare, at) => {
+    const refText = (m, braced, bare, at) => {
       const word = bound.get(braced ?? bare);
       if (word === undefined) return m;
       // Inside single quotes the shell leaves the reference alone: the unrolled text would differ from what runs.
@@ -385,6 +407,19 @@ export function expandLoop(command, ctx = {}, opts = {}) {
       // A glob stands for a file name that may hold spaces: every reference to it must sit inside double quotes.
       if (/[*?]/.test(word) && quote !== "double") fail();
       return word;
+    };
+    const line = item.cmd.replace(new RegExp(`${BASENAME_SUB.source}|\\$\\{(\\w+)\\}|\\$([A-Za-z_]\\w*)`, "g"), (...a) => {
+      const m = a[0];
+      const at = a.at(-2);
+      if (!m.startsWith("$(basename")) return refText(m, a[5], a[6], at);
+      const name = a[1] ?? a[2] ?? a[3] ?? a[4];
+      const v = vars.findLast((x) => x[0] === name);
+      // A literal word: `basename` of it is text. Any other word (a glob, an `ls` item, no loop variable) is judged as before.
+      if (!v || v[2] || /[*?]/.test(v[1])) return m.replace(REF_IN_WORD, (mm, b1, b2, i) => refText(mm, b1, b2, at + i));
+      if (quoteAt(item.cmd, at) === "single" || v[1].startsWith("-")) fail();
+      const base = path.posix.basename(v[1]);
+      if (!base || base === "." || base === ".." || !BARE.test(base)) fail();
+      return base;
     });
     if ([...bound.keys()].some((name) => new RegExp(`\\$\\{?${name}\\b`).test(line))) fail();
     return [line];
