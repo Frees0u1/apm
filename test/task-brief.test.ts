@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AGENT_COLORS, ROLE_ICON } from "../shared/agents.ts";
+import { AGENT_COLORS, ROLE_ICON, type CardAgent } from "../shared/agents.ts";
 import { lineBriefSchema, type LineBrief } from "../shared/agents-line.ts";
 import type { RunRow } from "../shared/contracts.ts";
-import { briefActions, briefIssue, briefView, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
+import { briefActions, briefIssue, briefView, crateBrief, robotBrief, rowBrief, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
 
 const T = Date.parse("2026-12-18T10:00:00.000Z");
 const iso = (min: number) => new Date(T + min * 60_000).toISOString();
@@ -99,6 +99,59 @@ test("a run with no issue has no brief to read: the sheet shows the run alone", 
   assert.equal(briefIssue(row("running", { ref: null } as Partial<RunRow>)), null);
   assert.equal(briefIssue(row("running", { ref: { issue: null, pr: null } } as unknown as Partial<RunRow>)), null);
   assert.equal(briefIssue(null), null);
+});
+
+const robot = (id: string, run: string | undefined, since: string | null = iso(0)): CardAgent => ({ id, ...(run ? { run } : {}), name: "implement", role: "implementer", provider: "claude", model: "m", status: "running", since, open: "self" });
+
+test("a robot opens the brief on its own run; its row comes from the feed by run id", () => {
+  const r2 = row("running");
+  const t = robotBrief(robot("agent-9", "r2"), 7, "#7 Title", [row("running", { run: "r1" }), r2]);
+  assert.deepEqual([t.issue, t.run, t.row === r2, t.title], [7, "r2", true, "#7 Title"]);
+  assert.equal(t.sub, "implementer · claude · m");
+  assert.deepEqual(briefActions(t.row, t.run, false), { retry: false, handOff: false, cancel: true, open: true });
+});
+
+test("a robot of an older engine (no run id) finds its row by Paseo agent id; with no row it still names a run", () => {
+  const r2 = row("running", { agentId: "agent-9" });
+  assert.equal(robotBrief(robot("agent-9", undefined), 7, "t", [r2]).row, r2);
+  const lone = robotBrief(robot("r8", "r8"), 7, "t", [row("running")]);
+  assert.deepEqual([lone.run, lone.row], ["r8", null]);
+  assert.equal(robotBrief(robot("r8", "r8"), 7, "t", null).row, null);
+});
+
+test("an older engine's robot with a Paseo agent and no feed row has no run (its id is the agent's); a crate then selects the newest run", () => {
+  const lost = robotBrief(robot("agent-9", undefined), 7, "t", []);
+  assert.deepEqual([lost.run, lost.row], [null, null]);
+  assert.equal(selectedRun(ended, lost.run), "r5");
+  const bare = robotBrief({ ...robot("r4", undefined), open: null }, 7, "t", []);
+  assert.equal(bare.run, "r4", "no Paseo agent: the id is the run id");
+});
+
+test("a run with no feed row gets no action, and a setup robot shows its single run", () => {
+  const lone = robotBrief(robot("r8", "r8"), 7, "t", []);
+  assert.deepEqual(briefActions(lone.row, lone.run, false), { retry: false, handOff: false, cancel: false, open: false });
+  const setup = robotBrief(robot("r9", "r9"), null, "the repository", []);
+  assert.deepEqual([setup.issue, setup.run], [null, "r9"]);
+});
+
+test("a crate opens its item with its newest live robot's run selected, else the item's newest run", () => {
+  const crate = { issue: 7, title: "Title", agents: [robot("a1", "r1", iso(0)), robot("a2", "r2", iso(5))] };
+  const t = crateBrief(crate, [row("running")]);
+  assert.deepEqual([t.issue, t.title, t.run], [7, "#7 Title", "r2"]);
+  const none = crateBrief({ ...crate, agents: [] }, [row("running")]);
+  assert.deepEqual([none.issue, none.title, none.run, none.row], [7, "#7 Title", null, null]);
+  assert.equal(selectedRun(ended, none.run), "r5");
+});
+
+test("replay is read-only: a robot's row shows no action", () => {
+  const t = robotBrief(robot("a", "r2"), 7, "t", [row("running")]);
+  assert.deepEqual(briefActions(t.row, t.run, true), { retry: false, handOff: false, cancel: false, open: false });
+});
+
+test("the Runs row opens the same target: its own row and run", () => {
+  const r2 = row("failed");
+  const t = rowBrief(r2, "Title");
+  assert.deepEqual([t.issue, t.run, t.row === r2, t.title], [7, "r2", true, "Title"]);
 });
 
 test("durations read short: seconds, minutes, hours, days", () => {

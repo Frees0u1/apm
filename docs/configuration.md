@@ -103,6 +103,19 @@ engine:
 
 The engine retries only after the host answered a list request. After the last retry fails, the engine waits one more delay and checks that Paseo did not create the agent anyway. It adopts an agent it finds. The card opens only when none exists, and it lists every error. Set the keys in a local profile (policy scope).
 
+## Host fault (`engine.transportFault`)
+
+When many starts fail on a connection error, one `Paseo connection` card replaces the card of each run.
+
+```yaml
+engine:
+  transportFault:
+    failures: 3        # different runs that must fail to start
+    windowMinutes: 10  # inside this many minutes
+```
+
+The card tells you to reload the plugin with `paseo plugin reload apm`. Do the reload only when no implementer is active, or after `apm-flow engine quiesce --wait` completes. The engine never reloads the plugin. Answer **Reloaded: retry the held starts** after the reload. Only you can give that answer. The first start that works again clears the fault by itself. Set the keys in a local profile (policy scope).
+
 ## Profiles, overrides and the runtime layer
 
 Exactly one local profile is active at a time, and each profile is complete on its own (no `extends`). The kit ships six built-in **templates** (`agy-only`, `balanced`, `claude-only`, `codebuddy-only`, `frugal`, `muse-only`) available in every repository without copying. A repository may override or add templates under `.github/apm/profiles/`. Templates are starting points you copy, never runtime layers.

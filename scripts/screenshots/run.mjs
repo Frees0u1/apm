@@ -240,6 +240,15 @@ try {
       await page.getByRole("button", { name: /verifier failed PR 230/ }).first().click();
       await page.waitForTimeout(1200);
     }
+    // brief-*: press a crate or a robot of issue 219, so the picture shows the task brief it opens (brief-replay: at PR 241, read-only).
+    if (state === "brief-replay") {
+      await page.getByRole("button", { name: /PR 241 opened/ }).first().click();
+      await page.waitForTimeout(1200);
+    }
+    if (state.startsWith("brief")) {
+      await page.getByRole("button", { name: state === "brief-robot" ? /implementer.*Open$/i : /^#219 .*Open$/ }).first().click();
+      await page.waitForTimeout(1200);
+    }
     const file = path.join(out, `agents-${state}-${size}.png`);
     await page.screenshot({ path: file });
     console.log(file);
