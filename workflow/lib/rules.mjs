@@ -433,6 +433,8 @@ const NAMED = {
   "tree-files": (u) => u.kind === "command" && !!u.treeFiles,
   "local-command": (u) => u.kind === "command" && !!u.local,
   "figma-upload": (u) => u.kind === "command" && !!u.figma,
+  // The supervisor's own auto-memory files (the broker sets `memory` only with ctx.memoryDir): an edit, or a `sed -i`.
+  "memory-write": (u) => (u.kind === "edit" || u.kind === "command") && !!u.memory,
   install: (u) => u.kind === "command" && u.cap === "install",
   "write worktree": (u) => u.kind === "edit" && !!u.inWorktree,
   "write outside-worktree": (u) => u.kind === "edit" && !u.inWorktree,
@@ -503,5 +505,5 @@ export const KIT_RULES = {
   // The planner only reads: the engine files a split's children from its plan (publisher.mjs).
   planner: [...deny(...BAD_FORMS), ...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
   // The supervisor also reads Paseo state (list_*, get_*, inspect_*); control and write tools keep their decision.
-  supervisor: [...deny(...BAD_FORMS), ...allow(...READ, "gh-write"), { match: "git-sync", decision: "allow", beyondPolicy: true }, ...PASEO_READ.map((match) => ({ match, decision: "allow", beyondPolicy: true })), ...deny("write worktree", "write outside-worktree", "spawn-agent")],
+  supervisor: [...deny(...BAD_FORMS), ...allow(...READ, "gh-write"), { match: "git-sync", decision: "allow", beyondPolicy: true }, ...PASEO_READ.map((match) => ({ match, decision: "allow", beyondPolicy: true })), { match: "memory-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };

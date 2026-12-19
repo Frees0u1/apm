@@ -30,7 +30,7 @@ import { ReviewBoard } from "./ReviewBoard";
 
 type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents";
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
-const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "stats", "apm", "agents"];
+const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "apm", "agents", "stats"];
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -230,7 +230,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
 function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
   const { c, compact } = useUi();
   const engines = useContext(RepoEnginesContext);
-  // The Reviews count is the selected repository's; every other repository only shows as the title's dot (RepoTitle).
+  // The For you count is the selected repository's; every other repository only shows as the title's dot (RepoTitle).
   const badge = reviewBadge([engines.get(p.repo.toLowerCase())?.inbox]);
   const qc = useQueryClient();
   const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : p.view === "agents" ? "line" : "prs"];
@@ -254,7 +254,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
         <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
       </View>
       <Tabs a11y="Views" value={p.view} onChange={p.onView}
-        options={[{ value: "reviews", label: "Reviews", count: badge }, { value: "tasks", label: "Tasks" }, { value: "stats", label: "Stats" }, { value: "apm", label: "APM" }, { value: "agents", label: "Agents" }]} />
+        options={[{ value: "reviews", label: "For you", count: badge }, { value: "tasks", label: "Tasks" }, { value: "apm", label: "APM" }, { value: "agents", label: "Agents" }, { value: "stats", label: "Stats" }]} />
     </View>
   );
 }

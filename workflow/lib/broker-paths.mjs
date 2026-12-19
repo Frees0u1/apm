@@ -25,12 +25,27 @@ const expands = (w) => EXPANDS.test(w.replace(ARITH, "0"));
 // The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
 // hold the output of its own earlier tool calls, which the agent may read again.
 export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null);
+// The supervisor's auto-memory directory is ctx.memoryDir (set by brokerContext from the provider adapter).
+// Whether a path word names a file in ctx.memoryDir: no `..`, nothing the shell expands or globs, and by ctx.realpath
+// (the caller's disk check) the file, or its directory for a new file, resolves inside the directory's real path, so a
+// symlink that points out of the directory is refused. `cwd` is the directory a relative word is taken from.
+export function inMemoryDir(word, ctx, cwd) {
+  if (!ctx.memoryDir || !ctx.realpath || !word || expands(word) || /[*?[~]/.test(word) || word.split("/").includes("..")) return false;
+  const file = path.isAbsolute(word) ? path.resolve(word) : cwd ? path.resolve(cwd, word) : null;
+  if (!file || !inside(file, ctx.memoryDir) || file === path.resolve(ctx.memoryDir)) return false;
+  const root = ctx.realpath(ctx.memoryDir);
+  const real = ctx.realpath(file);
+  // A name that does not resolve but exists is a dangling symlink: a write through it would create its target.
+  if (real === null && ctx.lexists?.(file) !== false) return false;
+  const parent = real ?? ctx.realpath(path.dirname(file));
+  return !!root && !!parent && inside(parent, root);
+}
 // The run's own background task output directory (task-dir.mjs) is readable too, read-only like ctx.readOnly.
 // ctx.readOnly: directories a read may name but a script may not run from, a path may not be loaded from (NODE_PATH) and
 // that may hold symlinks to anywhere (the global npm root): a path there must have no `..` and, by ctx.realpath (the
 // caller's disk check; without it nothing there is readable), must resolve to a file inside the same directory.
 // ctx.worktrees (the supervisor's recorded run worktrees) are checked the same way: another agent's worktree may hold a symlink to a credential.
-const readableIn = (file, p, ctx) => [...(ctx.readOnly || []), ...(ctx.worktrees || [])].some((d) => {
+const readableIn = (file, p, ctx) => [...(ctx.readOnly || []), ...(ctx.worktrees || []), ...(ctx.memoryDir ? [ctx.memoryDir] : [])].some((d) => {
   if (!inside(file, d) || !ctx.realpath || p.split("/").includes("..")) return false;
   const real = ctx.realpath(file);
   const root = ctx.realpath(d);
@@ -56,7 +71,7 @@ const readableDirs = (ctx, readOnly) => {
   const configured = readOnly ? (ctx.readable || []).filter((r) => !r.checked).flatMap((r) => r.dirs) : [];
   return [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath?.(ctx.state), own, ...(ctx.kit || []), ...configured].filter(Boolean);
 };
-const hasReadOnlyDirs = (ctx) => Boolean(ctx.readOnly?.length || ctx.worktrees?.length || ctx.readable?.length || ownTaskDirs(ctx).length);
+const hasReadOnlyDirs = (ctx) => Boolean(ctx.memoryDir || ctx.readOnly?.length || ctx.worktrees?.length || ctx.readable?.length || ownTaskDirs(ctx).length);
 // The absolute path of a word: a relative one is taken from the directory the line is in (ctx.cwd) or the run's worktree;
 // null when there is no such directory.
 const absoluteOf = (full, ctx) => {
