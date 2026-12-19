@@ -85,6 +85,12 @@ npm run eva:snapshot -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00
 
 The `coverage` object counts `missing`, `invalid`, `truncated` and `afterCutoff` input for runs and for events. The snapshot contains no free text and no absolute path. [Delivery snapshot](../workflow/spec/report.md#delivery-snapshot) gives the format. `test/eva-snapshot.test.mjs` tests the reader.
 
+### Run budget
+
+`scripts/eva/run.mjs` exports `runCollectors`. It runs in-process Eva collectors under one budget. The budget limits time (`maxElapsedMs`), concurrency (`maxConcurrency`), bytes, records and output size (`maxOutputBytes`). Pass the same budget to `readSnapshot` and to `runCollectors` to share it. The harness checks the budget before it starts each worker. It aborts only the workers it started. It writes only to `.apm/eva/` and to `.apm/tmp/eva/<run>/`. It removes the scratch directory at the end.
+
+A complete run replaces `.apm/eva/report.json` in one atomic rename. An incomplete run keeps the old `report.json` and writes `.apm/eva/incomplete.json` with `coverage.complete: false` and a reason for each collector. The run is offline and has no new command. [Run budget](../workflow/spec/report.md#run-budget) gives the details. `test/eva-run.test.mjs` tests the harness with fixtures in a temporary directory.
+
 ### Layout and CI
 
 Repository layout:
