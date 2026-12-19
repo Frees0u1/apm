@@ -299,7 +299,8 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const shownRuns = windowRuns.filter((r) => isPinned(r) || kept.has(r));
 
   const versionCheck = engineVersionCheck(health);
-  const cachedFailed = (preflight?.results || []).filter((c) => !c.ok && c.id !== "engine.version").map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
+  // engine.version is judged live below; the cached engine check is left out too: the live header and alerts show engine health.
+  const cachedFailed = (preflight?.results || []).filter((c) => !c.ok && c.id !== "engine.version" && c.id !== "engine").map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
   const liveFailed = versionCheck && !versionCheck.ok
     ? [{ id: versionCheck.id, level: versionCheck.level ?? "error", detail: versionCheck.detail ?? "", fix: versionCheck.fix ?? null, command: versionCheck.command ?? null }]
     : [];
