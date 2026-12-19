@@ -34,7 +34,8 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
   const repo = repoSlug(config.root);
   const identity = readIdentity ?? (config.identity === "app" ? "app" : "user");
   // The storage interface (state/): the engine's records are read and written through it.
-  const state = filesState(dir, { store, now });
+  // The state object the directory keeps (stateOf), so `stateOf(engine.dir)` in the tick's steps is this object and shares its run cache.
+  const state = stateOf(dir, { store, now });
   return {
     dir, config, store, repo, now, gh,
     state,

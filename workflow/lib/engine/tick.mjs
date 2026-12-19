@@ -381,7 +381,8 @@ export async function tick(engine) {
   const got = acquireLease(engineState(engine), { now: engine.now(), host: engine.host ?? os.hostname() });
   if (!got.ok) return { skipped: "lease", holder: got.holder, errors: [] };
   try {
-    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await tickOnce(engine);
+    // The steps read the run records once, into the per-tick cache (state/common.mjs, runs.withCache).
+    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await engineState(engine).runs.withCache(() => tickOnce(engine));
   } finally {
     releaseLease(engineState(engine), got.lease);
   }
