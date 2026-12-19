@@ -157,6 +157,7 @@ export const GROUPS = [
   { view: "Agents list", file: "Agents.tsx", component: "AgentListRow", controls: [["Agent", "{profileLabel(a, refText)}"]] },
   { view: "Mode tag", file: "AgentsLine.tsx", component: "ModeTag", controls: [["Back to now", "{`${label}. Back to now`}"]] },
   { view: "Booth", file: "AgentsLine.tsx", component: "Booth", controls: [["Open agent", "{`${agentWho(a, \"the repository\")}, ${stateWord(a)}. Open`}"]] },
+  { view: "Booth", file: "AgentsLine.tsx", component: "SupervisorRobot", controls: [["Open supervisor", "{`${label}. Open its conversation`}"], ["Open supervisor profile", "{`${label}. Open profile`}"]] },
   { view: "Station column", file: "AgentsLine.tsx", component: "StationColumn", controls: [["Full station names", "{full ? \"Stations, full names. Press to shorten\" : \"Stations. Press for full names\"}"]] },
   { view: "Crate rider", file: "AgentsLine.tsx", component: "CrateRider", controls: [["Open", "{`${label}. Open`}"]] },
   { view: "Queue lane", file: "AgentsLine.tsx", component: "QueueLane", controls: [["Show", "Show "]] },

@@ -154,11 +154,33 @@ test("booth: facts are tick age, holds and live updates", () => {
 });
 
 test("liveLine: the history's words stay until the status feed speaks", () => {
-  const data = { crates: [], stations: [{ station: "plan", word: "History", tone: "muted", slots: null }], engine: { word: "History", tone: "muted", facts: [], running: false }, shipped: 3, repo: [] } as LineData;
+  const data = { crates: [], stations: [{ station: "plan", word: "History", tone: "muted", slots: null }], engine: { word: "History", tone: "muted", facts: [], running: false }, shipped: 3, repo: [], supervisor: null } as LineData;
   assert.equal(liveLine(data, snap({ status: null }), null, NOW), data);
   const live = liveLine(data, snap({ runs: [run("planner", "running")] }), true, NOW);
   assert.equal(live.shipped, 3);
   assert.equal(live.stations.length, 5);
   assert.equal(live.stations[0].word, "Running");
   assert.equal(live.engine.word, "Running");
+});
+
+test("liveLine: the supervisor comes from the status feed's panel, null without an agent id (#1122)", () => {
+  const data = { crates: [], stations: [], engine: { word: "History", tone: "muted", facts: [], running: false }, shipped: 0, repo: [], supervisor: null } as LineData;
+  assert.equal(liveLine(data, snap(), null, NOW).supervisor, null);
+  const sup = (over: object) => ({ id: "s", host: "h", since: at(-60), seen: at(0), agentId: "agent-s", online: true, provider: "agy:gemini", ...over });
+  const withSup = (over: object, mode = "autopilot") => liveLine(data, snap({ status: status({ panel: { supervisorMode: mode, supervisor: sup(over) } }) }), null, NOW).supervisor;
+  assert.deepEqual(withSup({}), { agentId: "agent-s", provider: "agy", mode: "autopilot", since: at(-60), status: "running" });
+  assert.equal(withSup({ online: false }, "copilot")?.status, "idle");
+  assert.equal(withSup({ needsAuthorization: true })?.status, "attention");
+  assert.equal(withSup({ waiting: "an answer" })?.status, "attention");
+  assert.equal(withSup({ agentId: null }), null);
+  // Idle mode is an idle robot.
+  assert.equal(withSup({}, "idle")?.status, "idle");
+  // A panel that is not there keeps the history's supervisor.
+  const known = { agentId: "agent-s", provider: "codex", mode: "copilot", since: null, status: "running" } as const;
+  const kept = liveLine({ ...data, supervisor: known }, snap({ status: status({ panel: null }) }), null, NOW);
+  assert.deepEqual(kept.supervisor, known);
+  // A panel with no provider (a claiming session) keeps the history's provider for the same agent only.
+  const noProvider = (agentId: string) => liveLine({ ...data, supervisor: known }, snap({ status: status({ panel: { supervisorMode: "copilot", supervisor: sup({ agentId, provider: null }) } }) }), null, NOW).supervisor?.provider;
+  assert.equal(noProvider("agent-s"), "codex");
+  assert.equal(noProvider("other-agent"), "other");
 });

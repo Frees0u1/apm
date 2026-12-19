@@ -188,16 +188,16 @@ test("supervisor proof, lease retries, escalation, retirement, and stale-target 
   ];
   let r = reconcileSupervisorEvents(events, {}, now);
   assert.equal(r.due.length, 2);
-  markEventsDelivered(r.items, events, now);
-  assert.equal(reconcileSupervisorEvents(events, structuredClone(r.items), now + 30_000).due.length, 0);
-  assert.equal(reconcileSupervisorEvents(events, structuredClone(r.items), now + 91_000).due.length, 1);
-  r = reconcileSupervisorEvents(events, structuredClone(r.items), now + 151_000);
+  markEventsDelivered(r.ledger, events, now);
+  assert.equal(reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 30_000).due.length, 0);
+  assert.equal(reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 91_000).due.length, 1);
+  r = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 151_000);
   assert.equal(r.due.length, 2);
-  markEventsDelivered(r.items, r.due, now + 151_000);
-  const afterCap = reconcileSupervisorEvents(events, structuredClone(r.items), now + 310_000);
+  markEventsDelivered(r.ledger, r.due, now + 151_000);
+  const afterCap = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 310_000);
   assert.equal(afterCap.due.length, 0);
   assert.equal(afterCap.alerts.length, 2);
-  assert.equal(reconcileSupervisorEvents([], r.items, now + 310_000).retired.length, 2);
+  assert.equal(reconcileSupervisorEvents([], r.ledger, now + 310_000).retired.length, 2);
 
   // Stale targetHead recovery queues verifier once via evaluateSupervisor.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-rev-"));
@@ -305,11 +305,11 @@ test("supervisor review regressions: CLI refuses agent mode escalation, status r
   // 7. 10m undelivered alert does NOT suppress the 2nd delivery attempt for a permission event.
   const permEv = [{ key: "k-p", kind: "permission", msg: "permission", fact: { run: "r1", request: "p1", issue: 1 } }];
   const r0 = reconcileSupervisorEvents(permEv, {}, now);
-  const rBusy = reconcileSupervisorEvents(permEv, r0.items, now + 610_000);
+  const rBusy = reconcileSupervisorEvents(permEv, r0.ledger, now + 610_000);
   assert.equal(rBusy.alerts.length, 1);
-  rBusy.items["k-p"].undeliveredAlerted = true;
-  markEventsDelivered(rBusy.items, permEv, now + 620_000);
-  const rRetry = reconcileSupervisorEvents(permEv, rBusy.items, now + 720_000);
+  rBusy.ledger["k-p"].undeliveredAlerted = true;
+  markEventsDelivered(rBusy.ledger, permEv, now + 620_000);
+  const rRetry = reconcileSupervisorEvents(permEv, rBusy.ledger, now + 720_000);
   assert.equal(rRetry.due.length, 1, "2nd delivery attempt still fires after earlier busy alert");
 });
 
