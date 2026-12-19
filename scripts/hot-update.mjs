@@ -18,6 +18,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { describeRefresh, refreshRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { discoverableProviders } from "../workflow/lib/providers.mjs";
+import { treeState } from "./lib/tree-state.mjs";
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const { values } = parseArgs({ options: { pr: { type: "string" }, "dry-run": { type: "boolean" } } });
@@ -67,7 +68,9 @@ const ok = (cmd, args) => {
 
 // 1. main, clean, and exactly origin/main.
 step(1, "main: clean and up to date");
-if (git("status", "--porcelain")) fail("the working tree has uncommitted changes; commit or stash them first");
+const tree = treeState(git);
+if (tree.tracked.length) fail("the working tree has uncommitted changes; commit or stash them first");
+if (tree.untracked.length) console.log(`note: untracked files (not packed): ${tree.untracked.join(", ")}`);
 if (values.pr) {
   const state = text("gh", ["pr", "view", values.pr, "--json", "state", "--jq", ".state"]);
   if (state !== "MERGED") fail(`PR #${values.pr} is ${state}, not MERGED`);
@@ -77,7 +80,7 @@ run("git", ["fetch", "--tags", "origin"]);
 run("git", ["merge", "--ff-only", "origin/main"]);
 if (!dry) {
   if (git("rev-parse", "HEAD") !== git("rev-parse", "origin/main")) fail("main is not at origin/main (local commits on main?)");
-  if (git("status", "--porcelain")) fail("main is not clean after the update");
+  if (treeState(git).tracked.length) fail("main is not clean after the update");
 }
 const head = git("rev-parse", dry ? "origin/main" : "HEAD");
 console.log(`main at ${head.slice(0, 7)}`);
@@ -269,6 +272,6 @@ if (!dry) {
 }
 
 // main must still be clean (nothing above writes to it).
-if (!dry && git("status", "--porcelain")) fail("main is no longer clean");
+if (!dry && treeState(git).tracked.length) fail("main is no longer clean");
 console.log(`\nhot-update: updated${dry ? " (dry run)" : ""}${doctorOk ? "" : ", but doctor reported failures above"}. Restart running agent sessions (the supervisor) to load the new skills.`);
 process.exitCode = doctorOk ? 0 : 1;
