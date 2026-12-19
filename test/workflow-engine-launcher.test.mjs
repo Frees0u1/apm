@@ -121,7 +121,7 @@ test("launcher: build gives the backend the prompt, worktree, title and, for Cod
   assert.equal(l.backend, "paseo");
   // A verifier reads in its own detached checkout at the PR's head, never in the issue's worktree.
   assert.equal(b.cwd, "/state/checkouts/run-1");
-  assert.equal(b.title, "Add export");
+  assert.equal(b.title, "Export button", "the agent's name carries the issue's title, not the PR's");
   assert.equal(b.worktree, null);
   assert.equal(b.worktreeKey, null);
   assert.deepEqual(made[0].ref, { pr: 30, head: "a".repeat(40), base: "main" });
@@ -140,6 +140,7 @@ test("launcher: build gives the backend the prompt, worktree, title and, for Cod
   assert.deepEqual(c.project, { name: "widgets/agents", root: "/state/projects/agents" }, "the implementer's workspace joins the agents project too (#931)");
   assert.deepEqual(c.worktree, { mode: "branch-off", newBranch: "agent/issue-12" });
   assert.equal(c.title, "Export button");
+  assert.equal(l.build({ role: "verifier", pr: 30 }, { provider: "claude", paseo: { provider: "claude" }, job: { phase: "verify" } }, { run: "run-2" }).title, "Add export", "a PR without an issue: the PR's title");
   assert.equal(c.outputSchema.properties.role.enum[0], "implementer");
 });
 
@@ -274,7 +275,7 @@ test("engine: a queued start is admitted and launched on the next tick, with lab
   assert.equal(run.state, "running");
   assert.match(run.startedBy.cause, /^start:alice@/);
   const agent = backend.byRun(run.run);
-  assert.equal(agent.spec.title, "#12/verifier Add export");
+  assert.equal(agent.spec.title, "#12/verifier Export button");
   assert.equal(agent.spec.workspaceTitle, "#12 Add export · verifier");
   assert.equal(agent.spec.worktreeKey, null, "a verifier never shares the issue's workspace");
   assert.equal(agent.spec.worktree, null);
