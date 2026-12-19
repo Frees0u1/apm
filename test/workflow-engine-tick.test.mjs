@@ -312,7 +312,7 @@ test("tick: a dead implementer session stalls the issue; the maintainer's retry 
   assert.equal(mem.agents.size, 1, "no new agent");
   assert.match(implementers.readBinding(filesState(dir), 12).stall.reason, /cannot take the next turn/);
   assert.equal(readStalls(filesState(dir))[0].sessionGone, true);
-  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,fresh,hold,drop"]]);
+  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,fresh,hold,drop,close"]]);
   const [d] = decisions.openDecisions(dir);
   assert.equal(d.options.find((o) => o.id === "retry").maintainerOnly, true);
   decisions.decide(dir, d.id, "retry", { by: "alice" });
@@ -328,6 +328,22 @@ test("tick: a dead implementer session stalls the issue; the maintainer's retry 
   assert.equal(b.turn.run, second.run);
   assert.ok(b.turn.events.some((e) => e.key === `start:${first}`), "the lost turn's events are sent again");
   assert.equal(b.stall, null);
+});
+
+test("a stalled card on an issue offers a maintainer-only close; a maintainer's answer records work close, an agent's is refused (#1107 AC-4)", async (t) => {
+  const { readWorks } = await import("../workflow/lib/engine/work.mjs");
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const first = (await tick(engine)).started[0].run;
+  mem.remove(first);
+  advance(30_000);
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  assert.equal(d.options.find((o) => o.id === "close").maintainerOnly, true);
+  assert.throws(() => decisions.decide(dir, d.id, "close", { by: "supervisor:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  decisions.decide(dir, d.id, "close", { by: "alice", note: "no longer needed" });
+  await tick(engine);
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "close");
+  assert.deepEqual(readWorks(dir).map((w) => [w.action, w.issue, w.by, w.reason]), [["close", 12, "alice", "no longer needed"]]);
 });
 
 test("tick: a worker that ends without a report is re-asked twice, then no_report (A5)", async (t) => {
@@ -362,7 +378,7 @@ test("tick: a worker that ends without a report is re-asked twice, then no_repor
   assert.equal(mem.list({ labels: { "apm.role": "implementer" } }).length, 1, "no second implementer agent");
   advance(30_000);
   assert.equal((await tick(engine)).started.length, 0);
-  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,fresh,hold,drop"]], "the stall's decision, never a new-agent approval");
+  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,fresh,hold,drop,close"]], "the stall's decision, never a new-agent approval");
 });
 
 test("tick: a job refused for capacity waits in the queue and starts when a slot frees", async (t) => {
@@ -480,7 +496,7 @@ test("tick: an implementer launch whose create() throws is retried on the same t
   advance(30_000);
   assert.equal((await tick(engine)).started.length, 0);
   assert.match(implementers.readBinding(filesState(dir), 12).stall.reason, /could not be recovered 3 times in a row \(failed to start \(start failed: boom\)\)/);
-  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,hold,drop"]]);
+  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-12", "retry,hold,drop,close"]]);
   assert.deepEqual(attentionRuns(runs.listRuns(dir)), []);
 });
 
@@ -621,7 +637,7 @@ test("tick: a Working issue without a run takes no slot; it is adopted as a lost
   assert.equal(orphan.startedBy.kind, "orphan");
   assert.equal(orphan.routed.next, "stall");
   const open = decisions.openDecisions(dir);
-  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-88", "retry,hold,drop"]]);
+  assert.deepEqual(stalledDecisions(dir), [["stalled", "issue-88", "retry,hold,drop,close"]]);
   assert.match(open[0].question, /The work stopped: it is Working on GitHub, but no agent works on it/);
   assert.match(runs.readRun(dir, orphan.run).note, new RegExp(`^stalled: decision ${open[0].id}$`), "the run note only points at the decision");
   // Adopted once: later ticks add no run and no decision.
@@ -2565,7 +2581,7 @@ test("an implementer's needs-user opens one maintainer-only ask with its options
   mem.finish(first, askReport(first, { options: OPTS, recommend: "B" }), new Date(engine.now()).toISOString());
   await tick(engine);
   const [d] = decisions.openDecisions(dir);
-  assert.deepEqual([d.kind, d.target, d.maintainerOnly, d.question, d.options.map((o) => [o.id, o.effect])], ["ask", "issue-12", true, "Keep the field?", [["A", "the field stays"], ["B", "the field goes"], ["block", "the issue is parked in Blocked and its runs stop until you resume it"]]]);
+  assert.deepEqual([d.kind, d.target, d.maintainerOnly, d.question, d.options.map((o) => [o.id, o.effect])], ["ask", "issue-12", true, "Keep the field?", [["A", "the field stays"], ["B", "the field goes"], ["block", "the issue is parked in Blocked and its runs stop until you resume it"], ["close", "the engine stops all work on #12, closes its PR and closes the issue as not planned"]]]);
   assert.equal(d.recommendation.option, "B");
   await tick(engine);
   assert.equal(decisions.openDecisions(dir).length, 1, "a second route of the run opens no second card");
@@ -2574,7 +2590,7 @@ test("an implementer's needs-user opens one maintainer-only ask with its options
 test("a planner's needs-user opens an ask on the issue; a verifier's opens one on its PR with the report's options (#571 AC-1)", async (t) => {
   const { dir, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const planner = await ask(engine, "planner", "p1");
-  assert.deepEqual([planner.kind, planner.target, planner.context.role, planner.options.length], ["ask", "issue-12", "planner", 3]);
+  assert.deepEqual([planner.kind, planner.target, planner.context.role, planner.options.length], ["ask", "issue-12", "planner", 4]);
   const { openAsk } = await import("../workflow/lib/engine/asks.mjs");
   const v = openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "Is it intended?", options: OPTS, recommend: "A", pr: 55, head: "a".repeat(40) }, engine.now());
   assert.deepEqual([v.kind, v.target, v.maintainerOnly, v.options.map((o) => o.id), decisions.readDecision(dir, v.id).recommendation.option, v.context.head], ["ask", "pr-55", true, ["A", "B"], "A", "a".repeat(40)]);
@@ -2667,7 +2683,7 @@ test("a needs-user report without options offers Reply (needs a note) and Give u
   mem.finish(first, askReport(first), new Date(engine.now()).toISOString());
   await tick(engine);
   const [d] = decisions.openDecisions(dir);
-  assert.deepEqual(d.options.map((o) => [o.id, Boolean(o.needsNote)]), [["reply", true], ["block", false], ["drop", false]]);
+  assert.deepEqual(d.options.map((o) => [o.id, Boolean(o.needsNote)]), [["reply", true], ["block", false], ["close", false], ["drop", false]]);
   assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "alice" }), (e) => e.code === "NOTE_REQUIRED");
   assert.throws(() => decisions.decide(dir, d.id, "reply", { by: "supervisor:1", fromAgent: true, note: "x" }), (e) => e.code === "MAINTAINER_ONLY");
   decisions.recommend(dir, d.id, "reply", { why: "needs data", by: "supervisor:1" });
@@ -2699,6 +2715,48 @@ test("answering block on an issue ask card posts the decision, queues work pause
   assert.equal(answeredAt(engine, 12), -Infinity, "block does not count as an answer that triggers re-planning");
   assert.deepEqual(planJobs(engine, { issues: [issue(12, ["Ready"])], prs: [] }), [], "pending pause prevents same-tick re-planning");
   assert.equal(res.started.length, 0, "same tick starts no worker");
+});
+
+test("answering close on a planner's ask card records one work close, lifts no Blocked and starts no planner (#1107 AC-1, AC-2, AC-3, AC-5)", async (t) => {
+  const { readWorks } = await import("../workflow/lib/engine/work.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Blocked"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const d = await ask(engine, "planner", "p1", { options: [{ id: "C", label: "Close #12", does: "close it" }] }, { engineBlocked: true, priorState: "Ready" });
+  assert.deepEqual(d.options.map((o) => o.id), ["C", "block", "close"]);
+  assert.match(d.options.find((o) => o.id === "close").effect, /closes the issue as not planned/);
+  decisions.decide(dir, d.id, "close", { by: "alice", note: "not needed" });
+  const res = await tick(engine);
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "close");
+  assert.deepEqual(readWorks(dir).map((w) => [w.action, w.issue, w.by, w.reason]), [["close", 12, "alice", "not needed"]]);
+  assert.deepEqual(gh.wrote.states, [], "Blocked is not lifted back to Ready");
+  assert.equal(gh.wrote.comments.length, 1);
+  assert.equal(askEvents(dir, d.id), 0);
+  assert.deepEqual(res.started.filter((s) => s.role === "planner"), [], "no planner starts");
+  await tick(engine);
+  assert.equal(gh.wrote.comments.length, 1, "a second tick posts no second decision comment");
+  assert.equal(readWorks(dir).length, 1, "and records no second request");
+});
+
+test("answering close on a planner's ask card of a Ready issue queues no planner in the same tick or the next (#1107 AC-3)", async (t) => {
+  const { planJobs } = await import("../workflow/lib/engine/planning.mjs");
+  const { readWorks } = await import("../workflow/lib/engine/work.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  engine.mergeGh = askGh({ blockedNotes: [], labels: ["Ready"] });
+  const d = await ask(engine, "planner", "p1", {}, {});
+  decisions.decide(dir, d.id, "close", { by: "alice" });
+  const res = await tick(engine);
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "close");
+  assert.deepEqual(res.started.filter((s) => s.job?.role === "planner"), []);
+  assert.deepEqual(planJobs(engine, { issues: [issue(12, ["Ready"])], prs: [] }), [], "the pending close covers the issue");
+  assert.equal(readWorks(dir).filter((w) => w.action === "close").length, 1);
+});
+
+test("a verifier's ask card offers no close option (#1107 AC-1)", async (t) => {
+  const { engine } = setup(t, { issues: [issue(12, ["PendingReview"])] });
+  const { openAsk } = await import("../workflow/lib/engine/asks.mjs");
+  const v = openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "?", options: OPTS, pr: 55, head: "a".repeat(40) }, engine.now());
+  assert.ok(!v.options.some((o) => o.id === "close"));
 });
 
 test("non-Blocked Ready issue with open ask or waiting binding is not re-picked or woken; GitHub reply dismisses and re-plans (#771 AC-3)", async (t) => {
