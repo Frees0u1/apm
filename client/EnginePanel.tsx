@@ -1,0 +1,129 @@
+// The Engine panel: state pill, key-value rows (detail, host, GitHub, profile) and the state's actions, plus its sheets.
+import { useRpc } from "@getpaseo/plugin/client";
+import { copyText, Icon } from "@getpaseo/plugin/client/ui";
+import { useState, type ReactNode } from "react";
+import { Text, View } from "react-native";
+import {
+  canCancel, ENGINE, engineHeader, engineTickNow, panelSupervisorMode, providerPause, supervisorMode, supervisorStart,
+  type EngineStatus, type RunRow,
+} from "../shared/contracts";
+import type { Act } from "./act";
+import { EngineControlSheet, useControlForm } from "./EngineControl";
+import { plural, rateLimitText, type Health, type StoppedRun } from "./engine-text";
+import { Btn, IconButton, MONO, Sheet, Skeleton, useUi } from "./kit";
+import { Group, Row, Title } from "./panel-kit";
+import { SupervisorModeSwitch } from "./SupervisorMode";
+import { radius, space, type } from "./tokens";
+import { useNow } from "./useNow";
+
+const CONTROL_STATES = ["running", "quota", "paused", "supervisor-missing"];
+const controlLabel = (state: string, isOffOrDraining: boolean) =>
+  state === "no-new" ? "No new work" : state === "draining" ? "Draining" : isOffOrDraining ? "Resume" : "Turn off";
+
+type ActionsIn = { state: string; canControl: boolean; isOffOrDraining: boolean; menuOpen: boolean; busy: boolean; supervisorId?: string; openAgent?: (agentId: string) => void;
+  onControl(): void; onTick(): void; onStart(): void; onSetup(): void };
+// The state's buttons in one row; no row when the state has none.
+function EngineActions(i: ActionsIn) {
+  const out: ReactNode[] = [];
+  if (i.canControl) out.push(<Btn key="engine-ctl" kind="secondary" iconRight="ChevronDown" label={controlLabel(i.state, i.isOffOrDraining)} a11y="Engine on/off menu" expanded={i.menuOpen} disabled={i.busy} onPress={i.onControl} />);
+  if (i.state === "error") out.push(<Btn key="retry" kind="secondary" label="Retry now" a11y="Tick the engine now" disabled={i.busy} onPress={i.onTick} />);
+  if (i.state === "supervisor-missing") out.push(<Btn key="start" kind="accent" label="Start supervisor" a11y="Start the supervisor agent" disabled={i.busy} onPress={i.onStart} />);
+  if (i.state === "unset") out.push(<Btn key="setup" kind="secondary" label="Set up" a11y="How to set up APM here" onPress={i.onSetup} />);
+  if (i.supervisorId && i.openAgent) out.push(<Btn key="open" kind="quiet" label="Open supervisor" a11y="Open the supervisor's conversation" onPress={() => i.openAgent!(i.supervisorId!)} />);
+  return out.length ? <Row><View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{out}</View></Row> : null;
+}
+
+type Props = { repo: string; data: EngineStatus | null; runs: RunRow[] | null; a: Act; openAgent?: (agentId: string) => void; onSettings(): void };
+
+export function EnginePanel(p: Props) {
+  return p.data ? <EngineBody {...p} data={p.data} /> : <Skeleton h={72} r={radius.panel} />;
+}
+
+function EngineBody(p: Props & { data: EngineStatus }) {
+  const { c } = useUi();
+  const tick = useRpc(engineTickNow);
+  const pause = useRpc(providerPause);
+  const start = useRpc(supervisorStart);
+  const [setup, setSetup] = useState(false);
+  const form = useControlForm();
+  const now = useNow(1000);
+  const h = engineHeader(p.data, now);
+  const s = ENGINE[h.state];
+  const sup = p.data.panel?.supervisor;
+  const busy = !!p.a.busy;
+  const allPause = p.data.pauses.find((e) => !e.provider && !e.expired) ?? null;
+  const stoppedRuns: StoppedRun[] = allPause?.stopped ?? [];
+  const runsLoading = p.runs === null;
+  const liveRuns = (p.runs ?? []).filter(canCancel);
+  const isOffOrDraining = Boolean(allPause);
+  const actions = (
+    <EngineActions
+      state={h.state} canControl={CONTROL_STATES.includes(h.state) || isOffOrDraining} isOffOrDraining={isOffOrDraining} menuOpen={form.menu !== "closed"} busy={busy}
+      supervisorId={sup?.agentId || sup?.previousAgentId || undefined} openAgent={p.openAgent}
+      onControl={form.open} onTick={() => void p.a.act("tick", () => tick({ repo: p.repo }))} onStart={() => void p.a.act("start", () => start({ repo: p.repo }))} onSetup={() => setSetup(true)} />
+  );
+  return (
+    <View style={{ gap: space[2] }}>
+      <Title text="Engine" right={
+        <View accessibilityLabel={`Engine state: ${s.word}`} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          <Icon name={s.icon} size={14} color={c[s.color]} />
+          <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c[s.color] }}>{s.word}</Text>
+        </View>} />
+      <EngineRows {...p} h={h} now={now} actions={actions} />
+      <EngineControlSheet
+        form={form} busy={busy} allPause={allPause} stoppedRuns={stoppedRuns} liveRuns={liveRuns} runsLoading={runsLoading}
+        liveCount={runsLoading ? p.data.counts.runs : liveRuns.length}
+        onPause={(args, key) => p.a.act(key, () => pause({ repo: p.repo, ...args }))} />
+      <Sheet title="Set up APM here" open={setup} onOpenChange={setSetup} contentContainerStyle={{ gap: space[3] }}>
+        <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>
+          {p.data.host?.checkout ? `The engine has not ticked in ${p.repo} yet. Run setup in its checkout:` : `This host has no checkout of ${p.repo}. Open one as a Paseo workspace, then run setup in it:`}
+        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: radius.control, paddingLeft: space[2] }}>
+          <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>apm-flow setup</Text>
+          <IconButton icon="Copy" label="Copy command" onPress={() => void copyText("apm-flow setup")} />
+        </View>
+      </Sheet>
+    </View>
+  );
+}
+
+function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engineHeader>; now: number; actions: ReactNode }) {
+  const { c } = useUi();
+  const setMode = useRpc(supervisorMode);
+  const panel = p.data.panel;
+  const reason = panel?.supervisor?.providerReason;
+  return (
+    <Group>
+      <Row first icon="Info" title={<Text selectable style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{p.h.line}</Text>} />
+      <HealthRows health={panel?.health} now={p.now} />
+      {panel?.profile ? <ProfileRow profile={panel.profile} onPress={p.onSettings} /> : null}
+      {p.h.state !== "unset" ? (
+        <Row icon="Bot" title="Supervisor">
+          <SupervisorModeSwitch mode={panelSupervisorMode(panel)} disabled={!!p.a.busy} onSelect={(m) => void p.a.act(`supervisor:${m}`, () => setMode({ repo: p.repo, mode: m }))} />
+        </Row>
+      ) : null}
+      {reason ? <Row icon="Shuffle" title="Supervisor provider" meta={`${panel?.supervisor?.provider ?? ""} · ${reason}`} /> : null}
+      {p.actions}
+    </Group>
+  );
+}
+
+function HealthRows({ health, now }: { health: Health | undefined; now: number }) {
+  const { c } = useUi();
+  const rate = rateLimitText(health, now);
+  return (
+    <>
+      {health?.host ? <Row icon="Server" title="Host" meta={health.host} /> : null}
+      {rate ? <Row icon="Github" vendor="github" title="GitHub" meta={rate.text} metaColor={rate.limited ? c.statusDanger : undefined} /> : null}
+    </>
+  );
+}
+
+function ProfileRow({ profile, onPress }: { profile: { name?: string | null; overrides: number }; onPress(): void }) {
+  const { c } = useUi();
+  const overrides = profile.overrides ? plural(profile.overrides, "override") : null;
+  return (
+    <Row onPress={onPress} label={`Profile ${profile.name ?? "none"}, ${plural(profile.overrides, "override")}. Open the APM configuration`} icon="SlidersHorizontal" title="Profile"
+      meta={`${profile.name ?? "no profile"}${overrides ? ` · ${overrides}` : ""}`} metaColor={overrides ? c.statusWarning : undefined} />
+  );
+}

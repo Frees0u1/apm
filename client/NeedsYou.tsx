@@ -7,7 +7,8 @@ import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } fr
 import { useKept } from "./kept";
 import { Animated, Text, View } from "react-native";
 import { actorText, ago, decideRpc, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
-import { Group, Meta, Row, Title, useAct } from "./Apm";
+import { useAct } from "./act";
+import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, INPUT_FONT_COMPACT, InlineError, MONO, Skeleton, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue } from "./motion";
 import { bubbleColors, recAttribution, recKey, recOptionLabel, type Rec } from "./recommendation";

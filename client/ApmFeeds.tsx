@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { ago, type Narrative, type Promotion, type Relay, type WatchFact } from "../shared/contracts";
-import { Group, Row, Title } from "./Apm";
+import { Group, Row, Title } from "./panel-kit";
 import { open, TABULAR, useUi } from "./kit";
 import { space, type } from "./tokens";
 import { useNow } from "./useNow";

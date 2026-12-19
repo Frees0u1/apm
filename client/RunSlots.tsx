@@ -3,7 +3,8 @@
 import { useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { capacityOverride, cellPlan, endedRuns, filterRuns, needsAttention, refText, RUN_FILTERS, runCaption, runPill, runSlots, runsEmpty, slotRuns, slotWhere, startedByText, type EngineStatus, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
-import { Group, RunAvatar, RunPresence, Row, StatePill, Title, runAge } from "./Apm";
+import { Group, Row, Title } from "./panel-kit";
+import { RunAvatar, RunPresence, StatePill, runAge } from "./run-ui";
 import { AnchoredMenu, Btn, Press, Segmented, Sheet, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber, usePresence } from "./motion";
 import { RunsMore } from "./RunsMore";

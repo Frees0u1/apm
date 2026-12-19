@@ -41,9 +41,19 @@ export type StationState = z.infer<typeof stationStateSchema>;
 export const engineHeadSchema = z.object({ word: z.string(), tone: toneSchema, facts: z.array(z.string()), running: z.boolean() });
 export type EngineHead = z.infer<typeof engineHeadSchema>;
 
-// `repo`: agents that work for the repository rather than an item (setup), shown in the control booth.
+// The repository's supervisor, drawn in the control booth: its Paseo agent (null for no agent id), provider, mode and, live,
+// its state (`attention`: it waits for the maintainer). `since` is when its agent started.
+export const supervisorSchema = z.object({
+  agentId: z.string().nullable(), provider: z.enum([...AGENT_PROVIDERS, "other"]), mode: z.enum(["idle", "copilot", "autopilot"]),
+  since: z.string().nullable(), status: z.enum(["running", "idle", "attention"]).default("running"),
+});
+export type Supervisor = z.infer<typeof supervisorSchema>;
+
+// `repo`: agents that work for the repository rather than an item (setup), shown in the control booth. `supervisor`: null
+// with no supervisor agent; the default keeps the output of an older engine parsing.
 export const lineDataSchema = z.object({
   crates: z.array(crateSchema), stations: z.array(stationStateSchema), engine: engineHeadSchema, shipped: z.number(), repo: z.array(cardAgentSchema),
+  supervisor: supervisorSchema.nullable().default(null),
 });
 export type LineData = z.infer<typeof lineDataSchema>;
 
@@ -63,6 +73,29 @@ export const lineEventSchema = z.object({
 export type LineEvent = z.infer<typeof lineEventSchema>;
 export const lineEventsSchema = z.object({ events: z.array(lineEventSchema), range: lineRangeSchema, truncated: z.boolean() });
 export type LineEvents = z.infer<typeof lineEventsSchema>;
+
+// The brief of one item (`engine line --brief --issue <n>`): its runs and the events between them as one list. Times are
+// ISO strings, durations ms. A run entry has `kind: "run"`; any other entry is an item event with its `text`.
+const waitSpanSchema = z.object({ from: z.string(), to: z.string().nullable() });
+const briefBaseSchema = z.object({ at: z.string(), sinceMs: z.number().nullable(), round: z.number(), issue: z.number() });
+export const briefRunSchema = briefBaseSchema.extend({
+  kind: z.literal("run"), run: z.string(), role: z.string(), station: stationSchema.nullable(), provider: z.string().nullable(), model: z.string().nullable(), attempt: z.number(),
+  pr: z.number().nullable(), queued: z.string(), started: z.string().nullable(), ended: z.string().nullable(), reported: z.string().nullable(),
+  status: z.string().nullable(), findings: z.number().nullable(), head: z.string().nullable(), note: z.string().nullable(),
+  quotaWaits: z.array(waitSpanSchema.extend({ pool: z.string().nullable(), ms: z.number().nullable() })),
+  permissionWaits: z.array(waitSpanSchema.extend({ request: z.string().nullable(), subject: z.string().nullable(), decision: z.string().nullable(), answer: z.string().nullable(), by: z.string().nullable(), waitMs: z.number().nullable() })),
+});
+export const briefEventSchema = briefBaseSchema.extend({ kind: z.string(), text: z.string(), pr: z.number().nullable().optional(), role: z.string().nullable().optional(), run: z.string().nullable().optional(), by: z.string().nullable().optional(), head: z.string().nullable().optional() });
+export const lineBriefSchema = z.object({
+  issue: z.number(),
+  entries: z.array(z.union([briefRunSchema, briefEventSchema])),
+  durations: z.object({
+    rounds: z.array(z.object({ round: z.number(), roles: z.record(z.string(), z.number()), quotaWait: z.number(), permissionWait: z.number() })),
+    maintainerWait: z.object({ totalMs: z.number(), spans: z.array(z.object({ why: z.enum(["pass", "needs-user"]), from: z.string(), to: z.string().nullable(), ms: z.number().nullable() })) }),
+  }),
+  range: lineRangeSchema, truncated: z.boolean(),
+});
+export type LineBrief = z.infer<typeof lineBriefSchema>;
 
 // What the replay track draws for one event: the client builds it from a LineEvent.
 // `kind`, `issue` and `pr` are the engine's, kept so the range sheet can offer the merges of a day.

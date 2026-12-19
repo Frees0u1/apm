@@ -3,7 +3,7 @@ import { z } from "zod";
 import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
-import { isoTimeSchema, lineAtSchema, lineEventsSchema } from "./agents-line.ts";
+import { isoTimeSchema, lineAtSchema, lineBriefSchema, lineEventsSchema } from "./agents-line.ts";
 import { configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
 
@@ -208,6 +208,8 @@ export const lineEvents = defineRpc({
   input: repoIn.extend({ since: isoTimeSchema.optional(), issue: z.number().int().positive().optional(), sinceMerge: z.number().int().positive().optional() }),
   output: lineEventsSchema,
 });
+// One item's brief: its runs, waits and events as one ordered list with rounds and durations (`engine line --brief`).
+export const lineBrief = defineRpc({ name: "apm.line.brief", input: repoIn.extend({ issue: z.number().int().positive() }), output: lineBriefSchema });
 export const profileDiff =defineRpc({ name: "apm.profile.diff", input: repoIn.extend({ a: z.string().min(1), b: z.string().optional() }), output: z.object({ a: z.string(), b: z.string(), diff: z.array(z.object({ key: z.string(), a: z.unknown().optional(), b: z.unknown().optional() })) }) });
 export const profileExport = defineRpc({ name: "apm.profile.export", input: repoIn.extend({ name: z.string().min(1) }), output: z.object({ text: z.string() }) });
 // Writes: each checks the repository is selected in board settings, validates with the shared schema, and is recorded

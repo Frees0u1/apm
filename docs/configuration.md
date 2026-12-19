@@ -14,7 +14,7 @@ Run `apm-flow config` to print the effective result. `apm-flow init` creates the
 This repository's `verification` list has four entries:
 
 - `screenshots` (`client/**`): before and after screenshots (`npm run screenshots`).
-- `engine-trace` (`workflow/lib/engine/**`, `workflow/lib/broker.mjs`): engine run trace and diff (`npm run trace -- --ref origin/main --out .apm/tmp/trace`).
+- `engine-trace` (`workflow/lib/engine/**`, `workflow/lib/broker*.mjs`): engine run trace and diff (`npm run trace -- --ref origin/main --out .apm/tmp/trace`).
 - `policy-diff` (`workflow/lib/permissions.mjs`, `workflow/lib/policy.mjs`, `workflow/lib/rules.mjs`, `workflow/lib/providers/**`): compiled permission policy diff across every role and provider (`npm run policy-diff -- --ref origin/main --out .apm/tmp/policy`, writing `policy.diff`).
 - `state-chart` (`workflow/spec/states.md`, `shared/contracts.ts`, `workflow/lib/lifecycle.mjs`): regenerated lifecycle chart (`npm run state-chart`).
 
@@ -89,6 +89,19 @@ The key `dispatch.maxImplementers` is removed. Use `dispatch.capacity.implemente
 - It keeps a `.bak-<stamp>` copy of each changed file, except the tracked example file.
 - It drops a runtime override on the old key. Add a new override on `dispatch.capacity.implementer` if you still need one.
 - A second run changes nothing. `--apply` for this step needs no pause.
+
+## Start retries (`engine.startRetry`)
+
+A worker start can fail for a short time when the connection to the Paseo host drops. The engine retries the start itself before it opens a `stalled` decision card.
+
+```yaml
+engine:
+  startRetry:
+    count: 2                  # retries after the first failed start; 0 turns the retry off
+    delaysSeconds: [30, 120]  # wait before each retry; the last delay repeats when count is larger
+```
+
+The engine retries only after the host answered a list request. After the last retry fails, the engine waits one more delay and checks that Paseo did not create the agent anyway. It adopts an agent it finds. The card opens only when none exists, and it lists every error. Set the keys in a local profile (policy scope).
 
 ## Profiles, overrides and the runtime layer
 
