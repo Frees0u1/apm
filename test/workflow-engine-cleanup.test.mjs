@@ -9,7 +9,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { checkoutDir, ensureCheckout } from "../workflow/lib/engine/checkouts.mjs";
-import { cleanClosedIssues, safeToRemove } from "../workflow/lib/engine/cleanup.mjs";
+import { cleanClosedIssues, cleanMerged, safeToRemove } from "../workflow/lib/engine/cleanup.mjs";
 import { archiveAgents, mergePr } from "../workflow/lib/engine/merge.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { allSignals } from "../workflow/lib/engine/signals.mjs";
@@ -622,4 +622,86 @@ test("a real archive failure stays a leftover: the agent exists, the list fails,
   const none = goneWorld(t, 86, "memory", "y", { archive: missing });
   none.w.engine.backends = {};
   assert.deepEqual(await archiveAgents(none.w.engine, { issue: 86 }), []);
+});
+
+test("one sweep archives at most engine.cleanupArchivesPerTick workspaces; an issue with a deferred one stays unclean", async (t) => {
+  const issues = Array.from({ length: 10 }, (_, i) => 100 + i);
+  const w = world(t, { gh: { closed: issues } });
+  const mem = memoryBackend();
+  w.engine.backends = { memory: mem };
+  w.engine.config = { ...w.engine.config, engine: { ...w.engine.config.engine, cleanupArchivesPerTick: 3 } };
+  for (const n of issues) {
+    const wt = w.tree(n);
+    mem.plantWorkspace({ id: `ws-${n}`, directory: path.join(wt, "sub"), projectId: `p-${n}` });
+  }
+  const sweep = async () => {
+    const before = mem.archivedWorkspaces.length;
+    const out = await cleanClosedIssues(w.engine, w.snap());
+    return { out, archived: mem.archivedWorkspaces.length - before };
+  };
+  const first = await sweep();
+  assert.equal(first.archived, 3);
+  assert.equal(first.out.deferred, 7);
+  assert.deepEqual(first.out.map((x) => x.issue), [100, 101, 102], "only the issues whose workspaces were all archived are cleaned");
+  assert.equal(readEvents(w.dir, { kind: "issue.cleaned" }).length, 3);
+  assert.deepEqual(readEvents(w.dir, { kind: "cleanup.deferred" }).map((e) => [e.archived, e.deferred]), [[3, 7]]);
+  assert.equal((await sweep()).archived, 3);
+  assert.equal((await sweep()).archived, 3);
+  const last = await sweep();
+  assert.equal(last.archived, 1);
+  assert.equal(last.out.deferred, 0);
+  assert.equal(readEvents(w.dir, { kind: "issue.cleaned" }).length, 10);
+  assert.equal(readEvents(w.dir, { kind: "cleanup.deferred" }).length, 3, "no event once nothing is deferred");
+  assert.equal(new Set(mem.archivedWorkspaces).size, 10);
+});
+
+test("the merge pass archives all of its issue's workspaces with no per-tick limit", async (t) => {
+  const w = world(t);
+  const mem = memoryBackend();
+  w.engine.backends = { memory: mem };
+  w.engine.config = { ...w.engine.config, engine: { ...w.engine.config.engine, cleanupArchivesPerTick: 1 } };
+  const wt = w.tree(120);
+  for (const k of [1, 2, 3]) mem.plantWorkspace({ id: `ws-m${k}`, directory: path.join(wt, `s${k}`), projectId: `p-m${k}` });
+  const out = await cleanMerged(w.engine, 120, {});
+  assert.ok(out.done);
+  assert.deepEqual([...new Set(mem.archivedWorkspaces)].sort(), ["ws-m1", "ws-m2", "ws-m3"]);
+});
+
+test("a workspace whose archive call fails uses no slot on later ticks, and the issue ends clean with every archived id (#1166)", async (t) => {
+  const w = world(t, { gh: { closed: [130, 131] } });
+  const mem = memoryBackend();
+  const failing = new Set(["bad-1", "bad-2", "bad-3"]);
+  const attempts = [];
+  const archive = mem.archiveWorkspace;
+  mem.archiveWorkspace = (id) => {
+    attempts.push(id);
+    if (failing.has(id)) throw new Error("daemon refused");
+    return archive(id);
+  };
+  w.engine.backends = { memory: mem };
+  w.engine.config = { ...w.engine.config, engine: { ...w.engine.config.engine, cleanupArchivesPerTick: 3 } };
+  const wt = w.tree(130);
+  const wt2 = w.tree(131);
+  for (const id of ["bad-1", "bad-2", "bad-3", "ok-4", "ok-5"]) mem.plantWorkspace({ id, directory: path.join(wt, id), projectId: `p-${id}` });
+  mem.plantWorkspace({ id: "ok-131", directory: path.join(wt2, "x"), projectId: "p-131" });
+  const first = await cleanClosedIssues(w.engine, w.snap());
+  assert.equal(first.deferred, 3, "ok-4, ok-5 and issue 131's workspace wait");
+  assert.deepEqual(readEvents(w.dir, { kind: "cleanup.deferred" }).map((e) => [e.archived, e.deferred]), [[0, 3]], "failed calls are not counted as archived");
+  const second = await cleanClosedIssues(w.engine, w.snap());
+  assert.equal(second.deferred, 0);
+  assert.deepEqual(attempts.filter((id) => failing.has(id)).sort(), ["bad-1", "bad-2", "bad-3"], "each failing id is tried once");
+  assert.deepEqual(second.map((x) => x.issue), [130, 131]);
+  assert.deepEqual([...second[0].workspaces].sort(), ["ok-4", "ok-5"]);
+});
+
+test("the ids archived on earlier ticks are part of the issue.cleaned record (#1166)", async (t) => {
+  const w = world(t, { gh: { closed: [140] } });
+  const mem = memoryBackend();
+  w.engine.backends = { memory: mem };
+  w.engine.config = { ...w.engine.config, engine: { ...w.engine.config.engine, cleanupArchivesPerTick: 3 } };
+  const wt = w.tree(140);
+  for (const k of [1, 2, 3, 4, 5]) mem.plantWorkspace({ id: `w${k}`, directory: path.join(wt, `s${k}`), projectId: `p${k}` });
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
+  const out = await cleanClosedIssues(w.engine, w.snap());
+  assert.deepEqual([...out[0].workspaces].sort(), ["w1", "w2", "w3", "w4", "w5"]);
 });
