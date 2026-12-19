@@ -12,7 +12,7 @@ import * as signals from "./signals.mjs";
 import { stateOf } from "./state/index.mjs";
 import { formatRange } from "./state/common.mjs";
 import { readOnlyState } from "./state/files.mjs";
-import { lineAt, lineEvents } from "./history.mjs";
+import { lineAt, lineBrief, lineEvents } from "./history.mjs";
 
 
 // `quiesce` is no read: it is here so the CLI prints and exits like the others (the marker, quiesce-cli.mjs).
@@ -92,6 +92,10 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
       return v;
     };
     const source = readOnlyState(dir);
+    if (flag("--brief")) {
+      if (flag("--events") || ["--at", "--since", "--since-merge"].some((n) => option(n, null) !== null) || option("--issue", null) === null) throw fail(usageLine, true);
+      return { out: json(lineBrief(source, { issue: num("--issue") })) };
+    }
     if (flag("--events")) {
       if (option("--at", null) !== null) throw fail(usageLine, true);
       return { out: json(lineEvents(source, { since: time("--since"), issue: num("--issue"), sinceMerge: num("--since-merge") })) };

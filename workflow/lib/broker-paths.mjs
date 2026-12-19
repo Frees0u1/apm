@@ -1,0 +1,158 @@
+// Path facts of the permission broker (spec: workflow/spec/permissions.md): what a word expands to, which paths a
+// run may read or write, and where a command's path words are. Pure, like broker.mjs; this module imports no other
+// broker module.
+import path from "node:path";
+import { sedPrint as sedPrintOf } from "./broker-sed.mjs";
+import { LOADER_ENV } from "./broker-vars.mjs";
+import { HARMLESS_EDITOR, PROGRAM_ENV } from "./rules.mjs";
+import { ownTaskDirs, ownTaskIn } from "./task-dir.mjs";
+import { dotGlob, inside } from "./shell-loop.mjs";
+
+// sort writes with -o / --output.
+const SORT_WRITE = /^sort\b.*\s-o\S*|^file\b.*\s(?:-[A-Za-z]*f\b|--files-from)/;
+// Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre (runs a program).
+const READ_UNSAFE = /\s(--output\b|--files0-from\b|--files-from\b|--no-index\b|--pre\b|--pre-glob\b|--ext-diff\b|--textconv\b)/;
+
+// Whether a word (quotes removed) holds something the shell expands: a backtick, or a `$` before a name, a digit, a
+// special parameter, `{` or `(`. A `$` before anything else stays literal (`grep "^$"`, `sed 's/x$//'`).
+const EXPANDS = /`|\$[A-Za-z_0-9{(@*#?!$-]/;
+// Pure arithmetic `$((l-6))` expands to a number and runs nothing: it counts as the plain word `0`.
+const ARITH = /\$\(\([\w\s+\-*/%()<>=!&|^~?:,]*\)\)/g;
+const expands = (w) => EXPANDS.test(w.replace(ARITH, "0"));
+// Whether every path a read names lies in the run's worktree, the repository, the APM state or the kit the agent
+// follows (ctx.worktree, ctx.repo, ctx.state, ctx.kit: its provider's skills and agents directories, the apm-flow package). Relative paths are taken from the worktree (the run's working directory); a path the shell would
+// expand ($VAR, ~) is never inside.
+// The run's own Claude project directory (~/.claude/projects/<worktree path with / and . as ->): its tool-results files
+// hold the output of its own earlier tool calls, which the agent may read again.
+export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.home, ".claude", "projects", ctx.worktree.replace(/[/.]/g, "-")) : null);
+// The run's own background task output directory (task-dir.mjs) is readable too, read-only like ctx.readOnly.
+// ctx.readOnly: directories a read may name but a script may not run from, a path may not be loaded from (NODE_PATH) and
+// that may hold symlinks to anywhere (the global npm root): a path there must have no `..` and, by ctx.realpath (the
+// caller's disk check; without it nothing there is readable), must resolve to a file inside the same directory.
+// ctx.worktrees (the supervisor's recorded run worktrees) are checked the same way: another agent's worktree may hold a symlink to a credential.
+const readableIn = (file, p, ctx) => [...(ctx.readOnly || []), ...(ctx.worktrees || [])].some((d) => {
+  if (!inside(file, d) || !ctx.realpath || p.split("/").includes("..")) return false;
+  const real = ctx.realpath(file);
+  const root = ctx.realpath(d);
+  return !!real && !!root && inside(real, root);
+});
+// The built-in skills directories hold third-party content (plugins), which may hold symlinks to anywhere: like
+// ctx.readOnly, a path there has no `..` and resolves, by ctx.realpath, to a file inside the directory's real path.
+const skillsIn = (file, p, ctx) => (ctx.readable || []).some((r) => {
+  if (!r.checked || !inside(file, r.dirs[0]) || !ctx.realpath || p.split("/").includes("..")) return false;
+  const real = ctx.realpath(file);
+  return !!real && inside(real, r.dirs.at(-1));
+});
+// `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not. Returns the path with the
+// home directory written in, or null for a `~` form that is not known.
+const withHome = (p, ctx) => {
+  if (!p.startsWith("~")) return p;
+  return ctx.home && (p === "~" || p.startsWith("~/")) ? path.join(ctx.home, p.slice(1)) : null;
+};
+// The maintainer's `permissions.readable` directories are read-only like ctx.readOnly: a NODE_PATH may not load from them.
+// The state directory is also readable by its real path (engine.dir may be a symlink).
+const readableDirs = (ctx, readOnly) => {
+  const own = ownProjectDir(ctx);
+  const configured = readOnly ? (ctx.readable || []).filter((r) => !r.checked).flatMap((r) => r.dirs) : [];
+  return [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath?.(ctx.state), own, ...(ctx.kit || []), ...configured].filter(Boolean);
+};
+const hasReadOnlyDirs = (ctx) => Boolean(ctx.readOnly?.length || ctx.worktrees?.length || ctx.readable?.length || ownTaskDirs(ctx).length);
+// The absolute path of a word: a relative one is taken from the directory the line is in (ctx.cwd) or the run's worktree;
+// null when there is no such directory.
+const absoluteOf = (full, ctx) => {
+  if (path.isAbsolute(full)) return path.resolve(full);
+  const base = "cwd" in ctx ? ctx.cwd : (ctx.worktree || ctx.repo || ctx.state);
+  return base ? path.resolve(base, full) : null;
+};
+const inReadOnly = (file, p, ctx) => readableIn(file, p, ctx) || skillsIn(file, p, ctx) || ownTaskIn(file, p, ctx);
+const readable = (p, ctx, { readOnly = true } = {}) => {
+  const dirs = readableDirs(ctx, readOnly);
+  if (!dirs.length && !(readOnly && hasReadOnlyDirs(ctx))) return false;
+  if (expands(p)) return false;
+  const full = withHome(p, ctx);
+  const file = full === null ? null : absoluteOf(full, ctx);
+  if (!file) return false;
+  return dirs.some((d) => inside(file, d)) || (readOnly && inReadOnly(file, p, ctx));
+};
+// The readable entry ({ entry, source, dirs }) that makes `p` readable, or null (for `permissions explain`).
+export const readableMatch = (p, ctx) => {
+  if (!ctx.readable?.length || expands(p)) return null;
+  const full = withHome(p, ctx);
+  if (full === null) return null;
+  const file = path.resolve(ctx.worktree || ctx.repo || ctx.state || "/", full);
+  return ctx.readable.find((r) => r.dirs.some((d) => inside(file, d))) ?? null;
+};
+export const readableEntry = (p, ctx) => readableMatch(p, ctx)?.entry ?? null;
+export { pathWords };
+// The arguments of a read command that may be paths: every word but the command itself, quotes removed; an option
+// that carries a value (`--file=x`, `-f/etc/x`) contributes that value.
+const TEXT_ONLY = /^(echo|printf|true|which|basename|dirname|sleep)\b/;
+// The pattern of a search (`grep -nE "<re>" paths`, `rg`, `git grep`) is text, not a path: the first word that is not an
+// option, or the value of -e.
+const searchPattern = (words) => {
+  const i = /^(grep|rg|sed)$/.test(words[0]) ? 1 : words[0] === "git" && words[1] === "grep" ? 2 : -1;
+  if (i < 0) return -1;
+  // sed's script is text, but `-f` makes the next word a file to read.
+  if (words[0] === "sed" && words.some((w) => /^-[A-Za-z]*f|^--file/.test(w))) return -1;
+  for (let j = i; j < words.length; j++) {
+    if (words[j] === "--") return j + 1 < words.length ? j + 1 : -1;
+    if (words[j] === "-e" || words[j] === "--regexp") return j + 1;
+    if (!words[j].startsWith("-")) return j;
+  }
+  return -1;
+};
+const pathWords = (cmd, words = null) => {
+  if (TEXT_ONLY.test(cmd)) return [];
+  const all = words || cmd.split(/\s+/);
+  const skip = searchPattern(all);
+  return all
+    .slice(1)
+    .filter((_, k) => k + 1 !== skip)
+    .map((w) => w.replace(/["']/g, ""))
+    .map((w) => (!w.startsWith("-") ? w : w.includes("=") ? w.slice(w.indexOf("=") + 1) : /[/~$.]/.test(w) ? w.replace(/^-+[A-Za-z]*/, "") : ""))
+    .filter(Boolean);
+};
+const FILE_READ_SUBJECT = /^(?:Read|NotebookRead|read_file|view_file)(?: |$)/;
+const readTarget = (req) => (req.path ?? (FILE_READ_SUBJECT.test(req.subject || "") ? null : "."));
+// `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf).
+const withPwd = (v, ctx) => (ctx.staysPut && ctx.worktree ? v.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, ctx.worktree) : v);
+// Whether a path (absolute, inside the worktree) lies in the worktree's `.git`. The first component is compared without
+// case: the file systems macOS and Windows use by default treat `.GIT` as `.git`.
+const inGitDir = (file, ctx) => path.relative(ctx.worktree, file).split(path.sep)[0].toLowerCase() === ".git";
+const sedPrint = (words) => sedPrintOf(words, (s) => expands(s.replace(ARITH, "0")));
+// The directory a `cd`/`pushd` goes to: its first word that is not an option or `--`; `-` (the previous directory) or none
+// (home) is not a known target, so null.
+// zsh's `cd old new` swaps `old` for `new` in the directory name: more than one such word is no known target.
+const cdTarget = (words) => {
+  const targets = words.slice(1).filter((w) => w !== "--" && !(w.startsWith("-") && w !== "-"));
+  return targets.length === 1 && targets[0] !== "-" ? targets[0] : null;
+};
+// A path the broker knows lies outside every readable directory: nothing in it expands (`$VAR`, `~user`).
+const knownOutside = (p, ctx) => !!ctx.worktree && p !== "/dev/null" && !expands(p) && !(p.startsWith("~") && p !== "~" && !p.startsWith("~/")) && !readable(p, ctx);
+// (`uniq` is not here: with a second path word it writes it, and these checks only read path words.)
+const PLAIN_READS = /^(cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed|sleep|cmp|md5)$/;
+// A path word the run may name when a command writes: inside the worktree (or /dev/null), nothing that expands.
+// Never the worktree's `.git` (a `cd` into it would make every later relative word name a repository file), and no glob
+// that could match it (`.gi?`).
+const inTree = (w, ctx) => {
+  if (w === "/dev/null") return true;
+  const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
+  if (!ctx.worktree || !base || w.includes("~") || expands(w) || dotGlob(w)) return false;
+  const file = path.resolve(base, w);
+  return inside(file, ctx.worktree) && !inGitDir(file, ctx);
+};
+
+export { ARITH, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
+// Whether a `NAME=value` in front of a command only sets data. A harmless editor (`GIT_EDITOR=true`) is data. NODE_PATH
+// is data when every `:`-separated entry is a readable directory (not a read-only one: node loads code from it). Any
+// other value may not expand, except `$PWD`, and a value that is a path (starts with `/` or `.`, has a `..` segment or a
+// `~`) must lie in the worktree: a name the list does not know may still hold a program or an output file.
+const dataEnv = (e, ctx) => {
+  if (PROGRAM_ENV.test(e.name)) return HARMLESS_EDITOR.test(e.value.trim());
+  if (LOADER_ENV.test(e.name)) return false;
+  const value = withPwd(e.value, ctx);
+  if (e.name === "NODE_PATH") return value.split(":").every((d) => d !== "" && readable(d, ctx, { readOnly: false }));
+  if (expands(value)) return false;
+  const pathLike = /^[/.]/.test(value) || value.includes("~") || value.split("/").includes("..");
+  return !pathLike || value === "/dev/null" || (!!ctx.worktree && !value.includes("~") && inside(path.resolve(ctx.worktree, value), ctx.worktree));
+};

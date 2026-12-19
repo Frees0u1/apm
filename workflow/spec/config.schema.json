@@ -890,6 +890,30 @@
           "minimum": 5,
           "default": 60,
           "description": "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board"
+        },
+        "startRetry": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "how many times the engine retries a worker start that failed on a connection error before the run fails and a stalled card opens; 0 turns the retry off",
+              "default": 2
+            },
+            "delaysSeconds": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "description": "seconds to wait before each retry; when count is larger than this list, the last delay repeats",
+              "default": [
+                30,
+                120
+              ]
+            }
+          },
+          "description": "retry of a worker start that failed on a connection error"
         }
       },
       "x-apm-scope": "policy"
