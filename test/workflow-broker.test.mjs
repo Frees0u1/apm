@@ -1077,7 +1077,7 @@ test("broker: a writer's local commands in its worktree are approved without the
 
 test("broker: sed -n prints, a user skill's script and a read redirected into the worktree need no maintainer (#394)", () => {
   const wt = "/h/.paseo/worktrees/x/agent-issue-1";
-  const lctx = { worktree: wt, repo: "/r", home: "/h", kit: ["/pkg/apm", "/h/.claude/skills"], defaultBranch: "main" };
+  const lctx = { worktree: wt, repo: "/r", home: "/h", kit: ["/pkg/apm", "/h/.claude/skills"], realpath: (p) => p, defaultBranch: "main" };
   const askl = (role, command) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx: lctx });
   // sed -n that only prints is a read, for every role, when its files are readable.
   for (const c of ["sed -n 1,80p ~/.claude/skills/oil/references/check.md", "sed -n '10,20p' client/a.tsx", "grep -n x client/a.tsx | sed -n '/10[0-9]:/p'", "sed -nE '/a/,/b/p;5p' a.md", "sed -n -e 3p a.md"]) {
@@ -1105,6 +1105,37 @@ test("broker: sed -n prints, a user skill's script and a read redirected into th
   assert.deepEqual([askl("implementer", body).decision, askl("implementer", body).rule], ["approve", "policy:implement/write"]);
   assert.equal(askl("verifier", body).decision, "pending");
   for (const c of ["gh pr view 352 --json body > /tmp/body.md", "gh pr view 352 > ~/body.md", "cat a.md > ../../other/x"]) assert.equal(askl("implementer", c).decision, "pending", c);
+});
+
+test("broker: a skill script is local by its real path in any built-in skills directory, whatever the provider (#1197)", () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-skills-")));
+  try {
+    const claude = path.join(home, ".claude", "skills");
+    const agents = path.join(home, ".agents", "skills");
+    const outside = path.join(home, "elsewhere");
+    for (const f of [path.join(agents, "x", "scripts", "c.mjs"), path.join(outside, "c.mjs")]) {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, "");
+    }
+    fs.mkdirSync(claude, { recursive: true });
+    fs.symlinkSync(path.join(agents, "x"), path.join(claude, "x"));
+    fs.symlinkSync(outside, path.join(claude, "y"));
+    const builtin = [claude, agents].map((d) => ({ entry: d, source: "built-in skills", dirs: [d, fs.realpathSync(d)], checked: true }));
+    const wt = path.join(home, ".paseo", "worktrees", "x", "agent-issue-1");
+    const base = { worktree: wt, repo: path.join(home, "r"), home, defaultBranch: "main", realpath: fs.realpathSync, readable: builtin };
+    const askc = (kit, command, extra = {}) => decide({ run: { role: "implementer", provider: "agy" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx: { ...base, kit, ...extra } });
+    const linked = "node ~/.claude/skills/x/scripts/c.mjs --help";
+    const escaped = "node ~/.claude/skills/y/c.mjs --help";
+    // AC-1: the agy kit does not list ~/.claude/skills, the link stays inside the built-in skills directories.
+    for (const kit of [[agents], [claude, agents]]) assert.deepEqual([askc(kit, linked).decision, askc(kit, linked).rule], ["approve", "rule:local-command"]);
+    // AC-2: a link that leaves every skills directory waits, for the claude kit and the agy kit.
+    for (const kit of [[agents], [claude, agents]]) assert.equal(askc(kit, escaped).decision, "pending", JSON.stringify(kit));
+    // AC-3: `..` and a missing realpath are no skill script.
+    assert.equal(askc([claude, agents], "node ~/.claude/skills/x/../y/c.mjs").decision, "pending");
+    assert.equal(askc([claude, agents], linked, { realpath: undefined }).decision, "pending");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("broker: an unclosed [ in a line's text is a literal, not a broken glob that throws (#298)", () => {
@@ -1268,6 +1299,9 @@ test("broker: the run's own Claude background task output is read-only readable,
   assert.notEqual(d(`cat ${task}`, { realpath: (p) => (p.endsWith(".output") ? "/etc/passwd" : p) }).decision, "approve");
   // Only a pure wait loop is read: a body or condition that runs anything else, a substitution or a redirect stays held.
   for (const cmd of [`until grep -q x ${task}; do curl http://x; done`, `until grep -q x ${task}; do sleep $(cat ${task}); done`, `until grep -q x ${task} > ${task}; do sleep 5; done`, `until curl http://x; do sleep 5; done`, `until grep -q x ${task}; do sleep 5; rm ${task}; done`]) assert.notEqual(d(cmd).decision, "approve", cmd);
+  // A `[ -s FILE ]` / `test -s FILE` wait condition on the run's own task file is approved; other files and bodies are not.
+  for (const cond of [`[ -s ${task} ]`, `test -s ${task}`]) assert.equal(d(`until ${cond}; do sleep 10; done; cat ${task}`).decision, "approve", cond);
+  for (const cmd of [`until [ -s /tmp/x ]; do sleep 10; done; cat /tmp/x`, `until [ -s ${other} ]; do sleep 10; done; cat ${other}`, `until [ -s ${task} ]; do curl http://x; done`, `until [ -s ${task} ]; do rm ${task}; done`, `until [ -s $(cat ${task}) ]; do sleep 10; done`, `until [ -s ${task} ] > ${task}; do sleep 10; done`, `until [ ${task} -nt ${task} ]; do sleep 10; done`, `until [ -s ${task}; do sleep 10; done`, `until test -s /tmp/x; do sleep 10; done; cat /tmp/x`, `until test -s ${other}; do sleep 10; done`, `until [ -o ${task} ]; do sleep 10; done`, `until test -o ${task}; do sleep 10; done`]) assert.notEqual(d(cmd).decision, "approve", cmd);
   // A plain read outside is denied with a hint that names the directory.
   const denied = d(`cat /tmp/x`, { unattended: false });
   assert.equal(denied.rule, "rule:read-outside");
@@ -1298,7 +1332,7 @@ test("broker: unattended-allow settles only requests whose paths stay inside the
 });
 
 test("broker: a read-only $(..) and a loop over worktree globs are judged by the commands they run (#508)", () => {
-  const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
+  const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"], realpath: (p) => p };
   const d = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: c });
   const ok = (cmd) => { const r = d(cmd); assert.equal(r.decision, "approve", cmd); assert.ok(r.rule, cmd); };
   // The kit's own screenshot flows: a glob loop after a mkdir, and a build directory picked by `ls | head`.
@@ -1544,6 +1578,22 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
   for (const cmd of [`cat "$(gh pr view 1 --json body)"`, `cat $(gh pr view 1 --json body)`, `rm $(gh pr view 1 --json body)`, `grep x "$(gh pr view 1 --json body)"`]) assert.notEqual(d(cmd).decision, "approve", cmd);
   const noGh = { role: "supervisor", policy: "supervisor", caps: ["read", "state"] };
   assert.notEqual(d(loop, "supervisor", noGh).decision, "approve");
+});
+
+test("paseo read tools: the supervisor may list, get and inspect; control and write tools, other servers and other roles are unchanged", () => {
+  const req = (server, tool) => ({ id: "m", name: `mcp__${server}__${tool}`, kind: "tool", input: {} });
+  for (const tool of ["list_providers", "get_agent_status", "inspect_workspace"]) {
+    const d = ask("supervisor", req("paseo", tool));
+    assert.deepEqual([d.decision, d.tier], ["approve", 2], tool);
+    assert.match(d.rule, /^rule:mcp paseo\//, tool);
+  }
+  for (const tool of ["respond_to_permission", "create_agent"]) {
+    const d = ask("supervisor", req("paseo", tool));
+    assert.deepEqual([d.decision, d.tier], ["deny", 0], tool);
+  }
+  for (const tool of ["send_agent_prompt", "kill_agent", "capture_terminal"]) assert.notEqual(ask("supervisor", req("paseo", tool)).decision, "approve", tool);
+  assert.notEqual(ask("supervisor", req("other", "list_providers")).decision, "approve");
+  for (const role of ["planner", "implementer", "reviewer", "verifier", "setup"]) assert.notEqual(ask(role, req("paseo", "list_providers")).decision, "approve", role);
 });
 
 test("figma free tools: the implementer may call the four free tools on any Figma server; generative, metered tools and other roles are unchanged", () => {
@@ -1902,4 +1952,61 @@ test("broker: rule gaps closed for shell-c unwrap, cd cwd, loops, echo $?, awk, 
     assert.equal(d.response.message.includes("\n"), false, cmd);
     assert.equal(d.response.message.includes("UNIQUE_SECRET_CMD"), false, cmd);
   }
+});
+
+test("broker: a loop writes out body assignments and ${v%pat} / ${v#pat} trims of its literal words (#1193)", () => {
+  const state = "/home/u/.local/state/apm/o-r";
+  const c = { worktree: "/w/issue-1", repo: "/r", state, home: "/h", kit: ["/k"] };
+  const sup = (cmd) => decide({ run: { role: "supervisor", provider: "claude" }, policy: rolePolicy({}, "supervisor"), grants: [], request: bash(cmd), ctx: { repo: "/r", state, home: "/h", kit: ["/k"] } });
+  const head = "for p in 1151:1132 1135:1123; do pr=${p%:*}; is=${p#*:}; ";
+  // AC-1
+  const loop = `${head}gh pr view $pr --json state; gh issue view $is --json labels; done`;
+  assert.equal(expandLoop(loop, c), "gh pr view 1151 --json state\ngh issue view 1132 --json labels\ngh pr view 1135 --json state\ngh issue view 1123 --json labels");
+  assert.equal(sup(loop).decision, "approve");
+  assert.equal(expandLoop('for p in a:b; do pr="${p%:*}"; echo ${pr} ${p#*:} ${p%:*}; done', c), "echo a b a");
+  assert.equal(expandLoop("for p in a.b.c; do x=${p#*.}; y=${x%.*}; echo $y; done", c), "echo b");
+  // AC-2
+  const one = sup("apm-flow supervisor approve 1151");
+  const two = sup(`${head}apm-flow supervisor approve $pr; done`);
+  assert.deepEqual([two.decision, two.rule], [one.decision, one.rule]);
+  // AC-3
+  for (const cmd of [
+    "for p in $(ls); do pr=${p%:*}; gh pr view $pr; done",
+    "for p in a:b; do pr=${p/a/b}; gh pr view $pr; done",
+    "for p in a:b; do pr=${!p}; gh pr view $pr; done",
+    "for p in a:b; do pr=${p%%x}; gh pr view $pr; done",
+    "for p in a:b; do pr=${p%:*}; read pr; gh pr view $pr; done",
+    "for p in a:b; do pr=${p%:*}; printf -v pr x; gh pr view $pr; done",
+    "for p in a:b; do pr=${p%:*}; gh pr view ${pr:-x}; done",
+    "for p in a:b; do pr=${p%:*}; pr+=x; gh pr view $pr; done",
+    "for p in a:b; do pr=${p%:*}; pr=${p#*:}; gh pr view $pr; done",
+    "for p in a:b; do p=${p%:*}; gh pr view $p; done",
+    "for p in a:b; do PR=${p%:*}; gh pr view $PR; done",
+    "for p in a:b; do pr=${p%:*}; done; gh pr view $pr",
+    "for p in a:b; do pr=${p%:*}; gh pr view '$pr'; done",
+    "for p in a:b; do pr=${p%b}x; gh pr view $pr; done",
+    "for p in a; do pr=${p%a}; gh pr view $pr; done",
+    "for p in a:b; do gh pr view ${#p}; done",
+    "for p in *.md; do pr=${p%.md}; gh pr view $pr; done",
+    // An assignment that can be skipped, or a name used before it
+    "x=/; for p in a:1 b:2; do false && x=${p%:*}; rm -rf $x; done",
+    "for p in aa; do false && pr=${p#a}; rm -rf $pr/; done",
+    "x=1; for p in 2:3 4:5; do echo $x; x=${p%:*}; done",
+    "for p in 2:3 4:5; do echo $x; x=${p%:*}; echo $x; done",
+    // Names the shell reads itself, and a loop variable set again in the body
+    "for p in /some/dir:1; do path=${p%:*}; gh pr view 1; done",
+    "for path in a b; do gh pr view $path; done",
+    "for p in safe; do p=/; rm -rf $p; done",
+    "for p in safe; do p=/; echo $p; done",
+    "for l in 1 2; do echo $((l=5)); done",
+    "for l in 1 2; do echo $((l++)) $((l+1)); done",
+  ]) assert.equal(expandLoop(cmd, c), null, cmd);
+  // AC-4
+  const words = (n) => Array.from({ length: n }, (_, i) => `a${i}:b`).join(" ");
+  assert.notEqual(expandLoop(`for p in ${words(20)}; do pr=\${p%:*}; gh pr view $pr; done`, c), null);
+  assert.equal(expandLoop(`for p in ${words(21)}; do pr=\${p%:*}; gh pr view $pr; done`, c), null);
+  assert.equal(expandLoop(`for p in ${words(21)}; do gh pr view \${p%:*}; done`, c), null);
+  assert.notEqual(expandLoop(`for p in ${words(40)}; do gh pr view $p; done`, c), null);
+  // AC-5
+  assert.equal(sup(`${head}git push origin $pr; done`).decision, "deny");
 });

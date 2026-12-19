@@ -2,6 +2,7 @@
 // judged as the commands it runs, once per word.
 import path from "node:path";
 import { parseCommand, simples, subEnd } from "./parse-cmd.mjs";
+import { neverFollow } from "./broker-vars.mjs";
 
 const SHELL_PATH = /^(?:\/(?:usr\/)?bin\/)?(?:sh|bash|zsh)$/;
 // Unwrap a plain single-string `<shell> -c` / `-lc` wrapper (sh, bash, zsh, with or without /bin/ or /usr/bin/).
@@ -65,11 +66,12 @@ const readOnlyPrograms = (cmd) => {
   return !!tree && simples(tree).every((s) => (!s.hasSubstitution || s.subsReadable) && (!s.words.length || LIST_PROGRAMS.has(s.words[0])) && s.subs.every((sub) => readOnlyPrograms(sub.text)));
 };
 // A `until`/`while` loop is read only as a wait: its condition and body are read-only programs (as LIST_PROGRAMS, plus
-// `grep` and `sleep N`) with no substitution, redirect or leading assignment, so repeating them runs nothing new.
-const WAIT_PROGRAMS = new Set([...LIST_PROGRAMS, "grep", "sleep"]);
+// `grep`, `sleep N`, and a `[ … ]` / `test …` condition) with no substitution, redirect or leading assignment, so
+// repeating them runs nothing new. The broker judges each emitted `[`/`test` itself: its file operand must be readable.
+const WAIT_PROGRAMS = new Set([...LIST_PROGRAMS, "grep", "sleep", "[", "test"]);
 const waitOnly = (cmd) => {
   const tree = parseCommand(cmd);
-  return !!tree && simples(tree).every((s) => s.words.length && !s.hasSubstitution && !s.redirects.length && !s.env.length && WAIT_PROGRAMS.has(s.words[0]) && (s.words[0] !== "sleep" || (s.words.length === 2 && /^\d+$/.test(s.words[1]))));
+  return !!tree && simples(tree).every((s) => s.words.length && !s.hasSubstitution && !s.redirects.length && !s.env.length && WAIT_PROGRAMS.has(s.words[0]) && (s.words[0] !== "sleep" || (s.words.length === 2 && /^\d+$/.test(s.words[1]))) && (s.words[0] !== "[" || s.words.at(-1) === "]"));
 };
 // The references to `$NAME` in a command: { at, quoted, whole }. `whole`: a word of its own, not glued to other text
 // (`../$f/x` would make the written-out path `<dir>/ls-item` normalize somewhere the shell does not go).
@@ -83,12 +85,36 @@ const refsOf = (cmd, name) => [...cmd.matchAll(new RegExp(`\\$\\{${name}\\}|\\$$
   return { quoted, whole: before && after };
 });
 // Whether a loop in `items` (at any depth) has a list word that names `$name`.
-const usedInList = (items, name) => items.some((it) => ("cmd" in it ? false : it.arms ? it.arms.some((a) => usedInList(a, name)) : (!it.lsLine && it.words.some((w) => new RegExp(`\\$\\{?${name}(?![A-Za-z0-9_])`).test(w))) || usedInList(it.body, name)));
-const cmdsOf = (items) => items.flatMap((it) => ("cmd" in it ? [it.cmd] : it.arms ? it.arms.flatMap(cmdsOf) : cmdsOf(it.body)));
+const usedInList = (items, name) => items.some((it) => (it.assign || "cmd" in it ? false : it.arms ? it.arms.some((a) => usedInList(a, name)) : (!it.lsLine && it.words.some((w) => new RegExp(`\\$\\{?${name}(?![A-Za-z0-9_])`).test(w))) || usedInList(it.body, name)));
+const cmdsOf = (items) => items.flatMap((it) => (it.assign ? [] : "cmd" in it ? [it.cmd] : it.arms ? it.arms.flatMap(cmdsOf) : cmdsOf(it.body)));
+// A body assignment `name=$v`, `name=${v}`, `name=${v%pat}` or `name=${v#pat}` (one pair of double quotes allowed): [1] the
+// assigned name, [2] the source name (`${..}` form), [3] `%` or `#`, [4] the pattern, [5] the source name (`$v` form).
+const ASSIGN = /^([a-z][a-z0-9_]*)=(?:"(.*)"|(.*))$/;
+const ASSIGN_VALUE = /^\$(?:\{((?!_(?![a-z0-9_]))[a-z_][a-z0-9_]*)(?:([%#])([\w./:@=+,*?-]+))?\}|((?!_(?![a-z0-9_]))[a-z_][a-z0-9_]*))$/;
+const TRIM_PATTERN = /^[\w./:@=+,*?-]+$/;
+// The shell's `%` (shortest matching suffix) and `#` (shortest matching prefix) of a literal value; `*` and `?` are globs.
+function trimValue(value, op, pat) {
+  const re = new RegExp(`^${[...pat].map((c) => (c === "*" ? ".*" : c === "?" ? "." : c.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&"))).join("")}$`);
+  if (op === "%") {
+    for (let i = value.length; i >= 0; i--) if (re.test(value.slice(i))) return value.slice(0, i);
+  } else {
+    for (let i = 0; i <= value.length; i++) if (re.test(value.slice(0, i))) return value.slice(i);
+  }
+  return value;
+}
+// Forms that can set a variable in a way the write-out does not follow.
+const SETTERS = /(?<![\w-])(?:read|mapfile|readarray|getopts|export|declare|typeset|local|readonly|unset|let|eval|source|printf)(?![\w-])|(?:^|\s)-v(?:\s|$)|(?<!\$)\(\(/;
+// Whether a command mentions the assigned `name` in any form but `$name`, `${name}`, `${name%pat}` and `${name#pat}`.
+const misuses = (cmd, name) => {
+  const rest = cmd.replace(new RegExp(`\\$\\{${name}(?:[%#][^}]*)?\\}|\\$${name}(?!\\w)`, "g"), "");
+  return new RegExp(`\\$\\{?[!#]?${name}(?!\\w)|(?<![\\w-])${name}(?:\\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|\\+\\+|--|\\[)|(?:\\+\\+|--)${name}(?!\\w)`).test(rest) || (new RegExp(`(?<![\\w$-])${name}(?!\\w)`).test(rest) && SETTERS.test(rest));
+};
 // Shell keywords: one standing alone as a word of a plain command (`a || for ...`, `while`, `if`) is a construct this
 // unroller does not read.
 const SHELL_KEYWORDS = new Set(["for", "do", "done", "while", "until", "if", "then", "else", "elif", "fi", "case", "esac", "select", "function", "{", "}", "!", "time", "coproc"]);
 export const MAX_LOOP_WORDS = 40;
+// A line with a body assignment or a `${v%pat}` / `${v#pat}` trim is written out for at most this many iterations.
+export const MAX_TRIM_WORDS = 20;
 const FAIL = Symbol("loop");
 
 // `<ls listing> | while read [-r] NAME`: [1] the listing (checked as the list of a `for` loop), [2] the name.
@@ -214,7 +240,18 @@ export function expandLoop(command, ctx = {}, opts = {}) {
   let expanded = false;
   let pos = 0;
   let loops = 0;
+  let usesTrim = /\$\{\w+[%#]/.test(text);
+  const loopNames = new Set();
+  const assigned = new Set();
   const fail = () => { throw FAIL; };
+  // `name=$v` / `name=${v%pat}` in a loop body: an item { assign, src, op, pat }, or null for any other text.
+  const parseAssign = (t) => {
+    const a = ASSIGN.exec(t);
+    if (!a) return null;
+    const v = ASSIGN_VALUE.exec(a[2] ?? a[3]);
+    if (!v || (v[2] && !TRIM_PATTERN.test(v[3]))) return null;
+    return { assign: a[1], src: v[1] ?? v[4], op: v[2], pat: v[3] };
+  };
   // The directory the shell is in (null: unknown) and the directory `dir` names from it.
   let cwd = ctx.worktree ?? ctx.repo ?? ctx.state ?? null;
   const globOk = (w, at = cwd) => {
@@ -367,17 +404,40 @@ export function expandLoop(command, ctx = {}, opts = {}) {
         const rest = doSeg.text.slice(2).trim();
         if (rest) segs[pos] = { ...doSeg, text: rest }; else pos++;
         loops++;
+        if (assigned.has(m[1]) || neverFollow(m[1])) fail();
+        loopNames.add(m[1]);
         const body = parse(true);
+        const assigns = body.filter((b) => b.assign);
         if (ls) limitBody(m[1], body, cwdAtLoop);
-        else if (usedInList(body, m[1]) || cmdsOf(body).some((c) => new RegExp(`\\$\\(basename +"?\\$\\{?${m[1]}(?![A-Za-z0-9_])`).test(c))) {
-          // An inner list word or a `$(basename $d)` is filled from the loop's own word, so nothing in the body may set the variable again
-          // (`d=..`, `read d`, `printf -v d`, `${d:=x}`): every mention must be a plain `$d` or `${d}`.
-          const own = new RegExp(`\\$\\{${m[1]}\\}|\\$${m[1]}(?![A-Za-z0-9_])`, "g");
+        else if (usedInList(body, m[1]) || assigns.some((a) => a.src === m[1]) || cmdsOf(body).some((c) => new RegExp(`\\$\\(basename +"?\\$\\{?${m[1]}(?![A-Za-z0-9_])|\\$\\{${m[1]}[%#]`).test(c))) {
+          // An inner list word, a trim or a `$(basename $d)` is filled from the loop's own word, so nothing in the body may set the variable again
+          // (`d=..`, `read d`, `printf -v d`, `${d:=x}`): every mention must be a plain `$d`, `${d}` or a trim.
+          const own = new RegExp(`\\$\\{${m[1]}(?:[%#][^}]*)?\\}|\\$${m[1]}(?![A-Za-z0-9_])`, "g");
           if (cmdsOf(body).some((c) => new RegExp(`(?<![\\w-])${m[1]}(?![\\w])`).test(c.replace(own, "")))) fail();
+        } else if (cmdsOf(body).some((c) => misuses(c, m[1]))) fail(); // every loop: the body sets the variable again
+        // An assigned name is used only as `$name`, `${name}` or a trim, in this loop, and not after its `done`.
+        for (const a of assigns) {
+          if (cmdsOf(body).some((c) => misuses(c, a.assign))) fail();
+          if (segs.slice(pos).some((s) => new RegExp(`\\$\\{?[!#]?${a.assign}(?!\\w)|(?<![\\w-])${a.assign}\\+?=`).test(s.text))) fail();
         }
         items.push({ name: m[1], words, body, lsLine, cwd: cwdAtLoop });
         continue;
       }
+      const as = inLoop ? parseAssign(t) : null;
+      if (as) {
+        if (loopNames.has(as.assign) || assigned.has(as.assign) || neverFollow(as.assign)) fail();
+        // The assignment must always run (the command before it ends in `;` or a newline, not `&&`) and the name is not used earlier on the line.
+        const before = segs[pos - 1];
+        if (!before || (before.sep !== ";" && before.sep !== "\n")) fail();
+        if (segs.slice(0, pos).some((s) => new RegExp(`\\$\\{?[!#]?${as.assign}(?!\\w)|(?<![\\w-])${as.assign}\\+?=`).test(s.text))) fail();
+        assigned.add(as.assign);
+        usesTrim = true;
+        items.push(as);
+        pos++;
+        continue;
+      }
+      // An assignment of a trim that is not the plain form above (an uppercase name, a loop variable, text around it) is not written out.
+      if (inLoop && /^[A-Za-z_]\w*\+?=.*\$\{\w+[%#]/.test(t)) fail();
       items.push(command1(t, inLoop));
       pos++;
     }
@@ -386,11 +446,20 @@ export function expandLoop(command, ctx = {}, opts = {}) {
   };
   // The commands of the items with the loop variables in `vars` (innermost last) replaced. `product` is the number of
   // words the enclosing loops multiply to.
-  const emit = (items, vars, product) => items.flatMap((item) => {
+  const emit = (items, outer, product) => { const vars = [...outer]; return items.flatMap((item) => {
     if (item.arms) return item.arms.flatMap((arm) => emit(arm, vars, product));
+    // A body assignment binds its name for the commands after it; the line itself is left out.
+    if (item.assign) {
+      const v = vars.findLast((x) => x[0] === item.src);
+      if (!v || v[2] || /[*?]/.test(v[1])) fail();
+      const val = item.op ? trimValue(v[1], item.op, item.pat) : v[1];
+      if (!val || !BARE.test(val)) fail();
+      vars.push([item.assign, val, false]);
+      return [];
+    }
     if (!item.cmd) {
       const n = product * item.words.length;
-      if (n > MAX_LOOP_WORDS) fail();
+      if (n > (usesTrim ? MAX_TRIM_WORDS : MAX_LOOP_WORDS)) fail();
       // A list word that names an enclosing loop's variable gets that word, and must then be a bare word as any other.
       // Only a literal, non-glob word may be filled in: a glob stands for many names, an `ls` item for any name.
       const words = item.lsLine ? item.words : item.words.map((w) => {
@@ -418,9 +487,17 @@ export function expandLoop(command, ctx = {}, opts = {}) {
       if (/[*?]/.test(word) && quote !== "double") fail();
       return word;
     };
-    const line = item.cmd.replace(new RegExp(`${BASENAME_SUB.source}|\\$\\{(\\w+)\\}|\\$([A-Za-z_]\\w*)`, "g"), (...a) => {
+    const line = item.cmd.replace(new RegExp(`${BASENAME_SUB.source}|\\$\\{(\\w+)\\}|\\$([A-Za-z_]\\w*)|\\$\\{(\\w+)([%#])([^}]*)\\}`, "g"), (...a) => {
       const m = a[0];
       const at = a.at(-2);
+      if (a[7] !== undefined) {
+        const v = vars.findLast((x) => x[0] === a[7]);
+        if (!v) return m;
+        if (v[2] || /[*?]/.test(v[1]) || !TRIM_PATTERN.test(a[9]) || quoteAt(item.cmd, at) === "single") fail();
+        const val = trimValue(v[1], a[8], a[9]);
+        if (!val || !BARE.test(val)) fail();
+        return val;
+      }
       if (!m.startsWith("$(basename")) return refText(m, a[5], a[6], at);
       const name = a[1] ?? a[2] ?? a[3] ?? a[4];
       const v = vars.findLast((x) => x[0] === name);
@@ -431,9 +508,9 @@ export function expandLoop(command, ctx = {}, opts = {}) {
       if (!base || base === "." || base === ".." || !BARE.test(base)) fail();
       return base;
     });
-    if ([...bound.keys()].some((name) => new RegExp(`\\$\\{?${name}\\b`).test(line))) fail();
+    if ([...bound.keys()].some((name) => new RegExp(`\\$\\{?[!#]?${name}\\b`).test(line))) fail();
     return [line];
-  });
+  }); };
   try {
     const before = segs;
     segs = inlineFunctions(segs, fail);

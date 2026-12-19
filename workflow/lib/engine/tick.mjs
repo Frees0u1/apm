@@ -487,6 +487,7 @@ async function tickOnce(engine) {
   result.stopped = await step("closed-work", () => stopClosedWork(engine, snap, listRuns(engineState(engine))), []);
   // Closed issues: their agents and workspaces archived, their clean worktrees removed. Skipped while rate limited.
   result.cleaned = engine.cleanup && !rateLimited ? await step("closed-cleanup", () => cleanClosedIssues(engine, snap), []) : [];
+  result.cleanupDeferred = result.cleaned.deferred ?? 0;
   result.resumed = await step("resume", () => resumeSuspended(engine, snap, (run, backend) => createAgent(engine, run, backend), { rateLimited, skillsDrift: tickSkillsDrift }), []);
   // A quota-reconciled run that resumes also restores the Blocked label the engine set for it. Only issues in the
   // tick's snapshot are considered, and only the run that actually caused the label restores it.

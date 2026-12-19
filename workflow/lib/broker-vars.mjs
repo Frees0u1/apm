@@ -18,7 +18,7 @@ export const LOADER_ENV = new RegExp(`^(?:${[
 // Names the shell or a child program reads on their own (the working directory, the last argument, temp and module
 // paths, locale, special parameters, zsh's tied arrays): an assignment to one is never followed.
 const SPECIAL = /^(?:PWD|OLDPWD|_|NODE_.*|TMPDIR|TMP|TEMP|TERM|USER|LOGNAME|LANG|LC_.*|TZ|SHLVL|PS1|PS2|UID|EUID|PPID|RANDOM|SECONDS|LINENO|OPTIND|OPTARG|REPLY|NPM_.*|MAIL.*)$|^(?:path|cdpath|fpath|manpath|module_path|mailpath|watch|ifs)$/i;
-const neverFollow = (name) => LOADER_ENV.test(name) || PROGRAM_ENV.test(name) || SPECIAL.test(name);
+export const neverFollow = (name) => LOADER_ENV.test(name) || PROGRAM_ENV.test(name) || SPECIAL.test(name);
 
 // A shell word that sets or exports a name for what runs after it: no assignment on such a line is followed.
 const SHELL_SETTERS = /^(?:export|set|declare|typeset|readonly|local|unset|eval|source|\.)$/;

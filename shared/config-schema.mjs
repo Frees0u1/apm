@@ -152,6 +152,7 @@ export const SCHEMA = obj({
   notify: list(str(), { scope: "policy", default: [] }),
   engine: obj({
     intervalSeconds: int({ default: 30, min: 5 }),
+    cleanupArchivesPerTick: int({ default: 3, min: 1, doc: "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick" }),
     slowTickSeconds: int({ default: 60, min: 5, doc: "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board" }),
     startRetry: obj({
       count: int({ default: 2, min: 0, doc: "how many times the engine retries a worker start that failed on a connection error before the run fails and a stalled card opens; 0 turns the retry off" }),
