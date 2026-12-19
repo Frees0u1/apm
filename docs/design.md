@@ -1593,7 +1593,7 @@ Reference screenshots: [wide](design/brief-wide.png) and [phone](design/brief-ph
 
 ### 10.12 Activity projection (issue #1167)
 
-Status: **accepted** (PR #1178, with the recommended decisions of 10.12.6). Slice (a), the linear fold, is **built** (PR #1178). Slice (b), the projection of 10.12.2 to 10.12.5, is **not built**: [#1206](https://github.com/Frees0u1/apm/issues/1206) builds it. The board RPCs, `LineData` and `ReplayEvent` do not change. No view changes.
+Status: slice (a), the linear fold, is **built** (PR #1178). Slice (b), the projection, is **not designed yet**: [#1206](https://github.com/Frees0u1/apm/issues/1206) designs and builds it (10.12.2). The board RPCs, `LineData` and `ReplayEvent` do not change. No view changes.
 
 **Problem.** Each read of the line folds all of `runs/` and `events/` again. The engine writes more of both every day, so each read gets slower. On 2026-12-19 after 02:30Z, `apm.line.*` took 10 to 30 s and often timed out.
 
@@ -1622,7 +1622,7 @@ A CPU profile of the warm `--at` read (`node --cpu-prof`) gives the cost:
 
 The `--events` profile has the same shape (2.9 s of 3.3 s in `timelineOf`). So most of today's cost is a fold that is quadratic (runs × events), not the storage. The cold run also shows that reading 41 MB from disk on a busy host can cost many seconds.
 
-The projection must remove both costs:
+Two costs must go:
 
 1. **The quadratic fold (built, slice (a)).** `foldRuns` groups the `run` events by run in one pass (a `Map`), and `lineEvents` finds the run before each run of an issue in one sorted pass. On the same copy, the output of `--at`, `--events --since` and `--events` is byte for byte the same as before, and the CPU time fell:
 
@@ -1632,119 +1632,18 @@ The projection must remove both costs:
    | `engine line --events --since 2026-12-18T16:00:00Z` | 8.2 s | 0.9 s |
 
    These runs were on a host under heavy load, so the wall times (5 to 38 s) say more about the host than about the code. CPU time does not depend on the load. The fold does not stop the growth: the read stays linear in all of `runs/` and `events/`, which grow with throughput up to `state.keepDays`.
-2. **The source read.** The line reads a small projection that holds only what the line needs (about 1 % of the event lines and a few fields of each run record), not the 41 MB source.
+2. **The source read (slice (b), #1206).** The line reads a small projection that holds only what the line needs (about 1 % of the event lines and a few fields of each run record), not the 41 MB source.
 
-#### 10.12.2 File layout and format
+#### 10.12.2 The projection (slice (b), #1206)
 
-The projection lives in `line/` in the state directory. `state/files.mjs` is the only code that knows these names, as for every other state file.
+The first draft of the projection design (the file layout, the write path, the rebuild rules and the readers, at commit 804718fd of PR #1178) got 14 reviewer findings. Most of them come from its write model: each process writes the projection at the time of its own write, before the source. The maintainer moved the projection design to [#1206](https://github.com/Frees0u1/apm/issues/1206) (decision C on PR #1178). #1206 chooses the write model, answers the 14 findings and then builds the projection. These parts of the first draft stay valid input for #1206:
 
-| File | Content |
-| --- | --- |
-| `line/meta.json` | `{ v, at, through }`. `v` is the projection version (`LINE_VERSION` in code, 1 at first). `at` is the time of the last full rebuild. `through` is the last closed day that a rebuild wrote. A full rebuild writes this file last. |
-| `line/<YYYY-MM-DD>.jsonl` | The deltas written on that UTC day (the day of the write time, as for `events/`). Append-only for today. One JSON object on each line. |
+- **Stats.** A projection holds run facts, not totals for each day, because a PR's delivery numbers need all of its runs, which can span days.
+- **Reads stay read-only.** A reader never writes. Without a valid projection it folds the source with the linear fold above.
+- **The board (contract for #1169).** `apm.line.at` and `apm.line.events` keep their schemas (`shared/agents-line.ts`). The board server folds the projection in its own process, and after each tick that changed it, it sends `apm.line.changed { repo, at }`. The Agents tab reads on that push and does not poll.
 
-Each delta has `k` (its kind) and `at`:
+#### 10.12.3 Decisions on PR #1178
 
-| `k` | Fields | Written when |
-| --- | --- | --- |
-| `run` | `run`, `to`, `role`, `issue`, `pr` | A `run` transition event is appended |
-| `rec` | `run`, `role`, `phase`, `issue`, `pr`, `provider`, `model`, `profile`, `agent` (`backend.agentId`), `status` and `findings` (the report's status and number of findings), `state`, `times` | A run record is created, or a record update changes one of these fields other than `state` and `times` (in practice: create, agent start, report) |
-| `merged` | `issue`, `pr`, `title` | A `merged` event is appended |
-| `closed` | `issue`, `pr`, `title` | An `issue.closed` event is appended |
-| `quota` | `run`, `pool`, `wait` (true for `run.suspended`, false for `run.resumed`) | One of those events is appended |
-| `hold` | `id`, `issue`, `pr`, `paused`, `reason` | The config store appends `runtime.add` of kind `hold` |
-| `unhold` | `id` | The config store appends `runtime.remove` of kind `hold` |
-
-**The day header.** The first write that creates a day file writes a `rec` line first for each run in `runs/active.json` (the live and unrouted runs, at most a few dozen). Today's file is never pruned, so it always holds the facts of every live run. The prune can remove an old day file and no live run loses its facts. Two processes that create the file at the same time both write the header. The fold below makes the copy harmless.
-
-**The fold is idempotent.** The reader folds the deltas by key: a `run` delta by `run`, `at` and `to`; a `rec` by `run`, and the newest `at` wins; `merged` by `pr` and `at`; `closed` by `issue` and `at`; `quota` by `run`, `at` and `wait`; `hold` and `unhold` by `id` and `at`. A delta that is written two times folds to the same result as one delta. The crash rules and the rebuild depend on this.
-
-**Sizes.** The estimate below is from the baseline. The implementation measures it.
-
-| | Lines | Size |
-| --- | --- | --- |
-| `run` deltas, 14 days | 22,310 | about 2.7 MB (about 120 B each) |
-| `rec` deltas, 14 days | about 3 for each run, so about 9,300 | about 3.3 MB (about 350 B each) |
-| other deltas | less than 1,000 | less than 0.2 MB |
-| **Total, 14 days** | | **about 6 MB, against 41 MB of source** |
-| One busy day (3,600 transitions, 380 runs) | | about 0.85 MB |
-
-The daily prune removes the day files before the first kept day, so the projection holds at most `state.keepDays` day files: about 26 MB at 30 days if every day is as busy as the busiest day so far.
-
-#### 10.12.3 Update points in the write path
-
-The engine updates the projection in the same call as the source write. No other process and no background job writes it.
-
-| Source write | Where | Projection write |
-| --- | --- | --- |
-| An event append (files) | `appendEventLine` in `store.mjs`. Every event goes through it, also the config store's `runtime.*` lines and `ops.mjs` and `control.mjs`, which call `appendEvent` directly. | The deltas of the event, appended to `line/<day>.jsonl` |
-| An event append (memory) | `append` in `state/memory.mjs` | The same deltas, in memory |
-| A run record create or update | `runs.create` and `runs.update` in `state/common.mjs`, under the run lock. They have the old and the new record, so they compare the `rec` fields without an extra read. | A `rec` delta when the fields differ |
-
-One pure module, `engine/line-projection.mjs`, turns an event or a record into its deltas and folds deltas into run facts. It imports no `fs`. The backends give two new primitives, `lineAppend(day, lines)` and `lineRead()`, so the two backends cannot differ in what they write.
-
-Cost of each write: one extra `appendFileSync` of about 120 B for a `run` transition, and one append of about 350 B for a `rec`. An event of a kind that the line does not read (most of the log) writes no delta. The first write of a day also reads `runs/active.json` for the header. No write reads a day file.
-
-**Crash safety.** The projection write comes **before** the source write, in the same call:
-
-- A crash between the two leaves a delta that has no source. The next write of the same run gives a newer delta, so the folded state agrees with the source again (the newest transition at or before `t` wins). A `rec` without its record is written again by the next update of that record, with the same fields. A `merged` or `closed` delta without its event names a merge or a close that GitHub already did.
-- The other order would leave a source write with no delta. A run would then stay `running` on the line until something rebuilds the projection.
-- The daily rebuild of the closed days (10.12.4) removes any such delta from that day.
-
-An event append takes no lock today (one `write(2)` on an `O_APPEND` file). The delta append works in the same way, so this design adds no lock to the event path. The `rec` append happens under the run lock that the record write already holds.
-
-#### 10.12.4 Rebuild and version rules
-
-The rebuild reads `events/` and the run records and writes the deltas that the incremental writes would have written.
-
-| Trigger | What it rebuilds |
-| --- | --- |
-| `line/meta.json` is missing, or its `v` is not `LINE_VERSION` (first start after an upgrade, or a deleted projection) | Everything: the tick step `line` rebuilds at its next run. That step runs after `migrate-events` and before `retention`, never in a dry run. With a valid `meta.json` the step reads one small file and does nothing else. |
-| A new UTC day (the same once-a-day gate as `retention`) | The closed days after `through`, normally only yesterday. This removes crash leftovers and duplicates from those days. |
-| `apm-flow engine projection rebuild` | Everything, on request (maintainer, or a fix after a bug). |
-
-What a rebuild writes for one day:
-
-- the `run`, `merged`, `closed`, `quota`, `hold` and `unhold` deltas of that day's events, the same as the incremental writes;
-- one `rec` for each run that has a delta on that day, from the record as it is now. The source keeps only the current record, not each version of it. A rebuild therefore cannot write the older `rec` lines again. The fold keeps only the newest `rec` of a run, so the result is the same. The line reads a run's facts without regard to `t` already: the report shows only from its report time.
-- for today's file only, the day header.
-
-So "a rebuild equals the incremental writes" means that the two folds are equal, not the bytes of the files. The test compares the folds.
-
-How a rebuild writes:
-
-1. For each **closed day** (before today), it writes the day file to a temporary file and renames it over the old file. No writer appends to a closed day, so nothing is lost.
-2. For **today**, it **appends** the deltas from the source to today's file. It does not replace the file, because writers append to it at the same time. The idempotent fold makes the copies harmless. The next daily rebuild writes today's file again without them.
-3. It writes `line/meta.json` last. A crash before this step leaves the old `v`, or no file, and the next tick rebuilds again.
-
-The full rebuild reads all of the source once: on the baseline, about 1 to 2 s, once after an upgrade. The daily rebuild reads one day of events and the records of the runs that those events name. The daily prune reads every run record already.
-
-`LINE_VERSION` changes when the delta format or the fold changes. The state layout version (`state.json`) does not change: an older binary ignores `line/`, and a newer one rebuilds it.
-
-**The reader never writes.** `readOnlyState(dir)` keeps its contract: the directory is byte for byte the same after a read. When `meta.json` is missing or has another `v`, the reader folds the source as today (with the linear fold of 10.12.1), and the next tick rebuilds the projection.
-
-**Retention.** The daily prune removes `line/<day>.jsonl` before the first kept day, under the same `events.lock` that removes the event day files. The day header keeps the facts of a live run that is older than `state.keepDays`.
-
-#### 10.12.5 What reads the projection
-
-| Reader | Today | With the projection |
-| --- | --- | --- |
-| `lineAt`, `lineEvents` (`history.mjs`) | Fold all of `events/` and every run record | Fold all of `line/` (bounded by retention) into the same run facts, then the same line code. The output is the same as today's (test on the history fixtures). |
-| `lineEvents --since <day>` | The same full fold | The same full fold of `line/`. A read of only the days from `since` would change `bind` and `handover`, which look at earlier runs of the issue. The full projection is small enough. |
-| `apm-flow stats`, delivery history | `listRuns` of every run record, and the `merged` events | The `rec` facts and the `merged` deltas of the window and the window before it. A delivery number needs all runs of a PR, which can span days, so the day files hold run facts and no pre-computed totals for each day. |
-
-The line still reads `snapshot.json` for the titles and the open issues. `range` comes from the `line/` day files.
-
-Expected result on the baseline copy: under 0.5 s for `engine line --at` and `--events --since` (about 0.15 s of it is the CLI process start). The implementation measures and reports the numbers.
-
-**The board (contract for #1169).** `apm.line.at` and `apm.line.events` keep their schemas (`shared/agents-line.ts`). #1169 moves the read into the board server process: it folds `line/` itself and keeps the folded run facts in memory, keyed by `meta.json` and the size of today's file. Then a read only appends the new bytes of today's file to the fold. For a live view, the board server sends `apm.line.changed { repo, at }` after each tick that changed the size of today's file. The Agents tab reads `apm.line.at` once for each such push and does not poll. A replay reads on a scrub only, as today (10.5).
-
-#### 10.12.6 Decisions (accepted on PR #1178)
-
-The maintainer accepted the draft with these recommendations.
-
-1. **Write order:** the projection before the source (10.12.3), because a missing delta can keep a run `running` on the line for up to a day, and an extra delta corrects itself at the next write.
-2. **Stats:** the day files hold run facts, not daily totals (10.12.5), because a total for one day is wrong when a PR's runs span days. This departs from the issue's words "summaries for each day".
-3. **Size and split.** The design is more than one Size M PR, so it is split:
-   - (a) The linear fold of 10.12.1 (Size S): built in PR #1178. It adds no file to the state directory.
-   - (b) The projection: `line-projection.mjs`, the write hooks, the tick step and `engine projection rebuild`, the prune, `history.mjs` and stats on the projection, with the rebuild-equals-incremental test and the benchmark (Size M): [#1206](https://github.com/Frees0u1/apm/issues/1206).
+1. **Split.** The work is split. (a) The linear fold of 10.12.1 (Size S) is built in PR #1178 and adds no file to the state directory. (b) The projection is [#1206](https://github.com/Frees0u1/apm/issues/1206).
+2. **Stats.** A projection holds run facts, not totals for each day (10.12.2). This departs from the issue's words "summaries for each day".
+3. **The write model.** It is open. The first draft wrote the projection in each process, before the source. The reviewers' 14 findings on that model go to #1206, which decides the model (decision C).
