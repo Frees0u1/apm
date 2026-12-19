@@ -25,3 +25,7 @@ Only the abstracts and pages cited above were read; the quotes are from them.
 ## What stays provider-specific
 
 The hook relies on Claude Code's PreToolUse hooks, and on subagent tool calls carrying an `agent_id` so that implementers in the same session are not blocked. Codex and other providers get the envelope, the routing table and the reminders, which need no provider support.
+
+## Related research
+
+[How APM can learn from delivery failures](delivery-quality.md) proposes a separate process for diagnosis, experiments and recovery.
