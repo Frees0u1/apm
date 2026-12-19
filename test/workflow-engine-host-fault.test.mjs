@@ -135,9 +135,50 @@ test("engine.transportFault sets the count and the window", (t) => {
 });
 
 test("only a run that failed to start on a connection error carries the cause", () => {
-  const failed = (error) => ({ state: "failed", startRetries: [{ at: 1, error }] });
-  assert.equal(stallCauseOf(failed("Transport closed (code 1006)")), "paseo-transport");
-  assert.equal(isTransportStartFailure(failed("model not found")), false);
+  const failed = { state: "failed", startRetries: [{ at: 1, error: "Transport closed (code 1006)" }], startFailedOn: "transport" };
+  assert.equal(stallCauseOf(failed), "paseo-transport");
+  assert.equal(isTransportStartFailure({ state: "failed", startRetries: [{ at: 1, error: "model not found" }] }), false);
   assert.equal(stallCauseOf({ state: "failed" }), null);
-  assert.equal(stallCauseOf({ state: "lost", startRetries: [{ error: "Transport closed (code 1006)" }] }), null);
+  assert.equal(stallCauseOf({ ...failed, state: "lost" }), null);
+});
+
+test("a wait answer keeps the fact, and the card comes back after the window", (t) => {
+  const s = setup(t);
+  for (const n of [1, 2, 3]) s.fail(n);
+  s.tickOnce();
+  const [card] = decisions.openDecisions(s.dir);
+  decisions.decide(s.dir, card.id, "wait", { by: "alice", now: T0 });
+  applyDecision(s.engine, decisions.readDecision(s.dir, card.id), { authorized: true, now: T0 });
+  s.advance(9 * MIN);
+  s.tickOnce();
+  assert.deepEqual(s.open(), [], "quiet inside the window");
+  s.advance(2 * MIN);
+  s.tickOnce();
+  assert.deepEqual(s.open(), [["host-fault", "host-fault:paseo-transport"]], "held work has a card again");
+});
+
+test("a held stall is retried once by a clear: when it fails again, its own card opens", (t) => {
+  const s = setup(t);
+  for (const n of [1, 2, 3]) s.fail(n);
+  s.tickOnce();
+  s.advance(MIN);
+  noteGoodStart(s.engine, s.engine.now());
+  s.tickOnce();
+  assert.equal(s.engine.queued.length, 3);
+  s.advance(MIN);
+  for (const n of [1, 2, 3]) s.fail(n);
+  s.tickOnce();
+  assert.equal(hostFaultActive(s.engine.state), true, "the retried starts failed again: a new fact");
+  s.advance(MIN);
+  noteGoodStart(s.engine, s.engine.now());
+  s.tickOnce();
+  assert.equal(s.engine.queued.length, 3, "no second automatic retry");
+  assert.equal(readStalls(s.engine.state).length, 3);
+  assert.deepEqual(s.open().map((d) => d[0]), ["stalled", "stalled", "stalled"], "each stall now has its own card");
+});
+
+test("an old connection error does not give a later failure of another kind the cause", () => {
+  const run = { state: "failed", startRetries: [{ at: 1, error: "Transport closed (code 1006)" }], note: "start failed: build error" };
+  assert.equal(stallCauseOf(run), null, "no mark: launch.mjs set none");
+  assert.equal(stallCauseOf({ ...run, startFailedOn: "transport" }), "paseo-transport");
 });

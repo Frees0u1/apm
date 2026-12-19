@@ -32,7 +32,7 @@ import { recoveryProviderStatus } from "./recovery.mjs";
 import { readReview, retryReviewers, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
 import { ACTIVE_STATES, listRuns, OPEN_STATES, readRun, updateRun } from "./runs.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
-import { clearHostFault, hostFaultActive, TRANSPORT_FAULT } from "./host-health.mjs";
+import { clearHostFault, deferHostFault, hostFaultActive, TRANSPORT_FAULT } from "./host-health.mjs";
 import { readQueue } from "./store.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 import { requestWork } from "./work.mjs";
@@ -315,10 +315,13 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   }
   // The Paseo connection fault: `retry` is the maintainer's (they reloaded the plugin by hand); the engine reloads nothing.
   if (d.kind === "host-fault") {
-    if (opt !== "retry") return done(opt);
+    if (opt !== "retry") {
+      deferHostFault(engine, now);
+      return done(opt);
+    }
     if (!authorized) return reject();
     markApplied(stateOf(dir), d.id, "retry", now);
-    return clearHostFault(engine, `decision ${d.id} answered retry by ${by}`, now);
+    return clearHostFault(engine, `decision ${d.id} answered retry by ${by}`, now, { force: true });
   }
   // A weekly quota ask: `pause` stops new runs on the provider until the reset (a maintainer's pause), `continue` nothing.
   if (d.kind === "quota") {

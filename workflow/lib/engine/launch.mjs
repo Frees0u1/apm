@@ -40,7 +40,7 @@ export function startFailure(engine, run, error, at, { created = false } = {}) {
   if (created) {
     return updateRun(engineState(engine), run.run, { startRetries: tries, retryAt: at + delay, startSettling: true, note: `waiting: confirming that no agent was created after: ${message}` }, at);
   }
-  const failed = transition(engineState(engine), run.run, "failed", { startRetries: tries, retryAt: null, note: startFailedNote(tries) }, at);
+  const failed = transition(engineState(engine), run.run, "failed", { startRetries: tries, retryAt: null, startFailedOn: "transport", note: startFailedNote(tries) }, at);
   noteTransportStartFailure(engine, failed, at);
   return failed;
 }
@@ -49,7 +49,7 @@ const startFailedNote = (tries) => (tries.length === 1 ? `start failed: ${tries[
 
 // Reconcile found no agent under a settling run's label after the host answered: the last create did not succeed.
 export function failSettled(engine, run, at) {
-  const failed = transition(engineState(engine), run.run, "failed", { retryAt: null, startSettling: false, note: startFailedNote(run.startRetries ?? []) }, at);
+  const failed = transition(engineState(engine), run.run, "failed", { retryAt: null, startSettling: false, startFailedOn: "transport", note: startFailedNote(run.startRetries ?? []) }, at);
   noteTransportStartFailure(engine, failed, at);
   return failed;
 }

@@ -7,7 +7,6 @@
 // asks the maintainer to do it.
 //
 //   state.doc("host-health")  { v: 1, failures: [{ run, at }], lastGoodStart, facts: { "paseo-transport": { since, runs, decision } } }
-import { isTransportError } from "../../../shared/transport.mjs";
 import { dismissDecisions, requestDecision } from "./decisions.mjs";
 import { engineState } from "./state/index.mjs";
 import { readStalls } from "./stalls.mjs";
@@ -24,9 +23,10 @@ export function transportFaultConfig(engine) {
   return { failures: Number.isInteger(c.failures) && c.failures >= 1 ? c.failures : 3, windowMinutes: Number.isInteger(c.windowMinutes) && c.windowMinutes >= 1 ? c.windowMinutes : 10 };
 }
 
-// A run that failed to start because the connection to Paseo failed on its last try.
-export const isTransportStartFailure = (run) =>
-  run?.state === "failed" && Array.isArray(run.startRetries) && run.startRetries.length > 0 && isTransportError(run.startRetries.at(-1).error);
+// A run that failed to start because the connection to Paseo failed on its last try. launch.mjs marks it
+// (`startFailedOn`) where it notes the failure: an old connection error in `startRetries` does not count when a later
+// error of another kind ended the run.
+export const isTransportStartFailure = (run) => run?.state === "failed" && run.startFailedOn === "transport";
 
 // The cause a stall of `run` carries: the fault's name when the run failed at start on the connection, else null.
 export const stallCauseOf = (run) => (isTransportStartFailure(run) ? TRANSPORT_FAULT : null);
@@ -56,22 +56,37 @@ export function noteGoodStart(engine, now = engine.now()) {
 // The stalls the fact holds back.
 const heldStalls = (state) => readStalls(state).filter((s) => s.cause === TRANSPORT_FAULT);
 
+const RETRIED_KEEP = 100;
+
 // Clears the fact, dismisses its card and retries each held stall once. Returns the jobs the retries queue.
-export function clearHostFault(engine, why, now = engine.now()) {
+// A stall that an earlier clear already retried is not retried again by itself (`retried`): it failed again, so with the
+// fact gone its own card opens. This ends a loop of fault, good start and retry. `force` (the maintainer's answer) retries all.
+export function clearHostFault(engine, why, now = engine.now(), { force = false } = {}) {
   const state = engineState(engine);
-  const fact = readHealth(state).facts[TRANSPORT_FAULT];
+  const { facts: { [TRANSPORT_FAULT]: fact }, retried = [] } = readHealth(state);
   if (!fact) return [];
+  const retry = heldStalls(state).filter((s) => force || !retried.includes(s.key));
   state.doc("host-health").update((doc) => {
     const { [TRANSPORT_FAULT]: _gone, ...facts } = doc.facts;
-    return { ...doc, failures: [], facts };
+    return { ...doc, failures: [], facts, retried: [...new Set([...(doc.retried ?? []), ...retry.map((s) => s.key)])].slice(-RETRIED_KEEP) };
   });
   state.events.append({ kind: "host.fault.cleared", key: TRANSPORT_FAULT, since: fact.since, why }, now);
   dismissDecisions(state, (d) => d.kind === "host-fault" && d.key === faultKey(fact), "the Paseo connection recovered", now);
   const jobs = [];
-  for (const s of heldStalls(state)) {
+  for (const s of retry) {
     jobs.push(...retryStall(engine, s, { by: "engine", key: `host-fault:${fact.since}:${s.key}`, cause: `host-fault:${fact.since}`, why: "the Paseo connection recovered", now }));
   }
   return jobs;
+}
+
+// The `wait` answer: the fact stays, and the card comes back after the window, so held work is never left with no card.
+export function deferHostFault(engine, now = engine.now()) {
+  const { windowMinutes } = transportFaultConfig(engine);
+  engineState(engine).doc("host-health").update((doc) => {
+    const fact = doc?.facts?.[TRANSPORT_FAULT];
+    if (!fact) return undefined;
+    return { ...doc, facts: { ...doc.facts, [TRANSPORT_FAULT]: { ...fact, decision: null, quietUntil: iso(now + windowMinutes * 60000) } } };
+  });
 }
 
 const faultKey = (fact) => `host-fault:${TRANSPORT_FAULT}@${fact.since}`;
@@ -83,7 +98,7 @@ function faultDecision(engine, fact, now) {
     question: `${fact.runs.length} worker starts failed on a Paseo connection error since ${fact.since}. Reloading the plugin (\`paseo plugin reload apm\`) usually repairs this. Reload only when no implementer is active, or after \`apm-flow engine quiesce --wait\` completes. The engine never reloads the plugin itself.`,
     options: [
       { id: "retry", label: "Reloaded: retry the held starts", maintainerOnly: true, effect: "clears the Paseo connection fault and runs each held start again once; the engine does not reload the plugin" },
-      { id: "wait", label: "Wait", effect: "keeps the fault until the first start that works clears it" },
+      { id: "wait", label: "Wait", effect: `keeps the fault until the first start that works clears it; this card comes back after ${transportFaultConfig(engine).windowMinutes} minutes if the fault still stands` },
     ],
     context: { cause: TRANSPORT_FAULT, since: fact.since },
   }, now).decision;
@@ -101,7 +116,7 @@ export function evaluateHostHealth(engine, now = engine.now(), { enqueue = null 
       if (jobs.length) enqueue?.(jobs);
       return [];
     }
-    if (fact.decision) return [];
+    if (fact.decision || (fact.quietUntil && now < Date.parse(fact.quietUntil))) return [];
     const d = faultDecision(engine, fact, now);
     state.doc("host-health").update((cur) => ({ ...cur, facts: { ...cur.facts, [TRANSPORT_FAULT]: { ...fact, decision: d.id } } }));
     return [d.id];
