@@ -27,21 +27,33 @@ export const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|a
 const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && Boolean(ctx.binExists?.(path.join(ctx.worktree, "node_modules", ".bin", name)));
 function localProgram(words, ctx) {
   const name = path.basename(words[0]);
+  // `chmod` with a plain mode only (`+x`, `-x`, `u+x`, three or four octal digits with no special bit), no option, and files.
+  if (name === "chmod") return words[0] === "chmod" && /^(?:[+-]x|u\+x|[0-7]{3}|0[0-7]{3})$/.test(words[1] || "") && words.length > 2 && !words.slice(2).some((w) => w.startsWith("-")) ? words : null;
   if (name === "npm" && words[1] === "pkg" && /^(?:get|set|delete|fix)$/.test(words[2] || "")) return words.slice(2);
   let rest = name === "npx" ? words.slice(1) : name === "npm" && words[1] === "exec" ? words.slice(2) : null;
   if (!rest) return NOT_LOCAL.test(name) ? null : words;
   while (/^(?:--no-install|--no|--offline|--)$/.test(rest[0] || "")) rest = rest.slice(1);
   return rest.length && !NOT_LOCAL.test(rest[0]) && localBin(rest[0], ctx) ? rest : null;
 }
-// An interpreter's script that lies in a kit read path (ctx.kit: the provider's user skills, which the agent may read):
-// a skill's own tool, such as `node ~/.claude/skills/<skill>/scripts/check.mjs`. Only the script position counts:
-// a kit path given to any other program (`rm`, `cp` as a target) is still outside the worktree.
+// An interpreter's script that lies in a skills directory: a skill's own tool, such as
+// `node ~/.claude/skills/<skill>/scripts/check.mjs`. The directories are the kit's skills directories (ctx.kit) and the
+// built-in skills directories (ctx.readable entries with `checked`), whatever provider runs: one skill may be linked into
+// another provider's directory. The path has no `..` and, by ctx.realpath (without it nothing passes), its real path
+// lies in the real path of one of those directories, so a link that leaves them is no skill script. Only the script
+// position counts: a skills path given to any other program (`rm`, `cp` as a target) is still outside the worktree.
 const INTERPRETER = /^(?:node|python3?)$/;
 const kitScript = (w, ctx) => {
-  if (expands(w) || !/\.(?:m?js|cjs|py)$/.test(w)) return false;
+  if (expands(w) || !/\.(?:m?js|cjs|py)$/.test(w) || w.split("/").includes("..") || !ctx.realpath) return false;
   const p = w === "~" || w.startsWith("~/") ? (ctx.home ? path.join(ctx.home, w.slice(1)) : null) : w.includes("~") ? null : path.resolve(ctx.worktree, w);
   // A skills directory only: the kit's own package (also a kit read path) holds apm-flow and its scripts, judged elsewhere.
-  return !!p && p.split(path.sep).includes("skills") && (ctx.kit || []).some((d) => inside(p, d));
+  if (!p || !p.split(path.sep).includes("skills")) return false;
+  const dirs = [...(ctx.kit || []), ...(ctx.readable || []).filter((r) => r.checked).map((r) => r.dirs[0])];
+  if (!dirs.some((d) => inside(p, d))) return false;
+  const real = ctx.realpath(p);
+  return !!real && real.split(path.sep).includes("skills") && dirs.some((d) => {
+    const root = ctx.realpath(d);
+    return !!root && inside(real, root);
+  });
 };
 // A word that is the argument of an interpreter's `-c`/`-e`, or the program of `awk`/`jq`, is code, not a path: the
 // whole-line text scan reads it.

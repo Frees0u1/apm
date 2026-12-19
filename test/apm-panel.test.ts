@@ -7,7 +7,7 @@ import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
-  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -534,16 +534,6 @@ test("merge queue: order, header summary and row line", () => {
   assert.deepEqual(queueOrder(q).map((e) => e.pr), [1, 2, 3]);
   // No position (a v1 record): the PR number.
   assert.deepEqual(queueOrder(queue([entry({ pr: 9 }), entry({ pr: 4 })])).map((e) => e.pr), [4, 9]);
-  assert.deepEqual(queueSummary(q), { merging: 1, waiting: 2 });
-  assert.equal(queueSummaryText(queueSummary(q)), "merging #1 · 2 waiting");
-  assert.equal(queueSummaryText(queueSummary(queue([entry({ stage: "next" })]))), "none merging · 1 waiting");
-  assert.equal(queueSummaryText(queueSummary(queue([]))), "none merging · 0 waiting");
-  assert.equal(queueRowLine(q, 1, NOW), "#1 · merging");
-  assert.equal(queueRowLine(q, 2, NOW), "#2 · next");
-  assert.match(queueRowLine(q, 3, NOW) ?? "", /^#3 · backing off · attempt 2 of 5 · until \d\d:\d\d$/);
-  assert.equal(queueRowLine(queue([entry({ pr: 5, stage: "syncing", position: 1, step: { n: 2, of: 3, doing: "waiting for CI on abc1234" } })]), 5, NOW), "#1 · waiting for CI");
-  assert.equal(queueRowLine(q, 99, NOW), null, "a PR not in the queue shows no state");
-  assert.equal(queueRowLine(null, 1, NOW), null);
 });
 
 test("merge queue: hold stages in an old record's prs are not queued; no position is not invented", () => {
@@ -552,9 +542,7 @@ test("merge queue: hold stages in an old record's prs are not queued; no positio
     entry({ pr: 4, stage: "stale-approval" }), entry({ pr: 5, stage: "held" }), entry({ pr: 6, stage: "next" }),
   ]);
   assert.deepEqual(queueOrder(q).map((e) => e.pr), [1, 5, 6], "only the queue's own stages are listed");
-  assert.deepEqual(queueSummary(q), { merging: 1, waiting: 1 }, "a held or hold-only PR is not waiting to merge");
-  assert.equal(queueRowLine(q, 6, NOW), "next", "no position in the record: the state alone");
-  for (const pr of [2, 3, 4, 5]) assert.equal(queueRowLine(q, pr, NOW), null);
+  assert.equal(queueOrder(q).find((e) => e.pr === 6)?.position, undefined, "no position in the record: none is invented");
 });
 
 test("merge queue: the schema reads v2 entries and older payloads", () => {
@@ -562,7 +550,7 @@ test("merge queue: the schema reads v2 entries and older payloads", () => {
   assert.equal(v2.prs[0]?.position, 1);
   const v1 = mergeQueueSchema.parse({ snapshotAt: null, prs: [entry()] });
   assert.equal(v1.prs[0]?.position, undefined);
-  assert.deepEqual(queueSummary(v1), { merging: null, waiting: 1 });
+  assert.deepEqual(queueOrder(v1).map((e) => e.pr), [7]);
 });
 
 test("merge queue: the row meta shows head against approved head, a stale approval, attempts out of 5 and partial", () => {

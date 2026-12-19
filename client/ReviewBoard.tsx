@@ -18,7 +18,7 @@ import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { PrAgents, usePrAgents } from "./Stats";
 import { age, approvalConfirmation, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
-import { MergeSummaries, useMergeQueueView } from "./MergeQueueView";
+import { MergeQueuePanel } from "./MergeQueuePanel";
 import { progressDetail, progressParts } from "../shared/progress";
 import { stateFamily } from "./tint";
 import { optical, radius, space, type } from "./tokens";
@@ -26,7 +26,7 @@ import { usePrs, FocusPrContext, ReposContext, OpenNeedsContext, HighlightContex
 import { NO_PRS, NO_SUPERVISORS, Multiline } from "./TaskBoard";
 import { useTone, ToneScope, refOf, ManualBadge } from "./Board";
 
-/* ---------- Reviews: a list in sections, one row per PR, and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
+/* ---------- For you: a list in sections, one row per PR, and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
 
 // The maintainer can act on it: any design review, and code reviews except their own PRs in a repository that does not approve them with a comment.
 const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || !!pr.selfApprove);
@@ -49,15 +49,14 @@ export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; op
   // Keep the last copy seen (adjusted during render, as the list changes).
   if (listed && sel && listed !== sel.snapshot) setSel({ key: sel.key, snapshot: listed });
   // A focus request (Review on a Tasks card) opens its PR as soon as the list has it, then is consumed so coming
-  // back to Reviews later does not open it again.
+  // back to For you later does not open it again.
   const target = focusPr ? prs.find((p) => keyOf(p) === focusPr.key) ?? null : null;
   if (target && sel?.key !== keyOf(target)) setSel({ key: keyOf(target), snapshot: target });
   useEffect(() => {
     if (target) consume();
   }, [target, consume]);
   const repos = useContext(ReposContext);
-  const mq = useMergeQueueView(repos, prs.filter((p) => p.column === "merge"));
-  const sections = reviewSections(prs).map((s) => (s.key === "merging" ? { ...s, items: mq.order(s.items) } : s));
+  const sections = reviewSections(prs);
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   // Needs you: one source per repository, from the same cached feeds as Tasks. The engine chip scrolls to it.
   const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, error: e?.inboxError ?? null }; });
@@ -78,7 +77,7 @@ export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; op
     body = (
       <>
         {compact ? null : <ReviewHeader />}
-        {sections.map((s) => <ReviewSection key={s.key} title={s.title} items={s.items} onOpen={open} openAgent={openAgent} queueLines={s.key === "merging" ? mq.lines : undefined} summaries={s.key === "merging" ? mq.summaries : undefined} />)}
+        {sections.map((s) => <ReviewSection key={s.key} title={s.title} items={s.items} onOpen={open} openAgent={openAgent} />)}
       </>
     );
   }
@@ -93,6 +92,7 @@ export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; op
           <NeedsYou sources={sources} openAgent={openAgent} canOpenReview={(repo, n) => !!prOf(repo, n)} onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }} />
         </View>
         {body}
+        {sources[0] ? <MergeQueuePanel repo={sources[0].repo} inbox={sources[0].inbox} error={sources[0].error} /> : null}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
     </AgentsProvider>
@@ -120,7 +120,7 @@ function ReviewHeader() {
 // A section folds on `glide` (opacity and a small slide, no height animation); its header names it with a count.
 type ReviewPr = Pr & { verifying?: boolean };
 
-function ReviewSection({ title, items, onOpen, openAgent, queueLines, summaries }: { title: string; items: ReviewPr[]; onOpen(pr: ReviewPr): void; openAgent?: (agentId: string) => void; queueLines?: ReadonlyMap<string, string>; summaries?: { repo: string; text: string }[] }) {
+function ReviewSection({ title, items, onOpen, openAgent }: { title: string; items: ReviewPr[]; onOpen(pr: ReviewPr): void; openAgent?: (agentId: string) => void }) {
   const { c, reduceMotion } = useUi();
   const [open, setOpen] = useState(true);
   const enter = useEnter(open, { reduceMotion });
@@ -141,11 +141,10 @@ function ReviewSection({ title, items, onOpen, openAgent, queueLines, summaries 
         <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{title}</Text>
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{items.length}</Text>
       </Press>
-      {summaries ? <MergeSummaries summaries={summaries} /> : null}
       </View>
       {enter.mounted ? (
         <Animated.View style={enter.style}>
-          {items.map((pr) => <ReviewRow key={keyOf(pr)} pr={pr} onOpen={() => onOpen(pr)} openAgent={openAgent} queueLine={queueLines?.get(keyOf(pr))} />)}
+          {items.map((pr) => <ReviewRow key={keyOf(pr)} pr={pr} onOpen={() => onOpen(pr)} openAgent={openAgent} />)}
         </Animated.View>
       ) : null}
     </View>
@@ -154,12 +153,12 @@ function ReviewSection({ title, items, onOpen, openAgent, queueLines, summaries 
 
 // One PR: state icon, #n and title, agent, checks, verifier, age and one action. Pressing the title opens the review sheet.
 // A blocked PR takes the Blocked state's colors, whatever section it sits in.
-function ReviewRow({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void; queueLine?: string | null }) {
+function ReviewRow({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void }) {
   const toneFor = useTone();
-  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><ReviewRowBody pr={pr} onOpen={onOpen} openAgent={openAgent} queueLine={queueLine} /></ToneScope>;
+  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><ReviewRowBody pr={pr} onOpen={onOpen} openAgent={openAgent} /></ToneScope>;
 }
 
-function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void; queueLine?: string | null }) {
+function ReviewRowBody({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void }) {
   const { c, compact, multi, reduceMotion } = useUi();
   const enter = useEnter(true, { appear: true, reduceMotion });
   const highlight = useContext(HighlightContext);
@@ -167,11 +166,10 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
   const ref = refOf(pr, multi);
   const stage = stageOf(pr);
   const acting = canActOn(pr);
-  const agentOpen = !acting && pr.column !== "merge" && liveAgentId && openAgent ? () => openAgent(liveAgentId) : null;
+  const agentOpen = !acting && liveAgentId && openAgent ? () => openAgent(liveAgentId) : null;
   const progress = pr.progress ? { line: progressParts(pr.progress, { checks: pr.checks, verdict: pr.verdict }).join(" · "), detail: progressDetail(pr.progress) } : null;
   const icon = pr.blocked ? { name: "OctagonAlert", color: c.statusDanger }
     : pr.column === "review" ? { name: "CircleDot", color: c.statusSuccess }
-    : pr.column === "merge" ? { name: "GitMerge", color: c.foregroundMuted }
     : { name: "CircleDashed", color: c.statusWarning };
   const action = acting ? (
     <Btn kind={pr.verdict === "pass" ? "primary" : "secondary"} label="Review" a11y={`Review PR ${ref}`} onPress={onOpen} />
@@ -205,7 +203,6 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
       ) : progress ? (
         <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
       ) : null}
-      {queueLine ? <Text accessibilityLabel={`Merge queue: ${queueLine}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{queueLine}</Text> : null}
       {compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>{flags}</View> : null}
     </View>
   );
@@ -337,10 +334,11 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const boxOpen = writing && canAct && !pending;
   const sent =last?.variables?.kind === "revise" && last.variables.headSha === pr.headSha && last.status !== "error" ?last.variables.body ?? null : null;
   const verb = design ? "Accept" : "Approve";
-  // The state pill is left out where the section already says it: PendingReview or PendingDesign in To review, and
-  // Merging. A PR in To review on a passing verdict while still labeled Working shows that label, and a PR in
-  // Agents revising shows whether it still waits on review or an agent is already revising it.
-  const pill = pr.column === "working" || pr.column === "revise" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
+  // The state pill is left out where the section already says it: PendingReview or PendingDesign in To review. A PR
+  // in To review on a passing verdict while still labeled Working shows that label, a PR in Agents revising shows
+  // whether it still waits on review or an agent is already revising it, and a PR in the merge column (it has no
+  // section, the sheet opens from a Needs you card or a Tasks button) shows its state.
+  const pill = pr.column === "working" || pr.column === "revise" || pr.column === "merge" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
   // The pill takes its own state's tone, not the section's: a revised PR in To review still reads as Working.
   const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));
   const stage = stageOf(pr);

@@ -2,11 +2,11 @@
 
 The board is an optional visualization of the APM delivery pipeline running in [Paseo](https://paseo.sh). You can run APM from the terminal or on a schedule and review changes directly in GitHub. See [installation](../README.md#optional-visualization) and the [plugin overview](../OVERVIEW.md).
 
-The plugin shows one repository at a time, chosen in the title, with its engine status, issues grouped by state label, a PR review list (**Needs you**, **To review**, **Agents revising**, **Merging**) with a facts-only review sheet, commit-pinned approve and design accept, an agent **Stats** view, and **New request**—all using your own `gh` login.
+The plugin shows one repository at a time, chosen in the title, with its engine status, issues grouped by state label, a **For you** view (**Needs you**, **To review**, **Agents revising** and the **Merge queue**) with a facts-only review sheet, commit-pinned approve and design accept, an agent **Stats** view, and **New request**—all using your own `gh` login.
 
 ## Screenshots
 
-The screenshots show the Tasks and Reviews views (Reviews in list view).
+The screenshots show the Tasks and For you views (For you in list view). The tabs are in this order: For you, Tasks, APM, Agents, Stats.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/board-tasks-dark.png">
@@ -15,7 +15,7 @@ The screenshots show the Tasks and Reviews views (Reviews in list view).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/board-reviews-dark.png">
-  <img alt="Reviews view with the Needs you list on top and pull requests grouped by what they wait for" src="assets/board-reviews-light.png">
+  <img alt="For you view with the Needs you list on top and pull requests grouped by what they wait for" src="assets/board-reviews-light.png">
 </picture>
 
 ## Feature map
@@ -34,9 +34,9 @@ To add a feature:
 
 ### Supervisor outbox and APM panel
 
-The title names the repository the board shows. With several repositories it is a button: press it to pick another from the list. Each row shows how many items wait for you in that repository, and a dot on the title says another repository has some. Tasks, Reviews (with **Needs you** and the merge queue), Stats, APM, the Requests chip and list, and the APM configuration page all show that one repository. Your choice is remembered, and each open board keeps its own. A link or notification that names a configured repository selects it first. The list of repositories stays in Settings.
+The title names the repository the board shows. With several repositories it is a button: press it to pick another from the list. Each row shows how many items wait for you in that repository, and a dot on the title says another repository has some. For you (with **Needs you** and the Merge queue), Tasks, APM, Stats, the Requests chip and list, and the APM configuration page all show that one repository. Your choice is remembered, and each open board keeps its own. A link or notification that names a configured repository selects it first. The list of repositories stays in Settings.
 
-The toolbar shows the **Outbox** for that repository. It has no status for live updates, quota or the engine; the engine state is in the APM panel, and what waits on you is in the Reviews badge. Press **Outbox** (an icon on a phone) to open a sheet with the messages the supervisor sent you with `apm-flow supervisor say`, newest first. Each message shows its age, who sent it and its **Now**, **Stuck** and **Needs you** parts in full. The engine keeps the newest 50. With no message the sheet says `No messages from the supervisor`. The outbox has no unread count, and a message opens nothing.
+The toolbar shows the **Outbox** for that repository. It has no status for live updates, quota or the engine; the engine state is in the APM panel, and what waits on you is in the For you badge. Press **Outbox** (an icon on a phone) to open a sheet with the messages the supervisor sent you with `apm-flow supervisor say`, newest first. Each message shows its age, who sent it and its **Now**, **Stuck** and **Needs you** parts in full. The engine keeps the newest 50. With no message the sheet says `No messages from the supervisor`. The outbox has no unread count, and a message opens nothing.
 
 In **Requests**, a failed request has **Clear**, **Edit** and **Retry**. **Clear** removes that one failed request from the list for good. It files nothing on GitHub and changes no issue. On a phone the Requests button shows `1 failed` in words when a request failed.
 
@@ -46,7 +46,6 @@ Press the toolbar's **APM** segment to open the APM panel ([design.md section 9]
 - **Outside-APM PRs handed back but blocked:** A PR on a non-agent branch in `PendingReview` with a merge conflict or red checks appears under **Needs you** with who acts (nobody syncs or fixes it for you) and a decision card: "I'll update the branch" or "Close the PR".
 - **A merged stage waiting for acceptance:** An issue in `PendingReview` with no PR and nothing running, whose stage PR merged with `Refs #n`, gets a decision card: **Accept, start the next stage** (moves it to `Ready`; a planner plans the next stage), **Keep waiting** (asks again in 7 days) or **Close the issue**.
 - **A handed-back PR with no agent:** When a PR that APM never started an implementer for (for example one you wrote in Manual mode and handed back) gets a verifier fail, red CI, conflict or feedback, no agent starts. A decision card lists the waiting events: **Start a new agent** (a new agent takes them on its next turn) or **I do it myself** (adds `Manual` and drops the events). `apm-flow start implementer` starts an agent without a card.
-- **Merge queue:** One row per PR that can merge now, from the last waiting PR to the queue head (highlighted, last) (queue position number in a small outlined box, title, stage chip, current step, warning badges such as `needs you`, `outside APM`, `stale approval` or `duplicate of PR #n`, then head, approver, `queued <age>` and backoff attempts). The 2 most recent merges, newest first, sit in their own **Recently merged** group. Rows glide in and out when the queue changes.
 - **Runs:** One panel for runs and capacity. Each role has a header (`active of max`, a live override marked, **Change**, which opens the APM configuration page) and one cell for each allowed slot. A run that holds a slot fills a cell. A run over the allowed count sits after a divider and the header says `over capacity`. A press on a filled cell opens a card with the title, role, agent, start and the buttons **Open run** and **Open conversation**. Filters: **Active** shows the cells, **Needs attention** adds the list of runs that need you, and **All 24 h** adds the runs that ended (50 at a time with **Show N more**). **Open run** shows the run's timeline (the start shows the provider, the model and why the engine picked that provider), report source, **Retry**, **Cancel**, **Hand off** (when waiting for quota), and **Open conversation**.
 - **Providers, Runtime:** Paseo usage (`usage.json`) with Pause/Resume; active pauses, holds, deferrals, and rules.
 - **Supervisor, Relayed, Recent activity:** The supervisor's plain-language status (**Now**, **Stuck**, **Needs you**, from `apm-flow supervisor say`) and watch facts, each row opening on a press to show its full text and details and closing on a second press; recent `apm-flow say` relays; and newest webhook deliveries when Live updates is on.
@@ -70,7 +69,7 @@ The board adds one entry to the Paseo sidebar. Settings → **Sidebar** sets its
 - **Rich:** The icon row and one panel below it, totalled over every repository in Settings. Each part opens its view.
   - **Engine** (chip icon) and **supervisor** (robot icon); open the APM page. The icon is green, gray or red. The engine is `On` when every repository's engine takes work, `n/m on` or `Off` when an all-provider pause is set, and `n errors` when a panel read or an engine fails. The supervisor shows its mode (`Idle`, `Copilot`, `Autopilot`), or `Offline` when the mode needs its agent now and none is online. When repositories differ, `n/m` counts those in the state shown.
   - **Decide:** Open decision cards; opens Needs you.
-  - **Approve:** PRs that wait only for your approval; opens Reviews.
+  - **Approve:** PRs that wait only for your approval; opens For you.
   - **Running:** Live runs; opens the APM page.
   - **New request** (plus icon): The left half of the last line. Opens the board with the New request sheet open (see [New request](#new-request)). It shows in every state.
   - **Today:** The right half of the last line, with no label. Issues opened (circle icon) and PRs merged (merge icon) today; opens Stats. Its tooltip and accessibility label name "today".
@@ -123,7 +122,7 @@ The board polls GitHub every minute by default. Turn on **Live updates** in Sett
 
 Moves, unblocks, Start, Manual toggles, Approve, Accept design, approve-as-comment, and Revise update the card immediately. The board overlays the pending write until GitHub reflects it, the item disappears, a PR gets new commits, 15 minutes pass, or GitHub refuses the write (which reverts the card and shows a toast or **Approve failed** / **Accept failed** / **Comment failed** chip with Retry).
 
-Answers in **Needs you** and two APM rows are optimistic as well (`client/answered.ts`). A decision option (including **Drop** after its confirm and **Send** on a note option), a permission **Deny** / **Allow once** / **Always allow**, and a question **Send answer** remove the card and lower the Reviews badge at once; Provider **Pause** / **Resume** flips the provider at once; Runtime **Release** hides the entry and **+1 h** shows the new expiry at once. The board keeps the result until the engine snapshot shows it (a card is settled only when a successful read no longer lists it; a failed read settles nothing) or 15 minutes pass. A settled result is kept for 30 more seconds, so a slower, older snapshot cannot undo it. A Resume of a pool-level pause (for example `agy:gemini` under `agy`) waits for the snapshot. If the call is refused, the old state returns and the card shows the server's message inline (cards) or a toast (APM rows); the message and a typed note stay when you switch tabs. The Reviews badge follows the cards shown.
+Answers in **Needs you** and two APM rows are optimistic as well (`client/answered.ts`). A decision option (including **Drop** after its confirm and **Send** on a note option), a permission **Deny** / **Allow once** / **Always allow**, and a question **Send answer** remove the card and lower the For you badge at once; Provider **Pause** / **Resume** flips the provider at once; Runtime **Release** hides the entry and **+1 h** shows the new expiry at once. The board keeps the result until the engine snapshot shows it (a card is settled only when a successful read no longer lists it; a failed read settles nothing) or 15 minutes pass. A settled result is kept for 30 more seconds, so a slower, older snapshot cannot undo it. A Resume of a pool-level pause (for example `agy:gemini` under `agy`) waits for the snapshot. If the call is refused, the old state returns and the card shows the server's message inline (cards) or a toast (APM rows); the message and a typed note stay when you switch tabs. The For you badge follows the cards shown.
 
 Survey of button-click flows:
 
@@ -158,20 +157,22 @@ intake:
   guidance: "Name the screen or command affected."
 ```
 
-### Reviews rows, placement, and Manual mode
+### For you rows, placement, and Manual mode
 
-The Reviews tab opens with **Needs you** (open decisions, `ask` cards, permission requests, and held PRs; badge counts Needs you cards only; a **Quota wait** card appears when a run has waited 2 hours for quota while another provider of its role has quota, with **Move to <provider>** and **Wait for <provider>**), followed by **To review**, **Agents revising**, and **Merging** (in merge-queue order with `#<position> · <state>` when queue data exists).
+The For you tab opens with **Needs you** (open decisions, `ask` cards, permission requests, and held PRs; badge counts Needs you cards only; a **Quota wait** card appears when a run has waited 2 hours for quota while another provider of its role has quota, with **Move to <provider>** and **Wait for <provider>**), followed by **To review**, **Agents revising**, and the **Merge queue**. The view has no Merging section. The Merge queue panel shows each queued PR. A PR in the merge column that is not in the queue shows nowhere in the view. This covers an approved PR the engine has not queued yet, an approved Manual or unmanaged PR (also while its CI runs), and every approved PR when the engine sends no queue record. The Needs you count does not change.
+
+**Merge queue:** One row per PR that can merge now, from the last waiting PR to the queue head (highlighted, last) (queue position number in a small outlined box, title, stage chip, current step, warning badges such as `needs you`, `outside APM`, `stale approval` or `duplicate of PR #n`, then head, approver, `queued <age>` and backoff attempts). The 2 most recent merges, newest first, sit in their own **Recently merged** group. Rows glide in and out when the queue changes. The panel also shows when no PR section has items. The APM tab does not show it.
 
 One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number, and `headSha`, places every open PR across the board, live feeds, `toApprove`, and `apm-flow status`:
 
 - **Agents revising** wins whenever automated work is active or queued, CI failed, a merge conflict exists, verification failed, or a managed PR has pending CI or no verdict outside the merge queue.
-- **Merging** applies when the PR is in `mergeQueue.prs` for its current head (without engine queue data, an approved non-failing PR falls back to Merging).
+- The merge column applies when the PR is in `mergeQueue.prs` for its current head (without engine queue data, an approved non-failing PR falls back to it). The column has no list section on the board. The Merge queue panel shows the queued PRs.
 - **To review** applies when maintainer approval or design acceptance is the next action (green checks, no conflict, passing verdict when enabled, no active/queued work).
 - Drafts, `Blocked`, and accepted designs keep their columns. A design draft with active or queued agent work (a live run, a turn, a queued job or a queued item) shows in **Agents revising**, not in **To review**, whatever its state label is. A verifier alone does not move it. A PR whose branch or `Closes #n` links to a `Blocked` issue stays in **Working** with a **Waiting on maintainer** chip.
 
 **Verifier chips and No-verdict confirmation.** Code reviews show **Verifier** (**Pass**, **Fail**, **None**) and checks (**Passed**, **Failed**, **Running**) with icon and word. Approving a code PR with **No verdict** shows a warning confirmation ("No verifier verdict for this commit", short SHA, **Cancel**, **Approve anyway**).
 
-**Manual mode.** Tasks and Reviews cards show a purple **Manual** badge when the item (or a PR's linked issue) carries `Manual`, with **Take over** / **Hand back** controls. **Take over** is one click. Handing a PR back removes `Manual` from both the PR and its linked issue.
+**Manual mode.** Tasks and For you cards show a purple **Manual** badge when the item (or a PR's linked issue) carries `Manual`, with **Take over** / **Hand back** controls. **Take over** is one click. Handing a PR back removes `Manual` from both the PR and its linked issue.
 
 **Hand back.** When this host runs the repository's engine, **Hand back** runs `apm-flow work handback <n> --check --json` and opens a **Hand back** sheet. The sheet lists the agents the check suggests as chips and has an **Agent ID** field. The agent is optional: with no chip and an empty field, the board runs `work handback <n> --no-agent`; with an agent, `--agent <id>`. Evidence the PR body lacks (the `missing` list) shows in the sheet, and the button becomes **Hand back anyway** (`--anyway`). A state problem, such as a closed or Blocked issue, shows inline and keeps the button off. If the CLI refuses the agent, the sheet shows its reason, the item stays `Manual`, and the sheet reads the check again so its **Missing** list and button match the current facts. The CLI records the request and the engine removes `Manual` at its next tick, which can still refuse the agent; so an engine hand-back has no optimistic overlay and the card shows `Manual` until the server stops saying so. When this host runs no engine for the repository, **Hand back** removes the label with one click, as **Take over** adds it.
 

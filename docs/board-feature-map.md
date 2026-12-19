@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-98 views, 294 sites.
+97 views, 293 sites.
 
 ## Board
 
@@ -141,13 +141,12 @@ Component `ReviewSection` in `client/ReviewBoard.tsx`.
 |---|---|
 | Review section › Collapse or expand | control |
 
-## Merge summary
+## Merge queue
 
-Component `MergeSummaries` in `client/MergeQueueView.tsx`.
+Component `MergeQueuePanel` in `client/MergeQueuePanel.tsx`.
 
 | Name | Kind |
 |---|---|
-| Merge summary › Open merge queue | control |
 
 ## Review row
 
@@ -222,7 +221,7 @@ Component `NeedsYou` in `client/NeedsYou.tsx`.
 
 | Name | Kind |
 |---|---|
-| Needs you › Open PR | control |
+| Needs you › Open review | control |
 | Needs you › Deny | control |
 | Needs you › Allow once | control |
 | Needs you › Always allow | control |
@@ -471,13 +470,6 @@ Component `RunButtons` in `client/TaskBrief.tsx`.
 | Task brief › Open agent | control |
 | Task brief › Confirm cancel | control |
 | Task brief › Cancel | control |
-
-## Merge queue
-
-Component `MergeQueuePanel` in `client/MergeQueuePanel.tsx`.
-
-| Name | Kind |
-|---|---|
 
 ## Runs
 

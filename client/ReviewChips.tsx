@@ -1,4 +1,4 @@
-// The Checks and Verifier chips of a PR on the Reviews tab (docs/design.md 2.3).
+// The Checks and Verifier chips of a PR on the For you tab (docs/design.md 2.3).
 import type { Pr } from "../shared/contracts";
 import { Chip, useUi } from "./kit";
 

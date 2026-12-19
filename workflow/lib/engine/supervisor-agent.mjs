@@ -33,7 +33,8 @@ import { readWatch } from "./watch.mjs";
 import { SUPERVISOR_KEY, SUPERVISOR_WORKSPACE_TITLE } from "./backend.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { toPaseo } from "./models.mjs";
-import { profileProviders, readUsage } from "./quota.mjs";
+import { isEngineQuotaDispatchPause, profileProviders, readUsage } from "./quota.mjs";
+import { activeDispatchPause } from "./work-stops.mjs";
 import { assistantQuotaRejection, deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
@@ -73,6 +74,9 @@ const toMs = (t) => (typeof t === "number" ? t : typeof t === "string" ? Date.pa
 // across candidates); null when an end is unknown. `reason` is "paused" when a pause is in force, else "exhausted".
 export function supervisorQuiet(engine, lock, now = engine.now(), { agentGone = false } = {}) {
   if (activeSession(engine.dir, now)?.paseoAgentId) return null;
+  // The engine's own quota pause (every provider of the profile is out of quota) holds the supervisor too.
+  const enginePause = activeDispatchPause(engine.store);
+  if (isEngineQuotaDispatchPause(enginePause)) return { until: typeof enginePause.until === "string" ? enginePause.until : null, reason: "paused" };
   const targets = lock?.agent?.agentId && !agentGone
     ? [lock.agent.provider ?? supervisorChoice(engine.config).provider]
     : supervisorCandidates(engine.config);
