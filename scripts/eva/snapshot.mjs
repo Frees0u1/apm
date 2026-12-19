@@ -5,9 +5,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createBudget, DEFAULT_LIMITS, resolveLimits } from "./budget.mjs";
 
 export const SNAPSHOT_VERSION = 1;
-export const DEFAULT_LIMITS = { maxBytes: 64 * 1024 * 1024, maxFileBytes: 8 * 1024 * 1024, maxRecords: 100_000 };
+export { DEFAULT_LIMITS };
+const SNAPSHOT_LIMITS = ["maxBytes", "maxFileBytes", "maxRecords"];
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const EVENT_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
@@ -39,52 +41,6 @@ const list = (dir) => {
 };
 
 const newCoverage = () => ({ files: 0, records: 0, bytes: 0, missing: 0, invalid: 0, truncated: 0, afterCutoff: 0, nulled: 0 });
-
-// A shared budget: every file is stat-ed before it is read; a file that does not fit is not opened.
-function budget(limits) {
-  let bytes = 0;
-  let records = 0;
-  return {
-    // Returns the file's text, or null with the coverage counters set.
-    read(file, cov) {
-      let st;
-      try {
-        st = fs.statSync(file);
-      } catch {
-        cov.missing++;
-        return null;
-      }
-      if (!st.isFile()) {
-        cov.missing++;
-        return null;
-      }
-      if (st.size > limits.maxFileBytes || bytes + st.size > limits.maxBytes || records >= limits.maxRecords) {
-        cov.truncated++;
-        return null;
-      }
-      try {
-        const text = fs.readFileSync(file, "utf8");
-        bytes += st.size;
-        cov.bytes += st.size;
-        cov.files++;
-        return text;
-      } catch {
-        cov.missing++;
-        return null;
-      }
-    },
-    // One record is about to be taken; false once the limit is reached.
-    take(cov) {
-      if (records >= limits.maxRecords) {
-        cov.truncated++;
-        return false;
-      }
-      records++;
-      cov.records++;
-      return true;
-    },
-  };
-}
 
 const field = (cov, v, re) => {
   if (v == null) return null;
@@ -266,20 +222,16 @@ function readEvents(dir, win, b, cov) {
 
 // Reads `dir` (the engine state directory) and returns the snapshot. `since` and `until` are ISO instants or ms; both
 // are required, and nothing defaults to the current time.
-export function readSnapshot(dir, { since, until, limits = {}, repo = null } = {}) {
+// `budget` is an optional shared budget (scripts/eva/budget.mjs); without one the reader makes its own from `limits`.
+export function readSnapshot(dir, { since, until, limits = {}, repo = null, budget = null } = {}) {
   const s = parseInstant(since);
   const u = parseInstant(until);
   if (s == null || u == null) throw new Error("since and until are required ISO instants with a time zone");
   if (s >= u) throw new Error("since must be before until");
-  const lim = { ...DEFAULT_LIMITS };
-  for (const k of Object.keys(DEFAULT_LIMITS)) {
-    if (limits[k] != null) {
-      if (!Number.isSafeInteger(limits[k]) || limits[k] < 0) throw new Error(`limit ${k} must be a non-negative integer`);
-      lim[k] = limits[k];
-    }
-  }
+  const lim = resolveLimits(limits, SNAPSHOT_LIMITS);
   const win = { since: s, until: u };
-  const b = budget(lim);
+  const b = budget ?? createBudget(lim);
+  if (budget) for (const k of SNAPSHOT_LIMITS) lim[k] = budget.limits[k];
   const runCov = newCoverage();
   const eventCov = newCoverage();
   const runs = readRuns(dir, win, b, runCov);
