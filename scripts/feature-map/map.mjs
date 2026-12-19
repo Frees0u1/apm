@@ -118,10 +118,10 @@ export const GROUPS = [
 
   // ── APM ──────────────────────────────────────────────────────
   { view: "Supervisor outbox", file: "SupervisorOutbox.tsx", component: "SupervisorOutbox", controls: [["Outbox button", "{label}"]], sheets: [["Outbox sheet", "Outbox"]] },
-  { view: "APM row", file: "Apm.tsx", component: "Row", controls: [["Row", "{label}"]] },
+  { view: "APM row", file: "panel-kit.tsx", component: "Row", controls: [["Row", "{label}"]] },
   { view: "Engine banners", file: "EngineBanners.tsx", component: "EngineBanners", controls: [["Copy the fix", "Copy the fix"], ["Create new supervisor", "Create a new supervisor with autopilot rights"]] },
   {
-    view: "Engine control", file: "Apm.tsx", component: "Header",
+    view: "Engine control", file: "EnginePanel.tsx", component: "EnginePanel",
     sheets: [
       ["Engine control sheet", "{menu === \"stop\" ? \"Stop now (hard off)\" : menu === \"drain\" ? \"Drain (graceful off)\" : menu === \"no-new\" ? \"Finish in-flight (no new work)\" : menu === \"resume\" ? \"Resume engine\" : \"Engine control\"}"],
       ["Set up APM sheet", "Set up APM here"],
@@ -137,7 +137,7 @@ export const GROUPS = [
   },
   { view: "Supervisor mode", file: "SupervisorMode.tsx", component: "SupervisorModeSwitch", controls: [["Switch mode", "Supervisor mode "]] },
   {
-    view: "Run sheet", file: "Apm.tsx", component: "RunSheet", sheets: [["Run sheet", "{r ? runTitle(r) : \"Run\"}"]],
+    view: "Run sheet", file: "RunSheet.tsx", component: "RunSheet", sheets: [["Run sheet", "{r ? runTitle(r) : \"Run\"}"]],
     controls: [["Hand off", "Hand off "], ["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Cancel", "Cancel "]],
   },
   { view: "Merge queue", file: "MergeQueuePanel.tsx", component: "MergeQueuePanel" },
@@ -146,8 +146,8 @@ export const GROUPS = [
   { view: "Runs", file: "RunSlots.tsx", component: "Cell", controls: [["Slot", "Run "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "EndedCell", controls: [["Ended run", "Ended run "]] },
   { view: "Run card", file: "RunSlots.tsx", component: "Card", sheets: [["Run card", "{name}"]], controls: [["Open run", "Open run details for "], ["Open conversation", "Open the agent's conversation"], ["Card", "{name}"]] },
-  { view: "Providers", file: "Apm.tsx", component: "Providers", controls: [["Pause or resume provider", "{`${x.pause ? \"Resume\" : \"Pause\"} ${x.name}`}"]] },
-  { view: "Runtime", file: "Apm.tsx", component: "Runtime", controls: [["Extend", "Extend "], ["Override action", "{`${runtimeAction(e)}: ${runtimeWhat(e)}`}"]] },
+  { view: "Providers", file: "ApmSide.tsx", component: "Providers", controls: [["Pause or resume provider", "{`${x.pause ? \"Resume\" : \"Pause\"} ${x.name}`}"]] },
+  { view: "Runtime", file: "ApmSide.tsx", component: "Runtime", controls: [["Extend", "Extend "], ["Override action", "{`${runtimeAction(e)}: ${runtimeWhat(e)}`}"]] },
   { view: "Agent row", file: "Agents.tsx", component: "AgentRow", controls: [["Agent", "{label}", 2], ["Show all agents", "{`${list.length} agents on ${refText}, show all`}"]] },
   { view: "Agent profile", file: "Agents.tsx", component: "AgentProfile", sheets: [["Agent profile sheet", "Agent profile"]], controls: [["Open agent", "{agentLabel(a, p.refText, true)}"]] },
   { view: "Agents sheet", file: "Agents.tsx", component: "AgentsSheet", sheets: [["Agents sheet", "{p.title}"]] },

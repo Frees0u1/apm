@@ -376,7 +376,7 @@ Component `SupervisorOutbox` in `client/SupervisorOutbox.tsx`.
 
 ## APM row
 
-Component `Row` in `client/Apm.tsx`.
+Component `Row` in `client/panel-kit.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -393,7 +393,7 @@ Component `EngineBanners` in `client/EngineBanners.tsx`.
 
 ## Engine control
 
-Component `Header` in `client/Apm.tsx`.
+Component `EnginePanel` in `client/EnginePanel.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -431,7 +431,7 @@ Component `SupervisorModeSwitch` in `client/SupervisorMode.tsx`.
 
 ## Run sheet
 
-Component `RunSheet` in `client/Apm.tsx`.
+Component `RunSheet` in `client/RunSheet.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -494,7 +494,7 @@ Component `Card` in `client/RunSlots.tsx`.
 
 ## Providers
 
-Component `Providers` in `client/Apm.tsx`.
+Component `Providers` in `client/ApmSide.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -502,7 +502,7 @@ Component `Providers` in `client/Apm.tsx`.
 
 ## Runtime
 
-Component `Runtime` in `client/Apm.tsx`.
+Component `Runtime` in `client/ApmSide.tsx`.
 
 | Name | Kind |
 |---|---|
