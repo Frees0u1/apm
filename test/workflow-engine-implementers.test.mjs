@@ -15,7 +15,8 @@ import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { startJob } from "../workflow/lib/engine/launcher.mjs";
-import { ciRedEvents, enqueueJobs, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
+import { ciRedEvents, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
+import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;

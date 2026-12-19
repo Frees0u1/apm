@@ -11,7 +11,7 @@ import { decide, markStep, openDecisions, readDecision, requestDecision } from "
 import { planJobs } from "../workflow/lib/engine/planning.mjs";
 import { refersTo, stageAcceptStep, stageCandidates, WAIT_MS } from "../workflow/lib/engine/stage-accept.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
-import { enqueueJobs } from "../workflow/lib/engine/tick.mjs";
+import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
 import { createRun, newRun } from "../workflow/lib/engine/runs.mjs";
 import { bindAgent, readBinding } from "../workflow/lib/engine/implementers.mjs";
 import { planItem } from "./plan-helper.mjs";

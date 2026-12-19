@@ -13,7 +13,9 @@ import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
-import { adoptOrphans, enqueueJobs, fill, githubSignals, maintainerJobs, readQueue, readyFromSnapshot, tick } from "../workflow/lib/engine/tick.mjs";
+import { githubSignals, maintainerJobs, readQueue, readyFromSnapshot, tick } from "../workflow/lib/engine/tick.mjs";
+import { adoptOrphans } from "../workflow/lib/engine/work-stops.mjs";
+import { enqueueJobs, fill } from "../workflow/lib/engine/queue.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");

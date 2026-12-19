@@ -991,7 +991,8 @@ test("verifier head reconciliation (#710): pre-start live check, mismatch suppre
   const { checkVerifierStartHead, heldRun, pendingReviewJobs, reconcileVerifierHead, verifierMismatchStallKey } = await import("../workflow/lib/engine/delivery.mjs");
   const { readStalls } = await import("../workflow/lib/engine/stalls.mjs");
   const { readEvents } = await import("../workflow/lib/engine/store.mjs");
-  const { fill, publish, route } = await import("../workflow/lib/engine/tick.mjs");
+  const { publish, route } = await import("../workflow/lib/engine/tick.mjs");
+  const { fill } = await import("../workflow/lib/engine/queue.mjs");
   const { openStallDecisions } = await import("../workflow/lib/engine/stalled.mjs");
   const { panelState } = await import("../workflow/lib/engine/panel.mjs");
   const OLD = "1".repeat(40);

@@ -10,7 +10,7 @@ import { startHold } from "../workflow/lib/engine/delivery.mjs";
 import { bindAgent, readBinding } from "../workflow/lib/engine/implementers.mjs";
 import { pickProvider, readReview, reviewGate, reviewHold, reviewStep, reviewSummary } from "../workflow/lib/engine/reviews.mjs";
 import { createRun, listRuns, newRun, transition } from "../workflow/lib/engine/runs.mjs";
-import { fill } from "../workflow/lib/engine/tick.mjs";
+import { fill } from "../workflow/lib/engine/queue.mjs";
 import { writeJson } from "../workflow/lib/engine/store.mjs";
 import { decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
