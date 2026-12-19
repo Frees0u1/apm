@@ -90,6 +90,51 @@ test("broker: a sed script word is not a path, and a double-quoted script with a
   ]);
 });
 
+test("broker: sed -i with no suffix reads as script and files, guarded against the BSD reading (#1194)", () => {
+  approved([
+    "sed -i 's/a/b/' docs/x.md",
+    "sed -i -e 's/a/b/' f.mjs",
+    "sed -i 's/a/b/' f.mjs g.mjs",
+    "sed -i '/a/d' workflow/lib/x.mjs",
+    "sed -i 's/a/b/' scripts/run.sh",
+  ]);
+  notApproved([
+    "sed -i 's/a/b/' /etc/hosts",
+    "sed -i 's/a/b/' ../x",
+    "sed -i 's/a/b/' .git/config",
+    "sed -i 's/a/b/' 'w ../x' f",
+    "sed -i 's/a/b/' 'sxaxbxw../y' f",
+    "sed -i 's/a/b/' 'w../y' f",
+    "sed -i 's/a/b/' 'w/etc/y' f",
+    "sed -i 's/a/b/' 'e touch x' f",
+    "sed -i 's/a/b/' '1w ../y' f",
+    "sed -i 's/a/b/' 'd;w ../y' f",
+    "sed -i 's/a/b/w ../x' f",
+    "sed -i 's/a/b/'",
+    "sed -i 's/a/b/' -n f",
+    "sed -e 'p' -i 's/a/b/' f",
+    "sed -i -e 'p' -e 'w ../x' f",
+  ]);
+});
+
+test("broker: chmod with a plain mode on worktree files is local (#1194)", () => {
+  approved(["chmod +x scripts/x.sh", "chmod -x f", "chmod u+x f", "chmod 755 f", "chmod 0644 f g"], "implementer");
+  notApproved([
+    "chmod -R +x dir",
+    "chmod 4755 f",
+    "chmod 2755 f",
+    "chmod 1777 f",
+    "chmod +x ../f",
+    "chmod +x .git/hooks/x",
+    "chmod +x /etc/x",
+    "chmod a+w f",
+    "chmod g+s f",
+    "chmod +x",
+    "chmod +x -R f",
+    "chmod --reference=a f",
+  ]);
+});
+
 test("broker: $PWD follows the tracked directory after a cd (AC-3)", () => {
   approved([
     'ln -s "$PWD/node_modules" .apm/tmp/base/node_modules; cd .apm/tmp/base && ls; cd ../../..',

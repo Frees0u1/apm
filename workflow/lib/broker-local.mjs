@@ -27,6 +27,8 @@ export const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|a
 const localBin = (name, ctx) => /^[\w@][\w@.-]*$/.test(name) && Boolean(ctx.binExists?.(path.join(ctx.worktree, "node_modules", ".bin", name)));
 function localProgram(words, ctx) {
   const name = path.basename(words[0]);
+  // `chmod` with a plain mode only (`+x`, `-x`, `u+x`, three or four octal digits with no special bit), no option, and files.
+  if (name === "chmod") return words[0] === "chmod" && /^(?:[+-]x|u\+x|[0-7]{3}|0[0-7]{3})$/.test(words[1] || "") && words.length > 2 && !words.slice(2).some((w) => w.startsWith("-")) ? words : null;
   if (name === "npm" && words[1] === "pkg" && /^(?:get|set|delete|fix)$/.test(words[2] || "")) return words.slice(2);
   let rest = name === "npx" ? words.slice(1) : name === "npm" && words[1] === "exec" ? words.slice(2) : null;
   if (!rest) return NOT_LOCAL.test(name) ? null : words;
