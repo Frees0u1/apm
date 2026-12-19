@@ -7,7 +7,7 @@ import { Text, View } from "react-native";
 import { TABULAR, useUi } from "./kit";
 import { heatColor, mutedOn } from "./tint";
 import { space, type } from "./tokens";
-import { speedHeat, speedLabel, speedText, windowSpeed } from "../shared/burn-rate.ts";
+import { speedHeat, speedHourText, speedLabel, windowSpeed } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
 import { DIAL_SIZE, dialCentre, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
 
@@ -49,7 +49,7 @@ export function QuotaMeters({ provider, now }: { provider: ProviderBlock; now: n
         return (
           <View key={d.key} style={{ flexDirection: "row", gap: space[1] }}>
             {face(dialLabel(provider.name, d, now), dialSvg(d, colors), low == null ? "–" : `${Math.round(low)}%`, worst, d.label ?? "left", reset ? `↻ ${reset}` : null, fable)}
-            {row ? face(speedLabel(row), speedGaugeSvg(heat, hot, colors.track), s ? speedText(s.perMinute) : "–", hotText, s ? "%/min" : "no speed", s?.redline != null ? `line ${speedText(s.redline)}` : null) : null}
+            {row ? face(speedLabel(row), speedGaugeSvg(heat, hot, colors.track, c.foregroundMuted), s ? speedHourText(s.perMinute) : "–", hotText, s ? "%/h" : "no speed", s?.redline != null ? `line ${speedHourText(s.redline)}` : null) : null}
           </View>
         );
       })}

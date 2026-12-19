@@ -1,7 +1,7 @@
 // Quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per provider, one per agy pool, at most two 270 degree rings
 // (weekly outside, session inside), the Fable window as a row beside them. Pure steps over the panel's provider block;
 // the board draws them.
-import { isFableWindow, isSessionWindow, poolName, windowLengthMs } from "./burn-rate.ts";
+import { HEAT_STOPS_PER_MINUTE, isFableWindow, isSessionWindow, poolName, speedHeat, windowLengthMs } from "./burn-rate.ts";
 import type { ProviderBlock } from "./panel.ts";
 
 export type RingKind = "session" | "weekly" | "fable";
@@ -136,13 +136,26 @@ export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE): string {
 // colour position (`speedHeat`, 0 to 2) fills the ring from the left end up to heat / 2, all in the one `color`.
 // No speed: a bare track.
 export const GAUGE_MAX = 2;
-export function speedGaugeSvg(heat: number | null, color: string, track: string, size = DIAL_SIZE): string {
+// Two marks sit across the ring at the speeds that use a full window up in 5 h and in 1 h (the first two heat stops), each
+// with its label just inside the ring. They are drawn in `mark` (a muted colour), never in the fill colour.
+export const GAUGE_MARKS = [
+  { label: "5 h", heat: speedHeat(HEAT_STOPS_PER_MINUTE[0]) },
+  { label: "1 h", heat: speedHeat(HEAT_STOPS_PER_MINUTE[1]) },
+] as const;
+export function speedGaugeSvg(heat: number | null, color: string, track: string, mark: string = track, size = DIAL_SIZE): string {
   const c = size / 2;
   const r = c - STROKE / 2;
   const at = (v: number) => RING_START + (RING_SWEEP * Math.min(Math.max(v, 0), GAUGE_MAX)) / GAUGE_MAX;
   const arc = (from: number, to: number, stroke: string) => arcPath(c, r, at(from), at(to), stroke);
   const fill = heat == null || !(heat > 0) ? "" : arc(0, heat, color);
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${arc(0, GAUGE_MAX, track)}${fill}</svg>`;
+  const marks = GAUGE_MARKS.map((m) => {
+    const deg = at(m.heat);
+    const tick = `<path d="M${polar(c, r - STROKE / 2 - 1, deg)} L${polar(c, r + STROKE / 2 + 1, deg)}" stroke="${mark}" stroke-width="1.5" fill="none" data-mark="${m.label}"/>`;
+    const [tx, ty] = polar(c, r - STROKE / 2 - 7, deg).split(" ");
+    const text = `<text x="${tx}" y="${ty}" font-size="7" text-anchor="middle" dominant-baseline="middle" fill="${mark}">${m.label}</text>`;
+    return tick + text;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${arc(0, GAUGE_MAX, track)}${fill}${marks}</svg>`;
 }
 
 // A grey empty dial for a provider with no usage report.

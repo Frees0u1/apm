@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as burnRate from "../shared/burn-rate.ts";
-import { currentSpeed, isFableWindow, isSessionWindow, poolName, providerSpeeds, speedHeat, speedLabel, speedText, windowLengthMs, windowSpeed } from "../shared/burn-rate.ts";
+import { HEAT_STOPS_PER_MINUTE, currentSpeed, isFableWindow, isSessionWindow, perHour, poolName, providerSpeeds, speedHeat, speedHourText, speedLabel, speedText, windowLengthMs, windowSpeed } from "../shared/burn-rate.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 const H = 3600_000;
@@ -166,7 +166,20 @@ test("providerSpeeds: the session window per allowed provider; a provider with n
   assert.equal(speedText(0.01), "0.01");
   const nearlyFull = currentSpeed(speedWin(99, hist([10, 98], [0, 99]), at(4 * H)), NOW)!;
   assert.equal(speedText(nearlyFull.redline!), "<0.01");
-  assert.match(speedLabel({ provider: "claude", window: "Session", usedPercent: 99, speed: nearlyFull }), /red line <0\.01 percent per minute/);
+  assert.match(speedLabel({ provider: "claude", window: "Session", usedPercent: 99, speed: nearlyFull }), /red line 0\.25 percent per hour/);
+});
+
+test("perHour and speedHourText: the one %/min to %/h conversion; 5 h and 1 h speeds are 20 and 100 %/h", () => {
+  assert.equal(Math.round(perHour(HEAT_STOPS_PER_MINUTE[0])), 20);
+  assert.equal(Math.round(perHour(HEAT_STOPS_PER_MINUTE[1])), 100);
+  assert.equal(perHour(0.5), 30);
+  assert.equal(speedHourText(0), "0");
+  assert.equal(speedHourText(0.5), "30");
+  assert.equal(speedHourText(0.05), "3.0");
+  assert.equal(speedHourText(0.01), "0.60");
+  assert.equal(speedHourText(0.0001), "<0.01");
+  // the colour keeps reading %/min: the heat of the 5 h and 1 h speeds is 0 and 1
+  assert.equal(speedHeat(HEAT_STOPS_PER_MINUTE[1]), 1);
 });
 
 test("providerSpeeds: one row per pool, named provider:pool; a provider with no pool keeps its name; a pool with no speed stays", () => {
@@ -191,21 +204,21 @@ test("windowSpeed: a speed early in the window counts; no window is null", () =>
   assert.equal(windowSpeed("claude", [], NOW), null);
 });
 
-test("speedLabel: the speed and the red line in percent per minute, and the used percent; no projection, no multiple, no NaN", () => {
+test("speedLabel: the speed and the red line in percent per hour, and the used percent; no projection, no multiple, no NaN", () => {
   const w = (usedPercent: number | null, history: { at: number; usedPercent: number }[], resetsAt: string | null = at(2 * H)) => ({ id: "five_hour", name: "Session", usedPercent, resetsAt, history });
   const busy = windowSpeed("claude", [w(40, hist([10, 10], [0, 40]))], NOW)!;
-  assert.equal(speedLabel(busy), "claude Session: 3.0 percent per minute, red line 0.50 percent per minute; 40% used");
+  assert.equal(speedLabel(busy), "claude Session: 180 percent per hour, red line 30 percent per hour; 40% used");
   const none = windowSpeed("agy", [w(40, hist([0, 40]))], NOW)!;
   assert.equal(speedLabel(none), "agy Session: no speed yet; 40% used");
   // Unknown usage with a recent history: no "0% used".
   const unknown = windowSpeed("claude", [w(null, hist([10, 10], [0, 40]))], NOW)!;
-  assert.match(speedLabel(unknown), /percent per minute; usage unknown$/);
+  assert.match(speedLabel(unknown), /percent per hour; usage unknown$/);
   assert.doesNotMatch(speedLabel(unknown), /0% used/);
   // No red line (reset unknown): no red line text.
   const noLine = windowSpeed("claude", [w(40, hist([10, 10], [0, 40]), null)], NOW)!;
   assert.doesNotMatch(speedLabel(noLine), /red line/);
   // A spent window has a red line of 0.
   const spent = windowSpeed("claude", [w(100, hist([10, 90], [0, 100]), at(H))], NOW)!;
-  assert.match(speedLabel(spent), /red line 0 percent per minute; 100% used$/);
-  for (const r of [busy, none, unknown, noLine, spent]) assert.doesNotMatch(speedLabel(r), /NaN|Infinity|projected|×|per hour/);
+  assert.match(speedLabel(spent), /red line 0 percent per hour; 100% used$/);
+  for (const r of [busy, none, unknown, noLine, spent]) assert.doesNotMatch(speedLabel(r), /NaN|Infinity|projected|×|per minute/);
 });
