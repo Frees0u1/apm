@@ -59,7 +59,7 @@ export function OpenRequests({ signal }: { signal: { open: number; list: number;
   return null;
 }
 
-// Owns the feed, the sheet, the list and the toasts; the toolbar and the FAB reach them through useRequests().
+// Owns the feed, the sheet, the list and the toasts; the toolbar indicator reaches them through useRequests().
 export function RequestsProvider(p: {
   // repos: every configured repository (the form can file to any); repo: the one the Board shows, which scopes the chip and list and starts the form.
   repos: string[]; repo: string; login: LoginState; openAgent?(agentId: string): void; onFiled(row: RequestRow): void; children: ReactNode;
@@ -307,7 +307,7 @@ export function RequestsProvider(p: {
         onRepo={(repo) => setSheet((s) => ({ ...s, repo }))} onClose={() => setSheet((s) => ({ ...s, open: false }))} onSend={send} />
       <PreviewSheet open={!!previewRow} row={previewRow} busy={busy} done={!!previewRow && previewRow.id === doneId} login={p.login} toast={toastApi}
         onClose={() => setPreviewId(null)} onConfirm={doConfirm} onRevise={doRevise} onDiscard={doDiscard} />
-      <RequestsList open={listOpen} rows={rows} busy={busy} refreshing={refreshing} canChange={!!p.openAgent} onClose={() => setListOpen(false)}
+      <RequestsList open={listOpen} rows={rows} busy={busy} refreshing={refreshing} canChange={!!p.openAgent} onClose={() => setListOpen(false)} onNew={() => compose()}
         onRefresh={() => void doRefresh()} onPreview={(r) => openPreview(r.id)} onDiscard={doDiscard}
         onChange={change} onCloseIssue={doUndo} onRetry={doRetry} onClear={doClear} onEdit={(row) => compose(row.repo, row.text)} />
     </RequestsContext.Provider>
@@ -655,11 +655,11 @@ const counts = (rows: RequestRow[]) => ({
   failed: rows.filter((r) => r.status === "failed").length,
 });
 
-// Wide: a chip "1 to review" / "Drafting 1" / "Filing 1" / "1 failed" left of New request, or a quiet "Requests" while filed rows stay.
+// Wide: a chip "1 to review" / "Drafting 1" / "Filing 1" / "1 failed", or a quiet "Requests" otherwise. It always shows: its sheet holds New request.
 export function RequestsIndicator() {
   const ctl = useRequests();
   const { c, compact } = useUi();
-  if (!ctl || !ctl.rows.length) return null;
+  if (!ctl) return null;
   const { drafting, preview, filing, failed } = counts(ctl.rows);
   const words = failed ? `${failed} failed` : preview ? `${preview} to review` : filing ? `Filing ${filing}` : drafting ? `Drafting ${drafting}` : "Requests";
   if (compact) {
@@ -701,32 +701,13 @@ export function RequestsIndicator() {
   );
 }
 
-export function NewRequestButton() {
-  const ctl = useRequests();
-  if (!ctl) return null;
-  return <Btn kind="secondary" icon="Plus" label="New request" a11y="New request" onPress={() => ctl.compose()} />;
-}
-
-// Compact: the floating Request button (decision B).
-export function RequestFab() {
-  const ctl = useRequests();
-  const { c } = useUi();
-  if (!ctl) return null;
-  return (
-    <Press accessibilityRole="button" accessibilityLabel="New request" onPress={() => ctl.compose()}
-      style={{ position: "absolute", right: 16, bottom: 16, width: 56, height: 56, borderRadius: radius.pill, backgroundColor: c.accent, alignItems: "center", justifyContent: "center", ...lift(c.surface0) }}>
-      <Icon name="Plus" size={22} color={c.accentForeground} />
-    </Press>
-  );
-}
-
 const clock = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
 function RequestsList(p: {
-  open: boolean; rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; onClose(): void; onRefresh(): void;
+  open: boolean; rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; onClose(): void; onRefresh(): void; onNew(): void;
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void;
 }) {
@@ -746,6 +727,9 @@ function RequestsList(p: {
   const now = useNow(ticking ? 1000 : null);
   return (
     <Sheet title="Requests" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[4], gap: space[3] }}>
+      <View style={{ alignItems: "flex-start" }}>
+        <Btn kind="secondary" icon="Plus" label="New request" a11y="New request" onPress={p.onNew} />
+      </View>
       <RequestsListBody {...p} now={now} submittedOpen={submittedOpen} onToggleSubmitted={() => setSubmittedOpen((v) => !v)} page={page} onPage={setPage} />
     </Sheet>
   );

@@ -20,7 +20,7 @@ import { boardGate, loginState, type ConfigData } from "./login";
 import { LIST_GC_MS, LIVE_REFRESH_MS, REFRESH_MS, useUserRefresh } from "./refresh";
 import { AgentsTab } from "./AgentsTab";
 import { refreshStats, StatsView } from "./Stats";
-import { NewRequestButton, OpenRequests, RequestFab, RequestsIndicator, RequestsProvider } from "./Requests";
+import { OpenRequests, RequestsIndicator, RequestsProvider } from "./Requests";
 import { reviewBadge } from "./format";
 import { space } from "./tokens";
 import { usePrs, HighlightContext, LiveContext, ReposContext, FocusPrContext, OpenNeedsContext } from "./board-context";
@@ -204,7 +204,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
             : view === "tasks" ? <TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
-            : view === "agents" ? <AgentsTab key={repo} repo={repo} />
+            : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} />
             : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
             : <ReviewBoard key={repo} q={prs} openAgent={openAgent} />}
           </Animated.View>
@@ -214,7 +214,6 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           </ReposContext.Provider>
           </LiveContext.Provider>
         </HighlightContext.Provider>
-        {ui.compact && !panel ? <RequestFab /> : null}
         </RepoEnginesProvider>
       </RequestsProvider>
     );
@@ -249,7 +248,6 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
         <View style={{ flex: 1 }} />
         {one ? <SupervisorOutbox repo={one} /> : null}
         <RequestsIndicator />
-        {compact ? null : <NewRequestButton />}
         {compact ? null : (
           <IconButton icon="RefreshCw" label="Refresh" busy={press.refreshing} onPress={press.start} />
         )}

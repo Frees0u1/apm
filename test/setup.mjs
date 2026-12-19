@@ -21,6 +21,17 @@ if (!process.env.APM_TEST_TMP) {
   process.env.APM_TEST_TMP = dir;
   const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
   process.on("exit", cleanup);
+  // Engine state must never land in the repository root (an empty state folder once made a test write there). Note which
+  // of these files exist now; a new one at exit fails the run and is named. A developer's old leftover does not. Each test
+  // file's process gets here (the runner does not load this file), so a leak fails the file that sees it at exit.
+  const LEAKS = ["engine.json", "engine.lease", "queue.json"];
+  const before = new Set(LEAKS.filter((f) => fs.existsSync(path.join(root, f))));
+  process.on("exit", () => {
+    const leaked = LEAKS.filter((f) => !before.has(f) && fs.existsSync(path.join(root, f)));
+    if (!leaked.length) return;
+    console.error(`test guard: the run left engine state in the repository root: ${leaked.join(", ")} (a test wrote to the working folder; #1124)`);
+    process.exitCode = 1;
+  });
   // Node skips "exit" handlers when a signal kills the process: clean up, then die of the same signal.
   for (const signal of ["SIGINT", "SIGTERM"])
     process.once(signal, () => {
