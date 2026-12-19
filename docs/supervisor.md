@@ -19,7 +19,7 @@ Set the supervisor's provider, model, and reasoning effort in your local profile
 - `supervisor.effort`: reasoning effort level. Default: `efforts.standard` of the provider.
 - `supervisor.rotateAfterBriefs`: briefs after which the engine replaces its supervisor agent with a fresh one. Default `20`. `0` turns this limit off.
 - `supervisor.rotateAfterHours`: age in hours after which the engine does the same. Default `12`. `0` turns this limit off.
-- `supervisor.delivery.maxDeliveries`: how many times the engine delivers one unacked event. Default `3`. The minimum is `1`.
+- `supervisor.delivery.maxDeliveries`: how many times the engine delivers one unacked event. Default `3`. The minimum is `1` and the maximum is `10`.
 - `supervisor.delivery.windowMinutes`: minutes after the first delivery at which an unacked event becomes a dead letter. Default `60`.
 
 When a brief is due and the engine's own agent is idle and over a limit, the engine archives the agent and starts a new one on the same provider. The new agent has an empty conversation. Its first prompt holds the rules, all open decisions, and the current watch facts. The engine does not replace a busy agent or your own claiming session. A `supervisor.handoff` event with `reason: "rotated"` records each replacement.

@@ -888,8 +888,8 @@
         "slowTickSeconds": {
           "type": "integer",
           "minimum": 5,
-          "default": 60,
-          "description": "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board"
+          "description": "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board",
+          "default": 60
         },
         "startRetry": {
           "type": "object",
@@ -983,7 +983,8 @@
             "maxDeliveries": {
               "type": "integer",
               "minimum": 1,
-              "description": "how many times the engine delivers one unacked supervisor event before the window ends",
+              "maximum": 10,
+              "description": "how many times the engine delivers one unacked supervisor event before the window ends (1 to 10)",
               "default": 3
             },
             "windowMinutes": {

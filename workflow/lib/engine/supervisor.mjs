@@ -38,12 +38,13 @@ export const PERMISSION_DELAY_MS = 4_000;
 export const UNDELIVERED_ALERT_MS = 600_000;
 export const ALERT_COOLDOWN_MS = 300_000;
 export const DEFAULT_DELIVERY = { maxDeliveries: 3, windowMinutes: 60 };
+export const MAX_DELIVERIES_LIMIT = 10;
 
 // The redelivery schedule of `supervisor.delivery` in `{ max, windowMs }` form.
 export function deliveryOf(config) {
   const d = config?.supervisor?.delivery ?? {};
   return {
-    max: Number.isInteger(d.maxDeliveries) && d.maxDeliveries >= 1 ? d.maxDeliveries : DEFAULT_DELIVERY.maxDeliveries,
+    max: Number.isInteger(d.maxDeliveries) && d.maxDeliveries >= 1 ? Math.min(d.maxDeliveries, MAX_DELIVERIES_LIMIT) : DEFAULT_DELIVERY.maxDeliveries,
     windowMs: (typeof d.windowMinutes === "number" && d.windowMinutes > 0 ? d.windowMinutes : DEFAULT_DELIVERY.windowMinutes) * 60_000,
   };
 }
@@ -293,13 +294,12 @@ export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { n
       if (escalates && !item.alerted) alerts.push(event);
       continue;
     }
-    if (item.alerted && kind === "permission") continue;
     const first = Date.parse(item.deliveries[0]);
     if (now - first >= windowMs) {
       item.dead = { at: iso(now) };
       dead.push(event);
       if (escalates && !item.alerted) alerts.push(event);
-    } else if (item.deliveries.length < max && now >= first + (windowMs * (2 ** item.deliveries.length - 1)) / (2 ** max - 1)) due.push(event);
+    } else if (!(item.alerted && kind === "permission") && item.deliveries.length < max && now >= first + (windowMs * (2 ** item.deliveries.length - 1)) / (2 ** max - 1)) due.push(event);
   }
   for (const [key, old] of Object.entries(prior)) {
     if (ledger[key]) continue;
@@ -458,21 +458,6 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
   const delivery = deliveryOf(engine.config);
   const { ledger, due, alerts, dead, retired } = reconcileSupervisorEvents(out, ledgerOf(old, now), now, { live, delivery });
   for (const r of retired) st.events.append({ kind: "supervisor.retired", key: r.key, eventKind: r.kind }, now);
-  // Dead letters: the append runs under the supervisor.json lock, in the step that marks the entry dead. A crash between
-  // the append and the document write can leave one duplicate line on the next tick, never a lost one.
-  for (const event of dead) {
-    const item = ledger[event.key];
-    st.deadLetters.append({
-      id: item.id,
-      kind: item.kind,
-      subject: item.subject,
-      deliveries: item.deliveries,
-      deadAt: item.dead.at,
-      lastError: `no ack after ${item.deliveries.length} deliveries in ${Math.round(delivery.windowMs / 60_000)} min`,
-    });
-    st.events.append({ kind: "supervisor.dead-letter", key: event.key, eventKind: event.kind }, now);
-  }
-
   const escalated = [];
   if (mode === "autopilot") {
     for (const event of alerts) {
@@ -517,6 +502,22 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
     for (const k of Object.keys(reverified)) {
       if (!openPrHeads.has(k)) delete reverified[k];
     }
+  }
+
+  // Dead letters are the last step before the document write, so only that write can fail after the append (a failure in
+  // the code above, for example a busy queue lock in enqueueJob, leaves no line). A failed write, or a crash after the
+  // append, makes the next tick append the same line again: at least once, never lost.
+  for (const event of dead) {
+    const item = ledger[event.key];
+    st.deadLetters.append({
+      id: item.id,
+      kind: item.kind,
+      subject: item.subject,
+      deliveries: item.deliveries,
+      deadAt: item.dead.at,
+      lastError: `no ack after ${item.deliveries.length} deliveries in ${Math.round(delivery.windowMs / 60_000)} min`,
+    });
+    st.events.append({ kind: "supervisor.dead-letter", key: event.key, eventKind: event.kind }, now);
   }
 
   // Keep `old.quota` on disk until `commitSupervisorDelivery` succeeds when a fresh quota transition is pending, so a
