@@ -58,7 +58,7 @@ import { settleLoopCards, verifierFailJob } from "./verifier-loop.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests, noteBypass, reconcileBoundSessions } from "./permissions.mjs";
 export { noteBypass };
-import { isEngineQuotaDispatchPause, refreshQuota } from "./quota.mjs";
+import { isEngineQuotaDispatchPause, refreshQuota, syncEngineQuotaPause } from "./quota.mjs";
 import { dispatchContinuation, doctorRetryJob, expireQuotaProbes, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionPolicy } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
 import { ACTIVE_STATES, listRuns, readRun, transition, updateRun } from "./runs.mjs";
@@ -481,6 +481,8 @@ async function tickOnce(engine) {
   for (const p of result.published.filter((x) => x.error)) errors.push({ step: "publish", error: `run ${p.run}: ${p.error}` });
   // Quota from the backend's usage report: cached for admission, provider pauses written and cleared (quota.mjs).
   result.quota = await step("quota", () => refreshQuota(engine), null);
+  // Its own step: it reads only the runtime entries, so a failed usage fetch above never leaves a stale engine pause.
+  result.enginePause = engine.dryRun ? null : await step("engine-quota-pause", () => syncEngineQuotaPause(engine), null);
   result.quotaReconciled = await step("quota-reconcile", () => reconcileHistoricalQuotaRuns(engine, snap, engine.now()), []);
   result.quotaProbesExpired = await step("quota-probe-timeout", () => expireQuotaProbes(engine), []);
   result.orphans = await step("orphans", () => adoptOrphans(engine, snap, listRuns(engineState(engine))), []);

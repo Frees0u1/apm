@@ -215,6 +215,8 @@ export function syncEngineQuotaPause(engine, now = engine.now?.() ?? Date.now())
   const until = all && ends.every(Number.isFinite) ? new Date(Math.min(...ends)).toISOString() : undefined;
   const events = engineState(engine).events;
   if (mine) {
+    // The end differs from the one the engine wrote: the maintainer extended it, so it is theirs now.
+    if (saved.id === mine.id && (saved.until ?? null) !== (mine.until ?? null)) return null;
     if (!all) {
       store.removeRuntime((e) => e.id === mine.id, { by: "engine", reason: "quota recovered" });
       doc.set({});
@@ -223,18 +225,19 @@ export function syncEngineQuotaPause(engine, now = engine.now?.() ?? Date.now())
     }
     if ((mine.until ?? null) === (until ?? null)) return null;
   } else {
+    // Another dispatch-wide pause stands (a maintainer's): it is theirs.
+    const other = entries.some((e) => !e.provider);
     let next = saved;
     if (saved.id) {
-      // We wrote it and it is gone. Past its end it lapsed; before its end, or with no end, the maintainer resumed.
+      // We wrote it and it is gone. A maintainer's pause replaced it: nothing to hold back. Past its end it lapsed.
+      // Before its end, or with no end, and no other pause: the maintainer resumed.
       const lapsed = saved.until && Date.parse(saved.until) <= now;
-      next = lapsed ? {} : saved.until ? { suppressUntil: saved.until } : { suppressOpen: true };
+      next = other || lapsed ? {} : saved.until ? { suppressUntil: saved.until } : { suppressOpen: true };
     }
     if (!all) next = {};
     if (JSON.stringify(next) !== JSON.stringify(saved)) doc.set(next);
-    if (!all) return null;
+    if (!all || other) return null;
     if (next.suppressOpen || (next.suppressUntil && Date.parse(next.suppressUntil) > now)) return null;
-    // Another dispatch-wide pause stands (a maintainer's): it is theirs.
-    if (entries.some((e) => !e.provider)) return null;
   }
   const detail = `every provider of the profile is quota-paused (${providers.join(", ")})`;
   const entry = store.addRuntime({ kind: "pause", noNew: true, until, reason: `${QUOTA_REASON} ${detail}`, by: "engine" }, { replace: mine ? (e) => e.id === mine.id : null, by: "engine", replaceReason: "quota changed" });
@@ -369,9 +372,8 @@ export async function refreshQuota(engine) {
   const pauses = usage ? syncQuotaPauses(engine.config, engine.store, usage, now) : [];
   const autoResumed = syncManualQuotaPauses(engine, usage, now);
   const asks = usage && !engine.dryRun ? weeklyQuotaAsks(engine, usage, now) : [];
-  const enginePause = engine.dryRun ? null : syncEngineQuotaPause(engine, now);
-  if (!report && !autoResumed.length && !enginePause) return null;
-  return { providers: usage ? Object.keys(usage.providers) : [], pauses, ...(autoResumed.length ? { autoResumed } : {}), ...(asks.length ? { asks } : {}), ...(enginePause ? { enginePause } : {}) };
+  if (!report && !autoResumed.length) return null;
+  return { providers: usage ? Object.keys(usage.providers) : [], pauses, ...(autoResumed.length ? { autoResumed } : {}), ...(asks.length ? { asks } : {}) };
 }
 
 // A guarded provider whose weekly window reached quota.weeklyAskPercent (default 98): one maintainer decision per
