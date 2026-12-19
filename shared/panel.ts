@@ -238,6 +238,7 @@ export const panelSchema = z.object({
   alerts: z.array(z.object({ kind: z.enum(["stale", "slow-tick"]), text: z.string() })).optional(),
   overseerMode: z.enum(["on", "recommend", "off"]).optional(), // legacy: a panel from an older engine
   supervisorMode: z.enum(["idle", "copilot", "autopilot"]).optional(),
+  supervisorDeadLetters: z.number().optional(), // events the supervisor never acked within the delivery window
   overseer: supervisorSchema.nullable().optional(), // legacy: a panel from an older engine
   supervisor: supervisorSchema.nullable().optional(),
   preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable(), command: z.string().nullable().optional() })) }).nullable(),
@@ -280,7 +281,7 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, alerts: true, supervisorMode: true, supervisor: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, outbox: true, watch: true, models: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, outbox: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(), // only the decisions routed to the supervisor (notifySupervisor is not false)

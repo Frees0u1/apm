@@ -133,10 +133,17 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     // An id with no live entry may be mistyped: it is kept 10 minutes in case its event comes, and named apart.
     return print(`acked: ${res.acked.join(" ") || "none"}; already acked: ${res.already.join(" ") || "none"}${res.unknown.length ? `; no such event now (kept 10 min): ${res.unknown.join(" ")}` : ""}`);
   }
+  if (sub === "dead-letters") {
+    // Events the supervisor never acked within the delivery window, newest first.
+    const list = stateOf(dir).deadLetters.list().reverse();
+    if (flag("--json")) return print(JSON.stringify(list, null, 2));
+    const subject = (s) => (typeof s === "string" ? s : s == null ? "" : JSON.stringify(s));
+    return print(list.length ? list.map((d) => `${d.deadAt}  ${d.kind}  ${d.id}  ${subject(d.subject)}  (${d.deliveries?.length ?? 0} deliveries)`).join("\n") : "no dead letters");
+  }
   if (sub === "watch") {
     const w = readWatch(dir);
     if (flag("--json")) return print(JSON.stringify({ ...w, narrative: readNarrative(dir) }, null, 2));
     return print(w.facts.length ? w.facts.map((f) => `- ${f.text}`).join("\n") : `nothing stuck${w.at ? ` (as of ${w.at})` : " (the engine has not ticked yet)"}`);
   }
-  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny|ask --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | ack <id...> [--reason <t>] | say --now <t> --stuck <t> --needs <t> | watch [--json]");
+  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny|ask --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | ack <id...> [--reason <t>] | say --now <t> --stuck <t> --needs <t> | dead-letters [--json] | watch [--json]");
 }
