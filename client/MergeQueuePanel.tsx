@@ -1,4 +1,4 @@
-// The APM tab's Merge queue (workflow/spec/merge.md section 3a, docs/design.md section 9): one row per PR that waits to merge, then the
+// The For you tab's Merge queue (workflow/spec/merge.md section 3a, docs/design.md section 9): one row per PR that waits to merge, then the
 // 2 most recent merges in their own group. A row is a position badge, the PR title, a stage chip, the step, warning badges and quiet
 // facts; the old dotted meta line is gone. Rows glide in and out (never on the first load or a refresh with the same PRs), the chip
 // cross-fades when the stage changes, and reduce motion keeps only the fades.

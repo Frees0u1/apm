@@ -18,7 +18,7 @@ import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { PrAgents, usePrAgents } from "./Stats";
 import { age, approvalConfirmation, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
-import { MergeSummaries, useMergeQueueView } from "./MergeQueueView";
+import { MergeQueuePanel } from "./MergeQueuePanel";
 import { progressDetail, progressParts } from "../shared/progress";
 import { stateFamily } from "./tint";
 import { optical, radius, space, type } from "./tokens";
@@ -56,8 +56,7 @@ export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; op
     if (target) consume();
   }, [target, consume]);
   const repos = useContext(ReposContext);
-  const mq = useMergeQueueView(repos, prs.filter((p) => p.column === "merge"));
-  const sections = reviewSections(prs).map((s) => (s.key === "merging" ? { ...s, items: mq.order(s.items) } : s));
+  const sections = reviewSections(prs);
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   // Needs you: one source per repository, from the same cached feeds as Tasks. The engine chip scrolls to it.
   const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, error: e?.inboxError ?? null }; });
@@ -78,7 +77,7 @@ export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; op
     body = (
       <>
         {compact ? null : <ReviewHeader />}
-        {sections.map((s) => <ReviewSection key={s.key} title={s.title} items={s.items} onOpen={open} openAgent={openAgent} queueLines={s.key === "merging" ? mq.lines : undefined} summaries={s.key === "merging" ? mq.summaries : undefined} />)}
+        {sections.map((s) => <ReviewSection key={s.key} title={s.title} items={s.items} onOpen={open} openAgent={openAgent} />)}
       </>
     );
   }
@@ -93,6 +92,7 @@ export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; op
           <NeedsYou sources={sources} openAgent={openAgent} canOpenReview={(repo, n) => !!prOf(repo, n)} onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }} />
         </View>
         {body}
+        {repos[0] ? <MergeQueuePanel repo={repos[0]} inbox={engines.get(repos[0].toLowerCase())?.inbox ?? null} /> : null}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
     </AgentsProvider>
@@ -120,7 +120,7 @@ function ReviewHeader() {
 // A section folds on `glide` (opacity and a small slide, no height animation); its header names it with a count.
 type ReviewPr = Pr & { verifying?: boolean };
 
-function ReviewSection({ title, items, onOpen, openAgent, queueLines, summaries }: { title: string; items: ReviewPr[]; onOpen(pr: ReviewPr): void; openAgent?: (agentId: string) => void; queueLines?: ReadonlyMap<string, string>; summaries?: { repo: string; text: string }[] }) {
+function ReviewSection({ title, items, onOpen, openAgent }: { title: string; items: ReviewPr[]; onOpen(pr: ReviewPr): void; openAgent?: (agentId: string) => void }) {
   const { c, reduceMotion } = useUi();
   const [open, setOpen] = useState(true);
   const enter = useEnter(open, { reduceMotion });
@@ -141,11 +141,10 @@ function ReviewSection({ title, items, onOpen, openAgent, queueLines, summaries 
         <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{title}</Text>
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{items.length}</Text>
       </Press>
-      {summaries ? <MergeSummaries summaries={summaries} /> : null}
       </View>
       {enter.mounted ? (
         <Animated.View style={enter.style}>
-          {items.map((pr) => <ReviewRow key={keyOf(pr)} pr={pr} onOpen={() => onOpen(pr)} openAgent={openAgent} queueLine={queueLines?.get(keyOf(pr))} />)}
+          {items.map((pr) => <ReviewRow key={keyOf(pr)} pr={pr} onOpen={() => onOpen(pr)} openAgent={openAgent} />)}
         </Animated.View>
       ) : null}
     </View>
@@ -154,12 +153,12 @@ function ReviewSection({ title, items, onOpen, openAgent, queueLines, summaries 
 
 // One PR: state icon, #n and title, agent, checks, verifier, age and one action. Pressing the title opens the review sheet.
 // A blocked PR takes the Blocked state's colors, whatever section it sits in.
-function ReviewRow({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void; queueLine?: string | null }) {
+function ReviewRow({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void }) {
   const toneFor = useTone();
-  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><ReviewRowBody pr={pr} onOpen={onOpen} openAgent={openAgent} queueLine={queueLine} /></ToneScope>;
+  return <ToneScope t={pr.blocked ? toneFor(stateFamily(pr.state, pr.state)) : null}><ReviewRowBody pr={pr} onOpen={onOpen} openAgent={openAgent} /></ToneScope>;
 }
 
-function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void; queueLine?: string | null }) {
+function ReviewRowBody({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void; openAgent?: (agentId: string) => void }) {
   const { c, compact, multi, reduceMotion } = useUi();
   const enter = useEnter(true, { appear: true, reduceMotion });
   const highlight = useContext(HighlightContext);
@@ -205,7 +204,6 @@ function ReviewRowBody({ pr, onOpen, openAgent, queueLine }: { pr: ReviewPr; onO
       ) : progress ? (
         <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
       ) : null}
-      {queueLine ? <Text accessibilityLabel={`Merge queue: ${queueLine}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{queueLine}</Text> : null}
       {compact ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>{flags}</View> : null}
     </View>
   );
