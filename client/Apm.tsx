@@ -16,6 +16,8 @@ import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
 import { Banner, msg, useUi } from "./kit";
 import { MergeQueuePanel } from "./MergeQueuePanel";
+import { runTitle } from "./run-ui";
+import { rowBrief } from "./task-brief";
 import { TaskBrief } from "./TaskBrief";
 import { RunSlotsPanel } from "./RunSlots";
 import { space } from "./tokens";
@@ -45,7 +47,7 @@ export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
 }
 
 // The maintainer's gh login, so a run they started reads "started by you".
-function useMe(): string | null {
+export function useMe(): string | null {
   const fetch = useRpc(whoami);
   const [me, setMe] = useState<string | null>(null);
   useEffect(() => {
@@ -104,7 +106,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
           </View>
         )}
       </View>
-      <TaskBrief repo={p.repo} run={sheet} runtime={runtime.data?.entries ?? null} me={me} a={a} toast={p.toast} openAgent={p.openAgent} onClose={() => setSheet(null)} />
+      <TaskBrief repo={p.repo} target={sheet ? rowBrief(sheet, runTitle(sheet)) : null} runtime={runtime.data?.entries ?? null} me={me} a={a} toast={p.toast} openAgent={p.openAgent} onClose={() => setSheet(null)} />
     </ScrollView>
   );
 }

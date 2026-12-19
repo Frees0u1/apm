@@ -3,7 +3,7 @@
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
-export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy"] as const;
+export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy", "brief-crate", "brief-robot", "brief-replay"] as const;
 export type AgentsState = (typeof AGENT_STATES)[number];
 
 // A fixed day, so every screenshot reads the same times.
@@ -13,7 +13,7 @@ export const NOW = t(14, 5);
 const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16);
 
 const agent = (id: string, role: AgentRole, provider: AgentProvider, status: AgentStatus, model: string | null = null): CardAgent =>
-  ({ id, name: agentName(id), role, provider, model, status, since: new Date(NOW - 6 * 60_000).toISOString(), open: "self" });
+  ({ id, run: id, name: agentName(id), role, provider, model, status, since: new Date(NOW - 6 * 60_000).toISOString(), open: "self" });
 const crate = (issue: number, title: string, station: Crate["station"], since: number, agents: CardAgent[] = [], prs: number[] = [], trail: Stamp[] = [], over: Partial<Crate> = {}): Crate =>
   ({ issue, title, prs, station, agents, since, trail, ...over });
 const ok = (station: Station, at: number, pr: number | null = null): Stamp => ({ station, outcome: "done", at, pr });
@@ -107,6 +107,7 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
   const run = (role: string, runState: string, over: object = {}) => ({ run: `r-${role}-${runState}`, role, state: runState, attempt: 1, ref: { issue: 219 }, provider: "claude", model: null, startedBy: null, times: {}, note: null, agentId: null, result: null, delivery: null, routed: null, ...over });
   const quotaReason = { substate: "queued: quota", kind: "quota", pool: "claude", provider: "claude", retryAt: iso(now + 10 * min) };
   const runs = state === "live" ? [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "running")]
+    : state.startsWith("brief") ? [run("implementer", "running", { run: "run-i219", agentId: "run-i219", provider: "codex", model: "gpt-5" })]
     : [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "running"), run("planner", "running")];
   // An empty line: nothing runs, waits or queues.
   if (state === "empty") {

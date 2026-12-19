@@ -14,6 +14,7 @@ import { allowWorkerGated, approvePrGated } from "../workflow/lib/supervisor-gat
 import {
   buildSupervisorPanel,
   commitSupervisorDelivery,
+  deliveryOf,
   evaluateSupervisor,
   markEventsDelivered,
   permissionFact,
@@ -181,7 +182,7 @@ test("supervisor proof, lease retries, escalation, retirement, and stale-target 
   assert.equal(permissionFact({ run: "r1", request: "bad;command" }).request, null);
   assert.equal(permissionFact({ run: "r1", request: "perm-1", ref: { issue: 9 } }).issue, 9);
 
-  // Lease retry cap (2 attempts) then escalate, then retire when gone.
+  // Redelivery schedule, then dead and escalate, then retire when gone.
   const events = [
     { key: "k-perm", kind: "permission", msg: "permission", fact: { run: "r1", request: "p1", issue: 9 } },
     { key: "k-rev", kind: "review", msg: "review", fact: { pr: 705, head } },
@@ -189,15 +190,21 @@ test("supervisor proof, lease retries, escalation, retirement, and stale-target 
   let r = reconcileSupervisorEvents(events, {}, now);
   assert.equal(r.due.length, 2);
   markEventsDelivered(r.ledger, events, now);
-  assert.equal(reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 30_000).due.length, 0);
-  assert.equal(reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 91_000).due.length, 1);
-  r = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 151_000);
+  // Defaults: 3 deliveries in 60 min, at 0, 1/7 and 3/7 of the window; dead (and escalated) at the window end.
+  assert.equal(reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 91_000).due.length, 0);
+  r = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 515_000);
   assert.equal(r.due.length, 2);
-  markEventsDelivered(r.ledger, r.due, now + 151_000);
-  const afterCap = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 310_000);
+  markEventsDelivered(r.ledger, r.due, now + 515_000);
+  r = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 1_543_000);
+  assert.equal(r.due.length, 2);
+  markEventsDelivered(r.ledger, r.due, now + 1_543_000);
+  const beforeEnd = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 3_599_000);
+  assert.deepEqual([beforeEnd.due.length, beforeEnd.alerts.length, beforeEnd.dead.length], [0, 0, 0]);
+  const afterCap = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 3_600_000);
   assert.equal(afterCap.due.length, 0);
   assert.equal(afterCap.alerts.length, 2);
-  assert.equal(reconcileSupervisorEvents([], r.ledger, now + 310_000).retired.length, 2);
+  assert.equal(afterCap.dead.length, 2);
+  assert.equal(reconcileSupervisorEvents([], r.ledger, now + 3_600_000).retired.length, 2);
 
   // Stale targetHead recovery queues verifier once via evaluateSupervisor.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-rev-"));
@@ -227,6 +234,48 @@ test("supervisor proof, lease retries, escalation, retirement, and stale-target 
   const ev2 = evaluateSupervisor(engine, { panel: panelCase, snap: snapCase, mode: "autopilot", now: now + 1000, enqueueJob: (j) => queued.push(j) });
   assert.deepEqual(ev2.queuedReverify, [], "deduplicated per pr + head");
   assert.ok(readEvents(dir).some((e) => e.kind === "supervisor.reverify" && e.pr === 8));
+});
+
+test("dead letters: a throw after the entry died (a busy queue lock in enqueueJob) leaves no line; the next tick writes one (#1155)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-dead-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const head = "551807ead57cfd97206e24e630bec1818c44b158";
+  const WINDOW = 3_600_000;
+  const run = { v: 2, run: "7685ab37bf02", ref: { issue: 1, pr: 8 }, times: { admitted: new Date(T0 - 7000).toISOString() }, role: "verifier", state: "recorded", targetHead: "a".repeat(40), result: { status: "pass", head } };
+  createRun(filesState(dir), run, T0);
+  const permission = { run: "r1", request: "p1", ref: { issue: 9 }, at: new Date(T0 - 10_000).toISOString() };
+  const idle = { providers: [{ name: "p1", status: { available: true } }], paused: [], permissions: [], decisions: [], stalls: [], queued: [], runs: [run], toApprove: [] };
+  const withReview = { ...idle, permissions: [permission], mergeQueue: { holds: [{ issue: 1, pr: 8, head, stage: "awaiting-approval" }] }, toApprove: [{ pr: 8, head: head.slice(0, 7) }] };
+  const snap = {
+    prs: [{ number: 8, complete: true, headRefOid: head, baseRefName: "main", isCrossRepository: false, checkState: "SUCCESS", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED" }],
+    issues: [{ number: 1, labels: [] }],
+  };
+  const engine = { dir, config: { ...base, root: dir }, repo: "acme/widgets", now: () => T0 };
+  // The permission entry is delivered at T0 and dies at T0 + WINDOW, when a fresh review appears with it.
+  const first = evaluateSupervisor(engine, { panel: { ...idle, permissions: [permission] }, snap, mode: "autopilot", now: T0 });
+  commitSupervisorDelivery(engine, first.state, first.fresh, T0);
+  const later = T0 + WINDOW;
+  assert.throws(() => evaluateSupervisor(engine, { panel: withReview, snap, mode: "autopilot", now: later, enqueueJob: () => { throw new Error("BUSY"); } }), /BUSY/);
+  assert.equal(filesState(dir).deadLetters.list().length, 0, "no line when the tick did not persist");
+  evaluateSupervisor(engine, { panel: withReview, snap, mode: "autopilot", now: later + 1000, enqueueJob: () => {} });
+  assert.equal(filesState(dir).deadLetters.list().length, 1);
+  evaluateSupervisor(engine, { panel: withReview, snap, mode: "autopilot", now: later + 2000, enqueueJob: () => {} });
+  assert.equal(filesState(dir).deadLetters.list().length, 1, "stored as dead: no second line");
+});
+
+test("dead letters: an alerted permission entry from before the upgrade still dies; maxDeliveries is capped at 10 (#1155)", () => {
+  const now = T0;
+  const ev = [{ key: "k-p", kind: "permission", msg: "permission", fact: { run: "r1", request: "p1", issue: 9 } }];
+  const r0 = reconcileSupervisorEvents(ev, {}, now);
+  markEventsDelivered(r0.ledger, ev, now);
+  r0.ledger["k-p"].alerted = true;
+  const r1 = reconcileSupervisorEvents(ev, structuredClone(r0.ledger), now + 3_600_000);
+  assert.equal(r1.dead.length, 1);
+  assert.equal(r1.alerts.length, 0, "already alerted");
+  assert.equal(deliveryOf({ supervisor: { delivery: { maxDeliveries: 5000, windowMinutes: 60 } } }).max, 10);
+  assert.equal(deliveryOf({ supervisor: { delivery: { maxDeliveries: 4, windowMinutes: 60 } } }).max, 4);
+  assert.equal(validateValue({ supervisor: { delivery: { maxDeliveries: 11 } } }).errors.length, 1);
+  assert.deepEqual(validateValue({ supervisor: { delivery: { maxDeliveries: 10, windowMinutes: 0.5 } } }).errors, []);
 });
 
 test("supervisor review regressions: CLI refuses agent mode escalation, status reads config, undelivered quota survives, bound permissions included", (t) => {
@@ -309,7 +358,7 @@ test("supervisor review regressions: CLI refuses agent mode escalation, status r
   assert.equal(rBusy.alerts.length, 1);
   rBusy.ledger["k-p"].undeliveredAlerted = true;
   markEventsDelivered(rBusy.ledger, permEv, now + 620_000);
-  const rRetry = reconcileSupervisorEvents(permEv, rBusy.ledger, now + 720_000);
+  const rRetry = reconcileSupervisorEvents(permEv, rBusy.ledger, now + 620_000 + 515_000);
   assert.equal(rRetry.due.length, 1, "2nd delivery attempt still fires after earlier busy alert");
 });
 
