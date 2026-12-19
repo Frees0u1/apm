@@ -20,6 +20,15 @@ function realTarget(p) {
     try {
       return path.join(fs.realpathSync(cur), ...tail.reverse());
     } catch {
+      // A name that exists but does not resolve (a dangling symlink, a loop) is not "not created yet": refuse it, since a write
+      // would follow the link.
+      let exists = true;
+      try {
+        fs.lstatSync(cur);
+      } catch {
+        exists = false;
+      }
+      if (exists) throw new Error("write path does not resolve; refused");
       const up = path.dirname(cur);
       if (up === cur) return path.resolve(p);
       tail.push(path.basename(cur));
@@ -39,8 +48,15 @@ export function guardWrite(root, p) {
 function atomicWrite(root, name, text, io) {
   const target = guardWrite(root, path.join(root, name));
   const tmp = guardWrite(root, path.join(root, `.${name}.${crypto.randomBytes(4).toString("hex")}.tmp`));
-  fs.writeFileSync(tmp, text);
   try {
+    // Write through a descriptor and flush it before the rename, so a crash cannot leave an empty report.json.
+    const fd = fs.openSync(tmp, "wx");
+    try {
+      fs.writeSync(fd, text);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
     io.rename(tmp, target);
   } catch (e) {
     fs.rmSync(tmp, { force: true });
@@ -70,9 +86,13 @@ export async function runCollectors({
   const b = budget ?? createBudget(resolveLimits(limits), now);
   const lim = b.limits;
   const store = path.resolve(storeDir);
-  const scratch = path.join(path.resolve(scratchRoot), runId);
+  if (typeof runId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(runId)) throw new Error("runId must be 1-64 letters, digits, _ or -");
+  const root = path.resolve(scratchRoot);
+  const scratch = path.join(root, runId);
   fs.mkdirSync(store, { recursive: true });
-  fs.mkdirSync(scratch, { recursive: true });
+  fs.mkdirSync(root, { recursive: true });
+  guardWrite(root, scratch);
+  fs.mkdirSync(scratch); // refuses a scratch directory that already exists, so a run never reuses or removes another run's files
 
   const rows = collectors.map((c) => ({ id: c.id, version: c.version ?? 1, status: "notStarted", reason: "notStarted", coverage: newCov(), result: null }));
   const controllers = new Set(); // only the workers this run made
@@ -84,14 +104,20 @@ export async function runCollectors({
   signal?.addEventListener("abort", onOuterAbort);
   // setTimeout treats a delay above 2^31-1 as 1 ms, so a very large limit must not reach it unchanged.
   const remaining = Math.min(2 ** 31 - 1, Math.max(0, lim.maxElapsedMs - b.elapsedMs()));
-  const timer = setTimeout(() => abortAll("budget:maxElapsedMs"), remaining);
+  // The timer latches the deadline: admission does not rely on the clock agreeing with the timer.
+  let deadlineHit = false;
+  const timer = setTimeout(() => {
+    deadlineHit = true;
+    abortAll("budget:maxElapsedMs");
+  }, remaining);
 
   function start(c, row, slot) {
     const ctl = new AbortController();
     controllers.add(ctl);
     let live = true; // a late write or result from an abandoned worker is dropped
     const alive = () => {
-      if (!live) throw new Error("worker is no longer part of this run");
+      // An aborted worker may not use the budget or the scratch directory, even before the race settles.
+      if (!live || ctl.signal.aborted) throw new Error("worker is no longer part of this run");
     };
     const cov = row.coverage;
     const exhausted = () => {
@@ -159,7 +185,7 @@ export async function runCollectors({
           i = collectors.length;
           break;
         }
-        const slot = b.admit();
+        const slot = deadlineHit ? { ok: false, reason: "maxElapsedMs" } : b.admit();
         if (slot.ok) {
           start(collectors[i], rows[i], slot);
           break;

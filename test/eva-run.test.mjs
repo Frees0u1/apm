@@ -237,6 +237,79 @@ test("snapshot read and collectors draw from one budget; the state directory is 
   assert.equal(hashTree(state), before);
 });
 
+test("the deadline latches: a collector waiting for a slot is not started after the timer fired", async () => {
+  let started = 0;
+  const never = (id) => ({ id, run: () => { started++; return new Promise(() => {}); } });
+  const r = await run([never("a"), never("b")], { limits: { maxElapsedMs: 20, maxConcurrency: 1 }, now: () => 0 });
+  assert.equal(started, 1);
+  assert.deepEqual(r.collectors.map((c) => [c.status, c.reason]), [["cancelled", "budget:maxElapsedMs"], ["notStarted", "budget:maxElapsedMs"]]);
+});
+
+test("a dangling symlink is refused, so no file is created outside the roots", async () => {
+  const root = path.join(tmp, "root");
+  const outside = path.join(tmp, "outside");
+  fs.mkdirSync(root);
+  fs.mkdirSync(outside);
+  fs.symlinkSync(path.join(outside, "new.txt"), path.join(root, "out"));
+  assert.throws(() => guardWrite(root, path.join(root, "out")), /refused/);
+  const w = { id: "w", run: async (ctx) => { fs.symlinkSync(path.join(outside, "new.txt"), path.join(scratchRoot, "dangling-run", "out")); ctx.scratch("out", "x"); } };
+  const r = await run([w], { runId: "dangling-run" });
+  assert.equal(r.collectors[0].status, "error");
+  assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test("runId is validated and a scratch directory that exists is never reused or removed", async () => {
+  fs.mkdirSync(path.join(scratchRoot, "other"), { recursive: true });
+  fs.writeFileSync(path.join(scratchRoot, "other", "keep.txt"), "keep");
+  for (const bad of ["..", "", ".", "a/b", "x".repeat(65)]) await assert.rejects(run([ok("a")], { runId: bad }), /runId/);
+  await assert.rejects(run([ok("a")], { runId: "other" }), /EEXIST/);
+  assert.equal(fs.readFileSync(path.join(scratchRoot, "other", "keep.txt"), "utf8"), "keep");
+  assert.equal(fs.existsSync(tmp), true);
+});
+
+test("an aborted worker cannot spend the budget, so it cannot change another worker's result", async () => {
+  const b = {
+    id: "b",
+    run: async (ctx) => {
+      await new Promise((r) => setTimeout(r, 5));
+      ctx.take();
+      ctx.take();
+      return "b";
+    },
+  };
+  let cleanupError = null;
+  const c = {
+    id: "c",
+    run: (ctx) =>
+      new Promise((_, rej) =>
+        ctx.signal.addEventListener("abort", () => {
+          try {
+            ctx.take();
+          } catch (e) {
+            cleanupError = e;
+          }
+          rej(new Error("aborted"));
+        }),
+      ),
+  };
+  const r = await run([b, c], { limits: { maxRecords: 1, maxConcurrency: 2 } });
+  assert.deepEqual([r.collectors[0].status, r.collectors[1].status], ["partial", "cancelled"]);
+  assert.match(cleanupError.message, /no longer part of this run/);
+});
+
+test("a failed write leaves no temp file and the old report", { skip: process.getuid?.() === 0 }, async () => {
+  await run([ok("a")]);
+  const before = fs.readFileSync(reportPath());
+  fs.chmodSync(store, 0o500);
+  try {
+    await assert.rejects(run([ok("b")]));
+  } finally {
+    fs.chmodSync(store, 0o700);
+  }
+  assert.deepEqual(fs.readFileSync(reportPath()), before);
+  assert.deepEqual(fs.readdirSync(store), ["report.json"]);
+});
+
 test("the harness and the budget import no network or engine module", () => {
   for (const f of ["run.mjs", "budget.mjs"]) {
     const src = fs.readFileSync(new URL(`../scripts/eva/${f}`, import.meta.url), "utf8");
