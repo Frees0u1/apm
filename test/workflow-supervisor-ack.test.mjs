@@ -52,13 +52,13 @@ test("ack records at, by and reason under the lock, keeps the first ack, accepts
   const [{ key }] = first.fresh;
   const st = stateOf(dir);
 
-  assert.deepEqual(ackSupervisorEvents(st, [key, "never-seen"], { by: "supervisor:a1", reason: "handled", now: T0 + 1 }), { acked: [key, "never-seen"], already: [] });
+  assert.deepEqual(ackSupervisorEvents(st, [key, "never-seen"], { by: "supervisor:a1", reason: "handled", now: T0 + 1 }), { acked: [key], already: [], unknown: ["never-seen"] });
   const item = ledgerOn(dir)[key];
   assert.deepEqual(item.acked, { at: new Date(T0 + 1).toISOString(), by: "supervisor:a1", reason: "handled" });
   assert.equal(item.kind, "blocked");
 
   const again = ackSupervisorEvents(st, [key], { by: "someone", reason: "later", now: T0 + 2 });
-  assert.deepEqual(again, { acked: [], already: [key] });
+  assert.deepEqual(again, { acked: [], already: [key], unknown: [] });
   assert.equal(ledgerOn(dir)[key].acked.by, "supervisor:a1", "the first ack stays");
   assert.equal(readEvents(dir).filter((x) => x.kind === "supervisor.ack").length, 1, "an ack that changes nothing adds no event");
   assert.ok(ledgerOn(dir)["never-seen"].acked, "an unknown id is a tombstone");
@@ -168,7 +168,7 @@ test("apm-flow supervisor ack records the ids, tells the ones acked already and 
   assert.equal(out[0], `acked: ${key}; already acked: none`);
   assert.deepEqual(ledgerOn(dir)[key].acked.by, "supervisor:agent-1");
   run([key, "nope"]);
-  assert.equal(out[1], `acked: nope; already acked: ${key}`);
+  assert.equal(out[1], `acked: none; already acked: ${key}; no such event now (kept 10 min): nope`);
   assert.throws(() => run([]), /supervisor ack <id\.\.\.>/);
 });
 
@@ -187,4 +187,24 @@ test("a replaced supervisor session is not briefed about an acked event", async 
   editSession(dir, (cur) => ({ ...cur, agent: null, previousAgent: cur.agent }), T0 + 2);
   const later = engineOf(dir, () => T0 + 10 * REVIEW_RETRY_MS);
   assert.equal(await briefSupervisor({ ...later, backends: { memory: mem }, launcher: { backend: "memory" } }, { snap, panel }), null);
+});
+
+test("a copilot tick keeps the ledger entries of events only autopilot selects, acks included", (t) => {
+  const dir = tmp(t);
+  const e = engineOf(dir);
+  const head = "551807ead57cfd97206e24e630bec1818c44b158";
+  const run = { v: 2, run: "7685ab37bf02", ref: { issue: 1, pr: 8 }, times: { admitted: new Date(T0 - 7000).toISOString() }, role: "verifier", state: "recorded", targetHead: head, result: { status: "pass", head } };
+  const reviewPanel = { ...panel, providers: [{ name: "p1", status: { available: true } }], runs: [run], toApprove: [{ pr: 8, head: head.slice(0, 7) }] };
+  const snap = { prs: [{ number: 8, complete: true, headRefOid: head, labels: [] }], issues: [] };
+  const at = (mode, now) => evaluateSupervisor(e, { panel: reviewPanel, snap, mode, now });
+
+  const first = at("autopilot", T0);
+  assert.deepEqual(first.fresh.map((x) => x.kind), ["review"]);
+  const [id] = first.fresh.map((x) => x.key);
+  ackSupervisorEvents(stateOf(dir), [id], { by: "supervisor:a1", now: T0 + 1 });
+
+  at("copilot", T0 + 2);
+  assert.ok(ledgerOn(dir)[id]?.acked, "the copilot tick did not retire the acked review");
+  assert.equal(readEvents(dir).filter((x) => x.kind === "supervisor.retired").length, 0);
+  assert.deepEqual(at("autopilot", T0 + 10 * REVIEW_RETRY_MS).fresh, [], "back in autopilot the acked review is not briefed again");
 });

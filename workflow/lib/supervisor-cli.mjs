@@ -130,7 +130,8 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     if (!ids.length) return fail("supervisor ack <id...> [--reason <t>]");
     const by = paseoAgentId ? `supervisor:${paseoAgentId}` : (process.env.USER || "maintainer");
     const res = ackSupervisorEvents(stateOf(dir), ids, { by, reason: option("--reason", "") });
-    return print(`acked: ${res.acked.join(" ") || "none"}; already acked: ${res.already.join(" ") || "none"}`);
+    // An id with no live entry may be mistyped: it is kept 10 minutes in case its event comes, and named apart.
+    return print(`acked: ${res.acked.join(" ") || "none"}; already acked: ${res.already.join(" ") || "none"}${res.unknown.length ? `; no such event now (kept 10 min): ${res.unknown.join(" ")}` : ""}`);
   }
   if (sub === "watch") {
     const w = readWatch(dir);

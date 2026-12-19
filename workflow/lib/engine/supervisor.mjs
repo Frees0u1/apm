@@ -258,7 +258,7 @@ export function ledgerOf(doc, now = Date.now()) {
 
 // Selects what is due from `out` against the `prior` ledger. Returns the next ledger, the events due for delivery, the
 // events to escalate (permission and review only) and the retired entries. Decision events keep their own channel.
-export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { notified = () => false } = {}) {
+export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { notified = () => false, live = null } = {}) {
   const ledger = {};
   const due = [];
   const alerts = [];
@@ -283,7 +283,9 @@ export function reconcileSupervisorEvents(out, prior = {}, now = Date.now(), { n
   }
   for (const [key, old] of Object.entries(prior)) {
     if (ledger[key]) continue;
-    if (old.kind === null) {
+    // An event the current mode does not select (for example a review in copilot) is still live: its entry stays as it is.
+    if (live?.has(key)) ledger[key] = old;
+    else if (old.kind === null) {
       if (now - Date.parse(old.acked?.at) < ACK_TOMBSTONE_MS) ledger[key] = old;
     } else retired.push({ key, kind: old.kind });
   }
@@ -294,19 +296,22 @@ export function markEventsDelivered(ledger, events, now = Date.now()) {
   for (const e of events) ledger[e.key]?.deliveries.push(iso(now));
 }
 
-// Records an ack for each id. An id that is acked keeps its first ack. Returns { acked, already } (ids).
+// Records an ack for each id. An id that is acked keeps its first ack. An id with no entry becomes a tombstone and is
+// listed in `unknown`, not in `acked`: it may be a mistyped id. Returns { acked, already, unknown } (ids).
 export function ackLedger(ledger, ids, { by, reason = "", now = Date.now() }) {
   const acked = [];
   const already = [];
+  const unknown = [];
   for (const id of ids) {
+    const known = Boolean(ledger[id]);
     const item = ledger[id] ??= { id, kind: null, subject: null, deliveries: [], acked: null, first: now };
     if (item.acked) already.push(id);
     else {
       item.acked = { at: iso(now), by, reason };
-      acked.push(id);
+      (known ? acked : unknown).push(id);
     }
   }
-  return { acked, already };
+  return { acked, already, unknown };
 }
 
 // `apm-flow supervisor ack`: writes under the state lock of supervisor.json, so it cannot be lost to an engine write.
@@ -428,7 +433,9 @@ export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now
 
 function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, notices }) {
   const { quota, out, idleSince } = selectSupervisorEvents(panel, snap, old, now, { mode });
-  const { ledger, due, alerts, retired } = reconcileSupervisorEvents(out, ledgerOf(old, now), now);
+  // Retirement follows the widest selection, so a copilot tick keeps the entries (and acks) of events only autopilot selects.
+  const live = mode === "autopilot" ? null : new Set(selectSupervisorEvents(panel, snap, old, now, { mode: "autopilot" }).out.map((x) => x.key));
+  const { ledger, due, alerts, retired } = reconcileSupervisorEvents(out, ledgerOf(old, now), now, { live });
   for (const r of retired) st.events.append({ kind: "supervisor.retired", key: r.key, eventKind: r.kind }, now);
 
   const escalated = [];
