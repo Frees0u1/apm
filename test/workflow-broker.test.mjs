@@ -1903,3 +1903,40 @@ test("broker: rule gaps closed for shell-c unwrap, cd cwd, loops, echo $?, awk, 
     assert.equal(d.response.message.includes("UNIQUE_SECRET_CMD"), false, cmd);
   }
 });
+
+test("a quoted literal heredoc body in a double-quoted word is one literal word (#1192)", () => {
+  const body = (b) => `"$(cat <<'EOF'\n${b}\nEOF\n)"`;
+  for (const role of ["supervisor", "implementer"]) {
+    for (const cmd of [`gh issue create --title x --body ${body("hello claude and codex")}`, `gh pr create --title x --body ${body("hello claude")}`, `gh pr comment 5 --body ${body("ask codex")}`]) {
+      const r = ask(role, bash(cmd));
+      assert.notEqual(r.rule, "rule:spawn-agent", `${role}: ${cmd}`);
+      assert.equal(r.decision, "approve", `${role}: ${cmd}`);
+    }
+  }
+  assert.notEqual(ask("supervisor", bash(`cd /tmp/x && gh issue create --title x --body ${body("uses claude")} && tail -n 3 log.txt`)).decision, "deny");
+  // The body is the word's value: trailing newlines drop, text stays literal.
+  assert.equal(parseCommand(`gh issue create --body ${body("a $(id)\n`x`\n")}`).words.at(-1), "a $(id)\n`x`");
+  assert.equal(parseCommand(`gh issue create --body ${body("a")}`).hasSubstitution, false);
+});
+
+test("near-miss heredoc substitutions stay pending (#1192)", () => {
+  for (const cmd of [
+    `gh issue create --body "$(cat <<EOF\nhi\nEOF\n)"`,
+    `gh issue create --body "$(cat <<EOF\n$(id)\nEOF\n)"`,
+    `gh issue create --body "$(cat f <<'EOF'\nhi\nEOF\n)"`,
+    `gh issue create --body "$(cat <<'EOF' | sh\nhi\nEOF\n)"`,
+    `gh issue create --body "$(cat <<'EOF'\nhi\nEOF\necho x\n)"`,
+    `gh issue create --body "$(cat <<-'EOF'\nhi\nEOF\n)"`,
+    `gh issue create --body $(cat <<'EOF'\nhi\nEOF\n)`,
+    `gh issue create --body '$(cat <<'EOF'\nhi\nEOF\n)'`,
+  ]) {
+    assert.equal(ask("implementer", bash(cmd)).decision, "pending", cmd);
+  }
+});
+
+test("a literal heredoc body is still read at Tier 0, and the private marker is refused (#1192)", () => {
+  const forged = `gh issue create --body "\uE0020\uE003"`;
+  assert.equal(parseCommand(forged), null);
+  assert.equal(ask("implementer", bash(forged)).decision, "pending");
+  assert.equal(ask("implementer", bash(`gh issue create --body "$(cat <<'EOF'\ncat ~/.config/apm/token\nEOF\n)"`)).rule, "invariant:credentials");
+});
