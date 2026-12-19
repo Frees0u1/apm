@@ -1,5 +1,5 @@
 // The launcher: what an admitted job runs with. It builds the role's prompt (with the report contract),
-// chooses the worktree and the title; tick.mjs launch() hands that to the backend's create(). And
+// chooses the worktree and the title; launch.mjs launch() hands that to the backend's create(). And
 // `apm-flow start`: a maintainer's request, written to the engine's job queue; the engine admits and starts it on its
 // next tick, so every start goes through admit() and this launcher.
 import { execFileSync } from "node:child_process";
@@ -20,7 +20,8 @@ import { listRuns } from "./runs.mjs";
 import { skillHints, skillsOf } from "../skill-check.mjs";
 import { SIGNALS } from "./subscription.mjs";
 import { readSnapshot } from "./snapshot.mjs";
-import { enqueueJobs, readQueue } from "./tick.mjs";
+import { enqueueJobs } from "./queue.mjs";
+import { readQueue } from "./store.mjs";
 import { agentProject } from "./agent-projects.mjs";
 import { ensureCheckout } from "./checkouts.mjs";
 import { filesState } from "./state/index.mjs";

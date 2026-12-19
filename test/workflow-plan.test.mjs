@@ -9,7 +9,7 @@ import { admit } from "../workflow/lib/engine/admit.mjs";
 import { commentBody } from "../workflow/lib/engine/publisher.mjs";
 import { planJobs, readySkipped, readySplit } from "../workflow/lib/engine/planning.mjs";
 import { stopForCancel } from "../workflow/lib/engine/stop.mjs";
-import { launch } from "../workflow/lib/engine/tick.mjs";
+import { launch } from "../workflow/lib/engine/launch.mjs";
 import { decide, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { bindAgent } from "../workflow/lib/engine/implementers.mjs";

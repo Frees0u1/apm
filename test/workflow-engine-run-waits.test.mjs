@@ -15,7 +15,8 @@ import { readReview, reviewGate, reviewStep } from "../workflow/lib/engine/revie
 import { createRun, listRuns, newRun, readRun, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
-import { enqueueJobs, readQueue, route } from "../workflow/lib/engine/tick.mjs";
+import { readQueue, route } from "../workflow/lib/engine/tick.mjs";
+import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
 import { listWaits, waitStep } from "../workflow/lib/engine/waits.mjs";
 import { rolePrompt } from "../workflow/lib/engine/launcher.mjs";
 import { formatSummary, summarize } from "../workflow/lib/status.mjs";

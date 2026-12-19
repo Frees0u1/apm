@@ -1,7 +1,7 @@
 // A PR with no implementer agent that APM ever started (a maintainer wrote it in Manual mode and handed it back) gets a
 // turn: a verifier fail, a red CI, a conflict or maintainer feedback. The engine starts no agent for it by itself. It
 // opens one maintainer-only ask card per issue: "start a new agent" or "I do it myself" (Manual again). asks.mjs carries
-// the answer out; tick.mjs dispatchTurns holds the events while the card is open (spec: workflow/spec/engine.md).
+// the answer out; queue.mjs dispatchTurns holds the events while the card is open (spec: workflow/spec/engine.md).
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, marker } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";

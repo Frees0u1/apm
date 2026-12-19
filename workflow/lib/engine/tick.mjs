@@ -20,68 +20,65 @@
 //   startGraceMs (default 120 s), reasks (default 2), now()
 // Delivery (collect, the verifier timeout, the PendingReview rule) lives in delivery.mjs.
 // }
-import { ignore } from "../../../shared/ignore.mjs";
 import os from "node:os";
-import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, hasManualLabel, issueFromBranch, marker, STATES, typeOf } from "../protocol.mjs";
-import { parseTarget, roleProviders } from "../providers.mjs";
+import { hasManualLabel } from "../protocol.mjs";
 import { formatLine, routeOf } from "../report.mjs";
 import { acquireLease, LEASE, LEASE_MS, quiescedTick, releaseLease } from "./lease.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
-import { admit, capacityFor, pinnedStallReason, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "./admit.mjs";
-import { runLabels, runTitle, stateFromAgent } from "./backend.mjs";
+import { admit, gatherAdmitContext } from "./admit.mjs";
+import { stateFromAgent } from "./backend.mjs";
 import { buildHealth, hardOffTick, pauseSignalsFor } from "./control.mjs";
-import { preapprovedTools } from "../rules.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
-import { confineWorktree, launchChanged } from "./confine.mjs";
-import { prepareWorktree } from "./seed.mjs";
+import { confineWorktree } from "./confine.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
-import { cancelStaleVerifierLaunch, checkVerifierStartHead, collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, startHold, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
+import { collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
 export { publish, PUBLISH_SIGNAL_AFTER };
-import { answeredDecisions, openDecisions } from "./decisions.mjs";
+import { answeredDecisions } from "./decisions.mjs";
 import { openRuleGapDecisions } from "./rule-gaps.mjs";
-import { mergeStep, retireBinding, trackerSweep } from "./merge.mjs";
+import { mergeStep, trackerSweep } from "./merge.mjs";
 import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues } from "./cleanup.mjs";
-import { closedSyncMainRuns, discardClosedSyncMainTurn, reconcileClosedSyncMainStalls, targetClosed } from "./post-merge.mjs";
-import { answeredAt, plannerStartFields, planJobs, readyFromSnapshot, readySkipped, readySplit, sizeFromPlans, waitingIssues } from "./planning.mjs";
+import { closedSyncMainRuns, reconcileClosedSyncMainStalls } from "./post-merge.mjs";
+import { planJobs, readyFromSnapshot, readySkipped, sizeFromPlans } from "./planning.mjs";
 export { readyFromSnapshot };
-import { jobKey, reviewStep } from "./reviews.mjs";
+import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
 import { recordStall } from "./stalls.mjs";
 import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
-import { planState } from "../plan.mjs";
 import { briefSupervisor, brokerSupervisor, findSupervisor } from "./supervisor-agent.mjs";
 import { updateWatch } from "./watch.mjs";
 import { INCOMPATIBLE_STATE_VERSION, STATE_VERSION, upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
-import { askStep, authorizedMaintainer, handbackHold, handedBack, isHandbackCard, postQueuedEvent, settleAsks, stageAcceptStep } from "./asks.mjs";
+import { askStep, authorizedMaintainer, settleAsks, stageAcceptStep } from "./asks.mjs";
 import { quotaWaitStep } from "./quota-waits.mjs";
 import { workStep } from "./work.mjs";
-import { loopCardOpen, settleLoopCards, verifierFailJob } from "./verifier-loop.mjs";
+import { settleLoopCards, verifierFailJob } from "./verifier-loop.mjs";
 import { reconcileQuotaBlockedIssues } from "../ops.mjs";
 import { brokerRequests, noteBypass, reconcileBoundSessions } from "./permissions.mjs";
 export { noteBypass };
-import { backlogBudget, readUsage, refreshQuota } from "./quota.mjs";
-import { alignMode, dispatchContinuation, doctorRetryJob, expireQuotaProbes, liveSession, messageId, quotaRejection, reconcileHistoricalQuotaRuns, recordVersion, recoveryProviderStatus, resumeSuspended, sessionModeMatches, sessionPolicy, suspendRun } from "./recovery.mjs";
+import { refreshQuota } from "./quota.mjs";
+import { dispatchContinuation, doctorRetryJob, expireQuotaProbes, reconcileHistoricalQuotaRuns, recoveryProviderStatus, resumeSuspended, sessionPolicy } from "./recovery.mjs";
 import { pruneCheckouts } from "./checkouts.mjs";
-import { ACTIVE_STATES, activeByRole, createRun, hasHandle, listRuns, newRun, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
-import { pinWorktree, recordReused } from "./worktree-start.mjs";
-import { activeBindings, boundHandle, clearRefusal, lastTurnRun, setRefusal, UNKNOWN, turnOver, bindAgent, dropStale, editBinding, endTurn, eventFromJob, listBindings, markSplit, overBudget, planTurn, postEvent, prepareImplementerTurn, readBinding, recordHandover, requeueTurn, settleHandover, sourceOf, stallBinding, TURN_KINDS } from "./implementers.mjs";
+import { ACTIVE_STATES, listRuns, readRun, transition, updateRun } from "./runs.mjs";
+import { recordReused } from "./worktree-start.mjs";
+import { boundHandle, UNKNOWN, endTurn, listBindings, markSplit, readBinding, recordHandover, requeueTurn, settleHandover, stallBinding } from "./implementers.mjs";
 import { enqueue } from "./signals.mjs";
 import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
 import { ciRedEvents, conflictEvents } from "./snapshot-events.mjs";
 import { readQueue } from "./store.mjs";
-import { engineState, retention, stateOf } from "./state/index.mjs"; import { isExternal, stopAgent, stopForCancel } from "./stop.mjs";
+export { readQueue };
+import { engineState, retention, stateOf } from "./state/index.mjs";
+import { enqueueJobs, fill, promoteBacklog } from "./queue.mjs";
+import { activeDispatchPause, adoptOrphans, stopClosedWork, stopManualWork } from "./work-stops.mjs";
+import { createAgent, sendToBound } from "./launch.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
 export const readyKey = (job) => `ready:${job.role}:${job.pr ? `pr-${job.pr}` : `issue-${job.issue}`}`;
 export { collect, reask, reportMatches } from "./delivery.mjs";
 const LIVE = ["starting", "running", "waiting"];
-const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 // A fresh run of the same role and target (a retry): admission picks its provider.
 const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, phase: r.phase, ...extra });
@@ -217,130 +214,6 @@ export async function brokerPass(engine, { agent = null } = {}) {
   return out;
 }
 
-// A Working issue on GitHub that no implementer or planner run of the registry covers (a v1 orphan left from before v2
-// was installed, or a label set by hand) is adopted as one lost implementer run. It is never retried
-// by itself: routing puts it to the supervisor as a decision, because the work may no longer be wanted. Returns the runs.
-export function adoptOrphans(engine, snap, runsList) {
-  if (!snap) return [];
-  const now = engine.now();
-  const out = [];
-  for (const i of snap.issues.filter((x) => names(x).includes("Working") && !hasManualLabel(x))) {
-    if (runsList.some((r) => ["implementer", "planner"].includes(r.role) && r.ref?.issue === i.number) || handedBack(readBinding(engine.state, i.number))) continue;
-    const linkedPr = snap.prs.find((p) => p.headRefName === `${engine.config.branchPrefix}${i.number}`) ?? null;
-    if (hasManualLabel(linkedPr)) continue;
-    const pr = linkedPr?.number ?? null;
-    const record = newRun({ repo: engine.repo, issue: i.number, pr, role: "implementer", phase: pr ? "revise" : "implement", startedBy: { kind: "orphan" } }, now);
-    record.state = "lost";
-    record.note = "Working on GitHub with no run in the registry: no agent works on it";
-    record.times.ended = new Date(now).toISOString();
-    createRun(engineState(engine), record, now);
-    out.push({ run: record.run, issue: i.number, pr });
-  }
-  return out;
-}
-
-// Active dispatch-wide pause entry (no provider), or null.
-export function activeDispatchPause(store) {
-  if (!store) return null;
-  try {
-    return store.runtime({ kind: "pause" }).find((e) => !e.provider) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-// A live run whose work closed under it (its PR merged or closed, its issue closed) is stopped: it can no longer
-// deliver anything, and a verifier on a merged PR or an implementer on a closed issue only spends quota or holds its
-// slot/worktree. The snapshot must show it gone for GONE_GRACE_MS (`goneAt` on the run), so a snapshot that lags
-// behind a new PR cannot stop a fresh run; unless GitHub itself says closed (targetClosed), which stops it at once. The agent and workspace are archived, and the run becomes `cancelled`.
-export async function stopClosedWork(engine, snap, runsList) {
-  if (!snap) return [];
-  const now = engine.now();
-  const at = Date.parse(snap.at) || now;
-  const out = [];
-  for (const r of runsList.filter((x) => ownsTarget(x) && (x.ref?.issue || x.ref?.pr))) {
-    const { gone, checked } = openTarget({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null }, snap, engine.config);
-    const verdict = gone ? await targetClosed(engine, checked) : null;
-    if (!gone || verdict === false) {
-      if (r.goneAt) updateRun(engineState(engine), r.run, { goneAt: null }, now);
-      continue;
-    }
-    if (verdict !== true) {
-      if (!r.goneAt) {
-        updateRun(engineState(engine), r.run, { goneAt: new Date(at).toISOString() }, now);
-        continue;
-      }
-      if (at - Date.parse(r.goneAt) < GONE_GRACE_MS) continue;
-    }
-    let stop = { note: `stopped by the engine: ${gone}` };
-    const backend = engine.backends?.[r.backend?.kind];
-    if (backend && hasHandle(r.backend)) {
-      stop = await stopForCancel(backend, r.backend, r, stop.note);
-      if (r.backend?.workspaceId && !isExternal(r.backend) && typeof backend.archiveWorkspace === "function") {
-        const shared = listRuns(engineState(engine)).some((x) => ownsTarget(x) && x.run !== r.run && x.backend?.workspaceId === r.backend.workspaceId);
-        if (!shared) {
-          try {
-            await backend.archiveWorkspace(r.backend.workspaceId);
-          } catch (e) {
-            ignore("a workspace that cannot be archived only stays listed", e);
-          }
-        }
-      }
-    }
-    transition(engineState(engine), r.run, "cancelled", { ...stop, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
-    engineState(engine).events.append({ kind: "run.cancel", run: r.run, by: "engine", reason: gone }, now);
-    out.push({ run: r.run, role: r.role, ref: r.ref, gone });
-  }
-  // A bound implementer stays (standby) until its issue closes (the engine's own merge retires it at once, merge.mjs),
-  // or, after a split, until the tracker has no open PR: then, after the same grace, the issue's agents and workspace
-  // are archived and the binding removed.
-  const prefix = engine.config?.branchPrefix || "";
-  for (const b of listBindings(engine.state)) {
-    if (listRuns(engine.dir).some((r) => ownsTarget(r) && r.role === "implementer" && r.ref?.issue === b.issue)) continue;
-    const openPr = snap.prs.some((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue));
-    const target = openTarget({ role: "implementer", issue: b.issue }, snap, engine.config);
-    const gone = target.gone ?? (b.split && !b.turn && !b.inbox.length && !openPr ? `#${b.issue} was split into child issues` : null);
-    const verdict = target.gone ? await targetClosed(engine, target.checked) : null;
-    if (!gone || verdict === false) {
-      if (b.goneAt) editBinding(engine.state, b.issue, (x) => ({ ...x, goneAt: null }), now);
-      continue;
-    }
-    if (verdict !== true) {
-      if (!b.goneAt) {
-        editBinding(engine.state, b.issue, (x) => ({ ...x, goneAt: new Date(at).toISOString() }), now);
-        continue;
-      }
-      if (at - Date.parse(b.goneAt) < GONE_GRACE_MS) continue;
-    }
-    const { archived, retired } = await retireBinding(engine, b.issue, b.pr, gone);
-    if (!retired) continue;
-    out.push({ runs: archived, role: "implementer", ref: { issue: b.issue, pr: b.pr }, gone, archived: true });
-  }
-  return out;
-}
-
-// A live non-forced run whose issue or PR now carries Manual is cancelled so it does not race with maintainer edits.
-export async function stopManualWork(engine, snap, runsList) {
-  if (!snap) return [];
-  const now = engine.now();
-  const out = [];
-  const prefix = engine.config?.branchPrefix || "";
-  for (const r of runsList.filter((x) => ACTIVE_STATES.includes(x.state) && !x.startedBy?.force && (x.ref?.issue || x.ref?.pr))) {
-    const pr = r.ref?.pr ? (snap.prs || []).find((p) => p.number === r.ref.pr) ?? null : null;
-    const issueNum = r.ref?.issue ?? (pr && prefix ? issueFromBranch(prefix, pr.headRefName) : null);
-    const issue = issueNum ? (snap.issues || []).find((i) => i.number === issueNum) ?? null : null;
-    const linkedPr = !pr && issueNum && prefix ? (snap.prs || []).find((p) => issueFromBranch(prefix, p.headRefName) === issueNum) ?? null : null;
-    if (!hasManualLabel(issue) && !hasManualLabel(pr) && !hasManualLabel(linkedPr)) continue;
-    const reason = "Manual label added";
-    let stop = { note: `stopped by the engine: ${reason}` };
-    const backend = engine.backends?.[r.backend?.kind];
-    if (backend && hasHandle(r.backend)) stop = await stopForCancel(backend, r.backend, r, stop.note);
-    transition(engineState(engine), r.run, "cancelled", { ...stop, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
-    engineState(engine).events.append({ kind: "run.cancel", run: r.run, by: "engine", reason }, now);
-    out.push({ run: r.run, role: r.role, ref: r.ref, reason });
-  }
-  return out;
-}
 
 // A verifier or planner run that was lost, ended without a report or failed: a stall at once (a `stalled` decision).
 // The engine starts no new agent by itself: a fresh run of the role is the maintainer's `retry`. The stall's reason
@@ -447,475 +320,6 @@ export function route(engine, runs, snap = null, { closedRuns = null, skillsDrif
   return { routed, jobs, signals: sigs, refreshSnapshot };
 }
 
-// Starts one admitted job on the launcher's backend. Returns the run. An implementer job is a turn of the issue's bound
-// session (launchTurn).
-export async function launch(engine, job, decision, snap = null, { rateLimited = false } = {}) {
-  const now = engine.now();
-  const backend = engine.backends[engine.launcher.backend];
-  const turnOf = job.role === "implementer" && job.issue;
-  const phase = turnOf ? (job.turn?.kind ?? (TURN_KINDS.includes(job.phase) ? job.phase : job.pr ? "revise" : "implement")) : decision.job.phase;
-  let record = newRun({
-    repo: engine.repo, issue: job.issue, pr: job.pr, role: job.role, phase, attempt: job.attempt ?? 1,
-    provider: decision.provider, model: decision.model, thinking: decision.thinking, permission: decision.permission, profile: engine.store?.active?.() ?? null,
-    startedBy: { kind: "engine", cause: job.cause ?? null, ...(job.force ? { force: true } : {}) }, backend: { kind: backend.kind },
-  }, now);
-  createRun(engineState(engine), record, now);
-  transition(engineState(engine), record.run, "starting", {}, now);
-  const targetPr = job.pr ? snap?.prs.find((pr) => pr.number === job.pr) : null;
-  // A planner's issue type comes from the snapshot, whichever path built the job, so the Bug rule on `check` always applies.
-  if (job.role === "planner" && job.issue) {
-    job = { ...job, issueType: job.issueType ?? typeOf(snap?.issues.find((i) => i.number === job.issue) ?? {}) ?? null };
-    const patch = plannerStartFields(snap, job.issue, job.issueType, engine.config);
-    if (patch) record = updateRun(engineState(engine), record.run, patch, now);
-  }
-  if (targetPr) record = updateRun(engineState(engine), record.run, { targetHead: targetPr.headRefOid ?? null }, now);
-  const staleLaunch = cancelStaleVerifierLaunch(engine, record, targetPr, now, { rateLimited });
-  if (staleLaunch) return staleLaunch;
-  // A reviewer reviews its PR's first head (reviews.mjs), named by its slot of the plan.
-  if (job.review) record = updateRun(engineState(engine), record.run, { review: job.review, targetHead: job.review.head ?? record.targetHead ?? null }, now);
-  try {
-    if (turnOf) ({ job, record } = prepareImplementerTurn(engine.state, job, record, phase, targetPr?.headRefOid, engine.config, now));
-    const built = await engine.launcher.build(job, decision, record);
-    record = recordVersion(engine, record, built, now);
-    if (turnOf) return await launchTurn(engine, job, decision, record, built, backend);
-    const policy = sessionPolicy(engine.config, decision, record.role);
-    const provenance = { sessionPolicy: policy, worktreeKey: built.worktreeKey ?? null };
-    const intent = { job, decision };
-    const starting = updateRun(engineState(engine), record.run, { ...provenance, startIntent: intent }, now);
-    return await createAgent(engine, starting, backend, built);
-  } catch (e) {
-    const current = readRun(engineState(engine), record.run);
-    if (current?.session?.job) {
-      return updateRun(engineState(engine), record.run, { note: `continuation pending: ${String(e.message).split("\n")[0]}` }, engine.now());
-    }
-    if (isRateLimitError(e)) {
-      return updateRun(engineState(engine), record.run, { note: "waiting: GitHub rate limited" }, engine.now());
-    }
-    return transition(engineState(engine), record.run, "failed", { note: `start failed: ${e.message}` }, engine.now());
-  }
-}
-
-// One turn of an issue's implementer, through the recovery order (section 5): the bound session when it is still there
-// and in (or switchable to) the run's permission mode; else a replacement on the pinned model that carries the old
-// conversation (forkContext), else one that reads its context from GitHub (run.handoff {context: "github"}); both
-// automatic, and the replaced agent is archived once the replacement is bound. When the backend cannot tell whether the bound session is alive (a disconnect), the
-// turn waits as a start intent and reconcile asks again next tick: an external failure never replaces a live session.
-async function launchTurn(engine, job, decision, record, built, backend) {
-  const now = engine.now();
-  const b = readBinding(engine.state, record.ref.issue);
-  const prior = boundHandle(b, backend);
-  const provenance = { worktreeKey: built.worktreeKey ?? b?.worktreeKey ?? null };
-  // A fresh session (the maintainer's `fresh` answer, stalled.mjs): the bound session is replaced on the same model
-  // without its conversation; it reads its context from GitHub, and the old agent is archived once the new one is bound.
-  const fresh = Boolean(b?.freshSession);
-  const startJob = prior ? { ...job, handoffFrom: { kind: prior.kind, agentId: prior.agentId, run: prior.run ?? lastTurnRun(b, record.run), ...(prior.external === true ? { external: true } : {}) }, ...(fresh ? { freshContext: true } : {}) } : job;
-  const intent = { job: startJob, decision };
-  if (prior && !fresh) {
-    const sent = await sendToBound(engine, record, job, b, prior, backend);
-    if (sent === UNKNOWN) return updateRun(engineState(engine), record.run, { ...provenance, startIntent: intent, note: "waiting: the backend cannot tell whether the bound session is alive" }, now);
-    if (sent && !sent.unusable) return sent;
-    // The bound session cannot take the turn (sent.unusable says why, for the maintainer's card). A replacement is a
-    // new agent: the engine starts none by itself. The turn goes back to the inbox and the issue stalls until the
-    // maintainer answers `retry` (a replacement on the same model) or `fresh`; Hand off approves one too.
-    if (!b?.replaceApproved) {
-      const reason = `its implementer session cannot take the next turn: ${sent?.unusable ?? "it did not answer"}`;
-      const ended = transition(engine.dir, record.run, "cancelled", { ...provenance, note: `waiting for the maintainer: ${reason}`, routed: { at: new Date(now).toISOString(), next: "stall", by: "engine" } }, now);
-      requeueTurn(engine.state, ended, reason, now);
-      stallBinding(engine.state, record.ref.issue, reason, now, { sessionGone: true });
-      return ended;
-    }
-  }
-  const starting = updateRun(engineState(engine), record.run, { ...provenance, startIntent: intent }, now);
-  return await createAgent(engine, starting, backend, built);
-}
-
-// Step 1 of the recovery order: the turn goes to the bound session when it is alive and in (or switchable to) the run's
-// permission mode. Returns the run once sent (or waiting to be), { unusable: why } when the session cannot take it, or
-// UNKNOWN when the backend's status failed.
-async function sendToBound(engine, record, job, b, prior, backend) {
-  let live;
-  try {
-    live = await liveSession(engine, b, backend);
-  } catch {
-    return UNKNOWN;
-  }
-  const agent = live.agent ?? null;
-  // The session takes the turn only in the run's permission mode: switched when the role policy changed; a mode that
-  // cannot be switched makes it unusable, and the recovery order goes on with a replacement.
-  const usable = agent && (await sessionModeMatches(backend, { ...record, backend: prior }, agent) || await alignMode(engine, backend, { ...record, backend: prior }));
-  if (!usable) return { unusable: live.why ?? "its permission mode could not be switched to the role's policy"};
-  // Every turn runs under the role's policy as compiled now: the worktree's provider settings are written again before
-  // the turn is sent, so a policy fix reaches a bound session without a new agent. A policy that does not
-  // compile fails the turn rather than send it under stale rules.
-  const confined = confineWorktree(engine.config, record, b.worktree);
-  if (launchChanged(b.agent, confined)) return { unusable: "its create options differ from the role's policy now" };
-  if (confined?.problems?.length) return transition(engineState(engine), record.run, "failed", { note: `confinement failed: ${confined.problems.join("; ")}` }, engine.now());
-  if (confined) engineState(engine).events.append({ kind: "run.confine", run: record.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
-  const lastRun = lastTurnRun(b, record.run);
-  const bound = updateRun(engineState(engine), record.run, {
-    worktreeKey: b.worktreeKey ?? record.worktreeKey ?? null, backend: prior, cwd: b.worktree, providerSessionKey: prior.sessionKey ?? null, startIntent: null, note: null,
-    session: { originRun: prior.run ?? lastRun, previousRun: lastRun, messageId: messageId(record.run, "start"), job },
-  }, engine.now());
-  return await dispatchContinuation(engine, bound, backend);
-}
-
-// A create intent survives both a lost reply and a daemon restart. The original run id remains the backend key.
-async function createAgent(engine, run, backend, built) {
-  const { job, decision } = run.startIntent;
-  run = recordVersion(engine, run, built ??= await engine.launcher.build(job, decision, run), engine.now());
-  ({ run, built } = pinWorktree(engine, run, built));
-  if (run.state === "cancelled") return run; // the primary checkout holds the issue branch: stalled, no agent
-  // Handoff: a retry on the same backend carries the previous run's conversation via forkContext (Paseo's buildAgentForkContext).
-  let attachments;
-  if (job.handoffFrom?.agentId && !job.freshContext && job.handoffFrom.kind === backend.kind && typeof backend.forkContext === "function") {
-    try {
-      const attachment = await backend.forkContext(job.handoffFrom);
-      if (attachment) attachments = [attachment];
-    } catch (e) {
-      ignore("the previous session's context cannot be forked: start without an attachment", e);
-    }
-  }
-  let launch = null; // the create options the session starts with, recorded in the binding
-  const preConfine = (targetDir) => (launch = prepareWorktree(engine, run, built, targetDir));
-  let handle;
-  try {
-    if (!built.worktree && built.cwd) preConfine(built.cwd);
-    handle = await backend.create({
-      run: run.run, title: runTitle(run, built.title), workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null, project: built.project ?? null,
-      prompt: built.prompt, ...(attachments ? { attachments } : {}), outputSchema: built.outputSchema ?? null,
-      provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
-      mode: decision.permission?.mode, preapproved: preapprovedTools(engine.config?.permissions?.rules?.[job.role]), labels: runLabels(run), metadata: { "apm.run": run.run, ...(run.repo ? { "apm.repo": run.repo } : {}) }, idempotencyKey: run.run,
-      preConfine,
-    });
-  } catch (error) {
-    const at = engine.now();
-    const quota = quotaRejection(run.provider, error?.message, at, at, run.quotaRecoveries);
-    if (quota) return suspendRun(engine, run, quota, null);
-    if (isRateLimitError(error)) {
-      return updateRun(engineState(engine), run.run, { note: "waiting: GitHub rate limited" }, at);
-    }
-    // A transport failure cannot tell us whether Create succeeded. Reuse its idempotency key on a later tick.
-    if (/disconnect|timeout|timed out|websocket|ECONNRESET|EPIPE|ETIMEDOUT/i.test(String(error?.message))) {
-      return updateRun(engineState(engine), run.run, { note: "waiting to confirm agent creation" }, at);
-    }
-    return transition(engineState(engine), run.run, "failed", { note: `start failed: ${error.message}` }, at);
-  }
-  if (!hasHandle({ ...handle, kind: backend.kind })) {
-    return transition(engineState(engine), run.run, "failed", { note: "start failed: backend returned no agent handle" }, engine.now());
-  }
-  // A replacement records how it took over: with the old conversation attached (fork), or reading GitHub (github).
-  if (job.handoffFrom?.agentId) engineState(engine).events.append({ kind: "run.handoff", run: run.run, from: job.handoffFrom.run ?? job.handoffFrom.agentId, fromAgentId: job.handoffFrom.agentId, toProvider: decision.provider, context: attachments ? "fork" : "github" }, engine.now());
-  // cwd: the agent's worktree (the outbox is read there): the backend's, else the launcher's when the run has none of its own.
-  const cwd = handle.cwd ?? (built.worktree ? null : built.cwd ?? null);
-  excludeOutbox(cwd);
-  const confined = confineWorktree(engine.config, run, cwd);
-  if (confined?.problems?.length) {
-    // The pre-confined path makes this rare, but never leave a live agent running under a broken confinement.
-    let archiveFailure = "";
-    try {
-      await stopAgent(backend, handle);
-    } catch (e) {
-      archiveFailure = `; the agent could not be archived and may still be running: ${e?.message || e}`;
-      engineState(engine).events.append({ kind: "run.archive-failed", run: run.run, agentId: handle.agentId ?? null, error: String(e?.message || e) }, engine.now());
-    }
-    return transition(engineState(engine), run.run, "failed", { backend: { ...handle, kind: backend.kind }, cwd, note: `confinement failed: ${confined.problems.join("; ")}${archiveFailure}` }, engine.now());
-  }
-  if (confined) engineState(engine).events.append({ kind: "run.confine", run: run.run, file: confined.file, problems: confined.problems, ...(confined.replaced ? { replaced: confined.replaced } : {}) }, engine.now());
-  recordReused(engine, run, built);
-  engineState(engine).events.append({ kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model, ...(decision.providerReason ? { why: decision.providerReason } : {}) }, engine.now());
-  if (run.role === "implementer" && run.ref?.issue) {
-    bindAgent(engine.state, run.ref.issue, {
-      agent: { kind: backend.kind, agentId: handle.agentId, sessionKey: handle.sessionKey ?? null, ...(handle.workspaceId ? { workspaceId: handle.workspaceId } : {}), run: run.run, launch },
-      provider: decision.provider, model: decision.model, thinking: decision.thinking, worktree: cwd, worktreeKey: built.worktreeKey ?? null, pr: run.ref.pr,
-    }, job.freshContext ? "fresh" : job.handoffFrom?.agentId ? (attachments ? "fork" : "github") : "create", engine.now());
-    // Single writer: the replaced session must not go on working on the issue.
-    if (job.handoffFrom?.agentId && job.handoffFrom.kind === backend.kind) {
-      try {
-        await stopAgent(backend, job.handoffFrom);
-      } catch (e) {
-        ignore("the replaced session cannot be archived: the new run still starts", e);
-      }
-    }
-  }
-  return transition(engineState(engine), run.run, "running", { backend: { ...handle, kind: backend.kind }, providerSessionKey: handle.sessionKey ?? run.providerSessionKey ?? null, cwd, startIntent: null, suspension: null, note: null }, engine.now());
-}
-
-// The durable job queue: jobs routing made (a verifier to start, a retry) survive a refusal (capacity, quota, a hold)
-// and are tried again every tick. A job refused because the same run is already live is dropped.
-const PR_ROLES = ["verifier", "reviewer"];
-// A queued job (a retry, or any job queued before the snapshot) whose issue or PR is still missing from a snapshot taken
-// this long after it was queued is dropped: the work was closed meanwhile (a verifier queued for a PR that has merged), or
-// it is a migrated v1 run of closed work. Until then it waits, so a snapshot that lags behind GitHub drops nothing.
-export const GONE_GRACE_MS = 2 * 60_000;
-export { readQueue };
-// `where`: the engine's state object, or the state directory (callers outside the state interface still pass it).
-export const editQueue = (where, edit) => stateOf(where).queue.update((cur) => ({ v: 1, jobs: edit(cur?.jobs || []) })).jobs;
-export function enqueueJobs(where, jobs, now = Date.now()) {
-  if (!jobs.length) return readQueue(where);
-  return editQueue(where, (q) => {
-    const next = [...q];
-    for (const job of jobs) {
-      const key = jobKey(job);
-      const at = next.findIndex((entry) => entry.key === key);
-      if (at < 0) next.push({ key, job, at: new Date(now).toISOString(), reasons: [] });
-      // A maintainer-approved job replaces the same job still waiting without approval; a person's start replaces an agent's (it lifts a stall).
-      else if ((job.approvedDecision && !next[at].job.approvedDecision) || (sourceOf(job) === "maintainer" && sourceOf(next[at].job) === "agent")) next[at] = { ...next[at], job: { ...next[at].job, ...job }, reasons: [] };
-    }
-    return next;
-  });
-}
-
-// A queued job's target against the open snapshot. A PR role queued with only its issue takes the issue's open PR from
-// its branch. Returns { job, gone }: gone names why the work is no longer open.
-export function openTarget(job, snap, config) {
-  if (PR_ROLES.includes(job.role) && !job.pr && job.issue) {
-    const pr = snap.prs.find((p) => p.headRefName === `${config.branchPrefix}${job.issue}`);
-    if (!pr) return { job, gone: `#${job.issue} has no open PR` };
-    job = { ...job, pr: pr.number };
-  }
-  if (job.pr && !snap.prs.some((p) => p.number === job.pr)) return { job, gone: `PR #${job.pr} is not open`, checked: job.pr };
-  if (!job.pr && job.issue && !snap.issues.some((i) => i.number === job.issue)) return { job, gone: `#${job.issue} is not open`, checked: job.issue };
-  return { job, gone: null };
-}
-
-// 4. Fill capacity: route's jobs first, then ready work. Each job passes admit(); admitted ones are launched, or, with no
-// launcher, announced once as a `ready` signal. Work refused for capacity is never announced. Without a
-// launcher a queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses nothing.
-export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
-  const out = { started: [], admitted: [], refused: [], dropped: [] };
-  const now = engine.now();
-  // An implementer follow-up (a revise, a turn of an issue that already has a bound implementer) is an event in the
-  // issue's inbox, never a queued job of its own: the bound session takes it in its next turn (implementers.mjs).
-  const toInbox = (job) => !engine.dryRun && job.role === "implementer" && job.issue && (job.pr || (job.phase && job.phase !== "implement") || readBinding(engine.state, job.issue));
-  if (!engine.dryRun) {
-    const rest = [];
-    for (const j of jobs) {
-      if (toInbox(j)) postEvent(engine.state, j.issue, eventFromJob(j), now);
-      else rest.push(j);
-    }
-    jobs = rest;
-    enqueueJobs(engineState(engine), jobs, now);
-  }
-  const done = new Set();
-  // Queued implementer follow-ups (`apm-flow start`, a resumed hard off) go to their inbox too, unless their work closed.
-  const queued = (engine.dryRun ? jobs.map((j) => ({ key: jobKey(j), job: j })) : readQueue(engineState(engine))).filter((entry) => {
-    if (!toInbox(entry.job) || (snap && openTarget(entry.job, snap, engine.config).gone)) return true;
-    postQueuedEvent(engine, entry.job, now);
-    done.add(entry.key);
-    return false;
-  });
-  const why = new Map();
-  const open = snap ? new Set(snap.issues.map((i) => i.number)) : undefined;
-  const extra = {};
-  const ready = [];
-  const fillRuns = listRuns(engineState(engine));
-  for (const i of readyFromSnapshot(snap, engine.config, fillRuns, { waiting: waitingIssues(engine, fillRuns) })) {
-    // A bound issue back in Ready: a turn for its own implementer. Who changed the issue is not known here, so the
-    // event is the engine's: it never lifts a stall (a stalled binding gets none; the maintainer's reply lifts it).
-    const bound = readBinding(engine.state, i.number);
-    if (bound) {
-      if (!engine.dryRun && !bound.stall) postEvent(engine.state, i.number, { key: `ready:${i.number}@${i.updated_at ?? ""}`, kind: "implement", source: "engine", text: `Issue #${i.number} is Ready again: continue it.` }, now);
-    } else if (planState(i, engine.config).ok) ready.push({ role: "implementer", issue: i.number, phase: "implement", ready: true });
-    // Without a valid plan the issue waits for its planner (planning.mjs); the plan gate would refuse it anyway.
-  }
-  // Turns of bound implementers first: work in flight before new work.
-  await dispatchTurns(engine, snap, out, extra, open, { skillsDrift });
-  for (const entry of [...queued, ...ready.map((j) => ({ key: null, job: j }))]) {
-    const { key } = entry;
-    const providerStatus = recoveryProviderStatus(engine);
-    let { job } = entry;
-    // A retry, or any job queued before this snapshot was taken (its target must show in it if the work is still open):
-    // a verifier queued for a PR that has since merged must not start. A job queued this tick is taken as is.
-    if (snap && key && (job.continuation || Date.parse(entry.at ?? snap.at) < Date.parse(snap.at))) {
-      const t = openTarget(job, snap, engine.config);
-      if (t.gone) {
-        if (Date.parse(snap.at) - Date.parse(entry.at ?? snap.at) >= GONE_GRACE_MS) {
-          done.add(key);
-          out.dropped.push({ job, reason: t.gone });
-        } else why.set(key, { reasons: [`${t.gone} (dropped unless the snapshot shows it by ${new Date(Date.parse(entry.at ?? snap.at) + GONE_GRACE_MS).toISOString()})`] });
-        continue;
-      }
-      job = t.job;
-    }
-    // The start hold (delivery.mjs): a red head drops a verifier job; anything else keeps the job waiting.
-    let pr = snap
-      ? (job.pr
-          ? snap.prs.find((p) => p.number === job.pr) ?? null
-          : job.issue && engine.config?.branchPrefix
-            ? snap.prs.find((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName) === job.issue) ?? null
-            : null)
-      : undefined;
-    if (job.role === "verifier" && job.pr && pr?.headRefOid) {
-      const checked = await checkVerifierStartHead(engine, job, pr, snap, { rateLimited });
-      ({ snap, pr } = checked);
-      if (checked.defer) { out.refused.push({ job, reasons: [checked.defer] }); if (key) why.set(key, { reasons: [checked.defer] }); continue; }
-    }
-    const hold = (job.role === "verifier" || job.role === "reviewer") && snap ? startHold(engine, snap, job) : null;
-    if (hold) {
-      out.refused.push({ job, reasons: [hold.why] });
-      if (key && hold.red) {
-        done.add(key);
-        out.dropped.push({ job, reason: hold.why });
-      } else if (key) why.set(key, { reasons: [hold.why] });
-      continue;
-    }
-    const issueNum = job.issue ?? (pr && engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
-    const issue = snap && issueNum ? snap.issues.find((i) => i.number === issueNum) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus, skillsDrift });
-    for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
-    const d = admit(job, ctx);
-    if (key) why.set(key, { reasons: d.reasons, selfClearing: d.selfClearing }); // an admitted job that stays queued (no launcher) keeps no stale refusal
-    if (!d.ok) {
-      out.refused.push({ job, reasons: d.reasons });
-      if (key && d.reasons.some((r) => r.startsWith("already running") || r.startsWith("manual:"))) done.add(key);
-      continue;
-    }
-    if (engine.launcher && !engine.dryRun) {
-      if (key) done.add(key);
-      const run = await launch(engine, job, d, snap, { rateLimited });
-      out.started.push({ job, run: run.run, state: run.state });
-    } else {
-      extra[job.role] = (extra[job.role] || 0) + 1;
-      out.admitted.push({ job, decision: d });
-    }
-  }
-  if (!engine.dryRun) editQueue(engineState(engine), (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
-  return out;
-}
-
-// The next turn of every bound implementer with events waiting (implementers.mjs): one turn at a time; events that
-// arrived meanwhile are merged into it; events about an older head are dropped; a turn past a budget stalls the binding.
-// The binding's pinned provider and model go with the job; admit() still applies capacity, pauses, holds and quota.
-async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
-  const now = engine.now();
-  const prefix = engine.config?.branchPrefix || "";
-  for (let b of listBindings(engine.state)) {
-    if (b.turn) {
-      const r = readRun(engineState(engine), b.turn.run);
-      if (!turnOver(r)) continue;
-      b = endTurn(engine.state, b.issue, b.turn.run, r?.result?.status ?? r?.state ?? "missing", now) ?? b;
-    }
-    if (b.stall || b.paused || b.wait || !b.inbox.length || (loopCardOpen(engineState(engine), b.issue) && b.inbox.every((e) => e.source !== "maintainer")) || openDecisions(engineState(engine)).some((d) => d.kind === "ask" && d.target === `issue-${b.issue}` && (isHandbackCard(d) || b.inbox.every((e) => e.source !== "maintainer")))) continue;
-    if (snap && !snap.issues.some((i) => i.number === b.issue)) continue; // closed: stopClosedWork unbinds it
-    const prObj = snap ? snap.prs.find((p) => (b.pr && p.number === b.pr) || (prefix && issueFromBranch(prefix, p.headRefName) === b.issue)) ?? null : undefined;
-    const head = prObj?.headRefOid ?? null;
-    const plan = planTurn(b, head);
-    if (plan.stale.length) b = dropStale(engine.state, b.issue, plan.stale.map((e) => e.key), now) ?? b;
-    if (!plan.events.length || await handbackHold(engine, snap, out, b, prObj, plan, now)) continue;
-    const dropped = await discardClosedSyncMainTurn(engine, b, plan, prObj, head, now);
-    if (dropped) {
-      out.dropped.push(dropped);
-      continue;
-    }
-    const over = overBudget(b, { events: plan.events, head });
-    if (over) {
-      stallBinding(engine.state, b.issue, over, now);
-      continue;
-    }
-    const job = {
-      role: "implementer", issue: b.issue, pr: prObj?.number ?? b.pr ?? null, phase: plan.kind, cause: plan.events[0].key,
-      turn: { kind: plan.kind, head, events: plan.events },
-      ...(b.provider ? { provider: b.provider, model: b.model, effort: b.thinking ?? null, pinned: true } : {}),
-    };
-    const issue = snap ? snap.issues.find((i) => i.number === b.issue) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now, issue, pr: prObj, openIssues: open, providerStatus: recoveryProviderStatus(engine), skillsDrift });
-    for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
-    const d = admit(job, ctx);
-    if (!d.ok) {
-      out.refused.push({ job, reasons: d.reasons });
-      const pinStall = pinnedStallReason(engine.config, ctx, b.provider, d.reasons); // only a model change ends it: a handoff decision; else the binding keeps the refusal's reasons
-      if (!engine.dryRun) pinStall ? stallBinding(engine.state, b.issue, pinStall, now, { ask: "implementer-handoff" }) : setRefusal(engine.state, b.issue, { kind: plan.kind, reasons: d.reasons, selfClearing: d.selfClearing }, now);
-      continue;
-    }
-    if (engine.launcher && !engine.dryRun) {
-      const run = await launch(engine, job, d, snap);
-      out.started.push({ job, run: run.run, state: run.state });
-    } else {
-      extra.implementer = (extra.implementer || 0) + 1; if (!engine.dryRun) clearRefusal(engine.state, b.issue, now);
-      out.admitted.push({ job, decision: d });
-    }
-  }
-}
-
-// 4b. Backlog promotion: after fill has started Ready work, promote eligible Backlog issues to Ready
-// (with the existing one-line apm:promoted comment) when free implementer capacity and Backlog quota remain. The next
-// tick starts them through the normal admission gates.
-export async function promoteBacklog(engine, snap, filled = null) {
-  if (!snap || engine.dryRun || (!engine.launcher && !engine.promoteGh)) return [];
-  if (!engine.config?.dispatch?.backlog?.enabled) return [];
-  if (!engine.promoteGh && !engine.gh) return [];
-  const now = engine.now();
-  const gates = runtimeGates(engine.store ?? null);
-  if (gates.paused.all || gates.paused.noNew) return [];
-
-  const runs = listRuns(engineState(engine));
-  const cap = capacityFor(engine.config, "implementer");
-  const activeImpl = activeByRole(runs).implementer || 0;
-  const admittedImpl = (filled?.admitted || []).filter((a) => a.job?.role === "implementer").length;
-  // A new issue also needs room under dispatch.maxOpenIssues (bindings in the active queue; waiting ones take none).
-  const free = Math.max(0, Math.min(cap - activeImpl, maxOpenIssuesFor(engine.config) - activeBindings(engine.state, runs).length) - admittedImpl);
-  if (free <= 0) return [];
-
-  const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
-  const deferred = new Set();
-  if (engine.store) {
-    const byNumber = new Map(snap.issues.map((i) => [i.number, i]));
-    for (const e of engine.store.runtime({ kind: "defer" })) {
-      const iss = byNumber.get(e.issue);
-      if (iss && conditionMet(e.until, names(iss))) continue;
-      deferred.add(e.issue);
-    }
-  }
-  const snapAt = Date.parse(snap.at) || 0;
-  const backlogNums = new Set(snap.issues.filter((i) => names(i).includes("Backlog")).map((i) => i.number));
-  const justPromoted = new Set(
-    engineState(engine).events.read({ kind: "backlog.promote" })
-      .filter((e) => e.issue && backlogNums.has(e.issue) && Date.parse(e.at) >= snapAt)
-      .map((e) => e.issue),
-  );
-  const waiting = waitingIssues(engine, runs);
-  const skip = new Set([...held, ...deferred, ...justPromoted, ...waiting.keys()]);
-
-  // Ready work still waiting for a slot keeps Backlog out; dependent, deferred or held issues do not.
-  const admittedIssues = new Set((filled?.admitted || []).filter((a) => a.job?.role === "implementer" && a.job.issue).map((a) => a.job.issue));
-  const remainingReady = readySplit(readyFromSnapshot(snap, engine.config, runs, { waiting }), engine.config, runs, { held, deferred, waiting, answered: (n) => answeredAt(engine, n) }).actionable.filter((i) => !skip.has(i.number) && !admittedIssues.has(i.number));
-  const maxPerRun = engine.config.dispatch.backlog.maxPerRun ?? cap;
-  const room = Math.min(maxPerRun, free - remainingReady.length - justPromoted.size);
-  if (room <= 0) return [];
-
-  const usage = readUsage(engine.dir);
-  let budget = backlogBudget(engine.config, usage, now, { pausedProviders: gates.paused.providers });
-  if (budget.ok && engine.providerStatus) {
-    const avail = roleProviders(engine.config, "implementer").find((t) => {
-      const paused = gates.paused.providers[t] ?? gates.paused.providers[parseTarget(t).provider] ?? null;
-      if (paused) return false;
-      return engine.providerStatus(t, { role: "implementer", startWork: true })?.available !== false;
-    });
-    if (!avail) budget = { ok: false, note: "no implementer provider available" };
-  }
-  if (!budget.ok) return [];
-
-  const open = new Set(snap.issues.map((i) => i.number));
-  const linked = new Set(snap.prs.map((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName)).filter(Boolean));
-  const labeler = typeof engine.gh?.labeler === "function" ? (n) => engine.gh.labeler(n, "Backlog") : () => null;
-  const eligible = backlogCandidates(snap.issues, {
-    open, skip, linked, dependsPattern: engine.config.dependsPattern, catalog: engine.config.labels,
-    issueTypes: engine.config.issueTypes, exclude: engine.config.dispatch.backlog.exclude, trust: engine.config, labeler });
-  const candidates = eligible.filter((c) => !c.plan).slice(0, room);
-  if (!candidates.length) return [];
-  const writer = typeof engine.promoteGh === "function" ? await engine.promoteGh() : (engine.promoteGh ?? engine.gh);
-  if (!writer) return [];
-  const prefix = engine.config.agentPrefix ? "[apm] " : "";
-  const out = [];
-  for (const c of candidates) {
-    writer.setState(c.issue.number, STATES, "Ready"); // lifecycle: tick-promote
-    const why = `rank ${c.rank} of ${eligible.length}: ${c.why}`;
-    writer.comment(c.issue.number, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; ${why}.`);
-    engineState(engine).events.append({ kind: "backlog.promote", issue: c.issue.number, title: c.issue.title ?? null, why, quota: budget.note, by: "engine" }, now);
-    out.push({ issue: c.issue.number, title: c.issue.title ?? null, why, quota: budget.note });
-  }
-  return out;
-}
 
 // Maintainer signals the snapshot shows, as jobs (route): feedback revises the PR, an accepted design
 // draft goes on to implementation, and a reply on a Blocked issue resumes its phase (states.md section 3), or plans it

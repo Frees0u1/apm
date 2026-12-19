@@ -23,7 +23,7 @@ import { listRuns, readRun, updateRun } from "./runs.mjs";
 import { retryStall } from "./stalled.mjs";
 import { readStalls } from "./stalls.mjs";
 
-import { enqueueJobs } from "./tick.mjs";
+import { enqueueJobs } from "./queue.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 import { formatWaitFor, resumePausedWork } from "./work.mjs";
 

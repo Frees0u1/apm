@@ -12,7 +12,8 @@ import { readRepoBase, writeRepoBase } from "../workflow/lib/config/repo-base.mj
 import { engineState, filesState, memoryState, stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { clearQuotaRejection, recordQuotaRejection } from "../workflow/lib/engine/recovery.mjs";
 import { readSnapshot, SNAPSHOT_VERSION, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
-import { acquireLease, editQueue, enqueueJobs, LEASE_MS, readHealth, readQueue, releaseLease } from "../workflow/lib/engine/tick.mjs";
+import { acquireLease, LEASE_MS, readHealth, readQueue, releaseLease } from "../workflow/lib/engine/tick.mjs";
+import { editQueue, enqueueJobs } from "../workflow/lib/engine/queue.mjs";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const tmp = (t) => {

@@ -1,7 +1,7 @@
 // The maintainer's run controls (the board's run sheet, `apm-flow engine cancel|retry|handoff`, `apm-flow pause --now` /
 // `resume`): cancel a live run, retry an ended one, stop all live runs on hard off, and requeue stopped runs on
 // resume. Both are recorded in the event log with who asked. The engine applies a retry or resumed continuation at its
-// next tick: the job goes into the durable queue (tick.mjs), where admit() decides when it starts.
+// next tick: the job goes into the durable queue (queue.mjs), where admit() decides when it starts.
 import { ignore } from "../../../shared/ignore.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { COMMIT, CONTRACT, PACKAGE_ROOT, VERSION } from "../skills.mjs";
@@ -12,7 +12,8 @@ import { relinkReviewer } from "./reviews.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { filesState } from "./state/index.mjs";
 import { appendEvent } from "./store.mjs";
-import { activeDispatchPause, editQueue, enqueueJobs } from "./tick.mjs";
+import { editQueue, enqueueJobs } from "./queue.mjs";
+import { activeDispatchPause } from "./work-stops.mjs";
 
 import { stopForCancel } from "./stop.mjs";
 // The states a retry starts again from: the run ended without a result the engine could route.

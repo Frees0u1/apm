@@ -30,7 +30,7 @@ import { externalLive } from "./stop.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 
-import { editQueue, enqueueJobs } from "./tick.mjs";
+import { editQueue, enqueueJobs } from "./queue.mjs";
 
 // `dir`: the state directory or a state.
 export const readWorks = (dir) => stateOf(dir).doc("works").get({ v: 1, works: [] }).works ?? [];
