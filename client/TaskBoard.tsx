@@ -16,7 +16,6 @@ import { OpenApmContext, RepoEnginesContext } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { CloseWorkDialog } from "./WorkClose";
 import { useHandBack } from "./HandBack";
-import { NewRequestButton } from "./Requests";
 import { age, firstLine, neededPreview } from "./format";
 import { cardTags } from "../shared/chips";
 import { boardFamilies, type Family } from "./tint";
@@ -170,7 +169,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     <AgentsProvider items={q.data?.issues ?? NO_ISSUES} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
-        empty={<Empty title="No open issues"><NewRequestButton /></Empty>}
+        empty={<Empty title="No open issues" />}
         cols={columns.map(([state, items]) => ({
           key: state, title: state === NONE ? "No state" : columnTitle(state), name: state === NONE ? "No state" : state, items, family: families.get(state) ?? null,
           shape: stateShape(state === NONE ? null : state, blockedLabels),

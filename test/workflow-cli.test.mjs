@@ -8,6 +8,7 @@ import { CLI_COMMANDS } from "../workflow/lib/lint.mjs";
 import { TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
+import { stateDirFrom } from "./state-dir-helper.mjs";
 
 // A stub gh on PATH that records every call, so a test can prove nothing was sent to GitHub.
 const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-cli-"));
@@ -90,7 +91,7 @@ test("cli: supervisor start claims and prints the session's facts in one call; c
     useLocalProfile(repo);
     const env = { ...process.env, PASEO_AGENT_ID: "paseo-ov", PATH: `${bin}${path.delimiter}${process.env.PATH}` };
     const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
-    const dir = run("state").stdout.trim();
+    const dir = stateDirFrom(run("state"));
     assert.equal(run("rules", "add", "Land docs-only PRs without asking").status, 0);
     const started = Date.now();
     const r = run("supervisor", "start");
@@ -145,7 +146,7 @@ test("cli: decide answers a maintainer-only decision as the gh login when it is 
     const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
     for (const k of ["PASEO_AGENT_ID", "APM_ROLE", "ANTIGRAVITY_AGENT", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_CI", "APM_IDENTITY"]) delete env[k];
     const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
-    const dir = run("state").stdout.trim();
+    const dir = stateDirFrom(run("state"));
     const { requestDecision } = await import("../workflow/lib/engine/decisions.mjs");
     const ask = (issue) => requestDecision(dir, { kind: "implementer-handoff", key: `handoff:${issue}`, ref: { issue }, question: `Move #${issue}?`, options: [{ id: "model-1", label: `Move #${issue} to codex`, effect: "pinned to codex" }, { id: "wait", label: "Keep claude and wait", effect: "nothing changes" }], maintainerOnly: true });
     ask(12);
