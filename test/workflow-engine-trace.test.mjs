@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { runScenarios } from "../scripts/trace/scenarios.mjs";
+import { runScenarios, TRACE_PATHS } from "../scripts/trace/scenarios.mjs";
 import { newId, setIdSource } from "../workflow/lib/engine/store.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -22,6 +22,20 @@ test("trace: two runs of the scenarios give the same bytes, and they equal the s
     const b = saved.split("\n");
     const at = a.findIndex((line, i) => line !== b[i]);
     assert.fail(`the engine trace differs from test/fixtures/engine-trace.jsonl at line ${at + 1} (scenario ${JSON.parse(a[at] || "{}").scenario ?? "?"}); run \`npm run trace -- --update\` and review the diff`);
+  }
+});
+
+test("trace: a copy holding only TRACE_PATHS gives the same bytes as the root", async () => {
+  fs.mkdirSync(tmpBase, { recursive: true });
+  const copy = fs.mkdtempSync(path.join(tmpBase, "trace-paths-"));
+  try {
+    for (const p of TRACE_PATHS) fs.cpSync(path.join(root, p), path.join(copy, p), { recursive: true });
+    fs.symlinkSync(path.join(root, "node_modules"), path.join(copy, "node_modules"));
+    const whole = await runScenarios(root, { tmpBase });
+    const partial = await runScenarios(copy, { tmpBase });
+    assert.equal(partial, whole, "TRACE_PATHS lacks a path the traced engine code reads");
+  } finally {
+    fs.rmSync(copy, { recursive: true, force: true });
   }
 });
 

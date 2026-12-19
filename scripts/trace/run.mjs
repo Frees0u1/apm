@@ -1,12 +1,12 @@
 // npm run trace [-- --out <dir>] [-- --ref <git ref>] [-- --update]
 // Writes the engine run trace (scenarios.mjs) of this tree to <out>/trace.jsonl (default .apm/tmp/trace). With --ref it
-// also traces the ref's engine code (workflow/, shared/ extracted with git archive) into trace.base.jsonl and
+// also traces the ref's engine code (the TRACE_PATHS folders extracted with git archive) into trace.base.jsonl and
 // writes their unified diff to trace.diff. With --update it rewrites the saved copy, test/fixtures/engine-trace.jsonl.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runScenarios } from "./scenarios.mjs";
+import { runScenarios, TRACE_PATHS } from "./scenarios.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const args = {};
@@ -40,7 +40,7 @@ if (args.ref) {
   fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
   const refDir = fs.mkdtempSync(path.join(root, ".apm/tmp/trace-ref-"));
   try {
-    const tar = execFileSync("git", ["archive", args.ref, "workflow", "shared", "server", "package.json"], { cwd: root, maxBuffer: 1 << 28 });
+    const tar = execFileSync("git", ["archive", args.ref, ...TRACE_PATHS], { cwd: root, maxBuffer: 1 << 28 });
     execFileSync("tar", ["-x", "-C", refDir], { input: tar });
     fs.symlinkSync(path.join(root, "node_modules"), path.join(refDir, "node_modules"));
     let base = null;
