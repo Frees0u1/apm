@@ -19,19 +19,19 @@ export const GROUPS = [
     view: "Repository title", file: "RepoTitle.tsx", component: "RepoTitle", sheets: [["Repository sheet", "Repository"]],
     controls: [["Repository", "Repository: "], ["Repository choice", "{n ? `${r}, ${n} waiting for you` : r}"]],
   },
-  { view: "Onboarding", file: "Screen.tsx", component: "Onboarding", controls: [["Connect repository", "Connect repository"]] },
+  { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", "Connect repository"]] },
 
   // ── Tasks ────────────────────────────────────────────────────
-  { view: "Tasks", file: "Screen.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `Move #${picking.number}` : \"Move\"}"]], controls: [["Move target", "{columnTitle(s)}"]] },
-  { view: "Block dialog", file: "Screen.tsx", component: "BlockDialog", sheets: [["Block dialog", "{target ? `Block ${refOf(target, multi)}` : \"Block\"}"]], controls: [["Cancel", "Cancel"], ["Block", "{target ? `Block issue ${refOf(target, multi)}` : \"Block\"}"]] },
-  { view: "Multiline field", file: "Screen.tsx", component: "Multiline", controls: [["Text field", "{label}"]] },
+  { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `Move #${picking.number}` : \"Move\"}"]], controls: [["Move target", "{columnTitle(s)}"]] },
+  { view: "Block dialog", file: "TaskBoard.tsx", component: "BlockDialog", sheets: [["Block dialog", "{target ? `Block ${refOf(target, multi)}` : \"Block\"}"]], controls: [["Cancel", "Cancel"], ["Block", "{target ? `Block issue ${refOf(target, multi)}` : \"Block\"}"]] },
+  { view: "Multiline field", file: "TaskBoard.tsx", component: "Multiline", controls: [["Text field", "{label}"]] },
   {
-    view: "Task card", file: "Screen.tsx", component: "IssueCard",
+    view: "Task card", file: "TaskBoard.tsx", component: "IssueCard",
     controls: [["Pause", "Pause #"], ["Close", "Close #"], ["Manual lifecycle", "{`${manualTitle} #${issue.number}`}"], ["Move", "Move #"], ["Primary action", "{primaryA11y}"]],
   },
-  { view: "Blocked preview", file: "Screen.tsx", component: "BlockedPreview", controls: [["Open blocked reason", "Blocked "]] },
+  { view: "Blocked preview", file: "TaskBoard.tsx", component: "BlockedPreview", controls: [["Open blocked reason", "Blocked "]] },
   {
-    view: "Blocked sheet", file: "Screen.tsx", component: "BlockedSheet", sheets: [["Blocked sheet", "{issue ? `${issue.title} ${refOf(issue, multi)}` : \"Blocked\"}"]],
+    view: "Blocked sheet", file: "TaskBoard.tsx", component: "BlockedSheet", sheets: [["Blocked sheet", "{issue ? `${issue.title} ${refOf(issue, multi)}` : \"Blocked\"}"]],
     controls: [["Show more or less", "{more ? \"Show less\" : \"Show more\"}"], ["Open on GitHub", "Open on GitHub"], ["Reply", "Reply on #", 2]],
   },
   { view: "Run work buttons", file: "WorkClose.tsx", component: "RunWorkButtons", controls: [["Resume", "Resume #"], ["Pause", "Pause #"], ["Close", "Close #"]] },
@@ -46,11 +46,11 @@ export const GROUPS = [
   },
 
   // ── Reviews ──────────────────────────────────────────────────
-  { view: "Review section", file: "Screen.tsx", component: "ReviewSection", controls: [["Collapse or expand", "{`${open ? \"Collapse\" : \"Expand\"} ${title}, ${items.length}`}"]] },
+  { view: "Review section", file: "ReviewBoard.tsx", component: "ReviewSection", controls: [["Collapse or expand", "{`${open ? \"Collapse\" : \"Expand\"} ${title}, ${items.length}`}"]] },
   { view: "Merge summary", file: "MergeQueueView.tsx", component: "MergeSummaries", controls: [["Open merge queue", "Merge queue of "]] },
-  { view: "Review row", file: "Screen.tsx", component: "ReviewRowBody", controls: [["Review", "Review PR "], ["Open agent", "Open the agent on PR "], ["Open PR", "Open PR "], ["Open review", "Open review of PR "]] },
+  { view: "Review row", file: "ReviewBoard.tsx", component: "ReviewRowBody", controls: [["Review", "Review PR "], ["Open agent", "Open the agent on PR "], ["Open PR", "Open PR "], ["Open review", "Open review of PR "]] },
   {
-    view: "Review sheet", file: "Screen.tsx", component: "ReviewSheet", sheets: [["Review sheet", "{`${pr.title} ${refOf(pr, multi)}`}"]],
+    view: "Review sheet", file: "ReviewBoard.tsx", component: "ReviewSheet", sheets: [["Review sheet", "{`${pr.title} ${refOf(pr, multi)}`}"]],
     controls: [
       ["Take over or hand back", "{pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}"],
       ["Cancel approval", "{design ? \"Cancel accepting\" : \"Cancel approval\"}"],
@@ -60,13 +60,13 @@ export const GROUPS = [
       ["Send", "Send changes requested on PR #"],
       ["Cancel revise", "Cancel revise"],    ],
   },
-  { view: "More link", file: "Screen.tsx", component: "Summary", controls: [["More", "(no label)", 2]] },
-  { view: "Check row", file: "Screen.tsx", component: "CheckRow", controls: [["Check", "{label}"]] },
-  { view: "Title link", file: "Screen.tsx", component: "TitleLink", controls: [["Open", "{label}"]] },
+  { view: "More link", file: "ReviewBoard.tsx", component: "Summary", controls: [["More", "(no label)", 2]] },
+  { view: "Check row", file: "SettingsView.tsx", component: "CheckRow", controls: [["Check", "{label}"]] },
+  { view: "Title link", file: "Board.tsx", component: "TitleLink", controls: [["Open", "{label}"]] },
 
   // ── Board columns ────────────────────────────────────────────
-  { view: "Columns", file: "Screen.tsx", component: "Board", controls: [["Column", "{col.name && col.name !== col.title ? col.name : undefined}"], ["Open repository", "Open "]] },
-  { view: "Column tabs", file: "Screen.tsx", component: "Pills", controls: [["Column tab", "(no label)"]] },
+  { view: "Columns", file: "Board.tsx", component: "Board", controls: [["Column", "{col.name && col.name !== col.title ? col.name : undefined}"], ["Open repository", "Open "]] },
+  { view: "Column tabs", file: "Board.tsx", component: "Pills", controls: [["Column tab", "(no label)"]] },
 
   // ── Needs you ────────────────────────────────────────────────
   {
@@ -138,7 +138,7 @@ export const GROUPS = [
     view: "Run sheet", file: "Apm.tsx", component: "RunSheet", sheets: [["Run sheet", "{r ? runTitle(r) : \"Run\"}"]],
     controls: [["Hand off", "Hand off "], ["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Cancel", "Cancel "]],
   },
-  { view: "Merge queue", file: "Apm.tsx", component: "MergeQueuePanel" },
+  { view: "Merge queue", file: "MergeQueuePanel.tsx", component: "MergeQueuePanel" },
   { view: "Runs", file: "RunsMore.tsx", component: "RunsMore", controls: [["Show more", "Show "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "RoleGroup", controls: [["Change capacity", "Change "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "Cell", controls: [["Slot", "Run "]] },
@@ -218,10 +218,10 @@ export const GROUPS = [
 
   // ── Settings ─────────────────────────────────────────────────
   {
-    view: "Settings", file: "Screen.tsx", component: "SettingsView",
+    view: "Settings", file: "SettingsView.tsx", component: "SettingsView",
     controls: [["Open About", "Open About"]],
   },
-  { view: "Settings", file: "Screen.tsx", component: "BoardSettings", controls: [["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
+  { view: "Settings", file: "SettingsView.tsx", component: "BoardSettings", controls: [["Rich sidebar", "Rich sidebar"], ["Notifications", "Notifications"], ["Discard", "Discard the changes"], ["Save", "Save settings"]] },
   {
     view: "GitHub settings", file: "GitHubFlow.tsx", component: "GitHubGroup", sheets: [["Account sheet", "GitHub account"]],
     controls: [
@@ -242,15 +242,15 @@ export const GROUPS = [
     ],
   },
   {
-    view: "Request settings", file: "Screen.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", "{picking === \"model\" ? \"Model\" : \"Drafting agent\"}"]],
+    view: "Request settings", file: "SettingsView.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", "{picking === \"model\" ? \"Model\" : \"Drafting agent\"}"]],
     controls: [["Automatic", "Automatic"], ["Drafting agent", "Choose the drafting agent"], ["Drafting model", "Choose the drafting model"], ["Agent choice", "{x.label}"], ["Provider default", "Provider default"], ["Model choice", "{m.label}"]],
   },
   { view: "About", file: "About.tsx", component: "About", controls: [["Back", "Back to Settings"], ["Copy diagnostics", "Copy diagnostics"]] },
   { view: "About line", file: "About.tsx", component: "AboutLine", controls: [["Repair", "{fix.a11y}"]] },
   { view: "Workflows", file: "About.tsx", component: "Workflows", controls: [["Open workflow", "Open "]] },
-  { view: "Repository field", file: "Screen.tsx", component: "RepoField", controls: [["Repositories", "{value.length ? `Repositories: ${value.join(\", \")}. Change` : \"Choose repositories\"}"]] },
+  { view: "Repository field", file: "SettingsView.tsx", component: "RepoField", controls: [["Repositories", "{value.length ? `Repositories: ${value.join(\", \")}. Change` : \"Choose repositories\"}"]] },
   {
-    view: "Repository picker", file: "Screen.tsx", component: "RepoPicker", sheets: [["Repository picker sheet", "Choose repositories"]],
+    view: "Repository picker", file: "SettingsView.tsx", component: "RepoPicker", sheets: [["Repository picker sheet", "Choose repositories"]],
     controls: [["Search", "Search repositories"], ["Done", "Done, "], ["Add", "Add "]],
   },
 

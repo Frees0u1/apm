@@ -36,7 +36,7 @@ Component `RepoTitle` in `client/RepoTitle.tsx`.
 
 ## Onboarding
 
-Component `Onboarding` in `client/Screen.tsx`.
+Component `Onboarding` in `client/SettingsView.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -44,7 +44,7 @@ Component `Onboarding` in `client/Screen.tsx`.
 
 ## Tasks
 
-Component `TaskBoard` in `client/Screen.tsx`.
+Component `TaskBoard` in `client/TaskBoard.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -53,7 +53,7 @@ Component `TaskBoard` in `client/Screen.tsx`.
 
 ## Block dialog
 
-Component `BlockDialog` in `client/Screen.tsx`.
+Component `BlockDialog` in `client/TaskBoard.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -63,7 +63,7 @@ Component `BlockDialog` in `client/Screen.tsx`.
 
 ## Multiline field
 
-Component `Multiline` in `client/Screen.tsx`.
+Component `Multiline` in `client/TaskBoard.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -71,7 +71,7 @@ Component `Multiline` in `client/Screen.tsx`.
 
 ## Task card
 
-Component `IssueCard` in `client/Screen.tsx`.
+Component `IssueCard` in `client/TaskBoard.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -83,7 +83,7 @@ Component `IssueCard` in `client/Screen.tsx`.
 
 ## Blocked preview
 
-Component `BlockedPreview` in `client/Screen.tsx`.
+Component `BlockedPreview` in `client/TaskBoard.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -91,7 +91,7 @@ Component `BlockedPreview` in `client/Screen.tsx`.
 
 ## Blocked sheet
 
-Component `BlockedSheet` in `client/Screen.tsx`.
+Component `BlockedSheet` in `client/TaskBoard.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -135,7 +135,7 @@ Component `HandBackSheet` in `client/HandBack.tsx`.
 
 ## Review section
 
-Component `ReviewSection` in `client/Screen.tsx`.
+Component `ReviewSection` in `client/ReviewBoard.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -151,7 +151,7 @@ Component `MergeSummaries` in `client/MergeQueueView.tsx`.
 
 ## Review row
 
-Component `ReviewRowBody` in `client/Screen.tsx`.
+Component `ReviewRowBody` in `client/ReviewBoard.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -162,7 +162,7 @@ Component `ReviewRowBody` in `client/Screen.tsx`.
 
 ## Review sheet
 
-Component `ReviewSheet` in `client/Screen.tsx`.
+Component `ReviewSheet` in `client/ReviewBoard.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -177,7 +177,7 @@ Component `ReviewSheet` in `client/Screen.tsx`.
 
 ## More link
 
-Component `Summary` in `client/Screen.tsx`.
+Component `Summary` in `client/ReviewBoard.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -185,7 +185,7 @@ Component `Summary` in `client/Screen.tsx`.
 
 ## Check row
 
-Component `CheckRow` in `client/Screen.tsx`.
+Component `CheckRow` in `client/SettingsView.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -193,7 +193,7 @@ Component `CheckRow` in `client/Screen.tsx`.
 
 ## Title link
 
-Component `TitleLink` in `client/Screen.tsx`.
+Component `TitleLink` in `client/Board.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -201,7 +201,7 @@ Component `TitleLink` in `client/Screen.tsx`.
 
 ## Columns
 
-Component `Board` in `client/Screen.tsx`.
+Component `Board` in `client/Board.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -210,7 +210,7 @@ Component `Board` in `client/Screen.tsx`.
 
 ## Column tabs
 
-Component `Pills` in `client/Screen.tsx`.
+Component `Pills` in `client/Board.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -429,7 +429,7 @@ Component `RunSheet` in `client/Apm.tsx`.
 
 ## Merge queue
 
-Component `MergeQueuePanel` in `client/Apm.tsx`.
+Component `MergeQueuePanel` in `client/MergeQueuePanel.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -769,7 +769,7 @@ Component `RichSidebar` in `client/Sidebar.tsx`.
 
 ## Settings
 
-Component `SettingsView` in `client/Screen.tsx`.
+Component `SettingsView` in `client/SettingsView.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -777,7 +777,7 @@ Component `SettingsView` in `client/Screen.tsx`.
 
 ## Settings
 
-Component `BoardSettings` in `client/Screen.tsx`.
+Component `BoardSettings` in `client/SettingsView.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -835,7 +835,7 @@ Component `LiveUpdatesFlow` in `client/LiveUpdates.tsx`.
 
 ## Request settings
 
-Component `RequestSettings` in `client/Screen.tsx`.
+Component `RequestSettings` in `client/SettingsView.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -874,7 +874,7 @@ Component `Workflows` in `client/About.tsx`.
 
 ## Repository field
 
-Component `RepoField` in `client/Screen.tsx`.
+Component `RepoField` in `client/SettingsView.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -882,7 +882,7 @@ Component `RepoField` in `client/Screen.tsx`.
 
 ## Repository picker
 
-Component `RepoPicker` in `client/Screen.tsx`.
+Component `RepoPicker` in `client/SettingsView.tsx`.
 
 | Name | Kind |
 |---|---|

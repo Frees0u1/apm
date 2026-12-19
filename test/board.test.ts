@@ -685,9 +685,9 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
 
   // Layout order: agent avatars, Move, then the primary button as the right-most control.
   assert.deepEqual(ISSUE_CARD_ACTIONS_ORDER, ["agents", "move", "primary"]);
-  const screenSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/Screen.tsx"), "utf8");
+  const screenSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/TaskBoard.tsx"), "utf8");
   const cardMatch = screenSrc.match(/function IssueCard[\s\S]*?\n\}\n\n\/\/ The tags under the title/);
-  assert.ok(cardMatch, "IssueCard exists in client/Screen.tsx");
+  assert.ok(cardMatch, "IssueCard exists in client/TaskBoard.tsx");
   const cardBody = cardMatch[0];
   const agentsPos = cardBody.indexOf("<AgentRow");
   const movePos = cardBody.indexOf("accessibilityLabel={`Move #${issue.number}`}");
@@ -772,8 +772,8 @@ test("already-running Start now dialog: copy, bounded agent readiness polling, e
   });
   assert.deepEqual(aborted, { status: "aborted" });
 
-  // Screen.tsx renders AlreadyRunningDialog for startMut's alreadyRunning response.
-  const screenSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/Screen.tsx"), "utf8");
+  // TaskBoard.tsx renders AlreadyRunningDialog for startMut's alreadyRunning response.
+  const screenSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/TaskBoard.tsx"), "utf8");
   assert.match(screenSrc, /if \(r\.alreadyRunning\)/);
   assert.match(screenSrc, /<AlreadyRunningDialog/);
   const dialogSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/AlreadyRunningDialog.tsx"), "utf8");

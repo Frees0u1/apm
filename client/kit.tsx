@@ -12,7 +12,7 @@ import { TABULAR, lift, menuPlacement, optical, radius, space, tabStep, type } f
 
 export type C = PluginScreenProps["theme"]["colors"];
 // multi: several repositories are on the boards, so cards name their repository.
-// c is what to draw with: the host theme, or inside a board column its state tone (Screen.tsx ToneScope).
+// c is what to draw with: the host theme, or inside a board column its state tone (Board.tsx ToneScope).
 // base is always the host theme, for colors that must not take the column's tone.
 export type Ui = { c: C; base: C; compact: boolean; touch: boolean; reduceMotion: boolean; multi: boolean };
 
