@@ -141,6 +141,44 @@ export function withoutWrappers(words) {
   }
 }
 
+// Whether every `time` of the wrapper chain has no option or only `-p`. `withoutWrappers` looks through any one option
+// (so the deny rules see the command behind it); the classification approves only the plain forms: `-o file` writes a
+// file and `-v` or `--` are not known to do less.
+export function plainTiming(words) {
+  let w = words;
+  while (w.length) {
+    const head = cmdName(w[0]);
+    const skip = WRAPPERS[head];
+    if (!skip) return true;
+    if (head === "time" && w[1]?.startsWith("-") && w[1] !== "-p") return false;
+    const next = skip(w);
+    if (next.length === w.length) return true;
+    if (head === "time" && next[0]?.startsWith("-")) return false; // `time -p -v …`
+    w = next;
+  }
+  return true;
+}
+
+const APM_FLOW_SCRIPT = /(?:^|\/)bin\/apm-flow\.mjs$/;
+// `node --cpu-prof --cpu-prof-dir=<dir> bin/apm-flow.mjs …` is `node bin/apm-flow.mjs …` for the checks: the two profiler
+// options are removed when `dirOk` accepts every directory, and at least one `--cpu-prof-dir` is given (a bare
+// `--cpu-prof` writes its file into the working directory). Without `dirOk` (Tier 0) both options are always removed.
+// Any other option, or a command that is not the apm-flow script, is returned as it was.
+export function withoutNodeProfiling(words, dirOk = null) {
+  if (words[0] !== "node") return words;
+  let i = 1;
+  let dirs = 0;
+  while (i < words.length && /^--cpu-prof(?:-dir=.*)?$/.test(words[i])) {
+    if (words[i].startsWith("--cpu-prof-dir=")) {
+      dirs += 1;
+      if (dirOk && !dirOk(words[i].slice(15))) return words;
+    }
+    i += 1;
+  }
+  if (dirOk && dirs === 0) return words;
+  return i > 1 && APM_FLOW_SCRIPT.test(words[i] ?? "") ? ["node", ...words.slice(i)] : words;
+}
+
 const GIT_VALUE_OPTS = new Set(["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env"]);
 // git config keys whose value is a program git runs.
 const GIT_PROGRAM_KEYS = new RegExp(`^(?:core\\.(?:pager|editor|sshcommand|fsmonitor|askpass|gitproxy)|sequence\\.editor|diff\\.external|interactive\\.difffilter|` +
@@ -234,7 +272,7 @@ export function optionCommands(words, env = []) {
 // commands inside git and gh options (optionCommands) are looked through, so a wrapper cannot hide a push or a merge
 // from Tier 0.
 export function runs(words, depth = 0) {
-  let w = withoutWrappers(words);
+  let w = withoutNodeProfiling(withoutWrappers(words));
   const inner = depth < 3 ? optionCommands(w).flatMap((c) => simples(parseCommand(c.replace(/^!/, ""))).flatMap((s) => runs(s.words, depth + 1))) : [];
   if (w[0] === "gh") w = ["gh", ...w.slice(1).filter((x, i, a) => !(/^(-R.*|--repo(=.*)?)$/.test(x) || /^(-R|--repo)$/.test(a[i - 1] || "")))];
   if (w[0] === "git") {
