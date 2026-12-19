@@ -5,8 +5,8 @@
 // (memoryState, or a files state) or `readOnlyState(dir)` (state/files.mjs), which also folds and migrates nothing.
 //
 // Sources: the `run` transition events and the run records (when a run began, ended and reported, its role, its
-// provider and its report), `run.suspended` and `run.resumed` (quota waits), `merged` (merges) and the config store's
-// `runtime.add` and `runtime.remove` entries of kind hold (holds). Only the history `state.keepDays` keeps is there;
+// provider and its report), `run.suspended` and `run.resumed` (quota waits), `merged` (merges), `issue.closed` (closes) and the
+// config store's `runtime.add` and `runtime.remove` entries of kind hold (holds). Only the history `state.keepDays` keeps is there;
 // a time before its first day answers `truncated: true`.
 import { providerFor } from "../providers/index.mjs";
 
@@ -100,6 +100,7 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
   for (const e of log) {
     const at = ms(e.at);
     if (e.kind === "merged") add(at, "merge", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `PR ${e.pr} merged${e.issue ? ` (#${e.issue})` : ""}` });
+    else if (e.kind === "issue.closed") add(at, "close", { issue: e.issue ?? null, pr: e.pr ?? null, text: `#${e.issue} closed` });
     else if (e.kind === "run.suspended" || e.kind === "run.resumed") {
       const f = runOf.get(e.run);
       const base = f ? { issue: f.issue, pr: f.pr, role: f.run.role, station: f.station, run: e.run, provider: f.run.provider ?? null } : { run: e.run };
@@ -132,7 +133,14 @@ const providerOf = (p) => {
   const base = String(p ?? "").split(":")[0].trim().toLowerCase();
   return providerFor(base) ? base : "other";
 };
-const agentOf = (f, t) => ({ id: f.run.run, name: f.run.run, role: f.run.role, provider: providerOf(f.run.provider), model: f.run.model ?? null, status: f.stateAt(t) === "suspended" ? "idle" : "running", since: iso(f.start), open: null });
+// A robot is the run's Paseo agent when it has one (`open: "self"` opens its conversation while the run is live); its name
+// says the phase or role and the issue, so the profile tells what it does.
+const agentOf = (f, t, title = null) => {
+  const agentId = f.run.backend?.agentId ?? null;
+  const live = f.stateAt(t) !== null && (LIVE.includes(f.stateAt(t)) || f.stateAt(t) === "suspended");
+  const ref = f.issue ? ` #${f.issue}${title ? ` ${title}` : ""}` : f.pr ? ` PR ${f.pr}` : "";
+  return { id: agentId ?? f.run.run, name: `${f.run.phase ?? f.run.role}${ref ? ` ·${ref}` : ""}`, role: f.run.role, provider: providerOf(f.run.provider), model: f.run.model ?? null, status: f.stateAt(t) === "suspended" ? "idle" : "running", since: iso(f.start), open: agentId && live ? "self" : null };
+};
 
 // Where a crate with no live run waits, from its trail (stamps by report time). The stamps after the newest implement stamp
 // are the round of the current head: a fail in it (a verifier fail, or a reviewer with a finding, whichever reported
@@ -150,7 +158,8 @@ function restStation(trail) {
 
 // The line at time `t` (ISO or ms): `LineData` of client/agents-line.ts plus `at`, `range` and `truncated`. One crate per
 // issue with work at or before `t`. Its station is where its live run works; with no live run, the next station after its
-// last stamp (a fail stamp sends it back to implement); a merged one is shipped. Its trail holds the stamps at or before
+// last stamp (a fail stamp sends it back to implement); a merged or closed one is shipped (`merged`, `issue.closed`, or the
+// last activity of an issue the snapshot no longer lists as open). Its trail holds the stamps at or before
 // `t`, so a verifier fail followed by a new implementer run reads as a hand-back.
 export function lineAt(state, t) {
   const at = ms(t);
@@ -163,7 +172,25 @@ export function lineAt(state, t) {
   const titles = new Map([...(snap.issues ?? []), ...(snap.prs ?? [])].map((x) => [x.number, x.title]));
   const facts = all.filter((f) => f.start <= at);
   const live = (f) => f.stateAt(at) !== null && (LIVE.includes(f.stateAt(at)) || f.stateAt(at) === "suspended");
-  const shippedIssue = new Set(merged.map((e) => e.issue).filter(Boolean));
+  // A crate ships at its newest `merged` or `issue.closed` event at or before `t`. An issue that is open now (the snapshot
+  // holds the open issues) ignores the events older than its newest run at `t`: it was reopened, or the merged PR did not
+  // close it, and its work went on. An issue with neither event that is not open now shipped at its last recorded
+  // activity. Without a snapshot nothing ships by that rule.
+  const closed = full.filter((e) => e.kind === "issue.closed" && ms(e.at) <= at);
+  const shipEvents = [...merged, ...closed];
+  const everShipped = new Set(full.filter((e) => e.kind === "issue.closed" || e.kind === "merged").map((e) => e.issue ?? issueOfPr.get(e.pr)).filter(Boolean));
+  const openNow = Array.isArray(snap.issues) ? new Set(snap.issues.map((i) => i.number)) : null;
+  const lastActivity = (issue) => Math.max(...all.filter((f) => f.issue === issue).flatMap((f) => [f.start, f.end, f.reported]).filter((x) => Number.isFinite(x)));
+  const shipTime = (issue) => {
+    const newestRun = openNow?.has(issue) ? Math.max(-Infinity, ...facts.filter((f) => f.issue === issue).map((f) => f.start)) : -Infinity;
+    const own = shipEvents.filter((e) => e.issue === issue).map((e) => ms(e.at)).filter((x) => x >= newestRun);
+    if (own.length) return Math.max(...own);
+    if (openNow && !openNow.has(issue) && !everShipped.has(issue)) {
+      const last = lastActivity(issue);
+      if (last <= at) return last;
+    }
+    return null;
+  };
   const crates = [];
   for (const issue of [...new Set(facts.map((f) => f.issue).filter(Boolean))].sort((a, b) => a - b)) {
     const mine = facts.filter((f) => f.issue === issue && f.station).sort((a, b) => a.start - b.start);
@@ -171,23 +198,24 @@ export function lineAt(state, t) {
     const trail = mine.filter((f) => f.reported !== null && f.reported <= at).sort((a, b) => a.reported - b.reported)
       .map((f) => ({ station: f.station, outcome: f.outcome, at: f.reported, pr: f.pr }));
     const running = mine.filter(live);
-    const shipped = shippedIssue.has(issue);
+    const shippedAt = shipTime(issue);
     let station;
     let since;
-    if (shipped) {
-      station = "shipped";
-      since = Math.max(...merged.filter((e) => e.issue === issue).map((e) => ms(e.at)));
-    } else if (running.length) {
+    // A live run keeps its lane, also on an issue that already shipped (a verifier started after the merge).
+    if (running.length) {
       const newest = running.sort((a, b) => b.start - a.start)[0];
       station = newest.station;
       since = newest.start;
+    } else if (shippedAt !== null) {
+      station = "shipped";
+      since = shippedAt;
     } else {
       station = trail.length ? restStation(trail) : mine.at(-1).station;
       since = trail.length ? trail.at(-1).at : mine.at(-1).start;
     }
-    const agents = running.map((f) => agentOf(f, at));
     const prs = [...new Set([...mine.map((f) => f.pr), ...merged.filter((e) => e.issue === issue).map((e) => e.pr)].filter(Boolean))].sort((a, b) => a - b);
-    const title = merged.find((e) => e.issue === issue)?.title ?? titles.get(issue) ?? `#${issue}`;
+    const title = shipEvents.find((e) => e.issue === issue && e.title)?.title ?? titles.get(issue) ?? `#${issue}`;
+    const agents = running.map((f) => agentOf(f, at, title === `#${issue}` ? null : title));
     crates.push({
       issue, title, prs, station, agents, since, trail,
       ...(station === "merge" && !agents.length ? { waitsOnYou: true } : {}),
