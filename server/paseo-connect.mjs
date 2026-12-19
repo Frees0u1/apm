@@ -32,7 +32,13 @@ export async function connectPaseo(sdk, { env = process.env, clientId = "apm-eng
       localCredential: () => readCredential(home),
       reconnect: { enabled: reconnect, baseDelayMs: 1000, maxDelayMs: 30_000 },
     });
-    await client.connect();
+    try {
+      await client.connect();
+    } catch (e) {
+      // A client that never connected is dropped here: nothing else holds it, so close it before the error goes on.
+      await client.close().catch(() => {});
+      throw e;
+    }
     return { api: sdk.createPaseoApi(client), client };
   };
   const shut = async (pair) => {

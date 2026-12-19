@@ -94,3 +94,26 @@ test("a transport error from list reconnects once for parallel reads, finishes t
   assert.equal(fresh.handlers.size, 2);
   assert.equal((await b.status({ agentId: "a1" })).status, "running");
 });
+
+test("connectPaseo.reconnect closes a client that failed to connect and keeps the old pair, and closes the old pair after a swap", async () => {
+  const { connectPaseo } = await import("../server/paseo-connect.mjs");
+  const made = [];
+  let failNext = false;
+  class DaemonClient {
+    constructor() { this.closed = false; made.push(this); }
+    async connect() { if (failNext) throw new Error("Transport closed"); }
+    async close() { this.closed = true; }
+  }
+  const sdk = { DaemonClient, createPaseoApi: () => ({ dispose: async () => {} }) };
+  const conn = await connectPaseo(sdk, { env: { PASEO_HOME: "/nonexistent" } });
+  const first = conn.client;
+  failNext = true;
+  await assert.rejects(conn.reconnect(), /Transport closed/);
+  assert.equal(made[1].closed, true, "the client that never connected is closed");
+  assert.equal(first.closed, false);
+  assert.equal(conn.client, first);
+  failNext = false;
+  await conn.reconnect();
+  assert.equal(first.closed, true, "the old pair is closed after a swap");
+  assert.notEqual(conn.client, first);
+});
