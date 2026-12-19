@@ -297,6 +297,9 @@ test("the real apm-flow engine line creates no folder in a state directory that 
   assert.equal(JSON.parse(at.stdout).shipped, 1);
   const events = spawnSync(process.execPath, [bin, "engine", "line", "--events"], { cwd: repo, encoding: "utf8", env });
   assert.equal(events.status, 0, events.stderr);
+  const brief = spawnSync(process.execPath, [bin, "engine", "line", "--brief", "--issue", "7"], { cwd: repo, encoding: "utf8", env });
+  assert.equal(brief.status, 0, brief.stderr);
+  assert.equal(JSON.parse(brief.stdout).entries.some((e) => e.kind === "merged"), true);
   assert.deepEqual(tree(dir), before);
   assert.deepEqual(fs.readdirSync(dir).sort(), ["events"], "no logs folder, no other");
   assert.equal(spawnSync(process.execPath, [bin, "engine", "line", "--at", "soon"], { cwd: repo, encoding: "utf8", env }).status, 2);
@@ -304,8 +307,20 @@ test("the real apm-flow engine line creates no folder in a state directory that 
 
 // `apm-flow engine line` with its arguments, as bin/apm-flow.mjs hands them to engineRead.
 function cli(dir, ...args) {
-  const flag = (name) => args.includes(name);
-  const option = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) + 1] : fallback);
+  // Like bin/cli.mjs: a read removes the flag or option, so a second read of it finds nothing.
+  const flag = (name) => {
+    const i = args.indexOf(name);
+    if (i < 0) return false;
+    args.splice(i, 1);
+    return true;
+  };
+  const option = (name, fallback) => {
+    const i = args.indexOf(name);
+    if (i < 0) return fallback;
+    const v = args[i + 1];
+    args.splice(i, 2);
+    return v;
+  };
   return engineRead("line", dir, { flag, option, positional: () => [] }, "line --at <ISO> | line --events");
 }
 
