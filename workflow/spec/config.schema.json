@@ -885,6 +885,12 @@
           "minimum": 5,
           "default": 30
         },
+        "cleanupArchivesPerTick": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 3,
+          "description": "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick"
+        },
         "slowTickSeconds": {
           "type": "integer",
           "minimum": 5,
