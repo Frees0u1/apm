@@ -3,6 +3,7 @@
 import { acceptDesign, approvePr, requestChangesPr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
 // The GitHub group of Settings. Method names are strings, so a --ref run still builds against a base without the RPC.
 const GH_ACCOUNTS = "apm.gh.accounts";
+import { lineBriefSchema } from "../../shared/agents-line.ts";
 import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts";
 import { inboxItems } from "../../shared/panel.ts";
 import { requestRowSchema } from "../../shared/request.ts";
@@ -380,6 +381,28 @@ out["apm.run.get"] = {
     { at: ago(5 * minute - 9_000), kind: "run", from: "starting", to: "running" },
   ],
 };
+// The task brief's read of one item (the call the run sheet makes): four rounds' worth in two, with a review fail, a verify
+// fail, a quota wait, a permission wait and a merge. The pressed run, r1, is its newest implement run.
+const bt = (min: number) => ago((200 - min) * minute);
+const briefRun = (run: string, role: string, min: number, over: object = {}) => ({
+  kind: "run", at: bt(min), sinceMs: null, round: 1, issue: 70, run, role, station: null, provider: "claude", model: "sonnet", attempt: 1, pr: null,
+  queued: bt(min), started: bt(min), ended: null, reported: null, status: null, findings: null, head: null, note: null, quotaWaits: [], permissionWaits: [], ...over,
+});
+out["apm.line.brief"] = lineBriefSchema.parse({
+  issue: 70,
+  entries: [
+    briefRun("p1", "planner", 0, { status: "planned" }),
+    briefRun("i1", "implementer", 12, { sinceMs: 12 * minute, status: "awaiting-approval", pr: 71, head: "a1b2c3d4e5f6" }),
+    briefRun("rv1", "reviewer", 40, { sinceMs: 28 * minute, status: "reviewed", findings: 3, pr: 71 }),
+    briefRun("i2", "implementer", 55, { round: 2, sinceMs: 15 * minute, pr: 71, quotaWaits: [{ from: bt(55), to: bt(85), pool: "claude", ms: 30 * minute }] }),
+    briefRun("v1", "verifier", 110, { round: 2, sinceMs: 25 * minute, status: "fail", pr: 71, permissionWaits: [{ from: bt(112), to: bt(118), request: "q1", subject: "gh pr checks", decision: "allow", answer: null, by: "maintainer", waitMs: 6 * minute }] }),
+    briefRun("r1", "implementer", 140, { round: 3, sinceMs: 30 * minute, pr: 71 }),
+    briefRun("v2", "verifier", 170, { round: 3, sinceMs: 30 * minute, status: "pass", pr: 71 }),
+    { kind: "merge", at: bt(195), sinceMs: 25 * minute, round: 3, issue: 70, text: "PR 71 merged", pr: 71 },
+  ],
+  durations: { rounds: [], maintainerWait: { totalMs: 15 * minute, spans: [{ why: "pass", from: bt(175), to: bt(190), ms: 15 * minute }] } },
+  range: { from: "2026-12-10", to: "2026-12-18" }, truncated: false,
+});
 out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: null, lastDelivery: Date.now() - 20_000, lastRejected: null, repos: [{ repo: REPO, lastDelivery: Date.now() - 20_000, lastEvent: "pull_request" }], recent: [] };
 
 export const fixtureFor = (method: string): unknown => {

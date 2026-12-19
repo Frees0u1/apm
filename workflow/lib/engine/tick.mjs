@@ -403,18 +403,32 @@ export async function tick(engine) {
   }
 }
 
+// One turn of the event loop: timers that are due (the Paseo heartbeat) run before this returns. Not a wait.
+function yieldToEventLoop() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 async function tickOnce(engine) {
   const started = engine.now();
   const errors = [];
+  // Each step gives the event loop one turn first (no state lock is held at a step boundary), so due timers such as the
+  // Paseo heartbeat run between steps; its time goes into `steps` (name -> ms, summed over repeats) for engine.json.
+  const steps = {};
+  const yieldLoop = yieldToEventLoop;
+  const timed = async (name, fn) => {
+    await yieldLoop();
+    const t0 = engine.now();
+    try { return await fn(); } finally { steps[name] = (steps[name] ?? 0) + (engine.now() - t0); }
+  };
   const step = async (name, fn, fallback) => {
-    try { return await fn(); } catch (e) {
+    try { return await timed(name, fn); } catch (e) {
       if (e?.code === INCOMPATIBLE_STATE_VERSION) throw e;
       errors.push({ step: name, error: String(e?.message || e).split("\n")[0] });
       return fallback;
     }
   };
   const result = { at: new Date(started).toISOString(), hints: (engine.hints || []).length };
-  if (activeDispatchPause(engine.store)?.hard) return hardOffTick(engine, { result, started, errors, step, readSnapshot, recordMergeQueue, readHealth, defaultInterval: DEFAULT_INTERVAL_SECONDS, hostname: os.hostname() });
+  if (activeDispatchPause(engine.store)?.hard) return hardOffTick(engine, { result, started, errors, step, steps, readSnapshot, recordMergeQueue, readHealth, defaultInterval: DEFAULT_INTERVAL_SECONDS, hostname: os.hostname() });
   // Every tick folds an event log of the pre-day layout into day files; the first tick on an older state upgrades it once (docs/architecture-v3 section 18).
   if (!engine.dryRun) { await step("migrate-events", () => engineState(engine).events.migrate(), 0); await step("retention", () => retention(engine, started), null); result.upgraded = await step("upgrade", () => upgradeState(engineState(engine), { now: started, maxVersion: engine.maxStateVersion ?? STATE_VERSION }), null); }
   // Grants past their `until` go like expired runtime entries; so do the detached checkouts of runs that are over (and any no run names, left by a crash).
@@ -428,6 +442,8 @@ async function tickOnce(engine) {
   let rateLimitBackoff = null;
   let rateLimited = false;
   let snap = null;
+  await yieldLoop();
+  const snapStart = engine.now();
   if (engine.github && prevBackoff?.until && Date.parse(prevBackoff.until) > started) {
     rateLimited = true;
     rateLimitBackoff = prevBackoff;
@@ -450,6 +466,7 @@ async function tickOnce(engine) {
       }
     }
   }
+  steps.snapshot = (steps.snapshot ?? 0) + (engine.now() - snapStart);
   result.snapshot = snap ? { at: snap.at, issues: snap.issues.length, prs: snap.prs.length } : null;
   if (rateLimited) result.rateLimited = rateLimitBackoff;
   // A pause or resume of one piece of work (work.mjs): first, so the hold is up before anything below starts work.
@@ -560,12 +577,13 @@ async function tickOnce(engine) {
   result.watch = await step("watch", () => updateWatch(engine, snap).facts.length, null);
   result.supervisor = await step("supervisor", () => briefSupervisor(engine, { snap, enqueueJob: (job) => enqueueJobs(engineState(engine), [job], engine.now()) }), null);
   // 6. Health.
+  await yieldLoop();
   const ended = engine.now();
   const counts = {};
   for (const r of listRuns(engineState(engine))) counts[r.state] = (counts[r.state] || 0) + 1;
   const rateLimit = snap?.rateLimit ?? prevHealth?.rateLimit ?? null;
   const health = buildHealth({
-    host: engine.host ?? os.hostname(), ended, started, errors, runs: counts, snapshotAt: snap?.at ?? null,
+    host: engine.host ?? os.hostname(), ended, started, errors, steps, runs: counts, snapshotAt: snap?.at ?? null,
     intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff,
   });
   try {

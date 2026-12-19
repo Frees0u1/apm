@@ -102,6 +102,7 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
           <SupervisorModeSwitch mode={panelSupervisorMode(panel)} disabled={!!p.a.busy} onSelect={(m) => void p.a.act(`supervisor:${m}`, () => setMode({ repo: p.repo, mode: m }))} />
         </Row>
       ) : null}
+      {(panel?.supervisorDeadLetters ?? 0) > 0 ? <Row icon="TriangleAlert" title={`${panel?.supervisorDeadLetters} dead ${panel?.supervisorDeadLetters === 1 ? "letter" : "letters"}`} /> : null}
       {reason ? <Row icon="Shuffle" title="Supervisor provider" meta={`${panel?.supervisor?.provider ?? ""} · ${reason}`} /> : null}
       {p.actions}
     </Group>

@@ -15,7 +15,6 @@ import {
   commitSupervisorDelivery,
   evaluateSupervisor,
   formatEventLines,
-  REVIEW_RETRY_MS,
 } from "../workflow/lib/engine/supervisor.mjs";
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
@@ -25,6 +24,10 @@ import { editSession } from "../workflow/lib/supervisor-session.mjs";
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const T0 = Date.parse("2026-12-15T10:00:00Z");
+const WINDOW = 3_600_000;
+// With the defaults (3 deliveries in 60 min) the second delivery is due 1/7 of the window after the first, the third 3/7.
+const RETRY = Math.ceil(WINDOW / 7);
+const THIRD = Math.ceil((3 * WINDOW) / 7);
 
 const tmp = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-ack-"));
@@ -93,15 +96,15 @@ test("an acked event is never delivered again; an unacked one is delivered again
 
   const [a, b] = one.fresh.map((x) => x.key);
   ackSupervisorEvents(stateOf(dir), [a], { by: "supervisor:a1", now: T0 + 2000 });
-  const second = ev(e, snap, "autopilot", T0 + REVIEW_RETRY_MS + 1);
+  const second = ev(e, snap, "autopilot", T0 + RETRY + 1);
   assert.deepEqual(second.fresh.map((x) => x.key), [b], "only the unacked event comes again");
   assert.match(formatEventLines(second.fresh, second.state.ledger)[0], /already delivered/);
-  commitSupervisorDelivery(e, second.state, second.fresh, T0 + REVIEW_RETRY_MS + 1);
-  assert.equal(ev(e, snap, "autopilot", T0 + 2 * REVIEW_RETRY_MS + 10).fresh.length, 0, "cap of two deliveries");
+  commitSupervisorDelivery(e, second.state, second.fresh, T0 + RETRY + 1);
+  assert.equal(ev(e, snap, "autopilot", T0 + 2 * RETRY + 10).fresh.length, 0, "the third delivery is not due before 3/7 of the window");
   // Retired when it leaves the live view; a key that returns is a new item.
-  ev(e, snapOf(6), "autopilot", T0 + 3 * REVIEW_RETRY_MS);
+  ev(e, snapOf(6), "autopilot", T0 + 3 * RETRY);
   assert.equal(ledgerOn(dir)[a], undefined);
-  assert.deepEqual(ev(e, snap, "autopilot", T0 + 4 * REVIEW_RETRY_MS).fresh.map((x) => x.key), [a]);
+  assert.ok(ev(e, snap, "autopilot", T0 + 4 * RETRY).fresh.some((x) => x.key === a), "the returned key is a new item and is delivered");
 });
 
 test("an ack written between evaluate and commit survives the commit", (t) => {
@@ -121,8 +124,8 @@ test("an engine restart delivers an acked event no second time", (t) => {
   const one = ev(engineOf(dir), snap, "autopilot", T0);
   commitSupervisorDelivery(engineOf(dir), one.state, one.fresh, T0);
   ackSupervisorEvents(stateOf(dir), [one.fresh[0].key], { by: "supervisor:a1", now: T0 + 1 });
-  const restarted = engineOf(dir, () => T0 + 10 * REVIEW_RETRY_MS);
-  assert.deepEqual(ev(restarted, snap, "autopilot", T0 + 10 * REVIEW_RETRY_MS).fresh, []);
+  const restarted = engineOf(dir, () => T0 + 10 * RETRY);
+  assert.deepEqual(ev(restarted, snap, "autopilot", T0 + 10 * RETRY).fresh, []);
 });
 
 test("idle mode acks the live events; after a switch only an event with a new key is delivered", async (t) => {
@@ -151,7 +154,7 @@ test("a supervisor.json in the old seen/items format migrates without a backlog 
   assert.equal(ledger[keys[0]].acked.reason, "migrated");
   assert.equal(ledger[keys[1]].deliveries.length, 1);
   assert.equal(stateOf(dir).doc("supervisor").get().seen, undefined);
-  assert.deepEqual(ev(e, snap, "autopilot", T0 + REVIEW_RETRY_MS + 1).fresh.map((x) => x.key), [keys[1]], "the lease is due again after its wait");
+  assert.deepEqual(ev(e, snap, "autopilot", T0 + RETRY + 1).fresh.map((x) => x.key), [keys[1]], "the lease is due again after its wait");
 });
 
 test("apm-flow supervisor ack records the ids, tells the ones acked already and always succeeds", (t) => {
@@ -185,7 +188,7 @@ test("a replaced supervisor session is not briefed about an acked event", async 
 
   // The agent is gone: its replacement starts empty and must not hear about the acked event.
   editSession(dir, (cur) => ({ ...cur, agent: null, previousAgent: cur.agent }), T0 + 2);
-  const later = engineOf(dir, () => T0 + 10 * REVIEW_RETRY_MS);
+  const later = engineOf(dir, () => T0 + 10 * RETRY);
   assert.equal(await briefSupervisor({ ...later, backends: { memory: mem }, launcher: { backend: "memory" } }, { snap, panel }), null);
 });
 
@@ -206,5 +209,117 @@ test("a copilot tick keeps the ledger entries of events only autopilot selects, 
   at("copilot", T0 + 2);
   assert.ok(ledgerOn(dir)[id]?.acked, "the copilot tick did not retire the acked review");
   assert.equal(readEvents(dir).filter((x) => x.kind === "supervisor.retired").length, 0);
-  assert.deepEqual(at("autopilot", T0 + 10 * REVIEW_RETRY_MS).fresh, [], "back in autopilot the acked review is not briefed again");
+  assert.deepEqual(at("autopilot", T0 + 10 * RETRY).fresh, [], "back in autopilot the acked review is not briefed again");
+});
+
+const deadLines = (dir) => stateOf(dir).deadLetters.list();
+const withDelivery = (dir, delivery) => ({ ...engineOf(dir), config: { ...base, root: dir, supervisor: { ...base.supervisor, delivery } } });
+const deliver = (e, snap, mode, now) => {
+  const r = ev(e, snap, mode, now);
+  commitSupervisorDelivery(e, r.state, r.fresh, now);
+  return r;
+};
+
+test("an unacked event is delivered 3 times with growing pauses, then written once to the dead-letter log", (t) => {
+  const dir = tmp(t);
+  const e = engineOf(dir);
+  const snap = snapOf(5);
+  const times = [];
+  for (const at of [0, RETRY - 1, RETRY, 2 * RETRY, THIRD - 1, THIRD, WINDOW - 1]) {
+    if (deliver(e, snap, "autopilot", T0 + at).fresh.length) times.push(at);
+  }
+  assert.deepEqual(times, [0, RETRY, THIRD], "three deliveries; each pause is twice the one before");
+  assert.equal(deadLines(dir).length, 0, "no log line before the window ends");
+
+  assert.deepEqual(deliver(e, snap, "autopilot", T0 + WINDOW).fresh, []);
+  const [line, ...more] = deadLines(dir);
+  assert.equal(more.length, 0);
+  const [id] = Object.keys(ledgerOn(dir));
+  assert.equal(line.id, id);
+  assert.equal(line.kind, "blocked");
+  assert.deepEqual(line.subject, { issue: 5 });
+  assert.equal(line.deliveries.length, 3);
+  assert.equal(line.deadAt, new Date(T0 + WINDOW).toISOString());
+  assert.equal(line.lastError, "no ack after 3 deliveries in 60 min");
+  assert.equal(readEvents(dir).filter((x) => x.kind === "supervisor.dead-letter").length, 1);
+
+  for (const at of [WINDOW + 1, 2 * WINDOW, 10 * WINDOW]) assert.deepEqual(deliver(e, snap, "autopilot", T0 + at).fresh, []);
+  assert.equal(deadLines(dir).length, 1, "later ticks write no more lines");
+});
+
+test("supervisor.delivery changes the count and the window; fewer deliveries than the cap still die at the window end", (t) => {
+  const dir = tmp(t);
+  const e = withDelivery(dir, { maxDeliveries: 2, windowMinutes: 30 });
+  const snap = snapOf(5);
+  const third = (30 * 60_000) / 3; // with 2 deliveries the second is due at 1/3 of the window
+  assert.equal(deliver(e, snap, "autopilot", T0).fresh.length, 1);
+  assert.equal(deliver(e, snap, "autopilot", T0 + third - 1).fresh.length, 0);
+  assert.equal(deliver(e, snap, "autopilot", T0 + third).fresh.length, 1);
+  assert.equal(deliver(e, snap, "autopilot", T0 + 30 * 60_000 - 1).fresh.length, 0, "the cap of 2 holds");
+  assert.equal(deadLines(dir).length, 0);
+  deliver(e, snap, "autopilot", T0 + 30 * 60_000);
+  assert.equal(deadLines(dir)[0].lastError, "no ack after 2 deliveries in 30 min");
+
+  // One delivery, then a log write at the window end.
+  const dir1 = tmp(t);
+  const e1 = withDelivery(dir1, { maxDeliveries: 1, windowMinutes: 10 });
+  assert.equal(deliver(e1, snap, "autopilot", T0).fresh.length, 1);
+  assert.equal(deliver(e1, snap, "autopilot", T0 + 9 * 60_000).fresh.length, 0);
+  deliver(e1, snap, "autopilot", T0 + 10 * 60_000);
+  assert.equal(deadLines(dir1).length, 1);
+});
+
+test("an event acked before its window ends is no dead letter, and idle mode writes none", async (t) => {
+  const dir = tmp(t);
+  const e = engineOf(dir);
+  const snap = snapOf(5);
+  const one = deliver(e, snap, "autopilot", T0);
+  ackSupervisorEvents(stateOf(dir), [one.fresh[0].key], { by: "supervisor:a1", now: T0 + 1 });
+  deliver(e, snap, "autopilot", T0 + WINDOW + 1);
+  assert.equal(deadLines(dir).length, 0);
+
+  const idleDir = tmp(t);
+  const ie = { ...engineOf(idleDir), backends: { memory: memoryBackend() }, launcher: { backend: "memory" } };
+  deliver(ie, snap, "autopilot", T0);
+  setMode(idleDir, "idle", { by: "alice", now: T0 });
+  await briefSupervisor({ ...ie, now: () => T0 + WINDOW + 1 }, { snap, panel });
+  assert.equal(deadLines(idleDir).length, 0);
+});
+
+test("autopilot tells the maintainer once, when a permission entry becomes dead", (t) => {
+  const dir = tmp(t);
+  const e = engineOf(dir);
+  const permPanel = { ...panel, permissions: [{ run: "r1", request: "p1", ref: { issue: 9 }, at: new Date(T0 - 10_000).toISOString() }] };
+  const escalated = [];
+  for (const at of [0, RETRY, THIRD, WINDOW - 1, WINDOW, WINDOW + 1, WINDOW + 400_000]) {
+    const now = T0 + at;
+    const r = evaluateSupervisor(e, { panel: permPanel, snap: snapOf(), mode: "autopilot", now });
+    commitSupervisorDelivery(e, r.state, r.fresh, now);
+    escalated.push(...r.escalated);
+  }
+  assert.equal(escalated.length, 1, "one escalation");
+  assert.equal(readEvents(dir).filter((x) => x.kind === "supervisor.escalate").length, 1);
+  assert.equal(deadLines(dir).length, 1);
+  assert.equal(deadLines(dir)[0].kind, "permission");
+});
+
+test("apm-flow supervisor dead-letters lists the log, newest first, and --json prints it", (t) => {
+  const dir = tmp(t);
+  const st = stateOf(dir);
+  const out = [];
+  const run = (json) => runSupervisorCli({
+    sub: "dead-letters", rest: [], root: dir, dir, paseoAgentId: null,
+    flag: (k) => json && k === "--json", option: (k, d) => d,
+    fail: (m) => { throw new Error(m); }, ctx: () => ({ config: base }), print: (s) => out.push(s), errPrint: () => {},
+  });
+  run(false);
+  assert.equal(out.shift(), "no dead letters");
+  st.deadLetters.append({ id: "a", kind: "blocked", subject: "blocked #5", deliveries: ["x", "y", "z"], deadAt: "2026-12-15T11:00:00.000Z", lastError: "e" });
+  st.deadLetters.append({ id: "b", kind: "review", subject: "review PR 8", deliveries: ["x"], deadAt: "2026-12-15T12:00:00.000Z", lastError: "e" });
+  run(false);
+  const lines = out.shift().split("\n");
+  assert.match(lines[0], /^2026-12-15T12:00:00.000Z {2}review {2}b {2}review PR 8 {2}\(1 deliveries\)$/);
+  assert.match(lines[1], /blocked {2}a /);
+  run(true);
+  assert.deepEqual(JSON.parse(out.shift()).map((d) => d.id), ["b", "a"]);
 });

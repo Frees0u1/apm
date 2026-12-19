@@ -168,6 +168,10 @@ export const SCHEMA = obj({
     provider: str(), model: str(), effort: oneOf(EFFORT_LEVELS),
     rotateAfterBriefs: int({ default: 20, min: 0, doc: "briefs after which the engine replaces its supervisor agent with a fresh one; 0 turns this trigger off" }),
     rotateAfterHours: num({ default: 12, min: 0, doc: "hours of age after which the engine replaces its supervisor agent with a fresh one; 0 turns this trigger off" }),
+    delivery: obj({
+      maxDeliveries: int({ default: 3, min: 1, max: 10, doc: "how many times the engine delivers one unacked supervisor event before the window ends (1 to 10)" }),
+      windowMinutes: num({ default: 60, min: 0, exclusiveMin: true, doc: "minutes after the first delivery at which an unacked event becomes a dead letter; the pauses between deliveries double" }),
+    }, { scope: "policy", doc: "the redelivery schedule of an unacked supervisor event and when it becomes a dead letter" }),
   }, { scope: "policy", doc: "the supervisor agent's provider, model (default: the provider's middle tier) and reasoning effort, and when the engine replaces its agent with a fresh one; the live mode (idle, copilot, autopilot) lives in runtime state (supervisor-mode.json)" }),
   permissions: obj(
     {
