@@ -1938,6 +1938,18 @@ test("broker: a loop writes out body assignments and ${v%pat} / ${v#pat} trims o
     "for p in a; do pr=${p%a}; gh pr view $pr; done",
     "for p in a:b; do gh pr view ${#p}; done",
     "for p in *.md; do pr=${p%.md}; gh pr view $pr; done",
+    // An assignment that can be skipped, or a name used before it
+    "x=/; for p in a:1 b:2; do false && x=${p%:*}; rm -rf $x; done",
+    "for p in aa; do false && pr=${p#a}; rm -rf $pr/; done",
+    "x=1; for p in 2:3 4:5; do echo $x; x=${p%:*}; done",
+    "for p in 2:3 4:5; do echo $x; x=${p%:*}; echo $x; done",
+    // Names the shell reads itself, and a loop variable set again in the body
+    "for p in /some/dir:1; do path=${p%:*}; gh pr view 1; done",
+    "for path in a b; do gh pr view $path; done",
+    "for p in safe; do p=/; rm -rf $p; done",
+    "for p in safe; do p=/; echo $p; done",
+    "for l in 1 2; do echo $((l=5)); done",
+    "for l in 1 2; do echo $((l++)) $((l+1)); done",
   ]) assert.equal(expandLoop(cmd, c), null, cmd);
   // AC-4
   const words = (n) => Array.from({ length: n }, (_, i) => `a${i}:b`).join(" ");

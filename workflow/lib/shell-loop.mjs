@@ -2,6 +2,7 @@
 // judged as the commands it runs, once per word.
 import path from "node:path";
 import { parseCommand, simples, subEnd } from "./parse-cmd.mjs";
+import { neverFollow } from "./broker-vars.mjs";
 
 const SHELL_PATH = /^(?:\/(?:usr\/)?bin\/)?(?:sh|bash|zsh)$/;
 // Unwrap a plain single-string `<shell> -c` / `-lc` wrapper (sh, bash, zsh, with or without /bin/ or /usr/bin/).
@@ -101,11 +102,11 @@ function trimValue(value, op, pat) {
   return value;
 }
 // Forms that can set a variable in a way the write-out does not follow.
-const SETTERS = /(?<![\w-])(?:read|mapfile|readarray|getopts|export|declare|typeset|local|readonly|unset|let|eval|source|printf)(?![\w-])|(?:^|\s)-v(?:\s|$)|\(\(/;
+const SETTERS = /(?<![\w-])(?:read|mapfile|readarray|getopts|export|declare|typeset|local|readonly|unset|let|eval|source|printf)(?![\w-])|(?:^|\s)-v(?:\s|$)|(?<!\$)\(\(/;
 // Whether a command mentions the assigned `name` in any form but `$name`, `${name}`, `${name%pat}` and `${name#pat}`.
 const misuses = (cmd, name) => {
   const rest = cmd.replace(new RegExp(`\\$\\{${name}(?:[%#][^}]*)?\\}|\\$${name}(?!\\w)`, "g"), "");
-  return new RegExp(`\\$\\{?[!#]?${name}(?!\\w)|(?<![\\w-])${name}(?:\\+?=|\\[)`).test(rest) || (new RegExp(`(?<![\\w$-])${name}(?!\\w)`).test(rest) && SETTERS.test(rest));
+  return new RegExp(`\\$\\{?[!#]?${name}(?!\\w)|(?<![\\w-])${name}(?:\\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|\\+\\+|--|\\[)|(?:\\+\\+|--)${name}(?!\\w)`).test(rest) || (new RegExp(`(?<![\\w$-])${name}(?!\\w)`).test(rest) && SETTERS.test(rest));
 };
 // Shell keywords: one standing alone as a word of a plain command (`a || for ...`, `while`, `if`) is a construct this
 // unroller does not read.
@@ -402,7 +403,7 @@ export function expandLoop(command, ctx = {}, opts = {}) {
         const rest = doSeg.text.slice(2).trim();
         if (rest) segs[pos] = { ...doSeg, text: rest }; else pos++;
         loops++;
-        if (assigned.has(m[1])) fail();
+        if (assigned.has(m[1]) || neverFollow(m[1])) fail();
         loopNames.add(m[1]);
         const body = parse(true);
         const assigns = body.filter((b) => b.assign);
@@ -412,7 +413,7 @@ export function expandLoop(command, ctx = {}, opts = {}) {
           // (`d=..`, `read d`, `printf -v d`, `${d:=x}`): every mention must be a plain `$d`, `${d}` or a trim.
           const own = new RegExp(`\\$\\{${m[1]}(?:[%#][^}]*)?\\}|\\$${m[1]}(?![A-Za-z0-9_])`, "g");
           if (cmdsOf(body).some((c) => new RegExp(`(?<![\\w-])${m[1]}(?![\\w])`).test(c.replace(own, "")))) fail();
-        }
+        } else if (cmdsOf(body).some((c) => misuses(c, m[1]))) fail(); // every loop: the body sets the variable again
         // An assigned name is used only as `$name`, `${name}` or a trim, in this loop, and not after its `done`.
         for (const a of assigns) {
           if (cmdsOf(body).some((c) => misuses(c, a.assign))) fail();
@@ -423,7 +424,11 @@ export function expandLoop(command, ctx = {}, opts = {}) {
       }
       const as = inLoop ? parseAssign(t) : null;
       if (as) {
-        if (loopNames.has(as.assign) || assigned.has(as.assign)) fail();
+        if (loopNames.has(as.assign) || assigned.has(as.assign) || neverFollow(as.assign)) fail();
+        // The assignment must always run (the command before it ends in `;` or a newline, not `&&`) and the name is not used earlier on the line.
+        const before = segs[pos - 1];
+        if (!before || (before.sep !== ";" && before.sep !== "\n")) fail();
+        if (segs.slice(0, pos).some((s) => new RegExp(`\\$\\{?[!#]?${as.assign}(?!\\w)|(?<![\\w-])${as.assign}\\+?=`).test(s.text))) fail();
         assigned.add(as.assign);
         usesTrim = true;
         items.push(as);
