@@ -1,7 +1,7 @@
 // The fuel-gauge dials the board's Providers block draws (shared/quota-gauge.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dialCentre, dialLabel, dialReset, dialRings, dialSvg, dialTitle, fableRow, quotaDials, resetIn, ringText, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
+import { GAUGE_MARKS, dialCentre, dialLabel, dialReset, dialRings, dialSvg, dialTitle, fableRow, quotaDials, resetIn, ringText, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 type W = { id: string | null; name: string; usedPercent: number | null; resetsAt: string | null; pool?: string | null; blocked?: boolean };
@@ -162,17 +162,30 @@ test("the panel contract takes windows with and without pool and blocked", () =>
   assert.doesNotThrow(() => parse([{ id: "5h", name: "5h", usedPercent: 1, resetsAt: null, pool: "gemini", blocked: true }]));
 });
 
-test("speed gauge: one fill colour on the track, no zones and no marker; a bare track with no speed or heat 0; heat past the scale stays on the ring", () => {
-  const paths = (svg: string) => svg.match(/<path /g)?.length ?? 0;
-  const some = speedGaugeSvg(1, "#h", "#t");
+test("speed gauge: one fill colour on the track, two labelled marks in the mark colour; a bare track with no speed or heat 0; heat past the scale stays on the ring", () => {
+  const paths = (svg: string) => (svg.replace(/<path [^>]*data-mark[^>]*>/g, "").match(/<path /g)?.length ?? 0);
+  const some = speedGaugeSvg(1, "#h", "#t", "#m");
   assert.equal(paths(some), 2);
   assert.match(some, /#t/);
   assert.match(some, /#h/);
   assert.equal(some.includes("<circle"), false);
-  for (const bare of [speedGaugeSvg(null, "#h", "#t"), speedGaugeSvg(0, "#h", "#t")]) {
+  for (const bare of [speedGaugeSvg(null, "#h", "#t", "#m"), speedGaugeSvg(0, "#h", "#t", "#m")]) {
     assert.equal(paths(bare), 1);
     assert.doesNotMatch(bare, /#h/);
   }
+  // the marks: "5 h" at heat 0 (the left end of the ring) and "1 h" at heat 1 (the middle), always in the mark colour
+  assert.deepEqual(GAUGE_MARKS.map((m) => [m.label, Math.round(m.heat * 1000) / 1000]), [["5 h", 0], ["1 h", 1]]);
+  for (const svg of [some, speedGaugeSvg(null, "#h", "#t", "#m")]) {
+    assert.equal(svg.match(/data-mark="/g)?.length, 2);
+    assert.match(svg, /data-mark="5 h"/);
+    assert.match(svg, /data-mark="1 h"/);
+    assert.match(svg, />5 h<\/text>/);
+    assert.match(svg, />1 h<\/text>/);
+    assert.equal(svg.match(/stroke="#m"/g)?.length, 2);
+    assert.equal(svg.match(/fill="#m"/g)?.length, 2);
+  }
+  // the marks do not change the fill: it is the same with or without a mark colour
+  assert.equal(speedGaugeSvg(1, "#h", "#t", "#m").match(/stroke="#h"/g)?.length, 1);
   for (const heat of [Infinity, 99, -1, 0, 2]) assert.doesNotMatch(speedGaugeSvg(heat, "#h", "#t"), /NaN|Infinity/);
   assert.equal(speedGaugeSvg(Infinity, "#h", "#t"), speedGaugeSvg(2, "#h", "#t"));
 });

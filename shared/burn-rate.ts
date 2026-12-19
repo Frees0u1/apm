@@ -87,12 +87,16 @@ export function windowSpeed(provider: string, windows: QuotaWindow[], now: numbe
 // The speed in words: "0.52", "1.6", "12" (percent of the window per minute).
 // A positive value under 0.01 reads "<0.01", never "0.00" (a red line of 0 reads "0").
 export const speedText = (perMinute: number): string => (perMinute <= 0 ? "0" : perMinute < 0.01 ? "<0.01" : perMinute >= 10 ? `${Math.round(perMinute)}` : perMinute >= 1 ? perMinute.toFixed(1) : perMinute.toFixed(2));
+// The one place %/min becomes %/h. Data, sampling and the colour stay in %/min; only the board's display calls this.
+export const perHour = (perMinute: number): number => perMinute * 60;
+// The same words for a speed shown in percent per hour: "31", "3.1", "0.52".
+export const speedHourText = (perMinute: number): string => speedText(perHour(perMinute));
 // The accessible name of a provider's speed. It holds every visible number (the speed, the red line) and keeps what the
 // visible text leaves out: the used percent. A figure that is unknown is left out or said so, never made up.
 export function speedLabel(r: ProviderSpeed): string {
   const used = r.usedPercent == null ? "usage unknown" : `${Math.round(r.usedPercent)}% used`;
   const s = r.speed;
   if (!s) return `${r.provider} ${r.window}: no speed yet; ${used}`;
-  const redline = s.redline == null ? "" : `, red line ${speedText(s.redline)} percent per minute`;
-  return `${r.provider} ${r.window}: ${speedText(s.perMinute)} percent per minute${redline}; ${used}`;
+  const redline = s.redline == null ? "" : `, red line ${speedHourText(s.redline)} percent per hour`;
+  return `${r.provider} ${r.window}: ${speedHourText(s.perMinute)} percent per hour${redline}; ${used}`;
 }
