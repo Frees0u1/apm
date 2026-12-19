@@ -544,24 +544,6 @@ export function mergePanelRows(q: Pick<MergeQueue, "prs" | "merged"> | null | un
   const merged = [...(q?.merged ?? [])].sort((a, b) => (Number.isFinite(time(b)) ? time(b) : -Infinity) - (Number.isFinite(time(a)) ? time(a) : -Infinity));
   return { queued: [...order].reverse(), head: order[0]?.pr ?? null, merged: merged.slice(0, MERGED_SHOWN) };
 }
-// The Merging header: the PR being merged (merging or syncing), and how many others wait to merge (a `held` PR does not).
-export function queueSummary(q: Pick<MergeQueue, "prs"> | null | undefined): { merging: number | null; waiting: number } {
-  const live = queueOrder(q).filter((e) => e.stage !== "held");
-  const head = live.find((e) => e.stage === "merging" || e.stage === "syncing");
-  return { merging: head?.pr ?? null, waiting: live.length - (head ? 1 : 0) };
-}
-export const queueSummaryText = (s: { merging: number | null; waiting: number }) => `${s.merging ? `merging #${s.merging}` : "none merging"} · ${s.waiting} waiting`;
-// A Merging row's queue line: `#<position> · <state>`, the state in words; the position only when the record has one.
-// Null for a PR that is not waiting to merge (not in the queue, or held).
-export function queueRowLine(q: Pick<MergeQueue, "prs"> | null | undefined, pr: number, now: number): string | null {
-  const e = queueOrder(q).find((x) => x.pr === pr);
-  if (!e || e.stage === "held") return null;
-  const state = e.stage === "merging" ? "merging"
-    : e.stage === "syncing" ? (e.step?.doing.startsWith("waiting for CI") ? "waiting for CI" : "syncing")
-    : e.stage === "backing-off" ? ["backing off", e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}` : null, e.until ? `until ${clock(e.until, now)}` : null].filter(Boolean).join(" · ")
-    : "next";
-  return e.position ? `#${e.position} · ${state}` : state;
-}
 export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
   r?.pr && role !== "implementer" ? `PR #${r.pr}` : r?.issue ? `#${r.issue}` : r?.pr ? `PR #${r.pr}` : role ?? "";
 // "<ref> <role>", or the role alone when the run has no issue or PR (refText would repeat it).
