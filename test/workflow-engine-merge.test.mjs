@@ -211,6 +211,9 @@ test("merge step: GitHub's refusal goes to the bound implementer as a sync-main 
   assert.equal(inbox[0].kind, "sync-main");
   assert.equal(inbox[0].head, H);
   assert.ok(inbox[0].text.includes(raw), "GitHub's own words reach the implementer");
+  // The shared sync-main text: merge, never rebase, and the merge handover rules.
+  assert.equal(inbox[0].text, impl.syncMainText(`The engine could not merge PR #30 at head ${H.slice(0, 12)}. GitHub said:\n\n${raw}`, "main"));
+  for (const words of [/merge it in/, /Never rebase or force-push/, /range ends at the merge head/, /git show --remerge-diff <merge commit>/, /full suite on the merge head/, /local test record name that head/, /Verification artifacts .* cover that head/, /hand back awaiting-approval/]) assert.match(inbox[0].text, words);
   assert.equal(readMerge(filesState(dir), 30).state, "refused");
   // The refused head is not tried again; a new head (after the sync) clears the record.
   assert.deepEqual(await mergeStep(engine, snapOf([prOf()])), []);

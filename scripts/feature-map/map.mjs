@@ -140,7 +140,7 @@ export const GROUPS = [
     view: "Run sheet", file: "Apm.tsx", component: "RunSheet", sheets: [["Run sheet", "{r ? runTitle(r) : \"Run\"}"]],
     controls: [["Hand off", "Hand off "], ["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Cancel", "Cancel "]],
   },
-  { view: "Merge queue", file: "Apm.tsx", component: "MergeQueuePanel" },
+  { view: "Merge queue", file: "MergeQueuePanel.tsx", component: "MergeQueuePanel" },
   { view: "Runs", file: "RunsMore.tsx", component: "RunsMore", controls: [["Show more", "Show "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "RoleGroup", controls: [["Change capacity", "Change "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "Cell", controls: [["Slot", "Run "]] },

@@ -55,7 +55,7 @@ Stop when any of these is true:
 - CI keeps failing for a reason this change cannot fix (see CI status).
 - A merge conflict cannot be resolved mechanically.
 
-Post the comment. Hand back `needs-user` next. Give `options` in the report. Give `recommend` in the report. Never set `Blocked` yourself. The issue keeps its current phase label while the decision card is open. The engine opens a decision card for the maintainer. The maintainer answers the card or parks the issue in `Blocked`. The engine wakes this session at an answer.
+Post the comment. Hand back `needs-user` next. Give `options` in the report. Give `recommend` in the report. Never set `Blocked` yourself. The issue keeps its current phase label while the decision card is open. The engine opens a decision card for the maintainer. The maintainer answers the card or parks the issue in `Blocked`. The card already has the engine options "Close (not planned)" and "Block". Do not offer an option of your own that means close or drop the issue. The engine wakes this session at an answer.
 
 ```
 <!-- apm:needs-user -->

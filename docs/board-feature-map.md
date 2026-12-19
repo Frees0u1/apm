@@ -444,7 +444,7 @@ Component `RunSheet` in `client/Apm.tsx`.
 
 ## Merge queue
 
-Component `MergeQueuePanel` in `client/Apm.tsx`.
+Component `MergeQueuePanel` in `client/MergeQueuePanel.tsx`.
 
 | Name | Kind |
 |---|---|
