@@ -99,6 +99,7 @@ paseo plugin update apm --ref v<version>
 | MCP 服务器盘点与认证状态 | [MCP 认证](docs/mcp-auth.md) · [MCP 规范](workflow/spec/mcp.md) |
 | 设计评审与 Figma 捕获 | [设计评审](docs/figma-design-review.md) |
 | 看板视图、控件与功能名称 | [看板](docs/board.md) · [看板功能地图](docs/board-feature-map.md) |
+| 并行智能体的代码布局、交接与成本 | [最佳实践](docs/best-practices.md) |
 | 反馈、开发与版本发布 | [开发指南](docs/development.md) |
 
 见 [贡献指南](CONTRIBUTING.md)、[仓库规则](AGENTS.md) 和 [安全说明](SECURITY.md)。
