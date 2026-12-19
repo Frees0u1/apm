@@ -93,8 +93,11 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     };
     const source = readOnlyState(dir);
     if (flag("--brief")) {
-      if (flag("--events") || ["--at", "--since", "--since-merge"].some((n) => option(n, null) !== null) || option("--issue", null) === null) throw fail(usageLine, true);
-      return { out: json(lineBrief(source, { issue: num("--issue") })) };
+      if (flag("--events") || ["--at", "--since", "--since-merge"].some((n) => option(n, null) !== null)) throw fail(usageLine, true);
+      // The CLI's option() removes what it reads, so --issue is read once.
+      const issue = num("--issue");
+      if (issue === null) throw fail(usageLine, true);
+      return { out: json(lineBrief(source, { issue })) };
     }
     if (flag("--events")) {
       if (option("--at", null) !== null) throw fail(usageLine, true);
