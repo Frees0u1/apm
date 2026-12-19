@@ -11,8 +11,9 @@ export const DEFAULT_LIMITS = { maxBytes: 64 * 1024 * 1024, maxFileBytes: 8 * 10
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const EVENT_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+const LEGACY_EVENTS = ["events.1.jsonl", "events.jsonl"];
 const ID = /^[\w.:-]{1,64}$/;
-const MODEL = /^(?!\/)(?!.*\.\.)[\w.:/-]{1,64}$/;
+const MODEL = /^(?!\/)(?![A-Za-z]:)(?!.*:\/)(?!.*\.\.)[\w.:/-]{1,64}$/;
 const SHA = /^[0-9a-f]{7,40}$/;
 const REPO = /^[\w.-]{1,64}\/[\w.-]{1,100}$/;
 const SAFE_PATH = /^(?![/~])(?!.*(^|\/)\.\.(\/|$))[\w.@+/-]{1,200}$/;
@@ -22,7 +23,7 @@ const isObject = (v) => v && typeof v === "object" && !Array.isArray(v);
 const posInt = (v) => (Number.isSafeInteger(v) && v > 0 ? v : null);
 
 export function parseInstant(v) {
-  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "number") return Number.isFinite(v) && Math.abs(v) <= 8.64e15 ? v : null;
   if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(v)) return null;
   const ms = Date.parse(v);
   return Number.isFinite(ms) ? ms : null;
@@ -211,17 +212,22 @@ function readRuns(dir, win, b, cov) {
 function readEvents(dir, win, b, cov) {
   const root = path.join(dir, "events");
   const names = list(root);
-  if (!names) {
+  // The pre-day layout files are read in place, never migrated; the (pr, sha) dedupe covers a line that is in both layouts.
+  const legacy = LEGACY_EVENTS.filter((n) => fs.existsSync(path.join(dir, n)));
+  if (!names && !legacy.length) {
     cov.missing++;
     return [];
   }
   const lo = dayOf(win.since);
   const hi = dayOf(win.until);
-  const by = new Map();
-  outer: for (const n of names) {
+  const files = legacy.map((n) => path.join(dir, n));
+  for (const n of names ?? []) {
     const m = EVENT_FILE.exec(n);
-    if (!m || m[1] < lo || m[1] > hi) continue;
-    const text = b.read(path.join(root, n), cov);
+    if (m && m[1] >= lo && m[1] <= hi) files.push(path.join(root, n));
+  }
+  const by = new Map();
+  outer: for (const file of files) {
+    const text = b.read(file, cov);
     if (text == null) continue;
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;

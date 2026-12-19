@@ -155,11 +155,17 @@ test("no free text and no unsafe path leaves the snapshot", () => {
     startedBy: secret,
     result: { status: "pass", summary: secret, findings: [{ text: secret }, { text: secret }] },
     profile: secret,
+    provider: "D:/data/secret",
+    model: "file:/srv/x",
   }));
+  putEvents(dir, "2026-12-11", merged(8, "2026-12-11T01:00:00Z", { base: "C:/work" }));
   const text = JSON.stringify(snap(dir));
-  for (const bad of ["SECRET", "ghp_", "/Users", "/etc", "..", "~", "passwd", "C:"]) assert.ok(!text.includes(bad), bad);
+  for (const bad of ["SECRET", "ghp_", "/Users", "/etc", "..", "~", "passwd", "C:", "D:", "file:", "/srv"]) assert.ok(!text.includes(bad), bad);
   const s = JSON.parse(text);
   assert.deepEqual(s.merged[0].files, ["ok/file.mjs"]);
+  assert.equal(s.merged[1].base, null);
+  assert.equal(s.runs[0].provider, null);
+  assert.equal(s.runs[0].model, null);
   assert.equal(s.runs[0].result.findings, 2);
   assert.equal(s.runs[0].profile, null);
   assert.ok(s.coverage.runs.nulled >= 1);
@@ -176,8 +182,23 @@ test("read-only: legacy event and flat run files are left untouched, no module o
   const s = snap(dir);
   assert.deepEqual(tree(dir), before);
   assert.deepEqual(s.runs.map((r) => r.run), ["flat", "mig"]);
+  // The legacy event files are read in place, so their merges are in the snapshot.
+  assert.deepEqual(s.merged.map((m) => m.pr), [1, 2, 3]);
   const src = fs.readFileSync(new URL("../scripts/eva/snapshot.mjs", import.meta.url), "utf8");
   assert.ok(!/engine|dispatch|stateOf|\bhttps?\b|node:(net|http|https)/.test(src.replace(/\/\/.*$/gm, "")));
+});
+
+test("a time outside the Date range is invalid or null, never a crash", () => {
+  const dir = tmp();
+  putEvents(dir, "2026-12-10", merged(2, 1e20), merged(3, "2026-12-10T01:00:00Z"));
+  write(dir, "runs/2026-12-10/a.json", JSON.stringify(run("a", 1e20)));
+  putRun(dir, run("b", "2026-12-10T01:00:00Z", { times: { admitted: "2026-12-10T01:00:00Z", started: 1e20 } }));
+  const s = snap(dir);
+  assert.deepEqual(s.merged.map((m) => m.pr), [3]);
+  assert.deepEqual(s.runs.map((r) => r.run), ["b"]);
+  assert.equal(s.runs[0].times.started, null);
+  assert.equal(s.coverage.events.invalid, 1);
+  assert.equal(s.coverage.runs.invalid, 1);
 });
 
 test("CLI prints one snapshot on stdout from --state-dir", async () => {

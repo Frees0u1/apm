@@ -118,7 +118,7 @@ Baseline before the conflict hold (PRs first handed over on or after 2026-12-11 
 
 **Window.** A `merged` event is in the window when `since <= at < until`. A run is in the window when `times.admitted < until` and `times.admitted >= since - (until - since)`. The lookback of one window length lets the runs of a PR that merged in the window match it, as in the delivery metrics above. A record at or after `until` is dropped and counted in `afterCutoff`.
 
-**Input.** Events come from `events/<YYYY-MM-DD>.jsonl` for the UTC days of the window. Runs come from `runs/<YYYY-MM-DD>/*.json` and from the legacy flat `runs/*.json` and `runs/_migrating/*.json` files. Runs are deduplicated by `run`, and the record with the newer `times.updated` stays. Merged events are deduplicated by `(pr, sha)`.
+**Input.** Events come from `events/<YYYY-MM-DD>.jsonl` for the UTC days of the window, and the legacy `events.1.jsonl` and `events.jsonl` files when they exist. The reader reads the legacy files in place and does not migrate them. Runs come from `runs/<YYYY-MM-DD>/*.json` and from the legacy flat `runs/*.json` and `runs/_migrating/*.json` files. Runs are deduplicated by `run`, and the record with the newer `times.updated` stays. Merged events are deduplicated by `(pr, sha)`.
 
 **Limits.** `limits` gives `maxBytes` (all files), `maxFileBytes` (one file) and `maxRecords` (all records). The reader checks the size of a file with a stat before it reads the file. It does not open a file that exceeds a limit. It stops taking records when `maxRecords` is reached.
 
