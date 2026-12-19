@@ -135,7 +135,8 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     // under the run lock, never from the cache.
     update: (id, fn) => guard("runs", id, () => {
       const cur = clone(p.get("runs", id));
-      if (!cur) throw err(`no run ${id}`, "NO_RUN");
+      wrote(id, cur);
+      if (!cur) throw err(`no run ${id}`, "NO_RUN"); // the cache holds the latest record seen, also when fn throws or writes nothing
       const next = fn(cur);
       if (!next) return p.get("runs", id);
       p.put("runs", id, clone(next));

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import * as runs from "../workflow/lib/engine/runs.mjs";
-import { tick } from "../workflow/lib/engine/tick.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { route, tick } from "../workflow/lib/engine/tick.mjs";
 import { issue, setup } from "./engine-tick-helper.mjs";
 
 test("tick: each run record is read from disk at most once per tick (AC-2)", async (t) => {
@@ -25,4 +26,20 @@ test("tick: each run record is read from disk at most once per tick (AC-2)", asy
   assert.deepEqual(result.errors, []);
   assert.ok(reads.size >= 6, `the tick read the run files (${reads.size})`);
   for (const [file, n] of reads) assert.ok(n <= 1, `${file} was read ${n} times`);
+});
+
+test("route: a run another process routed after the tick's cached list is not routed again", (t) => {
+  const { dir, engine } = setup(t);
+  const rec = runs.newRun({ issue: 12, pr: 30, role: "verifier", run: "v1" }, engine.now());
+  engine.state.runs.create({ ...rec, state: "lost", note: "agent gone" });
+  const other = filesState(dir); // a second process, such as `apm-flow engine retry`
+  engine.state.runs.withCache(() => {
+    const listed = runs.listRuns(engine.state);
+    other.runs.update("v1", (r) => ({ ...r, routed: { at: new Date(engine.now()).toISOString(), next: "retry" } }));
+    const out = route(engine, listed);
+    assert.deepEqual(out.routed, []);
+    assert.deepEqual(out.jobs, []);
+    assert.deepEqual(out.signals, []);
+  });
+  assert.equal(runs.readRun(dir, "v1").routed.next, "retry");
 });

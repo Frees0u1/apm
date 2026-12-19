@@ -597,6 +597,23 @@ test("state/withCache: update reads the current record from the backend under th
   });
 });
 
+test("state/withCache: an update that throws or writes nothing still refreshes the cache entry from the backend", () => {
+  const { state: s, backend } = countingState();
+  seedRuns(s);
+  s.runs.withCache(() => {
+    assert.equal(s.runs.list({ issue: 1 })[0].state, "queued");
+    backend.set("r1", { ...backend.get("r1"), state: "cancelled" }); // another process cancels it
+    assert.throws(() => s.runs.update("r1", () => { throw new Error("BAD_TRANSITION"); }), /BAD_TRANSITION/);
+    assert.equal(s.runs.list({ issue: 1 })[0].state, "cancelled");
+    backend.set("r2", { ...backend.get("r2"), note: "n" });
+    s.runs.update("r2", () => null);
+    assert.equal(s.runs.list({ issue: 2 })[0].note, "n");
+    backend.delete("r2");
+    assert.throws(() => s.runs.update("r2", () => null), /no run r2/);
+    assert.equal(s.runs.list({ issue: 2 }).length, 0);
+  });
+});
+
 test("state/withCache: a prune inside the scope drops the cache, so a removed run is not listed", () => {
   const { state: s } = countingState();
   s.runs.create({ ...newRun({ issue: 1, role: "planner", run: "old" }, T0), state: "recorded", routed: { at: "x" } });
