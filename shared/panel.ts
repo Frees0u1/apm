@@ -234,6 +234,8 @@ export const panelSchema = z.object({
     rateLimitBackoff: z.object({ attempts: z.number(), until: z.string(), at: z.string().optional() }).nullable().optional(),
   }).passthrough().nullable(),
   stale: z.boolean().nullable(),
+  // Engine health alerts (workflow/lib/engine/tick.mjs engineAlerts); absent in a panel from an older engine.
+  alerts: z.array(z.object({ kind: z.enum(["stale", "slow-tick"]), text: z.string() })).optional(),
   overseerMode: z.enum(["on", "recommend", "off"]).optional(), // legacy: a panel from an older engine
   supervisorMode: z.enum(["idle", "copilot", "autopilot"]).optional(),
   supervisorDeadLetters: z.number().optional(), // events the supervisor never acked within the delivery window
@@ -279,7 +281,7 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, outbox: true, watch: true, models: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, outbox: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(), // only the decisions routed to the supervisor (notifySupervisor is not false)
@@ -407,7 +409,8 @@ export function engineHeader(s: EngineStatus, now: number): { state: EngineState
           : "re-authorize to start";
     return { state: "supervisor-missing", line: `no supervisor agent · ${detail}` };
   }
-  return { state: "running", line: [tick, supervisor, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
+  const slow = p?.alerts?.find((a) => a.kind === "slow-tick")?.text;
+  return { state: "running", line: [tick, slow, supervisor, `${p?.attention ?? 0} need attention`].filter(Boolean).join(" · ") };
 }
 
 // The provider pause the engine writes and clears from Paseo's usage (workflow/lib/engine/quota.mjs): by engine,

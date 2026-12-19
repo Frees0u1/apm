@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { atLeast, check, identityChecks, parseVersion } from "./doctor.mjs";
-import { engineStale, readHealth } from "./engine/tick.mjs";
+import { engineAlerts, engineStale, readHealth } from "./engine/tick.mjs";
 import { quiesced } from "./engine/quiesce.mjs";
 import { COMPILED_PROVIDERS, policyProblems } from "./policy.mjs";
 import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
@@ -131,7 +131,11 @@ export function githubRateLimitCheck(dir, now = Date.now(), threshold = GITHUB_R
 export function engineCheck(dir, now = Date.now()) {
   const h = readHealth(dir);
   if (!h) return check("engine", false, "the engine has not ticked in this repository yet", "start Paseo with the APM plugin enabled (paseo plugin ls), or run apm-flow engine tick once", "warn");
-  if (!engineStale(h, now)) return check("engine", true, `last tick ${h.lastTick} on ${h.host}`);
+  if (!engineStale(h, now)) {
+    const slow = engineAlerts(h, now).find((a) => a.kind === "slow-tick");
+    if (slow) return check("engine", false, `${slow.text}; last tick ${h.lastTick} on ${h.host}`, "set engine.slowTickSeconds to raise the limit, or look for the cause: GitHub latency, a large snapshot", "warn");
+    return check("engine", true, `last tick ${h.lastTick} on ${h.host}`);
+  }
   const q = quiesced(dir, now);
   if (q) return check("engine", false, `${hotUpdateNote(q)}; last tick ${h.lastTick} on ${h.host}`, "wait for the hot update to finish", "warn");
   return check("engine", false, `engine.json is stale: last tick ${h.lastTick} on ${h.host}${h.error ? ` (${h.error})` : ""}; Paseo does not restart a crashed plugin`, "paseo plugin reload apm", "error", "paseo plugin reload apm");

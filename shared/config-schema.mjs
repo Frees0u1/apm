@@ -152,6 +152,7 @@ export const SCHEMA = obj({
   notify: list(str(), { scope: "policy", default: [] }),
   engine: obj({
     intervalSeconds: int({ default: 30, min: 5 }),
+    slowTickSeconds: int({ default: 60, min: 5, doc: "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board" }),
     startRetry: obj({
       count: int({ default: 2, min: 0, doc: "how many times the engine retries a worker start that failed on a connection error before the run fails and a stalled card opens; 0 turns the retry off" }),
       delaysSeconds: list(int({ min: 0 }), { default: [30, 120], doc: "seconds to wait before each retry; when count is larger than this list, the last delay repeats" }),

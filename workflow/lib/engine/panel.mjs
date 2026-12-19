@@ -30,7 +30,7 @@ import { verifiedFor } from "../verdict.mjs";
 import { stateOf } from "./state/index.mjs";
 import { queuedRefusal, verifierRefusalText } from "./store.mjs";
 import { readReview, reviewHold } from "./reviews.mjs";
-import { engineStale, readHealth, readQueue } from "./tick.mjs";
+import { engineAlerts, engineStale, readHealth, readQueue } from "./tick.mjs";
 import { engineVersionCheck } from "../preflight.mjs";
 import { attentionRuns, queuedList, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
@@ -299,7 +299,8 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const shownRuns = windowRuns.filter((r) => isPinned(r) || kept.has(r));
 
   const versionCheck = engineVersionCheck(health);
-  const cachedFailed = (preflight?.results || []).filter((c) => !c.ok && c.id !== "engine.version").map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
+  // engine.version is judged live below; the cached engine check is left out too: the live header and alerts show engine health.
+  const cachedFailed = (preflight?.results || []).filter((c) => !c.ok && c.id !== "engine.version" && c.id !== "engine").map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
   const liveFailed = versionCheck && !versionCheck.ok
     ? [{ id: versionCheck.id, level: versionCheck.level ?? "error", detail: versionCheck.detail ?? "", fix: versionCheck.fix ?? null, command: versionCheck.command ?? null }]
     : [];
@@ -314,6 +315,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     at: new Date(now).toISOString(),
     health,
     stale: health ? engineStale(health, now) : null,
+    alerts: engineAlerts(health, now),
     // The supervisor the engine briefs (engine/supervisor-agent.mjs): the claiming session while its claim is fresh, else the
     // agent the engine created. online: either is there.
     supervisorMode: supMode,

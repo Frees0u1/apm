@@ -178,7 +178,8 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   const p = panelState({ config, dir, store, now: T0 + 1000 });
   assert.equal(p.stale, false);
   assert.deepEqual([p.supervisor.agentId, p.supervisor.online], ["agent-o", true]);
-  assert.deepEqual(p.preflight.failed.map((c) => [c.id, c.command]), [["hooks.paths", null], ["engine", "paseo plugin reload apm"]]);
+  // The cached engine check stays out: the live header and alerts show engine health.
+  assert.deepEqual(p.preflight.failed.map((c) => [c.id, c.command]), [["hooks.paths", null]]);
   assert.deepEqual(p.profile, { name: "fast", overrides: 1 });
   // The rule expired 5 minutes ago is still shown (struck through on the board); the hour-old one is gone.
   assert.deepEqual(p.runtime.map((e) => [e.kind, e.expired]), [["override", false], ["rule", true]]);

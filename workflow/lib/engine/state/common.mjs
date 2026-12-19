@@ -95,31 +95,78 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     }
   };
   const guard = (space, key, fn) => lock(lockName(space, key), fn);
+  // The per-tick run cache (runs.withCache): while a scope is open, every run list reads one Map of all records, loaded at
+  // the first read; this state's own writes update it. A write by another process is not seen until the scope ends.
+  let cache = null;
+  let scopes = 0;
+  const cached = () => {
+    if (!cache) cache = new Map(p.all("runs").filter((r) => r?.run).map((r) => [r.run, r]));
+    return [...cache.values()];
+  };
+  const wrote = (id, record) => {
+    if (!cache) return;
+    if (record) cache.set(id, clone(record));
+    else cache.delete(id);
+  };
   const runsFrom = (since) => {
+    if (scopes) {
+      const all = cached();
+      if (since == null) return all;
+      const first = new Date(toMs(since)).toISOString().slice(0, 10);
+      return all.filter((r) => indexed(r) || (runDay(r) ?? "") >= first);
+    }
     if (since == null) return p.all("runs");
     if (p.runsFrom) return p.runsFrom(toMs(since));
     const first = new Date(toMs(since)).toISOString().slice(0, 10);
     return p.all("runs").filter((r) => indexed(r) || (runDay(r) ?? "") >= first);
   };
   const runs = {
-    get: (id) => clone(p.get("runs", id)),
+    get: (id) => {
+      const rec = p.get("runs", id);
+      if (scopes) wrote(id, rec);
+      return clone(rec);
+    },
     create: (record) => guard("runs", record.run, () => {
       if (p.get("runs", record.run)) throw err(`run ${record.run} already exists`, "EXISTS");
       p.put("runs", record.run, clone(record));
+      wrote(record.run, record);
       return record;
     }),
-    // fn(record) returns the next record, or null/undefined to write nothing.
+    // fn(record) returns the next record, or null/undefined to write nothing. The current record is read from the backend
+    // under the run lock, never from the cache.
     update: (id, fn) => guard("runs", id, () => {
       const cur = clone(p.get("runs", id));
-      if (!cur) throw err(`no run ${id}`, "NO_RUN");
+      wrote(id, cur);
+      if (!cur) throw err(`no run ${id}`, "NO_RUN"); // the cache holds the latest record seen, also when fn throws or writes nothing
       const next = fn(cur);
       if (!next) return p.get("runs", id);
       p.put("runs", id, clone(next));
+      wrote(id, next);
       return next;
     }),
+    // Runs fn (sync or async) with the per-tick run cache open; the cache goes when fn settles. A nested call joins the outer scope.
+    withCache: (fn) => {
+      scopes += 1;
+      const done = () => {
+        scopes -= 1;
+        if (!scopes) cache = null;
+      };
+      let out;
+      try {
+        out = fn();
+      } catch (e) {
+        done();
+        throw e;
+      }
+      if (typeof out?.then !== "function") {
+        done();
+        return out;
+      }
+      return out.finally(done);
+    },
     // filter.since (ms or ISO) narrows where to look: the index plus the day folders from its UTC day on; without it, every run.
     list: ({ since = null, ...filter } = {}) => runsFrom(since).filter((r) => r.v === 2 && r.run && matchRun(r, filter)).sort(byAdmitted).map(clone),
-    live: () => (p.live ? p.live() : p.all("runs")).filter((r) => r.v === 2 && r.run && OWNING_STATES.includes(r.state)).sort(byAdmitted).map(clone),
+    live: () => (scopes ? cached() : p.live ? p.live() : p.all("runs")).filter((r) => r.v === 2 && r.run && OWNING_STATES.includes(r.state)).sort(byAdmitted).map(clone),
     // By times.updated, so a run admitted on an earlier day and updated since is returned: it reads every run.
     since: (t) => runs.list().filter((r) => Date.parse(r.times?.updated ?? r.times?.admitted ?? "") >= toMs(t)),
   };
@@ -230,6 +277,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
       removed.decisions = old.length;
     });
     Object.assign(removed, p.prune?.({ first, ms: Date.parse(first) }) ?? {});
+    cache = null; // the prune removed records behind the cache's back
     return removed;
   };
 
