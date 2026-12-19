@@ -85,6 +85,10 @@ npm run eva:snapshot -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00
 
 The `coverage` object counts `missing`, `invalid`, `truncated` and `afterCutoff` input for runs and for events. The snapshot contains no free text and no absolute path. [Delivery snapshot](../workflow/spec/report.md#delivery-snapshot) gives the format. `test/eva-snapshot.test.mjs` tests the reader.
 
+### Delivery sample
+
+`scripts/eva/sample.mjs` defines the record that an Eva detector emits after it reads a snapshot. It exports `validateSample`, `parseSample`, `serializeSample`, `sampleId` and `SAMPLE_VERSION`. It is a library for later scripts and has no command. [Delivery sample](../workflow/spec/report.md#delivery-sample) gives the format, the identity rule and the compatibility rules. `test/eva-sample.test.mjs` tests the module.
+
 ### Layout and CI
 
 Repository layout:

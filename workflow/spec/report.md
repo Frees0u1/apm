@@ -132,7 +132,33 @@ Baseline before the conflict hold (PRs first handed over on or after 2026-12-11 
 
 **Projection.** The reader keeps an allowlist of fields. A run keeps `run, role, phase, attempt, state, ref{issue,pr}, profile, provider, model, times{admitted,started,ended,reported,updated}, result{status, findings}`. `result.findings` is a count. A merged event keeps `pr, issue, sha, base, at` and the safe relative `files` (at most 200). It adds `origin`, `domain` and `size` with the value `"unknown"`. The reader drops `note`, `result.summary`, `needs`, the text of findings, `title`, `config`, `startedBy` and each absolute path, `~` path or `..` path.
 
-## Quality metrics
+## Delivery sample
+
+A detector reads a snapshot and emits delivery samples. [`scripts/eva/sample.mjs`](../../scripts/eva/sample.mjs) defines the format and checks each record. The module is pure. It reads no file, makes no network call and imports no engine code.
+
+**Format.** `{ v, kind, id, source, domain, size, repository, detector, class, target, evidence, observation, input }`.
+
+- `v` is a string `"<major>.<minor>"`. The current version is `"1.0"`. `kind` is `"eva.sample"`.
+- `source` is an ID or `"unknown"`. `domain` is `frontend`, `backend`, `docs`, `workflow` or `unknown`. `size` is `S`, `M`, `L` or `unknown`. A value that the reader does not know is stored as `"unknown"`. It is not dropped.
+- `repository` is `owner/name`. `detector` is `{ id, version }`. `class` is an ID.
+- `target` is `{ path, line?, symbol? }`. `path` is a safe relative path. An absolute path, a `~` path, a `..` segment, a drive letter and a scheme are rejected.
+- `evidence` is a list of at most 100 IDs. The reader sorts the list and removes duplicates.
+- `observation` is `{ at, revision }`. `at` is a UTC time that ends in `Z`. `revision` is a git SHA.
+- `input` is `{ kind, v }`. It names the input version that the detector read, for example `eva.snapshot` version `1`.
+
+**Identity.** `id` is a hash of `repository`, `detector.id`, `class`, `target.path` and `target.symbol`. It does not contain `observation.at`, `observation.revision` or `target.line`. The same finding keeps its `id` at a new time, at a new revision and after a line move. `validateSample` rejects a record whose `id` does not match.
+
+**Rejection.** Every string must match the pattern of its field. The format has no field for free text. `validateSample` passes each string to the privacy guard of the repository. It rejects a token, a home path, a local host name and a local network address. Each error reads `<field>: <code>`.
+
+**Compatibility.**
+
+- A reader rejects an unknown major version.
+- A new field in a later minor version is compatible. A reader keeps the field in a round trip. The value of such a field must have no whitespace, so it cannot hold free text.
+- A record of the current minor version or an older minor version has no unknown field.
+- A new value for `domain` or `size` needs a new minor version.
+- The sample version, the input version (`input.v`) and the detector version (`detector.version`) are independent. A change of one does not change the others.
+
+`serializeSample` writes canonical JSON with sorted keys. `parseSample` and `serializeSample` give a stable round trip.
 
 `apm-flow stats --quality` measures the inner loop from GitHub alone ([`workflow/lib/quality.mjs`](../lib/quality.mjs)), reading merged PRs in the window (`--since`, up to `--limit`) and regression issues. Without `--quality`, `stats` makes no GitHub calls.
 
