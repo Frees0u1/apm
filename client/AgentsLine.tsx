@@ -256,7 +256,8 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
               <Lamp color={toneColor(tone)} size={8} glow={tone !== "muted"} />
               <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.compact ? (short ? 9 : 10) : type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: g.compact ? 0 : 1 }}>{(short ? SHORT_LABEL[s] : STATION_LABEL[s]).toUpperCase()}</Text>
             </View>
-            {short || loading ? (loading ? <View style={{ width: "80%" }}><Skeleton h={8} r={2} /></View> : null)
+            {loading ? <View style={{ width: "80%" }}><Skeleton h={8} r={2} /></View>
+              : short ? null
               : <Text numberOfLines={g.compact ? 1 : 2} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: "600", color: tone === "muted" ? F.muted : toneColor(tone) }}>{st?.word ?? "—"}</Text>}
             {st?.slots && !loading ? <Text style={{ fontSize: 10, color: F.muted, fontFamily: MONO }}>{st.slots}</Text> : null}
             {g.compact ? null : <View style={{ position: "absolute", left: space[2], bottom: 6 }}><Icon name="ChevronsDown" size={11} color={F.roller} /></View>}
