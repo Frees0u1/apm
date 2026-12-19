@@ -495,7 +495,7 @@ test("panel: relays are the relayed implementer events of the last 24 h, newest 
   assert.deepEqual(p.relays[0], { at: new Date(T0 - 60_000).toISOString(), issue: 9, relayedBy: "maintainer:ann", origin: "maintainer", text: "line one line two" });
 });
 
-test("panel: mergeQueue is the record plus the PRs merged in the last 15 minutes; null without a record (#409)", (t) => {
+test("panel: mergeQueue is the record plus the 2 most recent merges; null without a record (#409)", (t) => {
   const { dir, store, config } = setup(t);
   assert.equal(panelState({ config, dir, store, now: T0 }).mergeQueue, null);
   writeJson(path.join(dir, "merge-queue.json"), { v: 1, at: new Date(T0).toISOString(), snapshotAt: new Date(T0 - 5000).toISOString(), paused: null, prs: [{ pr: 30, stage: "next" }] });
@@ -504,7 +504,9 @@ test("panel: mergeQueue is the record plus the PRs merged in the last 15 minutes
   const q = panelState({ config, dir, store, now: T0 }).mergeQueue;
   assert.equal(q.snapshotAt, new Date(T0 - 5000).toISOString());
   assert.deepEqual(q.prs.map((e) => e.pr), [30]);
-  assert.deepEqual(q.merged.map((m) => [m.pr, m.issue]), [[28, 10]]);
+  assert.deepEqual(q.merged.map((m) => [m.pr, m.issue]), [[28, 10], [27, 9]], "the 2 newest merges, newest first, even past 15 minutes");
+  appendEvent(dir, { kind: "merged", pr: 26, issue: 8, sha: "f".repeat(40) }, T0 - 5 * 86_400_000);
+  assert.deepEqual(panelState({ config, dir, store, now: T0 }).mergeQueue.merged.map((m) => m.pr), [28, 27]);
 });
 
 test("panel: day carries the times of the issues opened and the PRs merged in the last 26 h, in epoch ms (a 25 h local day fits)", (t) => {
