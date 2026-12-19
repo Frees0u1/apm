@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ignore } from "../shared/ignore.mjs";
+import { skillsDriftTexts } from "../shared/skills-drift.mjs";
 import { INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER } from "../shared/install-marker.mjs";
 import { locateCli, locateEngineCli, moduleDir } from "./stats.ts";
 
@@ -26,7 +27,7 @@ export function readOnDiskVersion(): string | null {
   }
 }
 
-export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number; cliVersion?: string | null; skillsDrift?: string[] } | null };
+export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number; cliVersion?: string | null; skillsDrift?: (string | { provider?: string; scope?: string; count?: number; installed?: string; cli?: string; detail?: string })[] } | null };
 export type TickOptions = { snapshotMaxAgeSec?: number };
 export type NudgeOptions = { refreshGithub?: boolean; signal?: boolean };
 
@@ -150,7 +151,7 @@ export function createEngineHost(deps: EngineHostDeps) {
         observedHealth = true;
         // The tick runs the engine's CLI (the global one when installed), so its version need not be the plugin's:
         // only installed skills that do not work with it are drift.
-        const skillsDrift = Array.isArray(res.health.skillsDrift) ? res.health.skillsDrift.filter(Boolean) : [];
+        const skillsDrift = skillsDriftTexts(res.health.skillsDrift);
         tickDrift = skillsDrift.length ? `skills drift: ${skillsDrift.join("; ")}` : null;
       }
     } catch (e) {
