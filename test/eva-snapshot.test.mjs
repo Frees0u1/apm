@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { main, readSnapshot } from "../scripts/eva/snapshot.mjs";
+
+const SINCE = "2026-12-10T00:00:00Z";
+const UNTIL = "2026-12-12T00:00:00Z";
+
+function tmp() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "eva-snap-"));
+}
+function write(dir, rel, text) {
+  fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+  fs.writeFileSync(path.join(dir, rel), text);
+}
+const run = (id, admitted, extra = {}) => ({ run: id, role: "implementer", phase: "implement", attempt: 1, state: "done", ref: { issue: 5, pr: 7 }, profile: "claude", provider: "claude", model: "claude-x", times: { admitted, updated: admitted }, ...extra });
+const putRun = (dir, rec, flat = false) => write(dir, flat ? `runs/${rec.run}.json` : `runs/${rec.times.admitted.slice(0, 10)}/${rec.run}.json`, JSON.stringify(rec));
+const merged = (pr, at, extra = {}) => JSON.stringify({ at, kind: "merged", pr, issue: 5, sha: "abcdef1234567", base: "main", files: ["src/a.mjs"], ...extra });
+const putEvents = (dir, day, ...lines) => write(dir, `events/${day}.jsonl`, `${lines.join("\n")}\n`);
+const snap = (dir, limits) => readSnapshot(dir, { since: SINCE, until: UNTIL, limits });
+
+function tree(dir) {
+  const out = {};
+  const walk = (d) => {
+    for (const n of fs.readdirSync(d).sort()) {
+      const p = path.join(d, n);
+      if (fs.statSync(p).isDirectory()) walk(p);
+      else out[path.relative(dir, p)] = fs.readFileSync(p, "utf8");
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+test("shape: version, window, cutoff, limits, unknown origin/domain/size", () => {
+  const dir = tmp();
+  putEvents(dir, "2026-12-10", merged(7, "2026-12-10T08:00:00Z"));
+  putRun(dir, run("r1", "2026-12-10T07:00:00Z"));
+  const s = snap(dir);
+  assert.equal(s.v, 1);
+  assert.equal(s.kind, "eva.snapshot");
+  assert.deepEqual(s.window, { since: "2026-12-10T00:00:00.000Z", until: "2026-12-12T00:00:00.000Z" });
+  assert.equal(s.cutoff, s.window.until);
+  assert.deepEqual(s.inputs, { runs: { recordVersion: 2 }, events: { kind: "merged" } });
+  assert.equal(s.runs.length, 1);
+  assert.equal(s.merged.length, 1);
+  assert.equal(s.merged[0].origin, "unknown");
+  assert.equal(s.merged[0].domain, "unknown");
+  assert.equal(s.merged[0].size, "unknown");
+});
+
+test("since and until are required and nothing defaults to now", () => {
+  assert.throws(() => readSnapshot(tmp(), { since: SINCE }), /required/);
+  assert.throws(() => readSnapshot(tmp(), { until: UNTIL }), /required/);
+  assert.throws(() => readSnapshot(tmp(), { since: UNTIL, until: SINCE }), /before/);
+  return assert.rejects(main(["--since", SINCE]), /--until/);
+});
+
+test("window is half open and honours UTC day-file edges", () => {
+  const dir = tmp();
+  putEvents(dir, "2026-12-09", merged(1, "2026-12-09T23:59:59Z"));
+  putEvents(dir, "2026-12-10", merged(2, "2026-12-10T00:00:00Z"));
+  putEvents(dir, "2026-12-11", merged(3, "2026-12-11T23:59:59Z"));
+  putEvents(dir, "2026-12-12", merged(4, "2026-12-12T00:00:00Z"));
+  const s = snap(dir);
+  assert.deepEqual(s.merged.map((m) => m.pr), [2, 3]);
+  assert.equal(s.coverage.events.afterCutoff, 1);
+});
+
+test("runs: lookback of one window length, cutoff drop, dedupe keeps newer update", () => {
+  const dir = tmp();
+  putRun(dir, run("old", "2026-12-07T23:00:00Z"));
+  putRun(dir, run("edge", "2026-12-08T00:00:00Z"));
+  putRun(dir, run("late", "2026-12-12T00:00:00Z"));
+  putRun(dir, run("dup", "2026-12-10T01:00:00Z", { state: "old" }));
+  putRun(dir, run("dup", "2026-12-10T01:00:00Z", { state: "new", times: { admitted: "2026-12-10T01:00:00Z", updated: "2026-12-10T02:00:00Z" } }), true);
+  const s = snap(dir);
+  assert.deepEqual(s.runs.map((r) => r.run), ["edge", "dup"]);
+  assert.equal(s.runs[1].state, "new");
+  assert.equal(s.coverage.runs.afterCutoff, 1);
+});
+
+test("duplicated input gives byte-identical output, sorted deterministically", () => {
+  const dir = tmp();
+  const a = merged(9, "2026-12-11T01:00:00Z");
+  const b = merged(3, "2026-12-10T01:00:00Z");
+  putEvents(dir, "2026-12-10", b, b);
+  putEvents(dir, "2026-12-11", a, a);
+  putRun(dir, run("r2", "2026-12-11T00:00:00Z"));
+  putRun(dir, run("r1", "2026-12-10T00:00:00Z"));
+  const first = JSON.stringify(snap(dir));
+  assert.equal(JSON.stringify(snap(dir)), first);
+  const s = JSON.parse(first);
+  assert.deepEqual(s.merged.map((m) => m.pr), [3, 9]);
+  assert.deepEqual(s.runs.map((r) => r.run), ["r1", "r2"]);
+  const dir2 = tmp();
+  putEvents(dir2, "2026-12-11", a);
+  putEvents(dir2, "2026-12-10", b);
+  putRun(dir2, run("r1", "2026-12-10T00:00:00Z"));
+  putRun(dir2, run("r2", "2026-12-11T00:00:00Z"));
+  // Coverage counts the duplicate lines read; the records and the revision are the same.
+  const other = snap(dir2);
+  assert.deepEqual([other.runs, other.merged, other.revision], [s.runs, s.merged, s.revision]);
+  assert.equal(other.coverage.events.records, 2);
+  assert.equal(s.coverage.events.records, 4);
+});
+
+test("coverage: missing", () => {
+  const s = snap(path.join(tmp(), "none"));
+  assert.equal(s.coverage.runs.missing, 1);
+  assert.equal(s.coverage.events.missing, 1);
+  assert.deepEqual(s.runs, []);
+});
+
+test("coverage: invalid lines and records", () => {
+  const dir = tmp();
+  putEvents(dir, "2026-12-10", "not json", merged(2, "2026-12-10T01:00:00Z"), JSON.stringify({ kind: "merged", pr: "x", at: "2026-12-10T01:00:00Z" }), merged(3, "garbage"));
+  write(dir, "runs/2026-12-10/a.json", "{broken");
+  write(dir, "runs/2026-12-10/b.json", JSON.stringify({ run: "b" }));
+  const s = snap(dir);
+  assert.equal(s.merged.length, 1);
+  assert.equal(s.coverage.events.invalid, 3);
+  assert.equal(s.coverage.runs.invalid, 2);
+});
+
+test("coverage: truncated by file bytes, total bytes and records; the reader stops before reading more", () => {
+  const dir = tmp();
+  putEvents(dir, "2026-12-10", merged(1, "2026-12-10T01:00:00Z"), merged(2, "2026-12-10T02:00:00Z"), merged(3, "2026-12-10T03:00:00Z"));
+  putEvents(dir, "2026-12-11", merged(4, "2026-12-11T01:00:00Z"));
+  let s = snap(dir, { maxRecords: 2 });
+  assert.equal(s.merged.length, 2);
+  assert.ok(s.coverage.events.truncated >= 1);
+  s = snap(dir, { maxFileBytes: 10 });
+  assert.equal(s.merged.length, 0);
+  assert.equal(s.coverage.events.truncated, 2);
+  assert.equal(s.coverage.events.bytes, 0);
+  const one = fs.statSync(path.join(dir, "events/2026-12-11.jsonl")).size;
+  s = snap(dir, { maxBytes: one });
+  assert.equal(s.coverage.events.files, 1);
+  assert.equal(s.coverage.events.truncated, 1);
+  assert.ok(s.coverage.events.bytes <= one);
+});
+
+test("no free text and no unsafe path leaves the snapshot", () => {
+  const dir = tmp();
+  const secret = "SECRET-TOKEN-ghp_123 /Users/alice/private";
+  putEvents(dir, "2026-12-10", merged(7, "2026-12-10T01:00:00Z", { title: secret, note: secret, files: ["ok/file.mjs", "/etc/passwd", "../x", "~/y", "a/../b", "C:\\w", secret] }));
+  putRun(dir, run("r1", "2026-12-10T01:00:00Z", {
+    note: secret,
+    needs: secret,
+    title: secret,
+    config: { token: secret },
+    startedBy: secret,
+    result: { status: "pass", summary: secret, findings: [{ text: secret }, { text: secret }] },
+    profile: secret,
+  }));
+  const text = JSON.stringify(snap(dir));
+  for (const bad of ["SECRET", "ghp_", "/Users", "/etc", "..", "~", "passwd", "C:"]) assert.ok(!text.includes(bad), bad);
+  const s = JSON.parse(text);
+  assert.deepEqual(s.merged[0].files, ["ok/file.mjs"]);
+  assert.equal(s.runs[0].result.findings, 2);
+  assert.equal(s.runs[0].profile, null);
+  assert.ok(s.coverage.runs.nulled >= 1);
+});
+
+test("read-only: legacy event and flat run files are left untouched, no module of the engine is imported", () => {
+  const dir = tmp();
+  write(dir, "events.jsonl", `${merged(1, "2026-12-10T01:00:00Z")}\n`);
+  write(dir, "events.1.jsonl", `${merged(2, "2026-12-10T02:00:00Z")}\n`);
+  putEvents(dir, "2026-12-10", merged(3, "2026-12-10T03:00:00Z"));
+  putRun(dir, run("flat", "2026-12-10T01:00:00Z"), true);
+  write(dir, "runs/_migrating/m.json", JSON.stringify(run("mig", "2026-12-10T02:00:00Z")));
+  const before = tree(dir);
+  const s = snap(dir);
+  assert.deepEqual(tree(dir), before);
+  assert.deepEqual(s.runs.map((r) => r.run), ["flat", "mig"]);
+  const src = fs.readFileSync(new URL("../scripts/eva/snapshot.mjs", import.meta.url), "utf8");
+  assert.ok(!/engine|dispatch|stateOf|\bhttps?\b|node:(net|http|https)/.test(src.replace(/\/\/.*$/gm, "")));
+});
+
+test("CLI prints one snapshot on stdout from --state-dir", async () => {
+  const dir = tmp();
+  putEvents(dir, "2026-12-10", merged(7, "2026-12-10T08:00:00Z"));
+  let text = "";
+  await main(["--since", SINCE, "--until", UNTIL, "--state-dir", dir, "--max-records", "10"], { write: (t) => { text += t; } });
+  const s = JSON.parse(text);
+  assert.equal(s.kind, "eva.snapshot");
+  assert.equal(s.limits.maxRecords, 10);
+  assert.equal(s.merged.length, 1);
+});
