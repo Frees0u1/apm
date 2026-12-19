@@ -285,6 +285,10 @@ test("panel view: the header's states (running, draining, paused, off, error, su
   assert.deepEqual(engineHeader(status(), NOW), { state: "running", line: "tick 12 s ago · supervisor copilot · 0 need attention" });
   assert.equal(engineHeader({ ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } }, NOW).state, "error");
   assert.equal(engineHeader(status({ stale: true }), NOW).state, "error");
+  // A slow tick shows in the line; the state stays running. A panel without alerts (older engine) parses.
+  const slow = engineHeader(status({ alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)" }] }), NOW);
+  assert.deepEqual(slow, { state: "running", line: "tick 12 s ago · last tick took 41 s (limit 60 s) · supervisor copilot · 0 need attention" });
+  assert.equal(panelSchema.safeParse(panel()).success, true);
   const pause = { id: "pause-1", kind: "pause" as const, at: iso(0), by: "alice", drain: true };
   // With 1 live run (default panel fixture), graceful pause shows draining; once 0 runs remain, it shows off.
   assert.deepEqual(engineHeader(status({ runtime: [pause] }), NOW), { state: "draining", line: "draining: 1 run left · by alice" });

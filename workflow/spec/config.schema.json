@@ -891,6 +891,12 @@
           "default": 3,
           "description": "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick"
         },
+        "slowTickSeconds": {
+          "type": "integer",
+          "minimum": 5,
+          "default": 60,
+          "description": "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board"
+        },
         "startRetry": {
           "type": "object",
           "properties": {

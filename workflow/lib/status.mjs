@@ -114,7 +114,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
 // revise signal, Blocked or Unanswered: the card is the question, and answering it moves the work on. Left out (the
 // engine's own signal scan), the output is what it was before.
 // waits: the bindings that carry a wait (engine/waits.mjs): like paused work, listed apart, never Blocked.
-export function summarize(s, { queue = null, runs = [], queued = [], bindings = [], reviews = null, paused = [], decisions = [], waits = [], supervisorMode = "autopilot" } = {}) {
+export function summarize(s, { queue = null, runs = [], queued = [], bindings = [], reviews = null, paused = [], decisions = [], waits = [], supervisorMode = "autopilot", engineAlerts = null } = {}) {
   const pausedIssues = new Set([...paused, ...waits].map((p) => p.issue));
   const waiting = new Set(decisions.map((d) => d.ref?.issue).filter(Boolean));
   const cards = decisions.map((d) => ({ id: d.id, kind: d.kind, issue: d.ref?.issue ?? null, pr: d.ref?.pr ?? null, question: d.question, role: d.context?.role ?? null, maintainerOnly: Boolean(d.maintainerOnly) }));
@@ -167,6 +167,8 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
     unanswered: s.unanswered.filter((u) => !waiting.has(u.number)),
     decisions: cards,
     supervisorMode,
+    // Engine health alerts (engineAlerts in engine/tick.mjs); only a caller that read engine.json passes them.
+    ...(engineAlerts ? { engine: { alerts: engineAlerts } } : {}),
     readyQueue: s.ready.length,
     nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: names(i), ...(s.ranks?.get(i.number) ?? {}) })),
     dependencyWait: s.waiting,
@@ -191,6 +193,7 @@ export function formatSummary(sum) {
   if (sum.pausedWork?.length) lines.push(`Paused work  ${list(sum.pausedWork, (p) => `issue #${p.issue}${p.pr ? ` (PR #${p.pr})` : ""} by ${p.by} at ${String(p.at).slice(0, 16)}: ${p.reason}${p.waitFor?.length ? ` (resumes when ${p.waitFor.map((n) => `#${n}`).join(", ")} ${p.waitFor.length === 1 ? "completes" : "complete"})` : ""}`)}`);
   if (sum.waitingOn?.length) lines.push(`Waiting on   ${list(sum.waitingOn, (w) => `${w.role && w.role !== "implementer" ? `${w.role} of ` : ""}${w.role === "implementer" || !w.pr ? `issue #${w.issue}` : `PR #${w.pr}`} (waiting on ${subscriptionText(w)})`)}`);
   if (sum.unanswered.length) lines.push(`Unanswered  ${list(sum.unanswered, (u) => `issue #${u.number} (${u.at.slice(0, 16)})`)}`);
+  if (sum.engine?.alerts.length) lines.push(`Engine       ${sum.engine.alerts.map((a) => a.text).join(" · ")}`);
   lines.push(`Ready        ${sum.readyQueue}${sum.nextUp[0] ? ` (next: issue #${sum.nextUp[0].number} ${sum.nextUp[0].title})` : ""}`);
   for (const n of sum.nextUp) if (n.rank) lines.push(`  ${n.rank}. #${n.number} ${n.why}`);
   if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${(sum.dependencyWaitOn ?? sum.dependencyWait.map((number) => ({ number, on: [] }))).map((w) => `#${w.number}${w.on.length ? ` (waiting on ${w.on.map((n) => `#${n}`).join(", ")})` : ""}`).join(", ")}`);

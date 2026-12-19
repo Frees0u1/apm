@@ -220,10 +220,11 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
   return { run, to: pick.target, available: pick.available };
 }
 
-export function buildHealth({ host, ended, started, errors, runs, snapshotAt, intervalSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null }) {
+export function buildHealth({ host, ended, started, errors, runs, snapshotAt, intervalSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null }) {
   return {
     v: 1, host, pid: process.pid, lastTick: new Date(ended).toISOString(), durationMs: ended - started,
     error: errors.length ? errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null, runs, snapshotAt, intervalSeconds,
+    ...(slowTickSeconds != null ? { slowTickSeconds } : {}),
     cliVersion: VERSION, commit: COMMIT, contract: CONTRACT, root: PACKAGE_ROOT,
     ...(skillsDrift.length ? { skillsDrift } : {}),
     ...(rateLimit ? { rateLimit } : {}),
@@ -258,7 +259,7 @@ export async function hardOffTick(engine, { result, started, errors, step, readS
   const prevHealth = readHealth(engineState(engine));
   const health = buildHealth({
     host: engine.host ?? hostname, ended, started, errors, runs: counts, snapshotAt: prevHealth?.snapshotAt ?? null,
-    intervalSeconds: engine.intervalSeconds ?? defaultInterval, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null,
+    intervalSeconds: engine.intervalSeconds ?? defaultInterval, slowTickSeconds: engine.slowTickSeconds, skillsDrift: engine.skillsDrift?.() ?? [], rateLimit: prevHealth?.rateLimit ?? null,
   });
   try { engineState(engine).health.set(health); } catch (e) { ignore("health write failed", e); }
   return { ...result, errors, durationMs: health.durationMs, health };
