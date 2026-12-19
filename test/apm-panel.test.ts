@@ -7,7 +7,7 @@ import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
-  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, mergeMeta, mergePanelRows, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, queueRowLine, queueSummary, queueSummaryText, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -495,8 +495,21 @@ test("merge queue panel: tail first, head last, merges newest first", () => {
   const rows = mergePanelRows(queue(prs, { merged }));
   assert.deepEqual(rows.queued.map((e) => e.pr), [3, 2, 1]);
   assert.equal(rows.head, 1);
-  assert.deepEqual(rows.merged.map((m) => m.pr), [12, 11, 10]);
+  assert.deepEqual(rows.merged.map((m) => m.pr), [12, 11], "only the 2 newest merges show");
   assert.equal(mergePanelRows(queue([])).head, null);
+  assert.deepEqual(mergePanelRows(queue([], { merged: [{ pr: 9, at: iso(0) }] })).merged.map((m) => m.pr), [9], "an empty queue still lists its merge");
+});
+
+test("merge queue: badges and facts replace the dotted meta", () => {
+  assert.deepEqual(mergeBadges(entry()), []);
+  assert.deepEqual(mergeBadges(entry({ needsYou: true, outside: true, partial: true, duplicateOf: [3, 4], approvedHead: "bbbbbbb2222" })).map((b) => [b.key, b.text]), [
+    ["needs-you", "needs you"], ["outside", "outside APM"], ["stale", "stale approval"], ["duplicate", "duplicate of PR #3, PR #4"], ["partial", "partial"],
+  ]);
+  assert.equal(mergeBadges(entry({ partial: true }))[0].tone, "muted");
+  assert.deepEqual(mergeFacts(entry(), NOW), ["head aaaaaaa", "approved by maint"]);
+  assert.deepEqual(mergeFacts(entry({ approvedHead: null, approvedBy: null }), NOW), ["head aaaaaaa", "not approved"]);
+  assert.deepEqual(mergeFacts(entry({ approvedHead: "bbbbbbb2222", enqueuedAt: iso(120_000), attempts: 2 }), NOW).slice(0, 3), ["head aaaaaaa", "approved bbbbbbb", `queued ${ago(iso(120_000), NOW)}`]);
+  assert.match(mergeFacts(entry({ attempts: 2, until: iso(-60_000) }), NOW).at(-1) ?? "", /attempt 2 of 5 · until \d\d:\d\d/);
 });
 
 test("merge queue: order, header summary and row line", () => {

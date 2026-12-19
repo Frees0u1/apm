@@ -181,6 +181,7 @@ const mergeQueue = {
     entry(61, "merging", "merging now", { position: 1, enqueuedAt: ago(12 * minute), step: { n: 3, of: 3, doing: "merging" } }),
     entry(62, "next", "every gate passes; merges when its turn comes", { position: 2, enqueuedAt: ago(8 * minute), clears: "its turn comes (one merge per tick)" }),
     entry(63, "backing-off", "the last merge attempt failed: base branch moved", { position: 3, enqueuedAt: ago(5 * minute), clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),
+    entry(72, "next", "every gate passes; merges when its turn comes", { position: 4, enqueuedAt: ago(2 * minute), approvedHead: "0f9e8d7c6b5a4", needsYou: true, duplicateOf: [60] }),
   ],
   holds: [
     entry(71, "waiting", "no verifier verdict yet (outside APM)", { issue: null, outside: true, linkedBy: "closes", linkedIssue: 710, duplicateOf: [70], clears: "the verifier is started and reports on this head" }),
@@ -193,7 +194,10 @@ const mergeQueue = {
     entry(69, "unknown", "the snapshot cut this PR's comments", { partial: true }),
     entry(681, "waiting", "CI failed on approved head", { head: "bdb9585d0000", approvedHead: "bdb9585d0000", needsYou: false, clears: "CI passes after fix" }),
   ],
-  merged: [{ pr: 58, issue: 580, sha: "5b7c129aa", at: ago(3 * minute) }],
+  merged: [
+    { pr: 58, issue: 580, title: "Board: show merge queue rows", sha: "5b7c129aa", at: ago(3 * minute) },
+    { pr: 57, issue: 570, title: "Docs: describe the merge queue", sha: "9d41e0c3b", at: ago(9 * minute) },
+  ],
 };
 // Usage history (5-minute samples, newest last): the claude session fills fast, agy's Gemini session sits idle, and the
 // claude weekly window has one reading so no speed.

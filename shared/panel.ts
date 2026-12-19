@@ -493,6 +493,31 @@ export function mergeMeta(e: MergeEntry, now: number): string {
     e.partial ? "partial: comments not read this tick" : null,
   ].filter(Boolean).join(" · ");
 }
+// The structured parts of a queue row, so the panel draws chips instead of one dotted line. Badges: what needs a look
+// (`needs you`, `outside APM`, a stale approval, a duplicate) in warning, `partial` in muted.
+export type MergeBadge = { key: "needs-you" | "outside" | "stale" | "duplicate" | "partial"; text: string; tone: "warning" | "muted" };
+export function mergeBadges(e: MergeEntry): MergeBadge[] {
+  const out: MergeBadge[] = [];
+  if (e.needsYou) out.push({ key: "needs-you", text: "needs you", tone: "warning" });
+  if (e.outside) out.push({ key: "outside", text: "outside APM", tone: "warning" });
+  if (e.approvedHead && e.approvedHead !== e.head) out.push({ key: "stale", text: "stale approval", tone: "warning" });
+  if (e.duplicateOf?.length) out.push({ key: "duplicate", text: `duplicate of ${e.duplicateOf.map((p) => `PR #${p}`).join(", ")}`, tone: "warning" });
+  if (e.partial) out.push({ key: "partial", text: "partial", tone: "muted" });
+  return out;
+}
+// The quiet facts under a queue row, each a short piece: head, who approved it (a stale approval is a badge, not here),
+// queue age, and the retry count with its end.
+export function mergeFacts(e: MergeEntry, now: number): string[] {
+  const stale = !!e.approvedHead && e.approvedHead !== e.head;
+  return [
+    `head ${shortSha(e.head)}`,
+    e.approvedHead && !stale ? `approved${e.approvedBy ? ` by ${e.approvedBy}` : ""}` : stale ? `approved ${shortSha(e.approvedHead)}` : "not approved",
+    e.enqueuedAt ? `queued ${ago(e.enqueuedAt, now)}` : null,
+    e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}${e.until ? ` · until ${clock(e.until, now)}` : ""}` : null,
+  ].filter((x): x is string => !!x);
+}
+// The merges the Merge queue panel shows.
+export const MERGED_SHOWN = 2;
 // The queue in FIFO order: `position`, else `enqueuedAt`, then the PR number. A v1 record has neither, so it keeps PR
 // order. Only the queue's own stages are listed: an old record may also hold the hold-only stages (refused,
 // awaiting-approval, ...) in `prs`, and those are not queued.
@@ -507,7 +532,7 @@ export function mergePanelRows(q: Pick<MergeQueue, "prs" | "merged"> | null | un
   const order = queueOrder(q);
   const time = (m: { at: string | number }) => (typeof m.at === "number" ? m.at : Date.parse(m.at));
   const merged = [...(q?.merged ?? [])].sort((a, b) => (Number.isFinite(time(b)) ? time(b) : -Infinity) - (Number.isFinite(time(a)) ? time(a) : -Infinity));
-  return { queued: [...order].reverse(), head: order[0]?.pr ?? null, merged };
+  return { queued: [...order].reverse(), head: order[0]?.pr ?? null, merged: merged.slice(0, MERGED_SHOWN) };
 }
 // The Merging header: the PR being merged (merging or syncing), and how many others wait to merge (a `held` PR does not).
 export function queueSummary(q: Pick<MergeQueue, "prs"> | null | undefined): { merging: number | null; waiting: number } {
