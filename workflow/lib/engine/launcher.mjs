@@ -338,7 +338,8 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
           handoverPreflight: run?.handoverExperiment?.arm === "preflight",
           stablePromptPrefix: run?.promptLayoutExperiment?.arm === "stable-prefix",
         }, run.run, config),
-        title: item?.title ?? "",
+        // The agent's name carries the issue's title whenever the run has an issue (the PR's title only for a PR without one).
+        title: (job.issue && snap?.issues?.find((i) => i.number === job.issue)?.title) || item?.title || "",
         workspaceTitle: workspaceTitle({ issue: job.issue, pr: job.pr, title: item?.title ?? "" }),
         outputSchema: codexOutputSchema(job, run.run),
       };
