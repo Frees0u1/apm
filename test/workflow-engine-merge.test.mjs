@@ -12,7 +12,7 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
 import { decide, markApplied, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
-import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges } from "../workflow/lib/engine/merge.mjs";
+import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges, retryMerge, SYNC_ATTEMPTS } from "../workflow/lib/engine/merge.mjs";
 import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, readMergeQueue, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
@@ -691,9 +691,14 @@ test("merge queue: an implementer turn, a running verifier, a back-off and a ref
   const now = engine.now();
   appendEvent(dir, { kind: "merged", pr: 29, issue: 11, sha: "c".repeat(40) }, now - 20 * 60_000);
   appendEvent(dir, { kind: "merged", pr: 28, issue: 10, sha: "d".repeat(40) }, now - 60_000);
+  appendEvent(dir, { kind: "merged", pr: 27, issue: 9, sha: "e".repeat(40) }, now - 3 * 86_400_000);
   advance(0);
-  assert.deepEqual(recentMerges(filesState(dir), now).map((m) => m.pr), [28]);
-  assert.match(formatMergeQueue({ ...readMergeQueue(filesState(dir)), merged: recentMerges(filesState(dir), now) }, now), /Merge queue \(snapshot .*\):\n {2}PR #30 {2}backing-off|Merged \(15 min\):\n {2}PR #28/);
+  // The tail is the 2 newest merges, newest first, with no age limit (PR 29 is 20 minutes old).
+  assert.deepEqual(recentMerges(filesState(dir), now).map((m) => m.pr), [28, 29]);
+  // With one merge in the last day and older ones behind it, the window grows until 2 are found.
+  assert.deepEqual(recentMerges(filesState(dir), now + 2 * 86_400_000).map((m) => m.pr), [28, 29]);
+  assert.deepEqual(recentMerges(filesState(dir), now, 3).map((m) => m.pr), [28, 29, 27]);
+  assert.match(formatMergeQueue({ ...readMergeQueue(filesState(dir)), merged: recentMerges(filesState(dir), now) }, now), /Merge queue \(snapshot .*\):\n {2}1\. PR #30 {2}backing-off[^]*Recently merged:\n {2}PR #28[^]*PR #29/);
 });
 
 test("merge queue: a PR with partial snapshot comments whose items were not read is unknown, not next (#409 review)", (t) => {
@@ -1159,20 +1164,85 @@ test("freshness (#624): apm-flow merge applies the same check and answers not-re
   assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")));
 });
 
-test("freshness: a sync GitHub never acts on does not block the PRs after it, and stalls after SYNC_ATTEMPTS requests", async (t) => {
+test("freshness: a sync GitHub never acts on holds the PRs after it, and stalls after SYNC_ATTEMPTS requests", async (t) => {
   const H3 = "c".repeat(40);
   const gh = syncGh({ behind: (head) => (head === H3 ? 0 : 2) });
   const { dir, engine, advance } = engineFor(t, gh);
   const other = prOf({ number: 31, headRefName: "agent/issue-13", headRefOid: H3, reviewItems: [approve(H3)], comments: [] });
-  const [a, b] = await mergeStep(engine, snapOf([prOf(), other]));
-  assert.equal(a.state, "syncing");
-  assert.equal(b.state, "merged", "the PR after the one being synced is still judged and merged");
+  const out = await mergeStep(engine, snapOf([prOf(), other]));
+  assert.deepEqual(out.map((o) => o.state), ["syncing"], "the PR after the one being synced waits");
+  assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")));
   for (let i = 0; i < 2; i++) {
     advance(11 * 60_000);
-    await mergeStep(engine, snapOf([prOf()]));
+    const again = await mergeStep(engine, snapOf([prOf(), other]));
+    assert.ok(!again.some((o) => o.pr === 31), "still held on later ticks");
   }
   assert.equal(readMerge(filesState(dir), 30).requests, 3);
   assert.deepEqual(readStalls(filesState(dir)).map((x) => [x.key, x.kind]), [["merge:30", "merge"]]);
+  assert.ok(!gh.calls.some((c) => c.startsWith("pr merge")));
+});
+
+test("merge queue (#829): a merge GitHub does not show yet (checking) holds the queue; a burst of merges leaves no removal event", async (t) => {
+  const H3 = "c".repeat(40);
+  const other = prOf({ number: 31, headRefName: "agent/issue-13", headRefOid: H3, reviewItems: [approve(H3)], comments: [] });
+  const gh = fakeGh({ merged: false });
+  const { dir, engine } = engineFor(t, gh);
+  const snap = snapOf([prOf(), other]);
+  // The merge call succeeds, but the PR still reads OPEN (API lag): the next tick finds it unfinished.
+  const first = await mergeStep(engine, snap);
+  assert.deepEqual(first.map((o) => [o.pr, o.state]), [[30, "checking"]]);
+  const out = await mergeStep(engine, snap);
+  assert.ok(out.some((o) => o.pr === 30 && o.state === "checking"), "PR 30's merge is not shown by GitHub yet");
+  assert.ok(!out.some((o) => o.pr === 31));
+  assert.equal(gh.calls.filter((c) => c.startsWith("pr merge")).length, 1, "no merge call for PR 31");
+  // Three PRs merged within the window: each leaves the queue without a removal event (mergedSince, not the 2-item tail).
+  const q = engineFor(t, fakeGh());
+  const prs = [30, 31, 32].map((n) => prOf({ number: n }));
+  const before = recordMergeQueue(q.engine, snapOf(prs));
+  assert.equal(before.prs.length, 3);
+  for (const n of [30, 31, 32]) appendEvent(q.dir, { kind: "merged", pr: n, issue: 12, sha: "c".repeat(40) }, q.engine.now());
+  recordMergeQueue(q.engine, snapOf([]));
+  assert.equal(readEvents(q.dir, { kind: "merge.queue.removed" }).length, 0);
+  assert.ok(dir);
+});
+
+test("merge queue (#829): a head in back-off or with an unreadable compare holds the PRs after it; a gate-failing head is passed over", async (t) => {
+  const H3 = "c".repeat(40);
+  const other = prOf({ number: 31, headRefName: "agent/issue-13", headRefOid: H3, reviewItems: [approve(H3)], comments: [] });
+  // The head backs off after a transient failure: the second PR does not merge on the next tick.
+  const flaky = fakeGh({ fail: "HTTP 502: Bad Gateway" });
+  const a = engineFor(t, flaky);
+  const first = await mergeStep(a.engine, snapOf([prOf(), other]));
+  assert.deepEqual(first.map((o) => [o.pr, o.state]), [[30, "waiting"]]);
+  const second = await mergeStep(a.engine, snapOf([prOf(), other]));
+  assert.deepEqual(second.map((o) => [o.pr, o.state]), [[30, "waiting"]]);
+  assert.equal(flaky.calls.filter((c) => c.startsWith("pr merge")).length, 1, "no merge call for PR 31");
+  // The head's compare is unreadable: nothing merges behind it.
+  const blind = syncGh({ noCompare: true });
+  const b = engineFor(t, blind);
+  const out = await mergeStep(b.engine, snapOf([prOf(), other]));
+  assert.deepEqual(out.map((o) => [o.pr, o.state]), [[30, "waiting"]]);
+  assert.ok(!blind.calls.some((c) => c.startsWith("pr merge")));
+  // Each failed compare is counted on the head's record, the queue says why it holds, and SYNC_ATTEMPTS in a row is a stall.
+  assert.equal(readMerge(filesState(b.dir), 30).freshFails, 1);
+  assert.deepEqual(readStalls(filesState(b.dir)), []);
+  const entry = mergeQueue(b.engine, snapOf([prOf(), other])).prs[0];
+  assert.deepEqual([entry.pr, entry.stage], [30, "held"]);
+  assert.match(mergeQueue(b.engine, snapOf([prOf(), other])).prs[0].why, /cannot tell whether head/);
+  for (let i = 1; i < SYNC_ATTEMPTS; i++) await mergeStep(b.engine, snapOf([prOf(), other]));
+  assert.equal(readMerge(filesState(b.dir), 30).freshFails, SYNC_ATTEMPTS);
+  assert.deepEqual(readStalls(filesState(b.dir)).map((x) => [x.key, x.kind]), [["merge:30", "merge"]]);
+  assert.ok(!blind.calls.some((c) => c.startsWith("pr merge")));
+  // The maintainer's retry starts the count over.
+  retryMerge(b.engine.state, 30, "alice", b.engine.now());
+  assert.equal(readMerge(filesState(b.dir), 30).freshFails, 0);
+  assert.deepEqual(readStalls(filesState(b.dir)), []);
+  // A head with red checks fails the gate: it is passed over and the next PR merges.
+  const red = prOf({ statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }] });
+  const c = engineFor(t, fakeGh());
+  const passed = await mergeStep(c.engine, snapOf([red, other]));
+  assert.equal(passed.at(-1).pr, 31);
+  assert.equal(passed.at(-1).state, "merged");
 });
 
 test("freshness: a synced head keeps its carried approval through a failed or unanswered second sync", async (t) => {
