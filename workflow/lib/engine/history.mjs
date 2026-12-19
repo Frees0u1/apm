@@ -95,10 +95,11 @@ function supervisorAt(log, at) {
   const seen = log.filter((e) => SUPERVISOR_KINDS.includes(e.kind) && ms(e.at) <= at).sort((a, b) => ms(a.at) - ms(b.at));
   const agentEvent = seen.filter((e) => e.kind === "supervisor.created" || e.kind === "supervisor.off").at(-1);
   if (agentEvent?.kind !== "supervisor.created") return null;
-  const mode = seen.filter((e) => e.kind === "supervisor.mode").at(-1)?.mode;
+  const latest = seen.filter((e) => e.kind === "supervisor.mode").at(-1)?.mode;
+  const mode = ["idle", "copilot", "autopilot"].includes(latest) ? latest : "copilot";
   return {
     agentId: agentEvent.agentId ?? null, provider: providerOf(agentEvent.provider), since: iso(ms(agentEvent.at)),
-    mode: ["idle", "copilot", "autopilot"].includes(mode) ? mode : "copilot",
+    mode, status: mode === "idle" ? "idle" : "running",
   };
 }
 

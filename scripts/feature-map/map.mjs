@@ -99,9 +99,7 @@ export const GROUPS = [
   },
   { view: "Request toast", file: "Requests.tsx", component: "RequestToast", controls: [["Toast", "{a11y}"], ["Dismiss", "Dismiss"]] },
   { view: "Requests indicator", file: "Requests.tsx", component: "RequestsIndicator", controls: [["Indicator", "{label}", 2], ["Open requests", "Requests: "]] },
-  { view: "New request button", file: "Requests.tsx", component: "NewRequestButton", controls: [["New request", "New request"]] },
-  { view: "New request fab", file: "Requests.tsx", component: "RequestFab", controls: [["New request", "New request"]] },
-  { view: "Requests sheet", file: "Requests.tsx", component: "RequestsList", sheets: [["Requests sheet", "Requests"]] },
+  { view: "Requests sheet", file: "Requests.tsx", component: "RequestsList", sheets: [["Requests sheet", "Requests"]], controls: [["New request", "New request"]] },
   {
     view: "Request row", file: "Requests.tsx", component: "RequestRowCard",
     controls: [
@@ -154,7 +152,7 @@ export const GROUPS = [
   { view: "Agents list", file: "Agents.tsx", component: "AgentListRow", controls: [["Agent", "{profileLabel(a, refText)}"]] },
   { view: "Mode tag", file: "AgentsLine.tsx", component: "ModeTag", controls: [["Back to now", "{`${label}. Back to now`}"]] },
   { view: "Booth", file: "AgentsLine.tsx", component: "Booth", controls: [["Open agent", "{`${agentWho(a, \"the repository\")}, ${stateWord(a)}. Open`}"]] },
-  { view: "Booth", file: "AgentsLine.tsx", component: "SupervisorRobot", controls: [["Open supervisor", "{`${label}. Open its conversation`}"]] },
+  { view: "Booth", file: "AgentsLine.tsx", component: "SupervisorRobot", controls: [["Open supervisor", "{`${label}. Open its conversation`}"], ["Open supervisor profile", "{`${label}. Open profile`}"]] },
   { view: "Station column", file: "AgentsLine.tsx", component: "StationColumn", controls: [["Full station names", "{full ? \"Stations, full names. Press to shorten\" : \"Stations. Press for full names\"}"]] },
   { view: "Crate rider", file: "AgentsLine.tsx", component: "CrateRider", controls: [["Open", "{`${label}. Open`}"]] },
   { view: "Queue lane", file: "AgentsLine.tsx", component: "QueueLane", controls: [["Show", "Show "]] },

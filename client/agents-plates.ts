@@ -115,16 +115,20 @@ export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | n
 // words stay, so a slow feed never blanks the plates.
 export function liveLine(data: LineData, snap: RepoEngineSnapshot, live: boolean | null, now: number): LineData {
   if (!snap.status) return data;
-  return { ...data, stations: plates(snap, now), engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status) };
+  return { ...data, stations: plates(snap, now), engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
 }
 
 // The supervisor of the status feed: none without an agent id. It waits (`attention`) for the maintainer's authorization or
-// an answer, and is `idle` when it is not online.
-function supervisorNow(status: EngineStatus): Supervisor | null {
-  const sup = status.panel?.supervisor;
+// an answer, and is `idle` when it is not online or its mode is idle. A panel that is not there yet keeps the history's
+// supervisor; a panel with no provider (a claiming session) keeps the history's provider for the same agent.
+function supervisorNow(status: EngineStatus, before: Supervisor | null): Supervisor | null {
+  if (!status.panel) return before;
+  const sup = status.panel.supervisor;
   if (!sup?.agentId) return null;
+  const mode = panelSupervisorMode(status.panel);
+  const provider = sup.provider ? providerOf(sup.provider) : before?.agentId === sup.agentId ? before.provider : "other";
   return {
-    agentId: sup.agentId, provider: providerOf(sup.provider), mode: panelSupervisorMode(status.panel), since: sup.since,
-    status: sup.needsAuthorization || sup.waiting ? "attention" : sup.online ? "running" : "idle",
+    agentId: sup.agentId, provider, mode, since: sup.since,
+    status: sup.needsAuthorization || sup.waiting ? "attention" : sup.online && mode !== "idle" ? "running" : "idle",
   };
 }

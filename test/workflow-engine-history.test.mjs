@@ -176,8 +176,11 @@ test("lineAt: the supervisor is the agent the latest supervisor.created made, nu
   const state = supervised();
   const at = (m) => lineAt(state, iso(min(m))).supervisor;
   assert.equal(at(4), null);
-  assert.deepEqual(at(5), { agentId: "s1", provider: "agy", since: iso(min(5)), mode: "copilot" });
+  assert.deepEqual(at(5), { agentId: "s1", provider: "agy", since: iso(min(5)), mode: "copilot", status: "running" });
   assert.equal(at(7).mode, "autopilot");
+  assert.equal(at(7).status, "running");
+  state.events.append({ kind: "supervisor.mode", mode: "idle", from: "autopilot" }, min(65));
+  assert.deepEqual([at(66).mode, at(66).status], ["idle", "idle"]);
   // Rotation: the newest agent shows, once; the mode carries over.
   assert.deepEqual([at(21).agentId, at(21).provider, at(21).mode], ["s2", "claude", "autopilot"]);
   // supervisor.retired retires a tracked item, not the agent.

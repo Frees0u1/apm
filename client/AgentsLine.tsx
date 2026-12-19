@@ -132,14 +132,20 @@ function Rivets() {
 }
 
 // The supervisor's robot in the booth. Its label names the mode and the state. Live, with Paseo navigation, a press opens
-// its conversation; in replay its agent may be archived, so the robot is only drawn.
+// its conversation; in replay (its agent may be archived) or without Paseo navigation, a press opens its profile.
 function SupervisorRobot({ sup, openAgent }: { sup: Supervisor; openAgent?: (agentId: string) => void }) {
+  const [profile, setProfile] = useState(false);
   const agent: CardAgent = { id: sup.agentId ?? "supervisor", name: "supervisor", role: "setup", provider: sup.provider, model: null, status: sup.status, since: sup.since, open: null };
   const label = `Supervisor, ${sup.mode} mode, ${stateWord(agent)}`;
   const body = <Robot agent={agent} size={22} icon="Eye" />;
-  if (!openAgent || !sup.agentId) return <View accessibilityLabel={label} accessible>{body}</View>;
   const id = sup.agentId;
-  return <Press accessibilityRole="button" accessibilityLabel={`${label}. Open its conversation`} title={`Supervisor, ${sup.mode}`} onPress={() => openAgent(id)} hover={false} hitSlop={8}>{body}</Press>;
+  if (openAgent && id) return <Press accessibilityRole="button" accessibilityLabel={`${label}. Open its conversation`} title={`Supervisor, ${sup.mode}`} onPress={() => openAgent(id)} hover={false} hitSlop={8}>{body}</Press>;
+  return (
+    <>
+      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open profile`} title={`Supervisor, ${sup.mode}`} onPress={() => setProfile(true)} hover={false} hitSlop={8}>{body}</Press>
+      {profile ? <AgentProfile agent={agent} refText="the repository" roleLabel="Supervisor" onOpen={null} onClose={() => setProfile(false)} /> : null}
+    </>
+  );
 }
 
 // The control booth: the engine's lamp and word, its facts, the supervisor, and the robots that work for the whole repository (setup).
