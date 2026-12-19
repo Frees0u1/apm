@@ -75,6 +75,7 @@ import { activeDispatchPause, adoptOrphans, stopClosedWork, stopManualWork } fro
 import { createAgent, failSettled, sendToBound, startFailure } from "./launch.mjs";
 
 export const DEFAULT_INTERVAL_SECONDS = 30;
+export const DEFAULT_SLOW_TICK_SECONDS = 60;
 // The key of a `ready` signal: a PR's job by its PR, an issue's by its issue, so neither collides with the other.
 export const readyKey = (job) => `ready:${job.role}:${job.pr ? `pr-${job.pr}` : `issue-${job.issue}`}`;
 export { collect, reask, reportMatches } from "./delivery.mjs";
@@ -556,7 +557,7 @@ async function tickOnce(engine) {
   const rateLimit = snap?.rateLimit ?? prevHealth?.rateLimit ?? null;
   const health = buildHealth({
     host: engine.host ?? os.hostname(), ended, started, errors, runs: counts, snapshotAt: snap?.at ?? null,
-    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff,
+    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff,
   });
   try {
     engineState(engine).health.set(health);
@@ -570,4 +571,19 @@ async function tickOnce(engine) {
 export function engineStale(health, now = Date.now()) {
   if (!health?.lastTick) return true;
   return now - Date.parse(health.lastTick) > 3 * (health.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS) * 1000;
+}
+
+// The one rule for engine health alerts (apm-flow status, engine status, the panel, doctor): a stale heartbeat, and a
+// last tick that took longer than engine.slowTickSeconds. An engine.json without slowTickSeconds uses the default.
+export function engineAlerts(health, now = Date.now()) {
+  if (!health) return [];
+  const alerts = [];
+  if (engineStale(health, now)) {
+    alerts.push({ kind: "stale", text: `stale: no tick for three intervals${health.lastTick ? ` since ${health.lastTick}` : ""}` });
+  }
+  const limit = health.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS;
+  if (typeof health.durationMs === "number" && health.durationMs > limit * 1000) {
+    alerts.push({ kind: "slow-tick", text: `last tick took ${Math.round(health.durationMs / 1000)} s (limit ${limit} s)` });
+  }
+  return alerts;
 }
