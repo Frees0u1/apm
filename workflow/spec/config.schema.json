@@ -884,6 +884,12 @@
           "type": "integer",
           "minimum": 5,
           "default": 30
+        },
+        "slowTickSeconds": {
+          "type": "integer",
+          "minimum": 5,
+          "default": 60,
+          "description": "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board"
         }
       },
       "x-apm-scope": "policy"

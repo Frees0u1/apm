@@ -150,7 +150,7 @@ export const SCHEMA = obj({
   stats: obj({ prices: map(obj({ input: num({ min: 0 }), output: num({ min: 0 }), cacheRead: num({ min: 0 }), cacheWrite: num({ min: 0 }), cacheWrite1h: num({ min: 0 }) }), { default: {} }) }, { scope: "policy" }),
   providers: map(providerBlock, { scope: "policy", default: {} }),
   notify: list(str(), { scope: "policy", default: [] }),
-  engine: obj({ intervalSeconds: int({ default: 30, min: 5 }) }, { scope: "policy" }),
+  engine: obj({ intervalSeconds: int({ default: 30, min: 5 }), slowTickSeconds: int({ default: 60, min: 5, doc: "a tick that takes longer than this many seconds raises a slow-tick alert in apm-flow status, doctor and the board" }) }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
   verifier: obj({
     timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }),

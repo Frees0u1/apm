@@ -30,7 +30,7 @@ import { verifiedFor } from "../verdict.mjs";
 import { stateOf } from "./state/index.mjs";
 import { queuedRefusal, verifierRefusalText } from "./store.mjs";
 import { readReview, reviewHold } from "./reviews.mjs";
-import { engineStale, readHealth, readQueue } from "./tick.mjs";
+import { engineAlerts, engineStale, readHealth, readQueue } from "./tick.mjs";
 import { engineVersionCheck } from "../preflight.mjs";
 import { attentionRuns, queuedList, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
@@ -314,6 +314,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     at: new Date(now).toISOString(),
     health,
     stale: health ? engineStale(health, now) : null,
+    alerts: engineAlerts(health, now),
     // The supervisor the engine briefs (engine/supervisor-agent.mjs): the claiming session while its claim is fresh, else the
     // agent the engine created. online: either is there.
     supervisorMode: supMode,
