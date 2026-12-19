@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-90 views, 299 sites.
+91 views, 300 sites.
 
 ## Board
 
@@ -558,6 +558,14 @@ Component `Booth` in `client/AgentsLine.tsx`.
 | Name | Kind |
 |---|---|
 | Booth › Open agent | control |
+
+## Station column
+
+Component `StationColumn` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Station column › Full station names | control |
 
 ## Crate rider
 

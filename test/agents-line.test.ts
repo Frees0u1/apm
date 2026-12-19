@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { DEFAULT_SPEED, nextSpeed, readSpeed, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -14,16 +14,51 @@ const line = (crates: Crate[]): LineData => ({ crates, stations: [], engine: { w
 
 test("the line is five station rows under the lane heads and above the Shipped row; it fits a phone", () => {
   const g = lineGeometry(true, 390);
-  assert.deepEqual([bandTop(g, 0), bandTop(g, 4), bandTop(g, 5), g.height], [40, 424, 520, 564]);
-  assert.equal(g.fit, 3); // (390 - 100) / 76
-  assert.equal(lineGeometry(false, 964).fit, 8); // (964 - 152) / 100
+  assert.deepEqual([bandTop(g, 0), bandTop(g, 4), bandTop(g, 5), g.height], [28, 300, 368, 404]);
+  assert.ok(g.headH <= 28 && g.bandH <= 68);
+  // The crate holds its stencil (line 13), a 1 px gap and the PR sticker (line 11) inside its 2 px border.
+  assert.ok(g.crateH - 4 >= 13 + 1 + 11);
+  const w = lineGeometry(false, 964);
+  assert.deepEqual([w.side, w.laneW, w.fit, w.headH, w.bandH], [152, 100, 8, 44, 96]); // wide does not change
+});
+
+test("on a phone at least three lanes show in full and they share the width: no lane is cut off at the edge", () => {
+  for (const width of [320, 360, 390, 430, 600]) {
+    const g = lineGeometry(true, width);
+    assert.ok(g.fit >= 3, `fit at ${width}`);
+    assert.ok(g.side + g.fit * g.laneW <= width, `fit lanes inside ${width}`);
+    assert.ok(width - g.side - g.fit * g.laneW < g.fit, `no spare lane width at ${width}`); // only rounding is left over
+  }
+  assert.ok(lineGeometry(true, 430).laneW >= lineGeometry(true, 390).laneW || lineGeometry(true, 430).fit > lineGeometry(true, 390).fit);
 });
 
 test("a crate stands low in its station's row, so its robots stand above it in the same row; shipped, in the bin", () => {
   const g = lineGeometry(true, 390);
-  assert.equal(crateTop(g, "plan"), 40 + 96 - 32 - 6);
-  assert.equal(crateTop(g, "verify"), 232 + 96 - 32 - 6);
-  assert.equal(crateTop(g, "shipped"), 520 + 6);
+  assert.equal(crateTop(g, "plan"), 28 + 68 - 29 - 6);
+  assert.equal(crateTop(g, "verify"), 164 + 68 - 29 - 6);
+  assert.equal(crateTop(g, "shipped"), 368 + 3.5);
+  // The robots stand directly above the crate (rider height 12 + 1.18 * robot) and stay inside their row, on a phone and wide.
+  for (const compact of [true, false]) {
+    const w = lineGeometry(compact, 390);
+    STATIONS.forEach((s, i) => assert.ok(crateTop(w, s) - Math.round(12 + 1.18 * w.robot) >= bandTop(w, i), `${s} robots in the row, compact ${compact}`));
+  }
+});
+
+test("replay speed: starts at 10x, the button cycles 1, 5, 10, 30, 60 and wraps, a step takes 1600 ms over the speed", () => {
+  assert.equal(DEFAULT_SPEED, 10);
+  assert.equal(readSpeed(), 10);
+  assert.deepEqual([...SPEEDS], [1, 5, 10, 30, 60]);
+  assert.deepEqual([1, 5, 10, 30, 60].map(nextSpeed), [5, 10, 30, 60, 1]);
+  assert.equal(stepMs(1), 1600);
+  assert.equal(stepMs(10), 160);
+  assert.equal(stepMs(60), 1600 / 60);
+});
+
+test("the chosen replay speed is kept for the session: a read after a write gives the new speed", () => {
+  writeSpeed(30);
+  assert.equal(readSpeed(), 30);
+  writeSpeed(DEFAULT_SPEED);
+  assert.equal(readSpeed(), 10);
 });
 
 test("lanes: needs you first, then the furthest along, then the longest waiting there", () => {
@@ -35,7 +70,7 @@ test("lanes: needs you first, then the furthest along, then the longest waiting 
 });
 
 test("when the lanes do not fit, the quiet crates fold into the queue; opened, every crate has a lane; shipped ones never do", () => {
-  const g = lineGeometry(true, 390); // 3 lanes fit
+  const g = lineGeometry(true, 300); // 3 lanes fit
   const crates = [crate(1, "plan", 0, [agent("a")]), crate(2, "plan", 1), crate(3, "implement", 2), crate(4, "verify", 3, [], [], true), crate(5, "shipped", 4)];
   const folded = lanes(g, crates, false);
   assert.deepEqual([folded.lanes.map((c) => c.issue), folded.queue.map((c) => c.issue)], [[4, 1], [3, 2]]);

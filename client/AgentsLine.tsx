@@ -6,7 +6,7 @@
 // line's run history and its right end is now. One theme of its own (the factory floor), not the host's.
 // Display only: it takes the line as props; agents-line.ts computes every place, so this file only draws and animates.
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Platform, Text, View } from "react-native";
 import { AGENT_COLORS, agentWho, ROLE_ICON, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
 import { AgentProfile, AgentsSheet, Face, providerRadius, VendorMark } from "./Agents";
@@ -43,6 +43,8 @@ const toneColor = (t: Tone) => (t === "ok" ? F.ok : t === "warn" ? F.warn : t ==
 const useNativeDriver = Platform.OS !== "web";
 const NOOP = () => {};
 const SLAT = 10; // px between two slats of a belt
+const FULL_SIDE = 100; // the station column opened on a phone
+const SHORT_LABEL: Record<Station, string> = { plan: "Plan", implement: "Impl", verify: "Verify", review: "Review", merge: "Merge" };
 const LOG_W = 280; // the log beside the line on wide
 // A spring leg ends once it is within half a pixel, not at Animated's default rest (0.001 px), which would hold the
 // lane's exit back long after the crate looks still.
@@ -75,7 +77,7 @@ function Line(p: { data: LineData | null; loading: boolean; error: string | null
   const g = useMemo(() => (width ? lineGeometry(compact, width) : null), [compact, width]);
   return (
     <View style={{ flex: 1, backgroundColor: F.floor }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[4], paddingTop: space[3], paddingBottom: space[2], minHeight: 44 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[4], paddingTop: compact ? space[1] : space[3], paddingBottom: compact ? space[1] : space[2], minHeight: compact ? 36 : 44 }}>
         <Text accessibilityRole="header" style={{ fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: "700", color: F.text }}>Agents</Text>
         <View style={{ flex: 1 }} />
         {live ? <ModeTag lamp={F.ok} label="Live" />
@@ -136,7 +138,7 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
   const word = error ? "No records" : loading ? "Starting" : head?.word ?? "Idle";
   const facts = head?.facts.join(" · ") ?? "";
   return (
-    <View accessibilityLabel={`Engine, ${word}${facts ? `, ${facts}` : ""}`} style={{ marginHorizontal: space[4], marginBottom: space[2], paddingVertical: space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
+    <View accessibilityLabel={`Engine, ${word}${facts ? `, ${facts}` : ""}`} style={{ marginHorizontal: space[4], marginBottom: space[2], paddingVertical: compact ? space[1] : space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
       flexDirection: "row", alignItems: "center", gap: space[3] }}>
       <Rivets />
       <View style={{ flex: 1, minWidth: 0, gap: optical, flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center", columnGap: space[3] }}>
@@ -145,7 +147,7 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
           <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>ENGINE</Text>
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "700", color: toneColor(tone) }}>{word}</Text>
         </View>
-        {facts ? <Text numberOfLines={compact ? 3 : 1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted, fontFamily: MONO }}>{facts}</Text> : null}
+        {facts ? <Text numberOfLines={compact ? 2 : 1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted, fontFamily: MONO }}>{facts}</Text> : null}
       </View>
       {repo.length ? (
         <View style={{ flexDirection: "row", gap: space[1] + optical }}>
@@ -166,7 +168,9 @@ function Booth({ head, repo, loading, error }: { head: EngineHead | null; repo: 
 type Open = { kind: "profile"; agent: CardAgent; ref: string } | { kind: "list"; crate: Crate } | null;
 
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
-function Floor({ g, data, loading, tread, fresh }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals }) {
+// Memoized: a replay step changes only the time, not the frame, so Play at 60x does not render every lane each step.
+const Floor = memo(FloorView);
+function FloorView({ g, data, loading, tread, fresh }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals }) {
   const [open, setOpen] = useState<Open>(null);
   const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
@@ -226,33 +230,47 @@ function Rows({ g }: { g: Geometry }) {
 function StationColumn({ g, stations, loading, shipped }: { g: Geometry; stations: Map<Station, StationState>; loading: boolean; shipped: number | null }) {
   const { reduceMotion } = useUi();
   const pop = useCountPop(shipped ?? 0, reduceMotion);
-  return (
-    <View style={{ width: g.side, zIndex: 1, backgroundColor: F.plate, borderRightWidth: 2, borderColor: F.edge }}>
-      <View style={{ height: g.headH, justifyContent: "flex-end", paddingHorizontal: space[2], paddingBottom: 6 }}>
-        <Text style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1 }}>STATION</Text>
-      </View>
+  // On a phone the plates are short (lamp, short label, slots); pressing the column opens the full plates over the lanes
+  // until the next press.
+  const [full, setFull] = useState(false);
+  const short = g.compact && !full;
+  const plates = (
+    <View style={{ width: g.compact && full ? FULL_SIDE : g.side, backgroundColor: F.plate, borderRightWidth: 2, borderColor: F.edge, ...(g.compact ? { position: "absolute", left: 0, top: 0, bottom: 0 } : null) }}>
+      {g.compact ? (
+        // Only the head cell is the button, so each plate below keeps its own accessible label.
+        <Press accessibilityRole="button" accessibilityLabel={full ? "Stations, full names. Press to shorten" : "Stations. Press for full names"} onPress={() => setFull((f) => !f)} hover={false} dim={false} hitSlop={6}
+          style={{ height: g.headH, justifyContent: "flex-end", paddingHorizontal: short ? 4 : space[2], paddingBottom: 3 }}>
+          <Text numberOfLines={1} style={{ fontSize: 9, fontWeight: "800", color: F.muted, letterSpacing: 0.2 }}>{short ? "STN" : "STATION"}</Text>
+        </Press>
+      ) : (
+        <View style={{ height: g.headH, justifyContent: "flex-end", paddingHorizontal: space[2], paddingBottom: 6 }}>
+          <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1 }}>STATION</Text>
+        </View>
+      )}
       {STATIONS.map((s) => {
         const st = stations.get(s);
         const tone = st?.tone ?? "muted";
         return (
-          <View key={s} accessibilityLabel={loading ? STATION_LABEL[s] : `${STATION_LABEL[s]}, ${st?.word ?? "no state"}${st?.slots ? `, ${st.slots}` : ""}`} style={{ height: g.bandH, paddingHorizontal: space[2], paddingVertical: space[2], gap: 3, borderTopWidth: 1, borderColor: F.edge }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+          <View key={s} accessibilityLabel={loading ? STATION_LABEL[s] : `${STATION_LABEL[s]}, ${st?.word ?? "no state"}${st?.slots ? `, ${st.slots}` : ""}`} style={{ height: g.bandH, paddingHorizontal: short ? 4 : space[2], paddingVertical: short ? 4 : space[2], gap: short ? 2 : 3, borderTopWidth: 1, borderColor: F.edge }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: short ? 3 : 5 }}>
               <Lamp color={toneColor(tone)} size={8} glow={tone !== "muted"} />
-              <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.compact ? 10 : type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: g.compact ? 0.2 : 1 }}>{STATION_LABEL[s].toUpperCase()}</Text>
+              <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.compact ? (short ? 9 : 10) : type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: g.compact ? 0 : 1 }}>{(short ? SHORT_LABEL[s] : STATION_LABEL[s]).toUpperCase()}</Text>
             </View>
             {loading ? <View style={{ width: "80%" }}><Skeleton h={8} r={2} /></View>
-              : <Text numberOfLines={2} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: "600", color: tone === "muted" ? F.muted : toneColor(tone) }}>{st?.word ?? "—"}</Text>}
+              : short ? null
+              : <Text numberOfLines={g.compact ? 1 : 2} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: "600", color: tone === "muted" ? F.muted : toneColor(tone) }}>{st?.word ?? "—"}</Text>}
             {st?.slots && !loading ? <Text style={{ fontSize: 10, color: F.muted, fontFamily: MONO }}>{st.slots}</Text> : null}
-            <View style={{ position: "absolute", left: space[2], bottom: 6 }}><Icon name="ChevronsDown" size={11} color={F.roller} /></View>
+            {g.compact ? null : <View style={{ position: "absolute", left: space[2], bottom: 6 }}><Icon name="ChevronsDown" size={11} color={F.roller} /></View>}
           </View>
         );
       })}
-      <View accessibilityLabel={shipped === null ? "Shipped" : `Shipped: ${shipped}`} style={{ height: g.binH, paddingHorizontal: space[2], flexDirection: "row", alignItems: "center", gap: 6, borderTopWidth: 2, borderStyle: "dashed", borderColor: F.hazard, backgroundColor: F.belt }}>
-        <Text style={{ fontSize: g.compact ? 10 : type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: 0.5 }}>SHIPPED</Text>
-        {shipped === null ? null : <Animated.Text style={{ fontSize: 16, fontWeight: "800", color: F.ok, fontFamily: MONO, ...pop }}>{shipped}</Animated.Text>}
+      <View accessibilityLabel={shipped === null ? "Shipped" : `Shipped: ${shipped}`} style={{ height: g.binH, paddingHorizontal: short ? 4 : space[2], flexDirection: "row", alignItems: "center", gap: short ? 3 : 6, borderTopWidth: 2, borderStyle: "dashed", borderColor: F.hazard, backgroundColor: F.belt }}>
+        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.compact ? 9 : type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: g.compact ? 0 : 0.5 }}>{short ? "SHIP" : "SHIPPED"}</Text>
+        {shipped === null ? null : <Animated.Text style={{ fontSize: g.compact ? 13 : 16, fontWeight: "800", color: F.ok, fontFamily: MONO, ...pop }}>{shipped}</Animated.Text>}
       </View>
     </View>
   );
+  return <View style={{ width: g.side, zIndex: g.compact ? 2 : 1 }}>{plates}</View>;
 }
 
 // One item's lane: its head (number and title), its conveyor running down through the stations with the part already
@@ -300,9 +318,10 @@ function Lane({ g, crate: c, x, tread, fresh, onOpen }: { g: Geometry; crate: Cr
       <View style={{ height: g.headH, paddingHorizontal: 6, justifyContent: "center", borderRightWidth: 1, borderColor: F.edge }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {urgent ? <Lamp color={F.hazard} size={6} glow /> : null}
-          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "800", color: F.text, fontFamily: MONO, fontVariant: TABULAR }}>#{c.issue}</Text>
+          <Text style={{ fontSize: g.compact ? 11 : type.meta.fontSize, fontWeight: "800", color: F.text, fontFamily: MONO, fontVariant: TABULAR }}>#{c.issue}</Text>
+          {g.compact ? <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 9, lineHeight: 12, color: F.muted }}>{c.title}</Text> : null}
         </View>
-        <Text numberOfLines={1} style={{ fontSize: 10, lineHeight: 13, color: F.muted }}>{c.title}</Text>
+        {g.compact ? null : <Text numberOfLines={1} style={{ fontSize: 10, lineHeight: 13, color: F.muted }}>{c.title}</Text>}
       </View>
       <View pointerEvents="none" style={{ position: "absolute", left: trackLeft, top: trackTop, width: g.track, height: trackH, borderRadius: 3, backgroundColor: F.belt, overflow: "hidden" }}>
         <Animated.View style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH + SLAT, transform: [{ translateY: slat }] }}>
@@ -333,7 +352,7 @@ function StampMark({ g, stamp: t, visits, fresh }: { g: Geometry; stamp: Stamp; 
     springTo(opacity, 1, "snap");
   }, [fresh, scale, opacity]);
   const color = t.outcome === "done" ? F.ok : F.danger;
-  const size = g.compact ? 22 : 24;
+  const size = g.compact ? 20 : 24;
   return (
     <Animated.View pointerEvents="none" accessibilityLabel={`${STATION_LABEL[t.station]} ${t.outcome === "done" ? "done" : "failed"}${t.pr ? `, PR ${t.pr}` : ""}`}
       style={{ position: "absolute", left: 0, width: g.laneW, top: stampTop(g, t.station), alignItems: "center", gap: 2, opacity, transform: [{ scale }] }}>
@@ -581,7 +600,7 @@ function ReplayBar(p: ReplayProps) {
   });
   useEffect(() => { Object.assign(pan.g, { x, width, events: p.events, onScrub: p.onScrub }); });
   return (
-    <View style={{ borderTopWidth: 1, borderColor: F.edge, backgroundColor: F.panel, paddingHorizontal: space[4], paddingTop: space[2], paddingBottom: compact ? space[4] : space[3], gap: space[2] }}>
+    <View style={{ borderTopWidth: 1, borderColor: F.edge, backgroundColor: F.panel, paddingHorizontal: space[4], paddingTop: space[2], paddingBottom: space[3], gap: space[2] }}>
       <RangeSheet {...p} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Btn kind="secondary" label={p.range} iconRight="ChevronDown" a11y={`Range: ${p.range}`} onPress={() => p.onRangeOpen(true)} />
