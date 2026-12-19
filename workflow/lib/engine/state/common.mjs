@@ -7,6 +7,7 @@
 //   all(space) -> [value]                  (every record of a keyed space, unordered)
 //   named(name, fn)                        runs fn under a named lock (throws BUSY when another process holds it)
 //   append(event, now) -> event            read({ since, run, kind }) -> [event]   (events, oldest first)   migrate() (optional)
+//   appendLine(name, record)  readLines(name) -> [record]   (an append-only line file that prune does not touch)
 //   eventDays() -> ["YYYY-MM-DD"] (days that hold events)   prune({ first, ms }) -> counts (optional: events and logs older than day `first`)
 // Spaces: "runs", "signals", "decisions", the keyed documents (KEYED) and the single documents (SINGLE, key null).
 import { ACTIVE_STATES, OWNING_STATES, TERMINAL_STATES } from "../runs.mjs";
@@ -131,6 +132,12 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     migrate: () => p.migrate?.() ?? 0,
   };
 
+  // The supervisor's dead-letter log: append-only, oldest first.
+  const deadLetters = {
+    append: (record) => void p.appendLine("dead-letters", clone(record)),
+    list: () => p.readLines("dead-letters"),
+  };
+
   const signals = {
     put: (sig, at = now()) => lock("signals", () => {
       const r = planSignal(p.get("signals", sig.key), sig, at);
@@ -246,7 +253,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
   });
 
   return {
-    runs, events, signals, decisions, prune, range,
+    runs, events, signals, decisions, prune, range, deadLetters,
     bindings: keyed("implementers"),
     reviews: keyed("reviews"),
     stalls: single("stalls"),

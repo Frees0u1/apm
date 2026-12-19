@@ -317,6 +317,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     // The supervisor the engine briefs (engine/supervisor-agent.mjs): the claiming session while its claim is fresh, else the
     // agent the engine created. online: either is there.
     supervisorMode: supMode,
+    supervisorDeadLetters: state.deadLetters.list().length,
     supervisor: (lock || authorizePending || supWaiting || needsAuthorization) ? {
       id: lock?.id ?? null, host: lock?.host ?? null, since: lock?.since ?? null, seen: lock?.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock?.agent?.agentId || null,

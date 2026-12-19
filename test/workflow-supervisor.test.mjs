@@ -181,7 +181,7 @@ test("supervisor proof, lease retries, escalation, retirement, and stale-target 
   assert.equal(permissionFact({ run: "r1", request: "bad;command" }).request, null);
   assert.equal(permissionFact({ run: "r1", request: "perm-1", ref: { issue: 9 } }).issue, 9);
 
-  // Lease retry cap (2 attempts) then escalate, then retire when gone.
+  // Redelivery schedule, then dead and escalate, then retire when gone.
   const events = [
     { key: "k-perm", kind: "permission", msg: "permission", fact: { run: "r1", request: "p1", issue: 9 } },
     { key: "k-rev", kind: "review", msg: "review", fact: { pr: 705, head } },
@@ -189,15 +189,21 @@ test("supervisor proof, lease retries, escalation, retirement, and stale-target 
   let r = reconcileSupervisorEvents(events, {}, now);
   assert.equal(r.due.length, 2);
   markEventsDelivered(r.ledger, events, now);
-  assert.equal(reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 30_000).due.length, 0);
-  assert.equal(reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 91_000).due.length, 1);
-  r = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 151_000);
+  // Defaults: 3 deliveries in 60 min, at 0, 1/7 and 3/7 of the window; dead (and escalated) at the window end.
+  assert.equal(reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 91_000).due.length, 0);
+  r = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 515_000);
   assert.equal(r.due.length, 2);
-  markEventsDelivered(r.ledger, r.due, now + 151_000);
-  const afterCap = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 310_000);
+  markEventsDelivered(r.ledger, r.due, now + 515_000);
+  r = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 1_543_000);
+  assert.equal(r.due.length, 2);
+  markEventsDelivered(r.ledger, r.due, now + 1_543_000);
+  const beforeEnd = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 3_599_000);
+  assert.deepEqual([beforeEnd.due.length, beforeEnd.alerts.length, beforeEnd.dead.length], [0, 0, 0]);
+  const afterCap = reconcileSupervisorEvents(events, structuredClone(r.ledger), now + 3_600_000);
   assert.equal(afterCap.due.length, 0);
   assert.equal(afterCap.alerts.length, 2);
-  assert.equal(reconcileSupervisorEvents([], r.ledger, now + 310_000).retired.length, 2);
+  assert.equal(afterCap.dead.length, 2);
+  assert.equal(reconcileSupervisorEvents([], r.ledger, now + 3_600_000).retired.length, 2);
 
   // Stale targetHead recovery queues verifier once via evaluateSupervisor.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-rev-"));
@@ -309,7 +315,7 @@ test("supervisor review regressions: CLI refuses agent mode escalation, status r
   assert.equal(rBusy.alerts.length, 1);
   rBusy.ledger["k-p"].undeliveredAlerted = true;
   markEventsDelivered(rBusy.ledger, permEv, now + 620_000);
-  const rRetry = reconcileSupervisorEvents(permEv, rBusy.ledger, now + 720_000);
+  const rRetry = reconcileSupervisorEvents(permEv, rBusy.ledger, now + 620_000 + 515_000);
   assert.equal(rRetry.due.length, 1, "2nd delivery attempt still fires after earlier busy alert");
 });
 

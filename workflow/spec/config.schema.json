@@ -970,6 +970,25 @@
           "minimum": 0,
           "description": "hours of age after which the engine replaces its supervisor agent with a fresh one; 0 turns this trigger off",
           "default": 12
+        },
+        "delivery": {
+          "type": "object",
+          "properties": {
+            "maxDeliveries": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "how many times the engine delivers one unacked supervisor event before the window ends",
+              "default": 3
+            },
+            "windowMinutes": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "minutes after the first delivery at which an unacked event becomes a dead letter; the pauses between deliveries double",
+              "default": 60
+            }
+          },
+          "x-apm-scope": "policy",
+          "description": "the redelivery schedule of an unacked supervisor event and when it becomes a dead letter"
         }
       },
       "x-apm-scope": "policy",
