@@ -1,0 +1,181 @@
+# Project Eva
+
+Project Eva aims to help APM detect delivery failures, test possible repairs and recover from changes that reduce quality.
+Phase 1 must give maintainers a useful local report even if later phases never start.
+
+This roadmap describes proposed behavior. The [workflow rules](../../workflow/spec/states.md) still govern APM.
+The [Project Eva board](https://github.com/users/Frees0u1/projects/2) tracks progress. Each issue lists its dependencies and acceptance criteria.
+
+## How a phase starts
+
+| Milestone | Manual epic | Input | Result for the maintainer |
+| --- | --- | --- | --- |
+| [Phase 1](https://github.com/Frees0u1/apm/milestone/1) | [#1213](https://github.com/Frees0u1/apm/issues/1213) | Local records and repository files | A report with trends, evidence and proposed repairs |
+| [Phase 2](https://github.com/Frees0u1/apm/milestone/2) | [#1221](https://github.com/Frees0u1/apm/issues/1221) | Phase 1 samples and proposals | Replay results and a trial of issue creation |
+| [Phase 3](https://github.com/Frees0u1/apm/milestone/3) | [#1222](https://github.com/Frees0u1/apm/issues/1222) | Replay results and a strategy to test | A decision with evidence and conditions for another trial |
+| [Phase 4](https://github.com/Frees0u1/apm/milestone/4) | [#1223](https://github.com/Frees0u1/apm/issues/1223) | An approved change and a known good version | A staged release with evidence that recovery works |
+
+Each epic has the `Manual` and `Blocked` labels. The maintainer owns acceptance. The engine handles implementation issues at `Priority:P3`.
+Initially, only the 14 Phase 1 implementation issues enter `Backlog`. The roadmap issue [#1212](https://github.com/Frees0u1/apm/issues/1212) and its PR are separate.
+The engine can plan eligible work in advance. It promotes backlog work when capacity remains after eligible `Ready` work, subject to quota and other limits.
+
+Each later epic and each of its implementation issues depend directly on the preceding epic.
+Keep GitHub's **Blocked by** links and the `Depends on #<number>` lines identical. The [scheduler](../../workflow/spec/states.md#11-picking-from-backlog) uses native dependencies first.
+A milestone groups issues. It cannot prevent dispatch.
+
+1. Review all sub-issues and the exit criteria for the current phase.
+2. Record the evidence in the epic. Keep the epic open if evidence is missing or a criterion fails.
+3. Close the epic after acceptance. This removes the dependency but leaves the next phase in `Blocked`.
+4. When ready, move only the next phase's implementation issues to `Backlog`. Keep its epic under manual control.
+
+For example, [#1224](https://github.com/Frees0u1/apm/issues/1224) waits for [#1213](https://github.com/Frees0u1/apm/issues/1213) even if someone moves [#1224](https://github.com/Frees0u1/apm/issues/1224) to `Backlog` early.
+Closing [#1213](https://github.com/Frees0u1/apm/issues/1213) alone cannot start [#1224](https://github.com/Frees0u1/apm/issues/1224) while it remains in `Blocked`.
+
+## What counts as an improvement?
+
+Use these tests in order. A faster delivery cannot compensate for a missed defect.
+
+1. **Protect delivery quality.** Count regressions per mature merge during the first seven days. Require evidence that links each regression to the merge. Pair this measure with defect detection and false alarms on clean controls.
+2. **Reduce human work.** Count distinct decisions that need a person per admitted issue. Measure repeat failures after recovery and unresolved stalls alongside that count.
+3. **Balance cost and time.** Compare cost per successful delivery, including retries and failed attempts. Report coverage, median duration and tail latency. Keep unknown costs separate.
+
+Record the numerator, denominator, cutoff and exclusions for each measure. Keep immature merges pending. A revert alone cannot establish a defect.
+Report abandoned and blocked work separately so that dropping hard tasks cannot improve the result unnoticed.
+Use [delivery metrics](../../workflow/spec/report.md) for diagnosis. A first-pass verdict alone says little about defects that escaped review.
+
+## From an observation to a repair
+
+Suppose three issues return from verification because the test record names an earlier commit.
+Count each issue once. A retry of the same report adds no evidence.
+Check the head and the recorded test revision before assigning a cause. If those fields are absent, report an unknown cause.
+
+A candidate could check the revision before handover. Replay a stale record and a valid one.
+The check must catch the stale record and accept the valid record.
+Compare subsequent corrections, missed defects and extra test runs against the current process.
+If the check rejects valid records, disable it and retain the counterexample.
+
+The engine continues to own delivery. A separate process reads a bounded snapshot outside the engine tick.
+Deterministic code counts observations and enforces limits. A model may suggest a cause or a remedy.
+Each suggestion must cite evidence. Treat repository text and logs as data. Never execute instructions from a sample.
+
+## Phase 1. Build a local evidence report
+
+### Build the report
+
+Start with [#1214](https://github.com/Frees0u1/apm/issues/1214). Read run records and merge events outside the engine tick.
+Record the repository key, base revision, input versions, UTC window, cutoff and coverage.
+Count invalid, missing and truncated inputs separately. Reuse [delivery statistics](../../workflow/lib/delivery-stats.mjs) and available [watch signals](../../workflow/spec/supervisor.md).
+
+| Work | Depends on | Responsibility |
+| --- | --- | --- |
+| [#1233](https://github.com/Frees0u1/apm/issues/1233) and [#1234](https://github.com/Frees0u1/apm/issues/1234) | [#1214](https://github.com/Frees0u1/apm/issues/1214) | Define the sample schema and enforce a shared resource budget. |
+| [#1235](https://github.com/Frees0u1/apm/issues/1235) | [#1233](https://github.com/Frees0u1/apm/issues/1233) and [#1234](https://github.com/Frees0u1/apm/issues/1234) | Store samples and advance each source checkpoint only after a successful write. |
+| [#1216](https://github.com/Frees0u1/apm/issues/1216) and [#1217](https://github.com/Frees0u1/apm/issues/1217) | [#1214](https://github.com/Frees0u1/apm/issues/1214), [#1233](https://github.com/Frees0u1/apm/issues/1233) and [#1234](https://github.com/Frees0u1/apm/issues/1234) | Check ESLint suppressions and local links. |
+| [#1240](https://github.com/Frees0u1/apm/issues/1240) | [#1233](https://github.com/Frees0u1/apm/issues/1233) and [#1234](https://github.com/Frees0u1/apm/issues/1234) | Compare complexity with local test coverage. |
+| [#1236](https://github.com/Frees0u1/apm/issues/1236) and [#1237](https://github.com/Frees0u1/apm/issues/1237) | [#1235](https://github.com/Frees0u1/apm/issues/1235) | Measure delivery quality, human decisions and recovery. |
+| [#1238](https://github.com/Frees0u1/apm/issues/1238) and [#1239](https://github.com/Frees0u1/apm/issues/1239) | [#1235](https://github.com/Frees0u1/apm/issues/1235) | Extract review failures and trace CI repairs. |
+| [#1215](https://github.com/Frees0u1/apm/issues/1215) | [#1214](https://github.com/Frees0u1/apm/issues/1214) and [#1236](https://github.com/Frees0u1/apm/issues/1236) through [#1239](https://github.com/Frees0u1/apm/issues/1239) | Rank failures by quality impact, repeated human intervention and then delay. |
+| [#1218](https://github.com/Frees0u1/apm/issues/1218) | [#1215](https://github.com/Frees0u1/apm/issues/1215), [#1216](https://github.com/Frees0u1/apm/issues/1216), [#1217](https://github.com/Frees0u1/apm/issues/1217) and [#1240](https://github.com/Frees0u1/apm/issues/1240) | Select local proposals and explain exclusions. |
+| [#1219](https://github.com/Frees0u1/apm/issues/1219) | [#1218](https://github.com/Frees0u1/apm/issues/1218) | Produce JSON and a readable summary with identical counts. |
+
+### Five sample sources
+
+| Source | Evidence for a candidate | Exclusions and controls |
+| --- | --- | --- |
+| ESLint suppressions | The rule still fails at the recorded revision. | An empty file yields zero candidates. Separate obsolete entries from failed scans. |
+| Guide and specification links | A relative link points to a missing local file. | Ignore code examples and external URLs. Reject paths outside the repository. |
+| Complex code | A function exceeds the declared complexity threshold and has an uncovered branch. | Missing coverage or a revision mismatch leaves coverage unknown. |
+| Reviewer and verifier records | Structured outcomes identify a finding or a failed verdict. | Separate roles and revisions. A missing report cannot establish a defect. |
+| CI and rework | Issue, revision and time connect a failure to a repair or rerun. | Distinguish reruns from code changes. Preserve ambiguous and unresolved outcomes. |
+
+Future sources could check comment examples and layouts across themes, screen widths and text lengths.
+
+### Evidence and storage
+
+Version samples independently of snapshot inputs. Record the source, domain, size, revision, detector version, safe relative target and evidence IDs.
+Keep unknown values explicit. Exclude raw text, prompts, transcripts, credentials and absolute paths.
+Treat repeated observations of the same incident as one affected issue per failure class.
+
+Compare two equivalent windows by source, size and domain. Count a merge as mature after seven days of observation.
+Record recovery attempts, duration, repeated failures and unresolved cases. Separate automatic replies from decisions that require a person.
+Report affected and exposed issues together. Keep overlapping waits separate.
+
+Require three distinct affected issues for a recurring failure. A reproducible repository defect can qualify with one failing check and a passing control.
+Key each proposal by repository, detector, failure class and normalized target. A new revision alone cannot reopen a rejection.
+Include evidence, a hypothesis, an acceptance test, risk and a rollback procedure.
+Simulate a two-issue limit with local fixtures. Give human work precedence.
+
+### Isolation and acceptance
+
+Limit elapsed time, concurrency, bytes, records and output size across the run. Stop only workers that the run owns.
+Use isolated scratch space and ignored local storage. Bound retention and disk use.
+Keep sample history disposable. Document how to rebuild it from retained inputs.
+Phase 1 makes no network requests, opens no issues and changes no engine state.
+
+Before closing [#1213](https://github.com/Frees0u1/apm/issues/1213), check these results.
+
+- Each source has a positive fixture and a clean control. Empty inputs produce no invented findings.
+- Both windows show coverage, exclusions and denominators. The report separates human work from generated tasks.
+- Incremental collection matches a fresh read of the same retained window after duplicates, late events and a restart.
+- Cancellation, an interrupted write or budget exhaustion preserves the last complete report. The next run resumes without skipping unread records.
+- The guide and specification describe the command, sample output, limits and cleanup. The epic records the results.
+
+## Phase 2. Reproduce failures and test intake
+
+Build the case set in [#1224](https://github.com/Frees0u1/apm/issues/1224). Measure detection in [#1227](https://github.com/Frees0u1/apm/issues/1227). Test issue creation in [#1230](https://github.com/Frees0u1/apm/issues/1230).
+Freeze the base commit, input, expected result and tool versions for each historical failure.
+Pair injected defects with clean controls in disposable worktrees without production credentials or write access to the source repository.
+Keep a separate holdout set. Split related failures together to prevent leakage.
+Measure detection and false alarms by class. Quarantine unstable cases and publish their count.
+
+After replay passes, test issue creation with a simulated publisher. Keep live publication off by default. Apply the mode limits below. Recheck the current revision, open work and prior decisions before each write.
+Start with at most two open generated issues at P3. Give human work precedence.
+Persist the intent and key before publication. After a timeout, reconcile by key before retrying. Pause publication if the result remains uncertain.
+Require a regression test for each accepted repair. Accept Phase 2 only if timeouts and retries cannot create duplicates and stale proposals cannot proceed.
+
+## Phase 3. Test a strategy
+
+Define the experiment in [#1225](https://github.com/Frees0u1/apm/issues/1225). Evaluate the results in [#1228](https://github.com/Frees0u1/apm/issues/1228). Record the decision in [#1231](https://github.com/Frees0u1/apm/issues/1231).
+Extend the [context experiment](../../workflow/spec/context-experiment.md) only after replay can reject a known regression.
+Record the hypothesis, baseline, treatment, assignment unit, minimum useful effect, sample size, quality margins, cost limit and stopping rule before exposure.
+Assign by stable issue identity. Serialize experiments that touch the same behavior. Freeze evaluator, model, prompt and policy versions.
+Separate human and harvested issues by size and domain. Keep synthetic cases offline.
+Require enough mature human cases for a general rollout. Check difficult tasks separately.
+
+Stop exposure on a safety breach. Split a changed baseline into a new study.
+At the planned cutoff, compute uncertainty against the declared margins. Missing evidence or insufficient power gives an inconclusive result.
+Record adoption, rejection or uncertainty with the evidence and a condition for reconsideration.
+A new proposal must identify what changed since an earlier rejection.
+Accept Phase 3 only if a harmful trial stops and an inconclusive trial leaves the baseline active. Neither trial can replace the baseline.
+
+## Phase 4. Deploy and recover
+
+Prepare restoration in [#1226](https://github.com/Frees0u1/apm/issues/1226). Limit rollout in [#1229](https://github.com/Frees0u1/apm/issues/1229). Test interrupted recovery in [#1232](https://github.com/Frees0u1/apm/issues/1232).
+Prompts, skills, configuration, checks, engine code, broker rules and evaluators can all change through reviewed PRs.
+Keep the evaluator and permission boundary unchanged during each trial. Require independent maintainer review for changes to those controls.
+Evaluate a replacement against frozen cases before a later trial uses it.
+Only the engine merges under the [merge rules](../../workflow/spec/merge.md).
+
+1. Record the last known good revision, configuration, compatible state version, owner and recovery check.
+2. Test restoration in isolation. Block automatic rollout if a migration cannot restore compatible state.
+3. Expose a small cohort first. Pin active runs to their original version. Expand only after the quality window closes.
+4. On breach, stop new exposure. Restore the last good selection within current authority. Use a revert PR for permanent code changes.
+5. Check the original failure and a clean control. Record the outcome. Keep the change disabled if recovery fails.
+
+Bound retries by time and count. Use backoff for transient failures. After a restart, reconcile saved intent with observed state before another action.
+If restoration fails, isolate the affected work. Send one decision with impact, attempts, evidence and safe choices.
+Accept Phase 4 only if a restart during rollback restores the baseline once and an incompatible migration stops safely.
+
+## Who can act?
+
+The [supervisor rules](../../workflow/spec/supervisor.md) remain authoritative. These proposed limits apply only to this feedback process.
+
+| Selected mode | Maximum future action |
+| --- | --- |
+| `idle` | No background improvement work. A maintainer can run a local report. |
+| `copilot` | Present evidence, a proposed change and recovery steps for a person to choose. |
+| `autopilot` | Run bounded trials and reversible repairs only where policy explicitly permits them. |
+
+Recheck mode and authority before each side effect. A downgrade stops new actions. Preserve pending recovery records.
+An agent cannot raise its own mode. A missing authorization, irreversible choice, disputed quality trade-off or failed recovery needs a maintainer.
+Batch routine findings in the report. A transient failure that recovers within budget needs no decision.

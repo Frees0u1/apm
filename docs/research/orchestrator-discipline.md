@@ -28,4 +28,4 @@ The hook relies on Claude Code's PreToolUse hooks, and on subagent tool calls ca
 
 ## Related research
 
-[How APM can learn from delivery failures](delivery-quality.md) proposes a separate process for diagnosis, experiments and recovery.
+[Project Eva](../project-eva/README.md) proposes a separate process for diagnosis, experiments and recovery.
