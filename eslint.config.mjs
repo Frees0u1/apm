@@ -314,7 +314,8 @@ const ENGINE_WAIT =
 const TIMER_NAMES = "/^(setTimeout|setInterval|setImmediate)$/";
 const noEngineTimers = [
   {
-    selector: `CallExpression[callee.name=${TIMER_NAMES}]`,
+    // yieldToEventLoop (tick.mjs) is the one exception: it waits for nothing, it lets the timers that are due run.
+    selector: `CallExpression[callee.name=${TIMER_NAMES}]:not(FunctionDeclaration[id.name='yieldToEventLoop'] CallExpression)`,
     message: ENGINE_WAIT,
   },
   {
