@@ -317,14 +317,14 @@ const apmEvents = {
       health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
       supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", ...(scenario === "norights" ? { needsAuthorization: true } : {}) },
       preflight: { at: ago(minute), failed: [] }, profile: { name: "claude-only", overrides: 0 }, providers,
-      capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 0, max: 1 }], attention: 1, queue: 0, promotions: [], relays: [{ at: ago(8 * minute), issue: 98, relayedBy: "maintainer:ann", origin: "maintainer", text: "Use the shared helper instead of a new parser" }], narrative: { at: ago(4 * minute), by: "supervisor:ab", now: "#98 is being implemented; #101 waits for its verifier", stuck: "nothing is stuck", needs: "nothing", watch: null },
+      capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 1, max: 1 }, { role: "reviewer", active: 0, max: 2 }], attention: 1, queue: 0, promotions: [], relays: [{ at: ago(8 * minute), issue: 98, relayedBy: "maintainer:ann", origin: "maintainer", text: "Use the shared helper instead of a new parser" }], narrative: { at: ago(4 * minute), by: "supervisor:ab", now: "#98 is being implemented; #101 waits for its verifier", stuck: "nothing is stuck", needs: "nothing", watch: null },
       outbox: [
         { at: ago(4 * minute), by: "supervisor:ab", now: "#98 is being implemented; #101 waits for its verifier", stuck: "nothing is stuck", needs: "nothing", watch: null },
         { at: ago(52 * minute), by: "supervisor:ab", now: "#98 started on the shared parser", stuck: "#87 used all its turns", needs: "answer the retry or hold card for #87", watch: null },
       ],
       watch: { at: null, digest: null, facts: [{ key: "idle:issue-87", kind: "idle", issue: 87, pr: null, text: "#87 has been Working for 3 h with nothing running on it", since: ago(3 * 60 * minute) }] }, models: [],
     },
-    pauses: [], overrides: [], openDecisions: 0, counts: { runs: 1, waits: inboxItems(inbox).length },
+    pauses: [], overrides: [], openDecisions: 0, counts: { runs: 3, waits: inboxItems(inbox).length },
   }),
   "apm.inbox": inbox,
   // The sidebar's states: loading sends nothing, quiet has only zeros, error has a failed engine.
@@ -341,13 +341,16 @@ const apmEvents = {
     ],
     runs: [{
       run: "r1", role: "implementer", phase: "implement", ref: { issue: 70, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
-      times: { admitted: ago(5 * minute), updated: ago(5_000) }, note: null, agentId: "a1", result: null, delivery: null, routed: null,
+      times: { admitted: ago(5 * minute), updated: ago(5_000) }, note: null, agentId: "a1", title: "Board: show merge queue rows", slot: true, result: null, delivery: null, routed: null,
     }, {
       run: "r2", role: "verifier", phase: "verify", ref: { issue: 68, pr: 65 }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
-      times: { admitted: ago(2 * minute), updated: ago(4_000) }, note: null, agentId: "a2", result: null, delivery: null, routed: null,
+      times: { admitted: ago(2 * minute), updated: ago(4_000) }, note: null, agentId: "a2", title: "Board: show merge queue rows", slot: true, result: null, delivery: null, routed: null,
     }, {
       run: "r3", role: "implementer", phase: "implement", ref: { issue: 71, pr: null }, state: "waiting", attempt: 1, provider: "claude", model: "opus", startedBy: { kind: "engine" },
-      times: { admitted: ago(9 * minute), updated: ago(9_000) }, note: "waiting for claude quota", agentId: null, result: null, delivery: null, denials: [{ shape: "git fetch", rule: "policy:read-only/no-git" }], routed: null,
+      times: { admitted: ago(9 * minute), updated: ago(9_000) }, note: "waiting for claude quota", agentId: null, title: "Docs: clarify reviewer access", slot: false, result: null, delivery: null, denials: [{ shape: "git fetch", rule: "policy:read-only/no-git" }], routed: null,
+    }, {
+      run: "r4", role: "verifier", phase: "verify", ref: { issue: 60, pr: 61 }, state: "published", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
+      times: { admitted: ago(3 * 3600_000), started: ago(3 * 3600_000), updated: ago(2 * 3600_000) }, note: null, agentId: "a4", title: "Board: keep the card moved after Approve", slot: false, result: null, delivery: null, routed: null,
     }],
   }),
   // One paused piece of work (the Blocked card 47): its card shows who paused it and why, with Resume.
