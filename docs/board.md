@@ -134,7 +134,7 @@ Survey of button-click flows:
 | Runtime Release / +1 h | Yes | Release removes the entry; +1 h sets a known expiry. |
 | Issue move, unblock, Start, Manual, PR Approve / Accept / comment / Revise | Already | `client/applied.ts`. |
 | Supervisor mode | Already | A local pending value in the Engine header. |
-| Run sheet Retry / Cancel / Move to another model | No | The engine decides the next run state, and the sheet closes on success. |
+| Task brief Retry / Cancel / Move to another model | No | The engine decides the next run state, and the sheet closes on success. |
 | Engine on/off, Retry now, Start supervisor | No | A multi-step change with no single known result; a wrong "off" is worse than waiting. |
 | Work Pause / Resume / Close | No | Close is destructive with a confirm; the engine decides the result of the others. |
 | Requests Discard / Close / Retry / Confirm | No | They start agent or GitHub work whose result (an issue number, a failure) is not known ahead. |

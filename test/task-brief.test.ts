@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { AGENT_COLORS, ROLE_ICON } from "../shared/agents.ts";
+import { lineBriefSchema, type LineBrief } from "../shared/agents-line.ts";
+import type { RunRow } from "../shared/contracts.ts";
+import { briefActions, briefIssue, briefView, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
+
+const T = Date.parse("2026-12-18T10:00:00.000Z");
+const iso = (min: number) => new Date(T + min * 60_000).toISOString();
+const NOW = T + 600 * 60_000;
+
+const run = (id: string, role: string, at: number, over: Record<string, unknown> = {}) => ({
+  kind: "run", at: iso(at), sinceMs: null, round: 1, issue: 7, run: id, role, station: null, provider: "claude", model: "m", attempt: 1, pr: null,
+  queued: iso(at), started: iso(at), ended: null, reported: null, status: null, findings: null, head: null, note: null, quotaWaits: [], permissionWaits: [], ...over,
+});
+const brief = (entries: unknown[], spans: unknown[] = []): LineBrief => lineBriefSchema.parse({
+  issue: 7, entries, durations: { rounds: [], maintainerWait: { totalMs: 0, spans } }, range: { from: "2026-12-10", to: "2026-12-18" }, truncated: false,
+});
+const nodes = (rows: BriefRow[]) => rows.flatMap((r) => (r.kind === "node" ? [r] : []));
+
+const row = (state: string, over: Partial<RunRow> = {}): RunRow => ({
+  run: "r2", role: "implementer", ref: { issue: 7, pr: null }, state, attempt: 1, provider: "claude", model: null, startedBy: null, times: {}, note: null,
+  agentId: "agent-1", result: null, delivery: null, routed: null, ...over,
+} as RunRow);
+
+const ended = brief([
+  run("r1", "planner", 0, { status: "planned" }),
+  run("r2", "implementer", 10, { sinceMs: 600_000, status: "awaiting-approval" }),
+  run("r3", "reviewer", 30, { sinceMs: 1_200_000, status: "reviewed", findings: 2 }),
+  { kind: "handback", at: iso(31), sinceMs: 60_000, round: 2, issue: 7, text: "findings back to implement" },
+  run("r4", "implementer", 40, { round: 2, sinceMs: 540_000, quotaWaits: [{ from: iso(40), to: iso(100), pool: "agy", ms: 3_600_000 }] }),
+  run("r5", "verifier", 120, { round: 2, status: "fail", permissionWaits: [{ from: iso(121), to: iso(126), request: "q", subject: "gh pr", decision: "allow", answer: null, by: "maintainer", waitMs: 300_000 }] }),
+  { kind: "merge", at: iso(200), sinceMs: 1000, round: 2, issue: 7, text: "PR 9 merged" },
+], [{ why: "pass", from: iso(130), to: iso(190), ms: 3_600_000 }]);
+
+test("an ended item draws its whole timeline: a node per entry, a round header on each hand-back, fail stamps, waits and gaps", () => {
+  const { rows, selected } = briefView(ended, "r2", NOW);
+  assert.equal(selected, "r2");
+  assert.deepEqual(rows.filter((r) => r.kind === "round"), [{ kind: "round", round: 2 }]);
+  assert.equal(rows.findIndex((r) => r.kind === "round"), 3, "the header sits before the first entry of round 2, the hand-back");
+  const n = nodes(rows);
+  assert.equal(n.length, 7);
+  assert.deepEqual(n.filter((x) => x.fail).map((x) => x.run ?? x.title), ["r3", "r5"], "a reviewer with findings and a verifier fail carry a stamp");
+  assert.deepEqual(n.find((x) => x.run === "r4")!.waits, [{ kind: "quota", text: "Quota wait agy · 1h" }]);
+  assert.deepEqual(n.find((x) => x.run === "r5")!.waits, [{ kind: "permission", text: "Permission wait gh pr · 5m" }]);
+  assert.equal(n[2].since, "20m");
+  assert.equal(n[0].since, null);
+  const gap = rows.find((r) => r.kind === "gap");
+  assert.deepEqual(gap, { kind: "gap", text: "Waited for your approval · 1h" });
+  assert.ok(rows.indexOf(gap!) === rows.length - 2, "the wait sits before the merge");
+});
+
+test("a lane is the role's badge in the provider's color; an unknown role or provider is neutral", () => {
+  const b = brief([run("r1", "reviewer", 0), run("r2", "robot", 1, { provider: "mystery" })]);
+  const [known, unknown] = nodes(briefView(b, null, NOW).rows);
+  assert.deepEqual(known.badge, { color: AGENT_COLORS.claude.reviewer, icon: ROLE_ICON.reviewer, role: "reviewer" });
+  assert.deepEqual(unknown.badge, { color: AGENT_COLORS.other.implementer, icon: null, role: "robot" });
+});
+
+test("the pressed run is selected even when the timeline lacks it (no node marked); with none pressed, the newest run", () => {
+  assert.equal(selectedRun(ended, "r3"), "r3");
+  assert.equal(selectedRun(ended, "gone"), "gone");
+  assert.deepEqual(nodes(briefView(ended, "gone", NOW).rows).filter((x) => x.selected), []);
+  assert.deepEqual(briefActions(row("failed", { run: "gone" }), selectedRun(ended, "gone"), false), { retry: true, handOff: false, cancel: false, open: true });
+  assert.equal(selectedRun(ended, null), "r5");
+  assert.equal(selectedRun(brief([{ kind: "merge", at: iso(0), sinceMs: null, round: 1, issue: 7, text: "x" }]), null), null);
+  assert.deepEqual(nodes(briefView(ended, "r3", NOW).rows).filter((x) => x.selected).map((x) => x.run), ["r3"]);
+});
+
+test("an empty history has no rows; an open maintainer wait ends the timeline", () => {
+  assert.deepEqual(briefView(brief([]), "r1", NOW), { rows: [], selected: "r1" });
+  const open = brief([run("r1", "verifier", 0, { status: "pass" })], [{ why: "pass", from: iso(5), to: null, ms: null }]);
+  assert.match((briefView(open, "r1", NOW).rows.at(-1) as { text: string }).text, /^Waiting for you/);
+});
+
+test("a live run shows its actions; Retry, Hand off and Cancel follow the run's state", () => {
+  assert.deepEqual(briefActions(row("running"), "r2", false), { retry: false, handOff: false, cancel: true, open: true });
+  assert.deepEqual(briefActions(row("suspended"), "r2", false), { retry: false, handOff: true, cancel: true, open: true });
+  assert.deepEqual(briefActions(row("failed"), "r2", undefined), { retry: true, handOff: false, cancel: false, open: true });
+});
+
+test("an ended item has no live actions", () => {
+  assert.deepEqual(briefActions(row("recorded"), "r2", false), { retry: false, handOff: false, cancel: false, open: true });
+});
+
+test("read-only shows no action, and a run that is not the selected one gets none", () => {
+  const none = { retry: false, handOff: false, cancel: false, open: false };
+  assert.deepEqual(briefActions(row("failed"), "r2", true), none);
+  assert.deepEqual(briefActions(row("running"), "r3", false), none, "the row is r2; the brief selects r3");
+  assert.deepEqual(briefActions(null, "r2", false), none);
+});
+
+test("a run with no conversation offers no Open conversation", () => {
+  assert.equal(briefActions(row("running", { agentId: null }), "r2", false).open, false);
+});
+
+test("a run with no issue has no brief to read: the sheet shows the run alone", () => {
+  assert.equal(briefIssue(row("running")), 7);
+  assert.equal(briefIssue(row("running", { ref: null } as Partial<RunRow>)), null);
+  assert.equal(briefIssue(row("running", { ref: { issue: null, pr: null } } as unknown as Partial<RunRow>)), null);
+  assert.equal(briefIssue(null), null);
+});
+
+test("durations read short: seconds, minutes, hours, days", () => {
+  assert.deepEqual([span(45_000), span(12 * 60_000), span(190 * 60_000), span(3_600_000), span(52 * 3_600_000)], ["45s", "12m", "3h 10m", "1h", "2d 4h"]);
+});
