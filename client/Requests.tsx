@@ -59,7 +59,7 @@ export function OpenRequests({ signal }: { signal: { open: number; list: number;
   return null;
 }
 
-// Owns the feed, the sheet, the list and the toasts; the toolbar and the FAB reach them through useRequests().
+// Owns the feed, the sheet, the list and the toasts; the toolbar indicator reaches them through useRequests().
 export function RequestsProvider(p: {
   // repos: every configured repository (the form can file to any); repo: the one the Board shows, which scopes the chip and list and starts the form.
   repos: string[]; repo: string; login: LoginState; openAgent?(agentId: string): void; onFiled(row: RequestRow): void; children: ReactNode;
