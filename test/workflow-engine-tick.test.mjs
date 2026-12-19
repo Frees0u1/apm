@@ -68,11 +68,18 @@ test("backend: the interface is checked; labels, title and agent status mapping"
   assertBackend(memoryBackend());
   const r = { run: "r1", repo: "acme/widgets", role: "verifier", ref: { issue: 12, pr: 144 } };
   assert.deepEqual(runLabels(r), { "apm.repo": "acme/widgets", "apm.role": "verifier", "apm.run": "r1", "apm.issue": "12", "apm.pr": "144" });
-  // The role first: the workspace names the issue.
-  assert.equal(runTitle(r), "Verifier");
-  assert.equal(runTitle({ ...r, role: "implementer" }), "Implementer");
-  assert.equal(runTitle({ ...r, role: "implementer", phase: "revise", attempt: 2 }), "Implementer · revise · attempt 2");
-  assert.equal(runTitle({ role: "planner", ref: { issue: 88 } }), "Planner");
+  // `#<issue>/<role> <title>`: the flat agents list shows the issue, the role and the task.
+  assert.equal(runTitle({ role: "planner", ref: { issue: 88 } }, "Fix X"), "#88/planner Fix X");
+  assert.equal(runTitle(r, "Fix X"), "#12/verifier Fix X");
+  assert.equal(runTitle({ ...r, role: "implementer", phase: "revise", attempt: 2 }, "Fix X"), "#12/implementer Fix X · revise · attempt 2");
+  assert.equal(runTitle({ role: "implementer", ref: { issue: 88 }, attempt: 2 }, "Fix X"), "#88/implementer Fix X · attempt 2");
+  assert.equal(runTitle({ role: "reviewer", ref: { issue: 88, pr: 90 }, review: { slot: 1 } }, "Fix X"), "#88/reviewer 2 Fix X");
+  assert.equal(runTitle({ role: "verifier", ref: { pr: 198 } }, "Release"), "PR #198/verifier Release");
+  assert.equal(runTitle({ role: "setup", ref: {} }, "ignored"), "setup");
+  assert.equal(runTitle({ role: "setup" }), "setup");
+  assert.equal(runTitle({ role: "planner", ref: { issue: 88 } }), "#88/planner");
+  const long = runTitle({ role: "planner", ref: { issue: 88 } }, "x".repeat(200));
+  assert.equal(long, `#88/planner ${"x".repeat(79)}…`);
   assert.equal(workspaceTitle({ issue: 12, pr: 30, title: "Add export" }), "#12 Add export");
   assert.equal(workspaceTitle({ pr: 198, title: "Release 0.7.0" }), "PR #198 Release 0.7.0");
   assert.equal(workspaceTitle(), "");
@@ -237,7 +244,7 @@ test("tick: ready work starts on a free slot, ends with a report, and routing st
   const agent = mem.byRun(run.run);
   assert.equal(agent.labels["apm.issue"], "12");
   assert.equal(agent.spec.idempotencyKey, run.run);
-  assert.equal(agent.spec.title, "Implementer");
+  assert.equal(agent.spec.title, "#12/implementer Fix it");
   // The registry is the only record: the engine writes no agents.md.
   assert.equal(fs.existsSync(path.join(dir, "agents.md")), false);
 
@@ -1226,7 +1233,7 @@ test("a suspended implementer on a provider the profile dropped gives way while 
   assert.equal(b.provider, "agy:gemini", "still pinned to its provider");
   assert.deepEqual(stalledDecisions(dir).map(([k]) => k), ["implementer-handoff"]);
   assert.match(decisions.openDecisions(dir)[0].question, /pinned provider agy:gemini is not in the active profile/);
-  const implementerAgents = () => [...mem.agents.values()].filter((x) => /^Implementer/.test(x.spec?.title ?? "")).length;
+  const implementerAgents = () => [...mem.agents.values()].filter((x) => /^#\d+\/implementer/.test(x.spec?.title ?? "")).length;
   assert.equal(implementerAgents(), 1);
 
   // Switching back lifts the stall: the same agent session takes the turn once its quota returns.
