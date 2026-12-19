@@ -137,10 +137,10 @@ export const GROUPS = [
     controls: [["Close", "Close engine control"], ["Resume engine", "Resume engine", 2], ["Resume without restarting", "Resume without restarting stopped runs"]],
   },
   { view: "Supervisor mode", file: "SupervisorMode.tsx", component: "SupervisorModeSwitch", controls: [["Switch mode", "Supervisor mode "]] },
-  { view: "Run sheet", file: "RunSheet.tsx", component: "RunSheet", sheets: [["Run sheet", "{r ? runTitle(r) : \"Run\"}"]] },
-  { view: "Run sheet", file: "RunSheet.tsx", component: "HandOff", controls: [["Hand off", "Hand off "]] },
+  { view: "Task brief", file: "TaskBrief.tsx", component: "TaskBrief", sheets: [["Task brief", "{r ? runTitle(r) : \"Run\"}"]] },
+  { view: "Task brief", file: "TaskBrief.tsx", component: "HandOff", controls: [["Hand off", "Hand off "]] },
   {
-    view: "Run sheet", file: "RunSheet.tsx", component: "RunButtons",
+    view: "Task brief", file: "TaskBrief.tsx", component: "RunButtons",
     controls: [["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Cancel", "Cancel "]],
   },
   { view: "Merge queue", file: "MergeQueuePanel.tsx", component: "MergeQueuePanel" },

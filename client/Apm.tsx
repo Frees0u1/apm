@@ -1,5 +1,5 @@
-// The APM view (the Status page, docs/design.md section 9). The engine panel is in EnginePanel.tsx, the run sheet in
-// RunSheet.tsx, the side panels in ApmSide.tsx; its configuration page is in ApmSettings.tsx. Every read is a
+// The APM view (the Status page, docs/design.md section 9). The engine panel is in EnginePanel.tsx, the task brief a Runs
+// row opens in TaskBrief.tsx, the side panels in ApmSide.tsx; its configuration page is in ApmSettings.tsx. Every read is a
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { ScrollView, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
@@ -16,7 +16,7 @@ import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
 import { Banner, msg, useUi } from "./kit";
 import { MergeQueuePanel } from "./MergeQueuePanel";
-import { RunSheet } from "./RunSheet";
+import { TaskBrief } from "./TaskBrief";
 import { RunSlotsPanel } from "./RunSlots";
 import { space } from "./tokens";
 import { useRunsPaging } from "./useRunsPaging";
@@ -104,7 +104,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
           </View>
         )}
       </View>
-      <RunSheet repo={p.repo} run={sheet} runtime={runtime.data?.entries ?? null} me={me} a={a} toast={p.toast} openAgent={p.openAgent} onClose={() => setSheet(null)} />
+      <TaskBrief repo={p.repo} run={sheet} runtime={runtime.data?.entries ?? null} me={me} a={a} toast={p.toast} openAgent={p.openAgent} onClose={() => setSheet(null)} />
     </ScrollView>
   );
 }

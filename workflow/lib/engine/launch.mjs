@@ -15,10 +15,10 @@ import { boundHandle, lastTurnRun, UNKNOWN, bindAgent, prepareImplementerTurn, r
 import { isRateLimitError } from "./snapshot.mjs";
 import { engineState } from "./state/index.mjs";
 import { stopAgent } from "./stop.mjs";
+import { isTransportError } from "../../../shared/transport.mjs";
 
 // A connection error says nothing about the start itself: the same start can work a moment later.
-const TRANSIENT_START = /disconnect|timeout|timed out|websocket|ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|socket hang up|transport closed|transport not connected|code 1006/i;
-export const isTransientStartError = (error) => TRANSIENT_START.test(String(error?.message ?? error));
+export const isTransientStartError = isTransportError;
 
 // The one place a start error is handled (launch, createAgent, reconcile). A connection error keeps the run `starting`
 // with its start intent and sets `retryAt`; reconcile retries after the host answered. After `engine.startRetry.count`

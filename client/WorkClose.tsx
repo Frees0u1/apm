@@ -7,7 +7,7 @@ import type { Act } from "./act";
 import { Btn, INPUT_FONT_COMPACT, InlineError, msg, Sheet, useUi } from "./kit";
 import { optical, radius, space, type } from "./tokens";
 
-// The run sheet's controls for the run's issue: Resume when its work is paused, Pause while the run is live, and Close with a reason.
+// The task brief's controls for the run's issue: Resume when its work is paused, Pause while the run is live, and Close with a reason.
 export function RunWorkButtons({ repo, issue, state, runtime, a, toast, onClose }: {
   repo: string; issue: number | null; state: string; runtime: RuntimeEntry[] | null; a: Act; toast: ToastApi; onClose(): void;
 }) {
