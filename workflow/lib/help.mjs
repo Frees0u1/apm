@@ -241,6 +241,8 @@ Work
   engine panel                              the board's status panel as JSON: health, supervisor, preflight, profile,
                                             runtime, what waits on the maintainer, runs, capacity, providers
   engine run <id> [--json]                  one run and its events
+  engine line --brief --issue <n>           the life of one item as one ordered JSON list: its runs with their waits,
+                                            the events between runs, the round of each entry and the time per role
   engine cancel <run> | retry <run> [--by <login>]
                                             cancel a live run (its agent is archived) or queue the next attempt of
                                             a failed, lost, no_report or cancelled run

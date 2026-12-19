@@ -64,6 +64,29 @@ export type LineEvent = z.infer<typeof lineEventSchema>;
 export const lineEventsSchema = z.object({ events: z.array(lineEventSchema), range: lineRangeSchema, truncated: z.boolean() });
 export type LineEvents = z.infer<typeof lineEventsSchema>;
 
+// The brief of one item (`engine line --brief --issue <n>`): its runs and the events between them as one list. Times are
+// ISO strings, durations ms. A run entry has `kind: "run"`; any other entry is an item event with its `text`.
+const waitSpanSchema = z.object({ from: z.string(), to: z.string().nullable() });
+const briefBaseSchema = z.object({ at: z.string(), sinceMs: z.number().nullable(), round: z.number(), issue: z.number() });
+export const briefRunSchema = briefBaseSchema.extend({
+  kind: z.literal("run"), run: z.string(), role: z.string(), station: stationSchema.nullable(), provider: z.string().nullable(), model: z.string().nullable(), attempt: z.number(),
+  pr: z.number().nullable(), queued: z.string(), started: z.string().nullable(), ended: z.string().nullable(), reported: z.string().nullable(),
+  status: z.string().nullable(), findings: z.number().nullable(), head: z.string().nullable(), note: z.string().nullable(),
+  quotaWaits: z.array(waitSpanSchema.extend({ pool: z.string().nullable(), ms: z.number().nullable() })),
+  permissionWaits: z.array(waitSpanSchema.extend({ request: z.string().nullable(), subject: z.string().nullable(), decision: z.string().nullable(), answer: z.string().nullable(), by: z.string().nullable(), waitMs: z.number().nullable() })),
+});
+export const briefEventSchema = briefBaseSchema.extend({ kind: z.string(), text: z.string(), pr: z.number().nullable().optional(), role: z.string().nullable().optional(), run: z.string().nullable().optional(), by: z.string().nullable().optional(), head: z.string().nullable().optional() });
+export const lineBriefSchema = z.object({
+  issue: z.number(),
+  entries: z.array(z.union([briefRunSchema, briefEventSchema])),
+  durations: z.object({
+    rounds: z.array(z.object({ round: z.number(), roles: z.record(z.string(), z.number()), quotaWait: z.number(), permissionWait: z.number() })),
+    maintainerWait: z.object({ totalMs: z.number(), spans: z.array(z.object({ why: z.enum(["pass", "needs-user"]), from: z.string(), to: z.string().nullable(), ms: z.number().nullable() })) }),
+  }),
+  range: lineRangeSchema, truncated: z.boolean(),
+});
+export type LineBrief = z.infer<typeof lineBriefSchema>;
+
 // What the replay track draws for one event: the client builds it from a LineEvent.
 // `kind`, `issue` and `pr` are the engine's, kept so the range sheet can offer the merges of a day.
 export const replayEventSchema = z.object({ at: z.number(), clock: z.string(), what: z.string(), kind: z.string().optional(), issue: z.number().nullable().optional(), pr: z.number().nullable().optional() });

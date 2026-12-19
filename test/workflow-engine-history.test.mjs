@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { handBacks } from "../client/agents-line.ts";
-import { lineAt, lineEvents } from "../workflow/lib/engine/history.mjs";
+import { lineBriefSchema } from "../shared/agents-line.ts";
+import { lineAt, lineBrief, lineEvents } from "../workflow/lib/engine/history.mjs";
 import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { readOnlyState } from "../workflow/lib/engine/state/files.mjs";
 import { memoryState } from "../workflow/lib/engine/state/index.mjs";
@@ -244,6 +245,147 @@ test("engine line: a bad argument is a usage error (exit 2) and prints nothing",
   }
   // A PR that never merged is not a usage error: there is nothing to start after.
   assert.throws(() => cli(dir, "--events", "--since-merge", "99"), (e) => e.usage === true);
+});
+
+// The brief (lineBrief). Issue 21 has the shape of a long item with four rounds: plan, implement, review with 3 findings, implement, verify
+// fail, implement, verify fail, implement, verify pass, approve, merge synced, merge start, merged, a verifier cancelled after.
+function briefHistory() {
+  const state = memoryState();
+  const finding = { file: "a", scenario: "s", suggestion: "x" };
+  walk(state, finish("pl", "planner", 21, null, 0, { status: "planned" }));
+  walk(state, finish("i1", "implementer", 21, 40, 10, { status: "awaiting-approval", head: "a".repeat(40) }));
+  walk(state, finish("r1", "reviewer", 21, 40, 20, { status: "reviewed", findings: [finding, finding, finding] }));
+  walk(state, finish("i2", "implementer", 21, 40, 30, { status: "awaiting-approval" }));
+  walk(state, finish("v1", "verifier", 21, 40, 40, { status: "fail" }));
+  walk(state, finish("i3", "implementer", 21, 40, 50, { status: "awaiting-approval" }));
+  walk(state, finish("v2", "verifier", 21, 40, 60, { status: "fail" }));
+  walk(state, finish("i4", "implementer", 21, 40, 70, { status: "awaiting-approval" }));
+  walk(state, finish("v3", "verifier", 21, 40, 80, { status: "pass" }));
+  state.events.append({ kind: "supervisor.approve", pr: 40, head: "b".repeat(40), by: "sup" }, min(90));
+  state.events.append({ kind: "merge.synced", pr: 40, issue: 21 }, min(92));
+  state.events.append({ kind: "merge.start", pr: 40, issue: 21, head: "b".repeat(40) }, min(94));
+  state.events.append({ kind: "merged", pr: 40, issue: 21, title: "T", sha: "abc" }, min(96));
+  walk(state, { run: "v4", role: "verifier", issue: 21, pr: 40, steps: [["queued", 98], ["starting", 98], ["running", 99], ["cancelled", 100, { note: "PR not open" }]] });
+  // Noise: another item, and the repository-wide allow of a role this item has no live run of.
+  walk(state, finish("x1", "implementer", 22, 41, 0, { status: "awaiting-approval" }));
+  state.events.append({ kind: "supervisor.allow", role: "reviewer", for: "1h", by: "sup" }, min(5));
+  return state;
+}
+
+test("lineBrief: the order, times, rounds and durations of an item shaped like #1107", () => {
+  const brief = lineBrief(briefHistory(), { issue: 21 });
+  assert.deepEqual(lineBriefSchema.parse(brief), brief);
+  assert.deepEqual(brief.entries.map((e) => (e.kind === "run" ? `run:${e.role}` : e.kind)), [
+    "run:planner", "handover", "run:implementer", "handover", "run:reviewer", "handover", "run:implementer", "handover", "run:verifier",
+    "handover", "run:implementer", "handover", "run:verifier", "handover", "run:implementer", "handover", "run:verifier",
+    "supervisor.approve", "merge.synced", "merge.start", "merged", "run:verifier",
+  ]);
+  assert.deepEqual(brief.entries.filter((e) => e.kind === "run").map((e) => e.round), [1, 1, 1, 2, 2, 3, 3, 4, 4, 4]);
+  assert.equal(Math.max(...brief.entries.map((e) => e.round)), 4);
+  const i1 = brief.entries.find((e) => e.run === "i1");
+  assert.deepEqual([i1.queued, i1.started, i1.ended, i1.reported], [iso(min(10)), iso(min(11)), iso(min(15)), iso(min(16))]);
+  assert.deepEqual([i1.status, i1.pr, i1.head, i1.attempt, i1.provider], ["awaiting-approval", 40, "a".repeat(40), 1, "claude"]);
+  assert.equal(brief.entries.find((e) => e.run === "r1").findings, 3);
+  assert.equal(brief.entries.find((e) => e.run === "i1").findings, null);
+  const cancelled = brief.entries.find((e) => e.run === "v4");
+  assert.deepEqual([cancelled.note, cancelled.status, cancelled.reported], ["PR not open", null, null]);
+  assert.equal(brief.entries[0].sinceMs, null);
+  assert.equal(brief.entries[1].sinceMs, min(10) - min(0));
+  assert.equal(brief.entries.find((e) => e.kind === "merged").sinceMs, 2 * 60_000);
+  assert.deepEqual(brief.entries.map((e) => Date.parse(e.at)), brief.entries.map((e) => Date.parse(e.at)).sort((a, b) => a - b));
+  const roles = brief.durations.rounds.map((r) => [r.round, r.roles]);
+  assert.deepEqual(roles, [
+    [1, { planner: 240_000, implementer: 240_000, reviewer: 240_000 }],
+    [2, { implementer: 240_000, verifier: 240_000 }],
+    [3, { implementer: 240_000, verifier: 240_000 }],
+    [4, { implementer: 240_000, verifier: 240_000 + 60_000 }],
+  ]);
+  // The verifier passed at minute 86 and the supervisor approved at 90.
+  assert.deepEqual(brief.durations.maintainerWait, { totalMs: 4 * 60_000, spans: [{ why: "pass", from: iso(min(86)), to: iso(min(90)), ms: 4 * 60_000 }] });
+  assert.equal(brief.truncated, false);
+});
+
+test("lineBrief: a quota wait is on its run and does not count as role time; permission waits are matched by request", () => {
+  const state = history();
+  const wait = lineBrief(state, { issue: 7 }).entries.find((e) => e.run === "i2");
+  assert.deepEqual(wait.quotaWaits, [{ from: iso(min(33)), to: iso(min(50)), pool: "claude", ms: 17 * 60_000 }]);
+  const round = lineBrief(state, { issue: 7 }).durations.rounds.find((r) => r.round === 2);
+  assert.equal(round.quotaWait, 17 * 60_000);
+  assert.equal(round.roles.implementer, 5 * 60_000, "the wait came before it ran");
+  // A run asks twice; the answers are told apart by request.
+  const s = memoryState();
+  walk(s, { run: "ia", role: "implementer", issue: 30, steps: [["queued", 0], ["starting", 0], ["running", 1], ["waiting", 3, { note: "permission: git push" }], ["running", 8], ["waiting", 10, { note: "permission: rm -rf x" }], ["running", 11], ["ended", 20], ["reported", 21, { result: { status: "awaiting-approval" } }]] });
+  s.events.append({ kind: "permission", run: "ia", request: "q1", decision: "ask", subject: "git push" }, min(3));
+  s.events.append({ kind: "permission", run: "ia", request: "q2", decision: "ask", subject: "rm -rf x" }, min(10));
+  s.events.append({ kind: "permission.answer", run: "ia", request: "q2", answer: "deny", by: "bob", waitMs: 60_000 }, min(11));
+  s.events.append({ kind: "permission.answer", run: "ia", request: "q1", answer: "once", by: "alice", waitMs: 300_000 }, min(8));
+  const entry = lineBrief(s, { issue: 30 }).entries.find((e) => e.run === "ia");
+  assert.deepEqual(entry.permissionWaits.map((p) => [p.request, p.subject, p.decision, p.answer, p.by, p.waitMs]), [["q1", "git push", "ask", "once", "alice", 300_000], ["q2", "rm -rf x", "ask", "deny", "bob", 60_000]]);
+  assert.equal(lineBrief(s, { issue: 30 }).durations.rounds[0].permissionWait, 360_000);
+});
+
+test("lineBrief: a needs-user report waits on the maintainer until the next run starts", () => {
+  const s = memoryState();
+  walk(s, finish("ia", "implementer", 31, 50, 0, { status: "needs-user" }));
+  walk(s, finish("ib", "implementer", 31, 50, 40, { status: "awaiting-approval" }));
+  const { durations } = lineBrief(s, { issue: 31 });
+  assert.deepEqual(durations.maintainerWait.spans, [{ why: "needs-user", from: iso(min(6)), to: iso(min(40)), ms: 34 * 60_000 }]);
+  assert.equal(durations.maintainerWait.totalMs, 34 * 60_000);
+});
+
+test("lineBrief: a run that names only a PR, a hold and a supervisor allow belong to the item by the rules", () => {
+  const s = memoryState();
+  walk(s, finish("ic", "implementer", 9, 60, 0, { status: "awaiting-approval" }));
+  walk(s, finish("vp", "verifier", null, 60, 10, { status: "pass" }));
+  s.events.append({ kind: "supervisor.allow", role: "verifier", for: "1h", by: "sup" }, min(12));
+  s.events.append({ kind: "supervisor.allow", role: "planner", for: "1h", by: "sup" }, min(12));
+  s.events.append({ type: "runtime.add", entry: { id: "h1", kind: "hold", issue: 9, reason: "wait" } }, min(30));
+  s.events.append({ type: "runtime.remove", id: "h1", kind: "hold", by: "al" }, min(31));
+  s.events.append({ kind: "supervisor.escalate", key: "k", eventKind: "stall", ref: { pr: 60 }, reason: "busy" }, min(32));
+  s.events.append({ kind: "merged", pr: 60, issue: 9 }, min(40));
+  s.events.append({ kind: "issue.cleaned", issue: 9 }, min(45));
+  const { entries } = lineBrief(s, { issue: 9 });
+  assert.ok(entries.some((e) => e.run === "vp"), "the PR-only run is in");
+  assert.deepEqual(entries.filter((e) => e.kind !== "run" && e.kind !== "handover").map((e) => e.kind), ["supervisor.allow", "hold", "hold.cleared", "supervisor.escalate", "merged"]);
+  assert.equal(entries.find((e) => e.kind === "supervisor.allow").role, "verifier");
+  assert.equal(entries.some((e) => e.kind === "closed"), false, "a merged item has no second end");
+  const closed = memoryState();
+  walk(closed, finish("ic", "implementer", 9, null, 0, { status: "awaiting-approval" }));
+  closed.events.append({ kind: "issue.cleaned", issue: 9 }, min(45));
+  assert.equal(lineBrief(closed, { issue: 9 }).entries.at(-1).kind, "closed");
+  assert.deepEqual(lineBrief(closed, { issue: 99 }).entries, []);
+});
+
+test("lineBrief: queue and merge failure steps come by issue or PR; a pass waits until the queue takes the PR; a clean range is not truncated", () => {
+  const s = memoryState();
+  walk(s, finish("va", "verifier", 12, 70, 0, { status: "pass" }));
+  s.events.append({ kind: "merge.queue.added", pr: 70, issue: 12, head: "c".repeat(40) }, min(20));
+  s.events.append({ kind: "merge.failed", pr: 70, head: "c".repeat(40), failure: "conflict" }, min(21));
+  s.events.append({ kind: "merged", pr: 70, issue: 12 }, min(22));
+  s.events.append({ kind: "merge.done", pr: 70, issue: 12 }, min(23));
+  const brief = lineBrief(s, { issue: 12 });
+  assert.deepEqual(brief.entries.filter((e) => e.kind !== "run").map((e) => e.kind), ["merge.queue.added", "merge.failed", "merged", "merge.done"]);
+  assert.deepEqual(brief.durations.maintainerWait.spans.map((x) => [x.why, x.ms]), [["pass", 14 * 60_000]]);
+  assert.equal(brief.truncated, false);
+  assert.throws(() => lineBrief(s, { issue: 0 }), (e) => e.usage === true);
+});
+
+test("engine line --brief: usage errors, a read that writes nothing, and truncated for a run past retention", (t) => {
+  const dir = fixtureDir(t);
+  for (const args of [["--brief"], ["--brief", "--issue", "x"], ["--brief", "--issue", "7", "--at", iso(min(1))], ["--brief", "--issue", "7", "--since", iso(min(1))], ["--brief", "--issue", "7", "--since-merge", "3"], ["--brief", "--issue", "7", "--events"]]) {
+    assert.throws(() => cli(dir, ...args), (e) => e.usage === true, args.join(" "));
+  }
+  const before = tree(dir);
+  const brief = JSON.parse(cli(dir, "--brief", "--issue", "7").out);
+  assert.deepEqual(lineBriefSchema.parse(brief), brief);
+  assert.equal(brief.entries.some((e) => e.run === "i1"), true);
+  assert.equal(brief.truncated, false);
+  assert.deepEqual(tree(dir), before);
+  // A run record with no `run` events (past retention) falls back to its times and says so.
+  const run = newRun({ run: "old", role: "verifier", issue: 8, provider: "claude", startedBy: { kind: "engine" } }, min(1));
+  fs.writeFileSync(path.join(dir, "runs", "2026-12-10", "old.json"), JSON.stringify({ ...run, state: "ended", times: { ...run.times, started: iso(min(2)), ended: iso(min(3)) } }));
+  fs.writeFileSync(path.join(dir, "runs", "active.json"), JSON.stringify({ i1: "2026-12-10", old: "2026-12-10" }));
+  assert.equal(JSON.parse(cli(dir, "--brief", "--issue", "8").out).truncated, true);
 });
 
 function iso(t) {
