@@ -726,7 +726,7 @@ function Runtime({ repo, entries: serverEntries, error, a }: { repo: string; ent
   );
 }
 
-// The merge queue (workflow/spec/merge.md section 3a): a row per PR with its title, stage icon and step, then the 2 most recent merges. Left out without a record.
+// The merge queue (workflow/spec/merge.md section 3a): a row per PR with its title, stage icon and step, then the merges of the last 15 minutes. Left out without a record.
 function MergeQueuePanel({ repo, inbox: box }: { repo: string; inbox: Inbox | null }) {
   const { c } = useUi();
   const read = useRpc(webhookStatus);
