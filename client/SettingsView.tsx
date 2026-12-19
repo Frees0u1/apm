@@ -1,0 +1,374 @@
+import { useRpc } from "@getpaseo/plugin/client";
+import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Animated, Text, View, type TextInput as NativeTextInput } from "react-native";
+import { boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, checkRepos, listRepos, repoName, requestProviders, settingsSchema, type Settings } from "../shared/contracts";
+import { useFocusReturn } from "./useFocusReturn";
+import { useEnter } from "./motion";
+import { Banner, Btn, GhBanner, INPUT_FONT_COMPACT, InlineError, msg, PickRow, SettingGroup, SettingRow, Sheet, signedOut, Switch, TABULAR, useUi, Press, Skeleton } from "./kit";
+import { About } from "./About";
+import { GitHubGroup } from "./GitHubFlow";
+import { refusedField } from "./github-flow";
+import { type ConfigData } from "./login";
+import { enterChoice, matchesRepo } from "./format";
+import { ApmLockup } from "./brand";
+import { LiveUpdatesFlow, LiveUpdatesRow } from "./LiveUpdates";
+import { optical, radius, space, type } from "./tokens";
+
+/* ---------- Onboarding and Settings ---------- */
+
+// Saves plugin settings after checking every repository is readable with this gh login.
+function useSaveSettings(data: ConfigData) {
+  const check = useRpc(checkRepos);
+  return async (next: Settings) => {
+    const { missing } = await check({ repos: next.repos, ghUser: next.ghUser, ghPath: next.ghPath });
+    if (missing.length) throw new Error(`Repository not found, or you have no access: ${missing.join(", ")}`);
+    await data.save(next);
+  };
+}
+
+// The entrance plays on the first visit of an app session only.
+let onboardingSeen = false;
+
+export function Onboarding({ data, onRetry }: { data: ConfigData; onRetry(): void }) {
+  const { c, compact, reduceMotion } = useUi();
+  const [first] = useState(() => !onboardingSeen);
+  useEffect(() => { onboardingSeen = true; }, []);
+  const enter = useEnter(true, { appear: first, reduceMotion });
+  const toast = useToast();
+  const qc = useQueryClient();
+  const save = useSaveSettings(data);
+  const [repos, setRepos] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const mut = useMutation({
+    mutationFn: (next: Settings) => save(next),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["apm"] }),
+    onError: (e) => setError(msg(e)),
+  });
+  const connect = () => {
+    if (!repos.length) return setError("Choose a repository");
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos });
+    if (!parsed.success) return setError("Use owner/name");
+    setError(null);
+    mut.mutate(parsed.data);
+  };
+  return (
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: compact ? space[7] + space[4] : space[7] + space[7] + space[7], paddingHorizontal: space[4], paddingBottom: space[6] }}>
+      <Animated.View style={[enter.style, { width: "100%", maxWidth: 420, alignSelf: "center", gap: space[4] }]}>
+        <ApmLockup width={168} />
+        <Text accessibilityRole="header" style={{ fontSize: type.heading.fontSize, fontWeight: "600", color: c.foreground }}>Choose a repository</Text>
+        <View style={{ gap: space[2] }}>
+          <RepoField value={repos} invalid={!!error} tall onChange={(r) => { setRepos(r); setError(null); }} />
+          {error ? <InlineError text={error} /> : null}
+        </View>
+        <Btn kind="accent" label={mut.isPending ? "Connecting…" : "Connect"} a11y="Connect repository" full disabled={!data.user || mut.isPending} onPress={connect} />
+        {data.user ? <Identity user={data.user} />
+          : data.error ? <Banner text={data.error} onRetry={onRetry} />
+          : <GhBanner toast={toast} onRetry={onRetry} />}
+      </Animated.View>
+    </ScrollView>
+  );
+}
+
+function Identity({ user }: { user: string }) {
+  const { c } = useUi();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      <View style={{ width: 8, height: 8, borderRadius: radius.control - optical, backgroundColor: c.statusSuccess }} />
+      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Acting as {user} via gh</Text>
+    </View>
+  );
+}
+
+const FIELDS = ["repos", "ghUser", "ghPath"] as const;
+type Field = (typeof FIELDS)[number];
+
+// Settings (docs/design.md 9.1): the host's preferences, saved together. What belongs to one repository lives with it: the
+// checkout in Stats, the run configuration on the APM configuration page.
+export function SettingsView({ data, onRetry, repo, onStats }: { data: ConfigData; onRetry(): void; repo: string; onStats(): void }) {
+  const { c, compact } = useUi();
+  const pad = compact ? space[3] : space[6];
+  // About and the Live updates flow (docs/design.md 2.4.2) replace the form while open; it stays mounted, so a draft survives. Back returns focus to the opener.
+  const [about, setAbout] = useState(false); const [live, setLive] = useState(false);
+  const away = about || live; const remember = useFocusReturn(away);
+  return (
+    <View style={{ flex: 1 }}>
+      {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} /></View> : null}
+      {live ? <View style={{ flex: 1 }}><LiveUpdatesFlow data={data} pad={pad} onBack={() => setLive(false)} /></View> : null}
+      <View style={{ flex: away ? 0 : 1, display: away ? "none" : "flex" }}>
+      <View style={{ width: "100%", maxWidth: 760 + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+          <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>Settings</Text>
+          <Btn kind="quiet" icon="Info" label="About" a11y="Open About" onPress={() => { remember(); setAbout(true); }} />
+        </View>
+      </View>
+      <View style={{ flex: 1 }}><BoardSettings data={data} onRetry={onRetry} pad={pad} onLive={() => { remember(); setLive(true); }} /></View>
+      </View>
+    </View>
+  );
+}
+
+// Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
+// Save is off until something differs from what is saved; it shows Saving, then Saved, and the pane stays open.
+function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRetry(): void; pad: number; onLive(): void }) {
+  const { c } = useUi();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const save = useSaveSettings(data);
+  const [ghUser, setGhUser] = useState(data.settings.ghUser);
+  const [ghPath, setGhPath] = useState(data.settings.ghPath);
+  const [repos, setRepos] = useState(data.settings.repos);
+  const [requests, setRequests] = useState(data.settings.requests);
+  // Only Notifications of the webhook keys: the rest belong to the Live updates flow, which saves them on its own.
+  const [notify, setNotify] = useState(data.settings.webhook.notify);
+  const [sidebar, setSidebar] = useState(data.settings.sidebar);
+  // Bumped by Discard: the text fields are uncontrolled, so a new key shows the saved values again.
+  const [gen, setGen] = useState(0);
+  const [errors, setErrors] = useState<Partial<Record<Field | "other", string>>>({});
+  const webhook = { ...data.settings.webhook, notify };
+  const draft = { repos, ghUser, ghPath, requests, webhook, sidebar };
+  const dirty = boardSettingsDirty(data.settings, draft);
+  const mut = useMutation({
+    mutationFn: save,
+    onSuccess: async (_, saved) => {
+      // Saving normalizes (trimmed webhook text, no duplicate repositories): show what was stored, so the form is clean
+      // again and Save reads Saved.
+      setGhUser(saved.ghUser);
+      setGhPath(saved.ghPath);
+      setRepos(saved.repos);
+      setRequests(saved.requests);
+      setNotify(saved.webhook.notify);
+      setSidebar(saved.sidebar);
+      setGen((g) => g + 1);
+      // A new repository must not show the old one's cards while it loads: reset boards to their loading state.
+      if (saved.repos.join() !== data.settings.repos.join()) {
+        await Promise.all(["issues", "prs", "summary", "workflows", "stats"].map((k) => qc.resetQueries({ queryKey: ["apm", k] })));
+      }
+      await qc.invalidateQueries({ queryKey: ["apm"] });
+      toast.show("Settings saved", { variant: "success" });
+    },
+    // A refused repository is the account's or gh path's fault when either changed: the error shows beside that choice (draft kept).
+    onError: (e) => setErrors(msg(e).includes("Repository not found") ? { [refusedField(data.settings, { ghUser, ghPath })]: msg(e) } : { other: msg(e) }),
+  });
+  const saved = mut.isSuccess && !dirty;
+  const submit = () => {
+    // The live settings are the base, so a checkout path Stats saved meanwhile is kept, not written back as it was.
+    // A removed repository leaves no checkout path behind.
+    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, sidebar, statsCheckouts: keepCheckouts(data.settings.statsCheckouts, repos) });
+    if (!parsed.success) {
+      const next: typeof errors = {};
+      for (const i of parsed.error.issues) next[FIELDS.find((f) => f === i.path[0]) ?? "other"] ??= i.message;
+      return setErrors(next);
+    }
+    if (!parsed.data.repos.length) return setErrors({ repos: "Choose at least one repository" });
+    setErrors({});
+    mut.mutate(parsed.data);
+  };
+  const discard = () => {
+    setGhUser(data.settings.ghUser);
+    setGhPath(data.settings.ghPath);
+    setRepos(data.settings.repos);
+    setRequests(data.settings.requests);
+    setNotify(data.settings.webhook.notify);
+    setSidebar(data.settings.sidebar);
+    setErrors({});
+    setGen((g) => g + 1);
+    mut.reset();
+  };
+  return (
+    <View style={{ flex: 1 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
+        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
+          {data.error ? <Banner text={data.error} onRetry={onRetry} /> : null}
+          <SettingGroup title="Repositories">
+            <SettingRow label="Repositories" error={errors.repos}>
+              <RepoField value={repos} invalid={!!errors.repos} onChange={setRepos} />
+            </SettingRow>
+          </SettingGroup>
+          <SettingGroup title="Sidebar">
+            <SettingRow label="Rich sidebar" inline>
+              <Switch label="Rich sidebar" value={sidebar === "rich"} onValueChange={(v) => setSidebar(v ? "rich" : "lite")} />
+            </SettingRow>
+          </SettingGroup>
+          <SettingGroup title="Live updates">
+            <LiveUpdatesRow webhook={data.settings.webhook} onOpen={onLive} />
+          </SettingGroup>
+          <SettingGroup title="Notifications">
+            <SettingRow label="Notifications" inline note={data.settings.webhook.enabled ? null : <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>Needs live updates</Text>}>
+              <Switch label="Notifications" value={notify} onValueChange={setNotify} />
+            </SettingRow>
+          </SettingGroup>
+          <RequestSettings value={requests} onChange={setRequests} />
+          <GitHubGroup data={data} ghUser={ghUser} ghPath={ghPath} gen={gen} errors={errors}
+            onUser={(v) => { setGhUser(v); setErrors((e) => ({ ...e, ghUser: undefined })); }}
+            onPath={(v) => { setGhPath(v); setErrors((e) => ({ ...e, ghPath: undefined })); }} onRetry={onRetry} />
+        </View>
+      </ScrollView>
+      <View style={{ borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: pad, paddingVertical: space[3] }}>
+        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          <View style={{ flex: 1, minWidth: 0 }}>{errors.other ? <InlineError text={errors.other} /> : null}</View>
+          <Btn kind="quiet" label="Discard" a11y="Discard the changes" disabled={!dirty || mut.isPending} onPress={discard} />
+          <Btn kind="accent" label={mut.isPending ? "Saving" : saved ? "Saved" : "Save"} icon={mut.isPending ? undefined : saved ? "Check" : undefined} a11y="Save settings" disabled={!dirty || mut.isPending} onPress={submit} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+// New request (docs/design.md 6.9): which agent drafts issues on this host, and with which model.
+function RequestSettings({ value, onChange }: { value: Settings["requests"]; onChange(v: Settings["requests"]): void }) {
+  const { c } = useUi();
+  const list = useRpc(requestProviders);
+  const [picking, setPicking] = useState<"provider" | "model" | null>(null);
+  const q = useQuery({ queryKey: ["apm", "request-providers", value.provider], queryFn: () => list({ provider: value.provider || undefined }) });
+  const providers = q.data?.providers ?? [];
+  const automatic = isAutomatic(value);
+  const shown = value.provider;
+  const label = (id: string) => providers.find((x) => x.id === id)?.label ?? id;
+  const modelLabel = automatic ? "Chosen with the agent" : value.model ? q.data?.models.find((m) => m.id === value.model)?.label ?? value.model : "Provider default";
+  const text = (t: string, muted?: boolean) => <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.body.fontSize, color: muted ? c.foregroundMuted : c.foreground }}>{t}</Text>;
+  return (
+    <>
+      <SettingGroup title="Default drafting agent">
+        <SettingRow label="Agent" error={q.error ? `Couldn't list the host's agents: ${msg(q.error)}` : null}>
+          <Btn kind="secondary" label={automatic ? "Automatic" : q.isLoading ? "…" : label(shown)} iconRight="ChevronDown" a11y="Choose the drafting agent" onPress={() => setPicking("provider")} />
+        </SettingRow>
+        <SettingRow label="Model">
+          <Btn kind="secondary" label={modelLabel} iconRight="ChevronDown" a11y="Choose the drafting model" disabled={automatic} onPress={() => setPicking("model")} />
+        </SettingRow>
+      </SettingGroup>
+      <Sheet title={picking === "model" ? "Model" : "Drafting agent"} open={!!picking} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: space[2] }}>
+        {picking === "provider" ? [
+          // Automatic needs no provider list: it shows even while the list loads or fails.
+          <PickRow key="" label="Automatic" current={automatic} onPress={() => { onChange(draftingChoice(value, { kind: "automatic" })); setPicking(null); }} />,
+          ...providers.map((x) => (
+            <PickRow key={x.id} label={x.label} current={x.id === shown} disabled={!x.available || !x.mode}
+              detail={!x.available ? text("Not available", true) : !x.mode ? text("No restricted mode", true) : null}
+              onPress={() => { onChange(draftingChoice(value, { kind: "provider", provider: x.id })); setPicking(null); }} />
+          )),
+        ] : [
+          <PickRow key="" label="Provider default" current={!value.model} onPress={() => { onChange(draftingChoice(value, { kind: "model", model: "" })); setPicking(null); }} />,
+          ...(q.data?.models ?? []).map((m) => (
+            <PickRow key={m.id} label={m.label} current={m.id === value.model} onPress={() => { onChange(draftingChoice(value, { kind: "model", model: m.id })); setPicking(null); }} />
+          )),
+        ]}
+      </Sheet>
+    </>
+  );
+}
+
+/* ---------- Repository picker: a field that opens a searchable host Modal list ---------- */
+
+function RepoField({ value, invalid, tall, onChange }: { value: string[]; invalid?: boolean; tall?: boolean; onChange(repos: string[]): void }) {
+  const { c, compact, touch } = useUi();
+  const [open, setOpen] = useState(false);
+  const text = value.length === 0 ? "owner/name" : value.length === 1 ? value[0] : `${value.length} repositories`;
+  return (
+    <>
+      <Press accessibilityRole="button" accessibilityLabel={value.length ? `Repositories: ${value.join(", ")}. Change` : "Choose repositories"} onPress={() => setOpen(true)}
+        style={{
+          minHeight: tall || touch ? 44 : 36, paddingHorizontal: space[3],
+          // Full width on the first-run screen; in a settings row it may shrink so a 320px screen never scrolls sideways.
+          ...(tall || compact ? { alignSelf: "stretch" as const } : { width: 240, flexShrink: 1, maxWidth: "100%" as const }),
+          borderRadius: radius.control, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: space[2],
+          borderColor: invalid ? c.statusDanger : c.border, backgroundColor: c.surface0,
+        }}>
+        <Text numberOfLines={1} style={{ flex: 1, fontSize: type.title.fontSize, color: value.length ? c.foreground : c.foregroundMuted }}>{text}</Text>
+        <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+      </Press>
+      <RepoPicker open={open} selected={value} onClose={() => setOpen(false)} onDone={(list) => { setOpen(false); onChange(list); }} />
+    </>
+  );
+}
+
+const PICKER_ROWS = 50;
+const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+// Multi-select. Changes apply only on Done; dismissing the sheet keeps the previous selection.
+function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; selected: string[]; onClose(): void; onDone(repos: string[]): void }) {
+  const { c, compact, touch } = useUi();
+  const toast = useToast();
+  const list = useRpc(listRepos);
+  const q = useQuery({ queryKey: ["apm", "repos"], queryFn: () => list({}), enabled: open, staleTime: 5 * 60_000 });
+  // Uncontrolled like Multiline (see there): `search` only filters the list and never feeds back into the input.
+  const [search, setSearch] = useState("");
+  const [searchKey, setSearchKey] = useState(0); // bumped on close only; while open, clear() keeps focus
+  const searchRef = useRef<NativeTextInput>(null);
+  const [sel, setSel] = useState<string[]>(selected);
+  // Reset only when the sheet opens or closes (adjusted during render).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (open) setSel(selected);
+    else { setSearch(""); setSearchKey((n) => n + 1); }
+  }
+  const typed = search.trim();
+  const repos = q.data?.repos ?? [];
+  const toggle = (name: string) => setSel((s) => (s.includes(name) ? s.filter((x) => x !== name) : [...s, name]));
+  // Repositories typed by hand are not in gh's list; keep them visible while selected.
+  const extra = sel.filter((n) => !repos.some((r) => r.name === n) && matchesRepo(n, typed));
+  const hits = repos.filter((r) => matchesRepo(r.name, typed));
+  const shown = hits.slice(0, PICKER_ROWS);
+  const known = (n: string) => repos.some((r) => sameRepo(r.name, n)) || sel.some((x) => sameRepo(x, n));
+  const manual = typed !== "" && repoName.safeParse(typed).success && !known(typed);
+  const add = (name: string) => {
+    setSel((s) => (s.includes(name) ? s : [...s, name]));
+    setSearch("");
+    searchRef.current?.clear();
+  };
+  const submit = () => {
+    const name = enterChoice([...extra, ...hits.map((r) => r.name)], typed, manual);
+    if (name) add(name);
+  };
+  return (
+    <Sheet title="Choose repositories" open={open} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
+      <View style={{ padding: space[2], gap: space[2] }}>
+        <TextInput key={searchKey} ref={searchRef} defaultValue="" onChangeText={setSearch} onSubmitEditing={submit} placeholder="Search or type owner/name" accessibilityLabel="Search repositories"
+          placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus={!touch} returnKeyType="done"
+          style={{ height: 44, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          <Text aria-live="polite" style={{ flex: 1, fontSize: type.body.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{sel.length} selected</Text>
+          <Btn kind="accent" label="Done" a11y={`Done, ${sel.length} selected`} disabled={!sel.length} onPress={() => onDone(sel)} />
+        </View>
+      </View>
+      {manual ? <PickRow label={`Add ${typed}`} current={false} onPress={() => add(typed)} /> : null}
+      {extra.map((n) => <CheckRow key={n} label={n} checked onPress={() => toggle(n)} />)}
+      {q.isLoading ? (
+        <View style={{ padding: space[4], gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>
+      ) : q.error ? (
+        <View style={{ padding: space[2] }}>
+          {signedOut(q.error) ? <GhBanner toast={toast} /> : <InlineError text="Couldn't load repositories" onRetry={() => void q.refetch()} />}
+        </View>
+      ) : !hits.length && !manual && !extra.length ? (
+        <Text style={{ padding: space[4], textAlign: "center", fontSize: type.body.fontSize, color: c.foregroundMuted }}>{repos.length ? "No matching repositories" : "No repositories"}</Text>
+      ) : shown.map((r) => (
+        <CheckRow key={r.name} label={r.name} checked={sel.includes(r.name)} onPress={() => toggle(r.name)}
+          detail={r.private ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+              <Icon name="Lock" size={12} color={c.foregroundMuted} />
+              <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Private</Text>
+            </View>
+          ) : null} />
+      ))}
+      {hits.length > shown.length ? (
+        <Text style={{ padding: space[4], fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{hits.length - shown.length} more. Type to narrow the list.</Text>
+      ) : null}
+    </Sheet>
+  );
+}
+
+// A toggle row: the box icon's shape (empty or checked) carries the state, not color.
+function CheckRow({ label, checked, onPress, detail }: { label: string; checked: boolean; onPress(): void; detail?: ReactNode }) {
+  const { c, compact } = useUi();
+  return (
+    <Press accessibilityRole="checkbox" aria-checked={checked} accessibilityLabel={label} onPress={onPress}
+      style={{
+        minHeight: compact ? 52 : 44, paddingHorizontal: space[4], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[3],
+      }}>
+      <Icon name={checked ? "SquareCheck" : "Square"} size={18} color={checked ? c.foreground : c.foregroundMuted} />
+      <Text numberOfLines={1} style={{ flex: 1, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground }}>{label}</Text>
+      {detail}
+    </Press>
+  );
+}

@@ -1,6 +1,6 @@
 // Shared, pure PR review placement classifier (zero Node imports).
 // Used by the board server (server/logic.ts, server/board.ts), client live reconciliation (client/format.ts,
-// client/Screen.tsx), engine panel (workflow/lib/engine/panel.mjs), and CLI status (workflow/lib/status.mjs).
+// client/ReviewBoard.tsx), engine panel (workflow/lib/engine/panel.mjs), and CLI status (workflow/lib/status.mjs).
 
 export const REVIEW_STATE = "PendingReview";
 export const BLOCKED_STATE = "Blocked";

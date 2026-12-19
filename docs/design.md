@@ -161,7 +161,7 @@ From the family, `hsl(h, 60%, 50%)` on a light theme or `hsl(h, 50%, 60%)` on a 
 | muted | `foregroundMuted` moved towards `foreground` | | | Muted text in the column, until it reads at 4.5:1 on lane, card, chip and strong |
 | success, warning, danger | the status tokens moved towards `foreground` | | | Check results and errors on a card, until they read at 4.5:1 on card and chip |
 
-Inside a column the tone replaces `surface1`, `surface2`, `border`, `foregroundMuted` and the three status colors, so everything in a card follows it (`ToneScope` in `client/Screen.tsx`); a sheet always draws on the host theme (`Sheet` in `client/kit.tsx`). Text stays `foreground`; `accent`, the drop target (neutral `surface2` with the `accent` outline) and the outline of a just-filed card keep the host's tokens. The state is never told by color alone: the column title and pill name it.
+Inside a column the tone replaces `surface1`, `surface2`, `border`, `foregroundMuted` and the three status colors, so everything in a card follows it (`ToneScope` in `client/Board.tsx`); a sheet always draws on the host theme (`Sheet` in `client/kit.tsx`). Text stays `foreground`; `accent`, the drop target (neutral `surface2` with the `accent` outline) and the outline of a just-filed card keep the host's tokens. The state is never told by color alone: the column title and pill name it.
 
 The prototype (`docs/design/prototype.html`) applies the same math to its tokens, and the Tasks, Reviews, Settings and States PNGs were shot from it; the Figma frames and the New request frames of section 6 (`request-*.png`) predate the colors and are not updated.
 
@@ -1062,7 +1062,7 @@ Status: **accepted** (PR #47) and implemented in the same PR, with the decisions
 
 The ask: group the board by repository, and show for each repository what its APM supervisor is doing, as one number and one current state.
 
-Today, with more than one repository, both boards merge every repository into one set of columns and mark each card with its repository's name (`tagOf`/`refOf` in `client/Screen.tsx`). Nothing on the board says whether anyone is working a repository. The supervisor's state exists only on the host it runs on, in `${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<name>/` (`workflow/lib/state.mjs`).
+Today, with more than one repository, both boards merge every repository into one set of columns and mark each card with its repository's name (`tagOf`/`refOf` in `client/Board.tsx`). Nothing on the board says whether anyone is working a repository. The supervisor's state exists only on the host it runs on, in `${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<name>/` (`workflow/lib/state.mjs`).
 
 Frames (`?view=lanes&board=tasks|reviews`, `&compact=1`, `&shut=1` collapses the second lane, `&drag=1`, `&scrollx=<px>` scrolls the board sideways; `?view=lanes-states` in `prototype.html`):
 
