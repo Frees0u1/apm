@@ -666,3 +666,42 @@ test("the merge pass archives all of its issue's workspaces with no per-tick lim
   assert.ok(out.done);
   assert.deepEqual([...new Set(mem.archivedWorkspaces)].sort(), ["ws-m1", "ws-m2", "ws-m3"]);
 });
+
+test("a workspace whose archive call fails uses no slot on later ticks, and the issue ends clean with every archived id (#1166)", async (t) => {
+  const w = world(t, { gh: { closed: [130, 131] } });
+  const mem = memoryBackend();
+  const failing = new Set(["bad-1", "bad-2", "bad-3"]);
+  const attempts = [];
+  const archive = mem.archiveWorkspace;
+  mem.archiveWorkspace = (id) => {
+    attempts.push(id);
+    if (failing.has(id)) throw new Error("daemon refused");
+    return archive(id);
+  };
+  w.engine.backends = { memory: mem };
+  w.engine.config = { ...w.engine.config, engine: { ...w.engine.config.engine, cleanupArchivesPerTick: 3 } };
+  const wt = w.tree(130);
+  const wt2 = w.tree(131);
+  for (const id of ["bad-1", "bad-2", "bad-3", "ok-4", "ok-5"]) mem.plantWorkspace({ id, directory: path.join(wt, id), projectId: `p-${id}` });
+  mem.plantWorkspace({ id: "ok-131", directory: path.join(wt2, "x"), projectId: "p-131" });
+  const first = await cleanClosedIssues(w.engine, w.snap());
+  assert.equal(first.deferred, 3, "ok-4, ok-5 and issue 131's workspace wait");
+  assert.deepEqual(readEvents(w.dir, { kind: "cleanup.deferred" }).map((e) => [e.archived, e.deferred]), [[0, 3]], "failed calls are not counted as archived");
+  const second = await cleanClosedIssues(w.engine, w.snap());
+  assert.equal(second.deferred, 0);
+  assert.deepEqual(attempts.filter((id) => failing.has(id)).sort(), ["bad-1", "bad-2", "bad-3"], "each failing id is tried once");
+  assert.deepEqual(second.map((x) => x.issue), [130, 131]);
+  assert.deepEqual([...second[0].workspaces].sort(), ["ok-4", "ok-5"]);
+});
+
+test("the ids archived on earlier ticks are part of the issue.cleaned record (#1166)", async (t) => {
+  const w = world(t, { gh: { closed: [140] } });
+  const mem = memoryBackend();
+  w.engine.backends = { memory: mem };
+  w.engine.config = { ...w.engine.config, engine: { ...w.engine.config.engine, cleanupArchivesPerTick: 3 } };
+  const wt = w.tree(140);
+  for (const k of [1, 2, 3, 4, 5]) mem.plantWorkspace({ id: `w${k}`, directory: path.join(wt, `s${k}`), projectId: `p${k}` });
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
+  const out = await cleanClosedIssues(w.engine, w.snap());
+  assert.deepEqual([...out[0].workspaces].sort(), ["w1", "w2", "w3", "w4", "w5"]);
+});
