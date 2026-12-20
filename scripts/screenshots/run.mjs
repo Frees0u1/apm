@@ -30,6 +30,8 @@ const wanted = list(args.sizes, "wide,phone");
 // accessible name contains the text (a row that opens a sheet) and the files get a -open suffix; "a > b" presses a, then b.
 const height = args.height ? Number(args.height) : null;
 const openText = args.open ?? null;
+// --scroll-to Providers,Runtime scrolls to Providers or falls back to Runtime.
+const scrollTargets = list(args["scroll-to"], "");
 // --scenarios loading,login,empty,error,onboarding,signedout renders those states instead of the happy path (files are <scenario>-<view>-...).
 const scenarios = list(args.scenarios, "");
 // The agents view is the Agents tab container (agents-harness.tsx) on fake RPCs, one picture per --states entry (default
@@ -210,6 +212,17 @@ try {
       } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
       for (const text of openText ? openText.split(">") : []) { await page.getByLabel(text.trim()).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       await page.waitForTimeout(600);
+      if (scrollTargets.length) {
+        let found = false;
+        for (const label of scrollTargets) {
+          const target = page.getByText(label, { exact: true }).first();
+          if (!(await target.count())) continue;
+          await target.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+          found = true;
+          break;
+        }
+        if (!found) throw new Error(`No screenshot scroll target in ${view}: ${scrollTargets.join(", ")}`);
+      }
       const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}${reduce ? "-reduce" : ""}.png`);
       await page.screenshot({ path: file });
       console.log(file);

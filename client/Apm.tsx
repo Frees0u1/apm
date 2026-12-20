@@ -11,7 +11,7 @@ import {
 } from "../shared/contracts";
 import { useAct, type Act } from "./act";
 import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
-import { Providers, RecentActivity, Runtime } from "./ApmSide";
+import { RecentActivity, Runtime } from "./ApmSide";
 import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
 import { Banner, msg, useUi } from "./kit";
@@ -42,6 +42,7 @@ export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
     inboxError: !box.data && box.state.status === "error" ? msg(box.state.error) : null,
     runs: runs.data?.runs ?? null, queued: runs.data?.queued ?? null,
     runtime: runtime.data?.entries ?? null,
+    runtimeError: runtime.data?.error ?? null,
   };
 }
 
@@ -117,7 +118,6 @@ function Promoted({ repo, panel }: { repo: string; panel?: Panel | null }) {
 function SidePanels({ repo, status, runtime, a }: { repo: string; status: EngineStatus | null; runtime: { entries: RuntimeEntry[]; error: string | null } | null; a: Act }) {
   return (
     <>
-      <Providers data={status} repo={repo} a={a} />
       <Runtime repo={repo} entries={runtime?.entries ?? null} error={runtime?.error ?? null} a={a} />
       <SupervisorSays narrative={status?.panel?.narrative ?? null} facts={status?.panel?.watch?.facts ?? []} />
       <RecentActivity repo={repo} />

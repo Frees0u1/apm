@@ -61,6 +61,8 @@ The profile layer is required: without an active profile, loading the config fai
 
 With `--apply` it backs the old file up under `…/repos/<owner>/<repo>/backup/`, writes the profile, makes it active, records the entries and creates the runs. It never deletes or edits the old files, nothing reads them after the import, and running it again changes nothing; a different profile of the same name needs `--force`. Before writing anything it checks that the config would be valid with the new profile active. A repository whose facts (`maintainers`, `labels`, ...) live only in `.github/apm.yml` fails that check: the dry run lists it as `blocked:` and `--apply` refuses, until the facts are moved into `.github/apm.example.yml` by PR.
 
+The board shows provider and pool pauses in **For you › Providers**. A pool tile sends its full pool key when it pauses work. Resume uses the active pause key. If the pool has no pause of its own, a provider-wide pause supplies that key.
+
 ### Migration of the state name
 
 The state `PendingPick` is `Ready` (#408), with no compatibility. `apm-flow migrate` does the change once, in the same command as the v1 import above. It does not load the config, because a config that still lists the old state is an error that names this command. It is a dry run unless `--apply`, and a second run changes nothing. It makes these changes, in this order:

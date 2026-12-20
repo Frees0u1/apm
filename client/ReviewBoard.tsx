@@ -19,6 +19,7 @@ import { PrAgents, usePrAgents } from "./Stats";
 import { age, approvalConfirmation, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
 import { MergeQueuePanel } from "./MergeQueuePanel";
+import { ProvidersPanel } from "./ProvidersPanel";
 import { progressDetail, progressParts } from "../shared/progress";
 import { stateFamily } from "./tint";
 import { optical, radius, space, type } from "./tokens";
@@ -93,6 +94,7 @@ export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; op
         </View>
         {body}
         {sources[0] ? <MergeQueuePanel repo={sources[0].repo} inbox={sources[0].inbox} error={sources[0].error} /> : null}
+        {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} /> : null}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
     </AgentsProvider>

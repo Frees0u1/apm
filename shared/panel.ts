@@ -3,6 +3,7 @@
 // No Node imports: the client loads it. The RPC contracts are in contracts.ts.
 import { z } from "zod";
 import { DISPATCH_ROLES, nodeAt, notAKey, validateValue } from "./config-schema.mjs";
+import { poolName } from "./burn-rate.ts";
 
 /* ---------- Shapes ---------- */
 
@@ -146,6 +147,40 @@ export const providerSchema = z.object({
   status: z.object({ available: z.boolean(), kind: z.string().nullable(), detail: z.string().nullable(), pausePercent: z.number().nullable(), resetsAt: z.string().nullable() }).nullable().optional(),
 });
 export type ProviderBlock = z.infer<typeof providerSchema>;
+
+export function providerPauses(providers: ProviderBlock[], runtime: RuntimeEntry[] | null) {
+  const pauses = new Map<string, RuntimeEntry>();
+  for (const entry of runtime ?? providers.flatMap(({ pause }) => pause ? [pause] : [])) {
+    if (entry.kind === "pause" && !entry.expired && entry.provider && !pauses.has(entry.provider)) {
+      pauses.set(entry.provider, entry);
+    }
+  }
+  return pauses;
+}
+
+export function providerTiles(
+  providers: ProviderBlock[],
+  pauseFor: (key: string) => RuntimeEntry | null,
+) {
+  return providers.flatMap((provider) => {
+    const pools = new Set(provider.quota?.windows.map((w) => w.pool ?? "") ?? [""]);
+    if (!pools.size) pools.add("");
+    return [...pools].map((pool) => {
+      const key = poolName(provider.name, pool);
+      const ownPause = pauseFor(key);
+      return {
+        key,
+        block: {
+          ...provider,
+          pause: ownPause ?? (pool ? pauseFor(provider.name) : null),
+          ...(pool || pools.size > 1 ? {
+            quota: provider.quota && { ...provider.quota, windows: provider.quota.windows.filter((w) => (w.pool ?? "") === pool) },
+          } : {}),
+        },
+      };
+    });
+  });
+}
 
 export const promotionSchema = z.object({
   at: z.string(),

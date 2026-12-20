@@ -29,6 +29,7 @@ export type RepoEngineSnapshot = {
   // Jobs waiting in the engine's queue.json, with admission's refusal reasons.
   queued?: QueuedJob[] | null;
   runtime: RuntimeEntry[] | null;
+  runtimeError?: string | null;
 };
 
 // The queued engine jobs of one card: a PR row matches by `pr`, an issue card by `issue`.
