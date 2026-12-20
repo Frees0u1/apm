@@ -138,6 +138,16 @@ function syncPublication(dir, line) {
   syncDir(dir);
 }
 
+function sampleSource(read) {
+  try {
+    return read();
+  } catch (error) {
+    // A source writer can rename or remove a file between listing, stat and read.
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 // Caller holds the writer lock. No source locks may be held while sampling the inventory.
 export function reconcileActivity(dir, line, { rebuild = false } = {}) {
   for (const name of fs.readdirSync(line)) {
@@ -146,8 +156,10 @@ export function reconcileActivity(dir, line, { rebuild = false } = {}) {
   const prior = readActivity(dir);
   if (prior.status === "newer") return "newer";
   const old = rebuild ? null : prior.cache;
-  const files = activityInventory(dir);
-  if (!files) return "unsupported";
+  const inventory = () => sampleSource(() => activityInventory(dir));
+  const files = inventory();
+  if (files === undefined) return "changed";
+  if (files === null) return "unsupported";
   if (old && same(old.meta.files, files)) {
     // The previous writer may have exited after rename, before the directory syncs.
     syncPublication(dir, line);
@@ -162,7 +174,8 @@ export function reconcileActivity(dir, line, { rebuild = false } = {}) {
     const isRun = runPath.test(rel);
     let group = groups.get(rel);
     if (!group || !same(identities.get(rel), file)) {
-      const text = fs.readFileSync(path.join(dir, rel), "utf8");
+      const text = sampleSource(() => fs.readFileSync(path.join(dir, rel), "utf8"));
+      if (text === undefined) return "changed";
       group = isRun ? { path: rel, row: compactRun(text) } : { path: rel, rows: compactEvents(text) };
     }
     (isRun ? runs : events).push(group);
@@ -178,7 +191,7 @@ export function reconcileActivity(dir, line, { rebuild = false } = {}) {
     } finally {
       fs.closeSync(fd);
     }
-    if (!same(files, activityInventory(dir))) return "changed";
+    if (!same(files, inventory())) return "changed";
     fs.renameSync(tmp, path.join(line, FILE));
     syncPublication(dir, line);
     return "published";

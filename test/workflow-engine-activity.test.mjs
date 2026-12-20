@@ -143,6 +143,32 @@ test("a source race and a listing error both preserve the previous publication",
   assert.equal(fs.readFileSync(activity(dir), "utf8"), prior);
 });
 
+for (const [stage, method, source] of [
+  ["initial inventory", "statSync", record],
+  ["source read", "readFileSync", "events.jsonl"],
+  ["final inventory", "statSync", record],
+]) {
+  test(`a source rename during ${stage} defers publication`, (t) => {
+    const dir = temp(t);
+    const file = write(dir, source, source === record ? JSON.stringify(run) : event);
+    assert.equal(updateActivity(dir), "published");
+    const prior = fs.readFileSync(activity(dir), "utf8");
+    const original = fs[method];
+    let visits = 0;
+    const mock = t.mock.method(fs, method, (name, ...args) => {
+      if (name === file && ++visits === (stage === "final inventory" ? 2 : 1)) {
+        fs.renameSync(file, `${file}.moved`);
+      }
+      return original(name, ...args);
+    });
+    assert.equal(updateActivity(dir, { rebuild: true }), "changed");
+    mock.mock.restore();
+    assert.equal(fs.readFileSync(activity(dir), "utf8"), prior);
+    assert.equal(updateActivity(dir), "published");
+    rebuildMatches(dir);
+  });
+}
+
 test("recovery after each publication step matches a clean rebuild", async (t) => {
   for (const first of [true, false]) {
     for (const step of ["empty", "partial", "after-temp", "before-rename", "after-rename", "before-line", "after-line", "before-parent", "after-parent"]) {

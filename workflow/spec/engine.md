@@ -61,7 +61,7 @@ The state directory stays bounded. Once per UTC day the tick (step `retention`, 
 
 Nothing else is pruned (signals, bindings, reviews, checkouts, agent projects). The day of the last prune is kept in `retention.json`; a failed prune is logged by the step, leaves that day unrecorded and is retried on the next tick; it never fails the tick. `engine runs --all`, `decide list --all` and `permissions replay` print `history: <oldest day> to <today>` (from the oldest event, run or decision present), and `--json` keeps its array shape; `--all --json --range` (`engine runs`, `decide list`) returns `{ range: { from, to }, runs }` or `{ range, decisions }` instead, and `permissions replay --json` carries `range`.
 
-The tick acquires `line/writer.lock` before the source locks for daily retention. After pruning, it releases the source locks and updates the projection from the surviving files. A busy lock or a source change during the projection scan leaves the day eligible for retry. On hosts without projection support, the tick still prunes the source.
+The tick acquires `line/writer.lock` before the source locks for daily retention. After pruning, it releases the source locks and updates the projection from the surviving files. A busy lock or a source change during the projection scan leaves the day eligible for retry. On hosts without projection support, the tick still prunes the source. This includes cases where the locking helper fails or times out.
 
 ### Activity projection
 
@@ -71,7 +71,7 @@ The projection keeps one run fact per record path before deduplication. It group
 
 At the end of a normal tick, under `engine.lease`, the engine compares the full inventory. It reads each changed file in full and removes groups for absent files. If the published file is missing, invalid, or older, the engine reads all source files. It preserves a newer format.
 
-Tick update, rebuild, and daily retention share one OS lock. The writer syncs a temporary file, checks the inventory again, and publishes by atomic rename. It then syncs `line/` and the state directory in that order. A failed scan leaves the previous publication available. The next writer removes temporary files left by an interrupted write.
+Tick update, rebuild, and daily retention share one OS lock. The writer syncs a temporary file, checks the inventory again, and publishes by atomic rename. It then syncs `line/` and the state directory in that order. If a source file disappears during the scan, the writer treats it as an inventory change. A failed scan leaves the previous publication available. The next writer removes temporary files left by an interrupted write.
 
 ### Line history
 

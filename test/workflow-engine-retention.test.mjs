@@ -1,7 +1,9 @@
 // Retention: state.prune drops what is older than state.keepDays UTC days from events, runs, closed decisions and logs,
 // over both backends; the tick prunes once a UTC day and a failed prune never fails it.
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -24,6 +26,29 @@ const backends = [
     return { st: filesState(dir, { now: () => NOW }), done: () => fs.rmSync(dir, { recursive: true, force: true }) };
   }],
 ];
+
+for (const [failure, result] of [
+  ["exit", { status: 1 }],
+  ["timeout", { status: null, error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }) }],
+]) {
+  test(`daily retention still prunes after a lock helper failure (${failure})`, (t) => {
+    const { st, done } = backends[1][1]();
+    t.after(done);
+    st.events.append({ kind: "old" }, Date.parse(iso(2)));
+    const spawn = childProcess.spawnSync;
+    const mock = t.mock.method(childProcess, "spawnSync", (command, ...args) =>
+      command === "python3" ? result : spawn(command, ...args));
+    syncBuiltinESMExports();
+    t.after(() => {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    });
+    assert.equal(retention({ state: st, config: { state: { keepDays: 1 } } }, NOW).events, 1);
+    assert.equal(st.doc("retention").get(null).day, "2026-12-14");
+    assert.equal(readActivity(st.dir).status, "invalid");
+    assert.ok(mock.mock.calls.some(({ arguments: args }) => args[0] === "python3"));
+  });
+}
 
 for (const [name, make] of backends) {
   test(`prune (${name}): removes old events, runs and closed decisions, keeps newer and the bound day`, () => {
