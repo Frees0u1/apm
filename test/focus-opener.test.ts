@@ -52,7 +52,8 @@ test("cssEscaper: without a CSS global it does not throw and escapes quotes and 
 });
 
 test("cssEscaper: the host CSS.escape is used when it exists", () => {
-  assert.equal(cssEscaper({ CSS: { escape: (s) => `host:${s}` } })("a"), "host:a");
+  const escape = (s: string) => `host:${s}`;
+  assert.equal(cssEscaper({ CSS: { escape } }), escape);
 });
 
 test("resolveOpener with the fallback escape finds an unmounted opener whose label has a quote", () => {
