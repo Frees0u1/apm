@@ -38,18 +38,17 @@ test("the panel parses a window with and without history", () => {
   assert.deepEqual(w.parse({ ...base, history: [{ at: NOW, usedPercent: 10 }] }).history, [{ at: NOW, usedPercent: 10 }]);
 });
 
-// currentSpeed: the %/min rise over the recent readings, and the red line (docs/design.md 9.2a).
+// currentSpeed: the %/min rise over the recent readings (docs/design.md 9.2a).
 const MIN = 60_000;
 const near = (x: number | null | undefined) => (x == null ? x : Math.round(x * 1e6) / 1e6);
 const hist = (...rows: [number, number][]) => rows.map(([minAgo, usedPercent]) => ({ at: NOW - minAgo * MIN, usedPercent }));
 const speedWin = (usedPercent: number | null, history: { at: number; usedPercent: number }[], resetsAt: string | null = at(2 * H)) => ({ usedPercent, resetsAt, history });
 
-test("currentSpeed: the rise since the oldest reading of the last 15 minutes, in %/min, and the red line", () => {
-  // 10 -> 40 over 10 minutes: 3 %/min. 60% left over 120 minutes: red line 0.5 %/min.
+test("currentSpeed: the rise since the oldest reading of the last 15 minutes, in %/min", () => {
+  // 10 -> 40 over 10 minutes: 3 %/min.
   const s = currentSpeed(speedWin(40, hist([10, 10], [5, 25], [0, 40])), NOW)!;
-  assert.deepEqual(Object.keys(s).sort(), ["perMinute", "redline"]);
+  assert.deepEqual(Object.keys(s), ["perMinute"]);
   assert.equal(near(s.perMinute), 3);
-  assert.equal(near(s.redline), 0.5);
   // The 15 minutes count back from the newest reading: a reading 20 minutes before it is outside the span.
   const span = currentSpeed(speedWin(40, hist([20, 0], [10, 20], [0, 40])), NOW)!;
   assert.equal(near(span.perMinute), 2);
@@ -67,7 +66,7 @@ test("currentSpeed: idle is 0; too few readings or a stale newest reading is nul
   assert.equal(idle.perMinute, 0);
   assert.equal(currentSpeed(speedWin(40, hist([0, 40])), NOW), null);
   assert.equal(currentSpeed(speedWin(40, []), NOW), null);
-  assert.equal(currentSpeed({ usedPercent: 40, resetsAt: at(H) }, NOW), null);
+  assert.equal(currentSpeed({}, NOW), null);
   assert.equal(currentSpeed(speedWin(40, hist([41, 10], [21, 40])), NOW), null, "newest reading over 20 minutes old");
   assert.notEqual(currentSpeed(speedWin(40, hist([40, 10], [20, 40])), NOW), null, "20 minutes is still fresh");
 });
@@ -85,13 +84,12 @@ test("currentSpeed: only readings after the last drop count; the speed is never 
   assert.equal(currentSpeed(speedWin(2, hist([10, 90], [0, 2])), NOW), null, "a drop leaves one reading: no speed");
 });
 
-test("currentSpeed: the red line needs a reset time in the future; a full window has red line 0", () => {
+test("currentSpeed: the speed does not depend on the reset time or the used percent", () => {
   for (const resetsAt of [null, "not a time", at(-MIN), at(0)]) {
     const s = currentSpeed(speedWin(40, hist([10, 10], [0, 40]), resetsAt), NOW)!;
-    assert.deepEqual([near(s.perMinute), s.redline], [3, null]);
+    assert.equal(near(s.perMinute), 3);
   }
-  assert.equal(currentSpeed(speedWin(null, hist([10, 10], [0, 40])), NOW)!.redline, null);
-  assert.equal(currentSpeed(speedWin(100, hist([10, 90], [0, 100])), NOW)!.redline, 0);
+  assert.equal(near(currentSpeed(speedWin(null, hist([10, 10], [0, 40])), NOW)!.perMinute), 3);
 });
 
 test("speedHeat: 0 at 5 h or more, 1 at 1 h, 2 at 15 min or less, steady between", () => {
@@ -161,12 +159,9 @@ test("providerSpeeds: the session window per allowed provider; a provider with n
   assert.equal(speedText(0.826), "0.83");
   assert.equal(speedText(1.64), "1.6");
   assert.equal(speedText(12.4), "12");
-  // a small positive red line never reads "0.00": 99% used with 4 h to reset is 1/240 %/min
+  // a small positive speed never reads "0.00"
   assert.equal(speedText(1 / 240), "<0.01");
   assert.equal(speedText(0.01), "0.01");
-  const nearlyFull = currentSpeed(speedWin(99, hist([10, 98], [0, 99]), at(4 * H)), NOW)!;
-  assert.equal(speedText(nearlyFull.redline!), "<0.01");
-  assert.match(speedLabel({ provider: "claude", window: "Session", usedPercent: 99, speed: nearlyFull }), /red line 0\.25 percent per hour/);
 });
 
 test("perHour and speedHourText: the one %/min to %/h conversion; 5 h and 1 h speeds are 20 and 100 %/h", () => {
@@ -204,21 +199,15 @@ test("windowSpeed: a speed early in the window counts; no window is null", () =>
   assert.equal(windowSpeed("claude", [], NOW), null);
 });
 
-test("speedLabel: the speed and the red line in percent per hour, and the used percent; no projection, no multiple, no NaN", () => {
+test("speedLabel: the speed in percent per hour and the used percent; no red line, no projection, no multiple, no NaN", () => {
   const w = (usedPercent: number | null, history: { at: number; usedPercent: number }[], resetsAt: string | null = at(2 * H)) => ({ id: "five_hour", name: "Session", usedPercent, resetsAt, history });
   const busy = windowSpeed("claude", [w(40, hist([10, 10], [0, 40]))], NOW)!;
-  assert.equal(speedLabel(busy), "claude Session: 180 percent per hour, red line 30 percent per hour; 40% used");
+  assert.equal(speedLabel(busy), "claude Session: 180 percent per hour; 40% used");
   const none = windowSpeed("agy", [w(40, hist([0, 40]))], NOW)!;
   assert.equal(speedLabel(none), "agy Session: no speed yet; 40% used");
   // Unknown usage with a recent history: no "0% used".
   const unknown = windowSpeed("claude", [w(null, hist([10, 10], [0, 40]))], NOW)!;
   assert.match(speedLabel(unknown), /percent per hour; usage unknown$/);
   assert.doesNotMatch(speedLabel(unknown), /0% used/);
-  // No red line (reset unknown): no red line text.
-  const noLine = windowSpeed("claude", [w(40, hist([10, 10], [0, 40]), null)], NOW)!;
-  assert.doesNotMatch(speedLabel(noLine), /red line/);
-  // A spent window has a red line of 0.
-  const spent = windowSpeed("claude", [w(100, hist([10, 90], [0, 100]), at(H))], NOW)!;
-  assert.match(speedLabel(spent), /red line 0 percent per hour; 100% used$/);
-  for (const r of [busy, none, unknown, noLine, spent]) assert.doesNotMatch(speedLabel(r), /NaN|Infinity|projected|×|per minute/);
+  for (const r of [busy, none, unknown]) assert.doesNotMatch(speedLabel(r), /NaN|Infinity|projected|×|per minute|red line/);
 });

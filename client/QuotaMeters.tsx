@@ -1,6 +1,6 @@
 // A provider's quota and speed in the Providers block (docs/design.md 9.3.4): two rings of one size side by side without
 // frames, per agy pool: the fuel-gauge dial (weekly ring outside, session ring inside, each filled by what is left; the Fable
-// row under it) and the speed gauge (the pool's session window against its red line). Static: the figures only change with a
+// row under it) and the speed gauge (the pool's session speed on a ring with 5 h and 1 h marks). Static: the figures only change with a
 // new report, so nothing animates.
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
@@ -9,9 +9,9 @@ import { heatColor, mutedOn } from "./tint";
 import { space, type } from "./tokens";
 import { speedHeat, speedHourText, speedLabel, windowSpeed } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
-import { DIAL_SIZE, dialCentre, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
+import { DIAL_SIZE, gaugePosition, dialCentre, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
 
-const METER_WIDTH = 76; // wide enough for "↻ 4d 23h" and "line 0.18" under a 64 px ring; two pairs fit a phone's width
+const METER_WIDTH = 76; // wide enough for "↻ 4d 23h" under a 64 px ring; two pairs fit a phone's width
 
 const FABLE_METER_WIDTH = 108; // a dial with a Fable row is wider, so "fable: 100% left" fits on one line
 
@@ -49,7 +49,7 @@ export function QuotaMeters({ provider, now }: { provider: ProviderBlock; now: n
         return (
           <View key={d.key} style={{ flexDirection: "row", gap: space[1] }}>
             {face(dialLabel(provider.name, d, now), dialSvg(d, colors), low == null ? "–" : `${Math.round(low)}%`, worst, d.label ?? "left", reset ? `↻ ${reset}` : null, fable)}
-            {row ? face(speedLabel(row), speedGaugeSvg(heat, hot, colors.track, c.foregroundMuted), s ? speedHourText(s.perMinute) : "–", hotText, s ? "%/h" : "no speed", s?.redline != null ? `line ${speedHourText(s.redline)}` : null) : null}
+            {row ? face(speedLabel(row), speedGaugeSvg(s ? gaugePosition(s.perMinute) : null, hot, colors.track, c.foregroundMuted), s ? speedHourText(s.perMinute) : "–", hotText, s ? "%/h" : "no speed", null) : null}
           </View>
         );
       })}

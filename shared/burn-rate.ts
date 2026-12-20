@@ -23,11 +23,10 @@ export const FALLBACK_MS = 35 * MINUTE; // with none there (Antigravity reports 
 export const STALE_MS = 20 * MINUTE; // a newest reading older than this gives no speed
 
 export type UsageSample = { at: number; usedPercent: number };
-// perMinute: percent of the window used per minute; redline: the percent per minute that just uses the window up at its reset
-// (null when the reset is unknown or past). The colour never reads the red line.
-export type CurrentSpeed = { perMinute: number; redline: number | null };
+// perMinute: percent of the window used per minute.
+export type CurrentSpeed = { perMinute: number };
 
-export function currentSpeed(w: { usedPercent: number | null; resetsAt: string | null; history?: UsageSample[] }, now: number): CurrentSpeed | null {
+export function currentSpeed(w: { history?: UsageSample[] }, now: number): CurrentSpeed | null {
   // Only the readings after the last drop (a reset) count.
   let samples = [...(w.history ?? [])].sort((a, b) => a.at - b.at);
   for (let i = samples.length - 1; i > 0; i--) {
@@ -38,10 +37,7 @@ export function currentSpeed(w: { usedPercent: number | null; resetsAt: string |
   const before = samples.slice(0, -1);
   const base = before.find((s) => s.at >= newest.at - SPEED_SPAN_MS) ?? before.filter((s) => s.at >= newest.at - FALLBACK_MS).pop();
   if (!base) return null;
-  const perMinute = Math.max(0, (newest.usedPercent - base.usedPercent) / ((newest.at - base.at) / MINUTE));
-  const reset = w.resetsAt == null ? NaN : Date.parse(w.resetsAt);
-  if (w.usedPercent == null || !(reset > now)) return { perMinute, redline: null };
-  return { perMinute, redline: Math.max(0, 100 - w.usedPercent) / ((reset - now) / MINUTE) };
+  return { perMinute: Math.max(0, (newest.usedPercent - base.usedPercent) / ((newest.at - base.at) / MINUTE)) };
 }
 
 // The colour position of a speed, from how long a full 100% window would last at it (100 / speed): 0 (green) at 5 h or more,
@@ -85,18 +81,17 @@ export function windowSpeed(provider: string, windows: QuotaWindow[], now: numbe
   return { provider, window: w.name, usedPercent: w.usedPercent, speed: currentSpeed(w, now) };
 }
 // The speed in words: "0.52", "1.6", "12" (percent of the window per minute).
-// A positive value under 0.01 reads "<0.01", never "0.00" (a red line of 0 reads "0").
+// A positive value under 0.01 reads "<0.01", never "0.00".
 export const speedText = (perMinute: number): string => (perMinute <= 0 ? "0" : perMinute < 0.01 ? "<0.01" : perMinute >= 10 ? `${Math.round(perMinute)}` : perMinute >= 1 ? perMinute.toFixed(1) : perMinute.toFixed(2));
 // The one place %/min becomes %/h. Data, sampling and the colour stay in %/min; only the board's display calls this.
 export const perHour = (perMinute: number): number => perMinute * 60;
 // The same words for a speed shown in percent per hour: "31", "3.1", "0.52".
 export const speedHourText = (perMinute: number): string => speedText(perHour(perMinute));
-// The accessible name of a provider's speed. It holds every visible number (the speed, the red line) and keeps what the
-// visible text leaves out: the used percent. A figure that is unknown is left out or said so, never made up.
+// The accessible name of a provider's speed. It holds the visible speed and keeps what the visible text leaves out: the
+// used percent. A figure that is unknown is left out or said so, never made up.
 export function speedLabel(r: ProviderSpeed): string {
   const used = r.usedPercent == null ? "usage unknown" : `${Math.round(r.usedPercent)}% used`;
   const s = r.speed;
   if (!s) return `${r.provider} ${r.window}: no speed yet; ${used}`;
-  const redline = s.redline == null ? "" : `, red line ${speedHourText(s.redline)} percent per hour`;
-  return `${r.provider} ${r.window}: ${speedHourText(s.perMinute)} percent per hour${redline}; ${used}`;
+  return `${r.provider} ${r.window}: ${speedHourText(s.perMinute)} percent per hour; ${used}`;
 }
