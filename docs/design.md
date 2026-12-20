@@ -1593,7 +1593,7 @@ Reference screenshots: [wide](design/brief-wide.png) and [phone](design/brief-ph
 
 ### 10.12 Activity projection (issue #1167)
 
-Status: slice (a), the linear fold, is **built** (PR #1178). Slice (b), the projection, is **not designed yet**: [#1206](https://github.com/Frees0u1/apm/issues/1206) designs and builds it (10.12.2). The board RPCs, `LineData` and `ReplayEvent` do not change. No view changes.
+Status: PR #1178 built the linear fold (a). Section 10.12.2 specifies a single writer for the projection (b). Issues #1272–#1274 cover the build. The board RPCs, `LineData` and `ReplayEvent` do not change. No view changes.
 
 **Problem.** Each read of the line folds all of `runs/` and `events/` again. The engine writes more of both every day, so each read gets slower. On 2026-12-19 after 02:30Z, `apm.line.*` took 10 to 30 s and often timed out.
 
@@ -1636,14 +1636,83 @@ Two costs must go:
 
 #### 10.12.2 The projection (slice (b), #1206)
 
-The first draft of the projection design (the file layout, the write path, the rebuild rules and the readers, at commit 804718fd of PR #1178) got 14 reviewer findings. Most of them come from its write model: each process writes the projection at the time of its own write, before the source. The maintainer moved the projection design to [#1206](https://github.com/Frees0u1/apm/issues/1206) (decision C on PR #1178). #1206 chooses the write model, answers the 14 findings and then builds the projection. These parts of the first draft stay valid input for #1206:
+**One writer at a time.** At the end of a tick under `engine.lease`, the engine updates the projection from the files that exist. It checks run records independently of events. A process can stop between the record and the event, and some patches produce no event. Source writers need no projection hooks. The cache can lag until the next successful tick, indefinitely if ticks stop. During that interval a mismatch sends the reader to the source.
+
+**Contracts**
 
 - **Stats.** A projection holds run facts, not totals for each day, because a PR's delivery numbers need all of its runs, which can span days.
 - **Reads stay read-only.** A reader never writes. Without a valid projection it folds the source with the linear fold above.
 - **The board (contract for #1169).** `apm.line.at` and `apm.line.events` keep their schemas (`shared/agents-line.ts`). The board server folds the projection in its own process, and after each tick that changed it, it sends `apm.line.changed { repo, at }`. The Agents tab reads on that push and does not poll.
 
+##### Files and update
+
+Use one replaceable file, `line/activity.json`, under the state directory. It contains `{meta: {v: 1, files}, runs, events, checksum}`. The checksum covers the UTF-8 JSON of the other three fields in that order (SHA-256). One rename publishes the facts and their watermark together. Each update rewrites this compact file, but parses only changed source files.
+
+- `files` is the ordered source inventory. Each entry holds a relative path and decimal strings for device, inode, size in bytes, mtime and ctime in nanoseconds. Include every event day, even an empty one, and every record path in `runsStore.peek` order. Include the two legacy event paths when present, and top-level and claimed legacy run files. Exclude the active index. Use this check on local filesystems with reliable file identities, atomic record replacement and append-only event files. If identity or change detection is unreliable, use the source.
+- `runs` holds one compact row per record path before deduplication. Keep the version, run ID, role, phase, profile, ref, provider, model, attempt, state, times, note, backend agent ID, result status, head and finding count. Preserve missing values. Apply the same duplicate rule as `state/files.mjs:90–102` before filtering for version 2. Keep source order for history and use `byAdmitted` for stats (`state/common.mjs:168`).
+- `events` groups rows by source path in file order. Keep the fields used by all three history functions, including move notes, quota reconciliation, permissions, holds, supervisor actions, merge steps and issue closure or cleanup. Keep a digest of each original line before field selection. As in `store.mjs:292–321`, skip invalid lines, remove exact duplicates across the ordered input and sort stably by parsed time. Do this at read time so removal of one file can expose a duplicate in another. Keep distinct lines with identical projected fields.
+
+Compare the entire inventory on each tick. Reuse rows only for unchanged files. Replace all rows of each new or changed file, even for yesterday or an incomplete last line. Drop absent paths. This makes file size a separate watermark for each day without a cursor into a torn line. Repeat the inventory after reading and before publication. Discard the candidate on a race or I/O error and retry on the next tick. Never treat a failed listing as an empty directory.
+
+##### Rebuild, prune and recovery
+
+The proposed `apm-flow engine rebuild-line` command ignores the cache and reads all sources. The tick does the same for a missing file, invalid structure, checksum error, unsupported older version or unusable watermark. Leave a newer version intact for its writer. A normal inventory difference needs only the replacements above.
+
+Serialize CLI rebuild, tick update and daily prune with an exclusive OS advisory lock on the permanent file `line/writer.lock`. Hold it from before source enumeration or source prune through publication. Acquire it before any source lock and release source locks before the projection scan. A busy writer defers the operation or returns BUSY to the CLI. Use a process-owned lock that the OS releases on exit. The 30-second takeover in `workflow/lib/mutex.mjs:7–12` could admit a second writer during a slow rebuild. Ordinary source writes can continue throughout.
+
+Daily prune first runs the source rules in `state/common.mjs:252–281` and `state/files.mjs:359–368`. The first kept UTC day is today minus (`state.keepDays` − 1) days. Keep older indexed runs and both binding references (`agent.run` and `turn.run`). Other dated records expire by admission day. Event files expire by file day. Reconcile against what actually survives, including a late append that recreates a source day. Never restore a day from cached data alone.
+
+**Crash tests for #1272.** Stop the writer at each step. Compare the recovered update with a clean rebuild on the same sources. In every step a reader uses the published file only if it passes the checks below.
+
+1. Create `line/`, open the lock file and acquire the lock. A crash leaves the old file or no file. The next writer acquires the lock and removes abandoned temporary files.
+2. During prune, stop after each source deletion. A missing record or event file invalidates the old inventory. Readers fold the remaining source. The next writer reconciles what remains. The next scheduled prune completes any outstanding deletions.
+3. Create a unique `line/activity.<nonce>.tmp` exclusively. Write the candidate, flush it to disk and close it. Test empty, partial and complete temporary files. Readers ignore them. The next writer discards them and repeats the source comparison.
+4. Rename the temporary file over `activity.json` atomically after the final inventory check. Readers see the old or new file as a unit. The next writer checks the visible file against the source, including any intervening append.
+5. Sync `line/`, then sync its parent state directory to persist the entry for `line/`. Release the lock. Test power loss before and after each sync, including first publication. Until both syncs succeed, the file or directory can disappear. Readers then fold the source and the next writer rebuilds. After both syncs succeed, the new file survives on filesystems that honor directory sync. A leftover lock file has no owner after exit.
+
+##### Readers and retention tests
+
+Keep the state version guard in `readOnlyState` (`state/files.mjs:260–271`). For one request, read one complete projection between two source inventories. Require version 1, valid schema, checksum, matching row groups and the same ordered watermark in both inventories. On any failure discard the entire projection. Use the linear source fold for history and the sorted version 2 records from `peek` for delivery. Readers create no files, take no locks and perform no repairs or migrations.
+
+**Delivery merges (#1274).** With or without a valid projection, supply `deliveryFrom` with a separate read-only query over source events. The current CLI query can migrate files (`bin/cli.mjs:1692`, `state/files.mjs:323–325`). The history query removes repeated lines. Neither query meets both requirements.
+
+1. Reproduce the input to `readEvents` after successful migration in memory. When `hasLegacy` applies, group archives and legacy lines as in `foldLegacy` (`store.mjs:159–222`). For each day, consume one matching legacy occurrence per identical raw line already present there. Keep the remaining lines in source order as `add`. Retry if the input inventory changes, including archive changes. Never acquire `events.lock` or modify a file.
+2. If `add` is empty, keep the day bytes unchanged. Otherwise append the UTF-8 bytes of `add.join("\n") + "\n"` directly to the day bytes in memory. Insert no leading newline, even after a torn final line (`store.mjs:217–220`). Decode the combined bytes as UTF-8. Split on `\n` and skip lines that fail JSON parsing, as in `readEvents` (`store.mjs:302–314`).
+3. Use the lower bound that `deliveryFrom` supplies. Read virtual days from that UTC day onward. Keep each valid `merged` occurrence at or after the bound in stable time order. Keep the previous window `[since − (until − since), since)` and current window `[since, until)` (`workflow/lib/delivery-stats.mjs:57–68,130–131`).
+4. Compare delivery results with the original query on a separate migrated copy. Include a legacy-only merge and two identical legacy lines with one copy already in the day file. Expect two occurrences of that repeated line. Test repeated day-only lines and all three window boundaries. Check that the reader leaves the original tree unchanged.
+5. Repeat the comparison with a day file that ends in `{"at":` without a newline. Supply two distinct legacy merges for that day inside the window. The torn fragment and first merge form one invalid line. Only the second merge counts. With a newline after the fragment, both merges count.
+
+Read snapshot titles and open issues directly as before. Adapt the stored finding count for callers that read `result.findings.length`. For example, expose a sparse array of that length so the array checks in `history.mjs:47,278` still work.
+
+Use the earliest valid event filename day or deduplicated record day from `peek` before the version filter for `range.from`. Return null if neither exists. Compute `to` from the current UTC date on each read. The general state range at `state/common.mjs:285` also counts decisions, which the line excludes. Keep the existing comparisons for `truncated` in `history.mjs:184,349,467`, including the brief's missing moves and partial history tests.
+
+For #1273 compare all three results against the source before and after prune, then after rebuild. Check equal timestamps, bind and handover order, range and truncation on both sides of the cutoff. Use the same runs for delivery comparisons in #1274.
+
+- Keep an older bound implementer and an older indexed run after their move files expire. Check the timeline from record times. Remove the binding and index eligibility and prune again.
+- Admit a run just before the first kept day. Give it a terminal state, a truthy `routed` value and no binding. After prune, assert that the record is absent but its in-window move and quota event remain. The move cannot create a run. Check the quota event against the source output for a missing run.
+- Keep a record exactly on the boundary and an empty event day. Include an older decision. Also test an empty history.
+
+##### Answers to the [14 findings on #1206](https://github.com/Frees0u1/apm/issues/1206#issuecomment-7868579652)
+
+Paths below start at `workflow/lib/engine/` unless specified.
+
+1. **Record before event.** A crash in `runs.mjs:115–132` changes the record watermark independently. Read that record and only the moves that exist. Preserve `timelineOf` precedence even if the last move differs from the record.
+2. **Stale header.** There is no header. A concurrent replacement invalidates the inventory at step 4 or on read.
+3. **Partial header.** Step 3 hides incomplete output. A file must pass checksum and inventory checks before use.
+4. **Late append.** Step 4 and reader validation check every day's size. Reparse the changed day even when the tick captured time before midnight (`tick.mjs:248`).
+5. **Mixed versions.** Rebuild all groups together at step 4. Never append to an older format.
+6. **Concurrent rebuild.** Step 1 excludes both other writers through step 5, including the source deletions at step 2.
+7. **Different prune keys.** Step 2 follows surviving record paths, including both binding references outside the active index.
+8. **Failed writes.** Only persisted events supply quota and hold history. The config store sends `runtime.add` and `runtime.remove` through `appendEventLine` (`workflow/lib/config/store.mjs:124–131,320–335`). An ignored append error adds nothing. A failed index update leaves only the facts actually present.
+9. **Orphan moves.** Drive `foldRuns` from retained records (`history.mjs:64–78`). The first two retention cases cover both directions of the mismatch.
+10. **Old writers.** Inventory legacy files in place. Migration changes paths or day sizes (`store.mjs:145–159`). Reconcile both sides and repeat duplicate removal.
+11. **Range.** Use the complete day inventory and record days above, even when a day contributes no visible event.
+12. **Failed create.** No record path means no run row. A successful record write alone counts exactly as in `createRun` (`runs.mjs:103–110`) interrupted before append.
+13. **Continuation.** Replace all times from the changed record, including `started` (`recovery.mjs:406–412`), even for a same-state patch without a move. Test cycle time, median and first profile against `workflow/lib/delivery-stats.mjs:19–29`.
+14. **Ordering.** Step 4 replaces rows by source identity. Only the source duplicate rule compares record update times. Stable event order resolves ties without choosing a record by event time.
+
 #### 10.12.3 Decisions on PR #1178
 
 1. **Split.** The work is split. (a) The linear fold of 10.12.1 (Size S) is built in PR #1178 and adds no file to the state directory. (b) The projection is [#1206](https://github.com/Frees0u1/apm/issues/1206).
 2. **Stats.** A projection holds run facts, not totals for each day (10.12.2). This departs from the issue's words "summaries for each day".
-3. **The write model.** It is open. The first draft wrote the projection in each process, before the source. The reviewers' 14 findings on that model go to #1206, which decides the model (decision C).
+3. **The write model.** Decision C deferred the choice to #1206. Section 10.12.2 now specifies one writer that reconciles the projection with source files at the end of each tick.
