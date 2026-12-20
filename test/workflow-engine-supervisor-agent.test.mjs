@@ -971,7 +971,7 @@ test("supervisor: a retried brief sends the text of its first attempt, so one ke
   assert.equal(readSession(dir).briefIntent, null);
 });
 
-test("supervisor: a key conflict from a legacy intent counts as the delivery of what it named (#1294 AC-2, AC-3)", async (t) => {
+test("supervisor: a legacy intent (no text) is not retried: its brief goes out under a new key, with no conflict (#1294 AC-2, AC-3)", async (t) => {
   const { dir, mem, engine, store } = setup(t);
   ask(dir, "run:r1:lost");
   const first = await briefSupervisor(engine);
@@ -986,6 +986,9 @@ test("supervisor: a key conflict from a legacy intent counts as the delivery of 
   const result = await briefSupervisor(engine);
   assert.deepEqual(result.briefed, [d2.id]);
   assert.equal(readSession(dir).briefIntent, null);
+  const fresh = mem.sent.filter((s) => s.messageId && s.messageId !== "legacy-key");
+  assert.equal(fresh.length, 1, "the brief was sent under a new key");
+  assert.match(fresh[0].text, /Decision d-2 /);
 });
 
 test("supervisor: the same decisions briefed again later get a new key (#1294 AC-2)", async (t) => {

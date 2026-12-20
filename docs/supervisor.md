@@ -34,7 +34,7 @@ When the window ends and no one acked the event, the event becomes a dead letter
 
 ## Brief retries
 
-The engine keeps the text of each brief with its stored intent. A retry sends that same text under the same request key. If the backend refuses a key with the error `agent_request_key_conflict`, the backend already holds that brief. The engine counts the brief as delivered and the tick does not fail. A later brief gets a new key, because the key includes the number of briefs the agent received.
+The engine keeps the text of each brief, with the events and watch facts it carries, in its stored intent. A retry sends that same text under the same request key. The engine records only the events and watch facts of that stored brief as delivered. Events that appeared since stay due for the next brief. If the backend refuses a key with the error `agent_request_key_conflict`, the backend already holds that brief. The engine counts the brief as delivered and the tick does not fail. Each new brief gets a new key. An intent from an older engine, or one that a quota rejection refused, is not retried: the brief goes out again under a new key.
 
 A permission request is delivered again later than in earlier versions. The first redelivery now comes after about 8.6 min, not after 90 s.
 

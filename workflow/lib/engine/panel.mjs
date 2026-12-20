@@ -221,7 +221,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     : null;
   const previousAgentId = lock?.previousAgent?.agentId ?? null;
   // The supervisor's quiet period (engine/supervisor-agent.mjs supervisorQuiet), kept in supervisor.json.
-  const supervisorDoc = stateOf(dir).doc("supervisor").get();
+  const supervisorDoc = state.doc("supervisor").get();
   const quiet = supMode === "idle" ? null : supervisorDoc?.quiet ?? null;
   // The log keeps every dead letter. The panel counts only those whose ledger entry is still dead and unacked: a record
   // the ledger no longer holds (retired event), or one the supervisor acked, is history.
