@@ -272,3 +272,20 @@ test("plugin start begins the reads without waiting, and a failed read does not 
   warmListReads(); // no repository and no gh: nothing is thrown, nothing is left unhandled
   await pause(200);
 });
+
+test("the Tasks list puts the engine's dispatch order first in Ready and Backlog, and keeps other states in place", async () => {
+  const t = rig({ snapshot: true });
+  const state = path.join(t.dir, "state", "apm", t.repo.replace("/", "-"));
+  const at = new Date().toISOString();
+  const issue = (number: number, label: string) => ({ number, title: `Issue ${number}`, body: "", labels: [{ name: label }], updated_at: at, items: [], complete: true });
+  fs.writeFileSync(path.join(state, "snapshot.json"), JSON.stringify({
+    v: 1, repo: t.repo, at, prs: [],
+    issues: [issue(1, "Ready"), issue(2, "Working"), issue(3, "Ready"), issue(4, "Backlog"), issue(5, "Ready"), issue(6, "Backlog")],
+  }));
+  fs.writeFileSync(path.join(state, "dispatch-order.json"), JSON.stringify({ v: 1, at, ready: [5], backlog: [6] }));
+  assert.deepEqual((await listIssues()).items.map((i) => i.number), [5, 2, 1, 6, 3, 4]);
+  // A stale record is not used: queue order alone.
+  fs.writeFileSync(path.join(state, "dispatch-order.json"), JSON.stringify({ v: 1, at: new Date(Date.now() - 3_600_000).toISOString(), ready: [5], backlog: [6] }));
+  clearWorkflowCache();
+  assert.deepEqual((await listIssues()).items.map((i) => i.number), [1, 2, 3, 4, 5, 6]);
+});

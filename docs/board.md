@@ -180,6 +180,8 @@ On the **Needs you** hand-back card (an `ask` with `context.role` `handback`), t
 
 ### Tasks cards, progress, and avatars
 
+**Order of Ready and Backlog.** The **Ready** and **Backlog** columns show the next issue to start at the top. The cards that the engine will take next come first, in the order of the engine. The other cards of the column follow in queue order: priority first, then the lowest issue number. The engine records its order every tick. When that record is missing or older than 15 minutes, the whole column is in queue order. The order can change from one tick to the next. The other columns keep their order.
+
 - **Chips:** Up to three chips under the title (`priority`, `size`, native `type`, `mode`, in that order; `+N` for the rest), read from loaded labels and issue type.
 - **Primary action button:** One filled button at the right end of the action row:
   - No state, `Triage`, `Backlog` → **Ready** (`Ready`).

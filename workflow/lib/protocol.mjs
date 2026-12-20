@@ -1,6 +1,7 @@
 // The workflow protocol as code: states, markers, signals and results. Normative text: workflow/spec/states.md.
 
 import { hasMarker, PHASES, phaseOf } from "../../shared/markers.mjs";
+import { compareQueue, inGroup, labelNames } from "../../shared/queue-order.mjs";
 
 export const STATES = ["Backlog", "Triage", "Ready", "Working", "PendingDesign", "PendingReview", "Blocked"];
 export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"];
@@ -74,22 +75,7 @@ export function blockedReply(items, opts) {
   return all.findLast((i) => i.at > note.at && isSignalItem(i, opts) && (i.body || "").trim())?.at ?? null;
 }
 
-const labelNames = (issue) => (issue.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 export const hasManualLabel = (item) => Boolean(item) && labelNames(item).includes(MANUAL_LABEL);
-// Labels are known by their group in .github/apm.yml (catalog: config.labels), never by name; only state names are fixed.
-const inGroup = (issue, catalog, group) => {
-  const names = labelNames(issue);
-  return catalog.filter((l) => l.group === group && names.includes(l.name)).map((l) => l.name);
-};
-
-// The position of the issue's label of a group in the catalog (priority listed highest first, size smallest first);
-// no label of the group sorts last.
-const groupRank = (issue, catalog, group) => {
-  const order = catalog.filter((l) => l.group === group).map((l) => l.name);
-  const ranks = inGroup(issue, catalog, group).map((n) => order.indexOf(n));
-  return ranks.length ? Math.min(...ranks) : Infinity;
-};
-const priority = (issue, catalog) => groupRank(issue, catalog, "priority");
 // The issues an issue depends on: GitHub's native "blocked by" relation first (issue.blockedBy, numbers, from the
 // snapshot or the dependencies API), and only when it names none, the `Depends on #<n>` lines of the body
 // (dependsPattern). Without itself.
@@ -108,13 +94,9 @@ export function issueDependencies(issue, dependsPattern, self = issue?.number ??
 }
 const dependsOnOpen = (dependsPattern, openNumbers) => (issue) => issueDependencies(issue, dependsPattern).some((n) => openNumbers.has(n));
 
-// The one queue order (Ready dispatch, planning, Backlog promotion, status, pool): highest priority first (catalog
-// order, no label last), then lowest issue number. A three-way compare: Infinity - Infinity is NaN.
-export const compareQueue = (catalog) => (a, b) => {
-  const pa = priority(a, catalog);
-  const pb = priority(b, catalog);
-  return pa === pb ? a.number - b.number : pa < pb ? -1 : 1;
-};
+// The one queue order (Ready dispatch, planning, Backlog promotion, status, pool, the board): highest priority first
+// (catalog order, no label last), then lowest issue number. It lives in shared/queue-order.mjs for the board server.
+export { compareQueue };
 
 // "Priority:P1" or "no priority": the priority part of a rank explanation.
 const priorityText = (issue, catalog) => inGroup(issue, catalog, "priority").join(", ") || "no priority";

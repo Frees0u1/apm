@@ -72,7 +72,7 @@ import { readQueue } from "./store.mjs";
 export { readQueue };
 import { engineState, retention, stateOf } from "./state/index.mjs";
 import { updateActivity } from "./state/activity.mjs";
-import { enqueueJobs, fill, promoteBacklog } from "./queue.mjs";
+import { enqueueJobs, fill, promoteBacklog, recordDispatchOrder } from "./queue.mjs";
 import { activeDispatchPause, adoptOrphans, stopClosedWork, stopManualWork } from "./work-stops.mjs";
 import { createAgent, failSettled, sendToBound, startFailure } from "./launch.mjs";
 
@@ -563,6 +563,8 @@ async function tickOnce(engine) {
   result.dropped = filled.dropped ?? [];
   // 4b. Backlog promotion: promote eligible Backlog issues when Ready leaves free implementer capacity and quota.
   result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled), []);
+  // The order the engine takes new Ready and Backlog work, for the board (queue.mjs dispatchOrder); a dry run writes none.
+  if (!engine.dryRun && snap) await step("dispatch-order", () => recordDispatchOrder(engine, snap), null);
   // Every stall gets its decision (stalled.mjs), and a Blocked issue nobody recorded gets its card (blocked.mjs); a merged stage whose issue still waits gets its card (stage-accept.mjs); a lifted stall's decision is dismissed.
   if (!rateLimited) await step("reconcile-closed-stalls", () => reconcileClosedSyncMainStalls(engine), null);
   // The host-health fact first: a stall recorded this tick must not open its card before the fact holds it back.
