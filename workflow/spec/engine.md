@@ -74,6 +74,8 @@ At the end of a normal tick, under `engine.lease`, the engine compares the full 
 
 Tick update, rebuild, and daily retention share one OS lock. The writer syncs a temporary file, checks the inventory again, and publishes by atomic rename. It then syncs `line/` and the state directory in that order. If a source file disappears during the scan, the writer treats it as an inventory change. A failed scan leaves the previous publication available. The next writer removes temporary files left by an interrupted write.
 
+Stats reads delivery run facts from a valid activity projection. If that read fails, stats reads version 2 records with `runsStore.peek()`. Both paths sort runs by admission time and run ID. The read-only merge query folds legacy event lines in memory and preserves repeated events. See [Delivery metrics](report.md#delivery-metrics).
+
 ### Line history
 
 `workflow/lib/engine/history.mjs` is a pure read model for the Agents tab's production line (docs/design.md section 10). It keeps no store of its own: it folds the records the engine already writes, so its reach is the retention above. `lineAt(state, t)` returns the line as it stood at `t`; `lineEvents(state, filter)` returns the events of a range. Both read through `readOnlyState(dir)` (`state/files.mjs`), which migrates, folds, locks and creates nothing: a legacy `events.jsonl` or an unmigrated run record is read where it lies, and the state directory is byte for byte the same after a read (`apm-flow engine line` also resolves the directory without making its `logs/` folder).

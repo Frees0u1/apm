@@ -493,13 +493,13 @@ export function permissionStats(events, { top = 10 } = {}) {
 // or resolution is read from the window start too; a supervisor.allow from MAX_ALLOW_MS before it, since an allowance
 // opened before the window can still cover a request in it.
 const MAX_ALLOW_MS = 6 * 3600_000;
-export function readPermissionStats(dir, since = null) {
-  const read = (kind, s) => readEvents(dir, { kind, since: s });
+const PERMISSION_KINDS = ["permission", "permission.answer", "permission.resolved"];
+const readKinds = (dir, { since, kinds }) => readEvents(dir, { since }).filter((event) => kinds.has(event.kind));
+export function readPermissionStats(dir, since = null, read = (filter) => readKinds(dir, filter)) {
+  const events = Object.groupBy(read({ since, kinds: new Set(PERMISSION_KINDS) }), (event) => event.kind);
   return permissionStats([
-    ...read("permission", since),
-    ...read("permission.answer", since),
-    ...read("permission.resolved", since),
-    ...read("supervisor.allow", since == null ? null : since - MAX_ALLOW_MS),
+    ...PERMISSION_KINDS.flatMap((kind) => events[kind] ?? []),
+    ...read({ since: since == null ? null : since - MAX_ALLOW_MS, kinds: new Set(["supervisor.allow"]) }),
   ]);
 }
 

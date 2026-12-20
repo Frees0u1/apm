@@ -2,10 +2,10 @@
 // one directory. This is the only code in state/ that knows a path, a file name or a lock name.
 import fs from "node:fs";
 import path from "node:path";
-import { appendEvent, eventDayFiles, fileKey, listSourceDir, locked, migrateEvents, readEvents, readJson, readRecords, writeJson } from "../store.mjs";
+import { appendEvent, eventDayFiles, fileKey, listSourceDir, locked, migrateEvents, readEvents, readJson, readMigratedEvents, readRecords, writeJson } from "../store.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
 import { activitySource } from "./activity.mjs";
-import { buildState, indexed, runDay } from "./common.mjs";
+import { buildState, byAdmitted, indexed, runDay } from "./common.mjs";
 import { assertStateVersion, STATE_VERSION } from "./version.mjs";
 
 // The file names are literals (the same as store.mjs's constants) so store.mjs can import state/ without an import cycle
@@ -285,6 +285,19 @@ export function readOnlyState(dir) {
       const days = [...eventDayFiles(dir).map((n) => n.slice(0, 10)), ...runs.peek().map(runDay)].filter((d) => DAY.test(d ?? "")).sort();
       return { from: days[0] ?? null, to: new Date().toISOString().slice(0, 10) };
     },
+  };
+}
+
+// Stats uses projection run facts and reads events as they would appear after migration.
+export function deliverySource(dir) {
+  assertStateVersion(dir, { maxVersion: STATE_VERSION });
+  const projected = activitySource(dir);
+  const events = (filter) => readMigratedEvents(dir, filter);
+  return {
+    projection: Boolean(projected),
+    runs: () => (projected ? projected.runs() : runsStore(dir).peek()).filter((r) => r.v === 2 && r.run).sort(byAdmitted),
+    events,
+    merged: (since) => events({ since, kinds: new Set(["merged"]) }),
   };
 }
 
