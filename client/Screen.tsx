@@ -9,7 +9,7 @@ import { useFocusReturn } from "./useFocusReturn";
 import { useReduceMotion, useViewEnter } from "./motion";
 import { Banner, Btn, IconButton, LoadError, Tabs, UiContext, useUi, type Ui } from "./kit";
 import { ApmConfigPage, DiscardEditsDialog } from "./ApmSettings";
-import { agentsFullOn } from "./agents-line";
+import { agentsFullOn, agentsFullPlace } from "./agents-line";
 import { useLegacyImport } from "./useLegacyImport";
 import { ApmView } from "./Apm";
 import { RepoTitle } from "./RepoTitle";
@@ -61,7 +61,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const rememberApmOpener = useFocusReturn(panel === "apm-config"); // Back from the APM configuration page refocuses the Profile row or Change button
   // Full screen of the Agents tab (docs/design.md 10.2): the Toolbar is not drawn. Any move to another view or page ends it.
   const [agentsFull, setAgentsFull] = useState(false);
-  const place = `${view}|${panel}`;
+  const place = agentsFullPlace(view, panel, repo);
   const [lastPlace, setLastPlace] = useState(place);
   if (place !== lastPlace) { setLastPlace(place); setAgentsFull(false); }
   const full = agentsFullOn(agentsFull, view, panel !== null);

@@ -14,6 +14,7 @@ import type { Act } from "./act";
 import { AgentProfile, Face, providerRadius, VendorMark } from "./Agents";
 import { crateBrief, robotBrief, type BriefTarget } from "./task-brief";
 import { TaskBrief } from "./TaskBrief";
+import { useRequests } from "./Requests";
 import type { Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
@@ -72,7 +73,8 @@ export function AgentsLine(p: LineProps) {
   const onCrate = useCallback((c: Crate) => setTarget(crateBrief(c, runs)), [runs]);
   // The supervisor's profile sheet lives here, so the Escape key below knows when a sheet of the tab is open.
   const [profile, setProfile] = useState(false);
-  const sheetOpen = !!target || profile || p.replay.rangeOpen;
+  const requests = useRequests();
+  const sheetOpen = !!target || profile || p.replay.rangeOpen || !!requests?.sheetOpen;
   const { full, onFull } = p;
   useEffect(() => {
     if (!full || !onFull || Platform.OS !== "web") return;
