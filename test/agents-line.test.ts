@@ -276,6 +276,25 @@ test("a push or a reconnect right after a read starts, with no render between, i
   qc.clear();
 });
 
+test("a reconnect right after a read starts, with no render between, is kept and read once more (#1169)", async () => {
+  const qc = new QueryClient();
+  let reads = 0;
+  const r = lineRefresher(qc, ["apm", "line", "r"], () => { reads++; });
+  r.live();
+  assert.equal(reads, 0, "the first live: the reads on mount are enough");
+  let release = () => {};
+  const fetching = qc.fetchQuery({ queryKey: ["apm", "line", "r", "events", "today"], queryFn: () => new Promise<string>((done) => { release = () => done("x"); }) });
+  r.live();
+  assert.equal(reads, 0, "reconnected while a read runs: kept, not read into the running read");
+  release();
+  await fetching;
+  assert.equal(reads, 1, "one read when the running read ended");
+  await qc.fetchQuery({ queryKey: ["apm", "line", "r", "at"], queryFn: () => Promise.resolve("y") });
+  assert.equal(reads, 1, "a read that ends with nothing kept reads nothing more");
+  r.stop();
+  qc.clear();
+});
+
 test("a want that is not a scrub reads at once and drops a pending wait, so a fast Play is not starved (#1169)", async () => {
   const timers: (() => void)[] = [];
   const cleared: unknown[] = [];
