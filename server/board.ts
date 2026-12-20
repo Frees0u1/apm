@@ -3,7 +3,7 @@ import { blockedLabel, breakdownOf, MANUAL_LABEL, markerRegex, moveRefusal, STAL
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
-import { listWorkflow, repoWorkflow } from "./workflow.ts";
+import { clearWorkflowCache, listWorkflow, repoWorkflow } from "./workflow.ts";
 import { issueChips } from "../shared/chips.ts";
 import { agentsOf, dispatchOrderOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents.ts";
 import { progressOf } from "../shared/progress.ts";
@@ -174,11 +174,13 @@ export function warmListReads(): void {
 
 // Columns: to review / revise / working / pending merge, from the state and verdict labels, the draft flag and my
 // approval (logic.ts prColumn).
-export async function listPrs() {
-  // The login and the configs are read together; both come from the caches when warm.
+export async function listPrs(fresh = false) {
+  // The login and the configs are read together; both come from the caches when warm. A Retry reads each config again.
+  if (fresh) clearWorkflowCache();
+  const readWorkflow = fresh ? repoWorkflow : listWorkflow;
   const reposRead = reposOf();
   const meRead = cachedLogin();
-  const workflowsRead = reposRead.then((repos) => Promise.allSettled(repos.map(listWorkflow)));
+  const workflowsRead = reposRead.then((repos) => Promise.allSettled(repos.map(readWorkflow)));
   const [repos, me, workflows] = await Promise.all([reposRead, meRead, workflowsRead]);
   const merged = mergeRepos(repos, await Promise.allSettled(repos.map(async (repo, i) => {
     const w = workflows[i];
@@ -194,6 +196,14 @@ export async function listPrs() {
     for (const p of merged.items) if (p.repo === repo) p.agents = agentsOf(r, [p.number, ...p.issues]);
   }
   return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], supervisors };
+}
+
+// The For you preview: the engine's fresh snapshot of a configured repository, cut to number, title and URL. It needs no
+// login and no config, so it can show while those are slow or failing. Null when there is no usable snapshot.
+export async function prPreview(repo: string): Promise<{ repo: string; preview: { at: string; prs: { number: number; title: string; url: string }[] } | null }> {
+  await checkRepo(repo);
+  const snap = repoSnapshot(repo);
+  return { repo, preview: snap && { at: snap.at, prs: snap.prs.map((p) => ({ number: p.number, title: p.title, url: `https://github.com/${repo}/pull/${p.number}` })) } };
 }
 
 async function repoPrs(repo: string, config: Workflow, me: string, live = false): Promise<Pr[]> {

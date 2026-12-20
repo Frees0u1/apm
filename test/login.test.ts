@@ -26,8 +26,8 @@ test("without repositories onboarding still waits for the login", () => {
   assert.equal(boardGate("ready", "signed-out", false), "onboarding");
 });
 
-test("a failed login read with no data shows the failed view, with or without repositories", () => {
-  assert.equal(boardGate("ready", "failed", true), "login-failed");
+test("a failed login read shows the failed view without repositories, and the board with them (AC-3)", () => {
+  assert.equal(boardGate("ready", "failed", true), "board");
   assert.equal(boardGate("ready", "failed", false), "login-failed");
 });
 

@@ -497,14 +497,24 @@ export const toggleManual = defineRpc({
   output: z.object({ manual: z.boolean() }),
 });
 // supervisors: per repository, the engine's supervisor agent (supervisor-session.json agent, 2.6.1), where a gone agent's avatar leads.
+// fresh: the config is read again from GitHub (a Retry), not taken from the board's config cache.
 export const boardPrs = defineRpc({
   name: "apm.prs",
-  input: z.object({}),
+  input: z.object({ fresh: z.boolean().optional() }),
   output: z.object({
     prs: z.array(prSchema),
     errors: repoErrors,
     supervisors: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
   }),
+});
+// A local, read-only preview of one repository's open PRs for For you: the engine's snapshot (no GitHub login, no config
+// read), only number, title and GitHub URL per PR. preview is null for a missing, stale or unusable snapshot.
+export const prPreviewSchema = z.object({ at: z.string(), prs: z.array(z.object({ number: z.number(), title: z.string(), url: z.string() })) });
+export type PrPreview = z.infer<typeof prPreviewSchema>;
+export const boardPrPreview = defineRpc({
+  name: "apm.prs.preview",
+  input: z.object({ repo: z.string() }),
+  output: z.object({ repo: z.string(), preview: prPreviewSchema.nullable() }),
 });
 export const approvePr = defineRpc({
   name: "apm.approve",

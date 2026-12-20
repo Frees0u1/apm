@@ -19,7 +19,8 @@ export type BoardGate = "loading" | "settings-error" | "login-failed" | "onboard
 export function boardGate(store: SettingsStatus, login: LoginState, configured: boolean): BoardGate {
   if (store === "loading") return "loading";
   if (store === "error" || store === "invalid") return "settings-error";
-  if (login === "failed") return "login-failed";
+  // A configured board is reachable when the login read fails: it shows its error and a Retry where the login is needed.
+  if (login === "failed" && !configured) return "login-failed";
   if (login === "pending" && !configured) return "loading";
   return configured ? "board" : "onboarding";
 }

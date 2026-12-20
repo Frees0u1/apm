@@ -43,3 +43,22 @@ export function scopePrs<T extends PrData>(data: T, repo: string): T {
     supervisors: data.supervisors.filter((s) => same(s.repo, repo)),
   };
 }
+
+export type PreviewRead = { repo: string; preview: { at: string; prs: { number: number; title: string; url: string }[] } | null };
+export type PrsView<P> =
+  | { kind: "full" }
+  | { kind: "preview"; preview: P }
+  | { kind: "loading" }
+  | { kind: "none" };
+
+// What For you draws for the selected repository. The full list (scoped to it) shows only while nothing failed: a read
+// error, an error entry of this repository or a failed login puts the local preview in its place (the retained rows
+// of an older read are not shown over a current error). A successful full read, an empty list included, replaces the
+// preview. A preview read for another repository never shows.
+export function prsView(a: { data: { errors: { message: string }[] } | undefined; failed: boolean; loading: boolean; repo: string; preview: PreviewRead | undefined }): PrsView<NonNullable<PreviewRead["preview"]>> {
+  const failed = a.failed || !!a.data?.errors.length;
+  if (a.data && !failed) return { kind: "full" };
+  const p = a.preview && same(a.preview.repo, a.repo) ? a.preview.preview : null;
+  if (p) return { kind: "preview", preview: p };
+  return a.loading && !failed ? { kind: "loading" } : { kind: "none" };
+}

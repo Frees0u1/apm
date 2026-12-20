@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, mock, test } from "node:test";
 import { settingsSchema, GH_SIGNED_OUT, type Settings } from "../shared/contracts.ts";
-import { approvePr, listIssues, listPrs, requestChangesPr, selfApprovePr, warmListReads } from "../server/board.ts";
+import { approvePr, listIssues, listPrs, prPreview, requestChangesPr, selfApprovePr, warmListReads } from "../server/board.ts";
 import { useStore } from "../server/config.ts";
 import { cachedLogin } from "../server/gh.ts";
 import { clearWorkflowCache, listWorkflow, repoWorkflow } from "../server/workflow.ts";
@@ -288,4 +288,38 @@ test("the Tasks list puts the engine's dispatch order first in Ready and Backlog
   fs.writeFileSync(path.join(state, "dispatch-order.json"), JSON.stringify({ v: 1, at: new Date(Date.now() - 3_600_000).toISOString(), ready: [5], backlog: [6] }));
   clearWorkflowCache();
   assert.deepEqual((await listIssues()).items.map((i) => i.number), [1, 2, 3, 4, 5, 6]);
+});
+
+test("the PR preview returns the snapshot time and number, title and GitHub URL only, with no login or config read (AC-1)", async () => {
+  const t = rig({ snapshot: true });
+  t.hold("hold"); // a held gh would block any login or config read
+  const { repo, preview } = await within(prPreview(t.repo));
+  t.release();
+  assert.equal(repo, t.repo);
+  assert.deepEqual(preview?.prs, [{ number: 7, title: "A PR", url: `https://github.com/${t.repo}/pull/7` }]);
+  assert.deepEqual(Object.keys(preview!).sort(), ["at", "prs"]);
+  assert.equal(t.calls().length, 0);
+});
+
+test("the PR preview is null for a missing, stale or other-repository snapshot, and refuses an unconfigured repository (AC-1)", async () => {
+  const t = rig({ snapshot: true });
+  const file = path.join(t.dir, "state", "apm", t.repo.replace("/", "-"), "snapshot.json");
+  const good = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify({ ...good, at: new Date(Date.now() - 3_600_000).toISOString() }));
+  assert.equal((await prPreview(t.repo)).preview, null);
+  fs.writeFileSync(file, JSON.stringify({ ...good, repo: "acme/other" }));
+  assert.equal((await prPreview(t.repo)).preview, null);
+  fs.rmSync(file);
+  assert.equal((await prPreview(t.repo)).preview, null);
+  await assert.rejects(prPreview("acme/not-configured"), /not one of the configured repositories/);
+});
+
+test("a fresh PR list (Retry) reads the config again, a plain one does not (AC-3)", async () => {
+  const t = rig({ snapshot: true });
+  await listPrs();
+  const cold = t.calls(/contents/).length;
+  await listPrs();
+  assert.equal(t.calls(/contents/).length, cold);
+  await listPrs(true);
+  assert.ok(t.calls(/contents/).length > cold);
 });

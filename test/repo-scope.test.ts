@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pickRepo, scopeIssues, scopePrs } from "../client/repo-scope.ts";
+import { pickRepo, prsView, scopeIssues, scopePrs } from "../client/repo-scope.ts";
 import { viewSchema, type Issue, type Pr } from "../shared/contracts.ts";
 
 const issue = (repo: string, number: number) => ({ repo, number }) as Issue;
@@ -69,4 +69,30 @@ test("viewSchema: the saved repository loads; a document from before (collapsed 
   assert.deepEqual(viewSchema.parse({ repo: "a/one" }), { repo: "a/one" });
   assert.deepEqual(viewSchema.parse({ collapsed: ["a/one"] }), { repo: "" });
   assert.deepEqual(viewSchema.parse({}), { repo: "" });
+});
+
+const preview = (repo: string) => ({ repo, preview: { at: "2026-01-01T00:00:00Z", prs: [{ number: 1, title: "t", url: "u" }] } });
+const okData = { errors: [] };
+
+test("prsView: a preview shows while the full list has not answered or failed; a successful full read replaces it, empty included (AC-2, AC-4)", () => {
+  const base = { failed: false, loading: true, repo: "a/one", preview: preview("a/one") };
+  assert.equal(prsView({ ...base, data: undefined }).kind, "preview");
+  assert.equal(prsView({ ...base, data: undefined, preview: undefined }).kind, "loading");
+  assert.equal(prsView({ ...base, data: okData, loading: false }).kind, "full");
+  assert.equal(prsView({ ...base, data: okData, loading: false, preview: undefined }).kind, "full");
+});
+
+test("prsView: a login or list failure and an error of the repository keep the preview over retained rows (AC-3)", () => {
+  const base = { loading: false, repo: "a/one", preview: preview("a/one") };
+  assert.equal(prsView({ ...base, data: okData, failed: true }).kind, "preview");
+  assert.equal(prsView({ ...base, data: { errors: [{ message: "bad config" }] }, failed: false }).kind, "preview");
+  assert.equal(prsView({ ...base, data: undefined, failed: true }).kind, "preview");
+  assert.equal(prsView({ ...base, data: undefined, failed: true, preview: undefined }).kind, "none");
+  assert.equal(prsView({ ...base, data: undefined, failed: true, preview: { repo: "a/one", preview: null } }).kind, "none");
+});
+
+test("prsView: a preview read for another repository never shows (AC-4)", () => {
+  const view = prsView({ data: undefined, failed: false, loading: true, repo: "b/two", preview: preview("a/one") });
+  assert.equal(view.kind, "loading");
+  assert.equal(prsView({ data: undefined, failed: true, loading: false, repo: "A/One", preview: preview("a/one") }).kind, "preview");
 });

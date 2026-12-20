@@ -25,6 +25,7 @@ import { stateFamily } from "./tint";
 import { optical, radius, space, type } from "./tokens";
 import { usePrs, FocusPrContext, ReposContext, OpenNeedsContext, HighlightContext } from "./board-context";
 import { NO_PRS, NO_SUPERVISORS, Multiline } from "./TaskBoard";
+import { prsView, type PreviewRead } from "./repo-scope";
 import { useTone, ToneScope, refOf, ManualBadge } from "./Board";
 
 /* ---------- For you: a list in sections, one row per PR, and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
@@ -35,11 +36,16 @@ const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || 
 // Wide rows: the grid the header and every row share. Compact rows drop Agent and Updated.
 const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
 
-export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void }) {
+export function ReviewBoard({ q, repo, preview, loginFailed, openAgent }: {
+  q: ReturnType<typeof usePrs>; repo: string; preview: PreviewRead | undefined; loginFailed: boolean; openAgent?: (agentId: string) => void;
+}) {
   const pull = useUserRefresh(() => q.refetch());
   const { c, compact, reduceMotion } = useUi();
   const engines = useContext(RepoEnginesContext);
-  const listedPrs = q.data?.prs ?? NO_PRS;
+  // The full list drives every action. While a read failed or has not answered, the local preview stands in for it as
+  // plain links; its rows open GitHub only, so no review sheet or action comes from it.
+  const view = prsView({ data: q.data, failed: !!q.error || loginFailed, loading: q.isLoading, repo, preview });
+  const listedPrs = view.kind === "full" ? q.data?.prs ?? NO_PRS : NO_PRS;
   const prs = useMemo(() => reviewsWhileVerifying(listedPrs, engines), [listedPrs, engines]);
   const { focus: focusPr, consume } = useContext(FocusPrContext);
   const [sel, setSel] = useState<{ key: string; snapshot: Pr } | null>(null);
@@ -70,8 +76,9 @@ export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; op
   }, [needs.nonce, reduceMotion]);
   const pad = compact ? space[3] : space[4];
   let body: ReactNode;
-  if (q.isLoading) body = <View style={{ padding: pad, gap: space[2] }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
-  else if (!q.data) body = null;
+  if (view.kind === "preview") body = <PrPreviewList preview={view.preview} />;
+  else if (view.kind === "loading") body = <View style={{ padding: pad, gap: space[2] }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
+  else if (view.kind === "none") body = null;
   else if (!sections.length) {
     body = <Empty title="No pull requests" />;
   } else {
@@ -83,12 +90,14 @@ export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; op
     );
   }
   const errors = q.data?.errors ?? [];
+  const retry = () => void q.retry();
   return (
     <AgentsProvider items={prs} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[6], gap: space[1] }}
         refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
-        {q.error ? <LoadError what="pull requests" error={q.error} onRetry={() => void q.refetch()} /> : null}
-        {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}`} detail={e.message} onRetry={() => void q.refetch()} />)}
+        {q.error ? <LoadError what="pull requests" error={q.error} onRetry={retry} />
+          : loginFailed ? <Banner text="Couldn't confirm your GitHub login" onRetry={retry} /> : null}
+        {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}`} detail={e.message} onRetry={retry} />)}
         <View onLayout={(e) => { needsY.current = e.nativeEvent.layout.y; }}>
           <NeedsYou sources={sources} openAgent={openAgent} canOpenReview={(repo, n) => !!prOf(repo, n)} onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }} />
         </View>
@@ -98,6 +107,26 @@ export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; op
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
     </AgentsProvider>
+  );
+}
+
+// The local preview: the engine's snapshot of the open PRs as GitHub links, with the time it was taken.
+function PrPreviewList({ preview }: { preview: NonNullable<PreviewRead["preview"]> }) {
+  const { c } = useUi();
+  return (
+    <View accessibilityLabel="Pull requests from the local snapshot" style={{ gap: space[1] }}>
+      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, marginTop: space[3], paddingHorizontal: space[3] }}>
+        Local snapshot from {age(preview.at)} ago. Links open GitHub.
+      </Text>
+      {preview.prs.length ? preview.prs.map((p) => (
+        <Press key={p.number} accessibilityRole="link" accessibilityLabel={`Open PR #${p.number} on GitHub: ${p.title}`} onPress={() => open(p.url)}
+          style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space[3], borderBottomWidth: 1, borderColor: c.border }}>
+          <Text numberOfLines={2} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: type.title.fontWeight, color: c.foreground }}>
+            <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{p.number}  </Text>{p.title}
+          </Text>
+        </Press>
+      )) : <Empty title="No open pull requests in the snapshot" />}
+    </View>
   );
 }
 

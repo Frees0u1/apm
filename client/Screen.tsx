@@ -7,7 +7,7 @@ import { Animated, View } from "react-native";
 import { apmSettings, boardChanges, isRepoSwitch, DEFAULT_WINDOW, createScopeMerger, keyOf, webhookScopes, whoami, type Pr, type StatsWindow } from "../shared/contracts";
 import { useFocusReturn } from "./useFocusReturn";
 import { useReduceMotion, useViewEnter } from "./motion";
-import { Banner, Btn, IconButton, LoadError, Tabs, UiContext, useUi, type Ui } from "./kit";
+import { Banner, Btn, IconButton, LoadError, msg, Tabs, UiContext, useUi, type Ui } from "./kit";
 import { ApmConfigPage, DiscardEditsDialog } from "./ApmSettings";
 import { agentsFullOn, agentsFullPlace } from "./agents-line";
 import { useLegacyImport } from "./useLegacyImport";
@@ -25,7 +25,7 @@ import { refreshStats, StatsView } from "./Stats";
 import { OpenRequests, RequestsIndicator, RequestsProvider } from "./Requests";
 import { reviewBadge } from "./format";
 import { space } from "./tokens";
-import { usePrs, HighlightContext, LiveContext, ReposContext, FocusPrContext, OpenNeedsContext } from "./board-context";
+import { usePrs, usePrPreview, HighlightContext, LiveContext, ReposContext, FocusPrContext, OpenNeedsContext } from "./board-context";
 import { Onboarding, SettingsView } from "./SettingsView";
 import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
@@ -139,9 +139,15 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const allPrs = usePrs(configured, live ? LIVE_REFRESH_MS : REFRESH_MS);
   // The selected repository's pull requests (client/repo-scope.ts); the cache keeps every repository's.
   const scoped = useMemo(() => (allPrs.data ? scopePrs(allPrs.data, repo) : undefined), [allPrs.data, repo]);
-  const prs = { ...allPrs, data: scoped } as typeof allPrs;
-  const data: ConfigData | null = settings && (who.data || login === "pending") ? {
-    settings, login, user: who.data?.user ?? null, error: who.data?.error ?? null,
+  const preview = usePrPreview(repo);
+  // Retry on For you runs the failed reads again: the login, the full list (with a fresh config read) and the preview.
+  const retryPrs = () => { void who.refetch(); void allPrs.retry(); void preview.refetch(); };
+  const prs = { ...allPrs, data: scoped, retry: retryPrs } as typeof allPrs;
+  // A failed login read counts as a failed list: the rows of an older read do not stand in for it.
+  const loginFailed = login === "failed" || !!who.data?.error;
+  // A configured board draws when the login read failed too (it shows the error and a Retry where the login is needed).
+  const data: ConfigData | null = settings && (who.data || login === "pending" || (login === "failed" && configured)) ? {
+    settings, login, user: who.data?.user ?? null, error: who.data?.error ?? (login === "failed" ? msg(who.error) : null),
     save: async (next) => {
       if (store.status !== "ready" || !(await store.save(next, store.revision))) throw new Error("Couldn't save the settings. They may have changed elsewhere; reopen Settings and try again.");
     },
@@ -215,7 +221,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             : view === "docs" ? <DocsView key={repo} repo={repo} />
             : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} />
             : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
-            : <ReviewBoard key={repo} q={prs} openAgent={openAgent} />}
+            : <ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} openAgent={openAgent} />}
           </Animated.View>
           </OpenNeedsContext.Provider>
           </FocusPrContext.Provider>
