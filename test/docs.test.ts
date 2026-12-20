@@ -31,6 +31,8 @@ function fake(over: Over = {}) {
       };
     }),
     idOf: over.idOf ?? (async (p) => p),
+    toplevel: over.toplevel ?? (async (c) => c),
+    remote: over.remote ?? (async () => "acme/widgets"),
     join,
   };
   return { docs: createDocs(deps), calls };
@@ -94,9 +96,32 @@ test("read refuses a sibling directory that shares the checkout's name as a pref
   await assert.rejects(docs.read(CHECKOUT, "docs/link.md"), /resolves outside/);
 });
 
-test("read follows a symlink that stays inside the checkout", async () => {
-  const { docs } = fake({ real: { [`${CHECKOUT}/docs/link.md`]: `${CHECKOUT}/README.md` }, files: { [`${CHECKOUT}/README.md`]: "# Readme" } });
-  assert.equal((await docs.read(CHECKOUT, "docs/link.md")).text, "# Readme");
+test("read refuses a tracked symlink to another file inside the checkout, such as an untracked or ignored one", async () => {
+  for (const target of [`${CHECKOUT}/README.md`, `${CHECKOUT}/notes-ignored.md`, `${CHECKOUT}/.git/x.md`]) {
+    const { docs, calls } = fake({ real: { [`${CHECKOUT}/docs/link.md`]: target }, files: { [target]: "# Other" } });
+    await assert.rejects(docs.read(CHECKOUT, "docs/link.md"), /is a link/, target);
+    assert.ok(!calls.includes("read"));
+  }
+});
+
+test("read refuses a file under a linked folder: the real path is not the tracked name", async () => {
+  const { docs } = fake({ real: { [`${CHECKOUT}/docs/board.md`]: `${CHECKOUT}/private/board.md` } });
+  await assert.rejects(docs.read(CHECKOUT, "docs/board.md"), /is a link/);
+});
+
+test("checkout accepts the top directory of a work tree whose origin is the repository, in any letter case", async () => {
+  const { docs } = fake({ remote: async () => "Acme/Widgets" });
+  assert.equal(await docs.checkout(CHECKOUT, "acme/widgets"), CHECKOUT);
+});
+
+test("checkout is none for no path, a deleted path, another repository, a subdirectory, or no origin", async () => {
+  assert.equal(await fake().docs.checkout(null, "acme/widgets"), null);
+  assert.equal(await fake({ realpath: async () => { throw new Error("ENOENT"); } }).docs.checkout(CHECKOUT, "acme/widgets"), null);
+  assert.equal(await fake({ toplevel: async () => { throw new Error("not a git repository"); } }).docs.checkout(CHECKOUT, "acme/widgets"), null);
+  assert.equal(await fake({ remote: async () => "acme/other" }).docs.checkout(CHECKOUT, "acme/widgets"), null);
+  assert.equal(await fake({ remote: async () => null }).docs.checkout(CHECKOUT, "acme/widgets"), null);
+  // The saved path is a subdirectory of a work tree whose origin matches: its `ls-files` would list only that folder.
+  assert.equal(await fake({ toplevel: async () => "/work" }).docs.checkout(CHECKOUT, "acme/widgets"), null);
 });
 
 test("read refuses when the opened file is not the file at the verified real path (a link swapped in flight)", async () => {

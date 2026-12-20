@@ -374,7 +374,8 @@ export default function contribute(server: PluginServerContext) {
     open: async (p) => {
       const h = await open(p, constants.O_RDONLY | constants.O_NONBLOCK);
       try {
-        const s = await h.stat();
+        // bigint: an inode above 2^53 must not collide with another when the two ids are compared.
+        const s = await h.stat({ bigint: true });
         return {
           isFile: s.isFile(), id: `${s.dev}:${s.ino}`, close: () => h.close(),
           // The byte limit holds while reading, so a file that grows after it was opened still stops at the limit.
@@ -382,15 +383,15 @@ export default function contribute(server: PluginServerContext) {
         };
       } catch (e) { await h.close().catch(() => {}); throw e; }
     },
-    idOf: async (p) => { const s = await stat(p); return `${s.dev}:${s.ino}`; },
+    idOf: async (p) => { const s = await stat(p, { bigint: true }); return `${s.dev}:${s.ino}`; },
+    toplevel: async (cwd) => (await run("git", ["-C", cwd, "rev-parse", "--show-toplevel"])).stdout.trim() || null,
+    remote: remoteOf,
     join,
   });
-  // The checkout of a configured repository, or null when there is none. A saved path that was deleted, or reused for another
-  // repository, counts as none: its origin must still be the requested repository.
+  // The checkout of a configured repository, or null when there is none (docs.checkout: a deleted, reused or partial path is none).
   const docsCheckout = async (repo: string) => {
     if (!(await readSettings()).repos.includes(repo)) throw new Error(`${repo} is not one of the configured repositories.`);
-    const checkout = await stats.checkout(await paseoApi(), repo);
-    return checkout && (await remoteOf(checkout))?.toLowerCase() === repo.toLowerCase() ? checkout : null;
+    return docs.checkout(await stats.checkout(await paseoApi(), repo), repo);
   };
   server.handle(docsList, async ({ repo }) => {
     const checkout = await docsCheckout(repo);

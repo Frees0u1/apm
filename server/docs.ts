@@ -17,6 +17,9 @@ export type DocsDeps = {
   open(path: string): Promise<DocsFile>;
   // The same `id` for the file a path names now.
   idOf(path: string): Promise<string>;
+  // The top directory of the work tree that holds `cwd`, and the owner/name of its origin; each rejects or gives null when there is none.
+  toplevel(cwd: string): Promise<string | null>;
+  remote(cwd: string): Promise<string | null>;
   join(...parts: string[]): string;
 };
 
@@ -39,6 +42,19 @@ export function createDocs(deps: DocsDeps) {
     return names.filter(safeDocPath).sort();
   }
 
+  // The saved path as a checkout of `repo`, or null: it must be the top directory of a work tree whose origin is `repo`.
+  // A deleted path, a subdirectory, or a directory reused for another repository is none.
+  async function checkout(saved: string | null, repo: string): Promise<string | null> {
+    if (!saved) return null;
+    try {
+      const [top, remote, real] = await Promise.all([deps.toplevel(saved), deps.remote(saved), deps.realpath(saved)]);
+      return remote?.toLowerCase() === repo.toLowerCase() && top !== null && (await deps.realpath(top)) === real ? saved : null;
+    } catch (e) {
+      ignore("a saved path that is not a work tree is no checkout", e);
+      return null;
+    }
+  }
+
   async function read(checkout: string, path: string): Promise<{ path: string; text: string }> {
     if (!path.endsWith(".md")) throw refuse(path, "it is not a Markdown file");
     if (!safeDocPath(path)) throw refuse(path, "the path must be relative and stay inside the repository");
@@ -51,7 +67,9 @@ export function createDocs(deps: DocsDeps) {
       try {
         if (!file.isFile) throw refuse(path, "it is not a regular file");
         const [root, real] = await Promise.all([deps.realpath(checkout), deps.realpath(full)]);
-        if (!real.startsWith(root.endsWith(sep) ? root : root + sep)) throw refuse(path, "it resolves outside the repository");
+        // The real path must be the tracked name itself: a symlink (in the name or in a folder) could name an untracked
+        // file inside the checkout, such as an ignored notes.md or a file under .git.
+        if (real !== deps.join(root, path)) throw refuse(path, real.startsWith(root + sep) ? "it is a link, not the tracked file" : "it resolves outside the repository");
         if ((await deps.idOf(real)) !== file.id) throw refuse(path, "it changed while it was read");
         const bytes = await file.read(DOCS_MAX_BYTES + 1);
         if (bytes.length > DOCS_MAX_BYTES) throw refuse(path, `it is larger than ${DOCS_MAX_BYTES / 1_000_000} MB`);
@@ -65,5 +83,5 @@ export function createDocs(deps: DocsDeps) {
     }
   }
 
-  return { list, read };
+  return { list, read, checkout };
 }

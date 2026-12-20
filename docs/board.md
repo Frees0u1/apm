@@ -270,11 +270,11 @@ The **Docs** tab, last in the tab bar, lets you read the repository's Markdown f
 
 The file shows with the same `Markdown` component as the other views, in the light and dark themes. The view is read only. Relative links and relative images stay inert.
 
-The board server reads the files on the host that runs the board. It finds the checkout the same way as Stats does. The view shows **No checkout** when the host has none, when the saved path was deleted, or when the checkout there is of another repository. The server reads a file only when all of these are true:
+The board server reads the files on the host that runs the board. It finds the checkout the same way as Stats does. The view shows **No checkout** when the host has none, when the saved path was deleted, when it is a subdirectory, or when the checkout there is of another repository. The server reads a file only when all of these are true:
 
 - The path ends in `.md`, is relative and has no `..` segment.
 - Git tracks the file.
-- The file is a regular file. Its real path, after symlinks, is inside the checkout.
+- The file is a regular file, and it is not a link. Its real path is the tracked name inside the checkout.
 - The file is not larger than 1 MB.
 
 The view adds no dependency.

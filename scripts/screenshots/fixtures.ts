@@ -159,7 +159,7 @@ const out = {
     errors: [], supervisors: [],
   },
 } as Record<string, unknown>;
-const board = (method: string) => method === boardIssues.name || method === boardPrs.name;
+const board = (method: string) => method === boardIssues.name || method === boardPrs.name || method.startsWith("apm.docs.");
 // The second repository's own cards, so the picker has something to switch to.
 if (scenario === "repos") {
   const docs = (number: number, title: string, state: string) => ({ ...issue(number, title, state), repo: REPO2, url: `https://github.com/${REPO2}/issues/${number}` });
@@ -421,6 +421,9 @@ const docText = (path: string) => [
 ].join("\n");
 
 export const fixtureFor = (method: string, input?: unknown): unknown => {
+  // Docs states: no checkout on this host, and a checkout with no tracked Markdown file.
+  if (method === "apm.docs.list" && scenario === "docs-nocheckout") return { status: "no-checkout" };
+  if (method === "apm.docs.list" && scenario === "docs-empty") return { status: "ok", files: [] };
   if (method === "apm.docs.read") { const path = String((input as { path?: string } | undefined)?.path ?? ""); return { path, text: docText(path) }; }
   if (!(method in out)) throw new Error(`No screenshot fixture for ${method}`);
   if (scenario === "loading" && board(method)) return new Promise(() => {});
