@@ -98,6 +98,21 @@ test("delivery preserves archive and legacy occurrences and leaves the source tr
   assert.deepEqual(tree(dir), before);
 });
 
+test("an unbounded event read skips legacy events outside four-digit years like migration", (t) => {
+  const dir = temp(t);
+  const kind = "permission";
+  const events = ["-000001-01-01T00:00:00Z", "0000-01-01T00:00:00Z", "9999-12-31T00:00:00Z", "+010000-01-01T00:00:00Z"]
+    .map((at) => ({ at, kind }));
+  fs.writeFileSync(path.join(dir, "events.jsonl"), events.map((event) => JSON.stringify(event)).join("\n") + "\n");
+  const before = tree(dir);
+  const copy = temp(t);
+  fs.cpSync(dir, copy, { recursive: true });
+  const migrated = readEvents(copy, { kind });
+  assert.deepEqual(migrated, events.slice(1, 3));
+  assert.deepEqual(deliverySource(dir).events({ kinds: new Set([kind]) }), migrated);
+  assert.deepEqual(tree(dir), before);
+});
+
 for (const newline of ["", "\n"]) {
   test(`delivery matches migration after a torn tail ${newline ? "with" : "without"} a newline`, (t) => {
     const dir = temp(t);

@@ -87,6 +87,7 @@ export function readRecords(dir, sub) {
 // (events.jsonl, events.1.jsonl) is folded into day files by migrateEvents().
 export const LEGACY_EVENTS = ["events.1.jsonl", "events.jsonl"];
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+const isEventDayFile = (name, first) => DAY_FILE.test(name) && (first == null || name.slice(0, 10) >= first);
 export const eventDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 // The day files in dir/events, oldest first; with `since` (ms) only those of its UTC day or later.
@@ -102,7 +103,7 @@ export function listSourceDir(dir, strict = false) {
 export function eventDayFiles(dir, since = null, { strict = false } = {}) {
   const names = listSourceDir(path.join(dir, EVENTS), strict);
   const first = since == null || !Number.isFinite(since) ? null : eventDay(since);
-  return names.filter((n) => DAY_FILE.test(n) && (first == null || n.slice(0, 10) >= first)).sort();
+  return names.filter((name) => isEventDayFile(name, first)).sort();
 }
 
 export function* eventLines(text, seen = null) {
@@ -366,7 +367,10 @@ export function readMigratedEvents(dir, { since = null, kinds }) {
       ? groupLegacy(legacyTexts(dir, before.sources.map(([rel]) => rel)), eventDay(Date.now()))
       : { byDay: new Map() };
     const names = new Set(before.days.map(([name]) => name));
-    for (const day of byDay.keys()) if (first == null || day >= first) names.add(`${day}.jsonl`);
+    for (const day of byDay.keys()) {
+      const name = `${day}.jsonl`;
+      if (isEventDayFile(name, first)) names.add(name);
+    }
     for (const name of [...names].sort()) {
       let raw = Buffer.alloc(0);
       try {
