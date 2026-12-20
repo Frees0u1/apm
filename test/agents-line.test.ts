@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_SPEED, nextSpeed, readSpeed, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { agentsFullOn, escapeLeavesFull, DEFAULT_SPEED,nextSpeed, readSpeed, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -237,4 +237,15 @@ test("rangeQuery names the apm.line.events input of a range key and never a NaN"
   assert.deepEqual(rangeQuery("issue:212", now), { issue: 212 });
   assert.deepEqual(rangeQuery("merge:228", now), { sinceMerge: 228 });
   for (const bad of ["merge:", "issue:", "issue:abc", "merge:0", "merge:-3", "merge:1.5", "merge:1e3", "since", ""]) assert.equal(rangeQuery(bad, now), null, bad);
+});
+
+test("full screen is on only for the Agents view with no page open, and Escape leaves it only with no sheet open", () => {
+  assert.equal(agentsFullOn(true, "agents", false), true);
+  assert.equal(agentsFullOn(false, "agents", false), false); // the control turns it off
+  assert.equal(agentsFullOn(true, "tasks", false), false); // navigation away ends it
+  assert.equal(agentsFullOn(true, "agents", true), false); // Settings or the configuration page covers the tab
+  assert.equal(escapeLeavesFull({ full: true, sheetOpen: false, key: "Escape" }), true);
+  assert.equal(escapeLeavesFull({ full: true, sheetOpen: true, key: "Escape" }), false); // the sheet takes the key
+  assert.equal(escapeLeavesFull({ full: true, sheetOpen: false, key: "Enter" }), false);
+  assert.equal(escapeLeavesFull({ full: false, sheetOpen: false, key: "Escape" }), false);
 });

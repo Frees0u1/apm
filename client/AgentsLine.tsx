@@ -17,7 +17,7 @@ import { TaskBrief } from "./TaskBrief";
 import type { Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  bandTop, crateTop, drawnCrew, eventAt, handBacks, lanes, lineGeometry, nearestEvent, queueCounts, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, trackTicks, visitsNow,
+  bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, handBacks, lanes, lineGeometry, nearestEvent, queueCounts, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 import { Banner, Btn, IconButton, MONO, PickRow, Press, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
@@ -58,7 +58,7 @@ const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
 // What the task brief a robot or a crate opens needs: the repository, the runs feed (the rows its actions act on), the
 // runtime, who the maintainer is, and the action runner.
 export type BriefEnv = { repo: string; runs: RunRow[] | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi };
-type LineProps = { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps; brief: BriefEnv; openAgent?: (agentId: string) => void };
+type LineProps = { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void };
 
 export function AgentsLine(p: LineProps) {
   const ui = useUi();
@@ -70,17 +70,27 @@ export function AgentsLine(p: LineProps) {
   const runs = p.brief.runs;
   const onRobot = useCallback((a: CardAgent, c: Crate | null) => setTarget(robotBrief(a, c?.issue ?? null, c ? `#${c.issue} ${c.title}` : agentWho(a, "the repository"), runs)), [runs]);
   const onCrate = useCallback((c: Crate) => setTarget(crateBrief(c, runs)), [runs]);
+  // The supervisor's profile sheet lives here, so the Escape key below knows when a sheet of the tab is open.
+  const [profile, setProfile] = useState(false);
+  const sheetOpen = !!target || profile || p.replay.rangeOpen;
+  const { full, onFull } = p;
+  useEffect(() => {
+    if (!full || !onFull || Platform.OS !== "web") return;
+    const onKey = (e: KeyboardEvent) => { if (escapeLeavesFull({ full, sheetOpen, key: e.key })) onFull(false); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [full, onFull, sheetOpen]);
   return (
     <>
       <UiContext.Provider value={factory}>
-        <Line {...p} onRobot={onRobot} onCrate={onCrate} />
+        <Line {...p} onRobot={onRobot} onCrate={onCrate} profile={profile} onProfile={setProfile} />
       </UiContext.Provider>
       <TaskBrief repo={p.brief.repo} target={target} readOnly={!live} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={live ? p.openAgent : undefined} onClose={() => setTarget(null)} />
     </>
   );
 }
 
-function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void }) {
+function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; profile: boolean; onProfile(open: boolean): void }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   const live = p.replay.live;
@@ -103,8 +113,9 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
         <View style={{ flex: 1 }} />
         {live ? <ModeTag lamp={F.ok} label="Live" />
           : <ModeTag lamp={F.hazard} label={`Replay · ${atEvent?.clock ?? "start"}`} onNow={p.replay.onNow} />}
+        {p.onFull ? <IconButton icon={p.full ? "Minimize2" : "Maximize2"} label={p.full ? "Exit full screen" : "Full screen"} onPress={() => p.onFull?.(!p.full)} /> : null}
       </View>
-      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} openAgent={live ? p.openAgent : undefined} onRobot={onRobot} loading={p.loading} error={!!p.error && !p.data} />
+      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={live ? p.openAgent : undefined} onRobot={onRobot} loading={p.loading} error={!!p.error && !p.data} />
       {p.error ? <View style={{ paddingHorizontal: space[4], paddingBottom: space[2] }}><Banner text="Couldn't read the engine's records" detail={p.error} onRetry={p.onRetry} /></View> : null}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
@@ -153,8 +164,7 @@ function Rivets() {
 
 // The supervisor's robot in the booth. Its label names the mode and the state. Live, with Paseo navigation, a press opens
 // its conversation; in replay (its agent may be archived) or without Paseo navigation, a press opens its profile.
-function SupervisorRobot({ sup, openAgent }: { sup: Supervisor; openAgent?: (agentId: string) => void }) {
-  const [profile, setProfile] = useState(false);
+function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { sup: Supervisor; openAgent?: (agentId: string) => void; profile: boolean; onProfile(open: boolean): void }) {
   const agent: CardAgent = { id: sup.agentId ?? "supervisor", name: "supervisor", role: "setup", provider: sup.provider, model: null, status: sup.status, since: sup.since, open: null };
   const label = `Supervisor, ${sup.mode} mode, ${stateWord(agent)}`;
   const body = <Robot agent={agent} size={22} icon="Eye" />;
@@ -169,7 +179,7 @@ function SupervisorRobot({ sup, openAgent }: { sup: Supervisor; openAgent?: (age
 }
 
 // The control booth: the engine's lamp and word, its facts, the supervisor, and the robots that work for the whole repository (setup).
-function Booth({ head, repo, supervisor, openAgent, onRobot, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; openAgent?: (agentId: string) => void; onRobot(a: CardAgent, c: Crate | null): void; loading: boolean; error: boolean }) {
+function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; profile: boolean; onProfile(open: boolean): void; openAgent?: (agentId: string) => void; onRobot(a: CardAgent, c: Crate | null): void; loading: boolean; error: boolean }) {
   const { compact } = useUi();
   const tone: Tone = error ? "danger" : head?.tone ?? "muted";
   const word = error ? "No records" : loading ? "Starting" : head?.word ?? "Idle";
@@ -188,7 +198,7 @@ function Booth({ head, repo, supervisor, openAgent, onRobot, loading, error }: {
       </View>
       {repo.length || supervisor ? (
         <View style={{ flexDirection: "row", gap: space[1] + optical }}>
-          {supervisor ? <SupervisorRobot sup={supervisor} openAgent={openAgent} /> : null}
+          {supervisor ? <SupervisorRobot sup={supervisor} openAgent={openAgent} profile={profile} onProfile={onProfile} /> : null}
           {repo.map((a) => (
             <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => onRobot(a, null)} hover={false} hitSlop={8}>
               <Robot agent={a} size={22} />
