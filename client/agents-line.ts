@@ -64,6 +64,12 @@ export function rangeQuery(key: string, now = Date.now()): RangeQuery | null {
 export const STEP_MS = 1600;
 export const SPEEDS = [1, 5, 10, 30, 60] as const;
 export const DEFAULT_SPEED = 10;
+// Full screen (docs/design.md 10.2): on only while the Agents view is shown and no page (Settings, the APM configuration) covers it.
+export const agentsFullOn = (full: boolean, view: string, panelOpen: boolean) => full && view === "agents" && !panelOpen;
+// Where the Board is: a change of view, page or repository ends full screen (a repository switch remounts the tab with another line).
+export const agentsFullPlace = (view: string, panel: string | null, repo: string) => `${view}|${panel}|${repo}`;
+// Escape leaves full screen only when nothing of the tab is open on top of it: a sheet closes on that key first.
+export const escapeLeavesFull = (o: { full: boolean; sheetOpen: boolean; key: string }) => o.full && !o.sheetOpen && o.key === "Escape";
 export const nextSpeed = (s: number) => SPEEDS[(SPEEDS.indexOf(s as (typeof SPEEDS)[number]) + 1) % SPEEDS.length];
 export const stepMs = (speed: number) => STEP_MS / speed;
 

@@ -46,6 +46,8 @@ type Ctl = {
   compose(repo?: string, text?: string, images?: RequestImage[]): void;
   openList(): void;
   openPreview(requestId: string): void;
+  // A sheet of the requests (form, list or preview) is open: the Agents tab's Escape key leaves it to that sheet.
+  sheetOpen: boolean;
 };
 const RequestsContext = createContext<Ctl | null>(null);
 export const useRequests = () => useContext(RequestsContext);
@@ -292,7 +294,7 @@ export function RequestsProvider(p: {
   };
 
   const noProvider = sheet.open && providers.data && !providers.data.current ? NO_PROVIDER : null;
-  const ctl: Ctl = { rows, compose, openList, openPreview };
+  const ctl: Ctl = { rows, compose, openList, openPreview, sheetOpen: sheet.open || listOpen || !!previewRow };
   return (
     <RequestsContext.Provider value={ctl}>
       {p.children}

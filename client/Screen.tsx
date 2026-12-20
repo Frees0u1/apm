@@ -9,6 +9,7 @@ import { useFocusReturn } from "./useFocusReturn";
 import { useReduceMotion, useViewEnter } from "./motion";
 import { Banner, Btn, IconButton, LoadError, Tabs, UiContext, useUi, type Ui } from "./kit";
 import { ApmConfigPage, DiscardEditsDialog } from "./ApmSettings";
+import { agentsFullOn, agentsFullPlace } from "./agents-line";
 import { useLegacyImport } from "./useLegacyImport";
 import { ApmView } from "./Apm";
 import { RepoTitle } from "./RepoTitle";
@@ -58,6 +59,12 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // Settings (host preferences) and the APM configuration page of the selected repository replace the view while open (docs/design.md 9.1): null when closed.
   const [panel, setPanel] = useState<"settings" | "apm-config" | null>(null);
   const rememberApmOpener = useFocusReturn(panel === "apm-config"); // Back from the APM configuration page refocuses the Profile row or Change button
+  // Full screen of the Agents tab (docs/design.md 10.2): the Toolbar is not drawn. Any move to another view or page ends it.
+  const [agentsFull, setAgentsFull] = useState(false);
+  const place = agentsFullPlace(view, panel, repo);
+  const [lastPlace, setLastPlace] = useState(place);
+  if (place !== lastPlace) { setLastPlace(place); setAgentsFull(false); }
+  const full = agentsFullOn(agentsFull, view, panel !== null);
   const settingsOpen = panel === "settings";
   const closeSettings = () => setPanel(null);
   // Unsaved profile edits on the configuration page: every way off the page goes through `guard`, which asks first.
@@ -188,8 +195,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         onFiled={(row) => { if (row.number && row.repo.toLowerCase() === repo.toLowerCase()) showIssue(row.repo, row.number); }}>
         <RepoEnginesProvider repos={repos}>
         <OpenRequests signal={compose} />
-        <Toolbar view={settingsOpen ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen}
-          onView={(v) => guard(() => { setView(v); closeSettings(); })} onSettings={() => guard(() => setPanel(settingsOpen ? null : "settings"))} />
+        {full ? null : <Toolbar view={settingsOpen ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen}
+          onView={(v) => guard(() => { setView(v); closeSettings(); })} onSettings={() => guard(() => setPanel(settingsOpen ? null : "settings"))} />}
         <DiscardEditsDialog leaving={leaving} onKeep={() => setLeaving(null)} onDiscard={discardAndGo} />
         <HighlightContext.Provider value={highlight}>
           <LiveContext.Provider value={live}>
@@ -204,7 +211,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
             : view === "tasks" ? <TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
-            : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} />
+            : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} />
             : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
             : <ReviewBoard key={repo} q={prs} openAgent={openAgent} />}
           </Animated.View>
