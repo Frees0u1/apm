@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentsFullOn, agentsFullPlace,escapeLeavesFull, DEFAULT_SPEED,nextSpeed, readSpeed, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 

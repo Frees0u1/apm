@@ -294,7 +294,7 @@ export function RequestsProvider(p: {
   };
 
   const noProvider = sheet.open && providers.data && !providers.data.current ? NO_PROVIDER : null;
-  const ctl: Ctl = { rows, compose, openList, openPreview, sheetOpen: sheet.open || listOpen || !!previewId };
+  const ctl: Ctl = { rows, compose, openList, openPreview, sheetOpen: sheet.open || listOpen || !!previewRow };
   return (
     <RequestsContext.Provider value={ctl}>
       {p.children}

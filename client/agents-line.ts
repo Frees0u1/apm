@@ -70,7 +70,7 @@ export const agentsFullOn = (full: boolean, view: string, panelOpen: boolean) =>
 export const agentsFullPlace = (view: string, panel: string | null, repo: string) => `${view}|${panel}|${repo}`;
 // Escape leaves full screen only when nothing of the tab is open on top of it: a sheet closes on that key first.
 export const escapeLeavesFull = (o: { full: boolean; sheetOpen: boolean; key: string }) => o.full && !o.sheetOpen && o.key === "Escape";
-export const nextSpeed =(s: number) => SPEEDS[(SPEEDS.indexOf(s as (typeof SPEEDS)[number]) + 1) % SPEEDS.length];
+export const nextSpeed = (s: number) => SPEEDS[(SPEEDS.indexOf(s as (typeof SPEEDS)[number]) + 1) % SPEEDS.length];
 export const stepMs = (speed: number) => STEP_MS / speed;
 
 // The speed the maintainer chose, kept while the page lives (it survives a tab or repository switch, not a reload).
