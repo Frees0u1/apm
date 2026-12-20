@@ -94,7 +94,13 @@ Baseline before the conflict hold (PRs first handed over on or after 2026-12-11 
 
 ## Delivery metrics
 
-`apm-flow stats --json` includes a `delivery` block (`null` with `--since all`; text output adds a "Delivery" section), computed by [`workflow/lib/delivery-stats.mjs`](../lib/delivery-stats.mjs) from the run registry and `merged` events alone (no GitHub). The window is `--since` (default `30d`) to now; the previous window has the same length immediately before it. Both are half-open `[start, end)`. A PR belongs to the window of its `merged` event; runs match by `ref.pr`, or `ref.issue` before a PR exists.
+`apm-flow stats --json` includes a `delivery` block. Text output adds a "Delivery" section. With `--since all`, `delivery` is `null`.
+
+The delivery source uses run facts from a valid activity projection. If the projection is unavailable or invalid, the source reads version 2 run records with `runsStore.peek()`. The source sorts both sets of runs by admission time and run ID.
+
+The read-only merge query folds legacy event lines in memory to match the result of migration. The delivery source makes no GitHub calls and leaves the state directory unchanged.
+
+The current window starts at `--since` (default `30d`) and ends at the current time. The previous window has the same length and ends at `--since`. Both are half-open `[start, end)`. A PR belongs to the window of its `merged` event. Runs match by `ref.pr`, or `ref.issue` before a PR exists.
 
 - **Merged PRs**: `merged` events in the window.
 - **Median cycle time** (mean of two middle values for an even count): from first implementer start (`times.started`, else `times.admitted`) to `merged`, for merged PRs with a start (`cycleN` counts them).

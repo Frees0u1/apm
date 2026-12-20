@@ -41,6 +41,28 @@ function scratch(t) {
   return { repo, dir, run, runWith, store, slug: `local/${path.basename(repo)}`, env };
 }
 
+test("cli: stats reads legacy delivery and permission events without changing state", (t) => {
+  const { dir, run } = scratch(t);
+  fs.rmdirSync(path.join(dir, "logs"));
+  fs.rmSync(path.join(dir, "events"), { recursive: true, force: true });
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const legacy = [
+    { at, kind: "permission", role: "implementer", request: "req1", decision: "pending", run: "r1" },
+    { at, kind: "merged", pr: 10 },
+  ].map((event) => JSON.stringify(event)).join("\n") + "\n";
+  const file = path.join(dir, "events.jsonl");
+  fs.writeFileSync(file, legacy);
+  const result = run("stats", "--json");
+  assert.equal(result.status, 0, result.stderr);
+  const stats = JSON.parse(result.stdout);
+  assert.equal(stats.delivery.merged, 1);
+  assert.equal(stats.asks[0].merged, 1);
+  assert.equal(stats.asks[0].asks, 1);
+  assert.equal(stats.permissions.total.requests, 1);
+  assert.deepEqual(fs.readdirSync(dir), ["events.jsonl"]);
+  assert.equal(fs.readFileSync(file, "utf8"), legacy);
+});
+
 test("cli: admit prints the decision and exits 3 when refused; it writes nothing", (t) => {
   const { dir, run } = scratch(t);
   // A v1 PAUSED_DISPATCH is not read; the runtime layer's pause is.

@@ -1591,7 +1591,11 @@ Reference screenshots: [wide](design/brief-wide.png) and [phone](design/brief-ph
 
 ### 10.12 Activity projection (issue #1167)
 
-Status: PR #1178 built the linear fold (a). Section 10.12.2 specifies a single writer for the projection (b). Issues #1272–#1274 cover the build. #1272 built the writer. #1273 built the line readers: `activitySource` in `state/activity.mjs` serves `readOnlyState` and falls back to the source fold, as "Readers and retention tests" below describes. `test/workflow-engine-line-projection.test.mjs` compares both paths. The board RPCs, `LineData` and `ReplayEvent` do not change. No view changes.
+PR #1178 built the linear fold (a). Section 10.12.2 specifies a single writer for the projection (b). Issue #1272 built the writer.
+
+Issue #1273 built the line readers. The line readers use `activitySource` through `readOnlyState`. If the projection is unavailable or invalid, they read the source files. `test/workflow-engine-line-projection.test.mjs` compares both paths.
+
+Issue #1274 built the read-only delivery source for `apm-flow stats`.
 
 **Problem.** Each read of the line folds all of `runs/` and `events/` again. The engine writes more of both every day, so each read gets slower. On 2026-12-19 after 02:30Z, `apm.line.*` took 10 to 30 s and often timed out.
 
@@ -1672,7 +1676,7 @@ Daily prune first runs the source rules in `state/common.mjs:252–281` and `sta
 
 Keep the state version guard in `readOnlyState` (`state/files.mjs:260–271`). For one request, read one complete projection between two source inventories. Require version 1, valid schema, checksum, matching row groups and the same ordered watermark in both inventories. On any failure discard the entire projection. Use the linear source fold for history and the sorted version 2 records from `peek` for delivery. Readers create no files, take no locks and perform no repairs or migrations.
 
-**Delivery merges (#1274).** With or without a valid projection, supply `deliveryFrom` with a separate read-only query over source events. The current CLI query can migrate files (`bin/cli.mjs:1692`, `state/files.mjs:323–325`). The history query removes repeated lines. Neither query meets both requirements.
+**Delivery merges (#1274).** `deliveryFrom` reads merge events from the source files even when the projection supplies run facts. The read-only query preserves repeated events and leaves the source files in place.
 
 1. Reproduce the input to `readEvents` after successful migration in memory. When `hasLegacy` applies, group archives and legacy lines as in `foldLegacy` (`store.mjs:159–222`). For each day, consume one matching legacy occurrence per identical raw line already present there. Keep the remaining lines in source order as `add`. Retry if the input inventory changes, including archive changes. Never acquire `events.lock` or modify a file.
 2. If `add` is empty, keep the day bytes unchanged. Otherwise append the UTF-8 bytes of `add.join("\n") + "\n"` directly to the day bytes in memory. Insert no leading newline, even after a torn final line (`store.mjs:217–220`). Decode the combined bytes as UTF-8. Split on `\n` and skip lines that fail JSON parsing, as in `readEvents` (`store.mjs:302–314`).

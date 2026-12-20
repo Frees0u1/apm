@@ -6,7 +6,8 @@
 import fs from "node:fs";
 import { ignore } from "../../shared/ignore.mjs";
 import { readEvents } from "./engine/store.mjs";
-import { durationMs } from "./engine/asktimeout.mjs";
+import { askStats, durationMs } from "./engine/asktimeout.mjs";
+import { deliverySource } from "./engine/state/files.mjs";
 import os from "node:os";
 import path from "node:path";
 import { addTokens, GROUP_BY, group, human, minutes, money, ROLES, TOKEN_KEYS, zeroTokens as zero } from "../../shared/stats-view.mjs";
@@ -493,14 +494,25 @@ export function permissionStats(events, { top = 10 } = {}) {
 // or resolution is read from the window start too; a supervisor.allow from MAX_ALLOW_MS before it, since an allowance
 // opened before the window can still cover a request in it.
 const MAX_ALLOW_MS = 6 * 3600_000;
-export function readPermissionStats(dir, since = null) {
-  const read = (kind, s) => readEvents(dir, { kind, since: s });
+const PERMISSION_KINDS = ["permission", "permission.answer", "permission.resolved"];
+const readKinds = (dir, { since, kinds }) => readEvents(dir, { since }).filter((event) => kinds.has(event.kind));
+export function readPermissionStats(dir, since = null, read = (filter) => readKinds(dir, filter)) {
+  const events = Object.groupBy(read({ since, kinds: new Set(PERMISSION_KINDS) }), (event) => event.kind);
   return permissionStats([
-    ...read("permission", since),
-    ...read("permission.answer", since),
-    ...read("permission.resolved", since),
-    ...read("supervisor.allow", since == null ? null : since - MAX_ALLOW_MS),
+    ...PERMISSION_KINDS.flatMap((kind) => events[kind] ?? []),
+    ...read({ since: since == null ? null : since - MAX_ALLOW_MS, kinds: new Set(["supervisor.allow"]) }),
   ]);
+}
+
+export function readStatsState(dir, since) {
+  const source = deliverySource(dir);
+  const runRecords = source.runs();
+  return {
+    runRecords,
+    merged: source.merged,
+    permissions: readPermissionStats(dir, since, source.events),
+    asks: askStats(dir, { since, runRecords: () => runRecords, read: source.events }),
+  };
 }
 
 export function formatPermissionStats(s) {
