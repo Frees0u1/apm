@@ -2,11 +2,11 @@
 
 The board is an optional visualization of the APM delivery pipeline running in [Paseo](https://paseo.sh). You can run APM from the terminal or on a schedule and review changes directly in GitHub. See [installation](../README.md#optional-visualization) and the [plugin overview](../OVERVIEW.md).
 
-The plugin shows one repository at a time, chosen in the title, with its engine status, issues grouped by state label, a **For you** view (**Needs you**, **To review**, **Agents revising** and the **Merge queue**) with a facts-only review sheet, commit-pinned approve and design accept, an agent **Stats** view, and **New request**—all using your own `gh` login.
+The plugin shows one repository at a time, chosen in the title, with its engine status, issues grouped by state label, a **For you** view (**Needs you**, **To review**, **Agents revising** and the **Merge queue**) with a facts-only review sheet, commit-pinned approve and design accept, an agent **Stats** view, a **Docs** view that reads the repository's Markdown files, and **New request**—all using your own `gh` login.
 
 ## Screenshots
 
-The screenshots show the Tasks and For you views (For you in list view). The tabs are in this order: For you, Tasks, APM, Agents, Stats.
+The screenshots show the Tasks and For you views (For you in list view). The tabs are in this order: For you, Tasks, APM, Agents, Stats, Docs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/board-tasks-dark.png">
@@ -263,3 +263,18 @@ The Stats view shows the checkout in use and how it was found: a path you set, t
   <source media="(prefers-color-scheme: light)" srcset="design/stats-wide-light.png">
   <img alt="APM Stats view showing four delivery KPI tiles with trend lines, estimated cost and tokens, and the By agent table" src="design/stats-wide-light.png">
 </picture>
+
+### Docs
+
+The **Docs** tab, last in the tab bar, lets you read the repository's Markdown files in the board. It lists the `.md` files that Git tracks in the checkout, grouped by folder: the repository root, then `docs/`, then `workflow/spec/`, then each other folder. On a wide screen the list sits beside the file. The first file opens at once. On a phone the list fills the screen. Press a file to read it, and press **Files** to return to the list.
+
+The file shows with the same `Markdown` component as the other views, in the light and dark themes. The view is read only. Relative links and relative images stay inert.
+
+The board server reads the files on the host that runs the board. It finds the checkout the same way as Stats does, so the view shows **No checkout** when the host has none. The server reads a file only when all of these are true:
+
+- The path ends in `.md`, is relative and has no `..` segment.
+- Git tracks the file.
+- The real path of the file, after symlinks, is inside the checkout.
+- The file is not larger than 1 MB.
+
+The view adds no dependency.

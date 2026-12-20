@@ -212,6 +212,13 @@ export const lineEvents = defineRpc({
 export const lineBrief = defineRpc({ name: "apm.line.brief", input: repoIn.extend({ issue: z.number().int().positive() }), output: lineBriefSchema });
 export const profileDiff =defineRpc({ name: "apm.profile.diff", input: repoIn.extend({ a: z.string().min(1), b: z.string().optional() }), output: z.object({ a: z.string(), b: z.string(), diff: z.array(z.object({ key: z.string(), a: z.unknown().optional(), b: z.unknown().optional() })) }) });
 export const profileExport = defineRpc({ name: "apm.profile.export", input: repoIn.extend({ name: z.string().min(1) }), output: z.object({ text: z.string() }) });
+// The Docs view (docs/design.md 11): the tracked Markdown files of the repository's checkout on the host, and one of them.
+export const docsList = defineRpc({
+  name: "apm.docs.list",
+  input: repoIn,
+  output: z.union([z.object({ status: z.literal("ok"), files: z.array(z.string()) }), z.object({ status: z.literal("no-checkout") })]),
+});
+export const docsRead = defineRpc({ name: "apm.docs.read", input: repoIn.extend({ path: z.string().min(1) }), output: z.object({ path: z.string(), text: z.string() }) });
 // Writes: each checks the repository is selected in board settings, validates with the shared schema, and is recorded
 // in the event log with the maintainer's gh login.
 export const decideRpc = defineRpc({ name: "apm.decide", input: repoIn.extend({ id: z.string(), option: z.string(), note: z.string().optional() }), output: ok });

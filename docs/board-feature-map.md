@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-98 views, 294 sites.
+100 views, 296 sites.
 
 ## Board
 
@@ -963,6 +963,22 @@ Component `StatsView` in `client/Stats.tsx`.
 | Stats › Window | control |
 | Stats › Window toggle | control |
 | Stats › Show 30 days | control |
+
+## Docs
+
+Component `DocsView` in `client/Docs.tsx`.
+
+| Name | Kind |
+|---|---|
+| Docs › Back to files | control |
+
+## Docs file list
+
+Component `FileList` in `client/Docs.tsx`.
+
+| Name | Kind |
+|---|---|
+| Docs file list › Open file | control |
 
 ## Stats checkout
 

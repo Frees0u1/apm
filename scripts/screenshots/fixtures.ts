@@ -105,6 +105,8 @@ const out = {
     secretSet: false,
     text: "APM board diagnostics",
   }),
+  // The Docs view. Method names are strings, so a --ref run still builds against a base without the RPC.
+  "apm.docs.list": { status: "ok", files: ["README.md", "CONTRIBUTING.md", "docs/board.md", "docs/design.md", "docs/running-agents.md", "workflow/spec/states.md", "workflow/spec/merge.md"] },
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
   [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
@@ -410,7 +412,16 @@ out["apm.line.brief"] = lineBriefSchema.parse({
 });
 out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: null, lastDelivery: Date.now() - 20_000, lastRejected: null, repos: [{ repo: REPO, lastDelivery: Date.now() - 20_000, lastEvent: "pull_request" }], recent: [] };
 
-export const fixtureFor = (method: string): unknown => {
+// A Docs file reads as a short document with a heading, a list, a table and code, whatever its path.
+const docText = (path: string) => [
+  `# ${path}`, "", "The board reads this file from the checkout on this host. It is **read only**.", "",
+  "## What it covers", "", "- Tracked Markdown files, listed by folder", "- One file at a time, rendered as `Markdown`", "- Light and dark themes", "",
+  "| State | Meaning |", "| --- | --- |", "| Ready | An agent can pick the issue up |", "| Working | An agent is on it |", "",
+  "```", "npm run screenshots -- --views docs", "```",
+].join("\n");
+
+export const fixtureFor = (method: string, input?: unknown): unknown => {
+  if (method === "apm.docs.read") { const path = String((input as { path?: string } | undefined)?.path ?? ""); return { path, text: docText(path) }; }
   if (!(method in out)) throw new Error(`No screenshot fixture for ${method}`);
   if (scenario === "loading" && board(method)) return new Promise(() => {});
   if (scenario === "error" && board(method)) throw new Error("GitHub returned 502");

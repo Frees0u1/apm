@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  aboutView, acceptDesign, agentStats, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  aboutView, acceptDesign, agentStats, docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, lineAt, lineBrief, lineEvents, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
@@ -19,6 +19,7 @@ import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
+import { createDocs } from "./server/docs";
 import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, sidebarHandler, type Part } from "./server/apm";
@@ -364,6 +365,27 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(prSummary, ({ repo, number }) => board.summarize(repo, number));
   server.handle(agentStats, (input, { paseo }) => stats.agentStats(paseo, input));
+  // The Docs view: the tracked Markdown files of a configured repository's checkout on this host.
+  const docs = createDocs({
+    tracked: async (cwd) => (await run("git", ["-C", cwd, "ls-files", "-z", "--", "*.md"], { maxBuffer: 64 * 1024 * 1024 })).stdout,
+    realpath,
+    size: async (p) => (await stat(p)).size,
+    readFile: (p) => readFile(p, "utf8"),
+    join,
+  });
+  const docsCheckout = async (repo: string) => {
+    if (!(await readSettings()).repos.includes(repo)) throw new Error(`${repo} is not one of the configured repositories.`);
+    return stats.checkout(await paseoApi(), repo);
+  };
+  server.handle(docsList, async ({ repo }) => {
+    const checkout = await docsCheckout(repo);
+    return checkout ? { status: "ok" as const, files: await docs.list(checkout) } : { status: "no-checkout" as const };
+  });
+  server.handle(docsRead, async ({ repo, path }) => {
+    const checkout = await docsCheckout(repo);
+    if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+    return docs.read(checkout, path);
+  });
   server.handle(statsCheckouts, (_input, { paseo }) => stats.checkouts(paseo));
   server.handle(checkCheckouts, ({ checkouts }) => stats.check(checkouts));
   return () => {
