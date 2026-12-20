@@ -612,6 +612,33 @@ function agentsProjectApi(state) {
   return { api, client, project: { name: "widgets/agents", root: path.join(state, "projects", "agents") } };
 }
 
+test("paseo: Codex runs in the real path of a detached checkout (#1277)", async (t) => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-codex-checkout-"));
+  t.after(() => fs.rmSync(state, { recursive: true, force: true }));
+  const realState = path.join(fs.realpathSync.native(state), "state");
+  const checkout = path.join(realState, "checkouts", "verify");
+  fs.mkdirSync(checkout, { recursive: true });
+  const alias = path.join(state, "state-alias");
+  fs.symlinkSync(realState, alias, "dir");
+  const { api, client, project } = agentsProjectApi(state);
+  const b = paseoBackend(api, { client });
+  const confined = [];
+
+  for (const [i, cwd] of [path.join(alias, "checkouts", "verify"), checkout].entries()) {
+    const run = `verify-${i}`;
+    await b.create(spec({
+      run, idempotencyKey: run, provider: "codex", model: "gpt-6.2-sol", mode: "plan",
+      cwd, project, worktree: null, worktreeKey: null,
+      labels: { "apm.role": "verifier", "apm.run": run },
+      preConfine: (dir) => { confined.push(dir); },
+    }));
+  }
+
+  const directories = api.calls.filter(([action]) => action === "create-workspace").map(([, { source }]) => source.path);
+  assert.deepEqual(directories, [checkout, checkout]);
+  assert.deepEqual(confined, [checkout, checkout]);
+});
+
 test("paseo: the implementer's new worktree, in each mode, is made in the agents project (#931)", async (t) => {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "apm-projects-"));
   t.after(() => fs.rmSync(state, { recursive: true, force: true }));

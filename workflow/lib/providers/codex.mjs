@@ -108,6 +108,8 @@ function compile({ caps, vars, config, apm, tier0 }) {
 export default {
   id: "codex",
   paseoId: "codex",
+  // Codex uses the workspace directory as a sandbox root and rejects paths through symlinks.
+  requiresCanonicalCheckout: true,
   modes: { cli: undefined, flag: null, paseo: {}, bypass: ["full-access", "fullAccess", "danger-full-access"] },
   localProfile,
   // projectRules: Codex loads a project's `.codex/rules/` only when it trusts the project, and a worktree Paseo creates is a

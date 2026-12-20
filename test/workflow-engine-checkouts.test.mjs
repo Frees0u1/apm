@@ -151,13 +151,15 @@ test("checkout: a run that failed before it recorded a workspace still gets the 
   const now = Date.now();
   const archived = [];
   runsWithCheckouts(root, dir, now, { done: { state: "recorded" } });
-  const target = checkoutDir(dir, "done");
+  const target = fs.realpathSync.native(checkoutDir(dir, "done"));
+  const alias = path.join(path.dirname(dir), "state-alias");
+  fs.symlinkSync(dir, alias, "dir");
   const backend = {
     kind: "paseo",
     listWorkspaces: async () => [{ id: "ws-9", directory: target }, { id: "ws-other", directory: "/elsewhere" }],
     archiveWorkspace: async (id) => archived.push(id),
   };
-  await pruneCheckouts({ dir, config: { root }, backends: { paseo: backend }, now: () => now });
+  await pruneCheckouts({ dir: alias, config: { root }, backends: { paseo: backend }, now: () => now });
   assert.deepEqual(archived, ["ws-9"]);
 });
 

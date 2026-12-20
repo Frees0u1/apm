@@ -21,6 +21,7 @@ import { readQueue } from "../workflow/lib/engine/tick.mjs";
 import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
 import { collect } from "../workflow/lib/engine/delivery.mjs";
 import { pausedEntry, readWorks, requestWork, workCommand, workStep } from "../workflow/lib/engine/work.mjs";
+import { defaultGit, listWorktrees } from "../workflow/lib/engine/worktrees.mjs";
 import { formatSummary, summarize } from "../workflow/lib/status.mjs";
 import { planItem } from "./plan-helper.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
@@ -288,7 +289,8 @@ test("status: paused work is listed apart from blocked work, with who, when and 
 // close: a real git repository with the issue's linked worktree, and a fake GitHub that remembers what was done.
 function closeSetup(t, { prState = "OPEN", failClose = false } = {}) {
   const s = setup(t);
-  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-work-repo-"));
+  // The primary checkout intentionally contains the issue worktree's name as a substring.
+  const repo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "apm-work-repo-issue-123-")));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
   const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: repo, encoding: "utf8" });
   git("init", "-q", "-b", "main");
@@ -323,6 +325,7 @@ function closeSetup(t, { prState = "OPEN", failClose = false } = {}) {
 
 test("close: PR closed with a comment, branch, worktree, binding and hold gone, issue closed as not planned", async (t) => {
   const s = closeSetup(t);
+  assert.ok(listWorktrees(defaultGit, s.repo).some((worktree) => worktree.path === s.wt));
   assert.equal(workCommand(s.store, s.dir, { sub: "close", issue: "12", by: "alice", reason: "wrong approach" }).out.includes("close recorded"), true);
   assert.deepEqual(await workStep(s.engine, s.snap), [{ issue: 12, action: "close", done: true }]);
   assert.deepEqual(readWorks(s.dir), []);
@@ -336,7 +339,7 @@ test("close: PR closed with a comment, branch, worktree, binding and hold gone, 
   ]);
   assert.deepEqual([...s.gh.branches], [], "the remote branch is deleted");
   assert.ok(!fs.existsSync(s.wt), "the worktree directory is gone");
-  assert.ok(!s.git("worktree", "list", "--porcelain").includes("issue-12"));
+  assert.ok(!listWorktrees(defaultGit, s.repo).some((worktree) => worktree.path === s.wt));
   assert.ok(!s.git("branch", "--list", "agent/issue-12").trim(), "the local branch is deleted");
   assert.equal(impl.readBinding(filesState(s.dir), 12), null);
   assert.equal(pausedEntry(s.store, 12), null);

@@ -15,7 +15,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
-import { acceptsOutputSchema, BYPASS_MODES, paseoModeAlias } from "../../providers/index.mjs";
+import { acceptsOutputSchema, BYPASS_MODES, paseoModeAlias, providerFor } from "../../providers/index.mjs";
 import { toPaseo } from "../models.mjs";
 import { isTransportError } from "../../../../shared/transport.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
@@ -452,9 +452,10 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
       // project per run back, so it refuses.
       if (!workspaceId && !spec.worktree && spec.project) {
         if (typeof ensureProject !== "function") throw new Error(`cannot attach the checkout to ${spec.project.name}: the backend has no daemon client`);
+        if (providerFor(spec.provider)?.requiresCanonicalCheckout) preTargetDir = fs.realpathSync.native(spec.cwd);
         const projectId = await ensureProject(spec.project);
         const ws = await api.workspaces.create({
-          source: { kind: "directory", path: spec.cwd, projectId },
+          source: { kind: "directory", path: preTargetDir, projectId },
           ...(spec.idempotencyKey ? { idempotencyKey: `${spec.idempotencyKey}:workspace` } : {}),
         });
         workspaceId = ws?.id ?? ws?.workspaceId ?? null;
