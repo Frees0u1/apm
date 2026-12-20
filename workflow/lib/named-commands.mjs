@@ -50,7 +50,7 @@ const IMPLEMENTER = [
 export const MANDATED = {
   implementer: [...COMMON, ...WRITER, ...IMPLEMENTER],
   setup: [...COMMON, ...WRITER],
-  verifier: [...COMMON, "git fetch origin", "git checkout --detach abc123", "gh pr diff 5", "git show origin/main:README.md", "apm-flow memory path", "apm-flow corrections 5", "apm-flow artifacts 5", "apm-flow skills check 5"],
+  verifier: [...COMMON, "apm-flow config get maintainers", "git show abc123", "git log --oneline abc123..def456", "git fetch origin", "git checkout --detach abc123", "gh pr diff 5", "git show origin/main:README.md", "apm-flow memory path", "apm-flow corrections 5", "apm-flow artifacts 5", "apm-flow skills check 5"],
   reviewer: [...COMMON, "git fetch origin", "git checkout --detach abc123"],
   planner: COMMON,
 };

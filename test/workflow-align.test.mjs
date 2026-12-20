@@ -217,3 +217,13 @@ test("planner and verifier rules: repository rules override plan non-goals acros
   }
   assert.match(read("docs/workflow.md"), /unless a maintainer comment explicitly waived it/, "docs/workflow.md mirrors maintainer waiver exception");
 });
+
+test("verifier reads individual config fields and checks recorded merge evidence", () => {
+  const instructions = fs.readFileSync(path.join(KIT_ROOT, "..", "agents", "apm-verifier.md"), "utf8");
+  for (const field of ["maintainers", "verifierMemory", "docSkills"]) {
+    assert.ok(instructions.includes(`\`apm-flow config get ${field}\``), field);
+  }
+  assert.doesNotMatch(instructions, /Run `apm-flow config` for/);
+  assert.match(instructions, /Check the recorded result\. Never run `git show --remerge-diff`\./);
+  assert.match(instructions, /Mark a missing result as blocking if the range includes a merge of the default branch\./);
+});
