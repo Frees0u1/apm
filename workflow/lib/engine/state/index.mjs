@@ -1,6 +1,8 @@
 // The engine's state interface (workflow/lib/engine/state/): one accessor per record kind, two backends with the same
 // semantics. `filesState(dir, { store })` runs over today's layout, `memoryState({ store })` serves tests.
 import { filesState } from "./files.mjs";
+import { reconcileActivity } from "./activity.mjs";
+import { withActivityLock } from "./activity-lock.mjs";
 import { assertStateVersion, INCOMPATIBLE_STATE_VERSION, STATE_VERSION } from "./version.mjs";
 export { filesState, assertStateVersion, INCOMPATIBLE_STATE_VERSION, STATE_VERSION };
 export { memoryState } from "./memory.mjs";
@@ -38,7 +40,15 @@ export function retention(engine, at) {
   const today = new Date(at).toISOString().slice(0, 10);
   if (st.doc("retention").get(null)?.day === today) return null;
   const keepDays = engine.config?.state?.keepDays ?? 30;
-  const removed = st.prune({ keepDays, at });
-  st.doc("retention").set({ day: today, at: new Date(at).toISOString(), keepDays, removed });
-  return removed;
+  const prune = (line = null) => {
+    if (st.doc("retention").get(null)?.day === today) return { removed: null };
+    const removed = st.prune({ keepDays, at });
+    const projection = line && reconcileActivity(st.dir, line);
+    if (projection !== "changed") st.doc("retention").set({ day: today, at: new Date(at).toISOString(), keepDays, removed });
+    return { removed };
+  };
+  if (!st.dir) return prune().removed;
+  const result = withActivityLock(st.dir, prune);
+  if (result === "busy") return null;
+  return (result === "unsupported" ? prune() : result).removed;
 }

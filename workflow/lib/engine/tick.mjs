@@ -71,6 +71,7 @@ import { ciRedEvents, conflictEvents } from "./snapshot-events.mjs";
 import { readQueue } from "./store.mjs";
 export { readQueue };
 import { engineState, retention, stateOf } from "./state/index.mjs";
+import { updateActivity } from "./state/activity.mjs";
 import { enqueueJobs, fill, promoteBacklog } from "./queue.mjs";
 import { activeDispatchPause, adoptOrphans, stopClosedWork, stopManualWork } from "./work-stops.mjs";
 import { createAgent, failSettled, sendToBound, startFailure } from "./launch.mjs";
@@ -582,6 +583,10 @@ async function tickOnce(engine) {
   // facts when they changed (supervisor-agent.mjs).
   result.watch = await step("watch", () => updateWatch(engine, snap).facts.length, null);
   result.supervisor = await step("supervisor", () => briefSupervisor(engine, { snap, enqueueJob: (job) => enqueueJobs(engineState(engine), [job], engine.now()) }), null);
+  const state = engineState(engine);
+  if (!engine.dryRun && state.dir) {
+    await step("activity", () => updateActivity(state.dir, { maxVersion: engine.maxStateVersion }), null);
+  }
   // 6. Health.
   await yieldLoop();
   const ended = engine.now();

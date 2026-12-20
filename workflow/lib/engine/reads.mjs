@@ -1,4 +1,4 @@
-// The read-only `apm-flow engine` and `decide` views. Each returns { out } to print and throws an Error (exit 1;
+// Local `apm-flow engine` and `decide` commands. Each returns { out } to print and throws an Error (exit 1;
 // `usage: true` exits 2) when there is nothing to show, so the CLI only prints. The supervisor works from these
 // instead of reading the state directory by hand.
 import { readSession } from "../supervisor-session.mjs";
@@ -12,11 +12,12 @@ import * as signals from "./signals.mjs";
 import { stateOf } from "./state/index.mjs";
 import { formatRange } from "./state/common.mjs";
 import { readOnlyState } from "./state/files.mjs";
+import { updateActivity } from "./state/activity.mjs";
 import { lineAt, lineBrief, lineEvents } from "./history.mjs";
 
 
 // `quiesce` is no read: it is here so the CLI prints and exits like the others (the marker, quiesce-cli.mjs).
-export const ENGINE_READS = ["status", "runs", "asks", "run", "signals", "line", "quiesce"];
+export const ENGINE_READS = ["status", "runs", "asks", "run", "signals", "line", "quiesce", "rebuild-line"];
 const ENDED = ["recorded", "cancelled", "failed"];
 const json = (v) => JSON.stringify(v, null, 2);
 const fail = (message, usage = false) => Object.assign(new Error(message), { usage });
@@ -50,6 +51,15 @@ export function runRows(runs, { since, before, limit, now }) {
 // `engine status|runs|asks|run|signals` (no subcommand is status). args: { flag, option, positional }.
 export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
   if (sub === "quiesce") return quiesceCommand(dir, { flag, option });
+  if (sub === "rebuild-line") {
+    if (positional(2).length) throw fail("apm-flow engine rebuild-line", true);
+    const result = updateActivity(dir, { rebuild: true });
+    if (result === "published") return { out: "Rebuilt line/activity.json" };
+    if (result === "busy") throw fail("BUSY: another writer holds line/writer.lock. Try again.", true);
+    if (result === "newer") throw fail("A newer activity format is present. Use an apm-flow version that supports it.");
+    if (result === "unsupported") throw fail("The activity projection requires local file identities and OS locking.");
+    throw fail("The activity sources changed during the rebuild. Try again.");
+  }
   if (sub === "runs") {
     const all = flag("--all");
     const states = option("--state", null)?.split(",").map((s) => s.trim()).filter(Boolean) ?? null;

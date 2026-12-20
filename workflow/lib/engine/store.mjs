@@ -85,20 +85,38 @@ export function readRecords(dir, sub) {
 
 // The event log is one file per UTC day, events/<YYYY-MM-DD>.jsonl (the day of the event's `at`). The pre-day layout
 // (events.jsonl, events.1.jsonl) is folded into day files by migrateEvents().
-const LEGACY_EVENTS = ["events.1.jsonl", "events.jsonl"];
+export const LEGACY_EVENTS = ["events.1.jsonl", "events.jsonl"];
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 export const eventDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 // The day files in dir/events, oldest first; with `since` (ms) only those of its UTC day or later.
-export function eventDayFiles(dir, since = null) {
-  let names;
+export function listSourceDir(dir, strict = false) {
   try {
-    names = fs.readdirSync(path.join(dir, EVENTS));
-  } catch {
+    return fs.readdirSync(dir);
+  } catch (error) {
+    if (strict && error.code !== "ENOENT") throw error;
     return [];
   }
+}
+
+export function eventDayFiles(dir, since = null, { strict = false } = {}) {
+  const names = listSourceDir(path.join(dir, EVENTS), strict);
   const first = since == null || !Number.isFinite(since) ? null : eventDay(since);
   return names.filter((n) => DAY_FILE.test(n) && (first == null || n.slice(0, 10) >= first)).sort();
+}
+
+export function* eventLines(text, seen = null) {
+  for (const line of text.split("\n")) {
+    if (!line.trim() || seen?.has(line)) continue;
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    seen?.add(line);
+    yield [line, event];
+  }
 }
 
 // A migrated old file is moved (never deleted) into ARCHIVE_DIR: an old-layout writer that still holds it open (it takes
@@ -303,15 +321,7 @@ export function readEvents(dir, { since = null, run = null, kind = null } = {}, 
     } catch {
       continue;
     }
-    for (const l of text.split("\n")) {
-      if (!l.trim() || (!migrate && seen.has(l))) continue;
-      let e;
-      try {
-        e = JSON.parse(l);
-      } catch {
-        continue;
-      }
-      if (!migrate) seen.add(l);
+    for (const [, e] of eventLines(text, migrate ? null : seen)) {
       if (from != null && !(Date.parse(e.at) >= from)) continue;
       if (run && e.run !== run) continue;
       if (kind && e.kind !== kind) continue;

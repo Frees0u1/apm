@@ -1,13 +1,16 @@
 // Retention: state.prune drops what is older than state.keepDays UTC days from events, runs, closed decisions and logs,
 // over both backends; the tick prunes once a UTC day and a failed prune never fails it.
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { filesState, memoryState, retention } from "../workflow/lib/engine/state/index.mjs";
 import { formatRange } from "../workflow/lib/engine/state/common.mjs";
+import { activityInventory, readActivity, updateActivity } from "../workflow/lib/engine/state/activity.mjs";
 
 const NOW = Date.parse("2026-12-14T10:00:00Z");
 const DAY = 86400000;
@@ -23,6 +26,29 @@ const backends = [
     return { st: filesState(dir, { now: () => NOW }), done: () => fs.rmSync(dir, { recursive: true, force: true }) };
   }],
 ];
+
+for (const [failure, result] of [
+  ["exit", { status: 1 }],
+  ["timeout", { status: null, error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }) }],
+]) {
+  test(`daily retention still prunes after a lock helper failure (${failure})`, (t) => {
+    const { st, done } = backends[1][1]();
+    t.after(done);
+    st.events.append({ kind: "old" }, Date.parse(iso(2)));
+    const spawn = childProcess.spawnSync;
+    const mock = t.mock.method(childProcess, "spawnSync", (command, ...args) =>
+      command === "python3" ? result : spawn(command, ...args));
+    syncBuiltinESMExports();
+    t.after(() => {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    });
+    assert.equal(retention({ state: st, config: { state: { keepDays: 1 } } }, NOW).events, 1);
+    assert.equal(st.doc("retention").get(null).day, "2026-12-14");
+    assert.equal(readActivity(st.dir).status, "invalid");
+    assert.ok(mock.mock.calls.some(({ arguments: args }) => args[0] === "python3"));
+  });
+}
 
 for (const [name, make] of backends) {
   test(`prune (${name}): removes old events, runs and closed decisions, keeps newer and the bound day`, () => {
@@ -116,4 +142,37 @@ test("tick retention: prunes once per UTC day, and a failing prune throws to the
   state.doc("retention").set(null);
   assert.throws(() => retention(bad, NOW + 2 * DAY), /disk/);
   assert.equal(state.doc("retention").get(null), null);
+});
+
+test("daily retention reconciles surviving paths and preserves both binding references", (t) => {
+  const { st, done } = backends[1][1]();
+  t.after(done);
+  const at = Date.parse("2026-12-14T00:00:00Z");
+  const engine = { state: st, config: { state: { keepDays: 2 } } };
+  st.runs.create(run("indexed", 60, "running", null));
+  st.runs.create(run("agent", 59));
+  st.runs.create(run("turn", 58));
+  st.runs.create(run("expired", 2));
+  st.runs.create(run("edge", 1));
+  st.bindings.set(1, { agent: { run: "agent" }, turn: { run: "turn" } });
+  st.events.append({ kind: "run", run: "expired", to: "running" }, Date.parse(iso(2)));
+  st.events.append({ kind: "run", run: "expired", to: "recorded" }, Date.parse(iso(1)));
+  st.events.append({ kind: "run.quota_reconciled", run: "expired" }, Date.parse(iso(1)));
+  fs.writeFileSync(path.join(st.dir, "events", "2026-12-14.jsonl"), "");
+  assert.equal(updateActivity(st.dir), "published");
+  assert.equal(retention(engine, at).first, "2026-12-13");
+  const { cache } = readActivity(st.dir);
+  assert.deepEqual(cache.meta.files, activityInventory(st.dir));
+  assert.deepEqual(cache.runs.map((r) => r.row.run), ["edge", "turn", "agent", "indexed"]);
+  assert.deepEqual(cache.events.map((e) => e.path), ["events/2026-12-13.jsonl", "events/2026-12-14.jsonl"]);
+  assert.deepEqual(cache.events[0].rows.map((r) => r.event.run), ["expired", "expired"]);
+  assert.deepEqual(cache.events[1].rows, []);
+  assert.equal(updateActivity(st.dir, { rebuild: true }), "published");
+  assert.deepEqual(readActivity(st.dir).cache, cache);
+
+  st.bindings.remove(1);
+  assert.equal(retention(engine, at + DAY).first, "2026-12-14");
+  const next = readActivity(st.dir).cache;
+  assert.deepEqual(next.runs.map((r) => r.row.run), ["indexed"]);
+  assert.deepEqual(next.meta.files, activityInventory(st.dir));
 });

@@ -152,6 +152,14 @@ Autonomy relaxations (fewer reviewers or fewer maintainer approvals) wait on the
 <a id="engine-core"></a>
 ## Engine core
 
+**Activity projection**
+
+The engine writes `line/activity.json` in the repository's state directory. It holds an ordered source inventory, compact run and event facts, and a checksum. Each normal tick reads new or changed source files. Daily retention removes facts for files that expire under `state.keepDays`.
+
+Run `apm-flow engine rebuild-line` to rebuild the projection from the persisted files. If the command reports `BUSY`, wait for the other writer to finish. If the command reports a source change, retry the rebuild.
+
+The projection requires a supported local filesystem and Python 3 for OS locking. The engine still prunes source files if the locking helper fails or times out. The history and stats commands continue to read the source files.
+
 The engine runs the delivery loop without an LLM ([design](architecture-v2/03-lifecycle-architecture.md), [spec](../workflow/spec/engine.md)).
 
 Codex planners, reviewers, and verifiers can start from a symlinked APM state directory. The engine registers each detached checkout in Paseo using its resolved path.

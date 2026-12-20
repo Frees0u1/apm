@@ -187,6 +187,7 @@ const FLAGS = {
   "engine broker": { "--paseo": false, "--agent": true, "--json": false },
   "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false }, "engine quiesce": { "--for": true, "--reason": true, "--wait": false, "--timeout": true, "--off": false },
   "engine status": { "--json": false },
+  "engine rebuild-line": {},
   "engine runs": { "--all": false, "--range": false, "--state": true, "--json": false, "--rows": false, "--since": true, "--before": true, "--limit": true },
   "engine asks": { "--json": false },
   "engine signals": { "--all": false, "--json": false },
@@ -1406,10 +1407,9 @@ async function main() {
         }
         return process.exit(r.errors.length ? 1 : 0);
       }
-      const dir = (sub === "line" ? statePath : stateDir)(primaryRoot(repoRoot())); // `engine line` only reads: no logs/ made
+      const dir = (["line", "rebuild-line"].includes(sub) ? statePath : stateDir)(primaryRoot(repoRoot()));
       if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
-        // The board's APM status panel (docs/architecture-v2/06): files only, no GitHub call, no probe.
         const root = repoRoot();
         const config = loadConfig(root);
         return console.log(JSON.stringify(panelState({ config, dir: stateDir(primaryRoot(root)), store: configStore(root) })));
