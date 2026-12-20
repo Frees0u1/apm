@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { appendEvent, eventDayFiles, fileKey, listSourceDir, locked, migrateEvents, readEvents, readJson, readRecords, writeJson } from "../store.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
+import { activitySource } from "./activity.mjs";
 import { buildState, indexed, runDay } from "./common.mjs";
 import { assertStateVersion, STATE_VERSION } from "./version.mjs";
 
@@ -270,8 +271,13 @@ function pruneLogs(dir, ms) {
 // an unmigrated run record is read where it lies). Refuses a directory of a newer layout like every other reader.
 export function readOnlyState(dir) {
   assertStateVersion(dir, { maxVersion: STATE_VERSION });
+  // A valid projection that both source inventories confirm serves the request; otherwise the source fold does. `projection`
+  // says which one (tests read it). Neither path writes.
+  const projected = activitySource(dir);
+  if (projected) return { ...projected, snapshot: () => readJson(path.join(dir, SINGLE_FILES.snapshot), null), projection: true };
   const runs = runsStore(dir);
   return {
+    projection: false,
     events: (filter = {}) => readEvents(dir, filter, { migrate: false }),
     runs: () => runs.peek().filter((r) => r.v === 2 && r.run),
     snapshot: () => readJson(path.join(dir, SINGLE_FILES.snapshot), null),
