@@ -51,6 +51,10 @@ The profile layer is required: without an active profile, loading the config fai
 | `unattended-allow` | `run` or `role`, `until` | Lets the broker approve what it otherwise asks about for that run or role, for a limited time (`apm-flow runtime allow` with `--run <id>` or `--role <role>`, `--for <dur>` or `--until <time>`, and `--reason <text>`). Hard invariants still apply ([permissions.md](permissions.md#4-the-permission-broker)) |
 | `rule` | `text` | a standing maintainer instruction (`apm-flow rules`), kept across supervisor restarts |
 
+**Pauses on the board.** A pool tile in **For you › Providers** sends its full pool key to pause work. Resume uses the active pause key. If the pool has no pause of its own, a provider-wide pause supplies that key.
+
+When quota data has no pool names, the provider tile shows its provider-wide pause first. If none exists, the tile shows the first active pause for one of its pools. Resume uses the key of the displayed pause.
+
 **Permission grants** live in `…/repos/<owner>/<repo>/permissions.yml` as `grants: [{id, role, pattern, by, at, reason?}]`: an "always allow" for a role (`*` for any) and a command glob. They apply under every profile, so switching profile never revokes one. `apm-flow permissions ls|grant|revoke` manages them.
 
 **Migration.** `apm-flow migrate` is a one-time import from v1, a dry run unless `--apply`:

@@ -106,9 +106,8 @@ export function createAnswered(timer: (f: () => void, ms: number) => void = (f, 
       const have = new Set([...inbox.decisions.map((d) => decisionKey(d.id)), ...inbox.permissions.map(askKey)]);
       settle((r) => r.kind === "inbox" && same(r.repo, repo) && !have.has(r.key), now);
     },
-    settlePauses(repo: string, providers: { name: string; paused: boolean }[], now = Date.now()) {
-      const state = new Map(providers.map((p) => [p.name, p.paused]));
-      settle((r) => r.kind === "pause" && same(r.repo, repo) && state.get(r.key) === r.to, now);
+    settlePauses(repo: string, pauses: ReadonlyMap<string, RuntimeEntry>, now = Date.now()) {
+      settle((r) => r.kind === "pause" && same(r.repo, repo) && pauses.has(r.key) === r.to, now);
     },
     settleRuntime(repo: string, entries: RuntimeEntry[], error: string | null = null, now = Date.now()) {
       if (error) return;

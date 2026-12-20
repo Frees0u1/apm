@@ -21,7 +21,7 @@ function RepoEngineSub({ repo, onUpdate }: { repo: string; onUpdate(repo: string
   const snap = useRepoEngineSnapshot(repo);
   useEffect(() => {
     onUpdate(repo, snap);
-  }, [repo, snap.status, snap.inbox, snap.inboxError, snap.runs, snap.queued, snap.runtime, onUpdate]); // eslint-disable-line react-hooks/exhaustive-deps -- snap is a new object each render; its fields are listed
+  }, [repo, snap.status, snap.inbox, snap.inboxError, snap.runs, snap.queued, snap.runtime, snap.runtimeError, onUpdate]); // eslint-disable-line react-hooks/exhaustive-deps -- snap is a new object each render; its fields are listed
   return null;
 }
 
@@ -42,7 +42,7 @@ export function RepoEnginesProvider({ repos, children }: { repos: string[]; chil
     if (snap.inbox) answered.settleInbox(repo, snap.inbox); // ignores a failed read: its empty lists say nothing about the cards
     setMap((prev) => {
       const cur = prev.get(k);
-      if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.inboxError === snap.inboxError && cur.runs === snap.runs && cur.queued === snap.queued && cur.runtime === snap.runtime) return prev;
+      if (cur && cur.status === snap.status && cur.inbox === snap.inbox && cur.inboxError === snap.inboxError && cur.runs === snap.runs && cur.queued === snap.queued && cur.runtime === snap.runtime && cur.runtimeError === snap.runtimeError) return prev;
       const next = new Map(prev);
       next.set(k, snap);
       return next;

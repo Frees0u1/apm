@@ -148,6 +148,14 @@ Component `MergeQueuePanel` in `client/MergeQueuePanel.tsx`.
 | Name | Kind |
 |---|---|
 
+## For you
+
+Component `ProvidersPanel` in `client/ProvidersPanel.tsx`.
+
+| Name | Kind |
+|---|---|
+| For you › Providers | control |
+
 ## Review row
 
 Component `ReviewRowBody` in `client/ReviewBoard.tsx`.
@@ -513,14 +521,6 @@ Component `Card` in `client/RunSlots.tsx`.
 | Run card › Open run | control |
 | Run card › Open conversation | control |
 | Run card › Card | control |
-
-## Providers
-
-Component `ProviderRow` in `client/ApmSide.tsx`.
-
-| Name | Kind |
-|---|---|
-| Providers › Pause or resume provider | control |
 
 ## Runtime
 

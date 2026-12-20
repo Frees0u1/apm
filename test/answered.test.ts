@@ -112,12 +112,12 @@ test("provider pause shows at once, settles when the server agrees, and a refusa
   const block = { name: "claude", pause: null as RuntimeEntry | null };
   const id = a.pause("o/r", "claude", true, T);
   assert.equal(a.overlayProvider("o/r", block, T + 1).pause?.kind, "pause");
-  a.settlePauses("o/r", [{ name: "claude", paused: false }], T + 2); // server still behind
+  a.settlePauses("o/r", new Map(), T + 2); // server still behind
   assert.ok(a.overlayProvider("o/r", block, T + 3).pause);
   a.drop(id);
   assert.equal(a.overlayProvider("o/r", block, T + 4).pause, null);
   a.pause("o/r", "claude", true, T + 5);
-  a.settlePauses("o/r", [{ name: "claude", paused: true }], T + 6);
+  a.settlePauses("o/r", new Map([["claude", entry("p1")]]), T + 6);
   assert.equal(a.paused("o/r", "claude", true, T + 7), true);
   assert.equal(a.paused("o/r", "claude", false, T + 6 + SETTLED_GRACE_MS), false); // after the grace the server state is shown again
 });
@@ -132,9 +132,29 @@ test("Pause then Resume with the paused state never seen: the settled Resume tak
   const a = createAnswered();
   a.pause("o/r", "claude", true, T);
   a.pause("o/r", "claude", false, T + 1);
-  a.settlePauses("o/r", [{ name: "claude", paused: false }], T + 2); // the server shows running
+  a.settlePauses("o/r", new Map(), T + 2); // the server shows running
   assert.equal(a.paused("o/r", "claude", false, T + 3), false);
   assert.equal(a.paused("o/r", "claude", false, T + 2 + SETTLED_GRACE_MS), false);
+});
+
+test("pool pause and resume overlay, settle and roll back by exact key", () => {
+  const a = createAnswered();
+  const pool = "agy:gemini";
+  const pause = { ...entry("p1"), provider: pool };
+  a.pause("o/r", pool, true, T);
+  assert.equal(a.overlayProvider("o/r", { name: pool, pause: null as RuntimeEntry | null }, T + 1).pause?.provider, pool);
+  assert.equal(a.paused("o/r", "agy:claude-gpt", false, T + 1), false);
+  a.settlePauses("o/r", new Map([["agy", { ...pause, provider: "agy" }]]), T + 2);
+  assert.equal(a.paused("o/r", pool, false, T + 2 + SETTLED_GRACE_MS), true);
+  a.settlePauses("o/r", new Map([[pool, pause]]), T + 3);
+  assert.equal(a.paused("o/r", pool, false, T + 3 + SETTLED_GRACE_MS), false);
+  const refused = a.pause("o/r", pool, false, T + 4);
+  assert.equal(a.overlayProvider("o/r", { name: pool, pause }, T + 5).pause, null);
+  a.drop(refused);
+  assert.equal(a.overlayProvider("o/r", { name: pool, pause }, T + 6).pause, pause);
+  a.pause("o/r", pool, false, T + 7);
+  a.settlePauses("o/r", new Map(), T + 8);
+  assert.equal(a.paused("o/r", pool, true, T + 8 + SETTLED_GRACE_MS), true);
 });
 
 test("runtime release hides the entry and +1 h moves its expiry, both until the server agrees; a refusal restores them", () => {
