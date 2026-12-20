@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { providerSchema } from "../shared/panel.ts";
+import { providerSchema, providerTiles } from "../shared/panel.ts";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { kitDefaults } from "../shared/config-schema.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
@@ -257,6 +257,36 @@ test("panel: each quota window carries its agy pool and whether the gate treats 
   // A provider without pools has pool null; a window below its threshold is not blocked.
   writeJson(path.join(dir, "usage.json"), { v: 1, at, providers: { "codebuddy-code": { status: "ok", fetchedAt: at, windows: [w("5h", "5h", 40)], error: null } } });
   assert.deepEqual(panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy")?.quota?.windows, [{ id: "5h", name: "5h", usedPercent: 40, resetsAt, pool: null, blocked: false, history: [] }]);
+});
+
+test("panel: Antigravity tiles use the same quota windows as the gate for matching and unmatched pools", (t) => {
+  const { dir, store, config } = setup(t);
+  const cfg = {
+    ...config,
+    dispatch: { ...config.dispatch, providers: ["agy:gemini", "agy:custom", "agy:retired"] },
+    providers: { ...config.providers, agy: { pools: { custom: { quotaGroup: "unknown" }, retired: { quotaGroup: "retired" } } } },
+  };
+  const at = new Date(T0).toISOString();
+  const windows = [
+    { id: "gemini_session", label: "Gemini · Session", usedPct: 30 },
+    { id: "claude_gpt_session", label: "Claude and GPT · Session", usedPct: 60 },
+    { id: "retired_session", label: "Retired · Session", usedPct: 90, resetsAt: at },
+  ];
+  const report = (windows) => ({ v: 1, at, providers: { antigravity: { status: "ok", fetchedAt: at, windows, error: null } } });
+  const providerFor = (config) => providerSchema.parse(panelState({ config, dir, store, now: T0 }).providers.find((x) => x.name === "agy"));
+  writeJson(path.join(dir, "usage.json"), report(windows));
+  const provider = providerFor(cfg);
+  assert.deepEqual(provider.quota.windows.map(({ pool }) => pool), ["gemini", "claude-gpt"]);
+  const tiles = providerTiles([provider], new Map());
+  assert.deepEqual(tiles.map(({ key, block }) => [key, block.quota.windows.map(({ id }) => id)]), [
+    ["agy:gemini", ["gemini_session"]],
+    ["agy:custom", ["gemini_session", "claude_gpt_session"]],
+    ["agy:retired", []],
+  ]);
+  writeJson(path.join(dir, "usage.json"), report([...windows, { id: "overall", label: "Overall", usedPct: null }]));
+  const baseUnavailable = providerFor({ ...cfg, providers: { ...cfg.providers, agy: { ...cfg.providers.agy, quotaGroup: "overall" } } });
+  assert.deepEqual(baseUnavailable.quota.windows, []);
+  assert.deepEqual(baseUnavailable.quota.poolWindows["agy:custom"].map(({ id }) => id), ["gemini_session", "claude_gpt_session"]);
 });
 
 test("panel: blocked follows the targets the gate checks: guard off blocks nothing, a window no target sees is not blocked (#956)", (t) => {

@@ -143,7 +143,10 @@ const windowSchema = z.object({ id: z.string().nullish(), name: z.string(), used
 export const providerSchema = z.object({
   name: z.string(), allowed: z.boolean(), running: z.array(z.object({ run: z.string(), role: z.string(), ref })),
   targets: z.array(z.string()).optional(),
-  pause: runtimeEntrySchema.nullable(), quota: z.object({ error: z.string().nullable(), windows: z.array(windowSchema), plan: z.string().nullish() }).nullable(),
+  pause: runtimeEntrySchema.nullable(), quota: z.object({
+    error: z.string().nullable(), windows: z.array(windowSchema), plan: z.string().nullish(),
+    poolWindows: z.record(z.string(), z.array(windowSchema)).optional(),
+  }).nullable(),
   // The quota gate admission applies on Paseo's usage (kind: threshold when not available); null: no target names it.
   status: z.object({ available: z.boolean(), kind: z.string().nullable(), detail: z.string().nullable(), pausePercent: z.number().nullable(), resetsAt: z.string().nullable() }).nullable().optional(),
 });
@@ -191,9 +194,11 @@ export function providerTiles(
       }
       let tileQuota = quota;
       if (quota && (targets?.length || pool || pools.size > 1)) {
-        const exact = quota.windows.filter((w) => (w.pool ?? "") === pool);
-        const windows = exact.length || !pool || !targets?.includes(key)
-          ? exact : quota.windows.filter((w) => !w.pool);
+        let windows = quota.poolWindows?.[key];
+        if (!windows) {
+          windows = quota.windows.filter((w) => (w.pool ?? "") === pool);
+          if (!windows.length && pool && targets?.includes(key)) windows = quota.windows.filter((w) => !w.pool);
+        }
         tileQuota = { ...quota, windows };
       }
       return {
