@@ -1,5 +1,8 @@
 // The words and the choices of the engine panel, the engine-control sheet and the provider rows, as pure functions the views draw.
-import { clock, runLabel, untilText, type EngineStatus, type ProviderBlock } from "../shared/contracts.ts";
+import { runLabel, type EngineStatus, type ProviderBlock } from "../shared/contracts.ts";
+
+import { isQuotaPause } from "../shared/panel.ts";
+import { resetIn } from "../shared/quota-gauge.ts";
 
 export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
@@ -52,11 +55,20 @@ export function resumeArgs(stoppedRuns: StoppedRun[], dropped: Record<string, bo
   return { pause: false, restartStopped, dropRuns: restartStopped ? dropIds : undefined };
 }
 
-// The grey line under a provider: its runs, pause end, quota error and why it is unavailable.
-export function providerMeta(x: ProviderBlock, now: number): string {
-  const unavailable = !x.pause && x.status?.available === false
-    ? [x.status.pausePercent != null ? `Pause threshold ${x.status.pausePercent}%` : x.status.detail, x.status.resetsAt ? `resumes ${clock(x.status.resetsAt, now)}` : null].filter(Boolean).join(" · ")
-    : "";
+// The caption under the quota indicators, including any known recovery countdown.
+export function providerMeta(x: ProviderBlock, now: number, inheritedTarget?: string) {
+  const gate = !x.pause && x.status?.available === false ? x.status : null;
+  const recoveryAt = typeof x.pause?.until === "string" ? x.pause.until : gate?.resetsAt ?? null;
+  if (x.pause || gate) {
+    const reason = isQuotaPause(x.pause) ? "Quota limit" : x.pause?.reason || gate?.detail || (gate ? "Quota limit" : null);
+    const countdown = recoveryAt && Date.parse(recoveryAt) <= now ? null : resetIn(recoveryAt, now);
+    const scope = reason && inheritedTarget ? `${reason} (${inheritedTarget})` : reason ?? inheritedTarget;
+    return { text: [scope, countdown && `${countdown} left`].filter(Boolean).join(" · "), warning: true, recoveryAt };
+  }
   const running = x.running.length ? `${plural(x.running.length, "run")} on it${!x.allowed ? ` (${x.running.map((r) => runLabel(r.ref, r.role, " · ")).join(", ")})` : ""}` : null;
-  return [running, x.pause?.until ? untilText(x.pause.until, now) : null, x.quota?.error ? `quota: ${x.quota.error}` : null, unavailable || null].filter(Boolean).join(" · ");
+  return {
+    text: [!x.allowed && "not in profile", x.quota?.error && `quota: ${x.quota.error}`, running].filter(Boolean).join(" · "),
+    warning: !x.allowed && x.running.length > 0,
+    recoveryAt,
+  };
 }
