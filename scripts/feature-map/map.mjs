@@ -268,6 +268,9 @@ export const GROUPS = [
       ["Choose checkout", "Choose checkout"], ["Window", "Window"], ["Window toggle", "{WINDOW_TEXT[next].show}"], ["Show 30 days", "{WINDOW_TEXT[\"30d\"].show}"],
     ],
   },
+  // ── Docs ─────────────────────────────────────────────────────
+  { view: "Docs", file: "Docs.tsx", component: "DocsView", controls: [["Back to files", "Back to the file list"]] },
+  { view: "Docs file list", file: "Docs.tsx", component: "FileList", controls: [["Open file", "Open "]] },
   {
     view: "Stats checkout", file: "Stats.tsx", component: "CheckoutRow",
     controls: [["Choose checkout", "Choose checkout"], ["Checkout path", "Checkout path of "], ["Save", "Save the checkout path"], ["Use found", "Clear the path and use the checkout found"], ["Cancel", "Cancel"]],

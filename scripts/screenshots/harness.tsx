@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 // The page the screenshot script opens: the real ApmScreen on react-native-web, the SDK's RPC hooks on fixture data.
 // ?view=sidebar draws the rich sidebar entry on its own, at the host's sidebar width (&width=<px>).
-// ?view=tasks|reviews|apm|stats  &theme=light|dark  &compact=1 for a phone layout.
+// ?view=tasks|reviews|apm|stats|docs  &theme=light|dark  &compact=1 for a phone layout.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot } from "react-dom/client";
 import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/client/rpc-context.js";
@@ -24,10 +24,10 @@ const handlers = new Map<string, Set<(e: unknown) => void>>();
 // Like the server, the call takes a round trip (the card shows "Moving…" meanwhile); the change applies when it settles and the event follows the answer.
 const ROUND_TRIP_MS = 600;
 const invoke = async (method: string, input?: unknown) => {
-  if (!ACTS.has(method)) return await fixtureFor(method);
+  if (!ACTS.has(method)) return await fixtureFor(method, input);
   await new Promise((r) => setTimeout(r, ROUND_TRIP_MS));
   const done = act(method, (input ?? {}) as Record<string, unknown>);
-  if (!done) return await fixtureFor(method);
+  if (!done) return await fixtureFor(method, input);
   setTimeout(() => { for (const [name, event] of done.push) handlers.get(name)?.forEach((h) => h(event)); }, 0);
   return done.result;
 };

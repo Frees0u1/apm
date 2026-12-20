@@ -20,6 +20,7 @@ import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoE
 import { boardGate, loginState, type ConfigData } from "./login";
 import { LIST_GC_MS, LIVE_REFRESH_MS, REFRESH_MS, useUserRefresh } from "./refresh";
 import { AgentsTab } from "./AgentsTab";
+import { DocsView } from "./Docs";
 import { refreshStats, StatsView } from "./Stats";
 import { OpenRequests, RequestsIndicator, RequestsProvider } from "./Requests";
 import { reviewBadge } from "./format";
@@ -29,9 +30,9 @@ import { Onboarding, SettingsView } from "./SettingsView";
 import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
 
-type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents";
+type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents" | "docs";
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
-const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "apm", "agents", "stats"];
+const VIEW_ORDER: readonly string[] = ["reviews", "tasks", "apm", "agents", "stats", "docs"];
 
 export function ApmScreen({ theme, layout, params, navigation }: PluginScreenProps) {
   const reduceMotion = useReduceMotion();
@@ -82,7 +83,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     go?.();
   };
   // The compact column picked per board, kept across board switches.
-  const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined, stats: undefined, apm: undefined, agents: undefined });
+  const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined, stats: undefined, apm: undefined, agents: undefined, docs: undefined });
   // The Stats view's window, kept across view switches (docs/design.md 8.2).
   const [statsWindow, setStatsWindow] = useState<StatsWindow>(DEFAULT_WINDOW);
   // The optional run the APM panel opens (docs/design.md 9).
@@ -211,6 +212,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
             : view === "tasks" ? <TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
+            : view === "docs" ? <DocsView key={repo} repo={repo} />
             : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} />
             : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
             : <ReviewBoard key={repo} q={prs} openAgent={openAgent} />}
@@ -240,7 +242,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
   // The For you count is the selected repository's; every other repository only shows as the title's dot (RepoTitle).
   const badge = reviewBadge([engines.get(p.repo.toLowerCase())?.inbox]);
   const qc = useQueryClient();
-  const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : p.view === "agents" ? "line" : "prs"];
+  const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : p.view === "agents" ? "line" : p.view === "docs" ? "docs" : "prs"];
   // The button spins for its own press only, not for background refetches of the same lists.
   const press = useUserRefresh(() => {
     // Stats asks the server for a fresh read too, past its 2-minute cache.
@@ -261,7 +263,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
         <IconButton icon="Settings" label="Settings" pressed={p.settings} onPress={p.onSettings} />
       </View>
       <Tabs a11y="Views" value={p.view} onChange={p.onView}
-        options={[{ value: "reviews", label: "For you", count: badge }, { value: "tasks", label: "Tasks" }, { value: "apm", label: "APM" }, { value: "agents", label: "Agents" }, { value: "stats", label: "Stats" }]} />
+        options={[{ value: "reviews", label: "For you", count: badge }, { value: "tasks", label: "Tasks" }, { value: "apm", label: "APM" }, { value: "agents", label: "Agents" }, { value: "stats", label: "Stats" }, { value: "docs", label: "Docs" }]} />
     </View>
   );
 }
