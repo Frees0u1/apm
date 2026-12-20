@@ -3,11 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { EVENTS, eventDayFiles, eventLines, LEGACY_EVENTS } from "../store.mjs";
 import { withActivityLock } from "./activity-lock.mjs";
-import { projectionSource } from "../../../../shared/line-history.mjs";
+import { checkProjection, EVENT_KEYS as eventKeys, HOLD_KEYS as holdKeys, PROJECTION_VERSION as VERSION, projectionSource, RUN_KEYS as runKeys, RUN_PATH as runPath } from "../../../../shared/line-history.mjs";
 import { runsStore } from "./files.mjs";
 import { assertStateVersion, STATE_VERSION } from "./version.mjs";
 
-const VERSION = 1;
 const FILE = "activity.json";
 const TEMP = /^activity\..+\.tmp$/;
 const identityKeys = ["dev", "ino", "size", "mtimeNs", "ctimeNs"];
@@ -15,17 +14,6 @@ const digest = (text) => createHash("sha256").update(text, "utf8").digest("hex")
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const pick = (value, keys) => Object.fromEntries(keys.filter((key) => Object.hasOwn(value, key)).map((key) => [key, value[key]]));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const runKeys = ["v", "run", "role", "phase", "profile", "ref", "provider", "model", "attempt", "state", "times", "note", "backend", "result"];
-const eventKeys = [
-  "at", "kind", "type", "run", "from", "to", "note", "issue", "pr", "title", "pool", "requeued",
-  "decision", "again", "request", "subject", "answer", "resolution", "by", "waitMs", "entry",
-  "id", "head", "ref", "eventKind", "reason", "role", "for", "file", "provider", "mode", "failure", "agentId",
-];
-const holdKeys = ["kind", "id", "issue", "pr", "by", "paused", "reason"];
-const runPath = /^runs\/(?:(?:\d{4}-\d{2}-\d{2}|_migrating)\/)?[^/]+\.json$/;
-const eventPath = /^(?:events\/\d{4}-\d{2}-\d{2}|events(?:\.1)?)\.jsonl$/;
-const hex = /^[0-9a-f]{64}$/;
-const decimal = /^-?(?:0|[1-9]\d*)$/;
 
 function identity(rel, stat, device) {
   if (!stat.isFile() || stat.dev !== device || !stat.ino || !stat.ctimeNs) return null;
@@ -46,19 +34,6 @@ export function activityInventory(dir) {
   return files.includes(null) ? null : files;
 }
 
-const fits = (row, keys) => object(row) && Object.keys(row).every((key) => keys.includes(key));
-const validRun = (row) => row === null || (fits(row, runKeys) &&
-  (!object(row.result) || (fits(row.result, ["status", "head", "findings"]) &&
-    (!Object.hasOwn(row.result, "findings") ||
-      (Number.isSafeInteger(row.result.findings) && row.result.findings >= 0 && row.result.findings <= 0xffffffff)))));
-const validEvent = (row) => object(row) && typeof row.digest === "string" && hex.test(row.digest) &&
-  fits(row.event, eventKeys) && (!Object.hasOwn(row.event, "entry") || fits(row.event.entry, holdKeys));
-
-function validGroups(groups, paths, valid) {
-  return Array.isArray(groups) && groups.length === paths.length &&
-    groups.every((group, index) => object(group) && group.path === paths[index] && valid(group));
-}
-
 // A newer cache has its own format. Detect its version before validating any v1 fields.
 export function readActivity(dir) {
   let raw;
@@ -74,26 +49,9 @@ export function readActivity(dir) {
   } catch {
     return { status: "invalid" };
   }
-  const { meta, runs, events, checksum } = cache ?? {};
-  if (Number.isInteger(meta?.v) && meta.v > VERSION) return { status: "newer" };
-  const invalid = { status: "invalid" };
-  if (meta?.v !== VERSION || !Array.isArray(meta.files) || typeof checksum !== "string") return invalid;
-  const seen = new Set();
-  const runPaths = [];
-  const eventPaths = [];
-  for (const file of meta.files) {
-    if (!object(file) || typeof file.path !== "string" || seen.has(file.path) ||
-        !identityKeys.every((key) => typeof file[key] === "string" && decimal.test(file[key])) ||
-        file.ino === "0" || file.ctimeNs === "0" || file.size.startsWith("-")) return invalid;
-    if (runPath.test(file.path) && file.path !== "runs/active.json") runPaths.push(file.path);
-    else if (eventPath.test(file.path)) eventPaths.push(file.path);
-    else return invalid;
-    seen.add(file.path);
-  }
-  if (!validGroups(runs, runPaths, (group) => validRun(group.row)) ||
-      !validGroups(events, eventPaths, (group) => Array.isArray(group.rows) && group.rows.every(validEvent)) ||
-      digest(JSON.stringify({ meta, runs, events })) !== checksum) return invalid;
-  return { status: "valid", cache };
+  // The same check the board server applies (shared/line-history.mjs).
+  const status = checkProjection(cache, digest);
+  return status === "valid" ? { status, cache } : { status };
 }
 
 // The read-only source for the line history: the same events, runs and range as the source fold, from a projection that

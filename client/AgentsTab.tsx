@@ -49,18 +49,36 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   const a = useAct(toast);
   const me = useMe();
   // The server says when the line moved (`apm.line.changed`: a tick ended and the projection changed). That is the reason to
-  // read again; the engine status feed is not (it pushes every 10 s). Nothing is sent at open: the reads above are running.
+  // read again; the engine status feed is not (it pushes every 10 s). A read in progress is not cancelled (its CLI command would
+  // still run), and it may have started before the change: a push that arrives while a read runs is kept, and one more read
+  // follows when the running ones end. The feed also says nothing about what changed while it was down, so the tab reads
+  // again each time it becomes live after the first time.
   const { refetch: refetchLine } = line;
   const { refetch: refetchToday } = today;
   const { refetch: refetchPicked } = picked;
-  const hasPickedRef = useRef(hasPicked);
-  useEffect(() => { hasPickedRef.current = hasPicked; });
-  useSubscription(lineChanged as never, { repo }, () => {
-    // A read in progress is not cancelled: the next event reads again after it.
+  const busy = line.isFetching || today.isFetching || (hasPicked && picked.isFetching);
+  const readAgain = useCallback(() => {
     void refetchLine({ cancelRefetch: false });
     void refetchToday({ cancelRefetch: false });
-    if (hasPickedRef.current) void refetchPicked({ cancelRefetch: false });
-  });
+    if (hasPicked) void refetchPicked({ cancelRefetch: false });
+  }, [hasPicked, refetchLine, refetchToday, refetchPicked]);
+  const pushed = useRef(false);
+  const busyNow = useRef(busy);
+  const refresh = useRef(readAgain);
+  useEffect(() => {
+    busyNow.current = busy;
+    refresh.current = readAgain;
+    if (!busy && pushed.current) { pushed.current = false; readAgain(); }
+  }, [busy, readAgain]);
+  // Both use refs only, so they stay the same across renders.
+  const onChange = useCallback(() => { if (busyNow.current) pushed.current = true; else refresh.current(); }, []);
+  const feed = useSubscription(lineChanged as never, { repo }, onChange);
+  const wasLive = useRef(false);
+  useEffect(() => {
+    if (feed.status !== "live") return;
+    if (wasLive.current) onChange();
+    wasLive.current = true;
+  }, [feed.status, onChange]);
 
   // The frame scheduler of the replay. The read goes through a ref: the rpc function is new every render.
   const readLine = useRef(fetchLine);
@@ -77,7 +95,13 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
     return () => s.stop();
   }, [repo]);
   // The scheduler follows `at`: a time to read the frame for, or null to drop what it wants.
-  useEffect(() => { if (at === null) sched.current?.idle(); else sched.current?.want(at); }, [at]);
+  // A scrub waits for a newer time (the debounce); Play, Next and a range pick read at once.
+  const scrubbed = useRef(false);
+  useEffect(() => {
+    if (at === null) { sched.current?.idle(); return; }
+    sched.current?.want(at, scrubbed.current);
+    scrubbed.current = false;
+  }, [at]);
   const go = setAt;
   // `idle` here, not only in the effect above: a read that ends before that effect runs must not set a frame.
   const goLive = useCallback(() => { sched.current?.idle(); setAt(null); setPlaying(false); setFrame(null); setFrameError(null); }, []);
@@ -134,7 +158,7 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   ], [line.data, todayList]);
   const replay: ReplayProps = {
     range: rangeLabel(rangeKey), rangeKey, choices, rangeOpen, events: list, now, at: at ?? now, live: !replaying, playing, speed,
-    onScrub: go,
+    onScrub: (t) => { scrubbed.current = t !== at; go(t); },
     onPlay: () => {
       if (playing) { setPlaying(false); return; }
       if (!list.length) return;

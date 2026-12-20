@@ -220,16 +220,35 @@ test("with a debounce, times asked for within one window cause one read, for the
     () => {},
     { debounceMs: 150, setTimer: (fn) => (timers.push(fn), timers.length), clearTimer: (h) => cleared.push(h) },
   );
-  s.want(1); s.want(2); s.want(3);
+  s.want(1, true); s.want(2, true); s.want(3, true);
   assert.deepEqual(reads, [], "nothing is read inside the window");
   assert.deepEqual(cleared, [1, 2], "each newer time replaces the timer before it");
   timers[2]();
   assert.deepEqual(reads, [3]);
   await tick();
   assert.deepEqual(shown, [3]);
-  s.want(4); s.idle();
+  s.want(4, true); s.idle();
   assert.deepEqual(cleared.slice(2), [4], "idle drops the timer");
   assert.deepEqual(reads, [3]);
+});
+
+test("a want that is not a scrub reads at once and drops a pending wait, so a fast Play is not starved (#1169)", async () => {
+  const timers: (() => void)[] = [];
+  const cleared: unknown[] = [];
+  const reads: number[] = [];
+  const s = frameScheduler<string>(
+    (at) => { reads.push(at); return Promise.resolve("f"); },
+    () => {},
+    () => {},
+    { debounceMs: 150, setTimer: (fn) => (timers.push(fn), timers.length), clearTimer: (h) => cleared.push(h) },
+  );
+  s.want(1, true);
+  s.want(2);
+  assert.deepEqual(reads, [2], "the plain want reads now");
+  assert.deepEqual(cleared, [1], "and the scrub wait is dropped");
+  await tick();
+  for (const t of [3, 4, 5]) { s.want(t); await tick(); }
+  assert.deepEqual(reads, [2, 3, 4, 5], "steps of Play each read");
 });
 
 test("a robot that leaves a crate stays on it, leaving, until its exit ends; none leaves on the first render", () => {

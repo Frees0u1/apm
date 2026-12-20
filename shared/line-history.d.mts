@@ -7,6 +7,12 @@ export type LineSource = {
 };
 export type LineProjection = { meta: { v: number; files: unknown[] }; runs: { path: string; row: Record<string, unknown> | null }[]; events: { path: string; rows: { digest: string; event: Record<string, unknown> }[] }[] };
 export const STATIONS: string[];
+export const PROJECTION_VERSION: number;
+export const RUN_KEYS: string[];
+export const EVENT_KEYS: string[];
+export const HOLD_KEYS: string[];
+export const RUN_PATH: RegExp;
+export function checkProjection(cache: unknown, digest: (text: string) => string): "valid" | "newer" | "invalid";
 export function projectionSource(cache: LineProjection, today?: () => string): Omit<LineSource, "snapshot">;
 export function lineAt(state: LineSource, t: string | number): unknown;
 export function lineEvents(state: LineSource, filter?: { since?: string | null; until?: string | null; issue?: number | null; sinceMerge?: number | null }): unknown;

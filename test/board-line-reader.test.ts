@@ -6,8 +6,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { createHash } from "node:crypto";
 import { createApm, PUSH_MS, type ApmDeps } from "../server/apm.ts";
 import { createLineReader, fsLineDeps, parseProjection } from "../server/line.ts";
+import { projectionSource } from "../shared/line-history.mjs";
 
 // The engine is plain JavaScript with no declarations: its modules come in as `any`.
 const load = async (file: string) => import(file);
@@ -96,7 +98,7 @@ test("a missing, invalid or newer projection takes one CLI call per read, and sa
   bad(good.replace('"checksum":"', '"checksum":"0'));
   await line.lineBrief(REPO, 7);
   assert.deepEqual(calls.at(-1), ["engine", "line", "--brief", "--issue", "7"]);
-  assert.match(logs.at(-1) ?? "", /bad checksum/);
+  assert.match(logs.at(-1) ?? "", /is invalid/);
 
   bad(JSON.stringify({ ...JSON.parse(good), meta: { v: 2, files: [] } }));
   await line.lineAt(REPO, iso(min(1)));
@@ -110,15 +112,67 @@ test("a missing, invalid or newer projection takes one CLI call per read, and sa
   assert.ok("cache" in parseProjection(good));
 });
 
+test("a state directory of a newer version, a v1 file with an unknown key, and a fold that throws all read through the CLI", async (t) => {
+  const { base, dir } = fixture(t);
+  const answer = { events: [], range: { from: null, to: "2026-12-10" }, truncated: false };
+  const file = path.join(dir, "line", "activity.json");
+  const good = fs.readFileSync(file, "utf8");
+
+  // A state.json above the version this build reads (the CLI refuses it with "Incompatible APM state format").
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ v: 99 }));
+  const newer = reader(base, () => answer);
+  await newer.line.lineEvents(REPO, {});
+  assert.equal(newer.calls.length, 1);
+  assert.match(newer.logs.at(-1) ?? "", /state directory is at version 99/);
+  fs.rmSync(path.join(dir, "state.json"));
+
+  // The CLI calls such a file invalid (an event key outside the allowlist, though the checksum is right).
+  const cache = JSON.parse(good);
+  cache.events[0].rows[0].event.surprise = 1;
+  const { checksum: _drop, ...body } = cache;
+  fs.writeFileSync(file, JSON.stringify({ ...body, checksum: createHash("sha256").update(JSON.stringify({ meta: body.meta, runs: body.runs, events: body.events }), "utf8").digest("hex") }));
+  const strict = reader(base, () => answer);
+  await strict.line.lineEvents(REPO, {});
+  assert.equal(strict.calls.length, 1);
+  assert.match(strict.logs.at(-1) ?? "", /invalid/);
+  assert.equal(readOnlyState(dir).projection, false, "the CLI reads the source for it too");
+
+  // A fold that throws is not the caller's mistake: the CLI answers, and keeps answering until the file changes.
+  fs.writeFileSync(file, good);
+  const calls: string[][] = [];
+  const logs: string[] = [];
+  const base2 = fsLineDeps(async (_r, args) => { calls.push(args); return answer; }, (m) => logs.push(m), base);
+  const line = createLineReader({ ...base2, snapshot: () => { throw new Error("boom"); } });
+  assert.deepEqual(await line.lineAt(REPO, iso(min(40))), answer);
+  assert.match(logs.at(-1) ?? "", /folding line\/activity.json failed \(boom\)/);
+  await line.lineBrief(REPO, 7);
+  assert.equal(calls.length, 2);
+
+  // A bad filter is the caller's: it is thrown and starts no CLI call.
+  const plain = reader(base);
+  await assert.rejects(plain.line.lineEvents(REPO, { sinceMerge: 999 }), /no merge of PR 999/);
+  assert.deepEqual(plain.calls, []);
+});
+
+test("the projection source builds its unfiltered events and runs once", async (t) => {
+  const { dir } = fixture(t);
+  const cache = JSON.parse(fs.readFileSync(path.join(dir, "line", "activity.json"), "utf8"));
+  const source = projectionSource(cache);
+  assert.equal(source.events({}), source.events({}));
+  assert.equal(source.runs(), source.runs());
+  assert.notEqual(source.events({ since: iso(min(30)) }), source.events({}));
+  assert.ok(source.events({ since: iso(min(30)) }).length < source.events({}).length);
+});
+
 // A watcher with a fake clock: the projection's identity is a variable.
-function watcher() {
+function watcher(served?: string | null) {
   let id: string | null = "a";
   const timers: (() => void)[] = [];
   const pushed: { repo: string; at: string }[] = [];
   const ctrl = new AbortController();
   const deps = {
     checkRepo: async () => REPO,
-    line: { identityOf: () => id },
+    line: { identityOf: () => id, servedIdentity: () => served },
     now: () => min(0),
     setTimer: (fn: () => void) => (timers.push(fn), timers.length),
     clearTimer: () => {},
@@ -150,8 +204,20 @@ test("apm.line.changed: one push per change of the projection, after a tick end 
   assert.equal(w.pushed.length, 3, "an aborted subscription pushes nothing");
 });
 
+test("apm.line.changed at open: one push when the last read served an older projection than the file holds, none otherwise", async () => {
+  const stale = watcher("old");
+  await stale.start();
+  assert.deepEqual(stale.pushed, [{ repo: REPO, at: iso(min(0)) }], "a tick wrote the file after the tab's read");
+  const fresh = watcher("a");
+  await fresh.start();
+  assert.deepEqual(fresh.pushed, []);
+  const unread = watcher(undefined);
+  await unread.start();
+  assert.deepEqual(unread.pushed, [], "no read yet: the tab's first read will see the file");
+});
+
 test("apm.line.changed refuses a repository that is not selected", async () => {
   const w = watcher();
-  const apm = createApm({ checkRepo: async () => { throw new Error("not one of the configured repositories"); }, line: { identityOf: () => null }, setTimer: () => 1, clearTimer: () => {}, now: () => 0 } as unknown as ApmDeps);
+  const apm = createApm({ checkRepo: async () => { throw new Error("not one of the configured repositories"); }, line: { identityOf: () => null, servedIdentity: () => undefined }, setTimer: () => 1, clearTimer: () => {}, now: () => 0 } as unknown as ApmDeps);
   await assert.rejects(apm.watchLine("evil/repo", () => {}, w.ctrl.signal), /not one of/);
 });

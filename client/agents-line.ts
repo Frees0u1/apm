@@ -199,9 +199,10 @@ export function trackTicks(x: readonly number[], width: number, minPx: number): 
 // Frame reads for the replay (docs/design.md 10.5). A read takes seconds, so at most one runs at a time and nothing is
 // queued: when it ends, the next read is for the newest time asked for, if that differs from the frame just shown.
 // `idle()` drops what is wanted and ignores a read still in flight. A failed read is not retried; the next `want` reads.
-// With `debounceMs`, a `want` waits that long for a newer one: times asked for within one window cause one read, for the
-// newest time (a drag of the scrubber). The read that follows a read in flight is not delayed again.
-export type FrameScheduler = { want(at: number): void; idle(): void; stop(): void };
+// A `want(at, true)` (a drag of the scrubber) waits `debounceMs` for a newer one: times asked for within one window cause one
+// read, for the newest time. Any other `want` (Play, Next, retry) reads at once and drops a pending wait, so a fast Play
+// is never starved by the timer. The read that follows a read in flight is not delayed again.
+export type FrameScheduler = { want(at: number, debounce?: boolean): void; idle(): void; stop(): void };
 export type SchedulerTimers = { debounceMs?: number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (handle: unknown) => void };
 export function frameScheduler<T>(read: (at: number) => Promise<T>, show: (at: number, frame: T) => void, fail: (error: unknown) => void, { debounceMs = 0, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }: SchedulerTimers = {}): FrameScheduler {
   let wanted: number | null = null;
@@ -222,10 +223,10 @@ export function frameScheduler<T>(read: (at: number) => Promise<T>, show: (at: n
     );
   };
   return {
-    want(at) {
+    want(at, debounce = false) {
       wanted = at;
-      if (debounceMs <= 0) { pump(); return; }
       cancel();
+      if (!debounce || debounceMs <= 0) { pump(); return; }
       timer = setTimer(() => { timer = null; pump(); }, debounceMs);
     },
     idle() { gen++; wanted = null; shown = null; cancel(); },

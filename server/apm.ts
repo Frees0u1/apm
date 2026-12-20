@@ -232,20 +232,26 @@ export function createApm(deps: ApmDeps) {
 
   // The line's subscription (`apm.line.changed`): one event each time the projection file changes, checked when a tick ends
   // (`lineTicked`) and every PUSH_MS (a projection that `engine rebuild-line` wrote between ticks). It sends nothing at
-  // open: the tab reads once on its own. The event says the line moved; the tab reads it with `apm.line.*`.
+  // open, unless the last read served an older projection than the file holds: the tab reads once on its own. The event
+  // says the line moved; the tab reads it with `apm.line.*`.
   const lineListeners = new Map<string, Set<() => void>>();
   async function watchLine(repo: string, push: (event: LineChanged) => Promise<void> | void, signal: AbortSignal) {
     await deps.checkRepo(repo);
     if (signal.aborted) return;
     let last = deps.line.identityOf(repo);
     let timer: unknown = null;
+    const send = () => void Promise.resolve(push({ repo, at: new Date(deps.now()).toISOString() })).catch(() => {});
     const check = () => {
       if (signal.aborted) return;
       const id = deps.line.identityOf(repo);
       if (id === last) return;
       last = id;
-      void Promise.resolve(push({ repo, at: new Date(deps.now()).toISOString() })).catch(() => {});
+      send();
     };
+    // The last read served an older projection than the file now holds (a tick wrote it between that read and this open):
+    // say so once, so the tab does not keep the old line until the next change.
+    const served = deps.line.servedIdentity(repo);
+    if (served !== undefined && served !== last) send();
     const loop = () => {
       timer = deps.setTimer(() => { check(); if (!signal.aborted) loop(); }, PUSH_MS);
     };
