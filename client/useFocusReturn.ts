@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Platform } from "react-native";
-import { noteOpener, resolveOpener, type FocusDoc, type Opener } from "./focus-opener";
+import { cssEscaper, noteOpener, resolveOpener, type FocusDoc, type Opener } from "./focus-opener";
 
 const doc = () => (Platform.OS === "web" ? (globalThis as { document?: FocusDoc }).document : undefined);
 
@@ -11,7 +11,7 @@ export function useFocusReturn(away: boolean): () => void {
   const opener = useRef<Opener | null>(null);
   const wasAway = useRef(false);
   useEffect(() => {
-    if (wasAway.current && !away) resolveOpener(opener.current, doc(), CSS.escape)?.focus();
+    if (wasAway.current && !away) resolveOpener(opener.current, doc(), cssEscaper(globalThis))?.focus();
     if (!away) opener.current = null;
     wasAway.current = away;
   }, [away]);
