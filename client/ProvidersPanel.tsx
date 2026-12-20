@@ -2,16 +2,17 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
-import { providerPause, providerWord, type RepoEngineSnapshot } from "../shared/contracts";
+import { providerPause, type RepoEngineSnapshot } from "../shared/contracts";
 import { providerPauses, providerTiles } from "../shared/panel";
 import { useAct } from "./act";
+import { VendorMark } from "./Agents";
 import { answered } from "./answered";
-import { providerMeta } from "./engine-text";
 import { Press, Skeleton, useUi } from "./kit";
 import { Title } from "./panel-kit";
 import { QuotaMeters } from "./QuotaMeters";
-import { radius, space, type } from "./tokens";
+import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
+import { vendorOf } from "./vendor-icons";
 
 export function ProvidersPanel({ snapshot, repo }: { snapshot?: RepoEngineSnapshot; repo: string }) {
   const { c, compact } = useUi();
@@ -39,31 +40,33 @@ export function ProvidersPanel({ snapshot, repo }: { snapshot?: RepoEngineSnapsh
             const inherited = target !== key;
             const checked = !block.pause;
             const verb = checked ? "Pause" : "Resume";
-            const word = providerWord(block);
-            const state = inherited ? `${word.text} (${target})` : word.text;
-            const meta = providerMeta(block, now);
+            const vendor = vendorOf(key);
+            const plan = block.quota?.plan;
             return (
               <View key={key} style={{ flexBasis: compact ? 168 : 208, flexGrow: compact ? 1 : 0, flexShrink: 1, maxWidth: compact ? 179 : "100%", paddingHorizontal: space[2], paddingBottom: space[2], gap: space[1], backgroundColor: c.surface1, borderRadius: radius.panel }}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[1] }}>
-                  <Text style={{ ...type.title, fontWeight: "600", color: c.foreground, flexShrink: 1 }}>{key}</Text>
+                  <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], maxWidth: "100%" }}>
+                      {vendor ? <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><VendorMark vendor={vendor} size={14} /></View> : null}
+                      <Text style={{ ...type.title, fontWeight: "600", color: c.foreground, flexShrink: 1 }}>{key}</Text>
+                    </View>
+                    {plan ? (
+                      <Text numberOfLines={1} style={{ ...type.caption, maxWidth: "100%", paddingHorizontal: space[1], paddingVertical: optical, borderRadius: radius.pill, backgroundColor: c.surface2, color: c.foregroundMuted }}>{plan}</Text>
+                    ) : null}
+                  </View>
                   <Press accessibilityRole="switch" accessibilityState={{ checked, disabled: !!a.busy }}
                     accessibilityLabel={inherited ? `Resume ${target} for ${key}` : `${verb} ${key}`} disabled={!!a.busy}
                     onPress={() => {
                       const id = answered.pause(repo, target, checked);
                       void a.act(`p:${target}`, () => pause({ repo, provider: target, pause: checked }), undefined, () => answered.drop(id));
                     }}
-                    style={{ width: 44, height: 44, alignItems: "flex-end", justifyContent: "center" }}>
-                    <View style={{ width: 36, height: 24, padding: space[1], borderRadius: radius.pill, backgroundColor: checked ? c.accent : c.foregroundMuted, justifyContent: "center", alignItems: checked ? "flex-end" : "flex-start" }}>
-                      <View style={{ width: 16, height: 16, borderRadius: radius.pill, backgroundColor: c.surface1 }} />
+                    style={{ width: 44, height: 44, marginRight: -space[2], paddingRight: space[2], alignItems: "flex-end", justifyContent: "center" }}>
+                    <View style={{ width: 28, height: 16, paddingHorizontal: optical, borderRadius: radius.pill, backgroundColor: checked ? c.accent : c.foregroundMuted, justifyContent: "center", alignItems: checked ? "flex-end" : "flex-start" }}>
+                      <View style={{ width: 12, height: 12, borderRadius: radius.pill, backgroundColor: c.surface1 }} />
                     </View>
                   </Press>
                 </View>
-                <QuotaMeters provider={block} now={now} />
-                {word.text !== "allowed" || meta || block.quota?.plan ? (
-                  <Text style={{ ...type.meta, color: word.tone === "warning" ? c.statusWarning : c.foregroundMuted }}>
-                    {[word.text !== "allowed" ? state : null, block.quota?.plan, meta].filter(Boolean).join(" · ")}
-                  </Text>
-                ) : null}
+                <QuotaMeters provider={block} now={now} inheritedTarget={inherited ? target : undefined} />
               </View>
             );
           })}

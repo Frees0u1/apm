@@ -315,6 +315,18 @@ let failedRows = scenario === "failed" ? [
 const poolPause = scenario === "pool-pause-no-quota"
   ? { id: "p1", kind: "pause" as const, provider: "agy:gemini", at: ago(minute), by: "engine", reason: "quota: session limit" }
   : null;
+const quotaPauses = scenario === "provider-countdown" ? [
+  { id: "quota-claude", kind: "pause" as const, provider: "claude", at: ago(minute), by: "engine", reason: "quota: session limit", until: providers[0].quota.windows[0].resetsAt },
+  { id: "quota-agy", kind: "pause" as const, provider: "agy:gemini", at: ago(minute), by: "engine", reason: "quota: session limit", until: providers[1].quota.windows[0].resetsAt },
+] : [];
+const shownProviders = providers.map((provider) => {
+  if (poolPause && provider.name === "agy") return { ...provider, quota: null, pause: poolPause };
+  const windows = provider.quota.windows.map((window) => {
+    if (!quotaPauses.some((pause) => pause.until === window.resetsAt)) return window;
+    return { ...window, usedPercent: 93, blocked: true, history: samples([77, 79, 86, 93]) };
+  });
+  return { ...provider, quota: { ...provider.quota, windows } };
+});
 const apmEvents = {
   // Live updates on, as with a webhook listener.
   "apm.board.changes": { version: 0, live: true, repo: null, events: [] },
@@ -325,7 +337,7 @@ const apmEvents = {
       health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
       supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", quiet: { until: new Date(Date.now() + 2 * 3600_000).toISOString(), reason: "exhausted" }, ...(scenario === "norights" ? { needsAuthorization: true } : {}) },
       preflight: { at: ago(minute), failed: [] }, profile: { name: "claude-only", overrides: 0 },
-      providers: poolPause ? providers.map((provider) => provider.name === "agy" ? { ...provider, quota: null, pause: poolPause } : provider) : providers,
+      providers: shownProviders,
       capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 1, max: 1 }, { role: "reviewer", active: 0, max: 2 }], attention: 1, queue: 0, promotions: [], relays: [{ at: ago(8 * minute), issue: 98, relayedBy: "maintainer:ann", origin: "maintainer", text: "Use the shared helper instead of a new parser" }], narrative: { at: ago(4 * minute), by: "supervisor:ab", now: "#98 is being implemented; #101 waits for its verifier", stuck: "nothing is stuck", needs: "nothing", watch: null },
       outbox: [
         { at: ago(4 * minute), by: "supervisor:ab", now: "#98 is being implemented; #101 waits for its verifier", stuck: "nothing is stuck", needs: "nothing", watch: null },
@@ -365,6 +377,7 @@ const apmEvents = {
   // One paused piece of work (the Blocked card 47): its card shows who paused it and why, with Resume.
   "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [
     ...(poolPause ? [poolPause] : []),
+    ...quotaPauses,
     { id: "h1", kind: "hold", at: ago(2 * 3600_000), by: "maintainer", reason: "release freeze", issue: 47, paused: true },
     { id: "h2", kind: "hold", at: ago(40 * minute), by: "supervisor", reason: "stall hold (decision d-245) held until pr-merged #951", pr: 930, title: "Board: show held PRs in their own section", decision: "d-245", release: { signal: "pr-merged", target: 951, since: ago(40 * minute) } },
   ], error: null }),
