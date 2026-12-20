@@ -6,7 +6,8 @@
 import fs from "node:fs";
 import { ignore } from "../../shared/ignore.mjs";
 import { readEvents } from "./engine/store.mjs";
-import { durationMs } from "./engine/asktimeout.mjs";
+import { askStats, durationMs } from "./engine/asktimeout.mjs";
+import { deliverySource } from "./engine/state/files.mjs";
 import os from "node:os";
 import path from "node:path";
 import { addTokens, GROUP_BY, group, human, minutes, money, ROLES, TOKEN_KEYS, zeroTokens as zero } from "../../shared/stats-view.mjs";
@@ -501,6 +502,17 @@ export function readPermissionStats(dir, since = null, read = (filter) => readKi
     ...PERMISSION_KINDS.flatMap((kind) => events[kind] ?? []),
     ...read({ since: since == null ? null : since - MAX_ALLOW_MS, kinds: new Set(["supervisor.allow"]) }),
   ]);
+}
+
+export function readStatsState(dir, since) {
+  const source = deliverySource(dir);
+  const runRecords = source.runs();
+  return {
+    runRecords,
+    merged: source.merged,
+    permissions: readPermissionStats(dir, since, source.events),
+    asks: askStats(dir, { since, runRecords: () => runRecords, read: source.events }),
+  };
 }
 
 export function formatPermissionStats(s) {
