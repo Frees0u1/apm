@@ -20,10 +20,12 @@ function walk(state, { run, role, issue = null, pr = null, steps }) {
   createRun(state, newRun({ run, role, issue, pr, provider: "claude", startedBy: { kind: "engine" } }, min(steps[0][1])), min(steps[0][1]));
   for (const [to, m, patch = {}] of steps.slice(1)) transition(state, run, to, { backend: handle, ...patch }, min(m));
 }
-const finish = (run, role, issue, pr, from, result) => ({
+const finish = (run, role, issue, pr, from, result, patch = {}) => ({
   run, role, issue, pr,
-  steps: [["queued", from], ["starting", from], ["running", from + 1], ["ended", from + 5], ["reported", from + 6, { result }], ["recorded", from + 7]],
+  steps: [["queued", from], ["starting", from], ["running", from + 1], ["ended", from + 5], ["reported", from + 6, { result }], ["recorded", from + 7, patch]],
 });
+// A terminal run that the engine has routed: it is not indexed, so prune may remove its record.
+const routed = { routed: { at: "2026-12-10T10:00:00.000Z", next: "none", by: "engine" } };
 
 function temp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-line-projection-"));
@@ -37,10 +39,17 @@ function fixture(t) {
   const dir = temp(t);
   const state = filesState(dir);
   const old = -9 * DAY;
-  walk(state, finish("old", "implementer", 5, 20, old, { status: "awaiting-approval" }));
+  // The old run is routed but bound to issue 5 (the binding keeps it through prune).
+  walk(state, finish("old", "implementer", 5, 20, old, { status: "awaiting-approval" }, routed));
+  state.bindings.set(5, { agent: { run: "old" } });
   state.events.append({ kind: "merged", pr: 20, issue: 5, title: "Five", sha: "old" }, min(old + 30));
-  walk(state, finish("edge", "reviewer", 7, 30, -DAY, { status: "reviewed", findings: [{ file: "a", scenario: "s", suggestion: "x" }] }));
+  // Admitted on 2026-12-09, before the first kept day, terminal and routed with no binding. Its moves are on 12-09; a late
+  // move, a quota wait and a resume are on 12-10 and survive.
+  walk(state, finish("edge", "reviewer", 7, 30, -DAY, { status: "reviewed", findings: [{ file: "a", scenario: "s", suggestion: "x" }] }, routed));
   state.events.append({ kind: "run.suspended", run: "edge", pool: "claude" }, min(-DAY + 8));
+  state.events.append({ kind: "run", run: "edge", from: "reported", to: "recorded", role: "reviewer", ref: { issue: 7, pr: 30 } }, min(6));
+  state.events.append({ kind: "run.suspended", run: "edge", pool: "claude" }, min(7));
+  state.events.append({ kind: "run.resumed", run: "edge", pool: "claude" }, min(8));
   walk(state, finish("p1", "planner", 7, null, 0, { status: "planned" }));
   walk(state, finish("i1", "implementer", 7, 30, 10, { status: "awaiting-approval" }));
   walk(state, finish("v1", "verifier", 7, 30, 20, { status: "fail" }));
@@ -124,22 +133,56 @@ test("the equality holds after daily retention and after a rebuild", (t) => {
 
 test("an old run whose move files expire, and a run just before the first kept day, read the same on both sides of the cutoff", (t) => {
   const dir = fixture(t);
-  filesState(dir).prune({ keepDays: 1, at: T0 });
-  updateActivity(dir);
-  const out = same(t, dir);
-  assert.ok(out.brief.every((b) => typeof b.truncated === "boolean"));
-  // The old record is still indexed (not routed), so it stays a record whose day is before the first kept day.
-  const dayFiles = fs.readdirSync(path.join(dir, "events"));
-  assert.ok(!dayFiles.includes("2026-12-01.jsonl"));
-  assert.ok(dayFiles.includes("2026-12-05.jsonl") === false || dayFiles.includes("2026-12-09.jsonl"));
-  // Once the old run leaves the index and the record is removed, both paths agree again.
-  fs.rmSync(path.join(dir, "runs", "2026-12-01"), { recursive: true });
-  fs.writeFileSync(path.join(dir, "runs", "active.json"), "{}");
-  updateActivity(dir);
-  same(t, dir);
+  const state = filesState(dir);
+  const recordOf = (run, day) => path.join(dir, "runs", day, `${run}.json`);
+  // The first kept day is 2026-12-10. "edge" (admitted 12-09, routed, unbound) goes; "old" stays because it is bound.
+  assert.equal(state.prune({ keepDays: 1, at: T0 }).runs, 1);
+  assert.equal(fs.existsSync(recordOf("edge", "2026-12-09")), false);
+  assert.equal(fs.existsSync(recordOf("old", "2026-12-01")), true);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "events")), ["2026-12-10.jsonl"]);
+  assert.equal(updateActivity(dir), "published");
+  const kept = same(t, dir);
+  assert.ok(kept.brief.every((b) => typeof b.truncated === "boolean"));
+  // The record is gone, its moves before the cutoff are gone, and its in-window quota events and late move stay.
+  const projected = readOnlyState(dir);
+  assert.deepEqual(projected.events({ run: "edge" }).map((e) => e.kind), ["run", "run.suspended", "run.resumed"]);
+  assert.equal(projected.runs().some((r) => r.run === "edge"), false);
+  assert.equal(projected.runs().some((r) => r.run === "old"), true);
+  // Remove the binding and prune again: the old indexed run goes too, and both paths still agree.
+  state.bindings.remove(5);
+  assert.equal(state.prune({ keepDays: 1, at: T0 }).runs, 1);
+  assert.equal(fs.existsSync(recordOf("old", "2026-12-01")), false);
+  assert.equal(updateActivity(dir), "published");
+  const after = same(t, dir);
+  assert.equal(readOnlyState(dir).runs().some((r) => r.run === "old"), false);
+  assert.ok(after.runs < kept.runs);
 });
 
-test("a record on the boundary day and equal timestamps keep the source order", (t) => {
+test("a run admitted on the first kept day's first second stays, one a second earlier goes, and both paths agree", (t) => {
+  const dir = temp(t);
+  const state = filesState(dir);
+  const first = -600; // 2026-12-10T00:00:00Z
+  walk(state, finish("pre", "implementer", 11, 41, first - 1, { status: "awaiting-approval" }, routed));
+  walk(state, finish("bnd", "implementer", 12, 42, first, { status: "awaiting-approval" }, routed));
+  state.events.append({ kind: "merged", pr: 41, issue: 11, title: "Pre" }, min(first));
+  state.events.append({ kind: "merged", pr: 42, issue: 12, title: "Bound" }, min(first));
+  assert.equal(state.prune({ keepDays: 1, at: T0 }).runs, 1);
+  assert.equal(updateActivity(dir), "published");
+  const projected = readOnlyState(dir);
+  assert.equal(projected.projection, true);
+  const folded = readOnlyState(withoutProjection(t, dir));
+  assert.deepEqual(projected.runs().map((r) => r.run), ["bnd"]);
+  assert.deepEqual(folded.runs().map((r) => [r.run, r.times.admitted]), projected.runs().map((r) => [r.run, r.times.admitted]));
+  assert.deepEqual(projected.range(), folded.range());
+  assert.equal(projected.range().from, "2026-12-10");
+  for (const issue of [11, 12]) {
+    assert.deepEqual(lineBrief(projected, { issue }), lineBrief(folded, { issue }));
+    assert.deepEqual(lineEvents(projected, { issue }), lineEvents(folded, { issue }));
+  }
+  assert.deepEqual(lineAt(projected, iso(min(0))), lineAt(folded, iso(min(0))));
+});
+
+test("equal timestamps keep the source order", (t) => {
   const dir = temp(t);
   const state = filesState(dir);
   for (let i = 0; i < 3; i += 1) state.events.append({ kind: "merged", pr: 40 + i, issue: 9, title: `T${i}` }, min(1));
