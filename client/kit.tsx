@@ -377,7 +377,7 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
               const { x: lx, width } = e.nativeEvent.layout;
               setSpans((cur) => (cur[o.value]?.x === lx && cur[o.value]?.w === width ? cur : { ...cur, [o.value]: { x: lx, w: width } }));
             }}
-            style={{ height: compact ? 40 : 36, paddingHorizontal: space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
+            style={{ height: compact ? 40 : 36, paddingHorizontal: compact ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
             <Text style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: on ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
             {o.count ? <CountBadge count={o.count} /> : null}
           </Press>

@@ -1720,3 +1720,45 @@ Paths below start at `workflow/lib/engine/` unless specified.
 1. **Split.** The work is split. (a) The linear fold of 10.12.1 (Size S) is built in PR #1178 and adds no file to the state directory. (b) The projection is [#1206](https://github.com/Frees0u1/apm/issues/1206).
 2. **Stats.** A projection holds run facts, not totals for each day (10.12.2). This departs from the issue's words "summaries for each day".
 3. **The write model.** Decision C deferred the choice to #1206. Section 10.12.2 now specifies one writer that reconciles the projection with source files at the end of each tick.
+
+## 11. Docs view (issue #1185)
+
+Status: **implemented**.
+
+The maintainer wants to read the repository's Markdown (`README.md`, `docs/`, `workflow/spec/`) without leaving the board.
+
+### 11.1 Where it lives
+
+A sixth tab, **Docs**, last in the tab bar: `For you | Tasks | APM | Agents | Stats | Docs`. It shows the repository chosen in the title. Refresh in the toolbar reads the file list and the open file again.
+
+### 11.2 Layout
+
+- **Wide:** a 280 px list on the left, the file on the right in a column at most 760 px wide. The first file opens at once.
+- **Compact:** the list fills the screen. A file replaces it, with a **Files** button above the file that returns to the list.
+- **List:** files grouped by folder in this order: the repository root, `docs/`, `workflow/spec/`, then all other folders by name. The group title is the folder (`Repository root` for the root). Each row shows the file name, and the open file is highlighted.
+- **File:** the path in monospace, then the text rendered by `Markdown` from `@getpaseo/plugin/client/ui`. Relative links and images stay inert.
+
+### 11.3 States
+
+- Loading: skeleton rows for the list, two skeleton blocks for a file.
+- No checkout on this host: the same empty state as Stats, without the path field.
+- No tracked Markdown file: an empty state.
+- A failed read of the list or of a file: a banner with **Retry**.
+
+### 11.4 Data and trust boundary
+
+Two read-only RPCs: `apm.docs.list` returns `{ status: "ok", files }` or `{ status: "no-checkout" }`. `apm.docs.read` returns `{ path, text }`. Both take a repository that is in the settings. The saved path must still be the top directory of a work tree whose `origin` is that repository. When the path was deleted, is a subdirectory, or its `origin` names another repository, the view shows **No checkout**. The server (`server/docs.ts`) lists with `git ls-files -z -- '*.md'`. It reads the output as bytes and decodes each name exactly (a leading U+FEFF stays in the name). It leaves out a name that is not valid UTF-8. Every call after the checkout check uses the real path of the checkout. The list and the read use one name test. A read is refused unless all of these are true:
+
+1. The path ends in `.md`, is relative, has no NUL, no drive prefix and no `..` segment.
+2. The path is in the `ls-files` list.
+3. The server opens the file without blocking, and the open file is a regular file.
+4. The real path of the file is the tracked name inside the real path of the checkout. A link is refused, also one that stays inside the checkout, because it could name an untracked or ignored file. The open file must be the file at that real path (same device and inode, compared as 64-bit numbers), so a link that is swapped in during the request is refused.
+5. The file is not larger than 1 MB. The limit holds while reading, so a file that grows is cut off.
+
+A file system error never reaches the view with a host path: the error names only the path in the repository.
+
+The dependencies of `server/docs.ts` (`git`, `realpath`, open, file identity) are injected, so `test/docs.test.ts` runs with no disk, port or network.
+
+### 11.5 Not in this design
+
+Relative links between docs, relative images, editing, a `.md` panel in the file tree of Paseo and any new dependency.

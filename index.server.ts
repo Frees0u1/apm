@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  aboutView, acceptDesign, agentStats, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  aboutView, acceptDesign, agentStats, docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, lineEvents, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
@@ -19,6 +20,7 @@ import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
+import { createDocs } from "./server/docs";
 import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, sidebarHandler, type Part } from "./server/apm";
@@ -380,6 +382,42 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(prSummary, ({ repo, number }) => board.summarize(repo, number));
   server.handle(agentStats, (input, { paseo }) => stats.agentStats(paseo, input));
+  // The Docs view: the tracked Markdown files of a configured repository's checkout on this host.
+  const docs = createDocs({
+    tracked: async (cwd) => (await run("git", ["-C", cwd, "ls-files", "-z", "--", "*.md"], { maxBuffer: 64 * 1024 * 1024, encoding: "buffer" })).stdout,
+    realpath,
+    // O_NONBLOCK: opening a FIFO that replaced a file does not wait for a writer.
+    open: async (p) => {
+      const h = await open(p, constants.O_RDONLY | constants.O_NONBLOCK);
+      try {
+        // bigint: an inode above 2^53 must not collide with another when the two ids are compared.
+        const s = await h.stat({ bigint: true });
+        return {
+          isFile: s.isFile(), id: `${s.dev}:${s.ino}`, close: () => h.close(),
+          // The byte limit holds while reading, so a file that grows after it was opened still stops at the limit.
+          read: async (max) => { const buf = Buffer.alloc(max); let n = 0; for (;;) { const { bytesRead } = await h.read(buf, n, max - n, null); if (!bytesRead) break; n += bytesRead; if (n >= max) break; } return buf.subarray(0, n); },
+        };
+      } catch (e) { await h.close().catch(() => {}); throw e; }
+    },
+    idOf: async (p) => { const s = await stat(p, { bigint: true }); return `${s.dev}:${s.ino}`; },
+    toplevel: async (cwd) => (await run("git", ["-C", cwd, "rev-parse", "--show-toplevel"])).stdout.trim() || null,
+    remote: remoteOf,
+    join,
+  });
+  // The checkout of a configured repository, or null when there is none (docs.checkout: a deleted, reused or partial path is none).
+  const docsCheckout = async (repo: string) => {
+    if (!(await readSettings()).repos.includes(repo)) throw new Error(`${repo} is not one of the configured repositories.`);
+    return docs.checkout(await stats.checkout(await paseoApi(), repo), repo);
+  };
+  server.handle(docsList, async ({ repo }) => {
+    const checkout = await docsCheckout(repo);
+    return checkout ? { status: "ok" as const, files: await docs.list(checkout) } : { status: "no-checkout" as const };
+  });
+  server.handle(docsRead, async ({ repo, path }) => {
+    const checkout = await docsCheckout(repo);
+    if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+    return docs.read(checkout, path);
+  });
   server.handle(statsCheckouts, (_input, { paseo }) => stats.checkouts(paseo));
   server.handle(checkCheckouts, ({ checkouts }) => stats.check(checkouts));
   return () => {
