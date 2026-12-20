@@ -55,10 +55,14 @@ export type PrsView<P> =
 // error, an error entry of this repository or a failed login puts the local preview in its place (the retained rows
 // of an older read are not shown over a current error). A successful full read, an empty list included, replaces the
 // preview. A preview read for another repository never shows.
-export function prsView(a: { data: { errors: { message: string }[] } | undefined; failed: boolean; loading: boolean; repo: string; preview: PreviewRead | undefined }): PrsView<NonNullable<PreviewRead["preview"]>> {
+// A full answer that does not name the selected repository (read before it was added) is no answer for it yet.
+// A preview older than PREVIEW_MAX_AGE_MS (the server's snapshot limit) does not show.
+export const PREVIEW_MAX_AGE_MS = 15 * 60_000;
+export function prsView(a: { data: { errors: { message: string }[]; repos?: string[] } | undefined; failed: boolean; loading: boolean; repo: string; preview: PreviewRead | undefined; now?: number }): PrsView<NonNullable<PreviewRead["preview"]>> {
+  const covered = !!a.data && (!a.data.repos || a.data.repos.some((r) => same(r, a.repo)));
   const failed = a.failed || !!a.data?.errors.length;
-  if (a.data && !failed) return { kind: "full" };
+  if (covered && !failed) return { kind: "full" };
   const p = a.preview && same(a.preview.repo, a.repo) ? a.preview.preview : null;
-  if (p) return { kind: "preview", preview: p };
-  return a.loading && !failed ? { kind: "loading" } : { kind: "none" };
+  if (p && (a.now ?? Date.now()) - Date.parse(p.at) <= PREVIEW_MAX_AGE_MS) return { kind: "preview", preview: p };
+  return (a.loading || (!!a.data && !covered)) && !failed ? { kind: "loading" } : { kind: "none" };
 }

@@ -141,10 +141,19 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const scoped = useMemo(() => (allPrs.data ? scopePrs(allPrs.data, repo) : undefined), [allPrs.data, repo]);
   const preview = usePrPreview(repo);
   // Retry on For you runs the failed reads again: the login, the full list (with a fresh config read) and the preview.
-  const retryPrs = () => { void who.refetch(); void allPrs.retry(); void preview.refetch(); };
+  // `retrying` holds the review actions back until the retried list has answered, so a login that recovers first does
+  // not bring back the rows of an older read.
+  const [retrying, setRetrying] = useState(false);
+  const retryPrs = () => {
+    setRetrying(true);
+    void who.refetch();
+    void preview.refetch();
+    void allPrs.retry().finally(() => setRetrying(false));
+  };
   const prs = { ...allPrs, data: scoped, retry: retryPrs } as typeof allPrs;
   // A failed login read counts as a failed list: the rows of an older read do not stand in for it.
-  const loginFailed = login === "failed" || !!who.data?.error;
+  // The login read's error (also a failed refetch that kept the earlier user) and a confirmed signed-out answer take precedence.
+  const loginFailed = login === "failed" || who.isError || !!who.data?.error || (!!who.data && !who.data.user);
   // A configured board draws when the login read failed too (it shows the error and a Retry where the login is needed).
   const data: ConfigData | null = settings && (who.data || login === "pending" || (login === "failed" && configured)) ? {
     settings, login, user: who.data?.user ?? null, error: who.data?.error ?? (login === "failed" ? msg(who.error) : null),
@@ -221,7 +230,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             : view === "docs" ? <DocsView key={repo} repo={repo} />
             : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} />
             : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
-            : <ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} openAgent={openAgent} />}
+            : <ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} />}
           </Animated.View>
           </OpenNeedsContext.Provider>
           </FocusPrContext.Provider>

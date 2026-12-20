@@ -3,7 +3,7 @@ import { blockedLabel, breakdownOf, MANUAL_LABEL, markerRegex, moveRefusal, STAL
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
-import { clearWorkflowCache, listWorkflow, repoWorkflow } from "./workflow.ts";
+import { clearWorkflowCache, forgetWorkflow, listWorkflow, repoWorkflow } from "./workflow.ts";
 import { issueChips } from "../shared/chips.ts";
 import { agentsOf, dispatchOrderOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents.ts";
 import { progressOf } from "../shared/progress.ts";
@@ -182,6 +182,9 @@ export async function listPrs(fresh = false) {
   const meRead = cachedLogin();
   const workflowsRead = reposRead.then((repos) => Promise.allSettled(repos.map(readWorkflow)));
   const [repos, me, workflows] = await Promise.all([reposRead, meRead, workflowsRead]);
+  // A Retry whose config read failed drops the last good config, so the next ordinary list reports the failure again
+  // until a read succeeds, and does not bring the review actions back on the old config.
+  if (fresh) repos.forEach((repo, i) => { if (workflows[i].status === "rejected") forgetWorkflow(repo); });
   const merged = mergeRepos(repos, await Promise.allSettled(repos.map(async (repo, i) => {
     const w = workflows[i];
     if (w.status === "rejected") throw w.reason;
@@ -195,7 +198,8 @@ export async function listPrs(fresh = false) {
     if (r.supervisor) supervisors.push({ repo, agentId: r.supervisor });
     for (const p of merged.items) if (p.repo === repo) p.agents = agentsOf(r, [p.number, ...p.issues]);
   }
-  return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], supervisors };
+  // repos: the repositories this answer covers, so the client never reads "not in the answer" as "no pull requests".
+  return { ...merged, repos, errors: [...merged.errors, ...configErrors(workflows)], supervisors };
 }
 
 // The For you preview: the engine's fresh snapshot of a configured repository, cut to number, title and URL. It needs no
@@ -203,7 +207,9 @@ export async function listPrs(fresh = false) {
 export async function prPreview(repo: string): Promise<{ repo: string; preview: { at: string; prs: { number: number; title: string; url: string }[] } | null }> {
   await checkRepo(repo);
   const snap = repoSnapshot(repo);
-  return { repo, preview: snap && { at: snap.at, prs: snap.prs.map((p) => ({ number: p.number, title: p.title, url: `https://github.com/${repo}/pull/${p.number}` })) } };
+  // A snapshot entry that lacks a number or a title makes the whole preview unusable, not the RPC fail.
+  const usable = snap && snap.prs.every((p) => !!p && Number.isInteger(p.number) && typeof p.title === "string");
+  return { repo, preview: snap && usable ? { at: snap.at, prs: snap.prs.map((p) => ({ number: p.number, title: p.title, url: `https://github.com/${repo}/pull/${p.number}` })) } : null };
 }
 
 async function repoPrs(repo: string, config: Workflow, me: string, live = false): Promise<Pr[]> {

@@ -323,3 +323,28 @@ test("a fresh PR list (Retry) reads the config again, a plain one does not (AC-3
   await listPrs(true);
   assert.ok(t.calls(/contents/).length > cold);
 });
+
+test("a Retry whose config read fails keeps reporting the failure until a read succeeds (no old config in between)", async () => {
+  const t = rig({ snapshot: true });
+  await listPrs();
+  t.put("fail", "HTTP 502");
+  await assert.rejects(listPrs(true), /502/);
+  await assert.rejects(listPrs(), /502/);
+  fs.rmSync(path.join(t.dir, "fail"));
+  assert.equal((await listPrs()).items.length, 1);
+});
+
+test("the PR preview is null, not an error, when a snapshot entry lacks a number or a title", async () => {
+  const t = rig({ snapshot: true });
+  const file = path.join(t.dir, "state", "apm", t.repo.replace("/", "-"), "snapshot.json");
+  const good = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify({ ...good, prs: [null, ...good.prs] }));
+  assert.equal((await prPreview(t.repo)).preview, null);
+  fs.writeFileSync(file, JSON.stringify({ ...good, prs: [{ ...good.prs[0], title: undefined }] }));
+  assert.equal((await prPreview(t.repo)).preview, null);
+});
+
+test("a list answer reports the repositories it covers", async () => {
+  const t = rig({ snapshot: true });
+  assert.deepEqual((await listPrs()).repos, [t.repo]);
+});

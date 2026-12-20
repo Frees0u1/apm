@@ -25,7 +25,7 @@ import { stateFamily } from "./tint";
 import { optical, radius, space, type } from "./tokens";
 import { usePrs, FocusPrContext, ReposContext, OpenNeedsContext, HighlightContext } from "./board-context";
 import { NO_PRS, NO_SUPERVISORS, Multiline } from "./TaskBoard";
-import { prsView, type PreviewRead } from "./repo-scope";
+import { PREVIEW_MAX_AGE_MS, prsView, type PreviewRead } from "./repo-scope";
 import { useTone, ToneScope, refOf, ManualBadge } from "./Board";
 
 /* ---------- For you: a list in sections, one row per PR, and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
@@ -36,15 +36,25 @@ const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || 
 // Wide rows: the grid the header and every row share. Compact rows drop Agent and Updated.
 const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
 
-export function ReviewBoard({ q, repo, preview, loginFailed, openAgent }: {
-  q: ReturnType<typeof usePrs>; repo: string; preview: PreviewRead | undefined; loginFailed: boolean; openAgent?: (agentId: string) => void;
+export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent }: {
+  q: ReturnType<typeof usePrs>; repo: string; preview: PreviewRead | undefined; loginFailed: boolean; retrying: boolean; openAgent?: (agentId: string) => void;
 }) {
   const pull = useUserRefresh(() => q.refetch());
   const { c, compact, reduceMotion } = useUi();
   const engines = useContext(RepoEnginesContext);
   // The full list drives every action. While a read failed or has not answered, the local preview stands in for it as
   // plain links; its rows open GitHub only, so no review sheet or action comes from it.
-  const view = prsView({ data: q.data, failed: !!q.error || loginFailed, loading: q.isLoading, repo, preview });
+  // The preview expires at the snapshot limit even when no read comes in: a timer renders the screen again then.
+  const [now, setNow] = useState(() => Date.now());
+  const previewAt = preview?.preview ? Date.parse(preview.preview.at) : null;
+  useEffect(() => {
+    if (previewAt === null) return;
+    const left = previewAt + PREVIEW_MAX_AGE_MS - Date.now();
+    if (left <= 0) return;
+    const t = setTimeout(() => setNow(Date.now()), left + 1000);
+    return () => clearTimeout(t);
+  }, [previewAt]);
+  const view = prsView({ data: q.data, failed: !!q.error || loginFailed || retrying, loading: q.isLoading, repo, preview, now });
   const listedPrs = view.kind === "full" ? q.data?.prs ?? NO_PRS : NO_PRS;
   const prs = useMemo(() => reviewsWhileVerifying(listedPrs, engines), [listedPrs, engines]);
   const { focus: focusPr, consume } = useContext(FocusPrContext);
@@ -386,7 +396,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // and retrying never need a scroll.
   const footer = (
     <>
-      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); }} /> : null}
+      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale || !listed ? undefined : () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); }} /> : null}
       {sent ? <Text accessibilityLabel="Sent message" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
       {boxOpen ? <Multiline label="Message" hideLabel autoFocus initial={text} onChange={setText} /> : null}
       {notice.mounted && confirm.warning ? (

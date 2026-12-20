@@ -503,6 +503,8 @@ export const boardPrs = defineRpc({
   input: z.object({ fresh: z.boolean().optional() }),
   output: z.object({
     prs: z.array(prSchema),
+    // The repositories the answer covers (an answer older than a newly added repository does not).
+    repos: z.array(z.string()).optional(),
     errors: repoErrors,
     supervisors: z.array(z.object({ repo: z.string(), agentId: z.string() })).default([]),
   }),

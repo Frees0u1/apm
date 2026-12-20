@@ -361,8 +361,8 @@ export default function contribute(server: PluginServerContext) {
     return res;
   });
   server.handle(boardPrs, async ({ fresh }) => {
-    const { items, errors, supervisors } = await board.listPrs(fresh);
-    return { prs: items, errors, supervisors };
+    const { items, errors, supervisors, repos } = await board.listPrs(fresh);
+    return { prs: items, repos, errors, supervisors };
   });
   server.handle(boardPrPreview, ({ repo }) => board.prPreview(repo));
   server.handle(approvePr, async ({ repo, number, headSha }) => {
