@@ -7,6 +7,7 @@
 // `stale`: the first read works, the engine then pushes twice and the reads after it fail (the line stays under the banner).
 // One theme: the line draws its own (FACTORY), whatever the host's.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/client/rpc-context.js";
 import { AgentsTab } from "../../client/AgentsTab.tsx";
@@ -59,11 +60,17 @@ const subscribe = ((name: string, _input: unknown, h: { event(e: unknown): void 
 }) as never;
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
+// The Board screen owns the full screen flag (it hides its toolbar); this page has no toolbar, so the flag only moves the control.
+function Page() {
+  const [full, setFull] = useState(false);
+  return <AgentsTab repo="acme/widgets" full={full} onFull={setFull} />;
+}
+
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>
     <PluginRpcProvider invoke={invoke} subscribe={subscribe}>
       <UiContext.Provider value={ui}>
-        <div style={{ height: "100vh", display: "flex", flexDirection: "column" }}><AgentsTab repo="acme/widgets" /></div>
+        <div style={{ height: "100vh", display: "flex", flexDirection: "column" }}><Page /></div>
       </UiContext.Provider>
     </PluginRpcProvider>
   </QueryClientProvider>,
