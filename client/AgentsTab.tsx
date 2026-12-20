@@ -1,8 +1,8 @@
 // The Agents tab (docs/design.md section 10): the production line of the repository chosen in the title, live or replayed.
 // Live, the line is `apm.line.at` at now and the track's events are `apm.line.events` for the range (Today at first);
 // both are read again when the server pushes `apm.line.changed` for the repository (a tick ended and the activity projection
-// changed), so the line moves as runs start, end, hand on and merge. In replay the console sets a time `at`; the line is the frame read for it. A frame read
-// takes seconds, so the frame scheduler runs one read at a time and the line shows the newest frame that loaded (10.5).
+// changed), so the line moves as runs start, end, hand on and merge. In replay the console sets a time `at`; the line is
+// the frame read for it. The frame scheduler runs one read at a time and the line shows the newest frame that loaded (10.5).
 // The view mounts only while its tab is shown, so nothing is read or subscribed otherwise.
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
@@ -12,7 +12,7 @@ import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
-import { arrivals, dayStart, frameScheduler, nextEventAt, nextSpeed, rangeQuery, readSpeed, replayEvents, stepMs, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
+import { arrivals, dayStart, frameScheduler, nextEventAt, nextSpeed, rangeQuery, readSpeed, refreshGate, replayEvents, stepMs, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
 
@@ -49,10 +49,10 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   const a = useAct(toast);
   const me = useMe();
   // The server says when the line moved (`apm.line.changed`: a tick ended and the projection changed). That is the reason to
-  // read again; the engine status feed is not (it pushes every 10 s). A read in progress is not cancelled (its CLI command would
-  // still run), and it may have started before the change: a push that arrives while a read runs is kept, and one more read
-  // follows when the running ones end. The feed also says nothing about what changed while it was down, so the tab reads
-  // again each time it becomes live after the first time.
+  // read again; the engine status feed is not (it pushes every 10 s). A read in progress is not cancelled (its CLI command
+  // would still run), and it may have started before the change: a push that arrives while a read runs is kept, and one
+  // more read follows when the running ones end. The feed says nothing about what changed while it was down, so the tab
+  // reads again each time it becomes live after the first time.
   const { refetch: refetchLine } = line;
   const { refetch: refetchToday } = today;
   const { refetch: refetchPicked } = picked;
@@ -62,23 +62,18 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
     void refetchToday({ cancelRefetch: false });
     if (hasPicked) void refetchPicked({ cancelRefetch: false });
   }, [hasPicked, refetchLine, refetchToday, refetchPicked]);
-  const pushed = useRef(false);
-  const busyNow = useRef(busy);
+  // The decisions (read now, keep the push, read once more, skip the first live) are `refreshGate` of client/agents-line.ts.
+  const [gate] = useState(refreshGate);
   const refresh = useRef(readAgain);
   useEffect(() => {
-    busyNow.current = busy;
     refresh.current = readAgain;
-    if (!busy && pushed.current) { pushed.current = false; readAgain(); }
-  }, [busy, readAgain]);
-  // Both use refs only, so they stay the same across renders.
-  const onChange = useCallback(() => { if (busyNow.current) pushed.current = true; else refresh.current(); }, []);
+    if (gate.setBusy(busy)) readAgain();
+  }, [busy, readAgain, gate]);
+  const onChange = useCallback(() => { if (gate.push()) refresh.current(); }, [gate]);
   const feed = useSubscription(lineChanged as never, { repo }, onChange);
-  const wasLive = useRef(false);
   useEffect(() => {
-    if (feed.status !== "live") return;
-    if (wasLive.current) onChange();
-    wasLive.current = true;
-  }, [feed.status, onChange]);
+    if (feed.status === "live" && gate.live()) refresh.current();
+  }, [feed.status, gate]);
 
   // The frame scheduler of the replay. The read goes through a ref: the rpc function is new every render.
   const readLine = useRef(fetchLine);

@@ -196,6 +196,35 @@ export function trackTicks(x: readonly number[], width: number, minPx: number): 
   return out;
 }
 
+// When the live reads run again after `apm.line.changed` (client/AgentsTab.tsx). A read that is running may have started before
+// the change, so a push that arrives meanwhile is kept and one more read follows when the running reads end. The feed says
+// nothing about what changed while it was down: each time it becomes live after the first time, it counts as a push.
+// Each method says whether to read now.
+export type RefreshGate = { push(): boolean; setBusy(busy: boolean): boolean; live(): boolean };
+export function refreshGate(): RefreshGate {
+  let busy = false;
+  let pending = false;
+  let seenLive = false;
+  const gate: RefreshGate = {
+    push() {
+      if (busy) { pending = true; return false; }
+      return true;
+    },
+    setBusy(next) {
+      busy = next;
+      if (next || !pending) return false;
+      pending = false;
+      return true;
+    },
+    live() {
+      const again = seenLive;
+      seenLive = true;
+      return again && gate.push();
+    },
+  };
+  return gate;
+}
+
 // Frame reads for the replay (docs/design.md 10.5). A read takes seconds, so at most one runs at a time and nothing is
 // queued: when it ends, the next read is for the newest time asked for, if that differs from the frame just shown.
 // `idle()` drops what is wanted and ignores a read still in flight. A failed read is not retried; the next `want` reads.

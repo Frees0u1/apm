@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -230,6 +230,26 @@ test("with a debounce, times asked for within one window cause one read, for the
   s.want(4, true); s.idle();
   assert.deepEqual(cleared.slice(2), [4], "idle drops the timer");
   assert.deepEqual(reads, [3]);
+});
+
+test("a push while a read runs is kept, and exactly one more read follows when the reads end (#1169)", () => {
+  const g = refreshGate();
+  assert.equal(g.push(), true, "idle: read now");
+  assert.equal(g.setBusy(true), false);
+  assert.equal(g.push(), false, "a read runs: keep the push");
+  assert.equal(g.push(), false, "a second push joins the first");
+  assert.equal(g.setBusy(false), true, "the reads ended: one more read");
+  assert.equal(g.setBusy(true), false);
+  assert.equal(g.setBusy(false), false, "nothing was pushed during this one");
+});
+
+test("the feed's first live reads nothing, a later live reads again, and one during a read waits for it (#1169)", () => {
+  const g = refreshGate();
+  assert.equal(g.live(), false, "the first connection: the reads on mount are enough");
+  assert.equal(g.live(), true, "reconnected: what changed meanwhile is unknown");
+  g.setBusy(true);
+  assert.equal(g.live(), false, "a read runs");
+  assert.equal(g.setBusy(false), true, "it reads once more after");
 });
 
 test("a want that is not a scrub reads at once and drops a pending wait, so a fast Play is not starved (#1169)", async () => {
