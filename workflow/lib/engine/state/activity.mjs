@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { EVENTS, eventDayFiles, eventLines, LEGACY_EVENTS } from "../store.mjs";
 import { withActivityLock } from "./activity-lock.mjs";
+import { runDay } from "./common.mjs";
 import { runsStore } from "./files.mjs";
 import { assertStateVersion, STATE_VERSION } from "./version.mjs";
 
@@ -93,6 +94,66 @@ export function readActivity(dir) {
       !validGroups(events, eventPaths, (group) => Array.isArray(group.rows) && group.rows.every(validEvent)) ||
       digest(JSON.stringify({ meta, runs, events })) !== checksum) return invalid;
   return { status: "valid", cache };
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+// The read-only source for the line history: the same events, runs and range as the source fold, from a projection that
+// both source inventories (before and after the read) confirm. Returns null in every other case (no file, invalid, newer,
+// unsupported inventory, a source change, a listing error); the caller then folds the source. It writes nothing.
+export function activitySource(dir) {
+  let cache;
+  try {
+    const before = activityInventory(dir);
+    if (before === null) return null;
+    const read = readActivity(dir);
+    if (read.status !== "valid" || !same(read.cache.meta.files, before)) return null;
+    if (!same(read.cache.meta.files, activityInventory(dir))) return null;
+    cache = read.cache;
+  } catch {
+    return null;
+  }
+  const dayOf = (rel) => rel.slice("events/".length, "events/".length + 10);
+  const events = ({ since = null, run = null, kind = null } = {}) => {
+    const from = since == null ? null : typeof since === "number" ? since : Date.parse(since);
+    const first = from == null || !Number.isFinite(from) ? null : new Date(from).toISOString().slice(0, 10);
+    const seen = new Set();
+    const out = [];
+    for (const group of cache.events) {
+      if (first !== null && group.path.startsWith("events/") && dayOf(group.path) < first) continue;
+      for (const { digest: id, event } of group.rows) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (from != null && !(Date.parse(event.at) >= from)) continue;
+        if (run && event.run !== run) continue;
+        if (kind && event.kind !== kind) continue;
+        out.push(event);
+      }
+    }
+    return out.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
+  };
+  // A record appears once; the copy with the newer times.updated wins, as runsStore.peek does.
+  const records = () => {
+    const by = new Map();
+    for (const { row } of cache.runs) {
+      if (!row) continue;
+      const old = by.get(row.run);
+      if (!old || String(row.times?.updated ?? "") > String(old.times?.updated ?? "")) by.set(row.run, row);
+    }
+    return [...by.values()];
+  };
+  const runs = () => records().filter((r) => r.v === 2 && r.run).map((r) => {
+    if (!object(r.result) || !Object.hasOwn(r.result, "findings")) return r;
+    return { ...r, result: { ...r.result, findings: Array.from({ length: r.result.findings }) } };
+  });
+  const range = () => {
+    const days = [
+      ...cache.events.filter((g) => g.path.startsWith("events/")).map((g) => dayOf(g.path)),
+      ...records().map(runDay),
+    ].filter((d) => DAY.test(d ?? "")).sort();
+    return { from: days[0] ?? null, to: new Date().toISOString().slice(0, 10) };
+  };
+  return { events, runs, range };
 }
 
 function compactRun(text) {

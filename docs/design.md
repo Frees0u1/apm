@@ -1591,7 +1591,7 @@ Reference screenshots: [wide](design/brief-wide.png) and [phone](design/brief-ph
 
 ### 10.12 Activity projection (issue #1167)
 
-Status: PR #1178 built the linear fold (a). Section 10.12.2 specifies a single writer for the projection (b). Issues #1272–#1274 cover the build. The board RPCs, `LineData` and `ReplayEvent` do not change. No view changes.
+Status: PR #1178 built the linear fold (a). Section 10.12.2 specifies a single writer for the projection (b). Issues #1272–#1274 cover the build. #1272 built the writer. #1273 built the line readers: `activitySource` in `state/activity.mjs` serves `readOnlyState` and falls back to the source fold, as "Readers and retention tests" below describes. `test/workflow-engine-line-projection.test.mjs` compares both paths. The board RPCs, `LineData` and `ReplayEvent` do not change. No view changes.
 
 **Problem.** Each read of the line folds all of `runs/` and `events/` again. The engine writes more of both every day, so each read gets slower. On 2026-12-19 after 02:30Z, `apm.line.*` took 10 to 30 s and often timed out.
 

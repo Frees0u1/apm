@@ -1,0 +1,266 @@
+// The line history readers over the activity projection (state/activity.mjs activitySource): the same output as the source
+// fold, also after retention and rebuild, and a read-only fallback to the source fold. No port, no socket.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { lineAt, lineBrief, lineEvents } from "../workflow/lib/engine/history.mjs";
+import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
+import { updateActivity } from "../workflow/lib/engine/state/activity.mjs";
+import { filesState, readOnlyState } from "../workflow/lib/engine/state/files.mjs";
+
+const T0 = Date.parse("2026-12-10T10:00:00Z");
+const DAY = 1440;
+const min = (n) => T0 + n * 60_000;
+const iso = (ms) => new Date(ms).toISOString();
+const handle = { kind: "memory", agentId: "a" };
+
+function walk(state, { run, role, issue = null, pr = null, steps }) {
+  createRun(state, newRun({ run, role, issue, pr, provider: "claude", startedBy: { kind: "engine" } }, min(steps[0][1])), min(steps[0][1]));
+  for (const [to, m, patch = {}] of steps.slice(1)) transition(state, run, to, { backend: handle, ...patch }, min(m));
+}
+const finish = (run, role, issue, pr, from, result) => ({
+  run, role, issue, pr,
+  steps: [["queued", from], ["starting", from], ["running", from + 1], ["ended", from + 5], ["reported", from + 6, { result }], ["recorded", from + 7]],
+});
+
+function temp(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-line-projection-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// Issue 7 on the first kept days, an old run that retention expires, a run just before the first kept day, an empty event
+// day, a legacy event file with a repeated line, and a live run.
+function fixture(t) {
+  const dir = temp(t);
+  const state = filesState(dir);
+  const old = -9 * DAY;
+  walk(state, finish("old", "implementer", 5, 20, old, { status: "awaiting-approval" }));
+  state.events.append({ kind: "merged", pr: 20, issue: 5, title: "Five", sha: "old" }, min(old + 30));
+  walk(state, finish("edge", "reviewer", 7, 30, -DAY, { status: "reviewed", findings: [{ file: "a", scenario: "s", suggestion: "x" }] }));
+  state.events.append({ kind: "run.suspended", run: "edge", pool: "claude" }, min(-DAY + 8));
+  walk(state, finish("p1", "planner", 7, null, 0, { status: "planned" }));
+  walk(state, finish("i1", "implementer", 7, 30, 10, { status: "awaiting-approval" }));
+  walk(state, finish("v1", "verifier", 7, 30, 20, { status: "fail" }));
+  walk(state, { run: "i2", role: "implementer", issue: 7, pr: 30, steps: [["queued", 30], ["starting", 31], ["suspended", 33, { suspension: { pool: "claude" } }], ["running", 50]] });
+  state.events.append({ kind: "run.suspended", run: "i2", pool: "claude" }, min(33));
+  state.events.append({ kind: "run.resumed", run: "i2", pool: "claude" }, min(50));
+  state.events.append({ kind: "merged", pr: 30, issue: 7, title: "Seven", base: "main", sha: "abc" }, min(70));
+  state.events.append({ kind: "merged", pr: 30, issue: 7, title: "Seven", base: "main", sha: "abc" }, min(70));
+  fs.mkdirSync(path.join(dir, "events"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "events", "2026-12-05.jsonl"), "");
+  const first = fs.readFileSync(path.join(dir, "events", "2026-12-10.jsonl"), "utf8").split("\n")[0];
+  fs.writeFileSync(path.join(dir, "events.jsonl"), `${first}\n${JSON.stringify({ at: iso(min(5)), kind: "merged", pr: 31, issue: 8, title: "Eight", sha: "leg" })}\n`);
+  assert.equal(updateActivity(dir), "published");
+  return dir;
+}
+
+const withoutProjection = (t, dir) => {
+  const copy = temp(t);
+  fs.cpSync(dir, copy, { recursive: true });
+  fs.rmSync(path.join(copy, "line", "activity.json"));
+  return copy;
+};
+
+function outputs(source) {
+  return {
+    at: [-9 * DAY, -DAY, 0, 17, 40, 60, 90].map((m) => lineAt(source, iso(min(m)))),
+    events: lineEvents(source, {}),
+    since: lineEvents(source, { since: iso(min(30)) }),
+    issue: lineEvents(source, { issue: 7 }),
+    brief: [5, 7, 8].map((issue) => lineBrief(source, { issue })),
+    range: source.range(),
+    runs: source.runs().length,
+  };
+}
+
+// Both paths over one state directory: the projection serves the first, the source fold the second.
+function same(t, dir, { range = true } = {}) {
+  const projected = readOnlyState(dir);
+  assert.equal(projected.projection, true);
+  const folded = readOnlyState(withoutProjection(t, dir));
+  assert.equal(folded.projection, false);
+  const a = outputs(projected);
+  const b = outputs(folded);
+  if (!range) delete a.range, delete b.range;
+  assert.deepEqual(a, b);
+  return a;
+}
+
+const tree = (dir) => {
+  const out = {};
+  const walkDir = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) walkDir(f);
+      else out[path.relative(dir, f)] = fs.readFileSync(f, "utf8");
+    }
+  };
+  walkDir(dir);
+  return out;
+};
+
+test("the readers give the source fold's output from the projection, with a duplicate legacy line and an empty day", (t) => {
+  const dir = fixture(t);
+  const out = same(t, dir);
+  assert.equal(out.range.from, "2026-12-01");
+  assert.ok(out.events.events.length > 10);
+});
+
+test("the equality holds after daily retention and after a rebuild", (t) => {
+  const dir = fixture(t);
+  const before = same(t, dir);
+  const state = filesState(dir);
+  const removed = state.prune({ keepDays: 3, at: T0 });
+  assert.ok(removed.events > 0, "the old day files go");
+  assert.equal(updateActivity(dir), "published");
+  const after = same(t, dir);
+  assert.ok(after.events.events.length < before.events.events.length, "the expired events are gone from both paths");
+  assert.equal(updateActivity(dir, { rebuild: true }), "published");
+  assert.deepEqual(same(t, dir), after);
+});
+
+test("an old run whose move files expire, and a run just before the first kept day, read the same on both sides of the cutoff", (t) => {
+  const dir = fixture(t);
+  filesState(dir).prune({ keepDays: 1, at: T0 });
+  updateActivity(dir);
+  const out = same(t, dir);
+  assert.ok(out.brief.every((b) => typeof b.truncated === "boolean"));
+  // The old record is still indexed (not routed), so it stays a record whose day is before the first kept day.
+  const dayFiles = fs.readdirSync(path.join(dir, "events"));
+  assert.ok(!dayFiles.includes("2026-12-01.jsonl"));
+  assert.ok(dayFiles.includes("2026-12-05.jsonl") === false || dayFiles.includes("2026-12-09.jsonl"));
+  // Once the old run leaves the index and the record is removed, both paths agree again.
+  fs.rmSync(path.join(dir, "runs", "2026-12-01"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "runs", "active.json"), "{}");
+  updateActivity(dir);
+  same(t, dir);
+});
+
+test("a record on the boundary day and equal timestamps keep the source order", (t) => {
+  const dir = temp(t);
+  const state = filesState(dir);
+  for (let i = 0; i < 3; i += 1) state.events.append({ kind: "merged", pr: 40 + i, issue: 9, title: `T${i}` }, min(1));
+  state.events.append({ kind: "merged", pr: 50, issue: 9, title: "late" }, min(DAY));
+  updateActivity(dir);
+  const projected = readOnlyState(dir);
+  assert.equal(projected.projection, true);
+  const folded = readOnlyState(withoutProjection(t, dir));
+  assert.deepEqual(projected.events({}), folded.events({}));
+  assert.deepEqual(projected.events({ since: min(DAY) }), folded.events({ since: min(DAY) }));
+  assert.deepEqual(projected.events({ kind: "merged", run: null }), folded.events({ kind: "merged", run: null }));
+  assert.deepEqual(projected.range(), folded.range());
+});
+
+test("an empty history reads the same on both paths", (t) => {
+  const dir = temp(t);
+  fs.mkdirSync(path.join(dir, "events"));
+  assert.equal(updateActivity(dir), "published");
+  const projected = readOnlyState(dir);
+  assert.equal(projected.projection, true);
+  const folded = readOnlyState(withoutProjection(t, dir));
+  assert.deepEqual(projected.range(), folded.range());
+  assert.equal(projected.range().from, null);
+  assert.deepEqual(projected.events({}), []);
+  assert.deepEqual(projected.runs(), []);
+});
+
+test("the range starts at the earliest event day file, empty days included, or at the earliest record day", (t) => {
+  const dir = temp(t);
+  fs.mkdirSync(path.join(dir, "events"));
+  fs.writeFileSync(path.join(dir, "events", "2026-11-01.jsonl"), "");
+  fs.mkdirSync(path.join(dir, "runs", "2026-10-20"), { recursive: true });
+  // A record of another version still counts for the range, and not for runs().
+  fs.writeFileSync(path.join(dir, "runs", "2026-10-20", "x.json"), JSON.stringify({ v: 1, run: "x", times: { admitted: "2026-10-20T01:00:00Z" } }));
+  fs.writeFileSync(path.join(dir, "runs", "active.json"), "{}");
+  updateActivity(dir);
+  const projected = readOnlyState(dir);
+  assert.equal(projected.projection, true);
+  assert.equal(projected.range().from, "2026-10-20");
+  assert.equal(projected.range().to, new Date().toISOString().slice(0, 10));
+  assert.deepEqual(projected.runs(), []);
+  assert.deepEqual(projected.range(), readOnlyState(withoutProjection(t, dir)).range());
+  fs.rmSync(path.join(dir, "runs", "2026-10-20"), { recursive: true });
+  updateActivity(dir);
+  assert.equal(readOnlyState(dir).range().from, "2026-11-01");
+});
+
+// Each case spoils the projection; the readers then fold the source and leave the directory as it was.
+const spoil = {
+  "a missing file": (dir) => fs.rmSync(path.join(dir, "line", "activity.json")),
+  "a bad checksum": (dir) => {
+    const file = path.join(dir, "line", "activity.json");
+    const cache = JSON.parse(fs.readFileSync(file, "utf8"));
+    cache.checksum = "0".repeat(64);
+    fs.writeFileSync(file, JSON.stringify(cache));
+  },
+  "a newer version": (dir) => fs.writeFileSync(path.join(dir, "line", "activity.json"), JSON.stringify({ meta: { v: 2 } })),
+  "a source append after publication": (dir) => fs.appendFileSync(path.join(dir, "events", "2026-12-10.jsonl"), `${JSON.stringify({ at: iso(min(80)), kind: "merged", pr: 99, issue: 9 })}\n`),
+  "a new source file after publication": (dir) => fs.writeFileSync(path.join(dir, "events", "2026-12-11.jsonl"), ""),
+};
+for (const [name, change] of Object.entries(spoil)) {
+  test(`with ${name} the readers fold the source and write nothing`, (t) => {
+    const dir = fixture(t);
+    change(dir);
+    const before = tree(dir);
+    const source = readOnlyState(dir);
+    assert.equal(source.projection, false);
+    const out = outputs(source);
+    assert.ok(out.events.events.length > 0);
+    assert.deepEqual(tree(dir), before);
+  });
+}
+
+test("with an unsupported inventory the readers fold the source and write nothing", (t) => {
+  const dir = fixture(t);
+  const real = fs.statSync;
+  t.mock.method(fs, "statSync", (file, options) => {
+    const stat = real(file, options);
+    if (options?.bigint && stat.isFile()) return { isFile: () => true, dev: stat.dev, ino: 0n, size: stat.size, mtimeNs: stat.mtimeNs, ctimeNs: stat.ctimeNs };
+    return stat;
+  });
+  const before = tree(dir);
+  const source = readOnlyState(dir);
+  assert.equal(source.projection, false);
+  assert.ok(outputs(source).events.events.length > 0);
+  assert.deepEqual(tree(dir), before);
+});
+
+test("hold, supervisor, permission and merge events read the same on both paths", (t) => {
+  const dir = temp(t);
+  const s = filesState(dir);
+  walk(s, finish("ic", "implementer", 9, 60, 0, { status: "awaiting-approval" }));
+  walk(s, finish("vp", "verifier", null, 60, 10, { status: "pass" }));
+  s.events.append({ kind: "supervisor.allow", role: "verifier", for: "1h", by: "sup" }, min(12));
+  s.events.append({ type: "runtime.add", entry: { id: "h1", kind: "hold", issue: 9, reason: "wait" } }, min(30));
+  s.events.append({ type: "runtime.remove", id: "h1", kind: "hold", by: "al" }, min(31));
+  s.events.append({ kind: "supervisor.escalate", key: "k", eventKind: "stall", ref: { pr: 60 }, reason: "busy" }, min(32));
+  s.events.append({ kind: "merged", pr: 60, issue: 9 }, min(40));
+  s.events.append({ kind: "issue.cleaned", issue: 9 }, min(45));
+  updateActivity(dir);
+  const projected = readOnlyState(dir);
+  assert.equal(projected.projection, true);
+  const folded = readOnlyState(withoutProjection(t, dir));
+  assert.deepEqual(lineBrief(projected, { issue: 9 }), lineBrief(folded, { issue: 9 }));
+  assert.deepEqual(lineEvents(projected, {}), lineEvents(folded, {}));
+  assert.deepEqual(lineAt(projected, iso(min(31))), lineAt(folded, iso(min(31))));
+});
+
+test("a run record in a day folder and a claimed copy keep the newer one, and the findings stay a countable array", (t) => {
+  const dir = temp(t);
+  const rec = (updated, findings) => JSON.stringify({ v: 2, run: "d", role: "reviewer", state: "recorded", routed: true, times: { admitted: "2026-12-10T01:00:00Z", updated }, result: { status: "reviewed", findings } });
+  fs.mkdirSync(path.join(dir, "runs", "2026-12-10"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "runs", "_migrating"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "runs", "2026-12-10", "d.json"), rec("2026-12-10T02:00:00Z", []));
+  fs.writeFileSync(path.join(dir, "runs", "_migrating", "d.json"), rec("2026-12-10T03:00:00Z", [{ file: "a" }, { file: "b" }]));
+  fs.writeFileSync(path.join(dir, "runs", "active.json"), "{}");
+  updateActivity(dir);
+  const projected = readOnlyState(dir);
+  assert.equal(projected.projection, true);
+  const [run] = projected.runs();
+  assert.equal(run.times.updated, "2026-12-10T03:00:00Z");
+  assert.equal(run.result.findings.length, 2);
+  assert.deepEqual(projected.runs().map((r) => r.times.updated), readOnlyState(withoutProjection(t, dir)).runs().map((r) => r.times.updated));
+});
