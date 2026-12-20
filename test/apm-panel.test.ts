@@ -577,6 +577,8 @@ test("merge queue: the row meta shows head against approved head, a stale approv
   assert.equal(mergeStepText(entry({ stage: "held", why: "a runtime hold" }), NOW, "maintenance"), "a runtime hold");
   const back = mergeFacts(entry({ stage: "backing-off", attempts: 2, until: iso(-60_000) }), NOW);
   assert.equal(back.at(-1), "attempt 2 of 5", "the retry time shows once, in the step line");
+  const stepped = mergeFacts(entry({ stage: "backing-off", attempts: 2, until: iso(-60_000), step: { n: 1, of: 3, doing: "syncing with main" } }), NOW);
+  assert.match(stepped.at(-1) ?? "", /attempt 2 of 5 · until \d\d:\d\d/, "with an engine step the step line has no retry time, so the facts keep it");
   assert.match(mergeMeta(entry({ approvedHead: "bbbbbbb2222" }), NOW), /approved bbbbbbb by maint \(stale\)/);
   assert.match(mergeMeta(entry({ approvedHead: null, stage: "awaiting-approval" }), NOW), /not approved/);
   assert.match(mergeMeta(entry({ stage: "backing-off", attempts: 2, until: iso(-60_000) }), NOW), /attempt 2 of 5 · until \d\d:\d\d/);
