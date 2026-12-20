@@ -526,10 +526,11 @@ export const holdMeta = (e: MergeEntry) => [
 export const mergeTitle = (e: { pr: number; title?: string | null }) => `#${e.pr}${e.title ? ` ${e.title}` : ""}`;
 // What the merge is doing now: the engine's step ("1/3 syncing with main"), else the detail the stage chip lacks.
 // The chip already says the stage, so `next` has no text and the other stages do not repeat their word.
-export function mergeStepText(e: MergeEntry, now: number): string | null {
+// A held row whose reason is the queue's pause text has no step: the header already says "paused: <reason>".
+export function mergeStepText(e: MergeEntry, now: number, paused?: string | null): string | null {
   if (e.step) return `${e.step.n}/${e.step.of} ${e.step.doing}`;
   if (e.stage === "backing-off") return e.until ? `retry in ${Math.max(1, Math.ceil((Date.parse(e.until) - now) / 60_000))} m` : null;
-  if (e.stage === "held") return e.why || null;
+  if (e.stage === "held") return e.why && e.why !== paused ? e.why : null;
   return null;
 }
 // The row's second line after the step: head vs approved head (a stale approval says so), the retry count with its end, partial.
@@ -562,7 +563,8 @@ export function mergeFacts(e: MergeEntry, now: number): string[] {
     `head ${shortSha(e.head)}`,
     e.approvedHead && !stale ? `approved${e.approvedBy ? ` by ${e.approvedBy}` : ""}` : stale ? `approved ${shortSha(e.approvedHead)}` : "not approved",
     e.enqueuedAt ? `queued ${ago(e.enqueuedAt, now)}` : null,
-    e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}${e.until ? ` · until ${clock(e.until, now)}` : ""}` : null,
+    // A backing-off row's step line already says when the retry comes, so the end shows once.
+    e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}${e.until && !(e.stage === "backing-off" && !e.step) ? ` · until ${clock(e.until, now)}` : ""}` : null,
   ].filter((x): x is string => !!x);
 }
 // A queued row's accessible name: the label of a press row hides its content from screen readers, so it carries the PR, position,
