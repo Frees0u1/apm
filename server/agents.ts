@@ -177,3 +177,16 @@ export function repoSnapshot(repo: string, maxAgeMs = 15 * 60_000, base = stateB
   const age = now - Date.parse(s.at);
   return age >= 0 && age <= maxAgeMs ? s : null;
 }
+
+// The order the engine takes new Ready and Backlog work (dispatch-order.json, workflow/spec/engine.md): issue numbers,
+// next first. Null when the record is missing, unreadable, of another version, or older than the snapshot window.
+export type DispatchOrder = { at: string; ready: number[]; backlog: number[] };
+export function dispatchOrderOf(repo: string, base = stateBase(), now = Date.now(), maxAgeMs = 15 * 60_000): DispatchOrder | null {
+  const dir = stateDirOf(repo, base);
+  if (!dir) return null;
+  const r = json(path.join(dir, "dispatch-order.json")) as { v?: unknown; at?: unknown; ready?: unknown; backlog?: unknown } | null;
+  const numbers = (x: unknown): x is number[] => Array.isArray(x) && x.every((n) => Number.isInteger(n));
+  if (!r || r.v !== 1 || typeof r.at !== "string" || !numbers(r.ready) || !numbers(r.backlog)) return null;
+  const age = now - Date.parse(r.at);
+  return age >= 0 && age <= maxAgeMs ? { at: r.at, ready: r.ready, backlog: r.backlog } : null;
+}

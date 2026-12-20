@@ -1,11 +1,11 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices.ts";
 import { blockedLabel, breakdownOf, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
-import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
+import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
 import { listWorkflow, repoWorkflow } from "./workflow.ts";
 import { issueChips } from "../shared/chips.ts";
-import { agentsOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents.ts";
+import { agentsOf, dispatchOrderOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents.ts";
 import { progressOf } from "../shared/progress.ts";
 
 type Label = { name: string };
@@ -66,13 +66,18 @@ export async function listIssues() {
   return { ...merged, errors: [...merged.errors, ...configErrors(workflows)], states, repoStates, blocked, blockedLabels, supervisors };
 }
 
+// The Ready and Backlog issues in the order the engine takes them (the engine's dispatch-order.json), the rest of each
+// column in queue order; without a fresh record, queue order alone. Other columns keep their positions.
+const inDispatchOrder = <T extends { number: number; labels: Label[] }>(repo: string, config: Workflow, issues: T[]): T[] =>
+  orderQueueColumns(issues, (i) => stateOf(config.stateLabels, i.labels), dispatchOrderOf(repo), config.labels);
+
 // live: read from GitHub, never from the engine's cached snapshot (the notifier must see the change that just happened).
 async function repoIssues(repo: string, config: Workflow, live = false): Promise<Issue[]> {
   const blocked = blockedLabel(config);
   const marker = markerRegex(config.blocked.markerPattern);
   const snap = live ? null : repoSnapshot(repo);
   if (snap) {
-    const issues = snap.issues.map((i) => toIssue(repo, config, {
+    const issues = inDispatchOrder(repo, config, snap.issues).map((i) => toIssue(repo, config, {
       number: i.number, title: i.title, url: `https://github.com/${repo}/issues/${i.number}`,
       labels: i.labels, updatedAt: i.updated_at, issueType: i.type ?? null,
     }));
@@ -98,7 +103,7 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
     return issues;
   }
   const raw = await ghIssues<RawIssue[]>(["issue", "list", "-R", repo, "--state", "open", "--limit", "200"]);
-  const issues = raw.map((i) => toIssue(repo, config, i));
+  const issues = inDispatchOrder(repo, config, raw).map((i) => toIssue(repo, config, i));
   // Comments are fetched only for blocked issues, to show what is needed from the user.
   await Promise.all(issues.filter((i) => blocked && i.state === blocked).map(async (i) => {
     type Comment = { body: string; author: { login: string } | null; createdAt: string; url: string };

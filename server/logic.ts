@@ -2,6 +2,37 @@ import { ignore } from "../shared/ignore.mjs";
 import { hasMarker, phaseOf, reportBlockOf } from "../shared/markers.mjs";
 import { type Pr, type Repo, STALE_DESIGN, STALE_HEAD, VERDICT_LABELS } from "../shared/contracts.ts";
 import { placePrReview, type PrPlacementEngine } from "../shared/review-placement.mjs";
+import { compareQueue } from "../shared/queue-order.mjs";
+
+// The columns the engine takes work from, in the order it takes it (workflow/spec/states.md 1.1).
+const QUEUE_STATES = { Ready: "ready", Backlog: "backlog" } as const;
+
+// Orders one column: the listed numbers first, in the listed order, then every other item in queue order (priority,
+// then lowest number). No list gives queue order only. Pure: every item stays, only its position changes.
+export function orderQueueColumn<T extends { number: number; labels: { name: string }[] }>(items: T[], listed: number[] | null, catalog: { name: string; group: string }[]): T[] {
+  const place = new Map((listed ?? []).map((n, k) => [n, k]));
+  const byQueue = compareQueue(catalog);
+  return [...items].sort((a, b) => {
+    const pa = place.get(a.number);
+    const pb = place.get(b.number);
+    if (pa !== undefined || pb !== undefined) return pa === undefined ? 1 : pb === undefined ? -1 : pa - pb;
+    return byQueue(a, b);
+  });
+}
+
+// The Ready and Backlog items in dispatch order, each in the slots the column's items already hold: the items of the
+// other states keep their positions. `stateOf` gives an item's state (the board's own rule).
+export function orderQueueColumns<T extends { number: number; labels: { name: string }[] }>(
+  items: T[], stateOf: (item: T) => string | null, order: { ready: number[]; backlog: number[] } | null, catalog: { name: string; group: string }[],
+): T[] {
+  const out = [...items];
+  for (const [state, key] of Object.entries(QUEUE_STATES)) {
+    const slots = items.flatMap((item, at) => (stateOf(item) === state ? [at] : []));
+    const sorted = orderQueueColumn(slots.map((at) => items[at]), order?.[key as "ready" | "backlog"] ?? null, catalog);
+    slots.forEach((at, k) => { out[at] = sorted[k]; });
+  }
+  return out;
+}
 
 // Pure functions with no gh dependency, so they are testable.
 

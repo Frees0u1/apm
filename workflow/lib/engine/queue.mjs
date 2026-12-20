@@ -60,6 +60,90 @@ export function openTarget(job, snap, config) {
   return { job, gone: null };
 }
 
+// The candidate filters that `fill`, `promoteBacklog` and `dispatchOrder` share, so the order the board shows cannot drift
+// from what the engine does.
+
+// The Ready issues in queue order, split into bound ones (an implementer already holds the issue: it gets a turn) and
+// fresh ones (a valid plan, no implementer: new work for admission). An issue without a valid plan waits for its planner
+// (planning.mjs); the plan gate would refuse it anyway.
+function readyWork(engine, snap, runs) {
+  const out = { bound: [], fresh: [] };
+  for (const i of readyFromSnapshot(snap, engine.config, runs, { waiting: waitingIssues(engine, runs) })) {
+    const binding = readBinding(engine.state, i.number);
+    if (binding) out.bound.push({ issue: i, binding });
+    else if (planState(i, engine.config).ok) out.fresh.push(i);
+  }
+  return out;
+}
+
+// The issue and PR numbers an operator holds.
+const heldOf = (gates) => new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
+
+// The issues a `defer` entry keeps back until its condition holds.
+function deferredOf(engine, snap) {
+  const deferred = new Set();
+  if (!engine.store) return deferred;
+  const byNumber = new Map(snap.issues.map((i) => [i.number, i]));
+  for (const e of engine.store.runtime({ kind: "defer" })) {
+    const iss = byNumber.get(e.issue);
+    if (iss && conditionMet(e.until, names(iss))) continue;
+    deferred.add(e.issue);
+  }
+  return deferred;
+}
+
+// The issues Backlog promotion skips: held, deferred, promoted since the snapshot, and waiting for the maintainer.
+function backlogSkip(engine, snap, runs, gates) {
+  const held = heldOf(gates);
+  const deferred = deferredOf(engine, snap);
+  const snapAt = Date.parse(snap.at) || 0;
+  const backlogNums = new Set(snap.issues.filter((i) => names(i).includes("Backlog")).map((i) => i.number));
+  const justPromoted = new Set(
+    engineState(engine).events.read({ kind: "backlog.promote" })
+      .filter((e) => e.issue && backlogNums.has(e.issue) && Date.parse(e.at) >= snapAt)
+      .map((e) => e.issue),
+  );
+  const waiting = waitingIssues(engine, runs);
+  return { held, deferred, justPromoted, waiting, skip: new Set([...held, ...deferred, ...justPromoted, ...waiting.keys()]) };
+}
+
+// The Backlog candidates in queue order: `eligible` is every one (with `plan: true` for those a planner must split),
+// `candidates` those the engine may promote. `labeler` reads who added the Backlog label of an issue from someone else
+// (a GitHub call, for the promoter only).
+function backlogList(engine, snap, skip, { labeler = () => null } = {}) {
+  const open = new Set(snap.issues.map((i) => i.number));
+  const linked = new Set(snap.prs.map((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName)).filter(Boolean));
+  const eligible = backlogCandidates(snap.issues, {
+    open, skip, linked, dependsPattern: engine.config.dependsPattern, catalog: engine.config.labels,
+    issueTypes: engine.config.issueTypes, exclude: engine.config.dispatch.backlog.exclude, trust: engine.config, labeler });
+  return { eligible, candidates: eligible.filter((c) => !c.plan) };
+}
+
+// The order the engine takes new work from the Ready and Backlog lists, for the board (spec: workflow/spec/engine.md,
+// dispatch-order.json). ready: the Ready issues `fill` offers to admission that are not held, deferred or waiting, in
+// queue order. backlog: the issues `promoteBacklog` would promote, in order (empty when promotion is off). Capacity,
+// quota and pauses decide only whether the engine takes anything, so they do not change this order. The helper makes no
+// GitHub call: an issue from someone else that a maintainer labelled Backlog has no known labeller here, so it is not in
+// the list (the board shows it below the listed ones).
+export function dispatchOrder(engine, snap) {
+  const runs = listRuns(engineState(engine));
+  const gates = runtimeGates(engine.store ?? null);
+  const held = heldOf(gates);
+  const deferred = deferredOf(engine, snap);
+  const waiting = waitingIssues(engine, runs);
+  const ready = readySplit(readyWork(engine, snap, runs).fresh, engine.config, runs, { held, deferred, waiting, answered: (n) => answeredAt(engine, n) }).actionable.map((i) => i.number);
+  const backlog = engine.config?.dispatch?.backlog?.enabled ? backlogList(engine, snap, backlogSkip(engine, snap, runs, gates).skip).candidates.map((c) => c.issue.number) : [];
+  return { v: 1, at: snap.at, ready, backlog };
+}
+
+// The tick step: the record the board reads. A dry run writes none.
+export function recordDispatchOrder(engine, snap) {
+  if (!snap || engine.dryRun) return null;
+  const order = dispatchOrder(engine, snap);
+  engineState(engine).doc("dispatch-order").set(order);
+  return order;
+}
+
 // 4. Fill capacity: route's jobs first, then ready work. Each job passes admit(); admitted ones are launched, or, with no
 // launcher, announced once as a `ready` signal. Work refused for capacity is never announced. Without a
 // launcher a queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses nothing.
@@ -89,18 +173,15 @@ export async function fill(engine, jobs, snap, { rateLimited = false, skillsDrif
   const why = new Map();
   const open = snap ? new Set(snap.issues.map((i) => i.number)) : undefined;
   const extra = {};
-  const ready = [];
   const fillRuns = listRuns(engineState(engine));
   const mergedByEngine = mergedChecker(engine.state, engine.now?.());
-  for (const i of readyFromSnapshot(snap, engine.config, fillRuns, { waiting: waitingIssues(engine, fillRuns) })) {
-    // A bound issue back in Ready: a turn for its own implementer. Who changed the issue is not known here, so the
-    // event is the engine's: it never lifts a stall (a stalled binding gets none; the maintainer's reply lifts it).
-    const bound = readBinding(engine.state, i.number);
-    if (bound) {
-      if (!engine.dryRun && !bound.stall) postEvent(engine.state, i.number, { key: `ready:${i.number}@${i.updated_at ?? ""}`, kind: "implement", source: "engine", text: `Issue #${i.number} is Ready again: continue it.` }, now);
-    } else if (planState(i, engine.config).ok) ready.push({ role: "implementer", issue: i.number, phase: "implement", ready: true });
-    // Without a valid plan the issue waits for its planner (planning.mjs); the plan gate would refuse it anyway.
+  const work = readyWork(engine, snap, fillRuns);
+  // A bound issue back in Ready: a turn for its own implementer. Who changed the issue is not known here, so the
+  // event is the engine's: it never lifts a stall (a stalled binding gets none; the maintainer's reply lifts it).
+  for (const { issue: i, binding } of work.bound) {
+    if (!engine.dryRun && !binding.stall) postEvent(engine.state, i.number, { key: `ready:${i.number}@${i.updated_at ?? ""}`, kind: "implement", source: "engine", text: `Issue #${i.number} is Ready again: continue it.` }, now);
   }
+  const ready = work.fresh.map((i) => ({ role: "implementer", issue: i.number, phase: "implement", ready: true }));
   // Turns of bound implementers first: work in flight before new work.
   await dispatchTurns(engine, snap, out, extra, open, { skillsDrift });
   for (const entry of [...queued, ...ready.map((j) => ({ key: null, job: j }))]) {
@@ -245,25 +326,7 @@ export async function promoteBacklog(engine, snap, filled = null) {
   const free = Math.max(0, Math.min(cap - activeImpl, maxOpenIssuesFor(engine.config) - activeBindings(engine.state, runs).length) - admittedImpl);
   if (free <= 0) return [];
 
-  const held = new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean));
-  const deferred = new Set();
-  if (engine.store) {
-    const byNumber = new Map(snap.issues.map((i) => [i.number, i]));
-    for (const e of engine.store.runtime({ kind: "defer" })) {
-      const iss = byNumber.get(e.issue);
-      if (iss && conditionMet(e.until, names(iss))) continue;
-      deferred.add(e.issue);
-    }
-  }
-  const snapAt = Date.parse(snap.at) || 0;
-  const backlogNums = new Set(snap.issues.filter((i) => names(i).includes("Backlog")).map((i) => i.number));
-  const justPromoted = new Set(
-    engineState(engine).events.read({ kind: "backlog.promote" })
-      .filter((e) => e.issue && backlogNums.has(e.issue) && Date.parse(e.at) >= snapAt)
-      .map((e) => e.issue),
-  );
-  const waiting = waitingIssues(engine, runs);
-  const skip = new Set([...held, ...deferred, ...justPromoted, ...waiting.keys()]);
+  const { held, deferred, justPromoted, waiting, skip } = backlogSkip(engine, snap, runs, gates);
 
   // Ready work still waiting for a slot keeps Backlog out; dependent, deferred or held issues do not.
   const admittedIssues = new Set((filled?.admitted || []).filter((a) => a.job?.role === "implementer" && a.job.issue).map((a) => a.job.issue));
@@ -284,13 +347,9 @@ export async function promoteBacklog(engine, snap, filled = null) {
   }
   if (!budget.ok) return [];
 
-  const open = new Set(snap.issues.map((i) => i.number));
-  const linked = new Set(snap.prs.map((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName)).filter(Boolean));
   const labeler = typeof engine.gh?.labeler === "function" ? (n) => engine.gh.labeler(n, "Backlog") : () => null;
-  const eligible = backlogCandidates(snap.issues, {
-    open, skip, linked, dependsPattern: engine.config.dependsPattern, catalog: engine.config.labels,
-    issueTypes: engine.config.issueTypes, exclude: engine.config.dispatch.backlog.exclude, trust: engine.config, labeler });
-  const candidates = eligible.filter((c) => !c.plan).slice(0, room);
+  const { eligible, candidates: ordered } = backlogList(engine, snap, skip, { labeler });
+  const candidates = ordered.slice(0, room);
   if (!candidates.length) return [];
   const writer = typeof engine.promoteGh === "function" ? await engine.promoteGh() : (engine.promoteGh ?? engine.gh);
   if (!writer) return [];

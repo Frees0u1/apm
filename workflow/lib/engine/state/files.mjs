@@ -31,6 +31,7 @@ const SINGLE_FILES = {
   cleanup: "cleanup.json",
   "merge-lock": "merge-lock.json",
   "merge-queue": "merge-queue.json",
+  "dispatch-order": "dispatch-order.json",
   version: "state.json",
   "repo-base": "repo-base.json",
   "decision-seq": "decision-seq.json",
