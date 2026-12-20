@@ -4,7 +4,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import {
   canStepDown, capacityRows, changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, profileDiff, profileExport,
   profileNew, profileSave, profileUse, runtimeRelease, runtimeWhat, showValue, sourceBadge, stepMin, stepText, stepValue, untilText, valueAt,
@@ -22,8 +22,10 @@ const KEY = (repo: string) => ["apm", "config", repo];
 
 // The configuration page of one repository (opened from the APM view). `onDirty` reports the number of unsaved edits, which
 // the screen checks before anything leaves the page; Back asks through `onBack`, which the screen guards the same way.
-export function ApmConfigPage({ repo, onBack, onDirty }: { repo: string; onBack(): void; onDirty(n: number): void }) {
+export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; focus?: "profile"; onBack(): void; onDirty(n: number): void }) {
   const { c, compact } = useUi();
+  const scroller = useRef<NativeScrollView | null>(null);
+  const didFocus = useRef(false);
   const toast = useToast();
   const qc = useQueryClient();
   const get = useRpc(configGet);
@@ -57,14 +59,20 @@ export function ApmConfigPage({ repo, onBack, onDirty }: { repo: string; onBack(
   const groups = CONFIG_GROUPS.filter((g) => g !== REPOSITORY_GROUP && ((rows.get(g)?.length ?? 0) > 0 || g === "Permissions"));
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
+      <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
         <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
-            <Btn kind="quiet" icon="ChevronLeft" label="APM" a11y="Back to the APM view" onPress={onBack} />
+            <Btn kind="quiet" icon="ChevronLeft" label={focus === "profile" ? "For you" : "APM"} a11y={focus === "profile" ? "Back to For you" : "Back to the APM view"} onPress={onBack} />
             <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{`APM configuration · ${repo}`}</Text>
           </View>
           {v.errors.map((e) => <Banner key={e} text={e} />)}
-          <Profiles view={v} toast={toast} onChanged={refresh} />
+          <View onLayout={focus === "profile" ? (e) => {
+            if (didFocus.current || !scroller.current) return;
+            didFocus.current = true;
+            scroller.current.scrollTo({ y: e.nativeEvent.layout.y + space[2], animated: false });
+          } : undefined}>
+            <Profiles view={v} toast={toast} onChanged={refresh} />
+          </View>
           <OverridesStrip repo={repo} view={v} toast={toast} onChanged={refresh} />
           {groups.map((g) => {
             const { steppers, rest } = g === "Capacity" ? capacityRows(rows.get(g) ?? []) : { steppers: [], rest: rows.get(g) ?? [] };

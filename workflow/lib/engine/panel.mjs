@@ -152,13 +152,28 @@ function providers(config, dir, runs, pauses, now) {
     const mine = targets.filter((t) => parseTarget(t).provider === name);
     const status = gate(config, usage, mine, now, recoveryStatus);
     const blocked = blockedWindows(config, usage, mine, now);
+    const withHistory = (w) => ({
+      ...windowBlock(config, name, w, blocked),
+      history: history[paseoProviderId(name)]?.windows?.[w.id] ?? [],
+    });
+    const poolUsage = mine.filter((target) => parseTarget(target).pool)
+      .map((target) => [target, usageFor(config, usage, target, now)]);
+    const report = u ?? poolUsage.find(([, report]) => report)?.[1];
+    const poolWindows = Object.fromEntries(poolUsage.map(([target, report]) =>
+      [target, (report?.windows ?? []).map(withHistory)]));
     const pause = pauses.find((e) => e.provider === name) ?? (status?.available ? null : pauses.find((e) => e.provider && parseTarget(e.provider).provider === name) ?? null);
     return {
       name,
       allowed: allowed.includes(name),
+      targets: mine,
       running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref })),
       pause,
-      quota: u ? { error: u.error ? String(u.error) : null, ...(u.plan ? { plan: u.plan } : {}), windows: u.windows.map((w) => ({ ...windowBlock(config, name, w, blocked), history: history[paseoProviderId(name)]?.windows?.[w.id] ?? [] })) } : null,
+      quota: report ? {
+        error: report.error ? String(report.error) : null,
+        ...(report.plan ? { plan: report.plan } : {}),
+        windows: (u?.windows ?? []).map(withHistory),
+        ...(poolUsage.length ? { poolWindows } : {}),
+      } : null,
       status,
     };
   });

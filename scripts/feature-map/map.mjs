@@ -48,7 +48,7 @@ export const GROUPS = [
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
   { view: "Review section", file: "ReviewBoard.tsx", component: "ReviewSection", controls: [["Collapse or expand", "{`${open ? \"Collapse\" : \"Expand\"} ${title}, ${items.length}`}"]] },
   { view: "Merge queue", file: "MergeQueuePanel.tsx", component: "MergeQueuePanel" },
-  { view: "For you", file: "ProvidersPanel.tsx", component: "ProvidersPanel", controls: [["Providers", '{inherited ? `Resume ${target} for ${key}` : `${verb} ${key}`}']] },
+  { view: "For you", file: "ProvidersPanel.tsx", component: "ProvidersPanel", controls: [["Active profile", "Profile "], ["Providers", '{inherited ? `Resume ${target} for ${key}` : `${verb} ${key}`}']] },
   { view: "Review row", file: "ReviewBoard.tsx", component: "ReviewRowBody", controls: [["Review", "Review PR "], ["Open agent", "Open the agent on PR "], ["Open PR", "Open PR "], ["Open review", "Open review of PR "]] },
   {
     view: "Review sheet", file: "ReviewBoard.tsx", component: "ReviewSheet", sheets: [["Review sheet", "{`${pr.title} ${refOf(pr, multi)}`}"]],
@@ -174,7 +174,7 @@ export const GROUPS = [
   },
 
   // ── APM settings ─────────────────────────────────────────────
-  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", controls: [["Back", "Back to the APM view"], ["Discard", "Discard the changes"], ["Review and save", "Review and save the changes"]] },
+  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", controls: [["Back", '{focus === "profile" ? "Back to For you" : "Back to the APM view"}'], ["Discard", "Discard the changes"], ["Review and save", "Review and save the changes"]] },
   {
     view: "Discard edits dialog", file: "ApmSettings.tsx", component: "DiscardEditsDialog", sheets: [["Discard edits dialog", "Discard "]],
     controls: [["Keep editing", "Keep editing"], ["Discard", "Discard the changes and leave"]],

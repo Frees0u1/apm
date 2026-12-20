@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAnswered } from "../client/answered.ts";
-import { providerPauses, providerTiles, type ProviderBlock, type RuntimeEntry } from "../shared/panel.ts";
+import { providerPauses, providerSchema, providerTiles, type ProviderBlock, type RuntimeEntry } from "../shared/panel.ts";
 
 const window = (pool: string) => ({ name: "Session", usedPercent: 42, resetsAt: null, pool });
 const claude: ProviderBlock = { name: "claude", allowed: true, running: [], pause: null, quota: null };
@@ -11,8 +11,20 @@ const tiles = (runtime: RuntimeEntry[] | null, providers = [agy, claude]) => {
   return providerTiles(providers, providerPauses(providers, runtime));
 };
 
+test("Top3 shows only its selected targets when usage reports both Antigravity pools", () => {
+  const providers = [
+    { ...claude, name: "codex", targets: ["codex"] },
+    { ...claude, targets: ["claude"] },
+    { ...agy, targets: ["agy:gemini"] },
+  ].map((provider) => providerSchema.parse(provider));
+  const selected = tiles([pause("agy")], providers);
+  assert.deepEqual(selected.map(({ key }) => key), ["codex", "claude", "agy:gemini"]);
+  assert.deepEqual(selected[2].block.quota?.windows, [window("gemini")]);
+  assert.equal(selected[2].block.pause?.provider, "agy");
+});
+
 test("provider tiles keep the original provider name for gauges and show only the tile's windows", () => {
-  const [gemini, gpt, standalone] = tiles([]);
+  const [gemini, gpt, standalone] = tiles([], [providerSchema.parse(agy), claude]);
   assert.equal(gemini.key, "agy:gemini");
   assert.equal(gemini.block.name, "agy");
   assert.deepEqual(gemini.block.quota?.windows, [window("gemini")]);
@@ -20,6 +32,43 @@ test("provider tiles keep the original provider name for gauges and show only th
   assert.deepEqual(standalone, { key: "claude", block: claude });
   const older = { ...agy, quota: { error: null, windows: [{ ...window("gemini"), pool: undefined }] } };
   assert.deepEqual(tiles([], [older]), [{ key: "agy", block: older }]);
+});
+
+test("tiles include both selected pools even when one has no usage yet", () => {
+  const provider = { ...agy, targets: ["agy:gemini", "agy:claude-gpt"] };
+  const gptPause = pause("agy:claude-gpt");
+  const selected = tiles([gptPause], [provider]);
+  assert.deepEqual(selected.map(({ key }) => key), provider.targets);
+  assert.deepEqual(selected.map(({ block }) => block.quota?.windows), [[window("gemini")], [window("claude-gpt")]]);
+  assert.equal(selected[1].block.pause, gptPause);
+  assert.deepEqual(tiles([], [{ ...provider, quota: null }]).map(({ key }) => key), provider.targets);
+  assert.deepEqual(tiles([], [{ ...provider, targets: ["agy"] }]).map(({ key }) => key), ["agy"]);
+  assert.deepEqual(tiles([], [{ ...provider, targets: [], allowed: false }]).map(({ key }) => key), provider.targets);
+});
+
+test("a selected pool without matching windows shows unlabelled quota", () => {
+  const session = { ...window(""), pool: null };
+  const provider = { ...agy, quota: { error: null, windows: [session, window("gemini")] } };
+  const [custom, gemini] = tiles([], [{ ...provider, targets: ["agy:custom", "agy:gemini"] }]);
+  assert.deepEqual(custom.block.quota?.windows, [session]);
+  assert.deepEqual(gemini.block.quota?.windows, [window("gemini")]);
+  const claudePool = { ...claude, targets: ["claude:max"], quota: { error: null, windows: [session] } };
+  assert.deepEqual(tiles([], [claudePool])[0].block.quota?.windows, [session]);
+});
+
+test("a dropped pool keeps its own Resume control until the pause is lifted", () => {
+  const providers = [{ ...agy, targets: ["agy:gemini"] }];
+  const dropped = pause("agy:claude-gpt");
+  const live = providerPauses(providers, [dropped]);
+  const a = createAnswered();
+  const shown = () => providerTiles(providers, live, (name) =>
+    a.overlayProvider("o/r", { name, pause: live.get(name) ?? null }).pause);
+  assert.deepEqual(shown().map(({ key, block }) => [key, block.pause]), [["agy:gemini", null], ["agy:claude-gpt", dropped]]);
+  const resume = a.pause("o/r", dropped.provider!, false);
+  assert.deepEqual(shown().map(({ key }) => key), ["agy:gemini"]);
+  a.drop(resume);
+  assert.equal(shown()[1].block.pause, dropped);
+  assert.equal(tiles([{ ...dropped, expired: true }], providers).length, 1);
 });
 
 test("resuming the displayed pool reveals the next pause and a refusal restores the first", () => {
