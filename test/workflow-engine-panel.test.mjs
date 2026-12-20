@@ -249,6 +249,7 @@ test("panel: each quota window carries its agy pool and whether the gate treats 
   const windows = [w("g5", "Gemini · Session", 95), w("gw", "Gemini · Weekly", 99), w("c5", "Claude and GPT · Session", 10), w("cw", "Claude and GPT · Weekly", 100)];
   writeJson(path.join(dir, "usage.json"), { v: 1, at, providers: { antigravity: { status: "ok", fetchedAt: at, windows, error: null } } });
   const agy = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "agy");
+  assert.deepEqual(providerSchema.parse(agy).targets, ["agy:gemini", "agy:claude-gpt"]);
   assert.deepEqual(agy.quota.windows.map((x) => [x.name, x.pool, x.blocked]), [
     ["Gemini · Session", "gemini", true], ["Gemini · Weekly", "gemini", false],
     ["Claude and GPT · Session", "claude-gpt", false], ["Claude and GPT · Weekly", "claude-gpt", true],
@@ -629,6 +630,7 @@ test("panel: an active run on a provider dropped from the active profile renders
   const muse = p.providers.find((x) => x.name === "muse");
   assert.ok(muse, "dropped provider with an active run is still listed");
   assert.equal(muse.allowed, false);
+  assert.deepEqual(muse.targets, []);
   assert.equal(muse.status, null);
   assert.equal(muse.pause, null);
   assert.equal(muse.running.length, 1);

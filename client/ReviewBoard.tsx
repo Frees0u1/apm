@@ -35,7 +35,7 @@ const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || 
 // Wide rows: the grid the header and every row share. Compact rows drop Agent and Updated.
 const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
 
-export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void }) {
+export function ReviewBoard({ q, openAgent, onOpenProfile }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void; onOpenProfile(repo: string): void }) {
   const pull = useUserRefresh(() => q.refetch());
   const { c, compact, reduceMotion } = useUi();
   const engines = useContext(RepoEnginesContext);
@@ -94,7 +94,7 @@ export function ReviewBoard({ q, openAgent }: { q: ReturnType<typeof usePrs>; op
         </View>
         {body}
         {sources[0] ? <MergeQueuePanel repo={sources[0].repo} inbox={sources[0].inbox} error={sources[0].error} /> : null}
-        {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} /> : null}
+        {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
     </AgentsProvider>

@@ -142,6 +142,7 @@ export const usageSampleSchema = z.object({ at: z.number(), usedPercent: z.numbe
 const windowSchema = z.object({ id: z.string().nullish(), name: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable(), pool: z.string().nullish(), blocked: z.boolean().nullish(), history: z.array(usageSampleSchema).optional() });
 export const providerSchema = z.object({
   name: z.string(), allowed: z.boolean(), running: z.array(z.object({ run: z.string(), role: z.string(), ref })),
+  targets: z.array(z.string()).optional(),
   pause: runtimeEntrySchema.nullable(), quota: z.object({ error: z.string().nullable(), windows: z.array(windowSchema), plan: z.string().nullish() }).nullable(),
   // The quota gate admission applies on Paseo's usage (kind: threshold when not available); null: no target names it.
   status: z.object({ available: z.boolean(), kind: z.string().nullable(), detail: z.string().nullable(), pausePercent: z.number().nullable(), resetsAt: z.string().nullable() }).nullable().optional(),
@@ -164,12 +165,15 @@ export function providerTiles(
   pauseFor = (key: string) => pauses.get(key) ?? null,
 ) {
   return providers.flatMap((provider) => {
-    const pools = new Set(provider.quota?.windows.map((w) => w.pool ?? "") ?? [""]);
+    const targets = provider.targets;
+    const pools = new Set(targets?.length
+      ? targets.map((target) => target === provider.name ? "" : target.slice(provider.name.length + 1))
+      : provider.quota?.windows.map((w) => w.pool ?? ""));
     if (!pools.size) pools.add("");
     return [...pools].map((pool) => {
       const key = poolName(provider.name, pool);
       let pause = pauseFor(key) ?? (pool ? pauseFor(provider.name) : null);
-      // Without pool windows, the provider tile is the only place to resume a pool pause.
+      // A lone provider tile is the only place to resume a pool pause.
       if (!pause && !pool && pools.size === 1) {
         for (const candidate of pauses.keys()) {
           if (!candidate.startsWith(`${provider.name}:`)) continue;
@@ -182,7 +186,7 @@ export function providerTiles(
         block: {
           ...provider,
           pause,
-          ...(pool || pools.size > 1 ? {
+          ...(targets?.length || pool || pools.size > 1 ? {
             quota: provider.quota && { ...provider.quota, windows: provider.quota.windows.filter((w) => (w.pool ?? "") === pool) },
           } : {}),
         },

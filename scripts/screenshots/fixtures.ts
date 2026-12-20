@@ -321,12 +321,20 @@ const quotaPauses = scenario === "provider-countdown" ? [
   { id: "quota-claude", kind: "pause" as const, provider: "claude", at: ago(minute), by: "engine", reason: "quota: session limit", until: providers[0].quota.windows[0].resetsAt },
   { id: "quota-agy", kind: "pause" as const, provider: "agy:gemini", at: ago(minute), by: "engine", reason: "quota: session limit", until: providers[1].quota.windows[0].resetsAt },
 ] : [];
-const shownProviders = providers.map((provider) => {
+const top3 = scenario === "providers-top3";
+const shownProviders = providers.filter(({ name }) => !top3 || name !== "codebuddy").map((provider) => {
   if (poolPause && provider.name === "agy") return { ...provider, quota: null, pause: poolPause };
   const windows = provider.quota.windows.map((window) => {
     if (!quotaPauses.some((pause) => pause.until === window.resetsAt)) return window;
     return { ...window, usedPercent: 93, blocked: true, history: samples([77, 79, 86, 93]) };
   });
+  if (top3) {
+    return {
+      ...provider,
+      targets: [provider.name === "agy" ? "agy:gemini" : provider.name],
+      quota: { ...provider.quota, windows: windows.filter((window) => window.pool !== "flash") },
+    };
+  }
   return { ...provider, quota: { ...provider.quota, windows } };
 });
 const apmEvents = {
@@ -338,7 +346,7 @@ const apmEvents = {
     panel: {
       health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
       supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", quiet: { until: new Date(Date.now() + 2 * 3600_000).toISOString(), reason: "exhausted" }, ...(scenario === "norights" ? { needsAuthorization: true } : {}) },
-      preflight: { at: ago(minute), failed: [] }, profile: { name: "claude-only", overrides: 0 },
+      preflight: { at: ago(minute), failed: [] }, profile: { name: top3 ? "Top3" : "claude-only", overrides: 0 },
       providers: shownProviders,
       capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 1, max: 1 }, { role: "reviewer", active: 0, max: 2 }], attention: 1, queue: 0, promotions: [], relays: [{ at: ago(8 * minute), issue: 98, relayedBy: "maintainer:ann", origin: "maintainer", text: "Use the shared helper instead of a new parser" }], narrative: { at: ago(4 * minute), by: "supervisor:ab", now: "#98 is being implemented; #101 waits for its verifier", stuck: "nothing is stuck", needs: "nothing", watch: null },
       outbox: [

@@ -14,7 +14,7 @@ import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 import { vendorOf } from "./vendor-icons";
 
-export function ProvidersPanel({ snapshot, repo }: { snapshot?: RepoEngineSnapshot; repo: string }) {
+export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: RepoEngineSnapshot; repo: string; onOpenProfile(repo: string): void }) {
   const { c, compact } = useUi();
   const a = useAct(useToast());
   const pause = useRpc(providerPause);
@@ -28,11 +28,17 @@ export function ProvidersPanel({ snapshot, repo }: { snapshot?: RepoEngineSnapsh
   }, [repo, entries, live]);
   if (!panel || !live) return snapshot?.status ? null : <View style={{ gap: space[2] }}><Title text="Providers" /><Skeleton h={96} r={radius.panel} /></View>;
 
-  const tiles = providerTiles(panel.providers, live, (name) =>
+  const profile = panel.profile.name;
+  const tiles = profile === null ? [] : providerTiles(panel.providers, live, (name) =>
     answered.overlayProvider(repo, { name, pause: live.get(name) ?? null }).pause);
   return (
     <View style={{ marginTop: space[3], gap: space[2] }}>
-      <Title text="Providers" count={tiles.length} />
+      <Title text="Providers" count={String(tiles.length)} beside={profile === null ? null : (
+        <Press accessibilityRole="link" accessibilityLabel={`Profile ${profile}. Open the APM configuration`}
+          onPress={() => onOpenProfile(repo)} style={{ flexShrink: 1, minHeight: 44, justifyContent: "center", paddingHorizontal: space[1] }}>
+          <Text numberOfLines={1} style={{ ...type.body, color: c.accent, textDecorationLine: "underline" }}>{profile}</Text>
+        </Press>
+      )} />
       {tiles.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
           {tiles.map(({ key, block }) => {
@@ -71,7 +77,7 @@ export function ProvidersPanel({ snapshot, repo }: { snapshot?: RepoEngineSnapsh
             );
           })}
         </View>
-      ) : <Text style={{ ...type.body, color: c.foregroundMuted }}>No provider in the active profile.</Text>}
+      ) : <Text style={{ ...type.body, color: c.foregroundMuted }}>{profile === null ? "No active profile" : "No provider in the active profile."}</Text>}
     </View>
   );
 }

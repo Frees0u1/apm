@@ -156,6 +156,7 @@ function providers(config, dir, runs, pauses, now) {
     return {
       name,
       allowed: allowed.includes(name),
+      targets: mine,
       running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref })),
       pause,
       quota: u ? { error: u.error ? String(u.error) : null, ...(u.plan ? { plan: u.plan } : {}), windows: u.windows.map((w) => ({ ...windowBlock(config, name, w, blocked), history: history[paseoProviderId(name)]?.windows?.[w.id] ?? [] })) } : null,
