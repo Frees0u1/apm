@@ -335,10 +335,12 @@ export function shiftLedger(ledger, since, now) {
   return out;
 }
 
-export function markEventsDelivered(ledger, events, now = Date.now()) {
+// With a brief id, the delivery is recorded once per brief: a retry that commits the same brief again adds nothing.
+export function markEventsDelivered(ledger, events, now = Date.now(), briefId = null) {
   for (const e of events) {
     const item = ledger[e.key];
-    if (!item) continue;
+    if (!item || (briefId && item.lastBrief === briefId)) continue;
+    if (briefId) item.lastBrief = briefId;
     item.deliveries.push(iso(now));
     if (item.acked?.reason === "quiet-period") item.acked = { ...item.acked, reason: "quiet-period-checked" };
   }
@@ -582,10 +584,10 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
 
 // Records that `fresh` events were delivered to the supervisor agent. It starts from the document as it is now, so an ack
 // written while the delivery was in flight stays.
-export function commitSupervisorDelivery(engine, state, fresh, now = engine.now()) {
+export function commitSupervisorDelivery(engine, state, fresh, now = engine.now(), briefId = null) {
   return engineState(engine).doc("supervisor").update((cur) => {
     const ledger = structuredClone(ledgerOf(cur ?? state, now));
-    markEventsDelivered(ledger, fresh, now);
+    markEventsDelivered(ledger, fresh, now, briefId);
     const { pendingQuota } = state;
     return { ...(cur ?? state), quota: pendingQuota ?? cur?.quota ?? state.quota, ledger };
   });
