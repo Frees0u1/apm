@@ -20,7 +20,7 @@ export function QuotaMeters({ provider, now }: { provider: ProviderBlock; now: n
   const colors: DialColors = { track: c.surface2, success: c.statusSuccess, warning: c.statusWarning, danger: c.statusDanger, unknown: c.foregroundMuted };
   const dials = quotaDials(provider);
   const face = (label: string, svg: string, centre: string, color: string, top: string, sub: string | null, extra: { text: string; color: string } | null = null) => (
-    <View accessibilityLabel={label} style={{ width: extra ? FABLE_METER_WIDTH : METER_WIDTH, alignItems: "center" }}>
+    <View accessibilityLabel={label} style={{ width: extra ? FABLE_METER_WIDTH : METER_WIDTH, minWidth: DIAL_SIZE, flexShrink: 1, alignItems: "center" }}>
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: DIAL_SIZE, height: DIAL_SIZE, alignItems: "center", justifyContent: "center" }}>
         <Icon icon={{ svg }} size={DIAL_SIZE} />
         <Text style={{ position: "absolute", fontSize: type.meta.fontSize, fontWeight: "600", color, fontVariant: TABULAR }}>{centre}</Text>
@@ -47,7 +47,7 @@ export function QuotaMeters({ provider, now }: { provider: ProviderBlock; now: n
         // the ring keeps the raw gradient colour; the number is moved towards the foreground until it reads at 4.5:1 on the tile
         const hotText = heat == null ? hot : mutedOn(hot, c.foreground, [c.surface1]);
         return (
-          <View key={d.key} style={{ flexDirection: "row", gap: space[1] }}>
+          <View key={d.key} style={{ flexDirection: "row", gap: space[1], maxWidth: "100%" }}>
             {face(dialLabel(provider.name, d, now), dialSvg(d, colors), low == null ? "–" : `${Math.round(low)}%`, worst, d.label ?? "left", reset ? `↻ ${reset}` : null, fable)}
             {row ? face(speedLabel(row), speedGaugeSvg(s ? gaugePosition(s.perMinute) : null, hot, colors.track, c.foregroundMuted), s ? speedHourText(s.perMinute) : "–", hotText, s ? "%/h" : "no speed", null) : null}
           </View>

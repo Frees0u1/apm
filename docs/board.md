@@ -47,7 +47,7 @@ Press the toolbar's **APM** segment to open the APM panel ([design.md section 9]
 - **A merged stage waiting for acceptance:** An issue in `PendingReview` with no PR and nothing running, whose stage PR merged with `Refs #n`, gets a decision card: **Accept, start the next stage** (moves it to `Ready`; a planner plans the next stage), **Keep waiting** (asks again in 7 days) or **Close the issue**.
 - **A handed-back PR with no agent:** When a PR that APM never started an implementer for (for example one you wrote in Manual mode and handed back) gets a verifier fail, red CI, conflict or feedback, no agent starts. A decision card lists the waiting events: **Start a new agent** (a new agent takes them on its next turn) or **I do it myself** (adds `Manual` and drops the events). `apm-flow start implementer` starts an agent without a card.
 - **Runs:** One panel for runs and capacity. Each role has a header (`active of max`, a live override marked, **Change**, which opens the APM configuration page) and one cell for each allowed slot. A run that holds a slot fills a cell. A run over the allowed count sits after a divider and the header says `over capacity`. A press on a filled cell opens a card with the title, role, agent, start and the buttons **Open run** and **Open conversation**. Filters: **Active** shows the cells, **Needs attention** adds the list of runs that need you, and **All 24 h** adds the runs that ended (50 at a time with **Show N more**). **Open run** shows the run's timeline (the start shows the provider, the model and why the engine picked that provider), report source, **Retry**, **Cancel**, **Hand off** (when waiting for quota), and **Open conversation**.
-- **Providers, Runtime:** Paseo usage (`usage.json`) with Pause/Resume; active pauses, holds, deferrals, and rules.
+- **Runtime** lists active pauses, holds, deferrals and rules.
 - **Supervisor, Relayed, Recent activity:** The supervisor's plain-language status (**Now**, **Stuck**, **Needs you**, from `apm-flow supervisor say`) and watch facts, each row opening on a press to show its full text and details and closing on a second press; recent `apm-flow say` relays; and newest webhook deliveries when Live updates is on.
 
 **Agents line RPCs.** The board server reads the Agents line through three typed RPCs. Each calls the read-only `apm-flow engine line` in the checkout of the repository. They parse the output with the schemas in `shared/agents-line.ts`. A repository that is not in the board settings is refused. A CLI error, for example a bad time, goes to the caller. The **Agents** tab reads them (see "Agents tab").
@@ -122,7 +122,15 @@ The board polls GitHub every minute by default. Turn on **Live updates** in Sett
 
 Moves, unblocks, Start, Manual toggles, Approve, Accept design, approve-as-comment, and Revise update the card immediately. The board overlays the pending write until GitHub reflects it, the item disappears, a PR gets new commits, 15 minutes pass, or GitHub refuses the write (which reverts the card and shows a toast or **Approve failed** / **Accept failed** / **Comment failed** chip with Retry).
 
-Answers in **Needs you** and two APM rows are optimistic as well (`client/answered.ts`). A decision option (including **Drop** after its confirm and **Send** on a note option), a permission **Deny** / **Allow once** / **Always allow**, and a question **Send answer** remove the card and lower the For you badge at once; Provider **Pause** / **Resume** flips the provider at once; Runtime **Release** hides the entry and **+1 h** shows the new expiry at once. The board keeps the result until the engine snapshot shows it (a card is settled only when a successful read no longer lists it; a failed read settles nothing) or 15 minutes pass. A settled result is kept for 30 more seconds, so a slower, older snapshot cannot undo it. A Resume of a pool-level pause (for example `agy:gemini` under `agy`) waits for the snapshot. If the call is refused, the old state returns and the card shows the server's message inline (cards) or a toast (APM rows); the message and a typed note stay when you switch tabs. The For you badge follows the cards shown.
+The board shows the result of these actions immediately (`client/answered.ts`).
+
+- In **Needs you**, an answer removes its card and decreases the For you badge count.
+- In **Providers**, the switch shows the requested pause state.
+- In **Runtime**, **Release** hides the entry. **+1 h** shows the new expiry.
+
+The board keeps the change until a successful snapshot confirms it or 15 minutes pass. After confirmation, the board keeps the change for 30 seconds to protect against late snapshots.
+
+If the write fails, the board restores the previous state. Needs you cards show the error inline and retain typed notes across tabs. Providers and Runtime show the error in a toast.
 
 Survey of button-click flows:
 
@@ -162,6 +170,10 @@ intake:
 The For you tab opens with **Needs you** (open decisions, `ask` cards, permission requests, and held PRs; badge counts Needs you cards only; a **Quota wait** card appears when a run has waited 2 hours for quota while another provider of its role has quota, with **Move to <provider>** and **Wait for <provider>**), followed by **To review**, **Agents revising**, and the **Merge queue**. The view has no Merging section. The Merge queue panel shows each queued PR. A PR in the merge column that is not in the queue shows nowhere in the view. This covers an approved PR the engine has not queued yet, an approved Manual or unmanaged PR (also while its CI runs), and every approved PR when the engine sends no queue record. The Needs you count does not change.
 
 **Merge queue:** One row per PR that can merge now, from the last waiting PR to the queue head (highlighted, last) (queue position number in a small outlined box, title, stage chip, current step, warning badges such as `needs you`, `outside APM`, `stale approval` or `duplicate of PR #n`, then head, approver, `queued <age>` and backoff attempts). The 2 most recent merges, newest first, sit in their own **Recently merged** group. Rows glide in and out when the queue changes. The panel also shows when no PR section has items. The APM tab does not show it.
+
+**Providers** sits below the Merge queue. Each tile shows Paseo quota and speed for one provider or one named pool, such as `agy:gemini`. The tiles wrap on narrow screens. **Pause** applies to the tile's provider or pool. **Resume** lifts its active pause. If a provider-wide pause holds a pool, the tile names the provider, and **Resume** lifts that shared pause.
+
+If quota data has no pool names, the provider tile can show a pool pause. The tile names that pool. **Resume** lifts the displayed pause.
 
 One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number, and `headSha`, places every open PR across the board, live feeds, `toApprove`, and `apm-flow status`:
 
