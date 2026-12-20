@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { QueryClient } from "@tanstack/react-query";
+import { lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -207,6 +208,110 @@ test("a read that fails after a newer time was asked for is not reported, and th
   assert.deepEqual(reads.map((r) => r.at), [1, 2]);
   reads[1].ok("b"); await tick();
   assert.deepEqual(shown, [[2, "b"]]);
+});
+
+test("with a debounce, times asked for within one window cause one read, for the newest time (#1169)", async () => {
+  const timers: (() => void)[] = [];
+  const cleared: unknown[] = [];
+  const reads: number[] = [];
+  const shown: number[] = [];
+  const s = frameScheduler<string>(
+    (at) => { reads.push(at); return Promise.resolve("f"); },
+    (at) => shown.push(at),
+    () => {},
+    { debounceMs: 150, setTimer: (fn) => (timers.push(fn), timers.length), clearTimer: (h) => cleared.push(h) },
+  );
+  s.want(1, true); s.want(2, true); s.want(3, true);
+  assert.deepEqual(reads, [], "nothing is read inside the window");
+  assert.deepEqual(cleared, [1, 2], "each newer time replaces the timer before it");
+  timers[2]();
+  assert.deepEqual(reads, [3]);
+  await tick();
+  assert.deepEqual(shown, [3]);
+  s.want(4, true); s.idle();
+  assert.deepEqual(cleared.slice(2), [4], "idle drops the timer");
+  assert.deepEqual(reads, [3]);
+});
+
+test("a push while a read runs is kept, and exactly one more read follows when the reads end (#1169)", () => {
+  const g = refreshGate();
+  assert.equal(g.push(), true, "idle: read now");
+  assert.equal(g.setBusy(true), false);
+  assert.equal(g.push(), false, "a read runs: keep the push");
+  assert.equal(g.push(), false, "a second push joins the first");
+  assert.equal(g.setBusy(false), true, "the reads ended: one more read");
+  assert.equal(g.setBusy(true), false);
+  assert.equal(g.setBusy(false), false, "nothing was pushed during this one");
+});
+
+test("the feed's first live reads nothing, a later live reads again, and one during a read waits for it (#1169)", () => {
+  const g = refreshGate();
+  assert.equal(g.live(), false, "the first connection: the reads on mount are enough");
+  assert.equal(g.live(), true, "reconnected: what changed meanwhile is unknown");
+  g.setBusy(true);
+  assert.equal(g.live(), false, "a read runs");
+  assert.equal(g.setBusy(false), true, "it reads once more after");
+});
+
+// The order the render-based version lost: a push (or a reconnect) between the start of a read and the next render. The
+// refresher asks the query cache, so no render is needed for it to see the read.
+test("a push or a reconnect right after a read starts, with no render between, is kept and read once more (#1169)", async () => {
+  const qc = new QueryClient();
+  let reads = 0;
+  const r = lineRefresher(qc, ["apm", "line", "r"], () => { reads++; });
+  let release = () => {};
+  const fetching = qc.fetchQuery({ queryKey: ["apm", "line", "r", "at"], queryFn: () => new Promise<string>((done) => { release = () => done("x"); }) });
+  r.push();
+  assert.equal(reads, 0, "a read runs: the push is kept");
+  r.live();
+  assert.equal(reads, 0, "the first live reads nothing");
+  release();
+  await fetching;
+  assert.equal(reads, 1, "one more read, when the running read ended");
+  r.push();
+  assert.equal(reads, 2, "idle: a push reads at once");
+  r.live();
+  assert.equal(reads, 3, "a later live counts as a push");
+  r.stop();
+  qc.clear();
+});
+
+test("a reconnect right after a read starts, with no render between, is kept and read once more (#1169)", async () => {
+  const qc = new QueryClient();
+  let reads = 0;
+  const r = lineRefresher(qc, ["apm", "line", "r"], () => { reads++; });
+  r.live();
+  assert.equal(reads, 0, "the first live: the reads on mount are enough");
+  let release = () => {};
+  const fetching = qc.fetchQuery({ queryKey: ["apm", "line", "r", "events", "today"], queryFn: () => new Promise<string>((done) => { release = () => done("x"); }) });
+  r.live();
+  assert.equal(reads, 0, "reconnected while a read runs: kept, not read into the running read");
+  release();
+  await fetching;
+  assert.equal(reads, 1, "one read when the running read ended");
+  await qc.fetchQuery({ queryKey: ["apm", "line", "r", "at"], queryFn: () => Promise.resolve("y") });
+  assert.equal(reads, 1, "a read that ends with nothing kept reads nothing more");
+  r.stop();
+  qc.clear();
+});
+
+test("a want that is not a scrub reads at once and drops a pending wait, so a fast Play is not starved (#1169)", async () => {
+  const timers: (() => void)[] = [];
+  const cleared: unknown[] = [];
+  const reads: number[] = [];
+  const s = frameScheduler<string>(
+    (at) => { reads.push(at); return Promise.resolve("f"); },
+    () => {},
+    () => {},
+    { debounceMs: 150, setTimer: (fn) => (timers.push(fn), timers.length), clearTimer: (h) => cleared.push(h) },
+  );
+  s.want(1, true);
+  s.want(2);
+  assert.deepEqual(reads, [2], "the plain want reads now");
+  assert.deepEqual(cleared, [1], "and the scrub wait is dropped");
+  await tick();
+  for (const t of [3, 4, 5]) { s.want(t); await tick(); }
+  assert.deepEqual(reads, [2, 3, 4, 5], "steps of Play each read");
 });
 
 test("a robot that leaves a crate stays on it, leaving, until its exit ends; none leaves on the first render", () => {
