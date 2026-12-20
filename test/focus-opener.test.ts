@@ -1,7 +1,8 @@
 // Focus return: which element gets focus when a sub-page closes.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { noteOpener, resolveOpener, type Focusable, type FocusDoc } from "../client/focus-opener.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { cssEscaper, noteOpener, resolveOpener, type Focusable, type FocusDoc } from "../client/focus-opener.ts";
 
 const el = (label: string | null, isConnected?: boolean): Focusable => ({ focus() {}, isConnected, getAttribute: (n) => (n === "aria-label" ? label : null) });
 const docWith = (active: Focusable | null, found: Record<string, Focusable> = {}): FocusDoc => ({
@@ -42,4 +43,27 @@ test("resolveOpener: the name goes through the escape function before the query"
   const d: FocusDoc = { activeElement: null, querySelector: (s) => { queries.push(s); return null; } };
   resolveOpener({ el: el('a"b', false), label: 'a"b' }, d, (s) => s.replace(/"/g, '\\"'));
   assert.deepEqual(queries, ['[aria-label="a\\"b"]']);
+});
+
+test("cssEscaper: without a CSS global it does not throw and escapes quotes and backslashes", () => {
+  const escape = cssEscaper({});
+  assert.equal(escape('a"b\\c'), 'a\\"b\\\\c');
+  assert.equal(cssEscaper({ CSS: {} })("x"), "x");
+});
+
+test("cssEscaper: the host CSS.escape is used when it exists", () => {
+  assert.equal(cssEscaper({ CSS: { escape: (s) => `host:${s}` } })("a"), "host:a");
+});
+
+test("resolveOpener with the fallback escape finds an unmounted opener whose label has a quote", () => {
+  const label = 'Open "About"';
+  const fresh = el(label, true);
+  const d: FocusDoc = { activeElement: null, querySelector: (s) => (s === '[aria-label="Open \\"About\\""]' ? fresh : null) };
+  assert.equal(resolveOpener({ el: el(label, false), label }, d, cssEscaper({})), fresh);
+});
+
+test("client code reads no bare CSS global outside the guarded helper", () => {
+  for (const f of readdirSync("client").filter((n) => /\.tsx?$/.test(n) && n !== "focus-opener.ts")) {
+    assert.ok(!/(?<![\w.])CSS\./.test(readFileSync(`client/${f}`, "utf8")), `${f} reads CSS directly`);
+  }
 });

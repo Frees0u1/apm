@@ -9,6 +9,12 @@ export const noteOpener = (doc: FocusDoc | undefined): Opener | null => {
   return el ? { el, label: el.getAttribute?.("aria-label") ?? null } : null;
 };
 
+// The escape for the attribute selector: the host's CSS.escape, or a fallback for quotes and backslashes where the host has no CSS global. Never reads CSS directly, so it cannot throw.
+export const cssEscaper = (g: { CSS?: { escape?: (s: string) => string } }): ((s: string) => string) => {
+  const native = g.CSS?.escape;
+  return typeof native === "function" ? (s) => native.call(g.CSS, s) : (s) => s.replace(/["\\]/g, "\\$&");
+};
+
 // The remembered element while it is still on the page; otherwise the element now carrying its accessible name (the view was remounted); else null.
 export function resolveOpener(o: Opener | null, doc: FocusDoc | undefined, escape: (s: string) => string): Focusable | null {
   if (!o) return null;
