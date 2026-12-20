@@ -209,6 +209,29 @@ test("a read that fails after a newer time was asked for is not reported, and th
   assert.deepEqual(shown, [[2, "b"]]);
 });
 
+test("with a debounce, times asked for within one window cause one read, for the newest time (#1169)", async () => {
+  const timers: (() => void)[] = [];
+  const cleared: unknown[] = [];
+  const reads: number[] = [];
+  const shown: number[] = [];
+  const s = frameScheduler<string>(
+    (at) => { reads.push(at); return Promise.resolve("f"); },
+    (at) => shown.push(at),
+    () => {},
+    { debounceMs: 150, setTimer: (fn) => (timers.push(fn), timers.length), clearTimer: (h) => cleared.push(h) },
+  );
+  s.want(1); s.want(2); s.want(3);
+  assert.deepEqual(reads, [], "nothing is read inside the window");
+  assert.deepEqual(cleared, [1, 2], "each newer time replaces the timer before it");
+  timers[2]();
+  assert.deepEqual(reads, [3]);
+  await tick();
+  assert.deepEqual(shown, [3]);
+  s.want(4); s.idle();
+  assert.deepEqual(cleared.slice(2), [4], "idle drops the timer");
+  assert.deepEqual(reads, [3]);
+});
+
 test("a robot that leaves a crate stays on it, leaving, until its exit ends; none leaves on the first render", () => {
   const key = (a: CardAgent) => a.id;
   const first = mergePresence([], [agent("a"), agent("b")], key, false);

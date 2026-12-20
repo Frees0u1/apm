@@ -1597,6 +1597,8 @@ Issue #1273 built the line readers. The line readers use `activitySource` throug
 
 Issue #1274 built the read-only delivery source for `apm-flow stats`.
 
+Issue #1169 built the board side of the contract in 10.12.2. The fold moved from `workflow/lib/engine/history.mjs` to `shared/line-history.mjs`, and `history.mjs` re-exports it. The board server (`server/line.ts`) reads `line/activity.json` in its own process. It checks the format version and the checksum. It parses the file once for each file identity (inode, size, modification time) and folds it with the same fold as the CLI. It starts no CLI process for a refresh. If the file is missing, invalid or newer, the server makes one `apm-flow engine line` call for each read. The server serves the projection as of the last tick. It does not compare the source files, because that comparison folds the whole source on the event loop of the plugin. When a tick ends, and every `PUSH_MS`, the server compares the identity of the file. If the identity changed, it sends `apm.line.changed { repo, at }`. The Agents tab reads on that event, not on each `apm.engine.status`. The scrubber waits 150 ms for a newer time before it reads a frame. `apm.stats` keeps the CLI, which reads the projection since #1289.
+
 **Problem.** Each read of the line folds all of `runs/` and `events/` again. The engine writes more of both every day, so each read gets slower. On 2026-12-19 after 02:30Z, `apm.line.*` took 10 to 30 s and often timed out.
 
 #### 10.12.1 Baseline (measured)

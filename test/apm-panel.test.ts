@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, inboxCount, LAST_READ_MAX_MS, partOf, refusalOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
+import { createLineReader } from "../server/line.ts";
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
@@ -48,6 +49,8 @@ function fakes(over: Partial<ApmDeps> = {}) {
     now: () => NOW,
     setTimer: (fn) => (timers.push(fn), timers.length),
     clearTimer: () => {},
+    // No state directory: the line reader answers through the CLI (the fallback).
+    line: createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async (repo, args) => JSON.parse(await deps.cli((await deps.checkoutOf(repo))!, args)) }),
     ...over,
   };
   return { deps, calls, outputs, timers, nudges: () => nudged };

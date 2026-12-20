@@ -9,7 +9,8 @@
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
-import type { SidebarSummary } from "../shared/contracts.ts";
+import type { LineChanged, SidebarSummary } from "../shared/contracts.ts";
+import type { createLineReader } from "./line.ts";
 import { lineAtSchema, lineBriefSchema, lineEventsSchema } from "../shared/agents-line.ts";
 import { changeErrors, configViewSchema, handbackCheckSchema, inboxItems, panelSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
@@ -29,6 +30,8 @@ export type ApmDeps = {
   now(): number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
+  // The Agents line's reader: the projection folded in this process, the CLI only as its fallback (server/line.ts).
+  line: ReturnType<typeof createLineReader>;
 };
 
 type Read = { checkout: string | null; panel: Panel | null; error: string | null };
@@ -227,6 +230,35 @@ export function createApm(deps: ApmDeps) {
     loop();
   }
 
+  // The line's subscription (`apm.line.changed`): one event each time the projection file changes, checked when a tick ends
+  // (`lineTicked`) and every PUSH_MS (a projection that `engine rebuild-line` wrote between ticks). It sends nothing at
+  // open: the tab reads once on its own. The event says the line moved; the tab reads it with `apm.line.*`.
+  const lineListeners = new Map<string, Set<() => void>>();
+  async function watchLine(repo: string, push: (event: LineChanged) => Promise<void> | void, signal: AbortSignal) {
+    await deps.checkRepo(repo);
+    if (signal.aborted) return;
+    let last = deps.line.identityOf(repo);
+    let timer: unknown = null;
+    const check = () => {
+      if (signal.aborted) return;
+      const id = deps.line.identityOf(repo);
+      if (id === last) return;
+      last = id;
+      void Promise.resolve(push({ repo, at: new Date(deps.now()).toISOString() })).catch(() => {});
+    };
+    const loop = () => {
+      timer = deps.setTimer(() => { check(); if (!signal.aborted) loop(); }, PUSH_MS);
+    };
+    const set = lineListeners.get(repo) ?? new Set();
+    lineListeners.set(repo, set);
+    set.add(check);
+    signal.addEventListener("abort", () => {
+      set.delete(check);
+      if (timer) deps.clearTimer(timer);
+    });
+    loop();
+  }
+
   // The rich sidebar's subscription: the summary of the given repositories, now, every PUSH_MS and right after a write to
   // any of them. It reads through the shared panel cache and pushes only a changed summary.
   async function watchSidebar(repos: string[], dayStart: number, push: (event: SidebarSummary) => Promise<void> | void, signal: AbortSignal) {
@@ -310,13 +342,14 @@ export function createApm(deps: ApmDeps) {
     },
     explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
     runsPage: async (repo: string, before: string) => runsPageSchema.parse((await readOnly(repo, ["engine", "runs", "--all", "--since", "24h", "--before", before, "--limit", String(RUNS_PAGE), "--json", "--rows"])).json),
-    lineAt: async (repo: string, at: string) => lineAtSchema.parse((await readOnly(repo, ["engine", "line", "--at", at])).json),
-    lineEvents: async (repo: string, f: { since?: string; issue?: number; sinceMerge?: number }) =>
-      lineEventsSchema.parse((await readOnly(repo, [
-        "engine", "line", "--events",
-        ...(f.since ? ["--since", f.since] : []), ...(f.issue ? ["--issue", String(f.issue)] : []), ...(f.sinceMerge ? ["--since-merge", String(f.sinceMerge)] : []),
-      ])).json),
-    lineBrief: async (repo: string, issue: number) => lineBriefSchema.parse((await readOnly(repo, ["engine", "line", "--brief", "--issue", String(issue)])).json),
+    watchLine,
+    lineTicked: (repo: string) => { for (const fn of lineListeners.get(repo) ?? []) fn(); },
+    lineAt: async (repo: string, at: string) => { await deps.checkRepo(repo); return lineAtSchema.parse(await deps.line.lineAt(repo, at)); },
+    lineEvents: async (repo: string, f: { since?: string; issue?: number; sinceMerge?: number }) => {
+      await deps.checkRepo(repo);
+      return lineEventsSchema.parse(await deps.line.lineEvents(repo, f));
+    },
+    lineBrief: async (repo: string, issue: number) => { await deps.checkRepo(repo); return lineBriefSchema.parse(await deps.line.lineBrief(repo, issue)); },
     run: async (repo: string, run: string) => (await readOnly(repo, ["engine", "run", run, "--json"])).json as { run: Record<string, unknown>; events: Record<string, unknown>[] },
     diff: async (repo: string, a: string, b?: string) => (await readOnly(repo, ["profile", "diff", a, ...(b ? [b] : []), "--json"])).json as { a: string; b: string; diff: { key: string; a?: unknown; b?: unknown }[] },
     async exportProfile(repo: string, name: string) {
