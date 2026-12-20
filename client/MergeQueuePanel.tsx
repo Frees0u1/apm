@@ -83,9 +83,9 @@ const Name = ({ text }: { text: string }) => {
   return <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{text}</Text>;
 };
 
-function QueueRow({ repo, e, first, head, now }: { repo: string; e: MergeEntry; first: boolean; head: boolean; now: number }) {
+function QueueRow({ repo, e, first, head, now, paused }: { repo: string; e: MergeEntry; first: boolean; head: boolean; now: number; paused: string | null }) {
   const { c } = useUi();
-  const step = mergeStepText(e, now), badges = mergeBadges(e), facts = mergeFacts(e, now);
+  const step = mergeStepText(e, now, paused), badges = mergeBadges(e), facts = mergeFacts(e, now);
   const word = (MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held).word;
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
   return (
@@ -121,7 +121,7 @@ function Queue({ repo, queue, hook }: { repo: string; queue: NonNullable<Inbox["
         <Group>
           {q.shown.map((e, i) => (
             <RunPresence key={e.key} leaving={e.leaving} fresh={e.fresh} onGone={() => q.gone(e.key)} onSettled={() => q.settled(e.key)}>
-              <QueueRow repo={repo} e={e.item} first={i === 0} head={e.item.pr === head} now={now} />
+              <QueueRow repo={repo} e={e.item} first={i === 0} head={e.item.pr === head} now={now} paused={queue.paused ?? null} />
             </RunPresence>
           ))}
         </Group>
