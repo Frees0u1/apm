@@ -934,3 +934,70 @@ test("transferAuthorizedAgent: moves the binding only from the named agent, in a
   setMode(dir, "copilot", { by: "alice", now: T0 });
   assert.equal(transferAuthorizedAgent(dir, "a2", "a3", { now: T0 }), null, "not autopilot");
 });
+
+// A backend that refuses a request key it holds with another body, as Paseo does, and never lists the held request.
+function strictKeys(mem) {
+  const send = mem.send.bind(mem);
+  mem.hasMessage = () => false;
+  mem.send = (h, text, options = {}) => {
+    const held = mem.sent.find((m) => m.agentId === h.agentId && options.messageId && m.messageId === options.messageId);
+    if (held && held.text !== text) throw new Error("agent_request_key_conflict");
+    return send(h, text, options);
+  };
+}
+
+test("supervisor: a retried brief sends the text of its first attempt, so one key names one request (#1294 AC-2)", async (t) => {
+  const { dir, mem, engine, store } = setup(t);
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  const agentId = first.agentId;
+  mem.agents.get(agentId).status = "idle";
+  strictKeys(mem);
+  const d2 = ask(dir, "run:r2:no_report");
+  const send = mem.send;
+  let fail = true;
+  mem.send = (h, text, options) => {
+    send(h, text, options);
+    if (fail) { fail = false; throw new Error("lost reply"); }
+  };
+  await assert.rejects(() => briefSupervisor(engine), /lost reply/);
+  mem.agents.get(agentId).status = "idle";
+  store.addRuntime({ kind: "rule", text: "Never land on Fridays", by: "alice" });
+  const retried = await briefSupervisor(engine);
+  assert.deepEqual(retried.briefed, [d2.id], "the retry is accepted: no key conflict, nothing is lost");
+  const texts = mem.sent.filter((s) => s.messageId).map((s) => s.text);
+  assert.equal(texts.length, 1, "one request under the key");
+  assert.doesNotMatch(texts[0], /Never land on Fridays/, "the retry carries the first attempt's text");
+  assert.equal(readSession(dir).briefIntent, null);
+});
+
+test("supervisor: a key conflict from a legacy intent counts as the delivery of what it named (#1294 AC-2, AC-3)", async (t) => {
+  const { dir, mem, engine, store } = setup(t);
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  const agentId = first.agentId;
+  mem.agents.get(agentId).status = "idle";
+  strictKeys(mem);
+  const d2 = ask(dir, "run:r2:no_report");
+  // The backend holds the earlier request of this key; the stored intent has no text (written before the fix).
+  mem.sent.push({ agentId, text: "an earlier brief", messageId: "legacy-key" });
+  assert.equal(editSession(dir, (cur) => ({ ...cur, briefIntent: { agentId, ids: [d2.id], events: [], id: "legacy-key", sessionKey: null } }), T0)?.ok !== false, true);
+  store.addRuntime({ kind: "rule", text: "Never land on Fridays", by: "alice" });
+  const result = await briefSupervisor(engine);
+  assert.deepEqual(result.briefed, [d2.id]);
+  assert.equal(readSession(dir).briefIntent, null);
+});
+
+test("supervisor: the same decisions briefed again later get a new key (#1294 AC-2)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  const d1 = ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  const agentId = first.agentId;
+  mem.agents.get(agentId).status = "idle";
+  // The brief is due again for the same decision (for example after a quota wait cleared its mark).
+  decisions.markBriefed(dir, [d1.id], "someone-else", T0);
+  const second = await briefSupervisor(engine);
+  assert.deepEqual(second.briefed, [d1.id]);
+  const ids = mem.sent.filter((s) => s.messageId).map((s) => s.messageId);
+  assert.equal(new Set(ids).size, ids.length);
+});

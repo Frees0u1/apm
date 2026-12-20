@@ -221,7 +221,14 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     : null;
   const previousAgentId = lock?.previousAgent?.agentId ?? null;
   // The supervisor's quiet period (engine/supervisor-agent.mjs supervisorQuiet), kept in supervisor.json.
-  const quiet = supMode === "idle" ? null : stateOf(dir).doc("supervisor").get()?.quiet ?? null;
+  const supervisorDoc = stateOf(dir).doc("supervisor").get();
+  const quiet = supMode === "idle" ? null : supervisorDoc?.quiet ?? null;
+  // The log keeps every dead letter. The panel counts only those whose ledger entry is still dead and unacked: a record
+  // the ledger no longer holds (retired event), or one the supervisor acked, is history.
+  const supervisorDeadLetters = new Set(state.deadLetters.list().map((d) => d.id).filter((id) => {
+    const item = supervisorDoc?.ledger?.[id];
+    return item?.dead && !item.acked;
+  })).size;
   const decisionTitle = (d) => {
     if (d.title) return d.title;
     if (d.ref?.issue) {
@@ -321,7 +328,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     // The supervisor the engine briefs (engine/supervisor-agent.mjs): the claiming session while its claim is fresh, else the
     // agent the engine created. online: either is there.
     supervisorMode: supMode,
-    supervisorDeadLetters: state.deadLetters.list().length,
+    supervisorDeadLetters,
     supervisor: (lock || authorizePending || supWaiting || needsAuthorization || quiet) ? {
       id: lock?.id ?? null, host: lock?.host ?? null, since: lock?.since ?? null, seen: lock?.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock?.agent?.agentId || null,

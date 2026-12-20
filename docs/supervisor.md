@@ -30,7 +30,11 @@ The live mode (`idle`, `copilot`, `autopilot`) is stored in runtime state rather
 
 The engine delivers an unacked event at most `supervisor.delivery.maxDeliveries` times. The deliveries are inside `supervisor.delivery.windowMinutes` of the first delivery. The pause between deliveries doubles each time. With the defaults, the deliveries are at 0 min, about 8.6 min and about 25.7 min after the first one.
 
-When the window ends and no one acked the event, the event becomes a dead letter. The engine writes it once to `supervisor-dead-letters.jsonl` in the state directory and never delivers it again. In `autopilot`, a `permission` or `review` event that becomes dead also sends one notification to you. The board shows the number of dead letters in the engine panel when it is greater than 0. Use `apm-flow supervisor dead-letters` to read them.
+When the window ends and no one acked the event, the event becomes a dead letter. The engine writes it once to `supervisor-dead-letters.jsonl` in the state directory and never delivers it again. In `autopilot`, a `permission` or `review` event that becomes dead also sends one notification to you. The board shows the number of dead letters in the engine panel when it is greater than 0. The number counts only dead letters that are still dead and not acked in the current ledger. A record of an event that the ledger no longer holds, or that someone acked, does not count. Use `apm-flow supervisor dead-letters` to read all records.
+
+## Brief retries
+
+The engine keeps the text of each brief with its stored intent. A retry sends that same text under the same request key. If the backend refuses a key with the error `agent_request_key_conflict`, the backend already holds that brief. The engine counts the brief as delivered and the tick does not fail. A later brief gets a new key, because the key includes the number of briefs the agent received.
 
 A permission request is delivered again later than in earlier versions. The first redelivery now comes after about 8.6 min, not after 90 s.
 

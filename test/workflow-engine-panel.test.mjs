@@ -45,12 +45,15 @@ function setup(t) {
   return { dir, store, config, backend, engine, start, tick: (ms) => (clock += ms) };
 }
 
-test("panel: supervisorDeadLetters counts the lines of the dead-letter log (#1155)", (t) => {
+test("panel: supervisorDeadLetters counts the dead, unacked ledger entries of the log; retired or acked records stay history (#1155, #1294)", (t) => {
   const { dir, store, config, engine } = setup(t);
   assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 0);
-  engine.state.deadLetters.append({ id: "a", kind: "blocked", subject: null, deliveries: [], deadAt: new Date(T0).toISOString(), lastError: "e" });
-  engine.state.deadLetters.append({ id: "b", kind: "review", subject: null, deliveries: [], deadAt: new Date(T0).toISOString(), lastError: "e" });
-  assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 2);
+  const at = new Date(T0).toISOString();
+  for (const id of ["a", "b", "c"]) engine.state.deadLetters.append({ id, kind: "blocked", subject: null, deliveries: [], deadAt: at, lastError: "e" });
+  // "a" is dead in the ledger, "b" was acked afterwards, "c" is no longer in the ledger (a retired event).
+  engine.state.doc("supervisor").update(() => ({ ledger: { a: { id: "a", dead: { at }, acked: null }, b: { id: "b", dead: { at }, acked: { at, by: "supervisor", reason: "done" } } } }));
+  assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 1);
+  assert.equal(engine.state.deadLetters.list().length, 3, "the log keeps every record");
 });
 
 test("panel: a pending request is a Waits-on-you item; Always allow writes a grant for every profile and answers it", async (t) => {

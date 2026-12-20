@@ -432,6 +432,11 @@ async function switchOff(engine, backend, lock, now) {
 
 // Deliver open decisions to the existing supervisor. A provider wait keeps the same owner and pending decisions.
 
+// The backend's refusal of a request key it already holds with a different body.
+function isRequestKeyConflict(error) {
+  return /agent_request_key_conflict/.test(`${error?.code ?? ""} ${error?.message ?? ""}`);
+}
+
 export async function briefSupervisor(engine, { snap = null, panel = null, enqueueJob = null } = {}) {
   const backend = engine.backends?.[engine.launcher?.backend];
   if (!backend) return null;
@@ -608,7 +613,10 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     agentId = found.handle.agentId;
     const ids = pending.map((d) => d.id);
     const evDigest = supFresh.length ? `:${supFresh.map((x) => x.key).sort().join(",")}` : "";
-    const message = intent ?? { agentId, ids, events: supFresh.map((x) => x.key), id: messageId(agentId, `brief:${quota?.turn ?? "initial"}:${ids.join(",")}:${watchMark?.digest ?? ""}${evDigest}`) };
+    // The delivery count is in the key: a later brief with the same decisions, watch and events is a new request.
+    const nth = lock?.agent?.briefs ?? 0;
+    const render = () => supervisorBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, language: engine.config.report?.language ?? "en" });
+    const message = intent ?? { agentId, ids, events: supFresh.map((x) => x.key), id: messageId(agentId, `brief:${nth}:${quota?.turn ?? "initial"}:${ids.join(",")}:${watchMark?.digest ?? ""}${evDigest}`), text: render() };
     if (!intent) {
       if (!await readyToSend(backend, found.handle, found.view)) return { waiting: agentId };
       if (!stored((cur) => ({ ...cur, briefIntent: { ...message, sessionKey: found.view.sessionKey ?? null } }))) return { waiting: agentId };
@@ -616,8 +624,15 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       return { waiting: agentId };
     }
     try {
-      await deliverMessage(backend, found.handle, supervisorBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, language: engine.config.report?.language ?? "en" }), message.id, Boolean(intent));
+      // A retry sends the text of the first attempt: the same key then always names the same request. An intent from
+      // before the text was stored renders again.
+      await deliverMessage(backend, found.handle, message.text ?? render(), message.id, Boolean(intent));
     } catch (error) {
+      // The backend refuses a key it holds with another body: that request was accepted earlier (a retry whose
+      // reconcile check missed it). It counts as delivered; the intent names what that brief carried.
+      if (isRequestKeyConflict(error)) {
+        engineState(engine).events.append({ kind: "supervisor.brief-key-conflict", agentId, id: message.id }, now);
+      } else {
       const rejected = currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
       if (!rejected) throw error;
       recordQuotaRejection(engine.dir, rejected, now);
@@ -625,8 +640,11 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       // The events of this brief were not delivered and the period that follows is quiet: ack them first, then drop them
       // from the intent (a retry after a refused write acks nothing twice).
       ackQuietPeriod(engine, message.events ?? [], now);
-      if (!stored((cur) => ({ ...cur, briefIntent: { ...message, events: [] }, quota }))) return { waiting: agentId };
+      // The refused request holds no key at the backend, and its text names the dropped events: the retry renders again.
+      const { text: _dropped, ...rest } = message;
+      if (!stored((cur) => ({ ...cur, briefIntent: { ...rest, events: [] }, quota }))) return { waiting: agentId };
       return { waiting: agentId };
+      }
     }
   } else {
     // No supervisor agent: the engine starts one (no approval; docs/architecture-v3 section 10), once the lock that
