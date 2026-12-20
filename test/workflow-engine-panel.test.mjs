@@ -22,7 +22,7 @@ import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mj
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
 import { postEvent, setRefusal, stallBinding } from "../workflow/lib/engine/implementers.mjs";
-import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { filesState, memoryState } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const bash = (command, id) => ({ id, provider: "codebuddy", name: "Bash", kind: "tool", input: { command } });
@@ -45,12 +45,15 @@ function setup(t) {
   return { dir, store, config, backend, engine, start, tick: (ms) => (clock += ms) };
 }
 
-test("panel: supervisorDeadLetters counts the lines of the dead-letter log (#1155)", (t) => {
+test("panel: supervisorDeadLetters counts the dead, unacked ledger entries of the log; retired or acked records stay history (#1155, #1294)", (t) => {
   const { dir, store, config, engine } = setup(t);
   assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 0);
-  engine.state.deadLetters.append({ id: "a", kind: "blocked", subject: null, deliveries: [], deadAt: new Date(T0).toISOString(), lastError: "e" });
-  engine.state.deadLetters.append({ id: "b", kind: "review", subject: null, deliveries: [], deadAt: new Date(T0).toISOString(), lastError: "e" });
-  assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 2);
+  const at = new Date(T0).toISOString();
+  for (const id of ["a", "b", "c"]) engine.state.deadLetters.append({ id, kind: "blocked", subject: null, deliveries: [], deadAt: at, lastError: "e" });
+  // "a" is dead in the ledger, "b" was acked afterwards, "c" is no longer in the ledger (a retired event).
+  engine.state.doc("supervisor").update(() => ({ ledger: { a: { id: "a", dead: { at }, acked: null }, b: { id: "b", dead: { at }, acked: { at, by: "supervisor", reason: "done" } } } }));
+  assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 1);
+  assert.equal(engine.state.deadLetters.list().length, 3, "the log keeps every record");
 });
 
 test("panel: a pending request is a Waits-on-you item; Always allow writes a grant for every profile and answers it", async (t) => {
@@ -721,4 +724,14 @@ test("slimRun: slot is true for the runs the capacity count counts, and title co
   assert.deepEqual(Object.values(slim).map((r) => r.slot), [true, true, false, false]);
   assert.deepEqual([slim.running.title, slim.permission.title], ["Issue seven", "PR eight"]);
   assert.equal(slimRun(rows.running, null).title, null);
+});
+
+test("panel: supervisorDeadLetters reads the ledger and the log from the supplied state, not from disk (#1294)", (t) => {
+  const { dir, store, config } = setup(t);
+  const at = new Date(T0).toISOString();
+  const state = memoryState({ now: () => T0 });
+  state.deadLetters.append({ id: "a", kind: "review", subject: null, deliveries: [], deadAt: at, lastError: "e" });
+  state.doc("supervisor").update(() => ({ ledger: { a: { id: "a", dead: { at }, acked: null } } }));
+  assert.equal(panelState({ config, dir, store, state, now: T0 }).supervisorDeadLetters, 1);
+  assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 0, "the disk state holds nothing");
 });

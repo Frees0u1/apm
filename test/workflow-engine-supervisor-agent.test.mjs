@@ -20,7 +20,7 @@ import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuot
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
-import { tick } from "../workflow/lib/engine/tick.mjs";
+import { readHealth, tick } from "../workflow/lib/engine/tick.mjs";
 import { claimSession, editSession, readSession, releaseSession } from "../workflow/lib/supervisor-session.mjs";
 import { bindAuthorizedAgent, readMode, setMode, transferAuthorizedAgent } from "../workflow/lib/supervisor-mode.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
@@ -933,4 +933,127 @@ test("transferAuthorizedAgent: moves the binding only from the named agent, in a
   assert.equal(transferAuthorizedAgent(dir, "a1", "a2", { now: T0 }).authorizedAgentId, "a2");
   setMode(dir, "copilot", { by: "alice", now: T0 });
   assert.equal(transferAuthorizedAgent(dir, "a2", "a3", { now: T0 }), null, "not autopilot");
+});
+
+// A backend that refuses a request key it holds with another body, as Paseo does, and never lists the held request.
+function strictKeys(mem) {
+  const send = mem.send.bind(mem);
+  mem.hasMessage = () => false;
+  mem.send = (h, text, options = {}) => {
+    const held = mem.sent.find((m) => m.agentId === h.agentId && options.messageId && m.messageId === options.messageId);
+    if (held && held.text !== text) throw new Error("agent_request_key_conflict");
+    return send(h, text, options);
+  };
+}
+
+test("supervisor: a retried brief sends the text of its first attempt, so one key names one request (#1294 AC-2)", async (t) => {
+  const { dir, mem, engine, store } = setup(t);
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  const agentId = first.agentId;
+  mem.agents.get(agentId).status = "idle";
+  strictKeys(mem);
+  const d2 = ask(dir, "run:r2:no_report");
+  const send = mem.send;
+  let fail = true;
+  mem.send = (h, text, options) => {
+    send(h, text, options);
+    if (fail) { fail = false; throw new Error("lost reply"); }
+  };
+  await assert.rejects(() => briefSupervisor(engine), /lost reply/);
+  mem.agents.get(agentId).status = "idle";
+  store.addRuntime({ kind: "rule", text: "Never land on Fridays", by: "alice" });
+  const retried = await briefSupervisor(engine);
+  assert.deepEqual(retried.briefed, [d2.id], "the retry is accepted: no key conflict, nothing is lost");
+  const texts = mem.sent.filter((s) => s.messageId).map((s) => s.text);
+  assert.equal(texts.length, 1, "one request under the key");
+  assert.doesNotMatch(texts[0], /Never land on Fridays/, "the retry carries the first attempt's text");
+  assert.equal(readSession(dir).briefIntent, null);
+});
+
+test("supervisor: a legacy intent (no text) is not retried: its brief goes out under a new key, with no conflict (#1294 AC-2, AC-3)", async (t) => {
+  const { dir, mem, engine, store } = setup(t);
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  const agentId = first.agentId;
+  mem.agents.get(agentId).status = "idle";
+  strictKeys(mem);
+  const d2 = ask(dir, "run:r2:no_report");
+  // The backend holds the earlier request of this key; the stored intent has no text (written before the fix).
+  mem.sent.push({ agentId, text: "an earlier brief", messageId: "legacy-key" });
+  assert.equal(editSession(dir, (cur) => ({ ...cur, briefIntent: { agentId, ids: [d2.id], events: [], id: "legacy-key", sessionKey: null } }), T0)?.ok !== false, true);
+  store.addRuntime({ kind: "rule", text: "Never land on Fridays", by: "alice" });
+  const result = await briefSupervisor(engine);
+  assert.deepEqual(result.briefed, [d2.id]);
+  assert.equal(readSession(dir).briefIntent, null);
+  const fresh = mem.sent.filter((s) => s.messageId && s.messageId !== "legacy-key");
+  assert.equal(fresh.length, 1, "the brief was sent under a new key");
+  assert.match(fresh[0].text, /Decision d-2 /);
+});
+
+test("supervisor: the same decisions briefed again later get a new key (#1294 AC-2)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  const d1 = ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  const agentId = first.agentId;
+  mem.agents.get(agentId).status = "idle";
+  // The brief is due again for the same decision (for example after a quota wait cleared its mark).
+  decisions.markBriefed(dir, [d1.id], "someone-else", T0);
+  const second = await briefSupervisor(engine);
+  assert.deepEqual(second.briefed, [d1.id]);
+  const ids = mem.sent.filter((s) => s.messageId).map((s) => s.messageId);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+// A tick whose supervisor is created and idle, with one more decision open: the next tick sends a brief.
+async function briefTick(t) {
+  const ctx = setup(t, { issues: [issue(12, ["Ready"])] });
+  await tick(ctx.engine);
+  ask(ctx.dir, "run:r1:lost", ctx.engine.now());
+  ctx.advance(30_000);
+  const first = await tick(ctx.engine);
+  ctx.mem.agents.get(first.supervisor.agentId).status = "idle";
+  ask(ctx.dir, "run:r2:no_report", ctx.engine.now());
+  ctx.advance(30_000);
+  return { ...ctx, agentId: first.supervisor.agentId };
+}
+
+test("tick: a request-key conflict from the supervisor send leaves the tick healthy; another send error stays visible (#1294 AC-3)", async (t) => {
+  const { dir, mem, engine, advance, agentId } = await briefTick(t);
+  const send = mem.send;
+  mem.send = () => { throw new Error("agent_request_key_conflict"); };
+  const healthy = await tick(engine);
+  assert.deepEqual(healthy.errors, []);
+  assert.ok(!readHealth(dir).error, "the board header has no error");
+  assert.equal(healthy.supervisor.briefed.length, 1, "the held brief counts as delivered");
+
+  mem.send = send;
+  mem.agents.get(agentId).status = "idle";
+  ask(dir, "run:r3:other", engine.now());
+  advance(30_000);
+  mem.send = () => { throw new Error("backend down"); };
+  const failed = await tick(engine);
+  assert.deepEqual(failed.errors, [{ step: "supervisor", error: "backend down" }]);
+  assert.match(readHealth(dir).error, /supervisor: backend down/);
+});
+
+test("tick: an upgrade with a legacy brief intent and a retired dead letter heals; a live dead letter still counts (#1294 AC-4)", async (t) => {
+  const { dir, mem, engine, advance, agentId } = await briefTick(t);
+  const at = new Date(engine.now()).toISOString();
+  // The older engine's state: a stored intent with no text, and a dead letter whose event the ledger no longer holds.
+  mem.sent.push({ agentId, text: "an earlier brief", messageId: "legacy-key" });
+  editSession(dir, (cur) => ({ ...cur, briefIntent: { agentId, ids: ["d-2"], events: [], id: "legacy-key", sessionKey: null } }), engine.now());
+  engine.state.deadLetters.append({ id: "retired-review", kind: "review", subject: null, deliveries: [], deadAt: at, lastError: "e" });
+  const result = await tick(engine);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.supervisor.briefed, ["d-2"]);
+  assert.equal(readSession(dir).briefIntent, null);
+  const count = () => panelState({ config: engine.config, dir, store: engine.store, now: engine.now() }).supervisorDeadLetters;
+  assert.equal(count(), 0, "no manual cleanup");
+  assert.equal(engine.state.deadLetters.list().length, 1, "the log keeps the record");
+
+  engine.state.deadLetters.append({ id: "live", kind: "blocked", subject: null, deliveries: [], deadAt: at, lastError: "e" });
+  engine.state.doc("supervisor").update((cur) => ({ ...cur, ledger: { ...(cur?.ledger ?? {}), live: { id: "live", dead: { at }, acked: null, deliveries: [] } } }));
+  advance(1000);
+  assert.equal(count(), 1);
 });
