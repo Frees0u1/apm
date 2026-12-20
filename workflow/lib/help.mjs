@@ -234,6 +234,7 @@ Work
   engine project                            make the Paseo project for the engine's planner, reviewer and verifier checkouts
                                             (<repo>/agents) if it is missing; setup runs it
   engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
+  engine rebuild-line                      rebuild the activity projection from persisted runs and events
   engine runs [--all] [--state <s,...>] [--json] [--range]
                                             the run registry: live runs and those needing attention (--all: every
                                             run; --range with --all --json: { range, runs }; --state: only runs in

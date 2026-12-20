@@ -2,7 +2,7 @@
 // one directory. This is the only code in state/ that knows a path, a file name or a lock name.
 import fs from "node:fs";
 import path from "node:path";
-import { appendEvent, eventDayFiles, fileKey, locked, migrateEvents, readEvents, readJson, readRecords, writeJson } from "../store.mjs";
+import { appendEvent, eventDayFiles, fileKey, listSourceDir, locked, migrateEvents, readEvents, readJson, readRecords, writeJson } from "../store.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
 import { buildState, indexed, runDay } from "./common.mjs";
 import { assertStateVersion, STATE_VERSION } from "./version.mjs";
@@ -58,13 +58,7 @@ const MIGRATING = "_migrating";
 
 export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) {
   const root = path.join(dir, "runs");
-  const list = (sub) => {
-    try {
-      return fs.readdirSync(sub);
-    } catch {
-      return [];
-    }
-  };
+  const list = (sub) => listSourceDir(sub);
   const days = () => list(root).filter((n) => DAY.test(n)).sort().reverse();
   const legacy = () => list(root).filter((n) => n.endsWith(".json") && n !== INDEX);
   // Top-level files a migration has claimed and not finished (a crash): still records, read until moved.
@@ -99,7 +93,22 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
     return [...by.values()];
   };
   const dayRecords = (d) => list(path.join(root, d)).filter((n) => n.endsWith(".json")).map((n) => path.join(root, d, n));
-  const legacyRecords = () => recordsIn([...legacy().map((n) => path.join(root, n)), ...claimed().map((n) => path.join(root, MIGRATING, n))]);
+  const legacyPaths = (flat, pending) => [
+    ...flat.map((n) => path.join(root, n)),
+    ...pending.map((n) => path.join(root, MIGRATING, n)),
+  ];
+  const legacyRecords = () => recordsIn(legacyPaths(legacy(), claimed()));
+  const peekPaths = ({ strict = false } = {}) => {
+    const names = listSourceDir(root, strict);
+    const jsonPaths = (folder, entries) => entries.filter((n) => n.endsWith(".json")).map((n) => path.join(folder, n));
+    const dated = names.filter((n) => DAY.test(n)).sort().reverse().flatMap((day) => {
+      const folder = path.join(root, day);
+      return jsonPaths(folder, listSourceDir(folder, strict));
+    });
+    const flat = names.filter((n) => n.endsWith(".json") && n !== INDEX);
+    const pending = listSourceDir(path.join(root, MIGRATING), strict).filter((n) => n.endsWith(".json"));
+    return [...dated, ...legacyPaths(flat, pending)];
+  };
   // A top-level file, or a missing or unreadable index next to run records, is for the migration to settle.
   const unsettled = () => legacy().length > 0 || claimed().length > 0 || (list(root).length > 0 && !readJson(path.join(root, INDEX), null));
   const quietly = () => {
@@ -214,7 +223,8 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
     },
     migrate,
     // Every record as it lies, with no migration: a read that must leave the directory as it is.
-    peek: () => dedupe([...days().flatMap((d) => recordsIn(dayRecords(d))), ...legacyRecords()]),
+    peekPaths,
+    peek: () => dedupe(recordsIn(peekPaths())),
     // Removes the empty day folders before `first`, under the index lock: a writer holds it between making a folder and
     // writing into it, so it never loses a folder it just made.
     sweep: (first) => withIndex(() => {

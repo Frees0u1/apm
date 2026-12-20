@@ -8,6 +8,7 @@ import test from "node:test";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { filesState, memoryState, retention } from "../workflow/lib/engine/state/index.mjs";
 import { formatRange } from "../workflow/lib/engine/state/common.mjs";
+import { activityInventory, readActivity, updateActivity } from "../workflow/lib/engine/state/activity.mjs";
 
 const NOW = Date.parse("2026-12-14T10:00:00Z");
 const DAY = 86400000;
@@ -116,4 +117,37 @@ test("tick retention: prunes once per UTC day, and a failing prune throws to the
   state.doc("retention").set(null);
   assert.throws(() => retention(bad, NOW + 2 * DAY), /disk/);
   assert.equal(state.doc("retention").get(null), null);
+});
+
+test("daily retention reconciles surviving paths and preserves both binding references", (t) => {
+  const { st, done } = backends[1][1]();
+  t.after(done);
+  const at = Date.parse("2026-12-14T00:00:00Z");
+  const engine = { state: st, config: { state: { keepDays: 2 } } };
+  st.runs.create(run("indexed", 60, "running", null));
+  st.runs.create(run("agent", 59));
+  st.runs.create(run("turn", 58));
+  st.runs.create(run("expired", 2));
+  st.runs.create(run("edge", 1));
+  st.bindings.set(1, { agent: { run: "agent" }, turn: { run: "turn" } });
+  st.events.append({ kind: "run", run: "expired", to: "running" }, Date.parse(iso(2)));
+  st.events.append({ kind: "run", run: "expired", to: "recorded" }, Date.parse(iso(1)));
+  st.events.append({ kind: "run.quota_reconciled", run: "expired" }, Date.parse(iso(1)));
+  fs.writeFileSync(path.join(st.dir, "events", "2026-12-14.jsonl"), "");
+  assert.equal(updateActivity(st.dir), "published");
+  assert.equal(retention(engine, at).first, "2026-12-13");
+  const { cache } = readActivity(st.dir);
+  assert.deepEqual(cache.meta.files, activityInventory(st.dir));
+  assert.deepEqual(cache.runs.map((r) => r.row.run), ["edge", "turn", "agent", "indexed"]);
+  assert.deepEqual(cache.events.map((e) => e.path), ["events/2026-12-13.jsonl", "events/2026-12-14.jsonl"]);
+  assert.deepEqual(cache.events[0].rows.map((r) => r.event.run), ["expired", "expired"]);
+  assert.deepEqual(cache.events[1].rows, []);
+  assert.equal(updateActivity(st.dir, { rebuild: true }), "published");
+  assert.deepEqual(readActivity(st.dir).cache, cache);
+
+  st.bindings.remove(1);
+  assert.equal(retention(engine, at + DAY).first, "2026-12-14");
+  const next = readActivity(st.dir).cache;
+  assert.deepEqual(next.runs.map((r) => r.row.run), ["indexed"]);
+  assert.deepEqual(next.meta.files, activityInventory(st.dir));
 });
