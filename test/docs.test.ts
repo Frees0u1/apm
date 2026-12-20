@@ -82,3 +82,8 @@ test("the file list groups by folder: root, docs, workflow/spec, then the others
   assert.deepEqual(groups[0]!.files.map((f) => f.name), ["CONTRIBUTING.md", "README.md"]);
   assert.deepEqual(groups[1]!.files, [{ path: "docs/board.md", name: "board.md" }, { path: "docs/design.md", name: "design.md" }]);
 });
+
+test("read of a tracked file that is missing on disk gives an error with no host path", async () => {
+  const { docs } = fake({ realpath: async (p) => { if (p.endsWith("README.md")) throw new Error(`ENOENT: no such file or directory, realpath '${p}'`); return p; } });
+  await assert.rejects(docs.read(CHECKOUT, "README.md"), (e: Error) => /not in the checkout/.test(e.message) && !e.message.includes(CHECKOUT));
+});

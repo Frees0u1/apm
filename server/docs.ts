@@ -29,8 +29,8 @@ export function createDocs(deps: DocsDeps) {
       throw refuse(path, "the path must be relative and stay inside the repository");
     }
     if (!(await list(checkout)).includes(path)) throw refuse(path, "it is not a tracked file of the repository");
-    const root = await deps.realpath(checkout);
-    const file = await deps.realpath(deps.join(checkout, path));
+    // A tracked file that is missing from the work tree (deleted, not committed) fails here; the error names no host path.
+    const [root, file] = await Promise.all([deps.realpath(checkout), deps.realpath(deps.join(checkout, path))]).catch(() => { throw refuse(path, "it is not in the checkout"); });
     if (!file.startsWith(root.endsWith(sep) ? root : root + sep)) throw refuse(path, "it resolves outside the repository");
     if ((await deps.size(file)) > DOCS_MAX_BYTES) throw refuse(path, `it is larger than ${DOCS_MAX_BYTES / 1_000_000} MB`);
     return { path, text: await deps.readFile(file) };
