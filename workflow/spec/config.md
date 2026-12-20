@@ -51,6 +51,10 @@ The profile layer is required: without an active profile, loading the config fai
 | `unattended-allow` | `run` or `role`, `until` | Lets the broker approve what it otherwise asks about for that run or role, for a limited time (`apm-flow runtime allow` with `--run <id>` or `--role <role>`, `--for <dur>` or `--until <time>`, and `--reason <text>`). Hard invariants still apply ([permissions.md](permissions.md#4-the-permission-broker)) |
 | `rule` | `text` | a standing maintainer instruction (`apm-flow rules`), kept across supervisor restarts |
 
+**Pauses on the board.** A pool tile in **For you › Providers** sends its full pool key to pause work. Resume uses the active pause key. If the pool has no pause of its own, a provider-wide pause supplies that key.
+
+When quota data has no pool names, the provider tile shows its provider-wide pause first. If none exists, the tile shows the first active pause for one of its pools. Resume uses the key of the displayed pause.
+
 **Permission grants** live in `…/repos/<owner>/<repo>/permissions.yml` as `grants: [{id, role, pattern, by, at, reason?}]`: an "always allow" for a role (`*` for any) and a command glob. They apply under every profile, so switching profile never revokes one. `apm-flow permissions ls|grant|revoke` manages them.
 
 **Migration.** `apm-flow migrate` is a one-time import from v1, a dry run unless `--apply`:
@@ -60,10 +64,6 @@ The profile layer is required: without an active profile, loading the config fai
 - Each `running` line in `agents.md` and `previous/*/agents.md` (newest per issue or PR and role) becomes a run in state `lost` in the run registry ([engine.md](engine.md)).
 
 With `--apply` it backs the old file up under `…/repos/<owner>/<repo>/backup/`, writes the profile, makes it active, records the entries and creates the runs. It never deletes or edits the old files, nothing reads them after the import, and running it again changes nothing; a different profile of the same name needs `--force`. Before writing anything it checks that the config would be valid with the new profile active. A repository whose facts (`maintainers`, `labels`, ...) live only in `.github/apm.yml` fails that check: the dry run lists it as `blocked:` and `--apply` refuses, until the facts are moved into `.github/apm.example.yml` by PR.
-
-The board shows provider and pool pauses in **For you › Providers**. A pool tile sends its full pool key when it pauses work. Resume uses the active pause key. If the pool has no pause of its own, a provider-wide pause supplies that key.
-
-When quota data has no pool names, the provider tile shows its provider-wide pause first. If none exists, the tile shows the first active pause for one of its pools. Resume uses the key of the displayed pause.
 
 ### Migration of the state name
 

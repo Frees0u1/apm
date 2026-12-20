@@ -122,7 +122,15 @@ The board polls GitHub every minute by default. Turn on **Live updates** in Sett
 
 Moves, unblocks, Start, Manual toggles, Approve, Accept design, approve-as-comment, and Revise update the card immediately. The board overlays the pending write until GitHub reflects it, the item disappears, a PR gets new commits, 15 minutes pass, or GitHub refuses the write (which reverts the card and shows a toast or **Approve failed** / **Accept failed** / **Comment failed** chip with Retry).
 
-Answers in **Needs you**, **Providers** and **Runtime** appear immediately (`client/answered.ts`). An answer removes its card and decreases the For you badge count. A provider or pool switch shows the requested state. **Release** hides the entry, and **+1 h** shows the new expiry. The board keeps the change until a successful snapshot confirms it or 15 minutes pass. After confirmation, the board keeps the change for 30 seconds to protect against late snapshots. If the write fails, the previous state returns. Cards show the error inline and retain typed notes across tabs. Providers and Runtime show a toast.
+The board shows the result of these actions immediately (`client/answered.ts`).
+
+- In **Needs you**, an answer removes its card and decreases the For you badge count.
+- In **Providers**, the switch shows the requested pause state.
+- In **Runtime**, **Release** hides the entry. **+1 h** shows the new expiry.
+
+The board keeps the change until a successful snapshot confirms it or 15 minutes pass. After confirmation, the board keeps the change for 30 seconds to protect against late snapshots.
+
+If the write fails, the board restores the previous state. Needs you cards show the error inline and retain typed notes across tabs. Providers and Runtime show the error in a toast.
 
 Survey of button-click flows:
 
