@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -367,15 +368,29 @@ export default function contribute(server: PluginServerContext) {
   server.handle(agentStats, (input, { paseo }) => stats.agentStats(paseo, input));
   // The Docs view: the tracked Markdown files of a configured repository's checkout on this host.
   const docs = createDocs({
-    tracked: async (cwd) => (await run("git", ["-C", cwd, "ls-files", "-z", "--", "*.md"], { maxBuffer: 64 * 1024 * 1024 })).stdout,
+    tracked: async (cwd) => (await run("git", ["-C", cwd, "ls-files", "-z", "--", "*.md"], { maxBuffer: 64 * 1024 * 1024, encoding: "buffer" })).stdout,
     realpath,
-    size: async (p) => (await stat(p)).size,
-    readFile: (p) => readFile(p, "utf8"),
+    // O_NONBLOCK: opening a FIFO that replaced a file does not wait for a writer.
+    open: async (p) => {
+      const h = await open(p, constants.O_RDONLY | constants.O_NONBLOCK);
+      try {
+        const s = await h.stat();
+        return {
+          isFile: s.isFile(), id: `${s.dev}:${s.ino}`, close: () => h.close(),
+          // The byte limit holds while reading, so a file that grows after it was opened still stops at the limit.
+          read: async (max) => { const buf = Buffer.alloc(max); let n = 0; for (;;) { const { bytesRead } = await h.read(buf, n, max - n, null); if (!bytesRead) break; n += bytesRead; if (n >= max) break; } return buf.subarray(0, n); },
+        };
+      } catch (e) { await h.close().catch(() => {}); throw e; }
+    },
+    idOf: async (p) => { const s = await stat(p); return `${s.dev}:${s.ino}`; },
     join,
   });
+  // The checkout of a configured repository, or null when there is none. A saved path that was deleted, or reused for another
+  // repository, counts as none: its origin must still be the requested repository.
   const docsCheckout = async (repo: string) => {
     if (!(await readSettings()).repos.includes(repo)) throw new Error(`${repo} is not one of the configured repositories.`);
-    return stats.checkout(await paseoApi(), repo);
+    const checkout = await stats.checkout(await paseoApi(), repo);
+    return checkout && (await remoteOf(checkout))?.toLowerCase() === repo.toLowerCase() ? checkout : null;
   };
   server.handle(docsList, async ({ repo }) => {
     const checkout = await docsCheckout(repo);

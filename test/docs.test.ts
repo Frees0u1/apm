@@ -2,21 +2,35 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import { groupDocs } from "../client/docs-groups.ts";
-import { createDocs, DOCS_MAX_BYTES, type DocsDeps } from "../server/docs.ts";
+import { createDocs, DOCS_MAX_BYTES, type DocsDeps, type DocsFile } from "../server/docs.ts";
 
 const CHECKOUT = "/work/widgets";
 const TRACKED = ["README.md", "docs/board.md", "workflow/spec/states.md", "docs/link.md"];
 
-// Fake file system: real paths are the map's values; a missing key is a missing file. No git, disk or network.
-function fake(over: Partial<DocsDeps> & { real?: Record<string, string>; files?: Record<string, string> } = {}) {
+type Over = Partial<DocsDeps> & {
+  real?: Record<string, string>; // path -> real path (a missing key is its own real path)
+  files?: Record<string, string>; // real path -> text
+  file?: Partial<DocsFile>; // overrides on the opened file
+};
+
+// Fake file system: no git, disk or network. The opened file's id is its real path, as is the id the file system reports.
+function fake(over: Over = {}) {
   const real: Record<string, string> = { [CHECKOUT]: CHECKOUT, ...over.real };
   const files = over.files ?? {};
   const calls: string[] = [];
+  const realOf = (p: string) => real[p] ?? p;
   const deps: DocsDeps = {
-    tracked: over.tracked ?? (async () => [...TRACKED, "src/code.ts"].filter((p) => p.endsWith(".md")).reverse().join("\0") + "\0"),
-    realpath: over.realpath ?? (async (p) => { calls.push(`realpath ${p}`); return real[p] ?? p; }),
-    size: over.size ?? (async (p) => (files[p] ?? "").length),
-    readFile: over.readFile ?? (async (p) => { calls.push(`read ${p}`); return files[p] ?? ""; }),
+    tracked: over.tracked ?? (async () => Buffer.from([...TRACKED, "src/code.ts"].reverse().join("\0") + "\0")),
+    realpath: over.realpath ?? (async (p) => { calls.push(`realpath ${p}`); return realOf(p); }),
+    open: over.open ?? (async (p) => {
+      calls.push(`open ${p}`);
+      return {
+        isFile: true, id: realOf(p), close: async () => { calls.push("close"); },
+        read: async (max) => { calls.push("read"); return Buffer.from(files[realOf(p)] ?? "").subarray(0, max); },
+        ...over.file,
+      };
+    }),
+    idOf: over.idOf ?? (async (p) => p),
     join,
   };
   return { docs: createDocs(deps), calls };
@@ -28,13 +42,27 @@ test("list returns the tracked Markdown files, sorted", async () => {
 });
 
 test("list drops an entry that is not Markdown and an empty trailing entry", async () => {
-  const { docs } = fake({ tracked: async () => "a.md\0b.txt\0" });
+  const { docs } = fake({ tracked: async () => Buffer.from("a.md\0b.txt\0") });
   assert.deepEqual(await docs.list(CHECKOUT), ["a.md"]);
 });
 
 test("list rejects when the directory is not a checkout", async () => {
   const { docs } = fake({ tracked: async () => { throw new Error("not a git repository"); } });
   await assert.rejects(docs.list(CHECKOUT), /not a git repository/);
+});
+
+test("list leaves out a name that is not valid UTF-8, so it cannot stand for another file", async () => {
+  const bad = Buffer.concat([Buffer.from("docs/"), Buffer.from([0xff]), Buffer.from(".md\0ok.md\0")]);
+  const { docs, calls } = fake({ tracked: async () => bad });
+  assert.deepEqual(await docs.list(CHECKOUT), ["ok.md"]);
+  await assert.rejects(docs.read(CHECKOUT, "docs/\uFFFD.md"), /not a tracked/);
+  assert.deepEqual(calls, []);
+});
+
+test("list and read use one predicate: a tracked name with a drive prefix is in neither", async () => {
+  const { docs } = fake({ tracked: async () => Buffer.from("C:notes.md\0ok.md\0") });
+  assert.deepEqual(await docs.list(CHECKOUT), ["ok.md"]);
+  await assert.rejects(docs.read(CHECKOUT, "C:notes.md"), /relative/);
 });
 
 test("read returns the text of a tracked file", async () => {
@@ -48,7 +76,7 @@ test("read refuses a path outside the repository, a non-Markdown path and an unt
     ["package.json", /not a Markdown/], ["README.md.txt", /not a Markdown/],
     ["docs/untracked.md", /not a tracked/],
   ] as const) {
-    const { docs, calls } = fake({ files: {} });
+    const { docs, calls } = fake();
     await assert.rejects(docs.read(CHECKOUT, path), why, path);
     assert.deepEqual(calls, [], `${path} reached the file system`);
   }
@@ -57,7 +85,8 @@ test("read refuses a path outside the repository, a non-Markdown path and an unt
 test("read refuses a tracked symlink whose real path leaves the checkout", async () => {
   const { docs, calls } = fake({ real: { [`${CHECKOUT}/docs/link.md`]: "/etc/secret.md" }, files: { "/etc/secret.md": "secret" } });
   await assert.rejects(docs.read(CHECKOUT, "docs/link.md"), /resolves outside/);
-  assert.ok(!calls.some((c) => c.startsWith("read ")));
+  assert.ok(!calls.includes("read"));
+  assert.ok(calls.includes("close"));
 });
 
 test("read refuses a sibling directory that shares the checkout's name as a prefix", async () => {
@@ -70,10 +99,36 @@ test("read follows a symlink that stays inside the checkout", async () => {
   assert.equal((await docs.read(CHECKOUT, "docs/link.md")).text, "# Readme");
 });
 
-test("read refuses a file above the size cap and reads nothing", async () => {
-  const { docs, calls } = fake({ size: async () => DOCS_MAX_BYTES + 1 });
+test("read refuses when the opened file is not the file at the verified real path (a link swapped in flight)", async () => {
+  const { docs, calls } = fake({ file: { id: "outside:1" } });
+  await assert.rejects(docs.read(CHECKOUT, "README.md"), /changed while/);
+  assert.ok(!calls.includes("read"));
+});
+
+test("read refuses a tracked file replaced by a FIFO or another non-regular file, and reads nothing", async () => {
+  const { docs, calls } = fake({ file: { isFile: false } });
+  await assert.rejects(docs.read(CHECKOUT, "README.md"), /not a regular file/);
+  assert.ok(!calls.includes("read"));
+  assert.ok(calls.includes("close"));
+});
+
+test("read refuses a file above the size cap, also one that grew after it was opened", async () => {
+  const { docs } = fake({ file: { read: async (max) => Buffer.alloc(max) } });
   await assert.rejects(docs.read(CHECKOUT, "README.md"), /larger than/);
-  assert.ok(!calls.some((c) => c.startsWith("read ")));
+  const exact = fake({ file: { read: async () => Buffer.alloc(DOCS_MAX_BYTES, "a") } });
+  assert.equal((await exact.docs.read(CHECKOUT, "README.md")).text.length, DOCS_MAX_BYTES);
+});
+
+test("a file system error names only the repository-relative path", async () => {
+  for (const over of [
+    { realpath: async (p: string) => { throw new Error(`ENOENT: no such file or directory, realpath '${p}'`); } },
+    { open: async (p: string) => { throw new Error(`EACCES: permission denied, open '${p}'`); } },
+    { file: { read: async () => { throw new Error(`EIO: read of ${CHECKOUT}/README.md`); } } },
+    { idOf: async (p: string) => { throw new Error(`ENOENT: stat '${p}'`); } },
+  ] as Over[]) {
+    const { docs } = fake(over);
+    await assert.rejects(docs.read(CHECKOUT, "README.md"), (e: Error) => e.message.includes("README.md") && !e.message.includes(CHECKOUT));
+  }
 });
 
 test("the file list groups by folder: root, docs, workflow/spec, then the others by name", () => {
@@ -81,9 +136,4 @@ test("the file list groups by folder: root, docs, workflow/spec, then the others
   assert.deepEqual(groups.map((g) => g.title), ["Repository root", "docs/", "workflow/spec/", "a/b/", "z/"]);
   assert.deepEqual(groups[0]!.files.map((f) => f.name), ["CONTRIBUTING.md", "README.md"]);
   assert.deepEqual(groups[1]!.files, [{ path: "docs/board.md", name: "board.md" }, { path: "docs/design.md", name: "design.md" }]);
-});
-
-test("read of a tracked file that is missing on disk gives an error with no host path", async () => {
-  const { docs } = fake({ realpath: async (p) => { if (p.endsWith("README.md")) throw new Error(`ENOENT: no such file or directory, realpath '${p}'`); return p; } });
-  await assert.rejects(docs.read(CHECKOUT, "README.md"), (e: Error) => /not in the checkout/.test(e.message) && !e.message.includes(CHECKOUT));
 });

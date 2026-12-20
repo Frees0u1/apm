@@ -1745,14 +1745,17 @@ A sixth tab, **Docs**, last in the tab bar: `For you | Tasks | APM | Agents | St
 
 ### 11.4 Data and trust boundary
 
-Two read-only RPCs: `apm.docs.list` returns `{ status: "ok", files }` or `{ status: "no-checkout" }`. `apm.docs.read` returns `{ path, text }`. Both take a repository that is in the settings. The server (`server/docs.ts`) lists with `git ls-files -z -- '*.md'` and refuses a read unless all of these are true:
+Two read-only RPCs: `apm.docs.list` returns `{ status: "ok", files }` or `{ status: "no-checkout" }`. `apm.docs.read` returns `{ path, text }`. Both take a repository that is in the settings. The checkout must still be a checkout of that repository: when the saved path was deleted, or its `origin` names another repository, the view shows **No checkout**. The server (`server/docs.ts`) lists with `git ls-files -z -- '*.md'`. It reads the output as bytes and leaves out a name that is not valid UTF-8. The list and the read use one name test. A read is refused unless all of these are true:
 
-1. The path ends in `.md`, is relative, has no NUL and has no `..` segment.
+1. The path ends in `.md`, is relative, has no NUL, no drive prefix and no `..` segment.
 2. The path is in the `ls-files` list.
-3. The real path of the file stays inside the real path of the checkout, which refuses a symlink that leaves it.
-4. The file is not larger than 1 MB.
+3. The server opens the file without blocking, and the open file is a regular file.
+4. The real path of the file stays inside the real path of the checkout, which refuses a symlink that leaves it. The open file must be the file at that real path (same device and inode), so a link that is swapped in during the request is refused.
+5. The file is not larger than 1 MB. The limit holds while reading, so a file that grows is cut off.
 
-The dependencies of `server/docs.ts` (`git`, `realpath`, file size and read) are injected, so `test/docs.test.ts` runs with no disk, port or network.
+A file system error never reaches the view with a host path: the error names only the path in the repository.
+
+The dependencies of `server/docs.ts` (`git`, `realpath`, open, file identity) are injected, so `test/docs.test.ts` runs with no disk, port or network.
 
 ### 11.5 Not in this design
 
