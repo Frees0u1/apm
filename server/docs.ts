@@ -33,7 +33,8 @@ export const safeDocPath = (p: string) =>
 
 export function createDocs(deps: DocsDeps) {
   async function list(checkout: string): Promise<string[]> {
-    const strict = new TextDecoder("utf-8", { fatal: true });
+    // ignoreBOM: a name that starts with U+FEFF keeps it. The default drops it, which would give the name of another file.
+    const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const names: string[] = [];
     // A name that is not valid UTF-8 cannot be shown or asked for again, so it is left out.
     for (const raw of (await deps.tracked(checkout)).toString("latin1").split("\0")) {
@@ -42,13 +43,14 @@ export function createDocs(deps: DocsDeps) {
     return names.filter(safeDocPath).sort();
   }
 
-  // The saved path as a checkout of `repo`, or null: it must be the top directory of a work tree whose origin is `repo`.
+  // The real path of the saved path as a checkout of `repo`, or null: it must be the top directory of a work tree whose origin is `repo`.
+  // Every later call uses this real path, so a link in the saved path cannot be swapped between calls.
   // A deleted path, a subdirectory, or a directory reused for another repository is none.
   async function checkout(saved: string | null, repo: string): Promise<string | null> {
     if (!saved) return null;
     try {
       const [top, remote, real] = await Promise.all([deps.toplevel(saved), deps.remote(saved), deps.realpath(saved)]);
-      return remote?.toLowerCase() === repo.toLowerCase() && top !== null && (await deps.realpath(top)) === real ? saved : null;
+      return remote?.toLowerCase() === repo.toLowerCase() && top !== null && (await deps.realpath(top)) === real ? real : null;
     } catch (e) {
       ignore("a saved path that is not a work tree is no checkout", e);
       return null;

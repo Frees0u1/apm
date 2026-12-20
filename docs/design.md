@@ -1745,7 +1745,7 @@ A sixth tab, **Docs**, last in the tab bar: `For you | Tasks | APM | Agents | St
 
 ### 11.4 Data and trust boundary
 
-Two read-only RPCs: `apm.docs.list` returns `{ status: "ok", files }` or `{ status: "no-checkout" }`. `apm.docs.read` returns `{ path, text }`. Both take a repository that is in the settings. The saved path must still be the top directory of a work tree whose `origin` is that repository. When the path was deleted, is a subdirectory, or its `origin` names another repository, the view shows **No checkout**. The server (`server/docs.ts`) lists with `git ls-files -z -- '*.md'`. It reads the output as bytes and leaves out a name that is not valid UTF-8. The list and the read use one name test. A read is refused unless all of these are true:
+Two read-only RPCs: `apm.docs.list` returns `{ status: "ok", files }` or `{ status: "no-checkout" }`. `apm.docs.read` returns `{ path, text }`. Both take a repository that is in the settings. The saved path must still be the top directory of a work tree whose `origin` is that repository. When the path was deleted, is a subdirectory, or its `origin` names another repository, the view shows **No checkout**. The server (`server/docs.ts`) lists with `git ls-files -z -- '*.md'`. It reads the output as bytes and decodes each name exactly (a leading U+FEFF stays in the name). It leaves out a name that is not valid UTF-8. Every call after the checkout check uses the real path of the checkout. The list and the read use one name test. A read is refused unless all of these are true:
 
 1. The path ends in `.md`, is relative, has no NUL, no drive prefix and no `..` segment.
 2. The path is in the `ls-files` list.

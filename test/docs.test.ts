@@ -61,6 +61,18 @@ test("list leaves out a name that is not valid UTF-8, so it cannot stand for ano
   assert.deepEqual(calls, []);
 });
 
+test("list keeps a name exactly: a leading U+FEFF is not dropped, so it cannot stand for another file", async () => {
+  const name = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("notes.md")]);
+  const { docs } = fake({ tracked: async () => Buffer.concat([name, Buffer.from("\0notes.md\0")]) });
+  assert.deepEqual(await docs.list(CHECKOUT), ["notes.md", "\uFEFFnotes.md"]);
+  assert.deepEqual(await fake({ tracked: async () => Buffer.concat([name, Buffer.from("\0")]) }).docs.list(CHECKOUT), ["\uFEFFnotes.md"]);
+});
+
+test("checkout returns the real path of a saved path that is a link, and later calls use it", async () => {
+  const { docs } = fake({ real: { "/saved/link": CHECKOUT }, toplevel: async () => CHECKOUT });
+  assert.equal(await docs.checkout("/saved/link", "acme/widgets"), CHECKOUT);
+});
+
 test("list and read use one predicate: a tracked name with a drive prefix is in neither", async () => {
   const { docs } = fake({ tracked: async () => Buffer.from("C:notes.md\0ok.md\0") });
   assert.deepEqual(await docs.list(CHECKOUT), ["ok.md"]);
