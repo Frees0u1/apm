@@ -160,19 +160,28 @@ export function providerPauses(providers: ProviderBlock[], runtime: RuntimeEntry
 
 export function providerTiles(
   providers: ProviderBlock[],
-  pauseFor: (key: string) => RuntimeEntry | null,
+  pauses: ReadonlyMap<string, RuntimeEntry>,
+  pauseFor = (key: string) => pauses.get(key) ?? null,
 ) {
   return providers.flatMap((provider) => {
     const pools = new Set(provider.quota?.windows.map((w) => w.pool ?? "") ?? [""]);
     if (!pools.size) pools.add("");
     return [...pools].map((pool) => {
       const key = poolName(provider.name, pool);
-      const ownPause = pauseFor(key);
+      let pause = pauseFor(key) ?? (pool ? pauseFor(provider.name) : null);
+      // Without pool windows, the provider tile is the only place to resume a pool pause.
+      if (!pause && !pool && pools.size === 1) {
+        for (const candidate of pauses.keys()) {
+          if (!candidate.startsWith(`${provider.name}:`)) continue;
+          pause = pauseFor(candidate);
+          if (pause) break;
+        }
+      }
       return {
         key,
         block: {
           ...provider,
-          pause: ownPause ?? (pool ? pauseFor(provider.name) : null),
+          pause,
           ...(pool || pools.size > 1 ? {
             quota: provider.quota && { ...provider.quota, windows: provider.quota.windows.filter((w) => (w.pool ?? "") === pool) },
           } : {}),

@@ -165,6 +165,8 @@ The For you tab opens with **Needs you** (open decisions, `ask` cards, permissio
 
 **Providers** sits below the Merge queue. Each tile shows Paseo quota and speed for one provider or one named pool, such as `agy:gemini`. The tiles wrap on narrow screens. **Pause** applies to the tile's provider or pool. **Resume** lifts its active pause. If a provider-wide pause holds a pool, the tile names the provider, and **Resume** lifts that shared pause.
 
+If quota data has no pool names, the provider tile can show a pool pause. The tile names that pool. **Resume** lifts the displayed pause.
+
 One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number, and `headSha`, places every open PR across the board, live feeds, `toApprove`, and `apm-flow status`:
 
 - **Agents revising** wins whenever automated work is active or queued, CI failed, a merge conflict exists, verification failed, or a managed PR has pending CI or no verdict outside the merge queue.

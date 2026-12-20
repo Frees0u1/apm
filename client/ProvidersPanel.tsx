@@ -27,7 +27,7 @@ export function ProvidersPanel({ snapshot, repo }: { snapshot?: RepoEngineSnapsh
   }, [repo, entries, live]);
   if (!panel || !live) return snapshot?.status ? null : <View style={{ gap: space[2] }}><Title text="Providers" /><Skeleton h={96} r={radius.panel} /></View>;
 
-  const tiles = providerTiles(panel.providers, (name) =>
+  const tiles = providerTiles(panel.providers, live, (name) =>
     answered.overlayProvider(repo, { name, pause: live.get(name) ?? null }).pause);
   return (
     <View style={{ marginTop: space[3], gap: space[2] }}>

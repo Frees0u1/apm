@@ -63,6 +63,8 @@ With `--apply` it backs the old file up under `…/repos/<owner>/<repo>/backup/`
 
 The board shows provider and pool pauses in **For you › Providers**. A pool tile sends its full pool key when it pauses work. Resume uses the active pause key. If the pool has no pause of its own, a provider-wide pause supplies that key.
 
+When quota data has no pool names, the provider tile shows its provider-wide pause first. If none exists, the tile shows the first active pause for one of its pools. Resume uses the key of the displayed pause.
+
 ### Migration of the state name
 
 The state `PendingPick` is `Ready` (#408), with no compatibility. `apm-flow migrate` does the change once, in the same command as the v1 import above. It does not load the config, because a config that still lists the old state is an error that names this command. It is a dry run unless `--apply`, and a second run changes nothing. It makes these changes, in this order:
