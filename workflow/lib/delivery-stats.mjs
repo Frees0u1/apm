@@ -125,7 +125,7 @@ export function formatDelivery(d) {
   return out.join("\n");
 }
 
-// The CLI's read: `runs` are the registry's records, `readMerged(sinceIso)` the event log's `merged` events from there on.
+// The CLI gets runs and `readMerged(sinceIso)` from the read-only delivery source in engine/state/files.mjs.
 // The previous window is read too, so events start at `since - length`. Null without a bounded window (--since all).
 export function deliveryFrom(runs, readMerged, since, until = Date.now(), transcripts = []) {
   return since ? deliveryStats(runs, readMerged(new Date(since - (until - since)).toISOString()), { since, until }, transcripts) : null;

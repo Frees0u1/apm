@@ -52,20 +52,25 @@ const median = (xs) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor((xs
 
 // Per profile: how many requests waited for the maintainer, how long (total and median), and the PRs merged under it, so
 // "asks / merged PR" says how much a profile interrupts. A request counts once, however often it was decided again.
-export function askStats(dir, { since = null } = {}) {
-  const runs = new Map(listRuns(stateOf(dir)).map((r) => [r.run, r]));
+const ASK_KINDS = new Set(["permission", "permission.answer", "permission.resolved", "permission.timeout", "merged"]);
+
+export function askStats(dir, { since = null, runRecords = () => listRuns(stateOf(dir)), read = ({ since }) => stateOf(dir).events.read({ since }) } = {}) {
+  const runs = new Map(runRecords().map((r) => [r.run, r]));
+  const events = Object.groupBy(read({ since, kinds: ASK_KINDS }), (event) => event.kind);
   const profileOf = (run) => runs.get(run)?.profile ?? "(none)";
   const rows = new Map();
   const row = (p) => rows.get(p) ?? rows.set(p, { profile: p, asks: 0, merged: 0, waits: [] }).get(p);
   const seen = new Set();
-  for (const e of stateOf(dir).events.read({ kind: "permission", since })) {
+  for (const e of events.permission ?? []) {
     const key = `${e.run}:${e.request}`;
     if (e.decision !== "pending" || seen.has(key)) continue;
     seen.add(key);
     row(profileOf(e.run)).asks++;
   }
-  for (const e of [...stateOf(dir).events.read({ kind: "permission.answer", since }), ...stateOf(dir).events.read({ kind: "permission.resolved", since }), ...stateOf(dir).events.read({ kind: "permission.timeout", since })]) if (e.waitMs != null) row(profileOf(e.run)).waits.push(e.waitMs);
-  for (const e of stateOf(dir).events.read({ kind: "merged", since })) {
+  for (const kind of ["permission.answer", "permission.resolved", "permission.timeout"]) {
+    for (const e of events[kind] ?? []) if (e.waitMs != null) row(profileOf(e.run)).waits.push(e.waitMs);
+  }
+  for (const e of events.merged ?? []) {
     // The engine merges; the merge counts for the profile the issue's implementer ran under.
     const impl = [...runs.values()].filter((r) => r.role === "implementer" && (r.ref?.pr === e.pr || (e.issue && r.ref?.issue === e.issue))).at(-1);
     row(impl?.profile ?? "(none)").merged++;

@@ -44,7 +44,7 @@ const closedDay = (d) => {
   const t = Math.max(...[d.at, d.closedAt, d.answer?.at, d.answer?.applied?.at, d.dismissed?.at].map((x) => Date.parse(x ?? "")).filter(Number.isFinite));
   return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
 };
-const byAdmitted = (a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted)) || a.run.localeCompare(b.run);
+export const byAdmitted = (a, b) => String(a.times?.admitted).localeCompare(String(b.times?.admitted)) || a.run.localeCompare(b.run);
 
 function planSignal(old, sig, now) {
   if (!validKey(sig.key)) throw new Error(`signal key "${sig.key}": 1-200 of letters, digits and # @ . : + - _`);

@@ -87,6 +87,7 @@ export function readRecords(dir, sub) {
 // (events.jsonl, events.1.jsonl) is folded into day files by migrateEvents().
 export const LEGACY_EVENTS = ["events.1.jsonl", "events.jsonl"];
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
+const isEventDayFile = (name, first) => DAY_FILE.test(name) && (first == null || name.slice(0, 10) >= first);
 export const eventDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 // The day files in dir/events, oldest first; with `since` (ms) only those of its UTC day or later.
@@ -102,7 +103,7 @@ export function listSourceDir(dir, strict = false) {
 export function eventDayFiles(dir, since = null, { strict = false } = {}) {
   const names = listSourceDir(path.join(dir, EVENTS), strict);
   const first = since == null || !Number.isFinite(since) ? null : eventDay(since);
-  return names.filter((n) => DAY_FILE.test(n) && (first == null || n.slice(0, 10) >= first)).sort();
+  return names.filter((name) => isEventDayFile(name, first)).sort();
 }
 
 export function* eventLines(text, seen = null) {
@@ -174,10 +175,8 @@ export function migrateEvents(dir) {
   });
 }
 
-function foldLegacy(dir) {
-  const sub = path.join(dir, EVENTS);
+function groupLegacy(texts, today) {
   const byDay = new Map();
-  const sizes = new Map();
   let moved = 0;
   let lastDay = null;
   const pending = [];
@@ -186,16 +185,7 @@ function foldLegacy(dir) {
     byDay.get(day).push(l);
     moved += 1;
   };
-  const sources = [...archives(dir), ...LEGACY_EVENTS];
-  for (const f of sources) {
-    let text;
-    try {
-      const raw = fs.readFileSync(path.join(dir, f));
-      sizes.set(f, raw.length);
-      text = raw.toString("utf8");
-    } catch {
-      continue;
-    }
+  for (const text of texts) {
     for (const l of text.split("\n")) {
       if (!l.trim()) continue;
       let at = NaN;
@@ -208,30 +198,57 @@ function foldLegacy(dir) {
         lastDay = eventDay(at);
         put(lastDay, l);
       } else if (lastDay) put(lastDay, l);
-      else pending.push({ l });
+      else pending.push(l);
     }
   }
   if (pending.length) {
-    const earliest = [...byDay.keys()].sort()[0] ?? eventDay(Date.now());
-    for (const p of pending) put(earliest, p.l);
+    const earliest = [...byDay.keys()].sort()[0] ?? today;
+    for (const l of pending) put(earliest, l);
   }
+  return { byDay, moved };
+}
+
+function* legacyTexts(dir, sources, sizes) {
+  for (const f of sources) {
+    let raw;
+    try {
+      raw = fs.readFileSync(path.join(dir, f));
+    } catch {
+      continue;
+    }
+    sizes?.set(f, raw.length);
+    yield raw.toString("utf8");
+  }
+}
+
+function missingLegacy(lines, text) {
+  const have = new Map();
+  for (const l of text.split("\n")) if (l.trim()) have.set(l, (have.get(l) ?? 0) + 1);
+  return lines.filter((l) => {
+    const n = have.get(l) ?? 0;
+    if (n > 0) have.set(l, n - 1);
+    return n === 0;
+  });
+}
+
+function foldLegacy(dir) {
+  const sub = path.join(dir, EVENTS);
+  const sizes = new Map();
+  const sources = [...archives(dir), ...LEGACY_EVENTS];
+  const { byDay, moved } = groupLegacy(legacyTexts(dir, sources, sizes), eventDay(Date.now()));
   fs.mkdirSync(sub, { recursive: true });
   // A day file is only ever appended to (never replaced), so an append racing the migration is kept. A legacy line
   // already in the day file (a crash after the append, before the removal) is not added twice; a line that really
   // repeats is, as many times as it repeats.
   for (const [day, lines] of byDay) {
     const file = path.join(sub, `${day}.jsonl`);
-    const have = new Map();
+    let text = "";
     try {
-      for (const l of fs.readFileSync(file, "utf8").split("\n")) if (l.trim()) have.set(l, (have.get(l) ?? 0) + 1);
+      text = fs.readFileSync(file, "utf8");
     } catch (e) {
       ignore("no day file yet: nothing to keep", e);
     }
-    const add = lines.filter((l) => {
-      const n = have.get(l) ?? 0;
-      if (n > 0) have.set(l, n - 1);
-      return n === 0;
-    });
+    const add = missingLegacy(lines, text);
     if (!add.length) continue;
     const fd = fs.openSync(file, "a");
     try {
@@ -327,6 +344,50 @@ export function readEvents(dir, { since = null, run = null, kind = null } = {}, 
       if (kind && e.kind !== kind) continue;
       out.push(e);
     }
+  }
+  return out.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
+}
+
+// Read what migration would append, including repeated lines and the bytes joined to a torn tail.
+export function readMigratedEvents(dir, { since = null, kinds }) {
+  const from = typeof since === "string" ? Date.parse(since) : since;
+  if (Number.isNaN(from)) return [];
+  const first = from == null ? null : eventDay(from);
+  const inventory = () => ({
+    sources: [...archives(dir), ...LEGACY_EVENTS].map((rel) => [rel, signature(dir, rel)]),
+    days: eventDayFiles(dir, from).map((name) => [name, signature(dir, path.join(EVENTS, name))]),
+  });
+  let out;
+  for (let pass = 0; pass < 5; pass++) {
+    const before = inventory();
+    out = [];
+    const needsFold = before.sources.some(([rel, size]) => LEGACY_EVENTS.includes(rel)
+      ? size != null : folded.get(path.join(dir, rel)) !== size);
+    const { byDay } = needsFold
+      ? groupLegacy(legacyTexts(dir, before.sources.map(([rel]) => rel)), eventDay(Date.now()))
+      : { byDay: new Map() };
+    const names = new Set(before.days.map(([name]) => name));
+    for (const day of byDay.keys()) {
+      const name = `${day}.jsonl`;
+      if (isEventDayFile(name, first)) names.add(name);
+    }
+    for (const name of [...names].sort()) {
+      let raw = Buffer.alloc(0);
+      try {
+        raw = fs.readFileSync(path.join(dir, EVENTS, name));
+      } catch (e) {
+        ignore("a day file is missing or unreadable", e);
+      }
+      let text = raw.toString("utf8");
+      const lines = byDay.get(name.slice(0, 10));
+      const add = lines ? missingLegacy(lines, text) : [];
+      if (add.length) text = Buffer.concat([raw, Buffer.from(`${add.join("\n")}\n`)]).toString("utf8");
+      for (const [, event] of eventLines(text, null)) {
+        if (!event || !kinds.has(event.kind)) continue;
+        if (from == null || Date.parse(event.at) >= from) out.push(event);
+      }
+    }
+    if (JSON.stringify(before) === JSON.stringify(inventory())) break;
   }
   return out.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
 }

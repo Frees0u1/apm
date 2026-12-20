@@ -58,7 +58,8 @@ import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";import {
 import * as engineSignals from "../workflow/lib/engine/signals.mjs";
 import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
 import { answerSupervisorPermission, supervisorChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
-import { askStats, formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";import * as permExplain from "../workflow/lib/explain.mjs";
+import { formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";
+import * as permExplain from "../workflow/lib/explain.mjs";
 import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import * as webhook from "../workflow/lib/webhook.mjs";
 import { brokerPass, engineAlerts, readHealth, readQueue, tick as engineTick } from "../workflow/lib/engine/tick.mjs"; import { listBindings } from "../workflow/lib/engine/implementers.mjs"; import { readReview } from "../workflow/lib/engine/reviews.mjs";
@@ -1678,9 +1679,8 @@ async function main() {
       // --flow reads only the engine's run registry: turns per PR, handover to verifier, handovers no verifier ran on.
       if (flag("--flow")) return console.log(flowReport(listEngineRuns(stateDir(primaryRoot(config.root))), { since: since || 0, json: flag("--json") }));
       const runs = stats.collect(config, { root: primaryRoot(config.root), since });
-      const rows = stats.group(runs, by),
-        permissions = stats.readPermissionStats(stateDir(primaryRoot(config.root)), since || null);
-      const asks = askStats(stateDir(primaryRoot(config.root)), { since: since || null });
+      const rows = stats.group(runs, by);
+      const { runRecords, merged, permissions, asks } = stats.readStatsState(statePath(primaryRoot(config.root)), since || null);
       // GitHub is read only with --quality: the board's Stats view runs plain `stats --json` and stays offline.
       let quality = null;
       if (flag("--quality")) {
@@ -1689,7 +1689,7 @@ async function main() {
         try { quality = qualityStats({ ...readQualityInputs(makeGh(config.root), { since: since || null, limit, appSlug: config.appSlug }), since: since || null, config }); } catch (e) { fail(`apm-flow stats --quality: ${e.message}`); }
       }
       // Delivery: registry and event log only, no GitHub; null without a bounded window (--since all).
-      const delivery = deliveryFrom(listEngineRuns(stateDir(primaryRoot(config.root))), (s) => stateOf(stateDir(primaryRoot(config.root))).events.read({ kind: "merged", since: s }), since, Date.now(), runs);
+      const delivery = deliveryFrom(runRecords, merged, since, Date.now(), runs);
       if (flag("--json")) return console.log(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, permissions, delivery, ...(quality ? { quality } : {}) }, null, 2));
       return console.log(stats.format(rows, by, { runs, since }) + formatAskStats(asks) + stats.formatPermissionStats(permissions) + (delivery ? formatDelivery(delivery) : "") + (quality ? formatQuality(quality) : ""));
     }
