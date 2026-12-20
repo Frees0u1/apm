@@ -628,27 +628,27 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       return { waiting: agentId };
     }
     try {
-      // A retry sends the text of the first attempt: the same key then always names the same request. An intent from
-      // before the text was stored renders again.
+      // A retry sends the text of the first attempt: the same key then always names the same request.
       await deliverMessage(backend, found.handle, message.text, message.id, Boolean(intent));
     } catch (error) {
       // The backend refuses a key it holds with another body: that request was accepted earlier (a retry whose
       // reconcile check missed it). It counts as delivered; the intent names what that brief carried.
-      if (isRequestKeyConflict(error)) {
+      const conflict = isRequestKeyConflict(error);
+      const rejected = !conflict && currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
+      if (!conflict && !rejected) throw error;
+      if (conflict) {
         engineState(engine).events.append({ kind: "supervisor.brief-key-conflict", agentId, id: message.id }, now);
       } else {
-      const rejected = currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
-      if (!rejected) throw error;
-      recordQuotaRejection(engine.dir, rejected, now);
-      quota = { ...rejected, turn: message.id, agentId, observedAt: new Date(now).toISOString() };
-      // The events of this brief were not delivered and the period that follows is quiet: ack them first, then drop them
-      // from the intent (a retry after a refused write acks nothing twice).
-      ackQuietPeriod(engine, message.events ?? [], now);
-      // The refused request holds no key at the backend, and its text names the dropped events: the next brief is a new
-      // intent. This one stays, marked, so the quiet-period check still finds the events it named.
-      const { text: _dropped, watch: _watch, ...rest } = message;
-      if (!stored((cur) => ({ ...cur, briefIntent: { ...rest, events: [], refused: true }, quota }))) return { waiting: agentId };
-      return { waiting: agentId };
+        recordQuotaRejection(engine.dir, rejected, now);
+        quota = { ...rejected, turn: message.id, agentId, observedAt: new Date(now).toISOString() };
+        // The events of this brief were not delivered and the period that follows is quiet: ack them first, then drop them
+        // from the intent (a retry after a refused write acks nothing twice).
+        ackQuietPeriod(engine, message.events ?? [], now);
+        // The refused request holds no key at the backend, and its text names the dropped events: the next brief is a new
+        // intent. This one stays, marked, so the quiet-period check still finds the events it named.
+        const { text: _dropped, watch: _watch, ...rest } = message;
+        stored((cur) => ({ ...cur, briefIntent: { ...rest, events: [], refused: true }, quota }));
+        return { waiting: agentId };
       }
     }
   } else {

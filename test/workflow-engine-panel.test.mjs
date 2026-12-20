@@ -22,7 +22,7 @@ import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mj
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
 import { postEvent, setRefusal, stallBinding } from "../workflow/lib/engine/implementers.mjs";
-import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { filesState, memoryState } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 const bash = (command, id) => ({ id, provider: "codebuddy", name: "Bash", kind: "tool", input: { command } });
@@ -724,4 +724,14 @@ test("slimRun: slot is true for the runs the capacity count counts, and title co
   assert.deepEqual(Object.values(slim).map((r) => r.slot), [true, true, false, false]);
   assert.deepEqual([slim.running.title, slim.permission.title], ["Issue seven", "PR eight"]);
   assert.equal(slimRun(rows.running, null).title, null);
+});
+
+test("panel: supervisorDeadLetters reads the ledger and the log from the supplied state, not from disk (#1294)", (t) => {
+  const { dir, store, config } = setup(t);
+  const at = new Date(T0).toISOString();
+  const state = memoryState({ now: () => T0 });
+  state.deadLetters.append({ id: "a", kind: "review", subject: null, deliveries: [], deadAt: at, lastError: "e" });
+  state.doc("supervisor").update(() => ({ ledger: { a: { id: "a", dead: { at }, acked: null } } }));
+  assert.equal(panelState({ config, dir, store, state, now: T0 }).supervisorDeadLetters, 1);
+  assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 0, "the disk state holds nothing");
 });

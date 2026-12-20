@@ -20,7 +20,7 @@ import {
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
-import { editSession, readSession } from "../workflow/lib/supervisor-session.mjs";
+import { claimSession, editSession, readSession } from "../workflow/lib/supervisor-session.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -595,5 +595,55 @@ test("a legacy intent is not proof that its redelivery went out: the event is se
   const sent = mem.sent.filter((m) => m.text && m.messageId !== "old-key" && m.messageId);
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, new RegExp(`\\[${five}\\]`));
+  assert.equal(readSession(dir).briefIntent, null);
+});
+
+test("a claiming session gets two scheduled deliveries of one event under two keys (#1294)", async (t) => {
+  const dir = tmp(t);
+  const mem = memoryBackend();
+  const clock = { at: T0 };
+  const e = briefEngine(dir, mem, clock);
+  const session = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "a maintainer's chat" });
+  const claim = () => claimSession(dir, { now: clock.at, paseoAgentId: session.agentId });
+  claim();
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  for (const at of [0, RETRY]) {
+    mem.agents.get(session.agentId).status = "idle";
+    clock.at = T0 + at;
+    claim();
+    assert.equal((await briefSupervisor(e, { snap: snapOf(5), panel })).agentId, session.agentId);
+  }
+  const keys = mem.sent.filter((m) => m.agentId === session.agentId && m.messageId).map((m) => m.messageId);
+  assert.equal(keys.length, 2, "the backend received both deliveries");
+  assert.notEqual(keys[0], keys[1]);
+  assert.equal(ledgerOn(dir)[eventId(dir, 5)].deliveries.length, 2);
+});
+
+test("a send refused on quota leaves a refused intent; the next brief is a new intent under a new key (#1294)", async (t) => {
+  const dir = tmp(t);
+  const mem = memoryBackend();
+  const clock = { at: T0 };
+  const e = briefEngine(dir, mem, clock);
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  const first = await briefSupervisor(e, { snap: snapOf(5), panel });
+  ackSupervisorEvents(stateOf(dir), Object.keys(ledgerOn(dir)), { by: "supervisor:a1", now: T0 });
+  mem.agents.get(first.agentId).status = "idle";
+  const send = mem.send;
+  mem.send = () => { throw new Error("quota exceeded"); };
+  clock.at = T0 + 1000;
+  assert.deepEqual(await briefSupervisor(e, { snap: snapOf(5, 6), panel }), { waiting: first.agentId });
+  const refused = readSession(dir).briefIntent;
+  assert.equal(refused.refused, true);
+  assert.deepEqual(refused.events, []);
+  assert.equal(refused.text, undefined, "no text is kept for a request the backend never held");
+
+  mem.send = send;
+  mem.agents.get(first.agentId).status = "idle";
+  clock.at = T0 + 10 * WINDOW;
+  const after = await briefSupervisor(e, { snap: snapOf(5, 6), panel });
+  assert.deepEqual(after.events, [eventId(dir, 6)]);
+  const sent = mem.sent.filter((m) => m.messageId);
+  assert.equal(sent.length, 1);
+  assert.notEqual(sent[0].messageId, refused.id, "a new key, never the refused one");
   assert.equal(readSession(dir).briefIntent, null);
 });
