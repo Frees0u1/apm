@@ -4,6 +4,7 @@
 // passed keeps a stamp, so a lane read top to bottom is the item's lifecycle and its hand-offs between roles. Pure:
 // sizes, where a crate stands, the order of the lanes and the queue, the hand-backs, what is new between two frames and
 // the replay track, so the view only animates between places this module computes, and the tests cover them.
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { STATIONS, type Crate, type LineData, type LineEvent, type ReplayEvent, type Station, type Stamp } from "../shared/agents-line.ts";
 
 // The line's data types and their schemas live in shared/agents-line.ts (the board RPCs parse with them).
@@ -223,6 +224,20 @@ export function refreshGate(): RefreshGate {
     },
   };
   return gate;
+}
+
+// `refreshGate` bound to the query cache. "A read runs" is asked of the cache itself at each push, and again at each cache
+// event, never from a render: a push that comes between the start of a read and the next render is still seen as a push
+// during a read. `read()` starts the reads (refetch without cancelling the running ones).
+export function lineRefresher(qc: QueryClient, queryKey: QueryKey, read: () => void) {
+  const gate = refreshGate();
+  const busy = () => qc.isFetching({ queryKey }) > 0;
+  const stop = qc.getQueryCache().subscribe(() => { if (gate.setBusy(busy())) read(); });
+  return {
+    push() { const pending = gate.setBusy(busy()); if (gate.push() || pending) read(); },
+    live() { const pending = gate.setBusy(busy()); if (gate.live() || pending) read(); },
+    stop,
+  };
 }
 
 // Frame reads for the replay (docs/design.md 10.5). A read takes seconds, so at most one runs at a time and nothing is

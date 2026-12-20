@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { QueryClient } from "@tanstack/react-query";
+import { lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -250,6 +251,29 @@ test("the feed's first live reads nothing, a later live reads again, and one dur
   g.setBusy(true);
   assert.equal(g.live(), false, "a read runs");
   assert.equal(g.setBusy(false), true, "it reads once more after");
+});
+
+// The order the render-based version lost: a push (or a reconnect) between the start of a read and the next render. The
+// refresher asks the query cache, so no render is needed for it to see the read.
+test("a push or a reconnect right after a read starts, with no render between, is kept and read once more (#1169)", async () => {
+  const qc = new QueryClient();
+  let reads = 0;
+  const r = lineRefresher(qc, ["apm", "line", "r"], () => { reads++; });
+  let release = () => {};
+  const fetching = qc.fetchQuery({ queryKey: ["apm", "line", "r", "at"], queryFn: () => new Promise<string>((done) => { release = () => done("x"); }) });
+  r.push();
+  assert.equal(reads, 0, "a read runs: the push is kept");
+  r.live();
+  assert.equal(reads, 0, "the first live reads nothing");
+  release();
+  await fetching;
+  assert.equal(reads, 1, "one more read, when the running read ended");
+  r.push();
+  assert.equal(reads, 2, "idle: a push reads at once");
+  r.live();
+  assert.equal(reads, 3, "a later live counts as a push");
+  r.stop();
+  qc.clear();
 });
 
 test("a want that is not a scrub reads at once and drops a pending wait, so a fast Play is not starved (#1169)", async () => {

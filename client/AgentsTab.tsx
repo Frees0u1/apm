@@ -5,14 +5,14 @@
 // the frame read for it. The frame scheduler runs one read at a time and the line shows the newest frame that loaded (10.5).
 // The view mounts only while its tab is shown, so nothing is read or subscribed otherwise.
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { lineAt, lineChanged, lineEvents, webhookStatus } from "../shared/contracts";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
-import { arrivals, dayStart, frameScheduler, nextEventAt, nextSpeed, rangeQuery, readSpeed, refreshGate, replayEvents, stepMs, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
+import { arrivals, dayStart, frameScheduler, lineRefresher, nextEventAt, nextSpeed, rangeQuery, readSpeed, replayEvents, stepMs, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
 
@@ -56,24 +56,27 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   const { refetch: refetchLine } = line;
   const { refetch: refetchToday } = today;
   const { refetch: refetchPicked } = picked;
-  const busy = line.isFetching || today.isFetching || (hasPicked && picked.isFetching);
   const readAgain = useCallback(() => {
     void refetchLine({ cancelRefetch: false });
     void refetchToday({ cancelRefetch: false });
     if (hasPicked) void refetchPicked({ cancelRefetch: false });
   }, [hasPicked, refetchLine, refetchToday, refetchPicked]);
-  // The decisions (read now, keep the push, read once more, skip the first live) are `refreshGate` of client/agents-line.ts.
-  const [gate] = useState(refreshGate);
+  // The decisions (read now, keep the push, read once more, skip the first live) are `lineRefresher` of client/agents-line.ts.
+  // It asks the query cache whether a read runs, not this component's render, so no push falls between the two.
+  const qc = useQueryClient();
   const refresh = useRef(readAgain);
+  useEffect(() => { refresh.current = readAgain; });
+  const refresher = useRef<ReturnType<typeof lineRefresher> | null>(null);
   useEffect(() => {
-    refresh.current = readAgain;
-    if (gate.setBusy(busy)) readAgain();
-  }, [busy, readAgain, gate]);
-  const onChange = useCallback(() => { if (gate.push()) refresh.current(); }, [gate]);
+    const r = lineRefresher(qc, [...LINE_KEY, repo], () => refresh.current());
+    refresher.current = r;
+    return () => { r.stop(); refresher.current = null; };
+  }, [qc, repo]);
+  const onChange = useCallback(() => refresher.current?.push(), []);
   const feed = useSubscription(lineChanged as never, { repo }, onChange);
   useEffect(() => {
-    if (feed.status === "live" && gate.live()) refresh.current();
-  }, [feed.status, gate]);
+    if (feed.status === "live") refresher.current?.live();
+  }, [feed.status]);
 
   // The frame scheduler of the replay. The read goes through a ref: the rpc function is new every render.
   const readLine = useRef(fetchLine);
