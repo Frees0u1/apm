@@ -18,7 +18,7 @@ import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { PrAgents, usePrAgents } from "./Stats";
 import { age, approvalConfirmation, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
-import { MergeQueuePanel } from "./MergeQueuePanel";
+import { MERGE_QUEUE_KEY, MergeQueuePanel } from "./MergeQueuePanel";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { progressDetail, progressParts } from "../shared/progress";
 import { stateFamily } from "./tint";
@@ -36,7 +36,8 @@ const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || 
 const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
 
 export function ReviewBoard({ q, openAgent, onOpenProfile }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void; onOpenProfile(repo: string): void }) {
-  const pull = useUserRefresh(() => q.refetch());
+  const queryClient = useQueryClient();
+  const pull = useUserRefresh(() => Promise.all([q.refetch(), queryClient.invalidateQueries({ queryKey: MERGE_QUEUE_KEY })]));
   const { c, compact, reduceMotion } = useUi();
   const engines = useContext(RepoEnginesContext);
   const listedPrs = q.data?.prs ?? NO_PRS;
@@ -93,7 +94,7 @@ export function ReviewBoard({ q, openAgent, onOpenProfile }: { q: ReturnType<typ
           <NeedsYou sources={sources} openAgent={openAgent} canOpenReview={(repo, n) => !!prOf(repo, n)} onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }} />
         </View>
         {body}
-        {sources[0] ? <MergeQueuePanel repo={sources[0].repo} inbox={sources[0].inbox} error={sources[0].error} /> : null}
+        {sources[0] ? <MergeQueuePanel key={sources[0].repo} repo={sources[0].repo} /> : null}
         {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}

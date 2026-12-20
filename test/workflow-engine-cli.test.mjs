@@ -63,6 +63,31 @@ test("cli: stats reads legacy delivery and permission events without changing st
   assert.equal(fs.readFileSync(file, "utf8"), legacy);
 });
 
+test("cli: engine merge-queue reads the local record and merged events alone, changes nothing and calls no GitHub (#1301)", (t) => {
+  const { dir, run } = scratch(t);
+  const none = run("engine", "merge-queue", "--json");
+  assert.equal(none.status, 0, none.stderr);
+  assert.equal(JSON.parse(none.stdout), null);
+  assert.match(run("engine", "merge-queue").stdout, /no merge queue record/);
+  const now = Date.now();
+  const entry = (pr, position) => ({ pr, position, stage: pr === 5 ? "merging" : "next", why: "w", head: `h${pr}`, enqueuedAt: new Date(now - 1000).toISOString() });
+  fs.writeFileSync(path.join(dir, "merge-queue.json"), JSON.stringify({ v: 2, at: new Date(now).toISOString(), snapshotAt: null, paused: null, prs: [entry(5, 1), entry(6, 2), entry(7, 3)], holds: [], recent: [] }));
+  // A merge in a legacy event log: it is read where it lies, so the queue drops PR 5 without any migration.
+  const legacy = `${JSON.stringify({ at: new Date(now - 30_000).toISOString(), kind: "merged", pr: 5, issue: 1, sha: "a".repeat(40) })}\n`;
+  fs.writeFileSync(path.join(dir, "events.jsonl"), legacy);
+  const before = fs.readdirSync(dir).sort();
+  const got = run("engine", "merge-queue", "--json");
+  assert.equal(got.status, 0, got.stderr);
+  const view = JSON.parse(got.stdout);
+  assert.deepEqual(view.prs.map((e) => [e.pr, e.position]), [[6, 1], [7, 2]]);
+  assert.deepEqual(view.merged.map((m) => m.pr), [5]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), before);
+  assert.equal(fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"), legacy);
+  assert.equal(got.calls, "", "the queue read calls no GitHub");
+  // The status output keeps its own view of the same record.
+  assert.deepEqual(JSON.parse(run("status", "--json").stdout).mergeQueue.prs.map((e) => e.pr), [6, 7]);
+});
+
 test("cli: admit prints the decision and exits 3 when refused; it writes nothing", (t) => {
   const { dir, run } = scratch(t);
   // A v1 PAUSED_DISPATCH is not read; the runtime layer's pause is.

@@ -207,6 +207,26 @@ test("apm server: runsPage reads the next page of the window through engine runs
   await assert.rejects(createApm(f.deps).runsPage("evil/repo", "f49"), /not one of/);
 });
 
+test("apm server: mergeQueue reads engine merge-queue alone while the full panel read is held (#1301)", async () => {
+  const held = new Promise<string>(() => {});
+  const f = fakes();
+  const inner = f.deps.cli;
+  const calls: string[] = [];
+  const apm = createApm({ ...f.deps, cli: (checkout, args) => { calls.push(args.join(" ")); return args[1] === "panel" ? held : inner(checkout, args); } });
+  void apm.read("acme/widgets");
+  const queue = { v: 2, at: null, snapshotAt: null, paused: null, prs: [{ pr: 7, stage: "next", why: "x", head: "abc", approvedHead: "abc", needsYou: false, position: 1 }], holds: [], merged: [] };
+  f.outputs["engine merge-queue --json"] = queue;
+  const got = await apm.mergeQueue("acme/widgets");
+  assert.deepEqual(got.mergeQueue?.prs.map((e) => e.pr), [7]);
+  assert.deepEqual(calls, ["engine panel --json", "engine merge-queue --json"]);
+  // JSON null is no record; a body the schema refuses and an unknown repository reject, the section shows the error.
+  f.outputs["engine merge-queue --json"] = null;
+  assert.deepEqual(await apm.mergeQueue("acme/widgets"), { mergeQueue: null });
+  f.outputs["engine merge-queue --json"] = { prs: "nope" };
+  await assert.rejects(apm.mergeQueue("acme/widgets"));
+  await assert.rejects(apm.mergeQueue("evil/repo"), /not one of/);
+});
+
 const LINE_RANGE = { from: "2026-12-10", to: "2026-12-18" };
 
 test("apm server: lineAt and lineEvents read engine line through the read-only CLI and parse with the shared schemas (#1030)", async () => {

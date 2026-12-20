@@ -11,13 +11,14 @@ import { listBindings } from "./implementers.mjs";
 import * as signals from "./signals.mjs";
 import { stateOf } from "./state/index.mjs";
 import { formatRange } from "./state/common.mjs";
-import { readOnlyState } from "./state/files.mjs";
+import { readOnlyDoc, readOnlyState } from "./state/files.mjs";
+import { formatMergeQueue, queueView } from "./merge-queue.mjs";
 import { updateActivity } from "./state/activity.mjs";
 import { lineAt, lineBrief, lineEvents } from "./history.mjs";
 
 
 // `quiesce` is no read: it is here so the CLI prints and exits like the others (the marker, quiesce-cli.mjs).
-export const ENGINE_READS = ["status", "runs", "asks", "run", "signals", "line", "quiesce", "rebuild-line"];
+export const ENGINE_READS = ["status", "runs", "asks", "run", "signals", "line", "quiesce", "rebuild-line", "merge-queue"];
 const ENDED = ["recorded", "cancelled", "failed"];
 const json = (v) => JSON.stringify(v, null, 2);
 const fail = (message, usage = false) => Object.assign(new Error(message), { usage });
@@ -48,8 +49,24 @@ export function runRows(runs, { since, before, limit, now }) {
   return { runs: page.map((r) => slimRun(r, null)), more: list.length - page.length, cursor: page.at(-1)?.run ?? null };
 }
 
-// `engine status|runs|asks|run|signals` (no subcommand is status). args: { flag, option, positional }.
+// The queue view (merge-queue.mjs queueView) over the read-only state: the record file and the `merged` events, with nothing
+// folded, migrated, locked or written, so a legacy event log still gives its merges. JSON `null` is no record yet.
+export function readQueueView(dir, now = Date.now()) {
+  const source = readOnlyState(dir);
+  const state = {
+    doc: (name) => ({ get: (fallback) => readOnlyDoc(dir, name) ?? fallback }),
+    events: { since: (t, kinds = null) => source.events({ since: t }).filter((e) => !kinds || kinds.includes(e.kind)) },
+  };
+  return queueView(state, now);
+}
+
+// `engine status|runs|asks|run|signals|merge-queue` (no subcommand is status). args: { flag, option, positional }.
 export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
+  if (sub === "merge-queue") {
+    // Local files only: no GitHub, no run registry, no panel. The board reads it apart from the full panel.
+    const view = readQueueView(dir);
+    return { out: flag("--json") ? json(view) : view ? formatMergeQueue(view) : "no merge queue record" };
+  }
   if (sub === "quiesce") return quiesceCommand(dir, { flag, option });
   if (sub === "rebuild-line") {
     if (positional(2).length) throw fail("apm-flow engine rebuild-line", true);

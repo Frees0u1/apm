@@ -47,7 +47,7 @@ export const GROUPS = [
 
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
   { view: "Review section", file: "ReviewBoard.tsx", component: "ReviewSection", controls: [["Collapse or expand", "{`${open ? \"Collapse\" : \"Expand\"} ${title}, ${items.length}`}"]] },
-  { view: "Merge queue", file: "MergeQueuePanel.tsx", component: "MergeQueuePanel" },
+  { view: "Merge queue", file: "MergeQueuePanel.tsx", component: "MergeQueuePanel", controls: [["Retry", "Retry Merge queue"]] },
   { view: "For you", file: "ProvidersPanel.tsx", component: "ProvidersPanel", controls: [["Active profile", "Profile "], ["Providers", '{inherited ? `Resume ${target} for ${key}` : `${verb} ${key}`}']] },
   { view: "Review row", file: "ReviewBoard.tsx", component: "ReviewRowBody", controls: [["Review", "Review PR "], ["Open agent", "Open the agent on PR "], ["Open PR", "Open PR "], ["Open review", "Open review of PR "]] },
   {

@@ -4,7 +4,7 @@ import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema, lineEventsSchema } from "./agents-line.ts";
-import { configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
+import { configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, mergeQueueSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -200,6 +200,9 @@ export const configExplain = defineRpc({ name: "apm.config.explain", input: repo
 export const runGet = defineRpc({ name: "apm.run.get", input: repoIn.extend({ run: z.string() }), output: z.object({ run: z.record(z.string(), z.unknown()), events: z.array(z.record(z.string(), z.unknown())) }) });
 // The next page of the Runs list's All filter, older than `before` (the feed's runsCursor, then the last page's cursor).
 export const runsPage = defineRpc({ name: "apm.runs.page", input: repoIn.extend({ before: z.string() }), output: runsPageSchema });
+// The For you Merge Queue (docs/design.md section 9), read from the local record on its own: the panel's feed is not waited on.
+// `mergeQueue` is null when the repository has no record yet.
+export const mergeQueueGet = defineRpc({ name: "apm.merge-queue.get", input: repoIn, output: z.object({ mergeQueue: mergeQueueSchema.nullable() }) });
 // The Agents line (docs/design.md section 10): the line as it stood at `at` (ISO), and the events of a range. A range is
 // `since` (Today: the client's local midnight), `issue` (one item's life) or `sinceMerge` (after that PR's merge).
 export const lineAt = defineRpc({ name: "apm.line.at", input: repoIn.extend({ at: isoTimeSchema }), output: lineAtSchema });
