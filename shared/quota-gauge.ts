@@ -1,7 +1,7 @@
 // Quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per provider, one per agy pool, at most two 270 degree rings
 // (weekly outside, session inside), the Fable window as a row beside them. Pure steps over the panel's provider block;
 // the board draws them.
-import { HEAT_STOPS_PER_MINUTE, isFableWindow, isSessionWindow, poolName, speedHeat, windowLengthMs } from "./burn-rate.ts";
+import { isFableWindow, isSessionWindow, poolName, windowLengthMs } from "./burn-rate.ts";
 import type { ProviderBlock } from "./panel.ts";
 
 export type RingKind = "session" | "weekly" | "fable";
@@ -132,30 +132,38 @@ export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${rings.join("")}</svg>`;
 }
 
+// The ring position of a speed (0 to 1 along the 270 degree ring), on a log scale of 5x per third of the ring: 4 %/h or less
+// is 0, 20 %/h (a full window lasts 5 h) 1/3, 100 %/h (1 h) 2/3, 500 %/h or more 1. Separate from the colour scale
+// (`speedHeat`), which is not a dial position.
+export const GAUGE_FLOOR_PER_HOUR = 4;
+export function gaugePosition(perMinute: number): number {
+  const perHour = perMinute * 60;
+  if (!(perHour > GAUGE_FLOOR_PER_HOUR)) return 0;
+  return Math.min(1, Math.log(perHour / GAUGE_FLOOR_PER_HOUR) / Math.log(5) / 3);
+}
+
 // The speed gauge: the dial's size and stroke, an open ring of 270 degrees (gap at the bottom) on a dim track. The speed's
-// colour position (`speedHeat`, 0 to 2) fills the ring from the left end up to heat / 2, all in the one `color`.
-// No speed: a bare track.
-export const GAUGE_MAX = 2;
-// Two marks sit across the ring at the speeds that use a full window up in 5 h and in 1 h (the first two heat stops), each
-// with its label just inside the ring. They are drawn in `mark` (a muted colour), never in the fill colour.
+// ring position (`gaugePosition`, 0 to 1) fills the ring from the left end, all in the one `color`. No speed: a bare track.
+// Two marks sit across the ring at the speeds that use a full window up in 5 h (20 %/h) and in 1 h (100 %/h), each with its
+// label outside the ring. They are drawn in `mark` (a muted colour), never in the fill colour.
 export const GAUGE_MARKS = [
-  { label: "5 h", heat: speedHeat(HEAT_STOPS_PER_MINUTE[0]) },
-  { label: "1 h", heat: speedHeat(HEAT_STOPS_PER_MINUTE[1]) },
+  { label: "5 h", position: gaugePosition(20 / 60) },
+  { label: "1 h", position: gaugePosition(100 / 60) },
 ] as const;
-export function speedGaugeSvg(heat: number | null, color: string, track: string, mark: string = track, size = DIAL_SIZE): string {
+export function speedGaugeSvg(position: number | null, color: string, track: string, mark: string = track, size = DIAL_SIZE): string {
   const c = size / 2;
   const r = c - STROKE / 2;
-  const at = (v: number) => RING_START + (RING_SWEEP * Math.min(Math.max(v, 0), GAUGE_MAX)) / GAUGE_MAX;
+  const at = (v: number) => RING_START + RING_SWEEP * Math.min(Math.max(v, 0), 1);
   const arc = (from: number, to: number, stroke: string) => arcPath(c, r, at(from), at(to), stroke);
-  const fill = heat == null || !(heat > 0) ? "" : arc(0, heat, color);
+  const fill = position == null || !(position > 0) ? "" : arc(0, position, color);
   const marks = GAUGE_MARKS.map((m) => {
-    const deg = at(m.heat);
+    const deg = at(m.position);
     const tick = `<path d="M${polar(c, r - STROKE / 2 - 1, deg)} L${polar(c, r + STROKE / 2 + 1, deg)}" stroke="${mark}" stroke-width="1.5" fill="none" data-mark="${m.label}"/>`;
-    const [tx, ty] = polar(c, r - STROKE / 2 - 7, deg).split(" ");
+    const [tx, ty] = polar(c, r + STROKE / 2 + 5.5, deg).split(" ");
     const text = `<text x="${tx}" y="${ty}" font-size="7" text-anchor="middle" dominant-baseline="middle" fill="${mark}">${m.label}</text>`;
     return tick + text;
   }).join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${arc(0, GAUGE_MAX, track)}${fill}${marks}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${arc(0, 1, track)}${fill}${marks}</svg>`;
 }
 
 // A grey empty dial for a provider with no usage report.

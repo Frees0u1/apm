@@ -1,7 +1,7 @@
 // The fuel-gauge dials the board's Providers block draws (shared/quota-gauge.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { GAUGE_MARKS, dialCentre, dialLabel, dialReset, dialRings, dialSvg, dialTitle, fableRow, quotaDials, resetIn, ringText, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
+import { DIAL_SIZE, GAUGE_MARKS, gaugePosition, dialCentre, dialLabel, dialReset, dialRings, dialSvg, dialTitle, fableRow, quotaDials, resetIn, ringText, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 type W = { id: string | null; name: string; usedPercent: number | null; resetsAt: string | null; pool?: string | null; blocked?: boolean };
@@ -162,9 +162,51 @@ test("the panel contract takes windows with and without pool and blocked", () =>
   assert.doesNotThrow(() => parse([{ id: "5h", name: "5h", usedPercent: 1, resetsAt: null, pool: "gemini", blocked: true }]));
 });
 
-test("speed gauge: one fill colour on the track, two labelled marks in the mark colour; a bare track with no speed or heat 0; heat past the scale stays on the ring", () => {
+test("gaugePosition: log scale, 5x per third of the ring; 4 %/h or less is 0, 500 %/h or more is 1", () => {
+  const p = (perHour: number) => Math.round(gaugePosition(perHour / 60) * 1e6) / 1e6;
+  assert.equal(p(0), 0);
+  assert.equal(p(4), 0);
+  assert.equal(p(20), Math.round((1 / 3) * 1e6) / 1e6);
+  assert.equal(p(100), Math.round((2 / 3) * 1e6) / 1e6);
+  assert.equal(p(500), 1);
+  assert.equal(p(5000), 1);
+  assert.equal(gaugePosition(Infinity), 1);
+});
+
+test("speed gauge marks: 5 h at 1/3 of the ring (225 degrees), 1 h at 2/3 (315), the fill of 20 and 100 %/h ends on them; labels outside the ring and inside the viewBox", () => {
+  const near = (x: number) => Math.round(x * 1e3) / 1e3;
+  assert.deepEqual(GAUGE_MARKS.map((m) => [m.label, near(m.position)]), [["5 h", 0.333], ["1 h", 0.667]]);
+  const c = DIAL_SIZE / 2;
+  const r = c - 2.5;
+  const mark = speedGaugeSvg(null, "#h", "#t", "#m");
+  for (const [label, deg] of [["5 h", 225], ["1 h", 315]] as const) {
+    // the tick crosses the ring on the mark's angle
+    const tick = mark.match(new RegExp(`<path d="M([\\d.]+) ([\\d.]+) L([\\d.]+) ([\\d.]+)"[^>]*data-mark="${label}"`))!;
+    const [x1, y1, x2, y2] = tick.slice(1).map(Number);
+    const dist = (x: number, y: number) => Math.hypot(x - c, y - c);
+    assert.ok(dist(x1, y1) < r - 2.5 && dist(x2, y2) > r + 2.5, `tick ${label} crosses the ring`);
+    assert.equal(near((Math.atan2(y2 - c, x2 - c) * 180) / Math.PI + 360), deg);
+    // the label sits beyond the ring's outer edge, and its box (about 10 px wide, 7 px high) stays in the viewBox
+    const text = mark.match(new RegExp(`<text x="([\\d.]+)" y="([\\d.]+)"[^>]*>${label}</text>`))!;
+    const [tx, ty] = [Number(text[1]), Number(text[2])];
+    assert.ok(dist(tx, ty) > r + 2.5, `label ${label} outside the ring`);
+    assert.ok(tx - 5 >= 0 && tx + 5 <= DIAL_SIZE && ty - 3.5 >= 0 && ty + 3.5 <= DIAL_SIZE, `label ${label} inside the viewBox`);
+    // the box's corner nearest to the centre stays off the ring too
+    assert.ok(dist(tx + (tx < c ? 5 : -5), ty + 3.5) > r + 2.5 - 0.5, `label ${label} clear of the ring`);
+  }
+  // the fill of 20 and 100 %/h ends at the marks: the arc's end point is the tick's angle
+  for (const [perHour, label] of [[20, "5 h"], [100, "1 h"]] as const) {
+    const svg = speedGaugeSvg(gaugePosition(perHour / 60), "#h", "#t", "#m");
+    const end = svg.match(/<path d="M[\d. ]+ A[\d. ]+ 0 \d 1 ([\d.]+) ([\d.]+)"[^>]*stroke="#h"/)!;
+    const tick = svg.match(new RegExp(`<path d="M[\\d. ]+ L([\\d.]+) ([\\d.]+)"[^>]*data-mark="${label}"`))!;
+    const angle = (x: number, y: number) => near(Math.atan2(y - c, x - c) * 180 / Math.PI);
+    assert.equal(angle(Number(end[1]), Number(end[2])), angle(Number(tick[1]), Number(tick[2])), `fill of ${perHour} %/h ends at ${label}`);
+  }
+});
+
+test("speed gauge: one fill colour on the track, two labelled marks in the mark colour; a bare track with no speed or position 0; a position past the scale stays on the ring", () => {
   const paths = (svg: string) => (svg.replace(/<path [^>]*data-mark[^>]*>/g, "").match(/<path /g)?.length ?? 0);
-  const some = speedGaugeSvg(1, "#h", "#t", "#m");
+  const some = speedGaugeSvg(0.5, "#h", "#t", "#m");
   assert.equal(paths(some), 2);
   assert.match(some, /#t/);
   assert.match(some, /#h/);
@@ -173,8 +215,6 @@ test("speed gauge: one fill colour on the track, two labelled marks in the mark 
     assert.equal(paths(bare), 1);
     assert.doesNotMatch(bare, /#h/);
   }
-  // the marks: "5 h" at heat 0 (the left end of the ring) and "1 h" at heat 1 (the middle), always in the mark colour
-  assert.deepEqual(GAUGE_MARKS.map((m) => [m.label, Math.round(m.heat * 1000) / 1000]), [["5 h", 0], ["1 h", 1]]);
   for (const svg of [some, speedGaugeSvg(null, "#h", "#t", "#m")]) {
     assert.equal(svg.match(/data-mark="/g)?.length, 2);
     assert.match(svg, /data-mark="5 h"/);
@@ -185,9 +225,9 @@ test("speed gauge: one fill colour on the track, two labelled marks in the mark 
     assert.equal(svg.match(/fill="#m"/g)?.length, 2);
   }
   // the marks do not change the fill: it is the same with or without a mark colour
-  assert.equal(speedGaugeSvg(1, "#h", "#t", "#m").match(/stroke="#h"/g)?.length, 1);
-  for (const heat of [Infinity, 99, -1, 0, 2]) assert.doesNotMatch(speedGaugeSvg(heat, "#h", "#t"), /NaN|Infinity/);
-  assert.equal(speedGaugeSvg(Infinity, "#h", "#t"), speedGaugeSvg(2, "#h", "#t"));
+  assert.equal(speedGaugeSvg(0.5, "#h", "#t", "#m").match(/stroke="#h"/g)?.length, 1);
+  for (const position of [Infinity, 99, -1, 0, 1]) assert.doesNotMatch(speedGaugeSvg(position, "#h", "#t"), /NaN|Infinity/);
+  assert.equal(speedGaugeSvg(Infinity, "#h", "#t"), speedGaugeSvg(1, "#h", "#t"));
 });
 
 test("a panel provider keeps the plan its quota reports", () => {
