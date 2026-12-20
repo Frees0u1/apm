@@ -115,8 +115,10 @@ export async function pruneCheckouts(engine) {
   const { dir, config: { root } } = engine;
   const base = checkoutsDir(dir);
   let names;
+  let realBase;
   try {
     names = fs.readdirSync(base);
+    realBase = fs.realpathSync.native(base);
   } catch {
     return [];
   }
@@ -151,7 +153,9 @@ export async function pruneCheckouts(engine) {
     if (ws && !all.some((x) => x.run !== r.run && ownsTarget(x) && x.backend?.workspaceId === ws)) ids.add(ws);
     try {
       listed ??= typeof backend.listWorkspaces === "function" ? await backend.listWorkspaces() : [];
-      for (const w of listed) if (w.directory === target) ids.add(w.id);
+      // A workspace can hold the resolved path even after the checkout has been removed.
+      const realTarget = path.join(realBase, name);
+      for (const w of listed) if (w.directory === target || w.directory === realTarget) ids.add(w.id);
     } catch (e) {
       ignore("a failed list leaves the workspace to the issue's cleanup", e);
     }
