@@ -166,30 +166,39 @@ export function providerTiles(
 ) {
   return providers.flatMap((provider) => {
     const targets = provider.targets;
+    const quota = provider.quota;
+    const prefix = `${provider.name}:`;
     const pools = new Set(targets?.length
-      ? targets.map((target) => target === provider.name ? "" : target.slice(provider.name.length + 1))
-      : provider.quota?.windows.map((w) => w.pool ?? ""));
+      ? targets.map((target) => target === provider.name ? "" : target.slice(prefix.length))
+      : quota?.windows.map((w) => w.pool ?? ""));
     if (!pools.size) pools.add("");
+    if (targets?.length) {
+      // Keep an exact Resume control for pools dropped by the profile.
+      for (const key of pauses.keys()) {
+        if (key.startsWith(prefix) && pauseFor(key)) pools.add(key.slice(prefix.length));
+      }
+    }
     return [...pools].map((pool) => {
       const key = poolName(provider.name, pool);
       let pause = pauseFor(key) ?? (pool ? pauseFor(provider.name) : null);
-      // A lone provider tile is the only place to resume a pool pause.
-      if (!pause && !pool && pools.size === 1) {
+      // Older engines can report a pool pause without reporting the pool's quota.
+      if (!targets?.length && !pause && !pool && pools.size === 1) {
         for (const candidate of pauses.keys()) {
-          if (!candidate.startsWith(`${provider.name}:`)) continue;
+          if (!candidate.startsWith(prefix)) continue;
           pause = pauseFor(candidate);
           if (pause) break;
         }
       }
+      let tileQuota = quota;
+      if (quota && (targets?.length || pool || pools.size > 1)) {
+        const exact = quota.windows.filter((w) => (w.pool ?? "") === pool);
+        const windows = exact.length || !pool || !targets?.includes(key)
+          ? exact : quota.windows.filter((w) => !w.pool);
+        tileQuota = { ...quota, windows };
+      }
       return {
         key,
-        block: {
-          ...provider,
-          pause,
-          ...(targets?.length || pool || pools.size > 1 ? {
-            quota: provider.quota && { ...provider.quota, windows: provider.quota.windows.filter((w) => (w.pool ?? "") === pool) },
-          } : {}),
-        },
+        block: { ...provider, pause, quota: tileQuota },
       };
     });
   });

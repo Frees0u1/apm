@@ -172,13 +172,13 @@ The For you tab opens with **Needs you** (open decisions, `ask` cards, permissio
 
 **Merge queue:** One row per PR that can merge now, from the last waiting PR to the queue head (highlighted, last) (queue position number in a small outlined box, title, stage chip, current step, warning badges such as `needs you`, `outside APM`, `stale approval` or `duplicate of PR #n`, then head, approver, `queued <age>` and backoff attempts). The 2 most recent merges, newest first, sit in their own **Recently merged** group. Rows glide in and out when the queue changes. The panel also shows when no PR section has items. The APM tab does not show it.
 
-**Providers** sits below the Merge queue. The heading shows the active profile name and the tile count. Select the name to open **Profile** in **APM configuration** for that repository. If the repository has no active profile, the panel shows **No active profile**.
+**Providers** sits below the Merge queue. The heading shows the active profile name and the tile count. Select the name to open **Profile** in **APM configuration** for that repository. If the repository has no active profile, the heading shows **No active profile**. The tiles still show targets from the effective configuration.
 
-Each selected dispatch target gets one tile, such as `claude` or `agy:gemini`. Usage data for other pools does not add tiles for that provider. The panel also shows providers that still have live runs after the profile drops them.
+Each selected dispatch target gets one tile, such as `claude` or `agy:gemini`. If a selected pool has no matching quota windows, its tile shows any windows without a pool name. The panel also shows providers that still have live runs after the profile drops them.
 
 Each tile shows the target name and the provider logo when available. If Paseo reports a subscription plan, the tile shows its name. Gauges show the quota and speed. A caption below the gauges gives the pause reason and recovery countdown when known. The tiles wrap on narrow screens.
 
-**Pause** applies to the tile's provider or pool. **Resume** lifts the displayed pause. If a provider-wide pause holds a pool, the tile names the provider and **Resume** lifts that shared pause. A lone provider tile can also show and resume a pool pause.
+**Pause** applies to the tile's provider or pool. **Resume** lifts the displayed pause. If a provider-wide pause holds a pool, the tile names the provider and **Resume** lifts that shared pause. An active pause on an unselected pool of a listed provider keeps a tile for **Resume**.
 
 One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number, and `headSha`, places every open PR across the board, live feeds, `toApprove`, and `apm-flow status`:
 

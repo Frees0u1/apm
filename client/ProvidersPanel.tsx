@@ -29,11 +29,13 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
   if (!panel || !live) return snapshot?.status ? null : <View style={{ gap: space[2] }}><Title text="Providers" /><Skeleton h={96} r={radius.panel} /></View>;
 
   const profile = panel.profile.name;
-  const tiles = profile === null ? [] : providerTiles(panel.providers, live, (name) =>
+  const tiles = providerTiles(panel.providers, live, (name) =>
     answered.overlayProvider(repo, { name, pause: live.get(name) ?? null }).pause);
   return (
     <View style={{ marginTop: space[3], gap: space[2] }}>
-      <Title text="Providers" count={String(tiles.length)} beside={profile === null ? null : (
+      <Title text="Providers" count={String(tiles.length)} beside={profile === null ? (
+        <Text style={{ ...type.body, color: c.foregroundMuted }}>No active profile</Text>
+      ) : (
         <Press accessibilityRole="link" accessibilityLabel={`Profile ${profile}. Open the APM configuration`}
           onPress={() => onOpenProfile(repo)} style={{ flexShrink: 1, minHeight: 44, justifyContent: "center", paddingHorizontal: space[1] }}>
           <Text numberOfLines={1} style={{ ...type.body, color: c.accent, textDecorationLine: "underline" }}>{profile}</Text>
@@ -77,7 +79,7 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
             );
           })}
         </View>
-      ) : <Text style={{ ...type.body, color: c.foregroundMuted }}>{profile === null ? "No active profile" : "No provider in the active profile."}</Text>}
+      ) : <Text style={{ ...type.body, color: c.foregroundMuted }}>No providers to show.</Text>}
     </View>
   );
 }

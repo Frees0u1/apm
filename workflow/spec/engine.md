@@ -557,9 +557,9 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 
 Each provider in `engine panel --json` has a `targets` array. It lists that provider's participating dispatch targets, including named pools. If the panel includes a provider only because it has a live run, its array is empty.
 
-In **For you**, **Providers** uses a populated `targets` array to select the tiles and their quota windows. A bare target gives one provider tile. A named pool gives one tile even if it has no quota windows. If the array is empty or an older engine omits it, the board uses the quota windows to select tiles.
+In **For you**, **Providers** uses a populated `targets` array to select the tiles and their quota windows. A bare target gives one provider tile. A named pool gives one tile even if it has no quota windows. If a selected pool has no matching windows, its tile uses windows without a pool name. An active pause adds a tile for an unselected pool of a listed provider. If the array is empty or an older engine omits it, the board uses the quota windows to select tiles.
 
-The heading uses `profile.name` from the same snapshot as the tiles. The name opens **Profile** in **APM configuration** for the repository that supplied the snapshot. If the name is null, the board shows **No active profile** and zero tiles.
+The heading uses `profile.name` from the same snapshot as the tiles. The name opens **Profile** in **APM configuration** for the repository that supplied the snapshot. If the name is null, the heading shows **No active profile**. The board still renders the tiles from the provider blocks.
 
 The tile title shows the provider or pool key, with the provider logo when available. The optional `quota.plan` appears beside the title. The caption below the gauges shows the pause reason and a countdown if the pause or quota gate supplies a future time. The switch shows the pause state.
 

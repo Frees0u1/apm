@@ -73,7 +73,8 @@ function statsFixture() {
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both),
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
-const top3 = scenario === "providers-top3";
+const top3 = scenario === "providers-top3" || scenario === "providers-top3-paused-pool";
+const noProfile = scenario === "providers-no-profile";
 const activeProfile = top3 ? "Top3" : "claude-only";
 export const LOGIN_DELAY_MS = 3000;
 export const REPO2 = "acme/docs-site";
@@ -323,7 +324,10 @@ const quotaPauses = scenario === "provider-countdown" ? [
   { id: "quota-claude", kind: "pause" as const, provider: "claude", at: ago(minute), by: "engine", reason: "quota: session limit", until: providers[0].quota.windows[0].resetsAt },
   { id: "quota-agy", kind: "pause" as const, provider: "agy:gemini", at: ago(minute), by: "engine", reason: "quota: session limit", until: providers[1].quota.windows[0].resetsAt },
 ] : [];
-const shownProviders = providers.filter(({ name }) => !top3 || name !== "codebuddy").map((provider) => {
+const shownProviders = providers.filter(({ name }) => {
+  if (noProfile) return name === "claude";
+  return !top3 || name !== "codebuddy";
+}).map((provider) => {
   if (poolPause && provider.name === "agy") return { ...provider, quota: null, pause: poolPause };
   const windows = provider.quota.windows.map((window) => {
     if (!quotaPauses.some((pause) => pause.until === window.resetsAt)) return window;
@@ -336,6 +340,7 @@ const shownProviders = providers.filter(({ name }) => !top3 || name !== "codebud
       quota: { ...provider.quota, windows: windows.filter((window) => window.pool !== "flash") },
     };
   }
+  if (noProfile) return { ...provider, targets: ["claude"] };
   return { ...provider, quota: { ...provider.quota, windows } };
 });
 const apmEvents = {
@@ -347,7 +352,7 @@ const apmEvents = {
     panel: {
       health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
       supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", quiet: { until: new Date(Date.now() + 2 * 3600_000).toISOString(), reason: "exhausted" }, ...(scenario === "norights" ? { needsAuthorization: true } : {}) },
-      preflight: { at: ago(minute), failed: [] }, profile: { name: activeProfile, overrides: 0 },
+      preflight: { at: ago(minute), failed: [] }, profile: { name: noProfile ? null : activeProfile, overrides: 0 },
       providers: shownProviders,
       capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 1, max: 1 }, { role: "reviewer", active: 0, max: 2 }], attention: 1, queue: 0, promotions: [], relays: [{ at: ago(8 * minute), issue: 98, relayedBy: "maintainer:ann", origin: "maintainer", text: "Use the shared helper instead of a new parser" }], narrative: { at: ago(4 * minute), by: "supervisor:ab", now: "#98 is being implemented; #101 waits for its verifier", stuck: "nothing is stuck", needs: "nothing", watch: null },
       outbox: [
@@ -389,6 +394,8 @@ const apmEvents = {
   "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [
     ...(poolPause ? [poolPause] : []),
     ...quotaPauses,
+    ...(noProfile ? [{ id: "defaults-pause", kind: "pause", provider: "claude", at: ago(minute), by: "maintainer", reason: "maintenance" }] : []),
+    ...(scenario === "providers-top3-paused-pool" ? [{ id: "dropped-pool", kind: "pause", provider: "agy:claude-gpt", at: ago(minute), by: "maintainer", reason: "maintenance" }] : []),
     { id: "h1", kind: "hold", at: ago(2 * 3600_000), by: "maintainer", reason: "release freeze", issue: 47, paused: true },
     { id: "h2", kind: "hold", at: ago(40 * minute), by: "supervisor", reason: "stall hold (decision d-245) held until pr-merged #951", pr: 930, title: "Board: show held PRs in their own section", decision: "d-245", release: { signal: "pr-merged", target: 951, since: ago(40 * minute) } },
   ], error: null }),
