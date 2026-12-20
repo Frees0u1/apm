@@ -517,8 +517,8 @@ test("merge queue panel: tail first, head last, merges newest first", () => {
 test("merge queue: a row's accessible name holds title, position, stage, step, clears and badges", () => {
   assert.equal(mergeRowLabel(entry({ title: "Fix it" }), "merging", "3/3 merging"), "Open PR #7 Fix it on GitHub, merging, 3/3 merging");
   assert.equal(
-    mergeRowLabel(entry({ title: null, position: 2, clears: "its turn comes", needsYou: true, duplicateOf: [3] }), "next", "next in line"),
-    "Open PR #7 on GitHub, position 2, next, next in line, clears when its turn comes, needs you, duplicate of PR #3",
+    mergeRowLabel(entry({ title: null, position: 2, clears: "its turn comes", needsYou: true, duplicateOf: [3] }), "next", null),
+    "Open PR #7 on GitHub, position 2, next, clears when its turn comes, needs you, duplicate of PR #3",
   );
 });
 
@@ -568,9 +568,11 @@ test("merge queue: the row meta shows head against approved head, a stale approv
   assert.equal(mergeTitle(entry()), "#7 Fix it");
   assert.equal(mergeTitle(entry({ title: null })), "#7");
   assert.equal(mergeStepText(entry({ stage: "syncing", step: { n: 1, of: 3, doing: "syncing with main" } }), NOW), "1/3 syncing with main");
-  assert.equal(mergeStepText(entry({ stage: "next" }), NOW), "next in line");
-  assert.equal(mergeStepText(entry({ stage: "backing-off", until: iso(-(4 * 60_000 - 1000)) }), NOW), "backing off, retry in 4 m");
-  assert.equal(mergeStepText(entry({ stage: "held", why: "a runtime hold" }), NOW), "held: a runtime hold");
+  assert.equal(mergeStepText(entry({ stage: "next" }), NOW), null, "the next chip says it");
+  assert.equal(mergeStepText(entry({ stage: "backing-off", until: iso(-(4 * 60_000 - 1000)) }), NOW), "retry in 4 m");
+  assert.equal(mergeStepText(entry({ stage: "backing-off" }), NOW), null);
+  assert.equal(mergeStepText(entry({ stage: "held", why: "a runtime hold" }), NOW), "a runtime hold");
+  assert.equal(mergeStepText(entry({ stage: "held", why: "" }), NOW), null);
   assert.match(mergeMeta(entry({ approvedHead: "bbbbbbb2222" }), NOW), /approved bbbbbbb by maint \(stale\)/);
   assert.match(mergeMeta(entry({ approvedHead: null, stage: "awaiting-approval" }), NOW), /not approved/);
   assert.match(mergeMeta(entry({ stage: "backing-off", attempts: 2, until: iso(-60_000) }), NOW), /attempt 2 of 5 · until \d\d:\d\d/);

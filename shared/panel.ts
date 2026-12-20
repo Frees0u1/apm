@@ -524,12 +524,12 @@ export const holdMeta = (e: MergeEntry) => [
 ].filter(Boolean).join(" · ");
 // A queue row's title: the PR number and its title on one line; a PR with no title shows the number.
 export const mergeTitle = (e: { pr: number; title?: string | null }) => `#${e.pr}${e.title ? ` ${e.title}` : ""}`;
-// What the merge is doing now: the engine's step ("1/3 syncing with main"), else the stage in words.
+// What the merge is doing now: the engine's step ("1/3 syncing with main"), else the detail the stage chip lacks.
+// The chip already says the stage, so `next` has no text and the other stages do not repeat their word.
 export function mergeStepText(e: MergeEntry, now: number): string | null {
   if (e.step) return `${e.step.n}/${e.step.of} ${e.step.doing}`;
-  if (e.stage === "next") return "next in line";
-  if (e.stage === "backing-off") return e.until ? `backing off, retry in ${Math.max(1, Math.ceil((Date.parse(e.until) - now) / 60_000))} m` : "backing off";
-  if (e.stage === "held") return `held: ${e.why}`;
+  if (e.stage === "backing-off") return e.until ? `retry in ${Math.max(1, Math.ceil((Date.parse(e.until) - now) / 60_000))} m` : null;
+  if (e.stage === "held") return e.why || null;
   return null;
 }
 // The row's second line after the step: head vs approved head (a stale approval says so), the retry count with its end, partial.
