@@ -94,7 +94,11 @@ Baseline before the conflict hold (PRs first handed over on or after 2026-12-11 
 
 ## Delivery metrics
 
-`apm-flow stats --json` includes a `delivery` block. Text output adds a "Delivery" section. With `--since all`, `delivery` is `null`. The delivery source uses run facts from a valid activity projection. If the projection is unavailable or invalid, it reads version 2 run records with `runsStore.peek()`. It sorts both sets by admission time and run ID. A read-only merge query reproduces the result of migrating legacy event files in memory. The source makes no GitHub calls and leaves the state directory unchanged.
+`apm-flow stats --json` includes a `delivery` block. Text output adds a "Delivery" section. With `--since all`, `delivery` is `null`.
+
+The delivery source uses run facts from a valid activity projection. If the projection is unavailable or invalid, the source reads version 2 run records with `runsStore.peek()`. The source sorts both sets of runs by admission time and run ID.
+
+The read-only merge query folds legacy event lines in memory to match the result of migration. The delivery source makes no GitHub calls and leaves the state directory unchanged.
 
 The current window starts at `--since` (default `30d`) and ends at the current time. The previous window has the same length and ends at `--since`. Both are half-open `[start, end)`. A PR belongs to the window of its `merged` event. Runs match by `ref.pr`, or `ref.issue` before a PR exists.
 

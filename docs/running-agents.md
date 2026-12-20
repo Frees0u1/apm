@@ -128,9 +128,11 @@ Each request counts once regardless of how many times the broker re-evaluated it
 
 ### Delivery metrics
 
-Plain `apm-flow stats` prints a **Delivery** section (`delivery` in `--json`). It reads run facts from the activity projection when valid, or reads the run records directly. It reads merge events from the event log. Plain stats leaves the state directory unchanged and makes no GitHub calls.
+Plain `apm-flow stats` prints a **Delivery** section (`delivery` in `--json`). Stats reads run facts from the activity projection if the projection is valid. Otherwise, stats reads the run records directly. Stats reads merge events from the event log. Plain stats leaves the state directory unchanged and makes no GitHub calls.
 
-Delivery reports merged PRs, median cycle time, first-pass verifier rate, and reviewer findings per PR. Cycle time runs from the first implementer start to the merge. Stats compares the `--since` window with the preceding window of equal length. It includes a daily series, changes between windows, and a per-agent table with PRs, merges, revise rounds, and median time. The JSON also includes `costUsd`, `tokens` and `unpriced` from the transcript runs of the profile's issues and PRs. These fields are `null` for an agent with no transcript runs. See [Delivery metrics](../workflow/spec/report.md#delivery-metrics).
+Delivery reports merged PRs, median cycle time, first-pass verifier rate, and reviewer findings per PR. Cycle time runs from the first implementer start to the merge. Stats compares the `--since` window with the preceding window of equal length and shows daily values and changes between windows. The per-agent table shows PRs, merges, revise rounds, and median cycle time.
+
+The JSON includes `costUsd`, `tokens`, and `unpriced` from transcript runs for the profile's issues and PRs. These fields are `null` for an agent with no transcript runs. See [Delivery metrics](../workflow/spec/report.md#delivery-metrics).
 
 ### Quality metrics
 

@@ -74,7 +74,9 @@ At the end of a normal tick, under `engine.lease`, the engine compares the full 
 
 Tick update, rebuild, and daily retention share one OS lock. The writer syncs a temporary file, checks the inventory again, and publishes by atomic rename. It then syncs `line/` and the state directory in that order. If a source file disappears during the scan, the writer treats it as an inventory change. A failed scan leaves the previous publication available. The next writer removes temporary files left by an interrupted write.
 
-Stats reads delivery run facts from a valid activity projection. If that read fails, stats reads version 2 records with `runsStore.peek()`. Both paths sort runs by admission time and run ID. The read-only merge query folds legacy event lines in memory and preserves repeated events. See [Delivery metrics](report.md#delivery-metrics).
+`apm-flow stats` uses run facts from a valid activity projection for delivery metrics. If the projection is unavailable or invalid, stats reads version 2 run records with `runsStore.peek()`. Stats sorts both sets of runs by admission time and run ID.
+
+The read-only merge query folds legacy event lines in memory and preserves repeated events. See [Delivery metrics](report.md#delivery-metrics).
 
 ### Line history
 
