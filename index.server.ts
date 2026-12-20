@@ -9,7 +9,7 @@ import {
   aboutView, acceptDesign, agentStats, docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, lineAt, lineBrief, lineEvents, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
+  profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, lineEvents, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -24,6 +24,7 @@ import { createDocs } from "./server/docs";
 import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, sidebarHandler, type Part } from "./server/apm";
+import { createLineReader, fsLineDeps } from "./server/line";
 import { connectBoard } from "./server/paseo-connection";
 import { createWebhook, newWebhookSecret } from "./server/webhook";
 import { createNotices } from "./server/notices";
@@ -128,6 +129,7 @@ export default function contribute(server: PluginServerContext) {
   let connection: ReturnType<typeof connectBoard> | null = null;
   const paseoApi = async () => (await (connection ??= connectBoard().catch((e) => { connection = null; throw e; }))).api;
   let webhookLive = (_repo: string) => false;
+  let lineTicked = (_repo: string) => {};
   const engines = createEngineHost({
     repos: async () => (await readSettings()).repos,
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
@@ -138,6 +140,7 @@ export default function contribute(server: PluginServerContext) {
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     now: Date.now,
     log: (m) => console.warn(m),
+    onTick: (repo) => lineTicked(repo),
     pluginVersion,
     expectedVersion: readOnDiskVersion,
   });
@@ -187,7 +190,17 @@ export default function contribute(server: PluginServerContext) {
     now: Date.now,
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    // The Agents line folds the activity projection here; the CLI only answers when there is no usable projection.
+    line: createLineReader(fsLineDeps(
+      async (repo, args) => {
+        const checkout = await stats.checkout(await paseoApi(), repo);
+        if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+        return JSON.parse((await runCli(checkout, args)).stdout);
+      },
+      (m) => console.warn(m),
+    )),
   });
+  lineTicked = apm.lineTicked;
   const watchPart = (part: Part) => ({ repo }: { repo: string }, { push, signal }: { push(e: unknown): Promise<void>; signal: AbortSignal }) => {
     void apm.watch(repo, part, push, signal).catch((e) => console.warn(`apm ${part} ${repo}: ${(e as Error).message}`));
   };
@@ -200,7 +213,10 @@ export default function contribute(server: PluginServerContext) {
   server.handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
   server.handle(runGet, ({ repo, run }) => apm.run(repo, run));
   server.handle(runsPage, ({ repo, before }) => apm.runsPage(repo, before));
-  server.handle(lineAt, ({ repo, at }) => apm.lineAt(repo, at));
+  server.handle(lineChanged, ({ repo }, { push, signal }) => {
+    void apm.watchLine(repo, push, signal).catch((e) => console.warn(`apm line ${repo}: ${(e as Error).message}`));
+  });
+  server.handle(lineAt,({ repo, at }) => apm.lineAt(repo, at));
   server.handle(lineEvents, ({ repo, ...filter }) => apm.lineEvents(repo, filter));
   server.handle(lineBrief, ({ repo, issue }) => apm.lineBrief(repo, issue));
   server.handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));

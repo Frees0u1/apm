@@ -208,6 +208,11 @@ export const lineEvents = defineRpc({
   input: repoIn.extend({ since: isoTimeSchema.optional(), issue: z.number().int().positive().optional(), sinceMerge: z.number().int().positive().optional() }),
   output: lineEventsSchema,
 });
+// The line moved: the server sends one event when the activity projection changed (after a tick, or a rebuild). The tab
+// reads the line again on it and does not poll. Nothing is sent when the feed opens.
+export const lineChangedSchema = z.object({ repo: z.string(), at: isoTimeSchema });
+export type LineChanged = z.infer<typeof lineChangedSchema>;
+export const lineChanged = defineSubscription({ name: "apm.line.changed", input: repoIn, event: lineChangedSchema });
 // One item's brief: its runs, waits and events as one ordered list with rounds and durations (`engine line --brief`).
 export const lineBrief = defineRpc({ name: "apm.line.brief", input: repoIn.extend({ issue: z.number().int().positive() }), output: lineBriefSchema });
 export const profileDiff =defineRpc({ name: "apm.profile.diff", input: repoIn.extend({ a: z.string().min(1), b: z.string().optional() }), output: z.object({ a: z.string(), b: z.string(), diff: z.array(z.object({ key: z.string(), a: z.unknown().optional(), b: z.unknown().optional() })) }) });

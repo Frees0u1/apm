@@ -49,6 +49,8 @@ export type EngineHostDeps = {
   clearTimer(handle: unknown): void;
   now(): number;
   log(message: string): void;
+  // Called when a tick of the repository ends, whatever its result (the Agents line's push).
+  onTick?(repo: string): void;
   // How soon a nudge ticks (default 2 s), and how often the repository list is re-read (default 60 s).
   nudgeMs?: number;
   syncMs?: number;
@@ -159,6 +161,12 @@ export function createEngineHost(deps: EngineHostDeps) {
       snapshotFailed = true;
     } finally {
       r.running = false;
+    }
+    // The tick wrote the activity projection (or failed before it); the Agents line checks whether its file changed.
+    try {
+      deps.onTick?.(repo);
+    } catch (e) {
+      deps.log(`engine ${repo}: tick hook: ${(e as Error).message}`);
     }
     // A forced read that failed (not a rate limit, which the engine backs off by itself) is asked for again.
     if (forceRefresh && snapshotFailed) {

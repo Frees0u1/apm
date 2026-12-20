@@ -55,15 +55,15 @@ test("resume restarts the kept stopped runs and drops the unchecked ones", () =>
   assert.deepEqual(resumeArgs(runs, {}, true), { pause: false, restartStopped: false, dropRuns: undefined });
 });
 
-test("a provider line joins its runs, pause end, quota error and why it is unavailable", () => {
-  const base = { name: "claude", running: [], allowed: true, pause: null, quota: null, status: null } as unknown as ProviderBlock;
-  assert.equal(providerMeta(base, NOW), "");
-  const busy = { ...base, running: [{ ref: { issue: 5 }, role: "implementer" }], allowed: false } as unknown as ProviderBlock;
-  assert.match(providerMeta(busy, NOW), /^1 run on it \(implementer · /);
-  const quota = { ...base, quota: { error: "boom" } } as unknown as ProviderBlock;
-  assert.equal(providerMeta(quota, NOW), "quota: boom");
-  const out = { ...base, status: { available: false, pausePercent: 90 } } as unknown as ProviderBlock;
-  assert.equal(providerMeta(out, NOW), "Pause threshold 90%");
-  const outDetail = { ...base, status: { available: false, detail: "no quota" } } as unknown as ProviderBlock;
-  assert.equal(providerMeta(outDetail, NOW), "no quota");
+test("the provider caption gives the reason and counts down to recovery", () => {
+  const base: ProviderBlock = { name: "claude", running: [], allowed: true, pause: null, quota: null, status: null };
+  assert.equal(providerMeta(base, NOW).text, "");
+  const until = "2026-12-19T12:00:00Z";
+  const paused = { ...base, pause: { id: "p1", kind: "pause" as const, by: "engine", reason: "quota: 5h 95%", at: until, until } };
+  assert.equal(providerMeta(paused, NOW).text, "Quota limit · 2h 0m left");
+  assert.equal(providerMeta(paused, NOW + 60_000, "claude").text, "Quota limit (claude) · 1h 59m left");
+  assert.equal(providerMeta(paused, Date.parse(until)).text, "Quota limit");
+  assert.equal(providerMeta({ ...paused, pause: { ...paused.pause, by: "ann", reason: "Maintenance" } }, NOW).text, "Maintenance · 2h 0m left");
+  const gated: ProviderBlock = { ...base, status: { available: false, kind: null, detail: "Session limit", pausePercent: 90, resetsAt: until } };
+  assert.equal(providerMeta(gated, NOW).text, "Session limit · 2h 0m left");
 });

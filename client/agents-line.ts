@@ -4,6 +4,7 @@
 // passed keeps a stamp, so a lane read top to bottom is the item's lifecycle and its hand-offs between roles. Pure:
 // sizes, where a crate stands, the order of the lanes and the queue, the hand-backs, what is new between two frames and
 // the replay track, so the view only animates between places this module computes, and the tests cover them.
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { STATIONS, type Crate, type LineData, type LineEvent, type ReplayEvent, type Station, type Stamp } from "../shared/agents-line.ts";
 
 // The line's data types and their schemas live in shared/agents-line.ts (the board RPCs parse with them).
@@ -196,15 +197,64 @@ export function trackTicks(x: readonly number[], width: number, minPx: number): 
   return out;
 }
 
+// When the live reads run again after `apm.line.changed` (client/AgentsTab.tsx). A read that is running may have started before
+// the change, so a push that arrives meanwhile is kept and one more read follows when the running reads end. The feed says
+// nothing about what changed while it was down: each time it becomes live after the first time, it counts as a push.
+// Each method says whether to read now.
+export type RefreshGate = { push(): boolean; setBusy(busy: boolean): boolean; live(): boolean };
+export function refreshGate(): RefreshGate {
+  let busy = false;
+  let pending = false;
+  let seenLive = false;
+  const gate: RefreshGate = {
+    push() {
+      if (busy) { pending = true; return false; }
+      return true;
+    },
+    setBusy(next) {
+      busy = next;
+      if (next || !pending) return false;
+      pending = false;
+      return true;
+    },
+    live() {
+      const again = seenLive;
+      seenLive = true;
+      return again && gate.push();
+    },
+  };
+  return gate;
+}
+
+// `refreshGate` bound to the query cache. "A read runs" is asked of the cache itself at each push, and again at each cache
+// event, never from a render: a push that comes between the start of a read and the next render is still seen as a push
+// during a read. `read()` starts the reads (refetch without cancelling the running ones).
+export function lineRefresher(qc: QueryClient, queryKey: QueryKey, read: () => void) {
+  const gate = refreshGate();
+  const busy = () => qc.isFetching({ queryKey }) > 0;
+  const stop = qc.getQueryCache().subscribe(() => { if (gate.setBusy(busy())) read(); });
+  return {
+    push() { const pending = gate.setBusy(busy()); if (gate.push() || pending) read(); },
+    live() { const pending = gate.setBusy(busy()); if (gate.live() || pending) read(); },
+    stop,
+  };
+}
+
 // Frame reads for the replay (docs/design.md 10.5). A read takes seconds, so at most one runs at a time and nothing is
 // queued: when it ends, the next read is for the newest time asked for, if that differs from the frame just shown.
 // `idle()` drops what is wanted and ignores a read still in flight. A failed read is not retried; the next `want` reads.
-export type FrameScheduler = { want(at: number): void; idle(): void; stop(): void };
-export function frameScheduler<T>(read: (at: number) => Promise<T>, show: (at: number, frame: T) => void, fail: (error: unknown) => void): FrameScheduler {
+// A `want(at, true)` (a drag of the scrubber) waits `debounceMs` for a newer one: times asked for within one window cause one
+// read, for the newest time. Any other `want` (Play, Next, retry) reads at once and drops a pending wait, so a fast Play
+// is never starved by the timer. The read that follows a read in flight is not delayed again.
+export type FrameScheduler = { want(at: number, debounce?: boolean): void; idle(): void; stop(): void };
+export type SchedulerTimers = { debounceMs?: number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (handle: unknown) => void };
+export function frameScheduler<T>(read: (at: number) => Promise<T>, show: (at: number, frame: T) => void, fail: (error: unknown) => void, { debounceMs = 0, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }: SchedulerTimers = {}): FrameScheduler {
   let wanted: number | null = null;
   let shown: number | null = null;
   let busy = false;
   let gen = 0;
+  let timer: unknown = null;
+  const cancel = () => { if (timer !== null) { clearTimer(timer); timer = null; } };
   const pump = () => {
     if (busy || wanted === null || wanted === shown) return;
     const at = wanted;
@@ -217,9 +267,14 @@ export function frameScheduler<T>(read: (at: number) => Promise<T>, show: (at: n
     );
   };
   return {
-    want(at) { wanted = at; pump(); },
-    idle() { gen++; wanted = null; shown = null; },
-    stop() { gen++; wanted = null; },
+    want(at, debounce = false) {
+      wanted = at;
+      cancel();
+      if (!debounce || debounceMs <= 0) { pump(); return; }
+      timer = setTimer(() => { timer = null; pump(); }, debounceMs);
+    },
+    idle() { gen++; wanted = null; shown = null; cancel(); },
+    stop() { gen++; wanted = null; cancel(); },
   };
 }
 

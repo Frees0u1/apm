@@ -4,10 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { readJson } from "../store.mjs";
 import { NEW_STATE, OLD_STATE } from "../../../../shared/state-rename.mjs";
+import { STATE_VERSION } from "../../../../shared/state-version.mjs";
 
 // Version 5: a state was renamed. A directory at version 4 holds the old name in live records, so
 // the engine refuses it until `apm-flow migrate --apply` rewrote them and stamped version 5.
-export const STATE_VERSION = 5;
+export { STATE_VERSION };
 export const STATE_NEEDS_MIGRATION = "STATE_NEEDS_MIGRATION";
 export const INCOMPATIBLE_STATE_VERSION = "INCOMPATIBLE_STATE_VERSION";
 

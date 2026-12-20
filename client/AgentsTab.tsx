@@ -1,18 +1,18 @@
 // The Agents tab (docs/design.md section 10): the production line of the repository chosen in the title, live or replayed.
 // Live, the line is `apm.line.at` at now and the track's events are `apm.line.events` for the range (Today at first);
-// both are read again whenever the engine pushes a new `apm.engine.status` for the repository, so the line moves as runs
-// start, end, hand on and merge. In replay the console sets a time `at`; the line is the frame read for it. A frame read
-// takes seconds, so the frame scheduler runs one read at a time and the line shows the newest frame that loaded (10.5).
+// both are read again when the server pushes `apm.line.changed` for the repository (a tick ended and the activity projection
+// changed), so the line moves as runs start, end, hand on and merge. In replay the console sets a time `at`; the line is
+// the frame read for it. The frame scheduler runs one read at a time and the line shows the newest frame that loaded (10.5).
 // The view mounts only while its tab is shown, so nothing is read or subscribed otherwise.
-import { useRpc } from "@getpaseo/plugin/client";
-import { useQuery } from "@tanstack/react-query";
+import { useRpc, useSubscription } from "@getpaseo/plugin/client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { lineAt, lineEvents, webhookStatus } from "../shared/contracts";
+import { lineAt, lineChanged, lineEvents, webhookStatus } from "../shared/contracts";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
-import { arrivals, dayStart, frameScheduler, nextEventAt, nextSpeed, rangeQuery, readSpeed, replayEvents, stepMs, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
+import { arrivals, dayStart, frameScheduler, lineRefresher, nextEventAt, nextSpeed, rangeQuery, readSpeed, replayEvents, stepMs, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
 
@@ -20,6 +20,7 @@ export const LINE_KEY = ["apm", "line"] as const;
 const NO_DATA: LineData = { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, repo: [], supervisor: null };
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const MAX_ISSUES = 30; // issues offered in the range sheet
+const SCRUB_DEBOUNCE_MS = 150; // times asked for while the scrubber moves within this window cause one read
 
 const rangeLabel = (key: string) => (key === "today" ? "Today" : key.startsWith("issue:") ? `#${key.slice(6)}` : `Since PR ${key.slice(6)} merged`);
 
@@ -43,27 +44,39 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   const hasPicked = other && rangeQuery(rangeKey) !== null;
   const picked = useQuery({ queryKey: [...LINE_KEY, repo, "events", "range", rangeKey], queryFn: () => fetchEvents({ repo, ...rangeQuery(rangeKey)! }), staleTime: 0, enabled: hasPicked });
   const events = other ? picked : today;
-  // A new engine event is a reason to read again. The first one only says the feed is open; the reads above are already running.
   const snap = useRepoEngineSnapshot(repo);
   const toast = useToast();
   const a = useAct(toast);
   const me = useMe();
-  const status = snap.status;
-  const seen = useRef<unknown>(null);
+  // The server says when the line moved (`apm.line.changed`: a tick ended and the projection changed). That is the reason to
+  // read again; the engine status feed is not (it pushes every 10 s). A read in progress is not cancelled (its CLI command
+  // would still run), and it may have started before the change: a push that arrives while a read runs is kept, and one
+  // more read follows when the running ones end. The feed says nothing about what changed while it was down, so the tab
+  // reads again each time it becomes live after the first time.
   const { refetch: refetchLine } = line;
   const { refetch: refetchToday } = today;
   const { refetch: refetchPicked } = picked;
+  const readAgain = useCallback(() => {
+    void refetchLine({ cancelRefetch: false });
+    void refetchToday({ cancelRefetch: false });
+    if (hasPicked) void refetchPicked({ cancelRefetch: false });
+  }, [hasPicked, refetchLine, refetchToday, refetchPicked]);
+  // The decisions (read now, keep the push, read once more, skip the first live) are `lineRefresher` of client/agents-line.ts.
+  // It asks the query cache whether a read runs, not this component's render, so no push falls between the two.
+  const qc = useQueryClient();
+  const refresh = useRef(readAgain);
+  useEffect(() => { refresh.current = readAgain; });
+  const refresher = useRef<ReturnType<typeof lineRefresher> | null>(null);
   useEffect(() => {
-    if (!status) return;
-    const first = seen.current === null;
-    seen.current = status;
-    // A read in progress is not cancelled (its CLI command would still run): the next event reads again after it.
-    if (!first) {
-      void refetchLine({ cancelRefetch: false });
-      void refetchToday({ cancelRefetch: false });
-      if (hasPicked) void refetchPicked({ cancelRefetch: false });
-    }
-  }, [status, hasPicked, refetchLine, refetchToday, refetchPicked]);
+    const r = lineRefresher(qc, [...LINE_KEY, repo], () => refresh.current());
+    refresher.current = r;
+    return () => { r.stop(); refresher.current = null; };
+  }, [qc, repo]);
+  const onChange = useCallback(() => refresher.current?.push(), []);
+  const feed = useSubscription(lineChanged as never, { repo }, onChange);
+  useEffect(() => {
+    if (feed.status === "live") refresher.current?.live();
+  }, [feed.status]);
 
   // The frame scheduler of the replay. The read goes through a ref: the rpc function is new every render.
   const readLine = useRef(fetchLine);
@@ -74,12 +87,19 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
       (t: number) => readLine.current({ repo, at: new Date(t).toISOString() }),
       (t, data) => { setFrame({ at: t, data }); setFrameError(null); },
       (e) => setFrameError(message(e)),
+      { debounceMs: SCRUB_DEBOUNCE_MS },
     );
     sched.current = s;
     return () => s.stop();
   }, [repo]);
   // The scheduler follows `at`: a time to read the frame for, or null to drop what it wants.
-  useEffect(() => { if (at === null) sched.current?.idle(); else sched.current?.want(at); }, [at]);
+  // A scrub waits for a newer time (the debounce); Play, Next and a range pick read at once.
+  const scrubbed = useRef(false);
+  useEffect(() => {
+    if (at === null) { sched.current?.idle(); return; }
+    sched.current?.want(at, scrubbed.current);
+    scrubbed.current = false;
+  }, [at]);
   const go = setAt;
   // `idle` here, not only in the effect above: a read that ends before that effect runs must not set a frame.
   const goLive = useCallback(() => { sched.current?.idle(); setAt(null); setPlaying(false); setFrame(null); setFrameError(null); }, []);
@@ -136,7 +156,7 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   ], [line.data, todayList]);
   const replay: ReplayProps = {
     range: rangeLabel(rangeKey), rangeKey, choices, rangeOpen, events: list, now, at: at ?? now, live: !replaying, playing, speed,
-    onScrub: go,
+    onScrub: (t) => { scrubbed.current = t !== at; go(t); },
     onPlay: () => {
       if (playing) { setPlaying(false); return; }
       if (!list.length) return;
