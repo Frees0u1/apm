@@ -111,9 +111,17 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
 
   const note = String(reason || "").trim();
   const body = `automated review: verified head ${head} (verifier run ${proof.run}).${note ? ` ${note}` : ""}`;
-  ghExec(["api", `repos/${slug}/pulls/${prNum}/reviews`, "--method", "POST", "-f", "event=APPROVE", "-f", `commit_id=${head}`, "-f", `body=${body}`]);
-  st.events.append({ kind: "supervisor.approve", pr: prNum, head, verifierRun: proof.run, by: login, agentId: paseoAgentId }, now);
-  return { pr: prNum, head, run: proof.run, by: login };
+  const posted = ghExec(["api", `repos/${slug}/pulls/${prNum}/reviews`, "--method", "POST", "-f", "event=APPROVE", "-f", `commit_id=${head}`, "-f", `body=${body}`]);
+  let reviewId = null;
+  try {
+    const parsed = JSON.parse(String(posted || ""));
+    reviewId = parsed?.id != null ? String(parsed.id) : null;
+  } catch {
+    reviewId = null;
+  }
+  st.events.append({ kind: "supervisor.approve", pr: prNum, head, verifierRun: proof.run, by: login, agentId: paseoAgentId, ...(reviewId ? { reviewId } : {}), ...(reviewId ? { id: `review:${reviewId}` } : {}) }, now);
+  st.events.append({ kind: "approval", pr: prNum, head, by: login, role: "supervisor", decision: "approved", reason: "supervisor", id: reviewId ? `review:${reviewId}` : `supervisor:${head}:${proof.run}`, ...(paseoAgentId ? { agentId: paseoAgentId } : {}), decidedAt: new Date(now).toISOString() }, now);
+  return { pr: prNum, head, run: proof.run, by: login, ...(reviewId ? { reviewId } : {}) };
 }
 
 const refuse = (message, code = "REFUSED") => Object.assign(new Error(message), { code });

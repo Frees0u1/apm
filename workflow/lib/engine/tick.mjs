@@ -37,6 +37,7 @@ export { publish, PUBLISH_SIGNAL_AFTER };
 import { answeredDecisions } from "./decisions.mjs";
 import { openRuleGapDecisions } from "./rule-gaps.mjs";
 import { mergeStep, trackerSweep } from "./merge.mjs";
+import { recordApprovals } from "./approvals.mjs";
 import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues } from "./cleanup.mjs";
 import { closedSyncMainRuns, reconcileClosedSyncMainStalls } from "./post-merge.mjs";
@@ -527,6 +528,7 @@ async function tickOnce(engine) {
   // The merge queue record, on every path (paused, a finished cleanup and rate limited included); a dry run writes nothing.
   if (!engine.dryRun) {
     result.mergeQueue = (await step("merge-queue", () => recordMergeQueue(engine, snap, { outcomes: result.merged, items: mergeItems, paused: rateLimited ? `GitHub rate limited until ${rateLimitBackoff?.until}` : null, now: engine.now() }), null))?.prs.length ?? null;
+    result.approvals = await step("approvals", () => recordApprovals(engine, snap, { now: engine.now() }), []);
   }
   // Work the maintainer gave up (a `drop` answer, drop.mjs): runs cancelled, agents archived, PR closed, issue to Triage.
   result.givenUp = rateLimited ? [] : await step("drop", () => dropStep(engine, snap), []);
