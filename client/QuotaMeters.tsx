@@ -3,14 +3,15 @@
 // row under it) and the speed gauge (the pool's session speed on a ring with 5 h and 1 h marks). Static: the figures only change with a
 // new report, so nothing animates.
 import { Icon } from "@getpaseo/plugin/client/ui";
+import { useState } from "react";
 import { Text, View } from "react-native";
 import { providerMeta } from "./engine-text";
-import { TABULAR, useUi } from "./kit";
+import { Press, TABULAR, useUi } from "./kit";
 import { heatColor, mutedOn } from "./tint";
 import { space, type } from "./tokens";
-import { speedHeat, speedHourText, speedLabel, windowSpeed } from "../shared/burn-rate.ts";
+import { isSessionWindow, speedHeat, speedHourText, speedLabel, speedSeries, windowSpeed } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
-import { gaugePosition, dialCentre, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
+import { gaugePosition, dialCentre, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedChartSvg, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
 
 const METER_SIZE = 52;
 const METER_WIDTH = 64; // room for the reset countdown below the ring
@@ -19,20 +20,29 @@ const FABLE_METER_WIDTH = 108; // a dial with a Fable row is wider, so "fable: 1
 
 export function QuotaMeters({ provider, now, inheritedTarget }: { provider: ProviderBlock; now: number; inheritedTarget?: string }) {
   const { c } = useUi();
+  const [chartKeys, setChartKeys] = useState<ReadonlySet<string>>(new Set());
   const colors: DialColors = { track: c.surface2, success: c.statusSuccess, warning: c.statusWarning, danger: c.statusDanger, unknown: c.foregroundMuted };
   const dials = quotaDials(provider);
   const caption = providerMeta(provider, now, inheritedTarget);
-  const face = (label: string, svg: string, centre: string, color: string, top: string, sub: string | null, extra: { text: string; color: string } | null = null) => (
-    <View accessibilityLabel={label} style={{ width: extra ? FABLE_METER_WIDTH : METER_WIDTH, minWidth: METER_SIZE, flexShrink: 1, alignItems: "center" }}>
-      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: METER_SIZE, height: METER_SIZE, alignItems: "center", justifyContent: "center" }}>
-        <Icon icon={{ svg }} size={METER_SIZE} />
-        <Text style={{ position: "absolute", fontSize: type.meta.fontSize, fontWeight: "600", color, fontVariant: TABULAR }}>{centre}</Text>
-      </View>
-      <Text numberOfLines={1} style={{ maxWidth: "100%", fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{top}</Text>
-      {sub ? <Text numberOfLines={1} style={{ ...type.caption, maxWidth: "100%", color: c.foregroundMuted, fontVariant: TABULAR }}>{sub}</Text> : null}
-      {extra ? <Text numberOfLines={1} style={{ maxWidth: "100%", fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: extra.color, fontVariant: TABULAR }}>{extra.text}</Text> : null}
-    </View>
-  );
+  const face = (label: string, svg: string, centre: string, color: string, top: string, sub: string | null, extra: { text: string; color: string } | null = null, press: { pressed: boolean; onPress(): void } | null = null) => {
+    const inner = (
+      <>
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: METER_SIZE, height: METER_SIZE, alignItems: "center", justifyContent: "center" }}>
+          <Icon icon={{ svg }} size={METER_SIZE} />
+          {centre ? <Text style={{ position: "absolute", fontSize: type.meta.fontSize, fontWeight: "600", color, fontVariant: TABULAR }}>{centre}</Text> : null}
+        </View>
+        <Text numberOfLines={1} style={{ maxWidth: "100%", fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{top}</Text>
+        {sub ? <Text numberOfLines={1} style={{ ...type.caption, maxWidth: "100%", color: c.foregroundMuted, fontVariant: TABULAR }}>{sub}</Text> : null}
+        {extra ? <Text numberOfLines={1} style={{ maxWidth: "100%", fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: extra.color, fontVariant: TABULAR }}>{extra.text}</Text> : null}
+      </>
+    );
+    const style = { width: extra ? FABLE_METER_WIDTH : METER_WIDTH, minWidth: METER_SIZE, flexShrink: 1, alignItems: "center" } as const;
+    return press ? (
+      <Press accessibilityRole="button" accessibilityLabel={label} aria-pressed={press.pressed} onPress={press.onPress} style={style}>{inner}</Press>
+    ) : (
+      <View accessibilityLabel={label} style={style}>{inner}</View>
+    );
+  };
   return (
     <View style={{ gap: space[1] }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", columnGap: space[3], rowGap: space[2] }}>
@@ -44,16 +54,26 @@ export function QuotaMeters({ provider, now, inheritedTarget }: { provider: Prov
           const fableText = fableRow(d);
           // a Fable window the engine cannot use stops all of claude, so its row reads red even though the dial does not
           const fable = fableText ? { text: fableText, color: d.fable?.tone === "danger" ? c.statusDanger : c.foregroundMuted } : null;
-          const row = windowSpeed(provider.name, (provider.quota?.windows ?? []).filter((w) => (w.pool ?? "") === d.key), now);
+          const poolWindows = (provider.quota?.windows ?? []).filter((w) => (w.pool ?? "") === d.key);
+          const row = windowSpeed(provider.name, poolWindows, now);
           const s = row?.speed ?? null;
           const heat = s ? speedHeat(s.perMinute) : null;
           const hot = heat == null ? c.foregroundMuted : heatColor(heat, c);
           // the ring keeps the raw gradient colour; the number is moved towards the foreground until it reads at 4.5:1 on the tile
           const hotText = heat == null ? hot : mutedOn(hot, c.foreground, [c.surface1]);
+          const chartKey = `${provider.name}:${d.key}`;
+          const showChart = chartKeys.has(chartKey);
+          const sessionWin = poolWindows.find(isSessionWindow);
+          const segments = sessionWin ? speedSeries(sessionWin, now) : [];
+          const hasPoints = segments.some((seg) => seg.length > 0);
+          const toggleChart = () => setChartKeys((prev) => { const next = new Set(prev); if (next.has(chartKey)) next.delete(chartKey); else next.add(chartKey); return next; });
+          const speedFace = !row ? null : showChart
+            ? face(speedLabel(row), speedChartSvg(segments, now, hot, colors.track), "", hotText, hasPoints ? "%/h" : "no speed", null, null, { pressed: true, onPress: toggleChart })
+            : face(speedLabel(row), speedGaugeSvg(s ? gaugePosition(s.perMinute) : null, hot, colors.track, c.foregroundMuted), s ? speedHourText(s.perMinute) : "–", hotText, s ? "%/h" : "no speed", null, null, { pressed: false, onPress: toggleChart });
           return (
             <View key={d.key} style={{ flexDirection: "row", gap: space[1], maxWidth: "100%" }}>
               {face(dialLabel(provider.name, d, now), dialSvg(d, colors), low == null ? "–" : `${Math.round(low)}%`, worst, "left", reset ? `↻ ${reset}` : null, fable)}
-              {row ? face(speedLabel(row), speedGaugeSvg(s ? gaugePosition(s.perMinute) : null, hot, colors.track, c.foregroundMuted), s ? speedHourText(s.perMinute) : "–", hotText, s ? "%/h" : "no speed", null) : null}
+              {speedFace}
             </View>
           );
         })}

@@ -26,6 +26,10 @@ export type UsageSample = { at: number; usedPercent: number };
 // perMinute: percent of the window used per minute.
 export type CurrentSpeed = { perMinute: number };
 
+function baseSample(before: UsageSample[], at: number): UsageSample | undefined {
+  return before.find((s) => s.at >= at - SPEED_SPAN_MS) ?? before.filter((s) => s.at >= at - FALLBACK_MS).pop();
+}
+
 export function currentSpeed(w: { history?: UsageSample[] }, now: number): CurrentSpeed | null {
   // Only the readings after the last drop (a reset) count.
   let samples = [...(w.history ?? [])].sort((a, b) => a.at - b.at);
@@ -34,10 +38,35 @@ export function currentSpeed(w: { history?: UsageSample[] }, now: number): Curre
   }
   const newest = samples[samples.length - 1];
   if (!newest || now - newest.at > STALE_MS) return null;
-  const before = samples.slice(0, -1);
-  const base = before.find((s) => s.at >= newest.at - SPEED_SPAN_MS) ?? before.filter((s) => s.at >= newest.at - FALLBACK_MS).pop();
+  const base = baseSample(samples.slice(0, -1), newest.at);
   if (!base) return null;
   return { perMinute: Math.max(0, (newest.usedPercent - base.usedPercent) / ((newest.at - base.at) / MINUTE)) };
+}
+
+export type SpeedPoint = { at: number; perMinute: number };
+export type SpeedSegment = SpeedPoint[];
+export const SPEED_SERIES_MS = 12 * HOUR;
+
+// The speed at each reading in the last 12 hours, grouped in segments. Each point uses the base rule of
+// `currentSpeed`. A drop in used percent starts a new segment. A reading with no base starts a new segment.
+// A reading with no base gives no point. The result never gives a negative speed.
+export function speedSeries(w: { history?: UsageSample[] }, now: number): SpeedSegment[] {
+  const samples = [...(w.history ?? [])].sort((a, b) => a.at - b.at).filter((s) => s.at <= now);
+  const segments: SpeedSegment[] = [];
+  let start = 0;
+  let breakNext = true;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (i > 0 && s.usedPercent < samples[i - 1].usedPercent) { start = i; breakNext = true; continue; }
+    const base = baseSample(samples.slice(start, i), s.at);
+    if (!base || s.at <= base.at) { breakNext = true; continue; }
+    const point = { at: s.at, perMinute: Math.max(0, (s.usedPercent - base.usedPercent) / ((s.at - base.at) / MINUTE)) };
+    if (point.at < now - SPEED_SERIES_MS) continue;
+    if (breakNext || !segments.length) segments.push([point]);
+    else segments[segments.length - 1].push(point);
+    breakNext = false;
+  }
+  return segments;
 }
 
 // The colour position of a speed, from how long a full 100% window would last at it (100 / speed): 0 (green) at 5 h or more,
