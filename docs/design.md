@@ -371,7 +371,7 @@ The state icon on the card repeats the column's, so a card still tells its state
 1. Press Move. A host `Modal` opens titled `Move #214`. On compact it presents as a bottom sheet (assumed; see section 5).
 2. The body lists every column in board order as full-width rows, min height 44 (48 on compact), 14/500 `foreground`.
 3. The row of the card's state is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press. A row the state machine does not allow from the card's state (`canMoveTo`, [states.md](../workflow/spec/states.md) section 1) is `foregroundMuted` and disabled the same way, without the check. A `PendingDesign` card has no checked row: it can move to `Working`, the column it shows in (the design accepted, or feedback), though a drop on that column is no move.
-4. Choosing a row closes the modal at once and runs the same optimistic move as a drop. The card travels to its new place on `glide` (3), and the wide board scrolls sideways to the column on `flow` when it is off screen.
+4. Choosing a row closes the modal at once and runs the same optimistic move as a drop. The card lands at the tail of the target column until the server list settles the move. The card travels to its new place on `glide` (3), and the wide board scrolls sideways to the column on `flow` when it is off screen.
 5. Escape, the scrim, and the host close button dismiss it. Focus returns to the Move control.
 
 There is no "Cancel" row; the host close is enough.
