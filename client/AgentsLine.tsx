@@ -269,9 +269,9 @@ function ShipLane({ g, width, ships }: { g: Geometry; width: number; ships: { pr
   return (
     <View pointerEvents="none" style={{ position: "absolute", left: 0, top: y, width, height: 18 }}>
       <View style={{ position: "absolute", left: 0, right: 0, top: 8, height: 2, backgroundColor: F.edge }} />
-      {ships.map((s) => (
+      {ships.map((s, i) => (
         <View key={s.pr} accessibilityLabel={s.issue != null ? shipLabel(s.issue, s.pr) : `Merged PR ${s.pr}`}
-          style={{ position: "absolute", left: Math.max(0, endpoint - 44), top: 0, paddingHorizontal: 6, height: 18, borderRadius: 9, backgroundColor: "#7a4de8", alignItems: "center", justifyContent: "center" }}>
+          style={{ position: "absolute", left: Math.max(0, endpoint - 44 * (ships.length - i)), top: 0, paddingHorizontal: 6, height: 18, borderRadius: 9, backgroundColor: "#7a4de8", alignItems: "center", justifyContent: "center" }}>
           <Text numberOfLines={1} style={{ fontSize: 9, fontWeight: "800", color: "#fff" }}>{s.issue != null ? shipLabel(s.issue, s.pr) : `Merged PR ${s.pr}`}</Text>
         </View>
       ))}
