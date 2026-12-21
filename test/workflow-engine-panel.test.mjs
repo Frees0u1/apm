@@ -997,3 +997,17 @@ test("panel: supervisor.stale stays absent in idle mode, in a quiet period, with
   writeSession({ briefQueue: [{ id: "b1", agentId: "a1", createdAt: old, attempts: 0 }], lastDeliveredAt: new Date(T0).toISOString() });
   assert.equal(staleOf(), null, "a recent delivery clears the marker");
 });
+
+test("live panel: day.merged comes from merge-queue.json dayMerged without reading events (#1342)", (t) => {
+  const { dir, store, config, engine } = setup(t);
+  const st = engine.state;
+  const fresh = T0 - 3600_000;
+  const stale = T0 - 27 * 3600_000;
+  assert.deepEqual(livePanelState({ config, dir, store, now: T0 }).day.merged, [], "missing merge-queue.json gives []");
+  st.doc("merge-queue").set({ v: 2, at: new Date(T0).toISOString(), snapshotAt: null, paused: null, prs: [], holds: [] });
+  assert.deepEqual(livePanelState({ config, dir, store, now: T0 }).day.merged, [], "merge-queue.json without dayMerged gives []");
+  st.doc("merge-queue").set({ v: 2, at: new Date(T0).toISOString(), snapshotAt: null, paused: null, prs: [], holds: [], dayMerged: [stale, fresh, Number.NaN, "bad"] });
+  const p = livePanelState({ config, dir, store, now: T0 });
+  assert.deepEqual(p.day.merged, [fresh], "only finite timestamps within LOCAL_DAY_MS are returned");
+  assert.equal("dayMerged" in (p.mergeQueue ?? {}), false, "dayMerged stays internal to merge-queue.json");
+});

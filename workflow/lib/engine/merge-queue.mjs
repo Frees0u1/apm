@@ -8,7 +8,7 @@ import { runtimeGates } from "./admit.mjs";
 import { readBinding, refusalText } from "./implementers.mjs";
 import { duplicateOf, manualWaiver, prLink } from "./link.mjs";
 import { reviewGate } from "./reviews.mjs";
-import { CHECKS_GRACE_MS, ciState } from "./snapshot.mjs";
+import { CHECKS_GRACE_MS, ciState, LOCAL_DAY_MS } from "./snapshot.mjs";
 import { askOpenOf, askSettledOf, openDecisions } from "./decisions.mjs";
 import { engineState } from "./state/index.mjs";
 import { verifierRefusalText } from "./store.mjs";
@@ -263,7 +263,8 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     if (queued) entries.push({ ...entry, enqueuedAt: enqueuedAtOf(prevQueue, entry.pr, approval, now) });
     else holds.push({ ...entry, code });
   }
-  return { v: 2, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: fifo(entries), holds, recent: recentRemovals(engine.state, now) };
+  const dayMerged = engine.state.events.since(now - LOCAL_DAY_MS, ["merged"]).map((e) => Date.parse(e.at)).filter(Number.isFinite);
+  return { v: 2, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: fifo(entries), holds, recent: recentRemovals(engine.state, now), dayMerged };
 }
 
 // When a PR joined the queue: the time it had in the previous record while it stays queued; a PR new to a v2 record
