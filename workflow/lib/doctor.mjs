@@ -30,7 +30,8 @@ import { FORBIDDEN, MANDATED, promptCommandDrift } from "./named-commands.mjs";
 import { rolePrompt } from "./engine/launcher.mjs";
 import { BYPASS_MODES, providerFor } from "./providers/index.mjs";
 import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
-import { preflight, providerCapabilitiesCheck } from "./preflight.mjs";
+import { quiesced } from "./engine/quiesce.mjs";
+import { hotUpdateNote, preflight, providerCapabilitiesCheck } from "./preflight.mjs";
 import { ignore } from "../../shared/ignore.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
 
@@ -129,7 +130,7 @@ export function skillPermissionCheck(provider, names, find, allow) {
 }
 
 // Skills of one provider: every unit present in some scope, stamped with this CLI's kit contract (compat in devversion.mjs), and bound to this provider.
-export function evaluateSkills(provider, scopes, version, required, commit = null, contract = null) {
+export function evaluateSkills(provider, scopes, version, required, commit = null, contract = null, quiet = null) {
   const isConflict = (u) => Boolean(u.conflict || (Array.isArray(u.providers) && u.providers.length > 0 && !u.providers.includes(provider)));
   const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
   const owned = present.filter((u) => !isConflict(u));
@@ -138,7 +139,12 @@ export function evaluateSkills(provider, scopes, version, required, commit = nul
   const drift = present.filter((u) => compat(u, { version, commit, contract }) === "contract");
   if (drift.length) {
     const scope = drift[0].scope;
-    return check(`skills.${provider}`, false, `${drift.length} installed unit(s) built for ${drift[0].version}, CLI is ${version}`, `apm-flow skills update --provider ${provider} --scope ${scope}`);
+    const base = `${drift.length} installed unit(s) built for ${drift[0].version}, CLI is ${version}`;
+    const detail = quiet ? `${hotUpdateNote(quiet)}; ${base}` : base;
+    const fix = quiet
+      ? "wait for the hot update to finish (about a minute), then run apm-flow doctor --offline again"
+      : `apm-flow skills update --provider ${provider} --scope ${scope}`;
+    return check(`skills.${provider}`, false, detail, fix);
   }
   const conflicts = present.filter((u) => isConflict(u));
   if (conflicts.length) {
@@ -314,6 +320,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   }
 
   // Providers in use: every participating provider (required) and any other provider with this kit installed.
+  const quiet = quiesced(dir || stateDir(root), now);
   const participating = allParticipatingProviders(config);
   for (const name of [...new Set([...participating, ...Object.keys(PROVIDERS), ...Object.keys(config.providers)])]) {
     const required = participating.includes(name);
@@ -324,7 +331,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
       if (required) add(check(`skills.${name}`, false, e.message, `set providers.${name}.skillsDir in your local profile (apm-flow profile set)`));
       continue;
     }
-    const r = evaluateSkills(name, scopes, VERSION, required, COMMIT, CONTRACT);
+    const r = evaluateSkills(name, scopes, VERSION, required, COMMIT, CONTRACT, quiet);
     if (!r) continue;
     add(r);
     const cmd = resolveProvider(config, name).command[0];
