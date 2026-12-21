@@ -35,7 +35,7 @@ export function snapshotQuery({ withType = true } = {}) {
         closingIssuesReferences(first:10){nodes{number}}
         labels(first:50){nodes{name}}
         comments(last:${COMMENTS}){${COMMENT}}
-        reviews(last:${REVIEWS}){totalCount nodes{state submittedAt body ${AUTHOR} commit{oid} comments(last:${REVIEW_COMMENTS}){${COMMENT}}}}
+        reviews(last:${REVIEWS}){totalCount nodes{id databaseId state submittedAt body ${AUTHOR} commit{oid} comments(last:${REVIEW_COMMENTS}){${COMMENT}}}}
         commits(last:1){nodes{commit{committedDate statusCheckRollup{state contexts(last:50){nodes{__typename ... on CheckRun{name status conclusion databaseId completedAt} ... on StatusContext{context state createdAt}}}}}}}}
     }
   }
@@ -74,7 +74,7 @@ export function normalizePr(n) {
     closes: (n.closingIssuesReferences?.nodes || []).map((c) => c.number),
     comments: (n.comments?.nodes || []).map((c) => item(c)).sort(byAt),
     reviewItems: [
-      ...reviews.map((r) => ({ ...item(r, r.submittedAt), approved: r.state === "APPROVED", changes: r.state === "CHANGES_REQUESTED", commit: r.commit?.oid ?? null })),
+      ...reviews.map((r) => ({ ...item(r, r.submittedAt), approved: r.state === "APPROVED", changes: r.state === "CHANGES_REQUESTED", commit: r.commit?.oid ?? null, ...(r.databaseId != null ? { reviewId: String(r.databaseId) } : r.id != null ? { reviewId: String(r.id) } : {}) })),
       ...inline,
     ].sort(byAt),
     headAt: headCommit?.committedDate ?? null,
