@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-101 views, 298 sites.
+101 views, 299 sites.
 
 ## Board
 
@@ -155,6 +155,7 @@ Component `MergeQueuePanel` in `client/MergeQueuePanel.tsx`.
 
 | Name | Kind |
 |---|---|
+| Merge queue › Retry | control |
 
 ## For you
 

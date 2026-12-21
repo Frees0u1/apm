@@ -8,7 +8,7 @@ import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
-  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -205,6 +205,26 @@ test("apm server: runsPage reads the next page of the window through engine runs
   const page = await createApm(f.deps).runsPage("acme/widgets", "f49");
   assert.deepEqual([page.runs.map((r) => r.run), page.more, page.cursor], [["f50"], 3, "f50"]);
   await assert.rejects(createApm(f.deps).runsPage("evil/repo", "f49"), /not one of/);
+});
+
+test("apm server: mergeQueue reads engine merge-queue alone while the full panel read is held (#1301)", async () => {
+  const held = new Promise<string>(() => {});
+  const f = fakes();
+  const inner = f.deps.cli;
+  const calls: string[] = [];
+  const apm = createApm({ ...f.deps, cli: (checkout, args) => { calls.push(args.join(" ")); return args[1] === "panel" ? held : inner(checkout, args); } });
+  void apm.read("acme/widgets");
+  const queue = { v: 2, at: null, snapshotAt: null, paused: null, prs: [{ pr: 7, stage: "next", why: "x", head: "abc", approvedHead: "abc", needsYou: false, position: 1 }], holds: [], merged: [] };
+  f.outputs["engine merge-queue --json"] = queue;
+  const got = await apm.mergeQueue("acme/widgets");
+  assert.deepEqual(got.mergeQueue?.prs.map((e) => e.pr), [7]);
+  assert.deepEqual(calls, ["engine panel --json", "engine merge-queue --json"]);
+  // JSON null is no record; a body the schema refuses and an unknown repository reject, the section shows the error.
+  f.outputs["engine merge-queue --json"] = null;
+  assert.deepEqual(await apm.mergeQueue("acme/widgets"), { mergeQueue: null });
+  f.outputs["engine merge-queue --json"] = { prs: "nope" };
+  await assert.rejects(apm.mergeQueue("acme/widgets"));
+  await assert.rejects(apm.mergeQueue("evil/repo"), /not one of/);
 });
 
 const LINE_RANGE = { from: "2026-12-10", to: "2026-12-18" };
@@ -515,6 +535,19 @@ test("merge queue panel: tail first, head last, merges newest first", () => {
   assert.deepEqual(rows.merged.map((m) => m.pr), [12, 11], "only the 2 newest merges show");
   assert.equal(mergePanelRows(queue([])).head, null);
   assert.deepEqual(mergePanelRows(queue([], { merged: [{ pr: 9, at: iso(0) }] })).merged.map((m) => m.pr), [9], "an empty queue still lists its merge");
+});
+
+test("merge queue panel: a queued row that left because its PR merged goes at once, other leaving rows fade (#1301)", () => {
+  // Read 1 queued 5 and 6 and 7; read 2 has 5 under merged and 7 gone (closed): the presence list marks both as leaving.
+  const shown = [
+    { key: "6", leaving: false, item: { pr: 6 } },
+    { key: "7", leaving: true, item: { pr: 7 } },
+    { key: "5", leaving: true, item: { pr: 5 } },
+  ];
+  const { rows, dropped } = queuedRowsShown(shown, mergePanelRows(queue([entry({ pr: 6, position: 1 })], { merged: [{ pr: 5, at: iso(1000) }] })).merged);
+  assert.deepEqual(dropped, ["5"], "the merged PR is released from the presence list");
+  assert.deepEqual(rows.map((r) => r.key), ["6", "7"], "the merged PR is not a queued row; a closed PR still fades out");
+  assert.deepEqual(queuedRowsShown(shown, []).dropped, [], "without a merge nothing is dropped");
 });
 
 test("merge queue: a row's accessible name holds title, position, stage, step, clears and badges", () => {

@@ -12,7 +12,7 @@ import { ignore } from "../shared/ignore.mjs";
 import type { LineChanged, SidebarSummary } from "../shared/contracts.ts";
 import type { createLineReader } from "./line.ts";
 import { lineAtSchema, lineBriefSchema, lineEventsSchema } from "../shared/agents-line.ts";
-import { changeErrors, configViewSchema, handbackCheckSchema, inboxItems, panelSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
+import { changeErrors, configViewSchema, handbackCheckSchema, inboxItems, mergeQueueSchema, panelSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -348,6 +348,9 @@ export function createApm(deps: ApmDeps) {
     },
     explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
     runsPage: async (repo: string, before: string) => runsPageSchema.parse((await readOnly(repo, ["engine", "runs", "--all", "--since", "24h", "--before", before, "--limit", String(RUNS_PAGE), "--json", "--rows"])).json),
+    // The Merge Queue alone, from the local record (`engine merge-queue --json`): it never waits for the full panel read. JSON
+    // `null` is no record; a failed CLI run or a body that does not parse rejects, so the section shows an error and Retry.
+    mergeQueue: async (repo: string) => ({ mergeQueue: mergeQueueSchema.nullable().parse((await readOnly(repo, ["engine", "merge-queue", "--json"])).json) }),
     watchLine,
     lineTicked: (repo: string) => { for (const fn of lineListeners.get(repo) ?? []) fn(); },
     lineAt: async (repo: string, at: string) => { await deps.checkRepo(repo); return lineAtSchema.parse(await deps.line.lineAt(repo, at)); },
