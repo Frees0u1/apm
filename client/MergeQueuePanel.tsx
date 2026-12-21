@@ -155,13 +155,23 @@ function Queue({ repo, queue, hook }: { repo: string; queue: MergeQueue; hook: s
 // panel's cadence; the For you refresh controls invalidate MERGE_QUEUE_KEY.
 export const MERGE_QUEUE_KEY = ["apm", "merge-queue"] as const;
 const QUEUE_REFRESH_MS = 10_000;
+// The panel's own queue read, shared with the For you list: both render from the same record, so the handoff of a PR
+// from the transitional section to the Merge queue never shows it twice or loses it in between.
+export function useMergeQueue(repo: string | null | undefined) {
+  const readQueue = useRpc(mergeQueueGet);
+  return useQuery({
+    queryKey: [...MERGE_QUEUE_KEY, repo ?? ""],
+    queryFn: () => readQueue({ repo: repo! }),
+    enabled: !!repo,
+    refetchInterval: QUEUE_REFRESH_MS,
+  });
+}
 // Loading and a failed read show; only a successful read without a record leaves the section out.
 export function MergeQueuePanel({ repo }: { repo: string }) {
   const { c } = useUi();
   const readHook = useRpc(webhookStatus);
   const hookQuery = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => readHook({}), refetchInterval: 30_000 });
-  const readQueue = useRpc(mergeQueueGet);
-  const q = useQuery({ queryKey: [...MERGE_QUEUE_KEY, repo], queryFn: () => readQueue({ repo }), refetchInterval: QUEUE_REFRESH_MS });
+  const q = useMergeQueue(repo);
   if (!q.data && q.error) {
     return (
       <View style={{ gap: space[2] }}>
