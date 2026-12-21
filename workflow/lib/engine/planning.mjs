@@ -42,9 +42,10 @@ export function waitingIssues(engine, runsList = listRuns(engineState(engine))) 
     }
   }
   const runStates = new Map(runsList.map((r) => [r.run, r.state]));
+  const runSuspended = new Map(runsList.map((r) => [r.run, Boolean(r.userWaitSuspended)]));
   for (const b of listBindings(engineState(engine))) {
-    if (bindingWaits(b, (run) => runStates.get(run) ?? null) && !out.has(b.issue)) {
-      out.set(b.issue, b.stall ? "implementer stalled" : "implementer waiting");
+    if (bindingWaits(b, (run) => runStates.get(run) ?? null, (run) => runSuspended.get(run) ?? false) && !out.has(b.issue)) {
+      out.set(b.issue, b.stall ? "implementer stalled" : b.userWaitSuspended ? "implementer suspended (user wait)" : "implementer waiting");
     }
   }
   return out;

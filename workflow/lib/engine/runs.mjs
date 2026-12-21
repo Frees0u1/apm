@@ -164,9 +164,10 @@ export function isPermissionWaiting(r) {
   return typeof r.note === "string" && r.note.startsWith("permission:");
 }
 
-// A run holds a role capacity slot when it is active and not in a plain wait. A live run waiting on a permission answer
-// keeps its slot; other `waiting` runs and quota-suspended runs take no slot until they run again.
-export const holdsSlot = (r) => isActive(r) && (r.state !== "waiting" || isPermissionWaiting(r));
+// A run holds a role capacity slot when it is active and not in a plain wait or user-wait suspension. A live run
+// waiting on a permission answer keeps its slot until Non-blocking mode suspends it; other `waiting` runs and
+// quota-suspended runs take no slot until they run again.
+export const holdsSlot = (r) => isActive(r) && !r.userWaitSuspended && (r.state !== "waiting" || isPermissionWaiting(r));
 
 // Runs per role in the active queue, the capacity count admit() uses (see holdsSlot).
 export function activeByRole(runs) {

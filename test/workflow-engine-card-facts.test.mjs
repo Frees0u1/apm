@@ -63,7 +63,7 @@ test("cardFacts: open items only, agent window and verifier rows, compact fields
   assert.equal(facts.at, snap.at);
   assert.deepEqual(facts.runs.map((r) => r.run).sort(), ["a1", "v1"]);
   const row = facts.runs.find((r) => r.run === "a1");
-  assert.deepEqual(Object.keys(row).sort(), ["attempt", "backend", "note", "phase", "provider", "reconciliation", "ref", "result", "role", "routed", "run", "state", "suspension", "targetHead", "times", "v", "wait"]);
+  assert.deepEqual(Object.keys(row).sort(), ["attempt", "backend", "note", "phase", "provider", "reconciliation", "ref", "result", "role", "routed", "run", "state", "suspension", "targetHead", "times", "userWaitSuspended", "v", "wait"]);
   assert.deepEqual(row.backend, { agentId: "agent-1" });
   assert.deepEqual(Object.keys(row.times).sort(), ["admitted", "started", "starting", "updated"]);
   assert.equal(row.model, undefined);

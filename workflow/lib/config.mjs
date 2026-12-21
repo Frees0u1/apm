@@ -62,7 +62,7 @@ const DEFAULTS = {
   report: { language: "en" },
   verifierMemory: ".github/apm/verifier-memory.md",
   board: { unblockTo: "Ready", verdictPattern: "verdict|review", blockedTemplate: "" },
-  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxOpenIssues: null, capacity: { implementer: 5 }, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] } },
+  dispatch: { provider: "claude", providers: [], roles: {}, permissionMode: "accept-edits", maxOpenIssues: null, capacity: { implementer: 5 }, backlog: { enabled: true, quotaPercent: 70, maxPerRun: null, exclude: [] }, nonBlocking: { enabled: false, waitMinutes: 15 } },
   balancer: { enabled: false, loadWeight: 10, unknownHeadroom: 50 },
   quota: { enabled: false, pausePercent: 90, startWorkPercent: null, weeklyAskPercent: 98, providers: {} },
   // apm-flow stats: model id -> USD per million tokens, over the built-in Claude list (workflow/lib/stats.mjs).
@@ -111,6 +111,7 @@ export function validateConfig(raw) {
   const c = { ...DEFAULTS, ...raw };
   for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "intake", "stats", "balancer"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
+  c.dispatch.nonBlocking = { ...DEFAULTS.dispatch.nonBlocking, ...(isObj(raw.dispatch?.nonBlocking) ? raw.dispatch.nonBlocking : {}) };
   c.dispatch.roles = isObj(raw.dispatch?.roles) ? { ...raw.dispatch.roles } : {};
   c.dispatch.capacity = { ...DEFAULTS.dispatch.capacity, ...(isObj(raw.dispatch?.capacity) ? raw.dispatch.capacity : {}) };
   c.quota.providers = isObj(raw.quota?.providers) ? { ...raw.quota.providers } : {};
@@ -167,6 +168,9 @@ export function validateConfig(raw) {
   if (b.maxPerRun !== null && (!Number.isInteger(b.maxPerRun) || b.maxPerRun < 1)) errors.push("dispatch.backlog.maxPerRun: a whole number of at least 1, or null for the cap");
   if (!strList(b.exclude)) errors.push("dispatch.backlog.exclude: a list of label names");
   else if (Array.isArray(c.labels)) for (const x of b.exclude.filter((x) => !c.labels.some((l) => l?.name === x))) errors.push(`dispatch.backlog.exclude: "${x}" is not in labels; list the repository's own labels there with group custom or area`);
+  const nb = c.dispatch.nonBlocking;
+  if (typeof nb.enabled !== "boolean") errors.push("dispatch.nonBlocking.enabled: true or false");
+  if (!Number.isInteger(nb.waitMinutes) || nb.waitMinutes < 1 || nb.waitMinutes > 300) errors.push("dispatch.nonBlocking.waitMinutes: a whole number from 1 to 300");
   const knownTarget = (t) => {
     if (typeof t !== "string" || !t) return false;
     const i = t.indexOf(":");

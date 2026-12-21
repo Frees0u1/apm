@@ -19,6 +19,7 @@ import { globalNpmRoot, kitReadPaths, readableDirs } from "../skills.mjs";
 import { npmScriptsContext } from "./npm-scripts.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
+import { hasFreeRoleSlot } from "./non-blocking.mjs";
 import { editBinding, listBindings, readBinding } from "./implementers.mjs";
 import { stateFromAgent } from "./backend.mjs";
 import { enqueue, permissionKey } from "./signals.mjs";
@@ -293,12 +294,40 @@ export async function brokerRequests(engine, r, agent, backend) {
   for (const q of requests) {
     const curRun = readRun(engineState(engine), r.run) ?? r;
     const prior = curRun.permissions?.[q.id];
+    // A queued pendingResume is waiting for a free role slot: never let brokerRequests re-decide or deliver it
+    // (even if an `always` grant was just written).
+    if (prior === "queued" || curRun.userWaitSuspended?.pendingResume?.requestId === q.id) {
+      left++;
+      continue;
+    }
     // Older brokers sent a bare allow for a question. Paseo can still list it on the next turn.
     if (prior === "approve" && reportQuestion(r, q)) staleApprovals.add(q.id);
     if (prior === "pending" || staleApprovals.has(q.id)) {
       // Decided again every tick: a grant added since, or a newer broker, may settle it without the maintainer.
       const again = decideFor(engine, r, q, { worktree: r.cwd ?? null, repo: engine.config?.root ?? null });
       if (again.response) {
+        if (curRun.userWaitSuspended && !hasFreeRoleSlot(listRuns(engineState(engine)), r.role, engine.config)) {
+          updateRun(engineState(engine), r.run, (cur) => {
+            const { [q.id]: _a, ...asks } = cur.asks || {};
+            return {
+              permissions: { ...(cur.permissions || {}), [q.id]: "queued" },
+              asks,
+              userWaitSuspended: {
+                ...(cur.userWaitSuspended || {}),
+                pendingResume: {
+                  requestId: q.id,
+                  answer: again.decision === "deny" ? "deny" : "once",
+                  decision: again.decision,
+                  response: again.response,
+                  by: "broker",
+                  at: new Date(engine.now()).toISOString(),
+                },
+              },
+            };
+          }, engine.now());
+          left++;
+          continue;
+        }
         try {
           await backend.respondToPermission(r.backend, q.id, again.response);
           decided[q.id] = again.decision;
@@ -339,7 +368,7 @@ export async function brokerRequests(engine, r, agent, backend) {
     }
   }
   // Without a request list (a backend that only counts them) nothing is known to be gone.
-  const gone = (perms) => (listed ? Object.keys(perms || {}).filter((id) => perms[id] === "pending" && !ids.has(id)) : []);
+  const gone = (perms) => (listed ? Object.keys(perms || {}).filter((id) => (perms[id] === "pending" || perms[id] === "queued") && !ids.has(id)) : []);
   // A pending request the agent no longer lists was answered in Paseo itself (or its turn was cancelled).
   for (const id of gone(r.permissions)) engineState(engine).events.append({ kind: "permission.resolved", run: r.run, request: id, subject: r.asks?.[id]?.subject ?? null, waitMs: waitMsOf(r.asks?.[id], engine.now()), resolution: "paseo" }, engine.now());
   if (Object.keys(decided).length || Object.keys(backfill).length || gone(r.permissions).length) {
@@ -357,11 +386,17 @@ export async function brokerRequests(engine, r, agent, backend) {
         if (permissions[id] !== "pending") continue;
         asks[id] = { ...(asks[id] || {}), ...bf, at: asks[id]?.at ?? bf.at, ...(asks[id]?.deliveryError ? { deliveryError: asks[id].deliveryError } : {}) };
       }
+      let clearSuspension = false;
       for (const id of gone(permissions)) {
+        if (cur.userWaitSuspended?.pendingResume?.requestId === id) clearSuspension = true;
         delete permissions[id];
         delete asks[id];
       }
-      return { permissions, asks };
+      const patch = { permissions, asks };
+      if (clearSuspension || (cur.userWaitSuspended && !Object.values(permissions).some((v) => v === "pending" || v === "queued"))) {
+        patch.userWaitSuspended = null;
+      }
+      return patch;
     }, engine.now());
   }
   return listed?.length ? left : agent?.pendingPermissions ?? 0;
@@ -634,6 +669,30 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
       }
       const cleaned = validateQuestionAnswers(ask, answers);
       const response = buildQuestionResponse(ask, cleaned);
+      const suspended = Boolean(r.userWaitSuspended);
+      if (suspended && !hasFreeRoleSlot(listRuns(engineState(engine)), r.role, engine.config)) {
+        updateRun(engineState(engine), run, (cur) => {
+          const { [requestId]: _answered, ...asks } = cur.asks || {};
+          return {
+            permissions: { ...(cur.permissions || {}), [requestId]: "queued" },
+            asks,
+            userWaitSuspended: {
+              ...(cur.userWaitSuspended || {}),
+              pendingResume: {
+                requestId,
+                answer: "answer",
+                decision: "approve",
+                response,
+                answers: cleaned,
+                by,
+                at: new Date(engine.now()).toISOString(),
+              },
+            },
+          };
+        }, engine.now());
+        engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer: "answer", answers: cleaned, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: "maintainer:answer", queued: true }, engine.now());
+        return { run, request: requestId, answer: "answer", answers: cleaned, grant: null, queued: true };
+      }
       try {
         await backend.respondToPermission(r.backend, requestId, response);
       } catch (e) {
@@ -646,7 +705,7 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
       }
       updateRun(engineState(engine), run, (cur) => {
         const { [requestId]: _answered, ...asks } = cur.asks || {};
-        return { permissions: { ...(cur.permissions || {}), [requestId]: "approve" }, asks };
+        return { permissions: { ...(cur.permissions || {}), [requestId]: "approve" }, asks, ...(cur.userWaitSuspended ? { userWaitSuspended: null } : {}) };
       }, engine.now());
       engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer: "answer", answers: cleaned, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: "maintainer:answer" }, engine.now());
       return { run, request: requestId, answer: "answer", answers: cleaned, grant: null };
@@ -657,11 +716,37 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
     // A script-like command has no pattern (patternFor returns null): "always" is answered once and no grant is written.
     const grant = answer === "always" && ask?.pattern !== null ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
     const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason }) } : { behavior: "allow" };
+    const decision = answer === "deny" ? "deny" : "approve";
+    const suspended = Boolean(r.userWaitSuspended);
+    if (suspended && !hasFreeRoleSlot(listRuns(engineState(engine)), r.role, engine.config)) {
+      updateRun(engineState(engine), run, (cur) => {
+        const { [requestId]: _answered, ...asks } = cur.asks || {};
+        return {
+          permissions: { ...(cur.permissions || {}), [requestId]: "queued" },
+          asks,
+          userWaitSuspended: {
+            ...(cur.userWaitSuspended || {}),
+            pendingResume: {
+              requestId,
+              answer,
+              decision,
+              response,
+              by,
+              at: new Date(engine.now()).toISOString(),
+              ...(reason ? { reason } : {}),
+              ...(grant ? { grant: grant.id } : {}),
+            },
+          },
+        };
+      }, engine.now());
+      engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `${resolutionBy}:${answer}`, queued: true, ...(reason ? { reason } : {}), ...(grant ? { grant: grant.id } : {}) }, engine.now());
+      return { run, request: requestId, answer, grant, queued: true };
+    }
     await backend.respondToPermission(r.backend, requestId, response);
     // Merged inside the run's mutex: a broker tick writing other requests meanwhile keeps them, and this answer.
     updateRun(engineState(engine), run, (cur) => {
       const { [requestId]: _answered, ...asks } = cur.asks || {};
-      return { permissions: { ...(cur.permissions || {}), [requestId]: answer === "deny" ? "deny" : "approve" }, asks };
+      return { permissions: { ...(cur.permissions || {}), [requestId]: decision }, asks, ...(cur.userWaitSuspended ? { userWaitSuspended: null } : {}) };
     }, engine.now());
     engineState(engine).events.append({ kind: "permission.answer", run, request: requestId, answer, by, subject: ask?.subject ?? null, waitMs: waitMsOf(ask, engine.now()), resolution: `${resolutionBy}:${answer}`, ...(reason ? { reason } : {}), ...(grant ? { grant: grant.id } : {}) }, engine.now());
     return { run, request: requestId, answer, grant };
