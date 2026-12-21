@@ -615,11 +615,12 @@ test("state/withCache: an update that throws or writes nothing still refreshes t
 });
 
 test("state/withCache: a prune inside the scope drops the cache, so a removed run is not listed", () => {
+  const now = Date.now();
   const { state: s } = countingState();
-  s.runs.create({ ...newRun({ issue: 1, role: "planner", run: "old" }, T0), state: "recorded", routed: { at: "x" } });
+  s.runs.create({ ...newRun({ issue: 1, role: "planner", run: "old" }, now), state: "recorded", routed: { at: "x" } });
   s.runs.withCache(() => {
     assert.equal(s.runs.list().length, 1);
-    s.prune({ keepDays: 1, at: T0 + 10 * 86400000 });
+    s.prune({ keepDays: 1, at: now + 10 * 86400000 });
     assert.equal(s.runs.list().length, 0);
   });
 });
