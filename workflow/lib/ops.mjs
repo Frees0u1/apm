@@ -1,6 +1,6 @@
 // Repository operations behind the CLI: label sync/check, audit, native Status, pool, PR state.
 import { checkIssues, describeStep, labelDrift, planSync } from "./labels.mjs";
-import { branchFor, issueFromBranch, marker, queueOrder, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
+import { backlogTypeExclusions, branchFor, issueFromBranch, marker, queueOrder, typeProblem, typeReasonText, typeRemedy, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
 import { backlogOf } from "./status.mjs";
 import { syncVerdict } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
@@ -53,7 +53,7 @@ export function labelsCheck(config, gh) {
         pr: Boolean(i.pull_request),
         issue: i.pull_request ? (issueOfPr.get(i.number) ?? null) : null,
         labels,
-        type: i.type?.name ?? null,
+        type: i.type === undefined ? undefined : (i.type?.name ?? i.type ?? null),
         comments: blocked ? gh.issueItems(i.number) : [],
       };
     });
@@ -220,11 +220,14 @@ export function pool(config, gh, budget) {
   const working = issues.filter((i) => names(i).includes("Working")).length;
   const free = Math.max(0, cap - working);
   const notes = [`capacity: ${free} of ${cap} free (${working} Working)`];
+  const linkedForExcluded = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
+  const excluded = (config.issueTypes?.length ? backlogTypeExclusions(issues, { open, skip, linked: linkedForExcluded, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: typeof gh.labeler === "function" ? (n) => gh.labeler(n, "Backlog") : () => null }) : []);
+  for (const e of excluded) notes.push(`Backlog excluded: #${e.issue.number} (${e.priority}): ${typeReasonText({ reason: e.reason, type: e.type }, config.issueTypes)}; ${e.remedy}`);
   const room = Math.min(config.dispatch.backlog.maxPerRun ?? cap, free - ready);
   if (!budget.ok) notes.push(`Backlog: not used, ${budget.note}`);
   else if (room <= 0) notes.push(`Backlog: not used, no capacity left after Ready (${budget.note})`);
   else {
-    const linked = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
+    const linked = linkedForExcluded;
     const found = backlogOf(config, gh, issues, linked).slice(0, room);
     notes.push(`Backlog: up to ${room}, ${budget.note}${found.length ? "" : "; no eligible issue"}`);
     for (const c of found) picks.push(`#${c.issue.number} (from Backlog${c.plan ? ", plan and split first" : ""}, rank ${c.rank}: ${c.why}) ${c.issue.title}${sizeMark(c.issue, config.labels)}`);
@@ -235,9 +238,15 @@ export function pool(config, gh, budget) {
 // Backlog to Ready, for an issue that is a Backlog candidate now, with a one-line apm:promoted comment.
 export function promote(config, gh, n, prefix = "") {
   const linked = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
-  const all = backlogOf(config, gh, gh.openIssues(), linked);
+  const openIssues = gh.openIssues();
+  const all = backlogOf(config, gh, openIssues, linked);
   const c = all.find((x) => x.issue.number === n);
-  if (!c) throw new Error(`#${n} is not a Backlog candidate (apm-flow pool lists them; it must be open in Backlog, not deferred, handled, excluded, waiting on an open issue or linked to a PR, typed when issueTypes is set, and opened or put in Backlog by a maintainer or the trusted bot)`);
+  if (!c) {
+    const target = openIssues.find((i) => i.number === n);
+    const problem = target && config.issueTypes?.length ? typeProblem(target, config.issueTypes) : null;
+    const typeNote = problem ? ` ${typeReasonText(problem, config.issueTypes)}; ${typeRemedy(config.issueTypes)}.` : "";
+    throw new Error(`#${n} is not a Backlog candidate (apm-flow pool lists them; it must be open in Backlog, not deferred, handled, excluded, waiting on an open issue or linked to a PR, typed when issueTypes is set, and opened or put in Backlog by a maintainer or the trusted bot).${typeNote}`);
+  }
   if (c.plan) throw new Error(`#${n} is the largest size: have a planner split it instead of promoting it`);
   gh.setState(n, STATES, "Ready"); // lifecycle: cli-promote
   gh.comment(n, `${marker("promoted")}\n${prefix}Picked from Backlog with capacity free; rank ${c.rank} of ${all.length}: ${c.why}.`);
