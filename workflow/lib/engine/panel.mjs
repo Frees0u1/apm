@@ -166,7 +166,7 @@ function providers(config, dir, runs, pauses, now) {
       name,
       allowed: allowed.includes(name),
       targets: mine,
-      running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref })),
+      running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref, provider: r.provider ?? null })),
       pause,
       quota: report ? {
         error: report.error ? String(report.error) : null,

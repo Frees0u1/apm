@@ -13,7 +13,7 @@
 // has no usage source for (CodeBuddy, OpenCode, Muse), or a failed fetch (status error, or no measured window) counts as unknown:
 // available, and never clears a quota pause.
 import { ignore } from "../../../shared/ignore.mjs";
-import { PROVIDERS, parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
+import { PROVIDERS, normalizeTargets, parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
 import { requeueStoppedRuns } from "./control.mjs";
 import { paseoProviderId } from "./models.mjs";
@@ -145,8 +145,9 @@ export function usageProviderStatus(config, usage, now = Date.now()) {
   };
 }
 
-// Every provider the active profile uses, for any role.
-export const profileProviders = (config) => [...new Set(DISPATCH_ROLES.flatMap((r) => roleProviders(config, r)))];
+// Every provider target the active profile uses, for any role. Normalized like `allParticipatingTargets`: a bare
+// base is redundant next to the same base's pools, so quota pauses track per pool.
+export const profileProviders = (config) => normalizeTargets(DISPATCH_ROLES.flatMap((r) => roleProviders(config, r)));
 
 // The targets `apm-flow pause` arms for automatic resume besides the usage windows: recorded rejections still in
 // force, suspended runs' pools and the engine's own quota pauses of providers.

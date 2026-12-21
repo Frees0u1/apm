@@ -141,7 +141,7 @@ export const usageSampleSchema = z.object({ at: z.number(), usedPercent: z.numbe
 // pool: the agy pool the window bills to (null when none); blocked: the quota gate treats it as unusable. Both optional for an older engine.
 const windowSchema = z.object({ id: z.string().nullish(), name: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable(), pool: z.string().nullish(), blocked: z.boolean().nullish(), history: z.array(usageSampleSchema).optional() });
 export const providerSchema = z.object({
-  name: z.string(), allowed: z.boolean(), running: z.array(z.object({ run: z.string(), role: z.string(), ref })),
+  name: z.string(), allowed: z.boolean(), running: z.array(z.object({ run: z.string(), role: z.string(), ref, provider: z.string().nullable().optional() })),
   targets: z.array(z.string()).optional(),
   pause: runtimeEntrySchema.nullable(), quota: z.object({
     error: z.string().nullable(), windows: z.array(windowSchema), plan: z.string().nullish(),
@@ -174,6 +174,10 @@ export function providerTiles(
     const pools = new Set(targets?.length
       ? targets.map((target) => target === provider.name ? "" : target.slice(prefix.length))
       : quota?.windows.map((w) => w.pool ?? ""));
+    // A bare base tile is redundant next to the same base's pool tiles (the engine normalizes its own `targets`
+    // the same way, but an older engine can still send the mix): the pools already track the base separately.
+    // A bare-only profile keeps its single tile, and a pool tile inherits a base-wide pause below.
+    if (targets?.length && pools.has("") && [...pools].some((p) => p !== "")) pools.delete("");
     if (!pools.size) pools.add("");
     if (targets?.length) {
       // Keep an exact Resume control for pools dropped by the profile.
@@ -201,9 +205,12 @@ export function providerTiles(
         }
         tileQuota = { ...quota, windows };
       }
+      // Each tile shows its own pool's runs: an exact target match, plus runs with no recorded provider (older
+      // engines) and bare-base runs, which bill the shared account behind every pool of the base.
+      const runs = provider.running.filter((r) => r.provider == null || r.provider === key || r.provider === provider.name);
       return {
         key,
-        block: { ...provider, pause, quota: tileQuota },
+        block: { ...provider, pause, quota: tileQuota, running: runs },
       };
     });
   });

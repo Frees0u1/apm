@@ -174,7 +174,7 @@ The For you tab opens with **Needs you** (open decisions, `ask` cards, permissio
 
 **Providers** sits below the Merge queue. The heading shows the active profile name and the tile count. Select the name to open **Profile** in **APM configuration** for that repository. If the repository has no active profile, the heading shows **No active profile**. The tiles still show targets from the effective configuration.
 
-Each selected dispatch target gets one tile, such as `claude` or `agy:gemini`. A selected pool shows the quota windows that the engine uses for that pool. This can include all measured provider windows if the quota group matches none. The panel also shows providers that still have live runs after the profile drops them.
+Each selected dispatch target gets one tile, such as `claude` or `agy:gemini`. A selected pool shows the quota windows that the engine uses for that pool. This can include all measured provider windows if the quota group matches none. When a provider has both a bare target and named pools (for example a default `agy` next to `agy:gemini`), only the pool tiles show: the pools already track the base's quota, pauses and runs separately, and each tile shows its own pool's live runs. The panel also shows providers that still have live runs after the profile drops them.
 
 Each tile shows the target name and the provider logo when available. If Paseo reports a subscription plan, the tile shows its name. Gauges show the quota and speed. A caption below the gauges gives the pause reason and recovery countdown when known. The tiles wrap on narrow screens.
 
