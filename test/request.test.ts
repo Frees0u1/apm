@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import {
-  answerJsonSchema, buildBody, canSendRequest, withEditedWords, changeLine, createLabels, draftPrompt, issueTypeOf, markerOf, paginate, parseAnswer, partitionRequests, patchLabels, quoteOriginal,
+  answerJsonSchema, buildBody, canSendRequest, checkLabels, withEditedWords, changeLine, createLabels, draftPrompt, issueTypeOf, markerOf, paginate, parseAnswer, partitionRequests, patchLabels, quoteOriginal, SINGLE_VALUE_GROUPS,
   requestChips, requestMarker, requestRowSchema, settingsSchema, stripMarkers, SUBMITTED_PAGE_SIZE, workflowSchema,
   base64Bytes, imageProblem, imageTypeOf, MAX_IMAGE_BYTES, submitRequest, withEditedImages, type RequestRow,
 } from "../shared/contracts.ts";
@@ -69,6 +69,31 @@ test("labels and type: create, patch, native type", () => {
   assert.equal(issueTypeOf(["Bug", "Feature"], "feature", "Bug"), "Feature");
   assert.equal(issueTypeOf(["Bug", "Feature"], "Chore", "Bug"), "Bug");
   assert.equal(issueTypeOf(["Bug", "Feature"], null, null), "Bug");
+});
+
+test("label check: conflicts in a single-value group, stale labels, and groups from config not names", () => {
+  assert.deepEqual(SINGLE_VALUE_GROUPS, ["priority"]);
+  const catalog = [
+    { name: "Priority:P1", group: "priority" as const, description: "" },
+    { name: "Priority:P2", group: "priority" as const, description: "" },
+    { name: "Area:Board", group: "area" as const, description: "" },
+    { name: "Size:S", group: "size" as const, description: "" },
+  ];
+  assert.deepEqual(checkLabels(["Priority:P1", "priority:p2", "Area:Board"], catalog), {
+    labels: ["Priority:P1", "Priority:P2", "Area:Board"],
+    stale: [],
+    conflicts: [{ group: "priority", labels: ["Priority:P1", "Priority:P2"] }],
+  });
+  assert.deepEqual(checkLabels(["Priority:P1", "Priority:P9", "Size:S"], catalog), {
+    labels: ["Priority:P1"], stale: ["Priority:P9", "Size:S"], conflicts: [],
+  }, "labels outside the suggested groups and labels no longer in the catalog are stale");
+  const renamed = [
+    { name: "Urgent", group: "priority" as const, description: "" },
+    { name: "Soon", group: "priority" as const, description: "" },
+  ];
+  assert.deepEqual(checkLabels(["Urgent", "Soon"], renamed).conflicts, [{ group: "priority", labels: ["Urgent", "Soon"] }], "the group comes from config, not the label name");
+  assert.deepEqual(checkLabels(["Area:Board"], catalog), { labels: ["Area:Board"], stale: [], conflicts: [] });
+  assert.deepEqual(checkLabels([], catalog), { labels: [], stale: [], conflicts: [] });
 });
 
 test("change line: what an update did", () => {
