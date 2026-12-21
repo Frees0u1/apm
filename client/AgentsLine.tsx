@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, handBacks, lanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, trackTicks, visitsNow,
+  bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, handBacks, lanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 import { Banner, Btn, IconButton, MONO, PickRow, Press, SettingInput, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
@@ -719,7 +719,7 @@ function RangeSheet(p: ReplayProps) {
   // other range, or when the sheet closes, drop the old draft and error so neither greets the next open.
   const onOpenChange = (open: boolean) => {
     // The field is uncontrolled: a new default value shows only with a new reset key.
-    setDraft(open && p.rangeKey.startsWith("issue:") ? p.rangeKey.slice(6) : "");
+    setDraft(taskLifeDraft(open ? p.rangeKey : null));
     setResetKey((n) => n + 1);
     setInvalid(false);
     p.onRangeOpen(open);

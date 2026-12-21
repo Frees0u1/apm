@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -367,6 +367,21 @@ test("a pending pick enters only on its key's fresh, successful events", () => {
   assert.equal(shouldEnterReplay("day", "day", true, true, false), false, "cached data still fetching");
   assert.equal(shouldEnterReplay("day", "day", false, false, false), false, "no data yet");
   assert.equal(shouldEnterReplay("day", "day", true, false, true), false, "a failed read never enters");
+});
+
+test("a pick arms the pending enter key and a manual move clears it", () => {
+  // Pick Task life for an issue with a slow read, then scrub, play Next, or press Now before the events
+  // arrive: each manual move clears the pending key, so the late response cannot jump the position.
+  assert.equal(pendingEnterKey({ kind: "pick", key: "issue:212" }), "issue:212");
+  assert.equal(pendingEnterKey({ kind: "clear" }), null);
+});
+
+test("the Task life draft resets on every sheet open and close", () => {
+  // Type invalid text on Last day, submit, close, and reopen on Last day: the draft is empty both times.
+  assert.equal(taskLifeDraft("day"), "");
+  assert.equal(taskLifeDraft(null), "");
+  assert.equal(taskLifeDraft("issue:212"), "212");
+  assert.equal(taskLifeDraft("issue:"), "");
 });
 
 test("validRangeKey gates the query without reading the clock", () => {

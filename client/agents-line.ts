@@ -80,6 +80,19 @@ export function shouldEnterReplay(enterKey: string | null, rangeKey: string, has
   return enterKey !== null && enterKey === rangeKey && hasData && !isFetching && !hasError;
 }
 
+// The pending auto-enter key after one replay action. A pick arms the picked key; a manual move
+// (scrub, play-next, return-to-live) or the guarded jump itself clears it, so a late response
+// never jumps away from a position the maintainer chose.
+export function pendingEnterKey(event: { kind: "pick"; key: string } | { kind: "clear" }): string | null {
+  return event.kind === "pick" ? event.key : null;
+}
+
+// The Task life field after the Range sheet opens or closes: the current issue number while open
+// on its issue range, else empty. The old draft and error never survive an open or a close.
+export function taskLifeDraft(openRangeKey: string | null): string {
+  return openRangeKey !== null && openRangeKey.startsWith("issue:") ? openRangeKey.slice(6) : "";
+}
+
 // A range key the sheet can commit without any RPC: a preset, or one issue's life. Pure, so the tab can
 // decide during render whether the query runs; the `since` time is still computed when the query runs.
 export function validRangeKey(key: string): boolean {

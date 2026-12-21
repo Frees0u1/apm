@@ -12,7 +12,7 @@ import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
-import { arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, shouldEnterReplay, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
+import { arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, pendingEnterKey, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, shouldEnterReplay, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
 
@@ -140,7 +140,7 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   // a cached response still fetching, or a failed read, does not enter.
   const [enterKey, setEnterKey] = useState<string | null>(null);
   if (shouldEnterReplay(enterKey, rangeKey, !!events.data, events.isFetching, !!events.error)) {
-    setEnterKey(null);
+    setEnterKey(pendingEnterKey({ kind: "clear" }));
     if (list.length) go(list[0].at);
   }
 
@@ -172,7 +172,7 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   const replay: ReplayProps = {
     range: rangeLabel(rangeKey), rangeKey, choices, rangeOpen, events: list, now, at: at ?? now, live: !replaying, playing, speed, notice: rangeMessage,
     // A manual move takes over from a pending auto-enter: only an untouched pick jumps to its first event.
-    onScrub: (t) => { setEnterKey(null); scrubbed.current = t !== at; go(t); },
+    onScrub: (t) => { setEnterKey(pendingEnterKey({ kind: "clear" })); scrubbed.current = t !== at; go(t); },
     onPlay: () => {
       if (playing) { setPlaying(false); return; }
       if (!list.length) return;
@@ -181,18 +181,18 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
     },
     onSpeed: () => { const s = nextSpeed(speed); writeSpeed(s); setSpeed(s); },
     onNext: () => {
-      setEnterKey(null);
+      setEnterKey(pendingEnterKey({ kind: "clear" }));
       const t = at === null ? list[0]?.at ?? null : nextEventAt(list, at);
       if (t !== null) go(t);
     },
-    onNow: () => { setEnterKey(null); goLive(); },
+    onNow: () => { setEnterKey(pendingEnterKey({ kind: "clear" })); goLive(); },
     onRangeOpen: setRangeOpen,
     onPick: (key) => {
       setRangeOpen(false);
       if (key === rangeKey) return;
       goLive();
       setRangeKey(key);
-      setEnterKey(key);
+      setEnterKey(pendingEnterKey({ kind: "pick", key }));
     },
   };
   const failed = frameError ?? line.error ?? events.error;
