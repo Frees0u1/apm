@@ -7,7 +7,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Text, View } from "react-native";
-import { ago, MERGE_STAGE, mergeBadges, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, mergeQueueGet, shortSha, webhookStatus, type MergeBadge, type MergeEntry, type MergeQueue } from "../shared/contracts";
+import { ago, MERGE_STAGE, mergeBadges, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, mergeQueueGet, queuedRowsShown, shortSha, webhookStatus, type MergeBadge, type MergeEntry, type MergeQueue } from "../shared/contracts";
 import { Group, Row, Title } from "./panel-kit";
 import { RunPresence } from "./run-ui";
 import { InlineError, msg, open, Press, Skeleton, TABULAR, useUi } from "./kit";
@@ -113,14 +113,12 @@ function Queue({ repo, queue, hook }: { repo: string; queue: MergeQueue; hook: s
   const q = usePresence(queued, (e) => String(e.pr), false, repo);
   const m = usePresence(merged, (x: Merged) => `${x.pr}-${x.sha ?? ""}`, false, repo);
   // A PR that left the queue because it merged is only under Recently merged: its queued row goes at once, without an exit fade.
-  const mergedPrs = new Set(merged.map((x) => x.pr));
-  const merging = q.shown.filter((e) => e.leaving && mergedPrs.has(e.item.pr)).map((e) => e.key);
-  const mergingKeys = merging.join("\0");
+  const { rows: queuedRows, dropped } = queuedRowsShown(q.shown, merged);
+  const droppedKeys = dropped.join("\0");
   const { gone } = q;
   useEffect(() => {
-    if (mergingKeys) for (const key of mergingKeys.split("\0")) gone(key);
-  }, [mergingKeys, gone]);
-  const queuedRows = q.shown.filter((e) => !merging.includes(e.key));
+    if (droppedKeys) for (const key of droppedKeys.split("\0")) gone(key);
+  }, [droppedKeys, gone]);
   const header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
   return (
     <View style={{ gap: space[2] }}>

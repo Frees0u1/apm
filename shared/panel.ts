@@ -608,6 +608,14 @@ export function mergePanelRows(q: Pick<MergeQueue, "prs" | "merged"> | null | un
   const merged = [...(q?.merged ?? [])].sort((a, b) => (Number.isFinite(time(b)) ? time(b) : -Infinity) - (Number.isFinite(time(a)) ? time(a) : -Infinity));
   return { queued: [...order].reverse(), head: order[0]?.pr ?? null, merged: merged.slice(0, MERGED_SHOWN) };
 }
+// The queued rows that show while the list animates. A row that is leaving because its PR merged (it is now under Recently
+// merged) goes at once, so the PR is never in both groups, even for the length of an exit fade. `leaving` rows of PRs that
+// did not merge still fade out. `dropped` holds the keys to release from the presence list.
+export function queuedRowsShown<T extends { key: string; leaving: boolean; item: { pr: number } }>(shown: T[], merged: { pr: number }[]): { rows: T[]; dropped: string[] } {
+  const mergedPrs = new Set(merged.map((m) => m.pr));
+  const dropped = shown.filter((e) => e.leaving && mergedPrs.has(e.item.pr)).map((e) => e.key);
+  return { rows: shown.filter((e) => !dropped.includes(e.key)), dropped };
+}
 export const refText = (r: z.infer<typeof ref> | undefined, role?: string) =>
   r?.pr && role !== "implementer" ? `PR #${r.pr}` : r?.issue ? `#${r.issue}` : r?.pr ? `PR #${r.pr}` : role ?? "";
 // "<ref> <role>", or the role alone when the run has no issue or PR (refText would repeat it).

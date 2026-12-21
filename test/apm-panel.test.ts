@@ -8,7 +8,7 @@ import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
-  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -535,6 +535,19 @@ test("merge queue panel: tail first, head last, merges newest first", () => {
   assert.deepEqual(rows.merged.map((m) => m.pr), [12, 11], "only the 2 newest merges show");
   assert.equal(mergePanelRows(queue([])).head, null);
   assert.deepEqual(mergePanelRows(queue([], { merged: [{ pr: 9, at: iso(0) }] })).merged.map((m) => m.pr), [9], "an empty queue still lists its merge");
+});
+
+test("merge queue panel: a queued row that left because its PR merged goes at once, other leaving rows fade (#1301)", () => {
+  // Read 1 queued 5 and 6 and 7; read 2 has 5 under merged and 7 gone (closed): the presence list marks both as leaving.
+  const shown = [
+    { key: "6", leaving: false, item: { pr: 6 } },
+    { key: "7", leaving: true, item: { pr: 7 } },
+    { key: "5", leaving: true, item: { pr: 5 } },
+  ];
+  const { rows, dropped } = queuedRowsShown(shown, mergePanelRows(queue([entry({ pr: 6, position: 1 })], { merged: [{ pr: 5, at: iso(1000) }] })).merged);
+  assert.deepEqual(dropped, ["5"], "the merged PR is released from the presence list");
+  assert.deepEqual(rows.map((r) => r.key), ["6", "7"], "the merged PR is not a queued row; a closed PR still fades out");
+  assert.deepEqual(queuedRowsShown(shown, []).dropped, [], "without a merge nothing is dropped");
 });
 
 test("merge queue: a row's accessible name holds title, position, stage, step, clears and badges", () => {
