@@ -1,61 +1,147 @@
-// The Runs list beyond the feed: the feed carries the live, attention and newest runs of the 24 h window; "Show more" adds
-// older pages (`apm.runs.page`), merged by run id, and a deep link to a run outside the list reads it with `apm.run.get`.
+// The Runs list beyond the live feed: the feed carries the live rows only. Attention rows arrive on demand when the
+// Needs attention filter is selected (`apm.attention.page`, one page, no history read). History pages arrive on demand
+// when the All filter is selected (`apm.runs.page`, the first page with no `before`, then older than the last cursor).
+// A deep link to a run outside the lists reads it with `apm.run.get`. Live slots always come from the feed alone, so
+// they stay on screen while a section loads, fails and retries.
 import { useRpc } from "@getpaseo/plugin/client";
-import { useEffect, useMemo, useState } from "react";
-import { filterRuns, rowOfRecord, runGet, runsPage, type RunDetail, type RunRow } from "../shared/contracts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { attentionPage, filterRuns, isCurrent, joinPage, rowOfRecord, runGet, runsPage, type AttentionPage, type RunDetail, type RunFilter, type RunRow, type RunsPage, type SectionAsk } from "../shared/contracts";
 import { msg } from "./kit";
 
 type Feed = { runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null };
-// base: the feed snapshot the pages were read against: its runsCursor plus its attention set. When the feed's cursor
-// moves (a run ended and took a place in the newest 50), the pages no longer join the feed without a gap, so they are
-// dropped and read again on demand. The same drop happens when the attention set changes: a run that leaves attention
-// between pages would otherwise vanish from the history pages.
-type Older = { base: string | null; runs: RunRow[]; more: number; cursor: string | null; loading: boolean; error: string | null };
 
-export function useRunsPaging(repo: string, feed: Feed | null, openRun: { run: string; nonce: number } | null | undefined, onRow: (r: RunRow) => void) {
+// One section's rows: the request they were read against (`forAsk`), the kept rows, and the read state. `null` is a
+// section never read for its key: the attention key is the repository, the history key the repository and the page base.
+export type Section = { forAsk: SectionAsk; runs: RunRow[]; more: number; cursor: string | null; loading: boolean; error: string | null };
+
+export function useRunsPaging(repo: string, feed: Feed | null, filter: RunFilter, openRun: { run: string; nonce: number } | null | undefined, onRow: (r: RunRow) => void) {
   const page = useRpc(runsPage);
+  const attentionCall = useRpc(attentionPage);
   const get = useRpc(runGet);
-  const [olderRaw, setOlder] = useState<Older | null>(null);
-  const base = `${feed?.runsCursor ?? ""}|${feed ? filterRuns(feed.runs, "attention").map((r) => r.run).sort().join(",") : ""}`;
-  const older = olderRaw && olderRaw.base === base ? olderRaw : null;
+  const live = feed?.runs ?? null;
+  const liveIds = useMemo(() => new Set((live ?? []).map((r) => r.run)), [live]);
+  const base = useMemo(() => (live ? filterRuns(live, "attention").map((r) => r.run).sort().join(",") : ""), [live]);
+  const [attention, setAttention] = useState<Section | null>(null);
+  const [history, setHistory] = useState<Section | null>(null);
   const [openedNonce, setOpenedNonce] = useState(0);
-  const runs = useMemo(() => {
-    if (!feed) return null;
-    const ids = new Set(feed.runs.map((r) => r.run));
-    return [...feed.runs, ...(older?.runs ?? []).filter((r) => !ids.has(r.run))];
-  }, [feed, older]);
-  const more = older ? older.more : feed?.runsMore ?? 0;
-  const showMore = async () => {
-    const before = older ? older.cursor : feed?.runsCursor;
-    if (!before || older?.loading) return;
-    const same = (o: Older | null) => (o && o.base === base ? o : null);
-    setOlder((o) => ({ base, runs: same(o)?.runs ?? [], more: same(o)?.more ?? feed?.runsMore ?? 0, cursor: same(o)?.cursor ?? before, loading: true, error: null }));
-    try {
-      const r = await page({ repo, before });
-      // A restarted page starts over (its cursor named no stored run), so it replaces the old pages instead of joining them.
-      setOlder((o) => (o && o.base !== base ? o : { base, runs: r.restarted ? [...(r.runs as RunRow[])] : [...(o?.runs ?? []), ...(r.runs as RunRow[])], more: r.more, cursor: r.cursor, loading: false, error: null }));
-    } catch (e) {
-      setOlder((o) => (o && o.base === base ? { ...o, loading: false, error: msg(e) } : o));
-    }
+  // The current ask, read by late answers. The update runs before the fetch effects below, so an answer to the
+  // request they start always finds a current ask.
+  const curRef = useRef<SectionAsk>({ repo, filter, base });
+  useEffect(() => { curRef.current = { repo, filter, base }; });
+
+  // A new repository starts both sections over; a new history base starts history over: their rows, cursors and errors
+  // belong to the old key. Leaving a filter keeps its rows: coming back shows them at once and reads nothing again.
+  const [seenRepo, setSeenRepo] = useState(repo);
+  const [seenBase, setSeenBase] = useState(base);
+  if (seenRepo !== repo || seenBase !== base) {
+    setSeenRepo(repo);
+    setSeenBase(base);
+    setAttention(seenRepo !== repo ? null : attention);
+    setHistory(null);
+  }
+
+  // The first selection of Needs attention reads its one page. Exactly one request runs: the effect starts it and
+  // answers settle it, and a late answer (the repository or the filter moved on) writes nothing.
+  useEffect(() => {
+    if (filter !== "attention" || attention !== null) return;
+    const req: SectionAsk = { repo, filter, base };
+    let liveReq = true;
+    void attentionCall({ repo }).then(
+      (r) => {
+        if (!liveReq || !isCurrent(req, curRef.current)) return;
+        const p = r as AttentionPage;
+        setAttention({ forAsk: req, runs: [...p.runs], more: 0, cursor: null, loading: false, error: null });
+      },
+      (e) => {
+        if (!liveReq || !isCurrent(req, curRef.current)) return;
+        setAttention({ forAsk: req, runs: [], more: 0, cursor: null, loading: false, error: msg(e) });
+      },
+    );
+    return () => { liveReq = false; };
+  }, [repo, filter, base, attention, attentionCall]);
+
+  // The first selection of All reads the first page with no `before`. A base change reads it again, so a run that
+  // left attention between pages is not missed.
+  useEffect(() => {
+    if (filter !== "all" || history !== null) return;
+    const req: SectionAsk = { repo, filter, base };
+    let liveReq = true;
+    void page({ repo }).then(
+      (r) => {
+        if (!liveReq || !isCurrent(req, curRef.current)) return;
+        const p = r as RunsPage;
+        setHistory({ forAsk: req, runs: joinPage([], [...p.runs], p.restarted, liveIds), more: p.more, cursor: p.cursor, loading: false, error: null });
+      },
+      (e) => {
+        if (!liveReq || !isCurrent(req, curRef.current)) return;
+        setHistory({ forAsk: req, runs: [], more: 0, cursor: null, loading: false, error: msg(e) });
+      },
+    );
+    return () => { liveReq = false; };
+  }, [repo, filter, base, history, page, liveIds]);
+
+  const showMore = () => {
+    const h = history;
+    if (filter !== "all" || !h || h.loading || h.forAsk.base !== curRef.current.base || (h.cursor === null && h.runs.length > 0)) return;
+    const req = h.forAsk;
+    const before = h.cursor ?? undefined;
+    setHistory({ ...h, loading: true, error: null });
+    void page({ repo, ...(before ? { before } : {}) }).then(
+      (r) => {
+        if (!isCurrent(req, curRef.current)) return;
+        const p = r as RunsPage;
+        setHistory((o) => (o && o.forAsk === req ? { ...o, runs: joinPage(o.runs, [...p.runs], p.restarted, liveIds), more: p.more, cursor: p.cursor, loading: false, error: null } : o));
+      },
+      (e) => {
+        if (!isCurrent(req, curRef.current)) return;
+        setHistory((o) => (o && o.forAsk === req ? { ...o, loading: false, error: msg(e) } : o));
+      },
+    );
   };
-  // An open-run request (a nonce) opens its run's sheet once the run is in the list; a run outside it is read with runGet.
+
+  // Every row the sheet can open: the live rows and both sections' rows. A run outside them is read with runGet.
+  const all = useMemo(() => {
+    if (!live) return null;
+    const ids = new Set(live.map((r) => r.run));
+    const extra = [...(attention?.runs ?? []), ...(history?.runs ?? [])].filter((r) => !ids.has(r.run));
+    return [...live, ...extra];
+  }, [live, attention, history]);
+  // An open-run request (a nonce) opens its run's sheet once the run is in the list.
   const pending = openRun && openRun.nonce !== openedNonce ? openRun : null;
-  const wanted = pending && runs ? runs.find((r) => r.run === pending.run) : undefined;
+  const wanted = pending && all ? all.find((r) => r.run === pending.run) : undefined;
   if (pending && wanted) {
     setOpenedNonce(pending.nonce);
     onRow(wanted);
   }
-  const outside = pending && runs && !wanted ? pending : null;
+  const outside = pending && all && !wanted ? pending : null;
   useEffect(() => {
     if (!outside) return;
-    let live = true;
+    let liveEffect = true;
     get({ repo, run: outside.run }).then((d) => {
-      if (!live) return;
+      if (!liveEffect) return;
       const row = rowOfRecord((d as RunDetail).run);
       if (row) onRow(row);
       setOpenedNonce(outside.nonce);
-    }, () => live && setOpenedNonce(outside.nonce));
-    return () => { live = false; };
+    }, () => liveEffect && setOpenedNonce(outside.nonce));
+    return () => { liveEffect = false; };
   }, [outside?.run, outside?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps -- fetch once per request
-  return { runs, openedNonce, more: { count: more, loading: !!older?.loading, error: older?.error ?? null, onPress: () => void showMore() } };
+  // Retry the visible section: drop its rows so its effect reads them again.
+  const retry = () => {
+    if (filter === "attention") setAttention(null);
+    else if (filter === "all") setHistory(null);
+  };
+  return {
+    live,
+    all,
+    openedNonce,
+    retry,
+    attention: {
+      rows: attention?.runs ?? null,
+      loading: filter === "attention" && attention === null,
+      error: filter === "attention" ? attention?.error ?? null : null,
+    },
+    historyRows: history?.runs ?? null,
+    historyLoading: filter === "all" && history === null,
+    more: { count: history?.more ?? 0, loading: history?.loading ?? false, error: history?.error ?? null, onPress: () => void showMore() },
+  };
 }

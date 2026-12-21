@@ -700,6 +700,27 @@ export function cellPlan(leaving: boolean[], max: number): { over: boolean; divi
 }
 // The line under the groups when nothing shows: Needs attention is empty only without an attention run, the others without a filled cell.
 export const runsEmpty = (filter: RunFilter, attention: number, filled: number): boolean => (filter === "attention" ? attention === 0 : filled === 0);
+// On-demand Runs sections (client/useRunsPaging.ts): a section read answers for one repository, filter and page
+// base. A late answer writes no row: the repository, the filter or the base moved on while the request ran. The
+// history base is the live feed's attention set: a run that leaves attention between pages would otherwise vanish
+// from the history pages, so the pages start over.
+export type SectionAsk = { repo: string; filter: RunFilter; base: string };
+export function isCurrent(req: SectionAsk, cur: SectionAsk): boolean {
+  return req.repo === cur.repo && req.filter === cur.filter && req.base === cur.base;
+}
+// Join a new history or attention page into the kept rows: a restarted page starts over (its cursor named no stored
+// run), and a run id the kept rows or the live list already holds is dropped, so no run shows twice and a state
+// change between pages leaves no gap the list can show.
+export function joinPage(kept: RunRow[], page: RunRow[], restarted: boolean | undefined, liveIds: Set<string>): RunRow[] {
+  const next = restarted ? [] : [...kept];
+  const ids = new Set<string>([...liveIds, ...next.map((r) => r.run)]);
+  for (const r of page) {
+    if (ids.has(r.run)) continue;
+    ids.add(r.run);
+    next.push(r);
+  }
+  return next;
+}
 // The state pill: word plus icon. family: a client/tint.ts state family name; outline: a status token
 // drawn as a 1px outline and text; neither: muted.
 export type Pill = { word: string; icon: string; family?: "working" | "blocked" | "ready"; outline?: "statusDanger" };
