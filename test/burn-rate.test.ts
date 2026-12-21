@@ -78,6 +78,14 @@ test("currentSpeed: with no earlier reading in 15 minutes, the latest one up to 
   assert.notEqual(currentSpeed(speedWin(40, hist([45, 10], [10, 30])), NOW), null, "35 minutes before is still used");
 });
 
+test("currentSpeed: a 12 h history gives the same result as the last 60 min only", () => {
+  const recent = hist([10, 10], [5, 25], [0, 40]);
+  const old = Array.from({ length: 132 }, (_, i) => [720 - i * 5, 5] as [number, number]);
+  const long = hist(...old, [10, 10], [5, 25], [0, 40]);
+  assert.equal(near(currentSpeed(speedWin(40, recent), NOW)!.perMinute), 3);
+  assert.equal(near(currentSpeed(speedWin(40, long), NOW)!.perMinute), 3);
+});
+
 test("currentSpeed: only readings after the last drop count; the speed is never negative", () => {
   const s = currentSpeed(speedWin(10, hist([14, 90], [9, 95], [5, 2], [0, 10])), NOW)!;
   assert.equal(near(s.perMinute), 1.6);
