@@ -151,3 +151,14 @@ test("AC-6: old payloads without ship items still parse; new frames validate", (
   assert.deepEqual(parsed.shipItems, []);
   lineDataSchema.parse(JSON.parse(JSON.stringify(lineAt(state, iso(20)))));
 });
+
+test("AC-7: shipItems are sorted by merge time descending, tie-broken by PR number descending", () => {
+  const state = base();
+  state.events.append({ kind: "merged", pr: 30, issue: 7, title: "Older", base: "main", sha: "a", mergedAt: iso(40) }, min(41));
+  state.events.append({ kind: "merged", pr: 25, issue: 8, title: "Newest", base: "main", sha: "b", mergedAt: iso(60) }, min(61));
+  state.events.append({ kind: "merged", pr: 32, issue: 9, title: "Tie high", base: "main", sha: "c", mergedAt: iso(50) }, min(51));
+  state.events.append({ kind: "merged", pr: 28, issue: 10, title: "Tie low", base: "main", sha: "d", mergedAt: iso(50) }, min(51));
+  const line = lineAt(state, iso(70));
+  assert.equal(line.shipped, line.shipItems.length);
+  assert.deepEqual(line.shipItems.map((s) => s.pr), [25, 32, 28, 30]);
+});
