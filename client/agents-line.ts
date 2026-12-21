@@ -42,24 +42,53 @@ export function lineGeometry(compact: boolean, width: number): Geometry {
 /* ---------- Replay speed ---------- */
 
 // Replay steps from event to event; one step takes STEP_MS at 1x, and the speed divides it.
-// The client's local midnight, as the start of Today.
+// The client's local midnight. Kept for callers that still read it; the replay ranges use rolling windows.
 export function dayStart(now: number): string {
   const d = new Date(now);
   d.setHours(0, 0, 0, 0);
   return d.toISOString();
 }
 
-export type RangeQuery = { since: string } | { issue: number } | { sinceMerge: number };
+export type RangeQuery = { since: string } | { issue: number };
 
-// The `apm.line.events` input a range key names: Today, one issue's life (`issue:212`) or what followed a merge (`merge:228`).
-// A key without a positive whole number gives null, so no request carries a NaN (JSON turns it into null, which the server refuses).
+// The replay ranges the sheet offers: three rolling windows and one issue's life (`issue:212`).
+export const PRESET_RANGES = [
+  { key: "day", label: "Last day", days: 1 },
+  { key: "week", label: "Last week", days: 7 },
+  { key: "month", label: "Last month", days: 30 },
+] as const;
+export type PresetRangeKey = (typeof PRESET_RANGES)[number]["key"];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// The `apm.line.events` input a range key names: a rolling window (`day`, `week`, `month`) or one issue's life (`issue:212`).
+// A key without a positive safe integer gives null, so no request carries a NaN (JSON turns it into null, which the server refuses).
+// The server still accepts `sinceMerge`; the sheet no longer offers it.
 export function rangeQuery(key: string, now = Date.now()): RangeQuery | null {
-  if (key === "today") return { since: dayStart(now) };
-  const m = /^(issue|merge):([1-9]\d*)$/.exec(key);
+  const preset = (PRESET_RANGES as readonly { key: string; days: number }[]).find((p) => p.key === key);
+  if (preset) return { since: new Date(now - preset.days * DAY_MS).toISOString() };
+  const m = /^issue:([1-9]\d*)$/.exec(key);
   if (!m) return null;
-  const n = Number(m[2]);
+  const n = Number(m[1]);
   if (!Number.isSafeInteger(n)) return null;
-  return m[1] === "issue" ? { issue: n } : { sinceMerge: n };
+  return { issue: n };
+}
+
+// A range key the sheet can commit without any RPC: a preset, or one issue's life. Pure, so the tab can
+// decide during render whether the query runs; the `since` time is still computed when the query runs.
+export function validRangeKey(key: string): boolean {
+  if ((PRESET_RANGES as readonly { key: string }[]).some((p) => p.key === key)) return true;
+  return parseIssueInput(key.startsWith("issue:") ? key.slice(6) : "") !== null;
+}
+
+// The issue number a maintainer typed for Task life: a positive safe integer, else null. Blank, zero, negative,
+// fractional, malformed and unsafe values give null without any RPC, so the sheet shows its own message.
+export function parseIssueInput(text: string): number | null {
+  const t = text.trim();
+  if (!/^[1-9]\d*$/.test(t)) return null;
+  const n = Number(t);
+  if (!Number.isSafeInteger(n)) return null;
+  return n;
 }
 
 export const STEP_MS = 1600;

@@ -1,5 +1,5 @@
 // The Agents tab (docs/design.md section 10): the production line of the repository chosen in the title, live or replayed.
-// Live, the line is `apm.line.at` at now and the track's events are `apm.line.events` for the range (Today at first);
+// Live, the line is `apm.line.at` at now and the track's events are `apm.line.events` for the range (Last day at first);
 // both are read again when the server pushes `apm.line.changed` for the repository (a tick ended and the activity projection
 // changed), so the line moves as runs start, end, hand on and merge. In replay the console sets a time `at`; the line is
 // the frame read for it. The frame scheduler runs one read at a time and the line shows the newest frame that loaded (10.5).
@@ -12,24 +12,28 @@ import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
-import { arrivals, dayStart, frameScheduler, lineRefresher, nextEventAt, nextSpeed, rangeQuery, readSpeed, replayEvents, stepMs, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
+import { arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
 
 export const LINE_KEY = ["apm", "line"] as const;
 const NO_DATA: LineData = { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, shipItems: [], repo: [], supervisor: null };
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const MAX_ISSUES = 30; // issues offered in the range sheet
 const SCRUB_DEBOUNCE_MS = 150; // times asked for while the scrubber moves within this window cause one read
 
-const rangeLabel = (key: string) => (key === "today" ? "Today" : key.startsWith("issue:") ? `#${key.slice(6)}` : `Since PR ${key.slice(6)} merged`);
+const rangeLabel = (key: string) => {
+  const preset = (PRESET_RANGES as readonly { key: string; label: string }[]).find((p) => p.key === key);
+  if (preset) return preset.label;
+  if (key.startsWith("issue:")) return `#${key.slice(6)}`;
+  return key;
+};
 
 // The repository comes from the Board title: this view has no picker of its own, and a switch remounts it (`key={repo}`).
 // `full` and `onFull` belong to the Board screen, which hides its toolbar in full screen; this view stays in the same place in the tree, so nothing here remounts.
 export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void }) {
   const fetchLine = useRpc(lineAt);
   const fetchEvents = useRpc(lineEvents);
-  const [rangeKey, setRangeKey] = useState("today");
+  const [rangeKey, setRangeKey] = useState("day");
   const [rangeOpen, setRangeOpen] = useState(false);
   // `at` is the replayed time (epoch ms), null when live.
   const [at, setAt] = useState<number | null>(null);
@@ -38,12 +42,14 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   const [frame, setFrame] = useState<{ at: number; data: LineData } | null>(null);
   const [frameError, setFrameError] = useState<string | null>(null);
   const line = useQuery({ queryKey: [...LINE_KEY, repo, "at"], queryFn: () => fetchLine({ repo, at: new Date().toISOString() }), staleTime: 0 });
-  const today = useQuery({ queryKey: [...LINE_KEY, repo, "events", "today"], queryFn: () => fetchEvents({ repo, since: dayStart(Date.now()) }), staleTime: 0 });
-  const other = rangeKey !== "today";
-  // Its key never equals Today's: a disabled observer sharing that entry would write its own options there, and a refresh would run them.
-  const hasPicked = other && rangeQuery(rangeKey) !== null;
-  const picked = useQuery({ queryKey: [...LINE_KEY, repo, "events", "range", rangeKey], queryFn: () => fetchEvents({ repo, ...rangeQuery(rangeKey)! }), staleTime: 0, enabled: hasPicked });
-  const events = other ? picked : today;
+  // One active event query keyed by repository and range. The `since` time is computed when the query runs,
+  // so a cached day does not freeze the window.
+  const activeValid = validRangeKey(rangeKey);
+  const events = useQuery({
+    queryKey: [...LINE_KEY, repo, "events", "range", rangeKey],
+    queryFn: () => fetchEvents({ repo, ...rangeQuery(rangeKey, Date.now())! }),
+    staleTime: 0, enabled: activeValid,
+  });
   const snap = useRepoEngineSnapshot(repo);
   const toast = useToast();
   const a = useAct(toast);
@@ -54,13 +60,11 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   // more read follows when the running ones end. The feed says nothing about what changed while it was down, so the tab
   // reads again each time it becomes live after the first time.
   const { refetch: refetchLine } = line;
-  const { refetch: refetchToday } = today;
-  const { refetch: refetchPicked } = picked;
+  const { refetch: refetchEvents } = events;
   const readAgain = useCallback(() => {
     void refetchLine({ cancelRefetch: false });
-    void refetchToday({ cancelRefetch: false });
-    if (hasPicked) void refetchPicked({ cancelRefetch: false });
-  }, [hasPicked, refetchLine, refetchToday, refetchPicked]);
+    if (validRangeKey(rangeKey)) void refetchEvents({ cancelRefetch: false });
+  }, [rangeKey, refetchLine, refetchEvents]);
   // The decisions (read now, keep the push, read once more, skip the first live) are `lineRefresher` of client/agents-line.ts.
   // It asks the query cache whether a read runs, not this component's render, so no push falls between the two.
   const qc = useQueryClient();
@@ -128,34 +132,44 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA), [frames.prev, shown]);
 
   const list = useMemo(() => replayEvents(events.data?.events ?? []), [events.data]);
-  const todayList = useMemo(() => replayEvents(today.data?.events ?? []), [today.data]);
-  const now = Math.max(line.dataUpdatedAt, today.dataUpdatedAt);
+  const now = Math.max(line.dataUpdatedAt, events.dataUpdatedAt);
+  const truncated = events.data?.truncated ?? false;
 
-  // A range that was just picked enters the replay at its first event once its events arrive.
-  const [enter, setEnter] = useState(false);
-  if (enter && events.data) {
-    setEnter(false);
+  // A range that was just picked enters the replay at its first event once its events arrive. The key is kept
+  // so a late response from a previous selection cannot move the replay position or replace the message.
+  const [enterKey, setEnterKey] = useState<string | null>(null);
+  if (enterKey !== null && enterKey === rangeKey && events.data) {
+    setEnterKey(null);
     if (list.length) go(list[0].at);
   }
-  // Play: one event at a time at the design's pace. At the last event it goes live on Today and stops on another range.
+
+  // The active range's message: an empty range names what was asked for, and a truncated response always says
+  // earlier history is missing, even with no events. A failed read shows nothing here; the banner offers Retry.
+  const rangeIssue = rangeKey.startsWith("issue:") ? rangeKey.slice(6) : null;
+  const rangeMessage = events.data && !events.isFetching ? (() => {
+    const empty = list.length === 0;
+    if (!empty && !truncated) return null;
+    const parts: string[] = [];
+    if (empty) parts.push(rangeIssue !== null ? `No recorded activity for issue #${rangeIssue}.` : `No recorded activity in ${rangeLabel(rangeKey)}.`);
+    if (truncated) parts.push("Earlier history is missing.");
+    return parts.join(" ");
+  })() : null;
+
+  // Play: one event at a time at the design's pace. At the last event it goes live on Last day and stops on another range.
   useEffect(() => {
     if (!playing || at === null) return;
     const id = setTimeout(() => {
       const t = nextEventAt(list, at);
       if (t !== null) go(t);
-      else if (rangeKey === "today") goLive();
+      else if (rangeKey === "day") goLive();
       else setPlaying(false);
     }, stepMs(speed));
     return () => clearTimeout(id);
   }, [playing, at, speed, list, rangeKey, go, goLive]);
 
-  const choices = useMemo<RangeChoice[]>(() => [
-    { key: "today", group: "Today", label: "Today" },
-    ...[...(line.data?.crates ?? [])].sort((a, b) => b.issue - a.issue).slice(0, MAX_ISSUES).map((c) => ({ key: `issue:${c.issue}`, group: "An issue's life", label: `#${c.issue}`, sub: c.title })),
-    ...todayList.filter((e) => e.kind === "merge" && e.pr).reverse().map((e) => ({ key: `merge:${e.pr}`, group: "Since a merge", label: `PR ${e.pr} merged`, sub: e.clock })),
-  ], [line.data, todayList]);
+  const choices = useMemo<RangeChoice[]>(() => (PRESET_RANGES as readonly { key: string; label: string }[]).map((p) => ({ key: p.key, group: "Range", label: p.label })), []);
   const replay: ReplayProps = {
-    range: rangeLabel(rangeKey), rangeKey, choices, rangeOpen, events: list, now, at: at ?? now, live: !replaying, playing, speed,
+    range: rangeLabel(rangeKey), rangeKey, choices, rangeOpen, events: list, now, at: at ?? now, live: !replaying, playing, speed, notice: rangeMessage,
     onScrub: (t) => { scrubbed.current = t !== at; go(t); },
     onPlay: () => {
       if (playing) { setPlaying(false); return; }
@@ -175,7 +189,7 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
       if (key === rangeKey) return;
       goLive();
       setRangeKey(key);
-      setEnter(true);
+      setEnterKey(key);
     },
   };
   const failed = frameError ?? line.error ?? events.error;
