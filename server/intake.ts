@@ -4,7 +4,7 @@
 // with a fake PaseoApi and a fake gh.
 import type { PaseoAgent, PaseoAgentHandle, PaseoApi } from "@getpaseo/client";
 import {
-  buildBody, changeLine, createLabels, draftPrompt, FILING_TIMEOUT_MS, firstLineOf, ISSUE_CARD_KIND, issueTypeOf, markerOf, parseAnswer,
+  buildBody, changeLine, createLabels, draftPrompt, FILING_TIMEOUT_MS, findSimilar, firstLineOf, ISSUE_CARD_KIND, issueTypeOf, labelConflictProblem, labelRecheck, markerOf, parseAnswer,
   patchLabels, REQUEST_TTL_MS, stripMarkers, SUGGESTED_GROUPS, answerJsonSchema,
   type Answer, type IssueCard, type RequestImage, type RequestRow, type Settings, type Workflow,
 } from "../shared/contracts.ts";
@@ -292,6 +292,8 @@ export function createIntake(deps: IntakeDeps) {
       }
       return fail(h, meta, "The agent answered to close it; nothing was filed");
     }
+    const conflict = labelConflictProblem(answer.labels, workflow.labels);
+    if (conflict) return fail(h, meta, conflict, turn.turnId);
     // Never auto-file on GitHub: hold the draft in preview until the user explicitly confirms.
     await ready(h, meta, answer, turn.turnId, workflow.intake.state);
   }
@@ -368,6 +370,8 @@ export function createIntake(deps: IntakeDeps) {
     try {
       issue = await findFiled(meta);
       if (!issue) {
+        const recheck = labelRecheck(answer.labels, workflow.labels);
+        if (recheck) { meta.draft = { ...answer, labels: recheck.labels }; meta.filing = false; return fail(h, meta, recheck.text, turnId); }
         filedType = issueTypeOf(workflow.issueTypes, answer.type, formats.formats.find((f) => f.name === answer.type)?.type ?? null);
         const payload = { title, body: buildBody(answer.body, meta.text, meta.id), labels: createLabels(state, answer.labels), ...(filedType ? { type: filedType } : {}) };
         issue = JSON.parse(await deps.gh(["api", "-X", "POST", `repos/${meta.repo}/issues`, "--input", "-"], JSON.stringify(payload)));
@@ -398,16 +402,8 @@ export function createIntake(deps: IntakeDeps) {
   }
 
   // Shown only to the maintainer in the Requests list; never put in a prompt or in the issue.
-  async function similar(repo: string, title: string, self: number): Promise<number[]> {
-    const words = [...new Set(title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3))].sort((a, b) => b.length - a.length).slice(0, 5);
-    if (!words.length) return [];
-    try {
-      const out = await deps.gh(["api", "-X", "GET", "search/issues", "-f", `q=repo:${repo} is:issue is:open in:title ${words.join(" OR ")}`, "-f", "per_page=4", "--jq", "[.items[].number]"]);
-      return (JSON.parse(out) as number[]).filter((x) => x !== self).slice(0, 3);
-    } catch {
-      return [];
-    }
-  }
+  const similar = (repo: string, title: string, self: number) =>
+    findSimilar(title, self, async (words) => JSON.parse(await deps.gh(["api", "-X", "GET", "search/issues", "-f", `q=repo:${repo} is:issue is:open in:title ${words.join(" OR ")}`, "-f", "per_page=4", "--jq", "[.items[].number]"])) as number[]);
 
   /* ---------- Issue writes ---------- */
 
@@ -463,6 +459,8 @@ export function createIntake(deps: IntakeDeps) {
       await card(h, { verb: "closed", repo: meta.repo, number: meta.filed, url: meta.url ?? null, title: meta.title ?? "", type: null, state: null, labels: [], text: "Closed as not planned" });
       return tell({ title: `Closed #${meta.filed}`, body: `${meta.title ?? ""} · ${meta.repo}`, key: `${meta.id}:${turnId}`, open: { type: "screen", screenId: "apm", params: { repo: meta.repo, issue: String(meta.filed) } }, data: { requestId: meta.id, repo: meta.repo, issue: String(meta.filed) } });
     }
+    const conflict = labelConflictProblem(answer.labels, workflow.labels);
+    if (conflict) return skip(`Not applied: ${conflict.charAt(0).toLowerCase()}${conflict.slice(1)} Please say it again.`);
     const title = stripMarkers(answer.title).trim();
     const body = buildBody(answer.body, meta.text, meta.id);
     const labels = patchLabels(current, workflow.stateLabels, allowed, answer.labels);
@@ -746,7 +744,7 @@ export function createIntake(deps: IntakeDeps) {
         await save(h, meta);
         setRow(meta, h.id);
         await file(h, meta, meta.draft, meta.draftTurnId ?? null);
-        if (meta.fileError) { refused = meta.fileError; return; }
+        if (meta.fileError || (!meta.filed && meta.reviseError)) { refused = meta.fileError ?? meta.reviseError!; return; }
         if (meta.filed) result = { number: meta.filed, url: meta.url ?? "" };
       });
       if (refused) throw new Error(refused);

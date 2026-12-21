@@ -641,6 +641,64 @@ test("preview: a failed revision keeps the previous draft in preview and leaves 
   assert.equal(JSON.parse(posts(s.calls)[0].input!).title, "Good draft");
 });
 
+test("labels: a conflicting first draft fails with the conflict named and files nothing", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", answer({ labels: ["Priority:P1", "Priority:P2"] }))]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  assert.equal(posts(s.calls).length, 0);
+  assert.match(String(s.created[0].meta.failed), /Conflicting labels: Priority:P1 and Priority:P2 are both priority labels/);
+  assert.equal(s.intake.rows()[0].status, "failed");
+});
+
+test("labels: a conflicting revision keeps the previous draft and files nothing", async () => {
+  const s = setup({
+    script: (a) => {
+      a.entries = [say("t1", answer({ title: "Good draft", labels: ["Priority:P1"] }))];
+      a.onSend = () => { a.entries = [say("t2", answer({ title: "Bad draft", labels: ["Priority:P1", "Priority:P2"], action: "update" }))]; };
+    },
+  });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  await s.intake.revise(s.paseo, ID, "change it");
+  await s.drain();
+  const row = s.intake.rows()[0];
+  assert.equal(row.status, "preview");
+  assert.equal(row.draft?.title, "Good draft");
+  assert.deepEqual(row.draft?.labels, ["Priority:P1"]);
+  assert.match(row.error ?? "", /Conflicting labels/);
+  assert.equal(posts(s.calls).length, 0);
+});
+
+test("labels: a conflicting follow-up edit makes no PATCH and says Not applied", async () => {
+  const s = await filed();
+  s.agent.entries = [say("t2", answer({ labels: ["Priority:P1", "Priority:P2"], action: "update" }))];
+  await s.intake.onTurn(s.paseo, turn(s.agent, "t2"));
+  assert.equal(s.calls.filter((c) => c.args.includes("PATCH")).length, 0);
+  assert.match(String(s.agent.appended.at(-1)!.data.text), /Not applied: conflicting labels: Priority:P1 and Priority:P2/);
+});
+
+test("labels: a label removed between preview and confirm returns the draft to preview, then a second confirm files the revised labels", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", answer({ labels: ["Priority:P1", "Area:Board"] }))]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  assert.deepEqual(s.intake.rows()[0].draft?.labels, ["Priority:P1", "Area:Board"]);
+  const at = workflow.labels.findIndex((l) => l.name === "Priority:P1");
+  const [removed] = workflow.labels.splice(at, 1);
+  try {
+    await assert.rejects(s.intake.confirm(s.paseo, ID), /Priority:P1.*no longer in the label catalog/);
+    assert.equal(posts(s.calls).length, 0);
+    const row = s.intake.rows()[0];
+    assert.equal(row.status, "preview");
+    assert.deepEqual(row.draft?.labels, ["Area:Board"], "the stale label is removed and the valid area label stays");
+    assert.match(row.error ?? "", /Labels changed/);
+    const res = await s.intake.confirm(s.paseo, ID);
+    assert.equal(res.number, 240);
+    assert.deepEqual(JSON.parse(posts(s.calls)[0].input!).labels, ["Triage", "Area:Board"]);
+  } finally {
+    workflow.labels.splice(at, 0, removed);
+  }
+});
+
 test("preview: discard archives the agent, removes images and files nothing; confirm after discard fails", async () => {
   const s = setup({ script: (a) => { a.entries = [say("t1", answer())]; } });
   await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID, images: [PNG] });

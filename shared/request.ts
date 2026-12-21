@@ -9,6 +9,9 @@ export const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/;
 // Label groups (workflow/spec/labels.md) and the ones the drafting agent may suggest from.
 export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"] as const;
 export const SUGGESTED_GROUPS = ["priority", "area"];
+// Label groups that hold at most one label on an issue (workflow/spec/labels.md). The group comes from the
+// catalog entry, never from the label name, so a repository can rename its priority labels.
+export const SINGLE_VALUE_GROUPS = ["priority"];
 export const ACTIONS = ["file", "update", "close"] as const;
 // The agent has this long to answer a new request (6.4 step 4).
 export const FILING_TIMEOUT_MS = 5 * 60_000;
@@ -151,6 +154,64 @@ export const quoteOriginal = (text: string) =>
 // Every body sent to GitHub, on create and on PATCH (6.10).
 export const buildBody = (agentBody: string, original: string, id: string) =>
   `${stripMarkers(agentBody).trim()}\n\n<details><summary>Original request</summary>\n\n${quoteOriginal(original)}\n\n</details>\n\n${requestMarker(id)}`;
+
+export type LabelConflict = { group: string; labels: string[] };
+export type LabelCheck = { labels: string[]; stale: string[]; conflicts: LabelConflict[] };
+
+// Check labels against the current catalog. Keep only labels in the suggested groups. Report the rest as
+// stale. Report two or more kept labels in a single-value group as a conflict. Names match without case,
+// as in parseAnswer, and kept labels use the catalog spelling.
+export function checkLabels(labels: string[], catalog: RepoLabel[]): LabelCheck {
+  const allowed = catalog.filter((l) => (SUGGESTED_GROUPS as readonly string[]).includes(l.group));
+  const kept: string[] = [];
+  const stale: string[] = [];
+  const byGroup = new Map<string, string[]>();
+  for (const label of labels) {
+    const entry = allowed.find((l) => l.name.toLowerCase() === label.toLowerCase());
+    if (!entry) {
+      if (!stale.some((s) => s.toLowerCase() === label.toLowerCase())) stale.push(label);
+      continue;
+    }
+    if (kept.some((k) => k.toLowerCase() === entry.name.toLowerCase())) continue;
+    kept.push(entry.name);
+    if ((SINGLE_VALUE_GROUPS as readonly string[]).includes(entry.group)) {
+      byGroup.set(entry.group, [...(byGroup.get(entry.group) ?? []), entry.name]);
+    }
+  }
+  const conflicts = [...byGroup.entries()].filter(([, xs]) => xs.length > 1).map(([group, xs]) => ({ group, labels: xs }));
+  return { labels: kept, stale, conflicts };
+}
+
+export const labelConflictText = (conflicts: LabelConflict[]) =>
+  conflicts.map((c) => `${c.labels.join(" and ")} are both ${c.group} labels`).join("; ");
+// The refusal for a conflicting answer, or null when the labels have no conflict.
+export function labelConflictProblem(labels: string[], catalog: RepoLabel[]): string | null {
+  const { conflicts } = checkLabels(labels, catalog);
+  return conflicts.length ? `Conflicting labels: ${labelConflictText(conflicts)}. Keep only one label from that group.` : null;
+}
+// The recheck at confirm: the revised labels and the note for the preview, or null when nothing changed.
+export function labelRecheck(labels: string[], catalog: RepoLabel[]): { labels: string[]; text: string } | null {
+  const checked = checkLabels(labels, catalog);
+  if (!checked.stale.length && !checked.conflicts.length) return null;
+  const parts: string[] = [];
+  if (checked.stale.length) parts.push(`${checked.stale.join(", ")} ${checked.stale.length === 1 ? "is" : "are"} no longer in the label catalog and ${checked.stale.length === 1 ? "was" : "were"} removed from the draft`);
+  if (checked.conflicts.length) parts.push(`conflicting labels: ${labelConflictText(checked.conflicts)}`);
+  const next = checked.conflicts.length && !checked.stale.length ? "Revise the draft to keep only one label from that group." : "Check the draft and confirm again.";
+  return { labels: checked.labels, text: `Labels changed: ${parts.join("; ")}. ${next}` };
+}
+// The words a similar-issue search uses: the longest distinct title words, at most five.
+export const searchWords = (title: string) =>
+  [...new Set(title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3))].sort((a, b) => b.length - a.length).slice(0, 5);
+// Similar open issues for a filed title, through the caller's search; the new issue itself and failures give none.
+export async function findSimilar(title: string, self: number, search: (words: string[]) => Promise<number[]>): Promise<number[]> {
+  const words = searchWords(title);
+  if (!words.length) return [];
+  try {
+    return (await search(words)).filter((x) => x !== self).slice(0, 3);
+  } catch {
+    return [];
+  }
+}
 
 // The labels a create sends: the start state plus the suggested labels the repository has.
 export const createLabels = (state: string, suggested: string[]) => [state, ...suggested.filter((l) => l !== state)];
