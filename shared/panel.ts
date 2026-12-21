@@ -136,7 +136,7 @@ export const askSchema = z.object({
 export type Ask = z.infer<typeof askSchema>;
 export type Decision = z.infer<typeof decisionSchema>;
 
-// history: the engine's recent readings of the window (5-minute samples, up to 60 minutes); an older engine sends none.
+// history: the engine's recent readings of the window (5-minute samples, up to 12 hours); an older engine sends none.
 export const usageSampleSchema = z.object({ at: z.number(), usedPercent: z.number() });
 // pool: the agy pool the window bills to (null when none); blocked: the quota gate treats it as unusable. Both optional for an older engine.
 const windowSchema = z.object({ id: z.string().nullish(), name: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable(), pool: z.string().nullish(), blocked: z.boolean().nullish(), history: z.array(usageSampleSchema).optional() });
