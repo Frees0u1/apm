@@ -598,9 +598,10 @@ async function tickOnce(engine) {
   const counts = {};
   for (const r of listRuns(engineState(engine))) counts[r.state] = (counts[r.state] || 0) + 1;
   const rateLimit = snap?.rateLimit ?? prevHealth?.rateLimit ?? null;
+  const deliveryErrors = Array.isArray(result.supervisor?.deliveryErrors) ? result.supervisor.deliveryErrors : [];
   const health = buildHealth({
     host: engine.host ?? os.hostname(), ended, started, errors, steps, runs: counts, snapshotAt: snap?.at ?? null,
-    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff,
+    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors,
   });
   try {
     engineState(engine).health.set(health);

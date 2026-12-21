@@ -15,7 +15,7 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { handoffTargets } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { briefSupervisor, brokerSupervisor, supervisorBrief, supervisorChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { BRIEF_RETRY_BASE_MS, BRIEF_RETRY_MAX, briefSupervisor, brokerSupervisor, supervisorBrief, supervisorChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
@@ -947,7 +947,7 @@ function strictKeys(mem) {
 }
 
 test("supervisor: a retried brief sends the text of its first attempt, so one key names one request (#1294 AC-2)", async (t) => {
-  const { dir, mem, engine, store } = setup(t);
+  const { dir, mem, engine, store, advance } = setup(t);
   ask(dir, "run:r1:lost");
   const first = await briefSupervisor(engine);
   const agentId = first.agentId;
@@ -960,15 +960,23 @@ test("supervisor: a retried brief sends the text of its first attempt, so one ke
     send(h, text, options);
     if (fail) { fail = false; throw new Error("lost reply"); }
   };
-  await assert.rejects(() => briefSupervisor(engine), /lost reply/);
+  const failed = await briefSupervisor(engine);
+  assert.equal(failed.deliveryErrors?.length, 1, "the send error stays on its own brief instead of throwing");
+  assert.equal(failed.deliveryErrors[0].attempts, 1);
+  const queued = readSession(dir).briefQueue;
+  assert.equal(queued.length, 1, "the failed brief waits in the queue");
+  const key = queued[0].id;
   mem.agents.get(agentId).status = "idle";
   store.addRuntime({ kind: "rule", text: "Never land on Fridays", by: "alice" });
+  advance(61_000);
   const retried = await briefSupervisor(engine);
   assert.deepEqual(retried.briefed, [d2.id], "the retry is accepted: no key conflict, nothing is lost");
   const texts = mem.sent.filter((s) => s.messageId).map((s) => s.text);
   assert.equal(texts.length, 1, "one request under the key");
   assert.doesNotMatch(texts[0], /Never land on Fridays/, "the retry carries the first attempt's text");
-  assert.equal(readSession(dir).briefIntent, null);
+  assert.equal(mem.sent.filter((s) => s.messageId)[0].messageId, key, "the retry reuses the first attempt's key");
+  assert.equal(readSession(dir).briefIntent ?? null, null);
+  assert.deepEqual(readSession(dir).briefQueue ?? [], []);
 });
 
 test("supervisor: a legacy intent (no text) is not retried: its brief goes out under a new key, with no conflict (#1294 AC-2, AC-3)", async (t) => {
@@ -985,7 +993,8 @@ test("supervisor: a legacy intent (no text) is not retried: its brief goes out u
   store.addRuntime({ kind: "rule", text: "Never land on Fridays", by: "alice" });
   const result = await briefSupervisor(engine);
   assert.deepEqual(result.briefed, [d2.id]);
-  assert.equal(readSession(dir).briefIntent, null);
+  assert.equal(result.deliveryErrors?.length ?? 0, 0);
+  assert.equal(readSession(dir).briefIntent ?? null, null);
   const fresh = mem.sent.filter((s) => s.messageId && s.messageId !== "legacy-key");
   assert.equal(fresh.length, 1, "the brief was sent under a new key");
   assert.match(fresh[0].text, /Decision d-2 /);
@@ -1033,8 +1042,10 @@ test("tick: a request-key conflict from the supervisor send leaves the tick heal
   advance(30_000);
   mem.send = () => { throw new Error("backend down"); };
   const failed = await tick(engine);
-  assert.deepEqual(failed.errors, [{ step: "supervisor", error: "backend down" }]);
-  assert.match(readHealth(dir).error, /supervisor: backend down/);
+  assert.deepEqual(failed.errors, [], "one failed brief never fails the supervisor step");
+  assert.equal(failed.supervisor.deliveryErrors?.length, 1);
+  assert.equal(failed.supervisor.deliveryErrors[0].attempts, 1);
+  assert.match(readHealth(dir).error, /supervisor brief .*backend down \(try 1 of 5\)/);
 });
 
 test("tick: an upgrade with a legacy brief intent and a retired dead letter heals; a live dead letter still counts (#1294 AC-4)", async (t) => {
@@ -1047,7 +1058,7 @@ test("tick: an upgrade with a legacy brief intent and a retired dead letter heal
   const result = await tick(engine);
   assert.deepEqual(result.errors, []);
   assert.deepEqual(result.supervisor.briefed, ["d-2"]);
-  assert.equal(readSession(dir).briefIntent, null);
+  assert.equal(readSession(dir).briefIntent ?? null, null);
   const count = () => panelState({ config: engine.config, dir, store: engine.store, now: engine.now() }).supervisorDeadLetters;
   assert.equal(count(), 0, "no manual cleanup");
   assert.equal(engine.state.deadLetters.list().length, 1, "the log keeps the record");
@@ -1056,4 +1067,151 @@ test("tick: an upgrade with a legacy brief intent and a retired dead letter heal
   engine.state.doc("supervisor").update((cur) => ({ ...cur, ledger: { ...(cur?.ledger ?? {}), live: { id: "live", dead: { at }, acked: null, deliveries: [] } } }));
   advance(1000);
   assert.equal(count(), 1);
+});
+
+test("supervisor brief queue: one failing brief never blocks the briefs after it (#1310 AC-1)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  ask(dir, "run:r0:seed");
+  const first = await briefSupervisor(engine);
+  const agentId = first.agentId;
+  mem.agents.get(agentId).status = "idle";
+  // From here every send carrying decision A fails; anything else goes out.
+  const send = mem.send;
+  const dA = ask(dir, "run:rA:lost");
+  mem.send = (h, text, options) => {
+    if (text.includes(dA.id)) { send(h, text, options); throw new Error("brief A down"); }
+    return send(h, text, options);
+  };
+  mem.hasMessage = () => false;
+  const failedA = await briefSupervisor(engine);
+  assert.equal(failedA.deliveryErrors?.length, 1, "A fails on its own brief");
+  const aKey = failedA.deliveryErrors[0].id;
+  // B arrives later: A's retry fails again in the same tick, and B is still delivered.
+  const dB = ask(dir, "run:rB:no_report");
+  advance(BRIEF_RETRY_BASE_MS + 1000);
+  mem.agents.get(agentId).status = "idle";
+  const both = await briefSupervisor(engine);
+  assert.deepEqual(both.briefed, [dB.id], "B is delivered in the same tick that A's retry fails");
+  assert.equal(both.deliveryErrors?.length, 1, "the error stays on A's own brief");
+  assert.equal(both.deliveryErrors[0].id, aKey, "the retry reuses A's key");
+  // B is never briefed again, and a retry is never due twice in one tick.
+  mem.agents.get(agentId).status = "idle";
+  advance(BRIEF_RETRY_BASE_MS * 2 + 1000);
+  const later = await briefSupervisor(engine);
+  assert.ok(!(later.briefed ?? []).includes(dB.id), "B is not briefed again");
+  assert.equal((later.deliveryErrors ?? []).length, 1, "A is retried on its own");
+  mem.agents.get(agentId).status = "idle";
+  assert.deepEqual((await briefSupervisor(engine)).deliveryErrors ?? [], [], "a retry is not due twice in one tick");
+});
+
+test("supervisor brief queue: a failing brief is retried with doubling backoff, then dead-lettered (#1310 AC-2)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  ask(dir, "run:r0:seed");
+  await briefSupervisor(engine);
+  const agentId = readSession(dir).agent.agentId;
+  mem.agents.get(agentId).status = "idle";
+  const d = ask(dir, "run:r1:lost");
+  mem.send = () => { throw new Error("brief down"); };
+  let now = T0;
+  const gaps = [BRIEF_RETRY_BASE_MS, 2 * BRIEF_RETRY_BASE_MS, 4 * BRIEF_RETRY_BASE_MS, 8 * BRIEF_RETRY_BASE_MS];
+  let id = null;
+  for (let i = 0; i < BRIEF_RETRY_MAX; i++) {
+    const r = await briefSupervisor(engine);
+    id ??= (r.deliveryErrors?.[0]?.id ?? readSession(dir).briefQueue[0]?.id);
+    if (i < BRIEF_RETRY_MAX - 1) {
+      assert.equal(r.deliveryErrors?.length, 1, `try ${i + 1} stays queued`);
+      assert.equal(r.deliveryErrors[0].attempts, i + 1);
+      const nextAt = Date.parse(readSession(dir).briefQueue[0].nextAt);
+      assert.equal(nextAt - now, gaps[i], `backoff doubles before try ${i + 2}`);
+      now += gaps[i] + 1000;
+      advance(gaps[i] + 1000);
+      mem.agents.get(agentId).status = "idle";
+    }
+  }
+  assert.deepEqual(readSession(dir).briefQueue ?? [], [], "the brief leaves the queue after the last try");
+  const dead = engine.state.deadLetters.list().filter((x) => x.kind === "brief");
+  assert.equal(dead.length, 1, "one brief dead letter");
+  assert.equal(dead[0].id, id);
+  assert.equal(dead[0].lastError, "brief down");
+  assert.deepEqual(dead[0].subject.decisions, [d.id]);
+  assert.ok(engine.state.events.read({ kind: "supervisor.brief-dead-letter" }).some((x) => x.id === id));
+  // Never sent again, and never briefed again to the same agent.
+  const sent = mem.sent.filter((s) => s.messageId === id).length;
+  mem.agents.get(agentId).status = "idle";
+  advance(BRIEF_RETRY_BASE_MS * 16);
+  const after = await briefSupervisor(engine);
+  assert.equal((after?.briefed ?? []).includes(d.id), false);
+  assert.equal(mem.sent.filter((s) => s.messageId === id).length, sent, "no further send under the dead key");
+  assert.deepEqual(decisions.openDecisions(dir).filter((x) => x.id === d.id).map((x) => x.briefed?.agentId), [agentId]);
+});
+
+test("supervisor brief queue: health.error names the failing brief and clears after delivery or dead letter (#1310 AC-3)", async (t) => {
+  const ctx = setup(t, { issues: [issue(12, ["Ready"])] });
+  await tick(ctx.engine);
+  ask(ctx.dir, "run:r1:lost", ctx.engine.now());
+  ctx.advance(30_000);
+  const created = await tick(ctx.engine);
+  const agentId = created.supervisor.agentId;
+  ctx.mem.agents.get(agentId).status = "idle";
+  const send = ctx.mem.send;
+  ctx.mem.send = () => { throw new Error("brief down"); };
+  ask(ctx.dir, "run:r2:no_report", ctx.engine.now());
+  ctx.advance(30_000);
+  const failed = await tick(ctx.engine);
+  assert.deepEqual(failed.errors, []);
+  assert.equal(failed.supervisor.deliveryErrors?.length, 1);
+  const id = failed.supervisor.deliveryErrors[0].id;
+  assert.match(readHealth(ctx.dir).error, new RegExp(`supervisor brief ${id}: brief down \\(try 1 of ${BRIEF_RETRY_MAX}\\)`));
+  // Delivered: the error clears.
+  ctx.mem.send = send;
+  ctx.mem.agents.get(agentId).status = "idle";
+  ctx.advance(BRIEF_RETRY_BASE_MS + 1000);
+  assert.equal((await tick(ctx.engine)).supervisor.deliveryErrors?.length ?? 0, 0);
+  assert.equal(readHealth(ctx.dir).error, null);
+  // Failing to the end: the error clears at the dead letter too.
+  ctx.mem.agents.get(agentId).status = "idle";
+  ctx.mem.send = () => { throw new Error("gone again"); };
+  const d3 = ask(ctx.dir, "run:r3:other", ctx.engine.now());
+  ctx.advance(30_000);
+  for (let i = 0; i < BRIEF_RETRY_MAX; i++) {
+    await tick(ctx.engine);
+    ctx.mem.agents.get(agentId).status = "idle";
+    const q = readSession(ctx.dir).briefQueue ?? [];
+    if (q.length) ctx.advance(Date.parse(q[0].nextAt) - ctx.engine.now() + 1000);
+  }
+  assert.ok(ctx.engine.state.deadLetters.list().some((x) => x.kind === "brief" && x.subject.decisions.includes(d3.id)));
+  assert.equal(readHealth(ctx.dir).error, null, "no per-brief error remains once the brief is dead");
+});
+
+test("supervisor brief queue: quota, key conflict, busy agent and a legacy briefIntent keep their behavior (#1310 AC-4)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  const send = mem.send;
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  const agentId = first.agentId;
+  // Busy: nothing goes out, nothing is queued.
+  const d2 = ask(dir, "run:r2:no_report");
+  assert.deepEqual(await briefSupervisor(engine), { waiting: agentId });
+  assert.deepEqual(readSession(dir).briefQueue ?? [], []);
+  // Key conflict counts as delivered.
+  mem.agents.get(agentId).status = "idle";
+  mem.send = () => { throw new Error("agent_request_key_conflict"); };
+  const conflicted = await briefSupervisor(engine);
+  assert.deepEqual(conflicted.briefed, [d2.id], "d1 is already briefed; the held d2 brief counts as delivered");
+  // Legacy intent without text is read once: its events stay due under a new key.
+  const d3 = ask(dir, "run:r3:other");
+  mem.sent.push({ agentId, text: "an earlier brief", messageId: "legacy-key" });
+  editSession(dir, (cur) => ({ ...cur, briefIntent: { agentId, ids: [d3.id], events: [], id: "legacy-key", sessionKey: null } }), engine.now());
+  mem.send = send;
+  const healed = await briefSupervisor(engine);
+  assert.deepEqual(healed.briefed, [d3.id]);
+  assert.equal(readSession(dir).briefIntent ?? null, null);
+  assert.deepEqual(readSession(dir).briefQueue ?? [], []);
+  // Quota rejection is a wait in place and never counts as a try.
+  mem.agents.get(agentId).status = "idle";
+  mem.send = () => { throw new Error("quota exceeded"); };
+  ask(dir, "run:r4:more");
+  assert.deepEqual(await briefSupervisor(engine), { waiting: agentId });
+  assert.deepEqual(readSession(dir).briefQueue ?? [], []);
+  advance(1000);
 });

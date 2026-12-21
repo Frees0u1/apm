@@ -319,10 +319,38 @@ test("apm-flow supervisor dead-letters lists the log, newest first, and --json p
   st.deadLetters.append({ id: "b", kind: "review", subject: "review PR 8", deliveries: ["x"], deadAt: "2026-12-15T12:00:00.000Z", lastError: "e" });
   run(false);
   const lines = out.shift().split("\n");
-  assert.match(lines[0], /^2026-12-15T12:00:00.000Z {2}review {2}b {2}review PR 8 {2}\(1 deliveries\)$/);
+  assert.match(lines[0], /^2026-12-15T12:00:00.000Z {2}review {2}b {2}review PR 8 {2}\(1 deliveries\)( {2}e)?$/);
   assert.match(lines[1], /blocked {2}a /);
   run(true);
   assert.deepEqual(JSON.parse(out.shift()).map((d) => d.id), ["b", "a"]);
+});
+
+test("apm-flow supervisor dead-letters lists brief records with their agent and last error (#1310 AC-5)", (t) => {
+  const dir = tmp(t);
+  const st = stateOf(dir);
+  const out = [];
+  const run = (json) => runSupervisorCli({
+    sub: "dead-letters", rest: [], root: dir, dir, paseoAgentId: null,
+    flag: (k) => json && k === "--json", option: (k, d) => d,
+    fail: (m) => { throw new Error(m); }, ctx: () => ({ config: base }), print: (s) => out.push(s), errPrint: () => {},
+  });
+  st.deadLetters.append({
+    id: "brief-1", kind: "brief",
+    subject: { agentId: "mem-1", decisions: ["d-1"], events: [] },
+    deliveries: ["t1", "t2", "t3", "t4", "t5"], deadAt: "2026-12-15T12:00:00.000Z", lastError: "brief down",
+  });
+  run(false);
+  const lines = out.shift().split("\n");
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /brief {2}brief-1/);
+  assert.match(lines[0], /mem-1/);
+  assert.match(lines[0], /brief down/);
+  assert.match(lines[0], /\(5 deliveries\)/);
+  run(true);
+  const [row] = JSON.parse(out.shift());
+  assert.equal(row.kind, "brief");
+  assert.deepEqual(row.subject.decisions, ["d-1"]);
+  assert.equal(row.lastError, "brief down");
 });
 
 // A quiet period (workflow/spec/supervisor.md section 6): the supervisor's provider is out of quota or paused.
@@ -431,7 +459,7 @@ test("events of a brief that failed on quota are acked as quiet-period, never de
   const six = eventId(dir, 6);
   assert.deepEqual({ by: ledgerOn(dir)[six].acked.by, reason: ledgerOn(dir)[six].acked.reason }, { by: "engine", reason: "quiet-period" });
   assert.ok(readEvents(dir).some((x) => x.kind === "supervisor.ack" && x.ids.includes(six) && x.reason === "quiet-period"));
-  assert.deepEqual(readSession(dir).briefIntent.events, []);
+  assert.deepEqual(readSession(dir).briefQueue ?? [], [], "the refused brief leaves the queue");
 
   mem.send = send;
   mem.agents.get(first.agentId).status = "idle";
@@ -455,19 +483,19 @@ test("a stored brief intent left from before the period is acked as quiet-period
   setMode(dir, "copilot", { by: "alice", now: T0 });
   await briefSupervisor(e, { snap: snapOf(5), panel });
   const five = Object.keys(ledgerOn(dir))[0];
-  const intent = (cur) => ({ agentId: cur.agent.agentId, ids: [], events: [five], id: "m1" });
+  const queued = (cur) => [{ agentId: cur.agent.agentId, ids: [], events: [five], watch: null, id: "m1", text: "brief", sessionKey: null, createdAt: T0, attempts: 0, deliveries: [], nextAt: null, lastError: null }];
   // A pause with no rejection recorded for the brief (its send may have failed for another reason): the events stay open.
-  editSession(dir, (cur) => ({ ...cur, briefIntent: intent(cur) }), T0);
+  editSession(dir, (cur) => ({ ...cur, briefQueue: queued(cur) }), T0);
   clock.at = T0 + 1000;
   quotaOut(dir, e, T0 + WINDOW, clock.at);
   await briefSupervisor(e, { snap: snapOf(5), panel });
   assert.equal(ledgerOn(dir)[five].acked, null);
-  assert.deepEqual(readSession(dir).briefIntent.events, [five]);
+  assert.deepEqual((readSession(dir).briefQueue ?? []).flatMap((q) => q.events), [five]);
   // The rejection of this very brief is recorded: the events are acked.
   editSession(dir, (cur) => ({ ...cur, quota: { turn: "m1", agentId: cur.agent.agentId } }), clock.at);
   await briefSupervisor(e, { snap: snapOf(5), panel });
   assert.equal(ledgerOn(dir)[five].acked.reason, "quiet-period");
-  assert.deepEqual(readSession(dir).briefIntent.events, []);
+  assert.deepEqual((readSession(dir).briefQueue ?? []).flatMap((q) => q.events), []);
 });
 
 test("a quota transition selected during a quiet period is kept pending and reaches the first brief after it", (t) => {
@@ -540,13 +568,15 @@ test("a retried brief commits only the events it carried; events that appeared s
   mem.agents.get(first.agentId).status = "idle";
   loseReplyOnce(mem);
   clock.at = T0 + 1000;
-  await assert.rejects(() => briefSupervisor(e, { snap: snapOf(5, 6), panel }), /lost reply/);
+  const failed = await briefSupervisor(e, { snap: snapOf(5, 6), panel });
+  assert.equal(failed.deliveryErrors?.length, 1, "the send error stays on its own brief instead of throwing");
   mem.agents.get(first.agentId).status = "idle";
-  clock.at = T0 + 2000;
+  clock.at = T0 + 1000 + 61_000;
   const retried = await briefSupervisor(e, { snap: snapOf(5, 6, 7), panel });
-  assert.deepEqual(retried.events, [eventId(dir, 6)]);
+  assert.ok(retried.events.includes(eventId(dir, 6)), "the queued retry goes out");
+  assert.ok(retried.events.includes(eventId(dir, 7)), "events that appeared since go in their own brief in the same tick");
   assert.equal(ledgerOn(dir)[eventId(dir, 6)].deliveries.length, 1);
-  assert.equal(ledgerOn(dir)[eventId(dir, 7)].deliveries.length, 0, "the supervisor never saw event 7");
+  assert.equal(ledgerOn(dir)[eventId(dir, 7)].deliveries.length, 1);
 });
 
 test("committing the same brief twice records one delivery (#1294)", (t) => {
@@ -595,7 +625,7 @@ test("a legacy intent is not proof that its redelivery went out: the event is se
   const sent = mem.sent.filter((m) => m.text && m.messageId !== "old-key" && m.messageId);
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, new RegExp(`\\[${five}\\]`));
-  assert.equal(readSession(dir).briefIntent, null);
+  assert.equal(readSession(dir).briefIntent ?? null, null);
 });
 
 test("a claiming session gets two scheduled deliveries of one event under two keys (#1294)", async (t) => {
@@ -619,7 +649,7 @@ test("a claiming session gets two scheduled deliveries of one event under two ke
   assert.equal(ledgerOn(dir)[eventId(dir, 5)].deliveries.length, 2);
 });
 
-test("a send refused on quota leaves a refused intent; the next brief is a new intent under a new key (#1294)", async (t) => {
+test("a send refused on quota leaves no refused intent; the next brief is new under a new key (#1294, #1310)", async (t) => {
   const dir = tmp(t);
   const mem = memoryBackend();
   const clock = { at: T0 };
@@ -629,21 +659,20 @@ test("a send refused on quota leaves a refused intent; the next brief is a new i
   ackSupervisorEvents(stateOf(dir), Object.keys(ledgerOn(dir)), { by: "supervisor:a1", now: T0 });
   mem.agents.get(first.agentId).status = "idle";
   const send = mem.send;
+  const beforeKeys = new Set(mem.sent.filter((m) => m.messageId).map((m) => m.messageId));
   mem.send = () => { throw new Error("quota exceeded"); };
   clock.at = T0 + 1000;
   assert.deepEqual(await briefSupervisor(e, { snap: snapOf(5, 6), panel }), { waiting: first.agentId });
-  const refused = readSession(dir).briefIntent;
-  assert.equal(refused.refused, true);
-  assert.deepEqual(refused.events, []);
-  assert.equal(refused.text, undefined, "no text is kept for a request the backend never held");
+  assert.deepEqual(readSession(dir).briefQueue ?? [], [], "the refused brief leaves the queue");
+  assert.equal(readSession(dir).briefIntent ?? null, null, "no legacy refused intent is kept");
 
   mem.send = send;
   mem.agents.get(first.agentId).status = "idle";
   clock.at = T0 + 10 * WINDOW;
   const after = await briefSupervisor(e, { snap: snapOf(5, 6), panel });
   assert.deepEqual(after.events, [eventId(dir, 6)]);
-  const sent = mem.sent.filter((m) => m.messageId);
-  assert.equal(sent.length, 1);
-  assert.notEqual(sent[0].messageId, refused.id, "a new key, never the refused one");
-  assert.equal(readSession(dir).briefIntent, null);
+  const sent = mem.sent.filter((m) => m.messageId && !beforeKeys.has(m.messageId));
+  assert.equal(sent.length, 1, "one new brief after the refusal");
+  assert.equal(readSession(dir).briefIntent ?? null, null);
+  assert.deepEqual(readSession(dir).briefQueue ?? [], []);
 });
