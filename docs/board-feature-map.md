@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-101 views, 301 sites.
+102 views, 304 sites.
 
 ## Board
 
@@ -166,6 +166,14 @@ Component `ProvidersPanel` in `client/ProvidersPanel.tsx`.
 | For you › Active profile | control |
 | For you › Providers | control |
 
+## For you
+
+Component `QuotaMeters` in `client/QuotaMeters.tsx`.
+
+| Name | Kind |
+|---|---|
+| For you › Speed gauge | control |
+
 ## Review row
 
 Component `ReviewRowBody` in `client/ReviewBoard.tsx`.
@@ -244,11 +252,11 @@ Component `NeedsYou` in `client/NeedsYou.tsx`.
 | Needs you › Allow once | control |
 | Needs you › Always allow | control |
 | Needs you › Cancel | control |
-| Needs you › Answer (×3) | control |
-| Needs you › Other actions | control |
+| Needs you › Answer (×4) | control |
+| Needs you › Show or hide actions | control |
 | Needs you › Details | control |
 | Needs you › Open chat (×2) | control |
-| Needs you › Confirm | control |
+| Needs you › Confirm (×2) | control |
 | Needs you › Note | control |
 | Needs you › Send note | control |
 | Needs you › Cancel note | control |

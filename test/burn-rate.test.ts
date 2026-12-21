@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as burnRate from "../shared/burn-rate.ts";
-import { HEAT_STOPS_PER_MINUTE, currentSpeed, isFableWindow, isSessionWindow, perHour, poolName, providerSpeeds, speedHeat, speedHourText, speedLabel, speedText, windowLengthMs, windowSpeed } from "../shared/burn-rate.ts";
+import { HEAT_STOPS_PER_MINUTE, currentSpeed, isFableWindow, isSessionWindow, perHour, poolName, providerSpeeds, speedHeat, speedHourText, speedLabel, speedSeries, speedText, windowLengthMs, windowSpeed } from "../shared/burn-rate.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 const H = 3600_000;
@@ -98,6 +98,32 @@ test("currentSpeed: the speed does not depend on the reset time or the used perc
     assert.equal(near(s.perMinute), 3);
   }
   assert.equal(near(currentSpeed(speedWin(null, hist([10, 10], [0, 40])), NOW)!.perMinute), 3);
+});
+
+test("speedSeries: the per-point speed in %/min, with the last point equal to currentSpeed", () => {
+  const w = speedWin(40, hist([10, 10], [5, 25], [0, 40]));
+  const segments = speedSeries(w, NOW);
+  assert.equal(segments.length, 1);
+  assert.deepEqual(segments[0].map((p) => [p.at, near(p.perMinute)]), [[NOW - 5 * MIN, 3], [NOW, 3]]);
+  assert.equal(near(segments[0].at(-1)!.perMinute), near(currentSpeed(w, NOW)!.perMinute));
+});
+
+test("speedSeries: a reset starts a new segment and gives no point at the drop", () => {
+  const segments = speedSeries(speedWin(10, hist([20, 90], [15, 95], [10, 2], [5, 6], [0, 10])), NOW);
+  assert.deepEqual(segments.map((s) => s.map((p) => near(p.perMinute))), [[1], [0.8, 0.8]]);
+});
+
+test("speedSeries: a gap with no base reading starts a new segment", () => {
+  const segments = speedSeries(speedWin(40, hist([120, 10], [110, 20], [10, 30], [0, 40])), NOW);
+  assert.deepEqual(segments.map((s) => s.map((p) => near(p.perMinute))), [[1], [1]]);
+});
+
+test("speedSeries: an empty history gives no segments, and points older than 12 h are left out", () => {
+  assert.deepEqual(speedSeries(speedWin(40, []), NOW), []);
+  assert.deepEqual(speedSeries({}, NOW), []);
+  const segments = speedSeries(speedWin(40, hist([800, 10], [790, 20], [10, 30], [0, 40])), NOW);
+  assert.ok(segments.flat().every((p) => p.at >= NOW - 12 * H));
+  assert.deepEqual(segments.map((s) => s.map((p) => near(p.perMinute))), [[1]]);
 });
 
 test("speedHeat: 0 at 5 h or more, 1 at 1 h, 2 at 15 min or less, steady between", () => {
