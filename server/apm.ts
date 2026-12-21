@@ -1,6 +1,6 @@
 // The APM status panel's server (docs/design.md section 9). The plugin bundle
 // cannot import the engine or ConfigStore (test/plugin-boundary.test.ts), so every read and write goes through the
-// board's bundled apm-flow in the repository's checkout, the same way the engine host ticks: `engine panel --json`
+// board's bundled apm-flow in the repository's checkout, the same way the engine host ticks: `engine panel --live --json`
 // for the Status tab, `config --sources --json` for Settings, and the CLI's own commands for every write. The server
 // keeps no state paths or constants of its own.
 //
@@ -12,7 +12,7 @@ import { ignore } from "../shared/ignore.mjs";
 import type { LineChanged, SidebarSummary } from "../shared/contracts.ts";
 import type { createLineReader } from "./line.ts";
 import { lineAtSchema, lineBriefSchema, lineEventsSchema } from "../shared/agents-line.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, mergeQueueSchema, panelSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, livePanelSchema, mergeQueueSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -178,12 +178,14 @@ export function createApm(deps: ApmDeps) {
     try {
       checkout = await deps.checkoutOf(repo);
       if (!checkout) return { checkout: null, panel: null, error: null };
-      const raw = await deps.cli(checkout, ["engine", "panel", "--json"]);
+      // The live panel only: Engine data and live rows with no run history read. Attention rows and history pages
+      // arrive on demand through `apm.attention.page` and `apm.runs.page`.
+      const raw = await deps.cli(checkout, ["engine", "panel", "--live", "--json"]);
       // The panel's own read time (`at`, its first key) differs on every read: it is no change.
       const out = raw.replace(/"at":"[^"]*"/, "");
       const prior = lastOut.get(repo);
       if (prior?.out === out) return { checkout, panel: prior.panel, error: null };
-      const panel = panelSchema.parse(JSON.parse(raw));
+      const panel = livePanelSchema.parse(JSON.parse(raw));
       lastOut.set(repo, { out, panel });
       return { checkout, panel, error: null };
     } catch (e) {

@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import {
   engineStatus, inbox, runsFeed, runtimeFeed, supervisorStart, whoami,
-  type EngineStatus, type Inbox, type QueuedJob, type RepoEngineSnapshot, type RunRow, type RuntimeEntry,
+  type EngineStatus, type Inbox, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { useAct, type Act } from "./act";
 import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
@@ -80,16 +80,22 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const a = useAct(p.toast);
   const startSupervisor = useRpc(supervisorStart);
   const [sheet, setSheet] = useState<RunRow | null>(null);
+  // The Runs filter APM opens on: Active, from the live feed alone. Attention and history read on demand.
+  const [filter, setFilter] = useState<RunFilter>("active");
   // The open-run request (a nonce) opens its run's sheet, then tells the parent it was consumed.
-  const { runs, openedNonce, more } = useRunsPaging(p.repo, feed.data, p.openRun, setSheet);
+  const { live, all, openedNonce, attention, historyRows, historyLoading, more, retry } = useRunsPaging(p.repo, feed.data, filter, p.openRun, setSheet);
   useEffect(() => {
     if (p.openRun && p.openRun.nonce === openedNonce) p.onConsumeOpenRun?.();
   }, [p.openRun, openedNonce, p.onConsumeOpenRun]); // eslint-disable-line react-hooks/exhaustive-deps -- p itself changes every render; its used fields are listed
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
-  const runsPanel = <RunSlotsPanel data={runs} status={status.data} me={me} onOpen={setSheet} more={more} openAgent={p.openAgent} onSettings={p.onSettings} />;
+  const runsPanel = (
+    <RunSlotsPanel data={live} status={status.data} me={me} more={more} filter={filter} onFilter={setFilter}
+      attention={{ ...attention, onRetry: retry }} history={{ rows: historyRows, loading: historyLoading, error: more.error, onRetry: retry }}
+      onOpen={setSheet} openAgent={p.openAgent} onSettings={p.onSettings} />
+  );
   const promoted = <Promoted repo={p.repo} panel={status.data?.panel} />;
-  const engine = <EnginePanel repo={p.repo} data={status.data} runs={runs} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
+  const engine = <EnginePanel repo={p.repo} data={status.data} runs={all} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
   const side = <SidePanels repo={p.repo} status={status.data} runtime={runtime.data} a={a} />;
   const gap = compact ? space[4] : space[5];
   return (
