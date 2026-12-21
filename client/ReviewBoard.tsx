@@ -94,7 +94,7 @@ export function ReviewBoard({ q, openAgent, onOpenProfile }: { q: ReturnType<typ
           <NeedsYou sources={sources} openAgent={openAgent} canOpenReview={(repo, n) => !!prOf(repo, n)} onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }} />
         </View>
         {body}
-        {sources[0] ? <MergeQueuePanel key={sources[0].repo} repo={sources[0].repo} /> : null}
+        {sources[0] ? <MergeQueuePanel repo={sources[0].repo} /> : null}
         {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
