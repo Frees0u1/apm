@@ -32,6 +32,7 @@ import { queuedRefusal, verifierRefusalText } from "./store.mjs";
 import { readReview, reviewHold } from "./reviews.mjs";
 import { engineAlerts, engineStale, readHealth, readQueue } from "./tick.mjs";
 import { engineVersionCheck } from "../preflight.mjs";
+import { nonBlockingState } from "./non-blocking.mjs";
 import { attentionRuns, queuedList, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
 import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../../../shared/card-facts.mjs";
@@ -70,6 +71,7 @@ export const slimRun = (r, engine, snap = null) => ({
   routed: r.routed ?? null,
   bypass: r.bypass ?? null,
   queueReason: r.queueReason ?? null,
+  userWaitSuspended: r.userWaitSuspended ?? null,
   handoff: r.state === "suspended" && engine ? handoffTargets(engine, r, engine.now()) : null,
 });
 
@@ -388,6 +390,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
     } : null,
     preflight: panelPreflight,
+    nonBlocking: nonBlockingState(state, config),
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,
@@ -603,6 +606,7 @@ export function livePanelState({ config, dir, state = filesState(dir), store = n
       ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
     } : null,
     preflight: panelPreflight,
+    nonBlocking: nonBlockingState(st, config),
     profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
     runtime: runtime.entries,
     runtimeError: runtime.error,

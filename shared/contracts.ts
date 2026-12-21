@@ -5,7 +5,7 @@ import { AGENT_ROLES } from "./agents.ts";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema, lineEventsSchema } from "./agents-line.ts";
 import { attentionPageSchema, configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, mergeQueueSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
-import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
+import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
 export * from "./stats.ts";
@@ -609,6 +609,12 @@ export const clearRequest = defineRpc({ name: "apm.request.clear", input: z.obje
 export const undoRequest = defineRpc({ name: "apm.request.undo", input: z.object({ requestId }), output: z.object({ number: z.number() }) });
 // Reopen after Undo: puts intake.state back; the agent stays archived.
 export const reopenRequest = defineRpc({ name: "apm.request.reopen", input: z.object({ requestId }), output: z.object({ number: z.number() }) });
+// Sets a missing or mismatched native issue type on an already-filed issue (PATCH only, never POST).
+export const setRequestType = defineRpc({
+  name: "apm.request.set-type",
+  input: z.object({ requestId }),
+  output: z.object({ number: z.number(), issueType: z.string().nullable(), typeDiscrepancy: typeDiscrepancySchema.nullable() }),
+});
 // The host's providers for Settings, Default drafting agent, and for the sheet's "no restricted mode" banner.
 // usedPct: the highest usage window Paseo reports (null = unknown); suggested: the one the drafting agent would use now.
 export const providerOptionSchema = z.object({ id: z.string(), label: z.string(), mode: z.string().nullable(), available: z.boolean(), usedPct: z.number().nullable().default(null), suggested: z.boolean().default(false) });

@@ -42,6 +42,7 @@ const SINGLE_FILES = {
   quiesce: "quiesce.json",
   "host-health": "host-health.json",
   "engine-quota-pause": "engine-quota-pause.json",
+  "non-blocking": "non-blocking.json",
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },
@@ -290,13 +291,13 @@ export function runsStore(dir, { now = () => Date.now(), lockTries = 40 } = {}) 
         ...legacyRecords(),
       ]);
     },
-    // The index plus the day folders and archive files from the UTC day of `ms` on.
-    from: (ms) => {
+    // The index plus the day folders (and optionally archive files) from the UTC day of `ms` on.
+    from: (ms, { archives = true } = {}) => {
       quietly();
       const first = new Date(ms).toISOString().slice(0, 10);
       const files = new Set(days().filter((d) => d >= first).flatMap(dayRecords));
       for (const [id, d] of Object.entries(index())) if (d < first) files.add(dayFile(d, id));
-      const archived = archiveDays().filter((d) => d >= first).flatMap(archiveRecords);
+      const archived = archives ? archiveDays().filter((d) => d >= first).flatMap(archiveRecords) : [];
       return dedupe([...recordsIn([...files]), ...archived, ...legacyRecords()]);
     },
     live: () => {
@@ -515,9 +516,9 @@ export function filesState(dir, { store = null, now = () => Date.now(), lockTrie
       check();
       return space === "runs" ? runs.all() : readRecords(dir, subdir(space));
     },
-    runsFrom: (ms) => {
+    runsFrom: (ms, opts) => {
       check();
-      return runs.from(ms);
+      return runs.from(ms, opts);
     },
     live: () => {
       check();

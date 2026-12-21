@@ -248,4 +248,26 @@ export function formatAsks(asks) {
   }).join("\n");
 }
 
+import { nonBlockingState, parseWaitMinutes, setNonBlocking } from "./non-blocking.mjs";
+
+export function formatNonBlocking(nb) {
+  const state = nb.enabled ? "on" : "off";
+  const meta = nb.updatedAt ? ` (${nb.source}, updated ${nb.updatedAt}${nb.updatedBy ? ` by ${nb.updatedBy}` : ""})` : ` (${nb.source})`;
+  return `non-blocking: ${state} · wait ${nb.waitMinutes}m${meta}`;
+}
+
+export function runNonBlockingCli({ on, off, wait, by, json, loadCtx, stateDirOf, primaryRootOf, byLoginOf, fail }) {
+  if (on && off) fail("cannot pass both --on and --off");
+  if (wait !== null) {
+    try { parseWaitMinutes(wait); } catch (e) { fail(e.message); }
+  }
+  const { config } = loadCtx();
+  const dir = stateDirOf(primaryRootOf(config.root));
+  const actor = by || byLoginOf(config.root);
+  const nb = (on || off || wait !== null)
+    ? setNonBlocking(dir, config, { ...(on ? { enabled: true } : off ? { enabled: false } : {}), ...(wait !== null ? { waitMinutes: wait } : {}), by: actor })
+    : nonBlockingState(dir, config);
+  return json ? JSON.stringify(nb) : formatNonBlocking(nb);
+}
+
 export { ACTIVE_STATES };

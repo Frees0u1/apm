@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import {
-  canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, clearRequest, reviseRequest, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
+  canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, clearRequest, reviseRequest, setRequestType, setTypeSuccessMessage, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
   type IssueCard, type RequestChip, type RequestImage, type RequestRow,
 } from "../shared/contracts";
 import { canAttach, ImageTarget, pickImages, readImages, Thumbnails } from "./images";
@@ -77,6 +77,7 @@ export function RequestsProvider(p: {
   const clear = useRpc(clearRequest);
   const undo = useRpc(undoRequest);
   const reopen = useRpc(reopenRequest);
+  const setType = useRpc(setRequestType);
   const refresh = useRpc(refreshRequests);
   const listProviders = useRpc(requestProviders);
   const [allRows, setRows] = useState<RequestRow[]>([]);
@@ -250,6 +251,15 @@ export function RequestsProvider(p: {
     toastApi.show(`Reopened #${row.number}`, { variant: "success" });
     void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
   });
+  const doSetType = (row: RequestRow) => act(row.id, "set-type", async () => {
+    const res = await setType({ requestId: row.id });
+    if (res.typeDiscrepancy) {
+      toastApi.error(`GitHub still reports ${res.typeDiscrepancy.observed ?? "no type"} for #${res.number} (requested ${res.typeDiscrepancy.requested}).`);
+    } else {
+      toastApi.show(setTypeSuccessMessage(res.number, res.issueType), { variant: "success" });
+      void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+    }
+  });
   const doRetry = (row: RequestRow) => act(row.id, "retry", async () => {
     mine.current.add(row.id);
     seen.current.set(row.id, row.retry === "github" ? "filing" : "drafting");
@@ -311,7 +321,7 @@ export function RequestsProvider(p: {
         onClose={() => setPreviewId(null)} onConfirm={doConfirm} onRevise={doRevise} onDiscard={doDiscard} />
       <RequestsList open={listOpen} rows={rows} busy={busy} refreshing={refreshing} canChange={!!p.openAgent} onClose={() => setListOpen(false)} onNew={() => compose()}
         onRefresh={() => void doRefresh()} onPreview={(r) => openPreview(r.id)} onDiscard={doDiscard}
-        onChange={change} onCloseIssue={doUndo} onRetry={doRetry} onClear={doClear} onEdit={(row) => compose(row.repo, row.text)} />
+        onChange={change} onCloseIssue={doUndo} onRetry={doRetry} onClear={doClear} onEdit={(row) => compose(row.repo, row.text)} onSetType={doSetType} />
     </RequestsContext.Provider>
   );
 }
@@ -620,9 +630,11 @@ function RequestToast(p: {
     sub = `in ${t.repo}`;
   } else if (t.kind === "filed") {
     const r = t.row;
-    icon = <Icon name="CircleCheck" size={16} color={c.statusSuccess} />;
+    icon = <Icon name={r.typeDiscrepancy ? "AlertCircle" : "CircleCheck"} size={16} color={r.typeDiscrepancy ? c.statusDanger : c.statusSuccess} />;
     title = `Filed #${r.number} in ${r.state ?? "Triage"}`;
-    sub = r.title;
+    sub = r.typeDiscrepancy
+      ? `${r.title ? `${r.title} · ` : ""}Type mismatch: requested ${r.typeDiscrepancy.requested}, GitHub has ${r.typeDiscrepancy.observed ?? "none"}`
+      : r.title;
     actions = [
       r.url ? button("Open", `Open #${r.number} on GitHub`, () => open(r.url!)) : null,
       p.canChange && r.agentId ? button("Change", `Change #${r.number} in the agent's chat`, () => p.onChange(r)) : null,
@@ -723,7 +735,7 @@ const clock = (ms: number) => {
 function RequestsList(p: {
   open: boolean; rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; onClose(): void; onRefresh(): void; onNew(): void;
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
-  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void;
+  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void; onSetType(r: RequestRow): void;
 }) {
   const [submittedOpen, setSubmittedOpen] = useState(false);
   const [page, setPage] = useState(1);
@@ -781,7 +793,7 @@ function RequestChipBadge({ chip }: { chip: RequestChip }) {
 function RequestRowCard(p: {
   row: RequestRow; busy: string | null; canChange: boolean; now: number;
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
-  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void;
+  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void; onSetType(r: RequestRow): void;
 }) {
   const { c, multi } = useUi();
   const r = p.row;
@@ -804,11 +816,24 @@ function RequestRowCard(p: {
   } else if (r.status === "filing") {
     line = <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>Filing · {clock(p.now - Date.parse(r.startedAt))}{where}</Text>;
   } else if (r.status === "filed") {
-    line = <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>#{r.number}{r.similar.length ? ` · similar: ${r.similar.map((n) => `#${n}`).join(", ")}` : ""}{where}</Text>;
+    line = (
+      <View style={{ gap: space[1] }}>
+        <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>#{r.number}{r.similar.length ? ` · similar: ${r.similar.map((n) => `#${n}`).join(", ")}` : ""}{where}</Text>
+        {r.typeDiscrepancy ? (
+          <InlineError text={`Type mismatch: requested ${r.typeDiscrepancy.requested}, GitHub has ${r.typeDiscrepancy.observed ?? "none"}.`} />
+        ) : null}
+      </View>
+    );
     if (!r.archived && r.githubState !== "closed") actions = [
       p.canChange && r.agentId ? <Btn key="change" kind="secondary" label="Change" a11y={`Change #${r.number} in the agent's chat`} onPress={() => p.onChange(r)} /> : null,
       <Btn key="close" kind="secondary" label={p.busy === `${r.id}:close` ? "Closing…" : "Close"} a11y={`Close #${r.number} as not planned`} disabled={p.busy === `${r.id}:close`} onPress={() => p.onCloseIssue(r)} />,
     ];
+    if (r.typeDiscrepancy && r.githubState !== "closed") {
+      actions.unshift(
+        <Btn key="set-type" kind="secondary" label={p.busy === `${r.id}:set-type` ? "Setting type…" : "Set type"}
+          a11y={`Set #${r.number} type to ${r.typeDiscrepancy.requested}`} disabled={p.busy === `${r.id}:set-type`} onPress={() => p.onSetType(r)} />,
+      );
+    }
     if (r.url) actions.unshift(<Btn key="open" kind="quiet" label="Open" a11y={`Open #${r.number} on GitHub`} onPress={() => open(r.url!)} />);
   } else if (r.status === "closed") {
     line = <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{r.number ? `Closed #${r.number} as not planned` : "Draft discarded"}{where}</Text>;
@@ -839,7 +864,7 @@ function RequestsListBody(p: {
   rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; now: number;
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   submittedOpen: boolean; onToggleSubmitted(): void; page: number; onPage(page: number): void; onRefresh(): void;
-  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void;
+  onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void; onSetType(r: RequestRow): void;
 }) {
   const { c, compact } = useUi();
   if (!p.rows.length) return <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No requests in the last day.</Text>;
@@ -851,7 +876,7 @@ function RequestsListBody(p: {
         <View style={{ gap: space[2] }}>
           {attention.map((r) => (
             <RequestRowCard key={r.id} row={r} busy={p.busy} canChange={p.canChange} now={p.now} onPreview={p.onPreview} onDiscard={p.onDiscard}
-              onChange={p.onChange} onCloseIssue={p.onCloseIssue} onRetry={p.onRetry} onClear={p.onClear} onEdit={p.onEdit} />
+              onChange={p.onChange} onCloseIssue={p.onCloseIssue} onRetry={p.onRetry} onClear={p.onClear} onEdit={p.onEdit} onSetType={p.onSetType} />
           ))}
         </View>
       ) : (
@@ -875,7 +900,7 @@ function RequestsListBody(p: {
             <View style={{ gap: space[2] }}>
               {paged.items.map((r) => (
                 <RequestRowCard key={r.id} row={r} busy={p.busy} canChange={p.canChange} now={p.now} onPreview={p.onPreview} onDiscard={p.onDiscard}
-                  onChange={p.onChange} onCloseIssue={p.onCloseIssue} onRetry={p.onRetry} onClear={p.onClear} onEdit={p.onEdit} />
+                  onChange={p.onChange} onCloseIssue={p.onCloseIssue} onRetry={p.onRetry} onClear={p.onClear} onEdit={p.onEdit} onSetType={p.onSetType} />
               ))}
               {paged.totalPages > 1 ? (
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: space[1] }}>
