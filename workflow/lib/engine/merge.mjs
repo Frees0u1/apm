@@ -46,7 +46,7 @@ import { externalLive } from "./stop.mjs";
 import { engineState } from "./state/index.mjs";
 import { enqueue } from "./signals.mjs";
 import { cleanMerged } from "./cleanup.mjs";
-import { CHECKS_GRACE_MS, ciState, isRateLimitError, readSnapshot } from "./snapshot.mjs";
+import { CHECKS_GRACE_MS, ciState, isRateLimitError, LOCAL_DAY_MS, readSnapshot } from "./snapshot.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
 import { askOpenOf, askSettledOf, openDecisions, requestDecision } from "./decisions.mjs";
 
@@ -422,6 +422,14 @@ export function recordMerged(engine, { pr, issue, facts }) {
   const now = engine.now();
   if (engine.state.events.read({ kind: "merged" }).some((e) => e.pr === pr && e.sha === facts.sha)) return false;
   engine.state.events.append({ kind: "merged", repo: engine.repo ?? null, pr, issue, title: facts.title ?? null, base: facts.base, sha: facts.sha, files: facts.files || [], mergedAt: facts.mergedAt ?? null }, now);
+  const mqDoc = engine.state.doc("merge-queue");
+  const mq = mqDoc.get(null);
+  if (mq) {
+    const cutoff = now - LOCAL_DAY_MS;
+    const dayMerged = (Array.isArray(mq.dayMerged) ? mq.dayMerged : []).filter((t) => Number.isFinite(t) && t >= cutoff);
+    dayMerged.push(now);
+    mqDoc.set({ ...mq, dayMerged });
+  }
   enqueue(engine.state, { key: `merged:pr-${pr}`, kind: "merged", text: `PR #${pr}${issue ? ` (#${issue})` : ""} merged into ${facts.base} at ${short(facts.sha)}`, ref: { issue, pr } }, now);
   return true;
 }

@@ -112,21 +112,27 @@ verification:
 
 # Design skills recommended for Design work: one primary that leads, and up to two secondary ones for a second
 # opinion or one aspect (motion, a platform). Recommendations, not requirements: the design agent uses those that are
-# installed and works without them, and doctor only warns about missing ones. The kit recommends oil-ui. Each developer
-# may choose their own in .github/apm.yml.
+# installed for every participating provider; apm-flow doctor fails if a configured design skill is missing. The kit
+# recommends oil-ui. Each developer may choose their own in .github/apm.yml.
 designSkills:
   primary: oil-ui
   secondary: []
 
 # Writing skills by document language (a BCP 47 tag to a skill name): every role writes and revises repository
 # documents, the kit's skills and agent files, contribution documents, and GitHub issue, PR and comment text with
-# the skill for that text's language (en-US falls back to en). Recommendations, not requirements: agents use a
-# skill only when it is installed and write without it otherwise, and doctor only warns about a missing one. For
-# English the kit recommends asd-ste100 (Simplified Technical English); install it as a user or repository skill
-# for your provider, or choose your own. Each developer may change or clear a language in their local profile
-# (docSkills: {en: ""} turns English off).
+# the skill for that text's language (en-US falls back to en). Every configured writing skill must be installed for
+# every participating provider; apm-flow doctor fails if one is missing. For English the kit recommends asd-ste100
+# (Simplified Technical English); install it as a user or repository skill for your provider, or choose your own.
+# Each developer may change or clear a language in their local profile (docSkills: {en: ""} turns English off).
 docSkills:
   en: asd-ste100
+
+# Code self-review before handover (ponytail-review): when enabled, the implementer runs ponytail-review before
+# handover and records a Self-review entry in the PR body, and the verifier checks both the entry and the
+# ponytail-review skill-load evidence. apm-flow doctor fails if enabled and ponytail-review is missing on any
+# participating provider.
+selfReview:
+  enabled: true
 
 dispatch:
   provider: claude

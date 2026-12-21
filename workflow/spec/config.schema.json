@@ -226,8 +226,19 @@
         "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]+)*$"
       },
       "x-apm-scope": "any",
-      "description": "language tag (en, zh-CN) to the writing skill for text in that language; a recommendation, never a requirement, and an empty value turns that language off",
+      "description": "language tag (en, zh-CN) to the writing skill for text in that language; an empty value turns that language off",
       "default": {}
+    },
+    "selfReview": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "x-apm-scope": "any",
+      "description": "when true, the implementer runs ponytail-review before handover and records a Self-review entry, and the verifier checks both the entry and the ponytail-review skill-load evidence"
     },
     "schedule": {
       "type": "object",

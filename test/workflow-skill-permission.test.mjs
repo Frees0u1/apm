@@ -12,10 +12,13 @@ const names = configuredSkills(config);
 const skill = (name) => ({ id: "s", provider: "claude", name: "Skill", kind: "tool", input: { skill: name } });
 const ask = (role, name) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: skill(name), ctx: { worktree: "/r/w", repo: "/r", skills: names } });
 
-test("configuredSkills: design, writing and kit skills, de-duplicated", () => {
+test("configuredSkills: design, writing, selfReview and kit skills, de-duplicated", () => {
   assert.ok(["oil-ui", "figma:figma-use", "asd-ste100", "apm-work-issue"].every((n) => names.includes(n)));
   assert.equal(new Set(names).size, names.length);
   assert.ok(!names.includes(""));
+  assert.ok(!names.includes("ponytail-review"));
+  const withSelfReview = configuredSkills({ ...config, selfReview: { enabled: true } });
+  assert.ok(withSelfReview.includes("ponytail-review"));
 });
 
 test("compiled Claude and CodeBuddy policies of every role allow Skill(<name>) and never a bare Skill", () => {
