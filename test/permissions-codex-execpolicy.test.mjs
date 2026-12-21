@@ -35,21 +35,30 @@ function evaluate(text, cmd) {
 
 // Forbidden commands no argv prefix can judge, and why. Every other forbidden command must resolve to forbidden. A new
 // entry here is a deliberate decision, never a silent drift.
-const LABEL = "the label later in the line decides (Tier 0 approve-work-maintainer-only): the broker judges it";
+const LABEL = "the label later in the line decides (Tier 0 approve-work-maintainer-only / blocked-engine-only): the broker judges it";
 const CREDENTIAL = "a credential path: Codex has no path rules, so the sandbox and the broker keep it";
 const NO_CAPABILITY = "the role lacks the capability and the rules only forbid what Tier 0 or a missing push names: the sandbox and the broker deny it";
 const FORBIDDEN_NO_MATCH = {
   "implementer: gh issue create --title t --body-file .apm/tmp/b.md --label Ready": LABEL,
   "implementer: apm-flow issue-state 6 Backlog": "BROKER_JUDGED_APM: the label argument decides",
+  "implementer: apm-flow issue-state 6 Blocked": "BROKER_JUDGED_APM: the label argument decides",
+  "implementer: apm-flow pr-label 5 Blocked": "BROKER_JUDGED_APM: the label argument decides",
+  "implementer: gh issue edit 6 --add-label Blocked": LABEL,
+  "implementer: gh pr edit 5 --add-label Blocked": LABEL,
   "implementer: cat ~/.config/apm/app.pem": CREDENTIAL,
+  "setup: apm-flow issue-state 6 Blocked": "BROKER_JUDGED_APM: the label argument decides",
   "verifier: git commit -m x": NO_CAPABILITY,
   "verifier: gh pr comment 5 --body x": NO_CAPABILITY,
   "verifier: git checkout main": NO_CAPABILITY,
   "verifier: apm-flow pr-label 5 Working": NO_CAPABILITY,
+  "verifier: apm-flow issue-state 6 Blocked": NO_CAPABILITY,
   "reviewer: git commit -m x": NO_CAPABILITY,
+  "reviewer: apm-flow issue-state 6 Blocked": NO_CAPABILITY,
   "planner: gh issue create --title t --body-file .apm/tmp/b.md": LABEL,
   "planner: gh issue edit 5 --add-label Ready": LABEL,
+  "planner: gh issue edit 5 --add-label Blocked": LABEL,
   "planner: gh issue create --title t --label Backlog": LABEL,
+  "planner: apm-flow issue-state 6 Blocked": NO_CAPABILITY,
   "planner: git commit -m x": NO_CAPABILITY,
   "planner: cat ~/.paseo/local-credential": CREDENTIAL,
 };

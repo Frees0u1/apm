@@ -13,13 +13,13 @@
 import path from "node:path";
 import { CAPABILITY_NAMES, POLICY_NAMES } from "../../shared/config-schema.mjs";
 import { apmRules } from "./manifest.mjs";
-import { AGY_APPROVE_WORK_DENY, AGY_TIER0_DENY } from "./providers/agy.mjs";
+import { AGY_APPROVE_WORK_DENY, AGY_BLOCKED_DENY, AGY_TIER0_DENY } from "./providers/agy.mjs";
 import { checkCommands, fill, PLACEHOLDERS } from "./providers/common.mjs";
 import { PROVIDER_IDS, providerFor, WORKTREE_SETTINGS } from "./providers/index.mjs";
 import { PASEO_STATE, tier0ToolDeny } from "./providers/tool-rules.mjs";
 
 export { CAPABILITY_NAMES, POLICY_NAMES };
-export { AGY_APPROVE_WORK_DENY, AGY_TIER0_DENY, checkCommands, fill, PASEO_STATE, PLACEHOLDERS };
+export { AGY_APPROVE_WORK_DENY, AGY_BLOCKED_DENY, AGY_TIER0_DENY, checkCommands, fill, PASEO_STATE, PLACEHOLDERS };
 
 // What a run may do. The kit's policies use read, test, write, git, push, gh-read, gh-write and state; primary, install,
 // paseo-plugin and admin are never in a kit policy. There is no merge capability: no agent merges, whatever its policy

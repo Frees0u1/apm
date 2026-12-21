@@ -95,7 +95,8 @@ test("compile: claude and codebuddy get tool allowlists and deny rules from the 
     assert.ok(!allow.some((r) => /^(Edit|Write)/.test(r)) && !allow.includes("Bash(git push:*)"));
     for (const r of ["Edit", "Write", "Bash(git push:*)", "Bash(gh pr merge:*)"]) assert.ok(deny.includes(r), `${provider} verifier denies ${r}`);
     const impl = compile({}, "implementer", provider, vars).settings.permissions;
-    assert.ok(impl.allow.includes("Edit(//r/.worktrees/issue-1/**)") && impl.allow.includes("Bash(git push:*)") && impl.allow.includes("Bash(apm-flow pr-label:*)"));
+    assert.ok(impl.allow.includes("Edit(//r/.worktrees/issue-1/**)") && impl.allow.includes("Bash(git push:*)") && impl.allow.includes("Bash(apm-flow pr-assets:*)"));
+    for (const r of ["Bash(gh pr create:*)", "Bash(gh pr edit:*)", "Bash(apm-flow pr-label:*)"]) assert.ok(!impl.allow.includes(r), `${provider} leaves ${r} to the broker`);
     assert.ok(impl.deny.includes("Bash(gh pr merge:*)") && !impl.deny.includes("Edit"));
   }
   // The implementer's checks: commands.test, commands.setup and the configured `checks`. An allow rule whose
@@ -188,7 +189,8 @@ test("generated templates: the kit's agy rules and the example profiles come fro
   assert.deepEqual(Object.keys(spec.roles).sort(), ["implementer", "planner", "reviewer", "setup", "supervisor", "verifier"]);
   assert.ok(Object.values(spec.roles).every((caps) => !caps.includes("merge")));
   assert.ok(exampleProfile("claude").permissions.allow.every((r) => r.startsWith("Bash(")));
-  assert.ok(exampleProfile("codebuddy").permissions.allow.includes("Bash(gh pr create:*)"));
+  assert.ok(exampleProfile("codebuddy").permissions.allow.includes("Bash(gh pr comment:*)"));
+  assert.ok(!exampleProfile("codebuddy").permissions.allow.includes("Bash(gh pr create:*)"));
   assert.deepEqual(exampleProfile("codex"), { networkAccess: true, allowGitMetadata: true });
   assert.deepEqual(exampleProfile("muse"), { sandboxNetwork: "enabled", disableSandbox: true });
   // No hand-written permission template is left in the kit.

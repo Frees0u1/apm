@@ -90,6 +90,11 @@ export const AGY_APPROVE_WORK_DENY = [
   "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
   "command(regex:.*apm-flow issue-state [^ ]+ ([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])( .*)?)",
 ];
+// agy: an agent other than the supervisor never sets Blocked on an issue or PR (hand back a needs-user report instead).
+export const AGY_BLOCKED_DENY = [
+  "command(regex:.*gh (issue|pr) (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?[Bb][Ll][Oo][Cc][Kk][Ee][Dd](['\",].*| .*)?)",
+  "command(regex:.*apm-flow (issue-state|pr-label) [^ ]+ [Bb][Ll][Oo][Cc][Kk][Ee][Dd]( .*)?)",
+];
 // The merge invariant for agy, in every role's group of the kit's agy settings.
 export const AGY_TIER0_DENY = ["command(gh pr merge)", "command(apm-flow merge)", "command(node bin/apm-flow.mjs merge)"];
 
@@ -102,8 +107,8 @@ const apmRule = (c) => `command(apm-flow ${c})`;
 function compile({ role, caps, config, apm }) {
   const byCap = Object.fromEntries(caps.map((c) => [c, [...(AGY_RULES[c] || []), ...(c === "test" ? checkRules(config) : [])]]));
   const apmAllow = apm.allow.map(apmRule);
-  // The supervisor is the one role that may put an issue in Ready or Backlog.
-  const deny = [...AGY_TIER0_DENY, ...(role === "supervisor" ? [] : AGY_APPROVE_WORK_DENY), ...apm.deny.map(apmRule)];
+  // The supervisor is the one role that may put an issue in Ready, Backlog, or Blocked.
+  const deny = [...AGY_TIER0_DENY, ...(role === "supervisor" ? [] : [...AGY_APPROVE_WORK_DENY, ...AGY_BLOCKED_DENY]), ...apm.deny.map(apmRule)];
   return { allow: [...Object.values(byCap).flat(), ...apmAllow], deny, byCap, apmAllow };
 }
 

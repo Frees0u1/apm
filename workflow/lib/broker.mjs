@@ -230,7 +230,7 @@ const outsideHint = (ctx) => `${DENY_HINTS["read-outside"]}${ctx.worktree ? ` Re
 function responseFor(decision, rule, request, run, ctx) {
   if (decision === "approve") return { behavior: "allow", ...actionFor(request, "allow") };
   if (decision !== "deny") return null;
-  const hint = rule === "rule:read-outside" ? outsideHint(ctx) : DENY_HINTS[rule.replace(/^rule:/, "")] ?? "Say so in your report instead of working around it.";
+  const hint = rule === "rule:read-outside" ? outsideHint(ctx) : DENY_HINTS[rule.replace(/^(?:rule|invariant):/, "")] ?? "Say so in your report instead of working around it.";
   return { behavior: "deny", ...actionFor(request, "deny"), message: `APM denied this for the ${run.role} (rule ${rule}). ${hint}` };
 }
 

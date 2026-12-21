@@ -63,7 +63,8 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   assert.deepEqual(JSON.parse(fs.readFileSync(agy)).roles.implementer.allow, []);
   // The example is compiled from the implement policy, not a hand-written file: its git, gh and apm-flow commands.
   const claude = JSON.parse(fs.readFileSync(apm(other, "init", "claude", "--example")));
-  for (const rule of ["Bash(git push:*)", "Bash(gh pr create:*)", "Bash(apm-flow pr-label:*)"]) assert.ok(claude.permissions.allow.includes(rule), rule);
+  for (const rule of ["Bash(git push:*)", "Bash(gh pr comment:*)", "Bash(apm-flow pr-assets:*)"]) assert.ok(claude.permissions.allow.includes(rule), rule);
+  for (const rule of ["Bash(gh pr create:*)", "Bash(gh pr edit:*)", "Bash(apm-flow pr-label:*)"]) assert.ok(!claude.permissions.allow.includes(rule), `broker-judged: ${rule}`);
   assert.ok(!claude.permissions.allow.includes("Bash(gh pr merge:*)"));
   assert.ok(claude.permissions.allow.includes("Bash(npm test:*)"), "the implement policy includes test");
   assert.equal(JSON.parse(fs.readFileSync(apm(repo, "init", "codex", "--example"))).networkAccess, true);

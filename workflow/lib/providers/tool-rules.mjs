@@ -16,18 +16,19 @@ const TOOL_RULES = {
   git: bash("git add", "git commit", "git fetch", "git pull", "git merge", "git rebase", "git cherry-pick", "git stash", "git checkout", "git switch", "git reset", "git restore", "git rm", "git mv", "git branch", "git worktree"),
   push: bash("git push"),
   "gh-read": bash("gh pr view", "gh pr diff", "gh pr checks", "gh pr list", "gh issue view", "gh issue list", "gh run view", "gh run list", "gh repo view"),
-  // `gh issue create`/`edit` and `apm-flow issue-state` are left to the broker (BROKER_JUDGED_APM): a prefix rule cannot
-  // tell a label that approves work (Ready, Backlog: Tier 0 approve-work-maintainer-only) from any other.
-  "gh-write": bash("gh pr create", "gh pr edit", "gh pr comment", "gh issue comment", "gh run rerun"),
+  // `gh issue|pr create|edit` and `apm-flow issue-state|pr-label` are left to the broker (BROKER_JUDGED_APM): a prefix
+  // rule cannot tell a label that approves work (Ready, Backlog: Tier 0 approve-work-maintainer-only) or sets Blocked
+  // (Tier 0 blocked-engine-only) from any other.
+  "gh-write": bash("gh pr comment", "gh issue comment", "gh run rerun"),
   state: [],
   primary: ["Edit(/{repo}/**)"],
   install: bash("npm install -g", "npm i -g"),
   "paseo-plugin": bash("paseo plugin"),
   admin: [],
 };
-// The apm-flow commands whose arguments the broker must read (Tier 0 approve-work-maintainer-only): never pre-allowed
-// by a prefix rule.
-const BROKER_JUDGED_APM = ["issue-state"];
+// The apm-flow commands whose arguments the broker must read (Tier 0 approve-work-maintainer-only, blocked-engine-only):
+// never pre-allowed by a prefix rule.
+const BROKER_JUDGED_APM = ["issue-state", "pr-label"];
 // What a policy denies when it lacks the capability (a deny rule wins over every allow).
 const TOOL_DENY = { write: ["Edit", "Write", "MultiEdit", "NotebookEdit"], push: bash("git push") };
 
