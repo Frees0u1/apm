@@ -12,13 +12,14 @@
 // workflow/lib/engine/history.mjs re-exports it. It imports no Node built-in.
 import { KNOWN_PROVIDERS } from "./config-schema.mjs";
 
-export const STATIONS = ["plan", "implement", "review", "verify", "merge"];
+export const STATIONS = ["plan", "implement", "review", "verify", "approval", "merge"];
 const STATION_OF = { planner: "plan", implementer: "implement", verifier: "verify", reviewer: "review" };
 // The report statuses that hand the item on (workflow/spec/report.md); `needs-user` and `failed` leave the item where it is.
 const HANDS_ON = { planner: ["planned"], implementer: ["awaiting-approval", "design-review", "split"], verifier: ["pass", "fail"], reviewer: ["reviewed"] };
 const LIVE =["queued", "starting", "running", "waiting"];
 const ENDED = ["ended", "failed", "lost", "no_report", "cancelled"];
 const REPORTED = ["reported", "published", "recorded"];
+const MERGE_REWORK = new Set(["merge-refused", "conflict"]);
 const ms = (t) => (typeof t === "number" ? t : Date.parse(t));
 const iso = (t) => new Date(t).toISOString();
 const fail = (message) => Object.assign(new Error(message), { usage: true });
@@ -293,7 +294,6 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
   }
   const runOf = new Map(facts.map((f) => [f.run.run, f]));
   const holds = new Map();
-  const MERGE_REWORK = new Set(["merge-refused", "conflict"]);
   for (const e of log) {
     const at = ms(e.at);
     if (e.kind === "merged") add(at, "merge", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `PR ${e.pr} merged${e.issue ? ` (#${e.issue})` : ""}` });
@@ -553,14 +553,14 @@ function skipOf(log, reviewOf) {
 
 // Where a crate with no live run waits, from its trail (stamps by report time). The stamps after the newest implement stamp
 // are the round of the current head: a fail in it (a verifier fail, or a reviewer with a finding, whichever reported
-// first) sends the crate back to implement; a verifier pass leaves only the approval, so it waits at merge; a clean
+// first) sends the crate back to implement; a verifier pass leaves only the approval, so it waits at approval; a clean
 // review waits at verify, because reviewers come before the verifier (engine.md, The reviewer gate); after implement it
-// waits at review, after plan at implement.
+// waits at review, after plan at implement. Approval leaves no stamp and no run role maps to it.
 function restStation(trail) {
   const from = trail.findLastIndex((s) => s.station === "implement") + 1;
   const round = trail.slice(from).filter((s) => s.station === "review" || s.station === "verify");
   if (round.some((s) => s.outcome === "fail")) return "implement";
-  if (round.some((s) => s.station === "verify")) return "merge";
+  if (round.some((s) => s.station === "verify")) return "approval";
   if (round.length) return "verify";
   if (from > 0) return "review";
   return "implement";
@@ -621,10 +621,11 @@ function shipItemsAt(log, at, issueOfPr, titles) {
 
 // The line at time `t` (ISO or ms): `LineData` of client/agents-line.ts plus `at`, `range` and `truncated`. One crate per
 // issue with work at or before `t`. Its station is where its live run works; with no live run, the next station after its
-// last stamp (a fail stamp sends it back to implement); a merged or closed one is shipped (`merged`, `issue.closed`, or the
+// last stamp (a fail stamp sends it back to implement; a verifier pass waits at approval, an approved decision moves it
+// to merge); a merged or closed one is shipped (`merged`, `issue.closed`, or the
 // last activity of an issue the snapshot no longer lists as open). Its trail holds the stamps at or before
 // `t`, so a verifier fail followed by a new implementer run reads as a hand-back. `merge` names the crate's active merge
-// attempt, if its PR has one; `shipItems` lists every confirmed PR shipment at or before `t`.
+// attempt, if its PR has one; `rework` names the active PR's merge hand-back; `shipItems` lists every confirmed PR shipment at or before `t`.
 export function lineAt(state, t) {
   const at = ms(t);
   if (!Number.isFinite(at)) throw fail("--at: not an ISO time");
@@ -657,10 +658,11 @@ export function lineAt(state, t) {
     }
     return null;
   };
-  // The approval state of one crate at `at`: only a crate waiting at merge
-  // carries one. The current head is the newest verifier pass of the current
-  // round; a decision on another head, or before a new implement round, does
-  // not carry over. With no decision yet, the crate awaits approval.
+  // The approval state of one crate at `at`: only a crate waiting at approval
+  // or merge carries one. The current head is the newest verifier pass of the
+  // current round; a decision on another head, or before a new implement
+  // round, does not carry over. With no decision yet, the crate awaits
+  // approval.
   const crateApproval = (issue, trail, mine) => {
     const from = trail.findLastIndex((s) => s.station === "implement") + 1;
     const round = trail.slice(from);
@@ -708,18 +710,36 @@ export function lineAt(state, t) {
     const prs = [...new Set([...mine.map((f) => f.pr), ...merged.filter((e) => e.issue === issue).map((e) => e.pr), ...dones.filter((e) => e.issue === issue).map((e) => e.pr)].filter(Boolean))].sort((a, b) => a - b);
     const title = shipEvents.find((e) => e.issue === issue && e.title)?.title ?? titles.get(issue) ?? `#${issue}`;
     const agents = running.map((f) => agentOf(f, at, title === `#${issue}` ? null : title));
-    const approval = station === "merge" ? crateApproval(issue, trail, mine) : undefined;
     // The PR active in the frame is the newest run's PR at or before `t`; its recorded zero-reviewer plan, if any,
     // marks the review station skipped from the recorded time. A later PR without a skip clears an earlier PR's mark.
     const activePr = mine.filter((f) => f.start <= at && f.pr != null).at(-1)?.pr ?? null;
+    // The rework mark for the active PR: the newest merge-related `sync-main`
+    // hand-back at or before `t`. A later implement run or a later merge
+    // attempt clears it. Kept at the frame time like every other cutoff.
+    const reworkEvents = activePr === null ? [] : full
+      .filter((e) => e.kind === "implementer.event" && e.event === "sync-main" && MERGE_REWORK.has(e.reason) && ms(e.at) <= at && (e.issue === issue || issueOfPr.get(e.pr) === issue) && e.pr === activePr)
+      .sort((a, b) => ms(a.at) - ms(b.at));
+    const lastRework = reworkEvents.at(-1);
+    const reworkAt = lastRework ? ms(lastRework.at) : null;
+    const clearedByImpl = reworkAt !== null && mine.some((f) => f.run.role === "implementer" && f.start > reworkAt && f.start <= at);
+    const clearedByMerge = reworkAt !== null && full.some((e) => e.kind === "merge.start" && e.pr === activePr && ms(e.at) > reworkAt && ms(e.at) <= at);
+    const rework = lastRework && !clearedByImpl && !clearedByMerge ? { pr: activePr, at: reworkAt } : undefined;
+    let approval = (station === "approval" || station === "merge") ? crateApproval(issue, trail, mine) : undefined;
+    // An approved decision on the current head moves the crate to Merge. A
+    // rejected decision or no decision keeps it at Approval.
+    if (station === "approval" && approval && (approval.state === "Human approved" || approval.state === "Supervisor approved")) {
+      station = "merge";
+      since = ms(approval.at);
+    }
     const skip = activePr === null ? undefined : skips.get(activePr);
     const reviewSkip = skip && skip.at <= at && (skip.issue === null || skip.issue === issue) ? { pr: activePr, at: skip.at, reason: skip.reason } : null;
     const merge = activePr != null && progress.get(activePr) ? { pr: activePr, head: progress.get(activePr).head, since: progress.get(activePr).since } : undefined;
     crates.push({
       issue, title, prs, station, agents, since, trail,
-      ...(station === "merge" && !agents.length ? { waitsOnYou: true } : {}),
+      ...((station === "approval" || station === "merge") && !agents.length ? { waitsOnYou: true } : {}),
       ...(running.some((f) => f.stateAt(at) === "suspended") ? { paused: true } : {}),
       ...(approval ? { approval } : {}),
+      ...(rework ? { rework } : {}),
       ...(reviewSkip ? { reviewSkip } : {}),
       ...(merge ? { merge } : {}),
     });

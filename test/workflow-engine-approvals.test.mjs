@@ -208,13 +208,14 @@ function historyWithPass() {
 test("lineAt: a verifier pass with no decision awaits approval; a frame before the decision shows no decision", () => {
   const state = historyWithPass();
   const waiting = lineAt(state, iso(min(30))).crates.find((c) => c.issue === 7);
-  assert.equal(waiting.station, "merge");
+  assert.equal(waiting.station, "approval");
   assert.deepEqual(waiting.approval, { state: "Awaiting approval", by: null, actor: null, pr: 30, head: HEAD, at: waiting.approval.at });
   state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:1", decidedAt: iso(min(26)) }, min(27));
   const before = lineAt(state, iso(min(26))).crates.find((c) => c.issue === 7);
   assert.deepEqual(before.approval, { state: "Awaiting approval", by: null, actor: null, pr: 30, head: HEAD, at: before.approval.at });
   const after = lineAt(state, iso(min(28))).crates.find((c) => c.issue === 7);
   assert.deepEqual(after.approval, { state: "Human approved", by: "alice", actor: "human", pr: 30, head: HEAD, at: iso(min(26)) });
+  assert.equal(after.station, "merge");
 });
 
 test("lineAt: supervisor approval and human rejection read with their actors; a new head clears the old decision", () => {
@@ -222,10 +223,12 @@ test("lineAt: supervisor approval and human rejection read with their actors; a 
   state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "supervisor", decision: "approved", reason: "supervisor", id: "review:9", agentId: "a1", decidedAt: iso(min(26)) }, min(27));
   const approved = lineAt(state, iso(min(28))).crates.find((c) => c.issue === 7);
   assert.deepEqual(approved.approval, { state: "Supervisor approved", by: "alice", actor: "supervisor", pr: 30, head: HEAD, at: iso(min(26)) });
+  assert.equal(approved.station, "merge");
 
   const state2 = historyWithPass();
   state2.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "rejected", reason: "changes-requested", id: "review:2", decidedAt: iso(min(26)) }, min(27));
   assert.equal(lineAt(state2, iso(min(28))).crates.find((c) => c.issue === 7).approval.state, "Human rejected");
+  assert.equal(lineAt(state2, iso(min(28))).crates.find((c) => c.issue === 7).station, "approval");
 
   walk(state2, { run: "i2", role: "implementer", from: 40, result: { status: "awaiting-approval", head: HEAD2 } });
   walk(state2, { run: "v2", role: "verifier", from: 50, result: { status: "pass", head: HEAD2 } });
@@ -243,7 +246,7 @@ test("lineAt: a verifier pass with no head shows Awaiting approval, never a stal
   walk(state, { run: "i2", role: "implementer", from: 40, result: { status: "awaiting-approval", head: HEAD2 } });
   walk(state, { run: "v2", role: "verifier", from: 50, result: { status: "pass" } });
   const crate = lineAt(state, iso(min(60))).crates.find((c) => c.issue === 7);
-  assert.equal(crate.station, "merge");
+  assert.equal(crate.station, "approval");
   assert.deepEqual(crate.approval, { state: "Awaiting approval", by: null, actor: null, pr: 30, head: null, at: crate.approval.at });
 });
 
@@ -264,6 +267,40 @@ test("lineEvents lists the dated approval events; a rework starts a new round th
   assert.equal(list.length, 1);
   assert.equal(list[0].outcome, "approved");
   assert.deepEqual(list[0].approval, { state: "Human approved", by: "alice", actor: "human", pr: 30, head: HEAD, at: iso(min(26)) });
+});
+
+test("lineAt: an approved decision moves the crate to merge; only an active merge shows progress", () => {
+  const state = historyWithPass();
+  state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:1", decidedAt: iso(min(26)) }, min(27));
+  const approved = lineAt(state, iso(min(28))).crates.find((c) => c.issue === 7);
+  assert.equal(approved.station, "merge");
+  assert.equal(approved.merge, undefined, "an approved crate with no merge start waits at merge with no progress");
+  state.events.append({ kind: "merge.start", pr: 30, issue: 7, head: HEAD }, min(29));
+  const active = lineAt(state, iso(min(30))).crates.find((c) => c.issue === 7);
+  assert.equal(active.station, "merge");
+  assert.deepEqual(active.merge, { pr: 30, head: HEAD, since: min(29) });
+  state.events.append({ kind: "merge.failed", pr: 30, issue: 7, head: HEAD }, min(31));
+  const ended = lineAt(state, iso(min(32))).crates.find((c) => c.issue === 7);
+  assert.equal(ended.merge, undefined, "a matching failure ends the attempt");
+});
+
+test("lineAt: rework comes only from a recorded hand-back for the active PR and clears on new work", () => {
+  const state = historyWithPass();
+  state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:1", decidedAt: iso(min(26)) }, min(27));
+  assert.equal(lineAt(state, iso(min(28))).crates.find((c) => c.issue === 7).rework, undefined);
+  state.events.append({ kind: "implementer.event", event: "sync-main", reason: "merge-refused", pr: 30, issue: 7, head: HEAD }, min(29));
+  assert.deepEqual(lineAt(state, iso(min(30))).crates.find((c) => c.issue === 7).rework, { pr: 30, at: min(29) });
+  walk(state, { run: "i2", role: "implementer", from: 40, result: { status: "awaiting-approval", head: HEAD2 } });
+  assert.equal(lineAt(state, iso(min(50))).crates.find((c) => c.issue === 7).rework, undefined, "a later implement run clears the mark");
+});
+
+test("lineAt: a confirmed merge ships one item; a close with no merge ships none", () => {
+  const state = historyWithPass();
+  assert.equal(lineAt(state, iso(min(28))).shipItems.length, 0);
+  state.events.append({ kind: "merged", pr: 30, issue: 7, title: "t", mergedAt: iso(min(31)) }, min(32));
+  const shipped = lineAt(state, iso(min(33)));
+  assert.equal(shipped.shipItems.length, 1);
+  assert.equal(shipped.shipItems[0].pr, 30);
 });
 
 test("the projection and the source fold return the same approval data", (t) => {

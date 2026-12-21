@@ -24,7 +24,10 @@ const running: EngineHead = { word: "Running", tone: "ok", facts: ["tick 12 s", 
 // The replayed item's day, stamp by stamp: planned, PR 230 built and reviewed, failed at verify and sent back, PR 236
 // built and still in review (its reviewer asks a permission).
 const trail212 = [ok("plan", t(8, 31)), ok("implement", t(9, 12), 230), ok("review", t(9, 20), 230), fail("verify", t(9, 42), 230), ok("implement", t(10, 5), 236)];
-const c220 = crate(220, "Docs: setup guide", "merge", t(7, 55), [], [240], [ok("plan", t(6, 10)), ok("implement", t(6, 50), 240), ok("review", t(7, 20), 240), ok("verify", t(7, 40), 240)], { waitsOnYou: true });
+const c220 = crate(220, "Docs: setup guide", "approval", t(7, 55), [], [240], [ok("plan", t(6, 10)), ok("implement", t(6, 50), 240), ok("review", t(7, 20), 240), ok("verify", t(7, 40), 240)], { waitsOnYou: true, approval: { state: "Awaiting approval", by: null, actor: null, pr: 240, head: "a", at: new Date(t(7, 40)).toISOString() } });
+const c222 = crate(222, "Agents: approval states", "merge", t(7, 58), [], [243], [ok("plan", t(6, 12)), ok("implement", t(6, 52), 243), ok("review", t(7, 22), 243), ok("verify", t(7, 42), 243)], { approval: { state: "Human approved", by: "octocat", actor: "human", pr: 243, head: "b", at: new Date(t(7, 50)).toISOString() } });
+const c223 = crate(223, "Agents: merge progress", "merge", t(8, 5), [], [244], [ok("plan", t(6, 15)), ok("implement", t(6, 55), 244), ok("review", t(7, 25), 244), ok("verify", t(7, 45), 244)], { approval: { state: "Supervisor approved", by: "bot", actor: "supervisor", pr: 244, head: "c", at: new Date(t(7, 55)).toISOString() }, merge: { pr: 244, head: "c", since: t(8, 5) } });
+const c224 = crate(224, "Agents: rework loop", "implement", t(8, 10), [], [245], [ok("plan", t(6, 18)), ok("implement", t(6, 58), 245), ok("review", t(7, 28), 245), ok("verify", t(7, 48), 245)], { approval: { state: "Human rejected", by: "octocat", actor: "human", pr: 245, head: "d", at: new Date(t(7, 58)).toISOString() }, rework: { pr: 245, at: t(8, 8) } });
 const trail209 = [ok("plan", t(5, 0)), ok("implement", t(5, 40), 233), ok("review", t(6, 20), 233), ok("verify", t(7, 10), 233)];
 
 const liveCrates: Crate[] = [
@@ -37,6 +40,9 @@ const liveCrates: Crate[] = [
   crate(212, "Webhook retries back off", "review", t(14, 2), [agent("run-r212", "reviewer", "codex", "attention", "gpt-5")], [230, 236], trail212),
   crate(221, "CLI: doctor hints", "review", t(13, 20), [agent("run-r221", "reviewer", "claude", "running", "opus")], [242], [ok("plan", t(10, 10)), ok("implement", t(12, 30), 242)]),
   c220,
+  c222,
+  c223,
+  c224,
   crate(209, "Logs: rotate files", "shipped", t(10, 5), [], [233], [...trail209, ok("merge", t(10, 5), 233)]),
 ];
 const liveStations: StationState[] = [
@@ -44,9 +50,10 @@ const liveStations: StationState[] = [
   st("implement", "Quota wait", "warn", "2 of 3"),
   st("review", "Permission ask", "warn", "2 of 2"),
   st("verify", "Running", "ok", "1 of 2"),
-  st("merge", "Needs approval", "warn"),
+  st("approval", "Awaiting approval", "warn"),
+  st("merge", "Running", "ok"),
 ];
-const live: LineData = { crates: liveCrates, stations: liveStations, engine: running, shipped: 14, shipItems: [], repo: [],
+const live: LineData = { crates: liveCrates, stations: liveStations, engine: running, shipped: 14, shipItems: [{ pr: 233, issue: 209, title: "Logs: rotate files", at: new Date(t(10, 5)).toISOString() }], repo: [],
   supervisor: { agentId: "agent-sup", provider: "claude", mode: "autopilot", since: null, status: "running" } };
 
 // The same day as events: the line at each one is rebuilt from the run records (here, by hand).
@@ -80,8 +87,8 @@ export function lineAtTime(data: LineData, at: number): LineData {
 
 
 // The engine feeds behind the plates and the booth (apm.engine.status, apm.inbox, apm.runs, apm.runtime), relative to the
-// real clock because the tab reads it. `live`: Admitted, Quota wait, Running, Permission ask and Needs approval with the
-// engine running; `warnings`: Paused, Quota wait, Running, Permission ask and Needs approval; `backoff`: Backing off
+// real clock because the tab reads it. `live`: Admitted, Quota wait, Running, Permission ask and Awaiting approval with the
+// engine running; `warnings`: Paused, Quota wait, Running, Permission ask and Awaiting approval; `backoff`: Backing off
 // on every plate (the GitHub rate limit); `engine`: the provider out for quota, Next: PR at merge.
 const min = 60_000;
 export function engineFeeds(state: AgentsState, now: number = Date.now()): Record<string, unknown> {

@@ -219,9 +219,11 @@ On the **Needs you** hand-back card (an `ask` with `context.role` `handback`), t
 
 ### Agents tab
 
-The **Agents** tab, after **APM**, shows the production line of the repository that the title selects. It does not have a repository picker. Each work item is a crate on a lane. The crate moves down through the five stations (plan, implement, review, verify, merge). A robot on the crate is an agent that works on it. The tab always uses its own dark theme.
+The **Agents** tab, after **APM**, shows the production line of the repository that the title selects. It does not have a repository picker. Each work item is a crate on a lane. The crate moves down through the six stations (plan, implement, review, verify, approval, merge). A robot on the crate is an agent that works on it. The tab always uses its own dark theme.
 
 When the plan names no reviewer, the lane shows **Skip** at the Review station. The mark shows in live and in replay, from the time the engine recorded the plan. The task brief opened from the line shows one **Review skipped** entry with the plan's full reason. A pending review and an unknown review show no Skip.
+
+A crate at Approval shows one approval text: **Awaiting approval**, **Human approved**, **Human rejected**, **Supervisor approved** or **Supervisor rejected**. An approved decision moves the crate to Merge. An active merge attempt shows **Merge in progress** at the foot of the lane. A recorded merge hand-back shows a red loop from Merge to Implement with the text **Rework**. The shared Ship lane above the task lanes carries confirmed merges to the right endpoint with a purple **Merged** marker.
 
 The **Full screen** button, at the right end of the title row, hides the Board title and the tabs. The line then fills the Board window. The button then reads **Exit full screen**. Press it, or press Escape on the web, to bring the title and tabs back. Escape closes an open sheet first, and a second press leaves full screen. The range, the replay position, Play and live updates stay the same when you switch. Full screen also ends when you open another tab, Settings or the APM configuration page, or when the Board switches to another repository.
 
@@ -229,7 +231,7 @@ The tab reads `apm.line.at` for now and `apm.line.events` for Today. It reads bo
 
 On a phone the station column is narrow. Each plate shows a lamp, a short name and the slots. Press the head of the column (**STN**) to show the full plates, and press it again to shorten them. The lanes share the rest of the width, so at least three lanes show in full and the line has no sideways scroll for them. The rows and the lane head are shorter than on wide screens.
 
-Each station has a plate with one word, for example **Running**, **Quota wait** or **Needs approval**, and its slots (`2 of 3`). The control booth above the line shows the engine state in the words of the Engine panel header, for example **Paused (quota)**. The booth then gives the tick age, the holds and whether live updates are on. For a quota pause, it also gives the provider usage and the time that the engine resumes. The tab builds both from the same engine feeds as the **APM** tab. The history gives the words only until the first engine status arrives.
+Each station has a plate with one word, for example **Running**, **Quota wait** or **Awaiting approval**, and its slots (`2 of 3`). The control booth above the line shows the engine state in the words of the Engine panel header, for example **Paused (quota)**. The booth then gives the tick age, the holds and whether live updates are on. For a quota pause, it also gives the provider usage and the time that the engine resumes. The tab builds both from the same engine feeds as the **APM** tab. The history gives the words only until the first engine status arrives.
 
 The tab shows these states:
 
@@ -254,7 +256,7 @@ A frame read takes seconds. The tab runs one read at a time. The line shows the 
 </picture>
 
 <picture>
-  <img alt="Agents tab on a phone in replay: the Engine booth, three item lanes down through the five stations, the Shipped count, and the track with Play, Next event and the speed button" src="design/agents-replay-phone.png">
+  <img alt="Agents tab on a phone in replay: the Engine booth, three item lanes down through the six stations, the Shipped count, and the track with Play, Next event and the speed button" src="design/agents-replay-phone.png">
 </picture>
 
 The pictures for the live, empty and error states are `design/agents-live-wide.png`, `design/agents-empty-wide.png` and `design/agents-error-wide.png`, each also in `-phone`. `npm run screenshots -- --views agents` makes them.
