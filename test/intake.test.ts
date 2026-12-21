@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { REQUEST_TTL_MS, settingsSchema, workflowSchema, type RequestImage, type Workflow } from "../shared/contracts.ts";
-import { kitFormats } from "../server/formats.ts";
+import { kitFormats, type RepoFormats } from "../server/formats.ts";
 import { createIntake, META_KEY, NOT_APPLIED, USED_TOOL, type IntakeDeps } from "../server/intake.ts";
 
 // A fake PaseoApi: agents are plain objects; each test scripts how a new agent's first turn ends.
@@ -64,7 +64,7 @@ const workflow: Workflow = workflowSchema.parse({
   ],
 });
 
-function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }[]>; script?(a: FakeAgent): void; gh?(args: string[], input?: string): string | undefined } = {}) {
+function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }[]>; workflow?: Workflow | (() => Workflow); formats?: RepoFormats; script?(a: FakeAgent): void; gh?(args: string[], input?: string): string | undefined } = {}) {
   const agents = new Map<string, FakeAgent>();
   const created: FakeAgent[] = [];
   const calls: { args: string[]; input?: string }[] = [];
@@ -134,8 +134,8 @@ function setup(opts: { modes?: Record<string, { id: string; colorTier?: string }
   const deps: IntakeDeps = {
     gh, login: async () => "maint",
     settings: async () => settingsSchema.parse({ repos: ["acme/widgets"] }),
-    workflow: async () => { if (flags.workflowDown) throw new Error("workflow down"); return workflow; },
-    formats: async () => ({ formats: kitFormats(), source: "kit", error: null }),
+    workflow: async () => { if (flags.workflowDown) throw new Error("workflow down"); return typeof opts.workflow === "function" ? opts.workflow() : (opts.workflow ?? workflow); },
+    formats: async () => opts.formats ?? { formats: kitFormats(), source: "kit", error: null },
     notify: async (n) => { notes.push(n); return { status: "sent" }; },
     scratch: async () => "/tmp/apm-requests",
     discard: async (id) => { discarded.push(id); stored.delete(id); },
@@ -990,4 +990,96 @@ test("a Retry after one that could not start gets the next attempt number, so Cl
   for (const a of s.agents.values()) again.agents.set(a.id, a);
   await again.intake.reconcile(again.paseo);
   assert.equal(again.intake.rows().length, 0);
+});
+
+test("preview exposes the effective native type when the agent's type is null or falls back via form type", async () => {
+  const s = setup({ script: (a) => { a.entries = [say("t1", answer({ type: null }))]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  const row = s.intake.rows()[0];
+  assert.equal(row.status, "preview");
+  assert.equal(row.draft?.type, "Bug", "falls back to first configured issueType");
+  assert.equal(row.draft?.state, "Triage");
+  assert.equal(s.created[0].appended.at(-1)?.data.type, "Bug");
+
+  // Form type fallback: format name is "Defect" (not in issueTypes) with form type "Bug".
+  const f = setup({
+    formats: { source: "repository", error: null, formats: [{ name: "Defect", type: "Bug", about: "", file: "defect.yml", sections: [], guidance: [] }] },
+    script: (a) => { a.entries = [say("t1", answer({ type: "Defect" }))]; },
+  });
+  await f.intake.submit(f.paseo, { repo: "acme/widgets", text: "x", requestId: "req-form-type" });
+  await f.drain();
+  assert.equal(f.intake.rows()[0].draft?.type, "Bug");
+  assert.equal(f.intake.rows()[0].draft?.state, "Triage");
+});
+
+test("preview shows no type when workflow.issueTypes is empty and confirm files without a native type", async () => {
+  const wf = workflowSchema.parse({ ...workflow, issueTypes: [] });
+  const s = setup({ workflow: wf, script: (a) => { a.entries = [say("t1", answer({ type: "Bug" }))]; } });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  const row = s.intake.rows()[0];
+  assert.equal(row.status, "preview");
+  assert.equal(row.draft?.type, null);
+  assert.equal(row.draft?.state, "Triage");
+  await s.intake.confirm(s.paseo, ID);
+  const posted = JSON.parse(posts(s.calls)[0].input!);
+  assert.equal("type" in posted, false, "no native type sent when issueTypes is empty");
+});
+
+test("confirm rechecks effective type and intake.state: config drift updates draft, returns to preview with a note, makes no POST, and next confirm files revised values", async () => {
+  let currentWf = workflowSchema.parse({ ...workflow, issueTypes: ["Bug", "Feature", "Task"], intake: { state: "Triage", language: "", guidance: "" } });
+  const s = setup({
+    workflow: () => currentWf,
+    script: (a) => { a.entries = [say("t1", answer({ type: null }))]; },
+  });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  assert.equal(s.intake.rows()[0].draft?.type, "Bug");
+  assert.equal(s.intake.rows()[0].draft?.state, "Triage");
+
+  // Config changes both issueTypes (changing effective type from Bug to Task) and intake.state (Triage -> Backlog).
+  currentWf = workflowSchema.parse({ ...workflow, issueTypes: ["Task"], intake: { state: "Backlog", language: "", guidance: "" } });
+  await assert.rejects(s.intake.confirm(s.paseo, ID), /type changed from Bug to Task; start state changed from Triage to Backlog/);
+  assert.equal(posts(s.calls).length, 0, "no POST when config drifted");
+  const after = s.intake.rows()[0];
+  assert.equal(after.status, "preview");
+  assert.equal(after.draft?.type, "Task");
+  assert.equal(after.draft?.state, "Backlog");
+  assert.match(after.error ?? "", /type changed from Bug to Task/);
+
+  // Second confirm files the revised values.
+  await s.intake.confirm(s.paseo, ID);
+  assert.equal(posts(s.calls).length, 1);
+  const posted = JSON.parse(posts(s.calls)[0].input!);
+  assert.equal(posted.type, "Task");
+  assert.ok(posted.labels.includes("Backlog"));
+});
+
+test("marker recovery still records an existing issue without a second POST even when config changed", async () => {
+  let currentWf = workflowSchema.parse({ ...workflow, issueTypes: ["Bug", "Feature"], intake: { state: "Triage", language: "", guidance: "" } });
+  let failedOnce = false;
+  const s: ReturnType<typeof setup> = setup({
+    workflow: () => currentWf,
+    script: (a) => { a.entries = [say("t1", answer({ type: "Bug" }))]; },
+    gh: (args, input) => {
+      if (!args.includes("POST") || failedOnce) return undefined;
+      failedOnce = true;
+      const b = JSON.parse(input!);
+      s.issues.set(404, { number: 404, state: "open", title: b.title, body: b.body, html_url: "https://github.com/acme/widgets/issues/404", labels: [{ name: "Triage" }], type: { name: "Bug" } });
+      throw new Error("HTTP 502: Bad Gateway");
+    },
+  });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  await assert.rejects(s.intake.confirm(s.paseo, ID), /502/);
+  assert.equal(posts(s.calls).length, 1);
+
+  // Config changes before Retry, but the issue already exists on GitHub.
+  currentWf = workflowSchema.parse({ ...workflow, issueTypes: ["Task"], intake: { state: "Backlog", language: "", guidance: "" } });
+  await s.intake.retry(s.paseo, ID);
+  await s.drain();
+  assert.equal(posts(s.calls).length, 1, "no second POST on marker recovery");
+  assert.equal(s.intake.rows()[0].status, "filed");
+  assert.equal(s.intake.rows()[0].number, 404);
 });

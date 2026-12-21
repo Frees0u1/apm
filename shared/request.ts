@@ -199,6 +199,30 @@ export function labelRecheck(labels: string[], catalog: RepoLabel[]): { labels: 
   const next = checked.conflicts.length && !checked.stale.length ? "Revise the draft to keep only one label from that group." : "Check the draft and confirm again.";
   return { labels: checked.labels, text: `Labels changed: ${parts.join("; ")}. ${next}` };
 }
+
+export type DraftRecheck = { type: string | null; state: string; labels: string[]; text: string };
+// The full recheck at confirm: compares previewed (type, state) against recomputed values and checks labels against
+// the current catalog. Updates all changed fields in one pass so a second confirm files cleanly.
+export function draftRecheck(
+  prev: { type?: string | null; state?: string },
+  next: { type: string | null; state: string },
+  labels: string[],
+  catalog: RepoLabel[],
+): DraftRecheck | null {
+  const labelResult = labelRecheck(labels, catalog);
+  const typeChanged = prev.type !== undefined && prev.type !== next.type;
+  const stateChanged = prev.state !== undefined && prev.state !== next.state;
+  if (!labelResult && !typeChanged && !stateChanged) return null;
+  if (labelResult && !typeChanged && !stateChanged) {
+    return { type: next.type, state: next.state, labels: labelResult.labels, text: labelResult.text };
+  }
+  const parts: string[] = [];
+  if (typeChanged) parts.push(`type changed from ${prev.type ?? "none"} to ${next.type ?? "none"}`);
+  if (stateChanged) parts.push(`start state changed from ${prev.state} to ${next.state}`);
+  const metaText = `Draft updated: ${parts.join("; ")}. Check the draft and confirm again.`;
+  const text = labelResult ? `${metaText} ${labelResult.text}` : metaText;
+  return { type: next.type, state: next.state, labels: labelResult ? labelResult.labels : labels, text };
+}
 // The words a similar-issue search uses: the longest distinct title words, at most five.
 export const searchWords = (title: string) =>
   [...new Set(title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3))].sort((a, b) => b.length - a.length).slice(0, 5);
