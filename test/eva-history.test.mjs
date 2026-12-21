@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createBudget } from "../scripts/eva/budget.mjs";
-import { guardWrite } from "../scripts/eva/fsutil.mjs";
+import { guardWrite, syncDir } from "../scripts/eva/fsutil.mjs";
 import {
   CHECKPOINT_KIND,
   CHECKPOINT_VERSION,
@@ -261,9 +261,9 @@ test("AC-2: duplicate input and retried commits produce no duplicates; invalid s
     const s2 = makeSample({ observation: { at: "2026-12-01T02:00:00.000Z", revision: SHA } });
 
     const r1 = h.commit("events", [s1, s1Dup, s2], cp);
-    assert.deepEqual(r1, { appended: 2, duplicates: 1 });
+    assert.deepEqual(r1, { appended: 2, duplicates: 1, expired: 0 });
     const r2 = h.commit("events", [s1, s2], cp);
-    assert.deepEqual(r2, { appended: 0, duplicates: 2 });
+    assert.deepEqual(r2, { appended: 0, duplicates: 2, expired: 0 });
 
     const beforeHash = hashTree(historyDir);
     const bad = makeSample({ id: "0".repeat(32) });
@@ -353,16 +353,16 @@ test("AC-3: a file skipped due to maxBytes is read on the next run", () => {
   try {
     // Budget fits only one file.
     const cp1 = h.checkpoint("events", EXPECT);
-    const r1 = readIncremental(listInputFiles(inputDir), cp1, createBudget({ maxBytes: singleSize + 5 }));
+    const r1 = readIncremental(listInputFiles(inputDir), cp1, createBudget({ maxBytes: singleSize }));
     assert.deepEqual(r1.records.map((r) => r.value.n), [1]);
     assert.equal(r1.coverage.skipped, 1);
     assert.equal(r1.coverage.truncated, 1);
     assert.equal(Object.hasOwn(r1.next.files, "2026-12-02.jsonl"), false);
     h.commit("events", r1.records.map((r) => eventToSample(r.value)), r1.next);
 
-    // Next run with the same tight maxBytes skips unchanged f1 and reads f2.
+    // Next run with the same tight maxBytes charges nothing for unchanged f1 and reads f2.
     const cp2 = h.checkpoint("events", EXPECT);
-    const r2 = readIncremental(listInputFiles(inputDir), cp2, createBudget({ maxBytes: singleSize + 5 }));
+    const r2 = readIncremental(listInputFiles(inputDir), cp2, createBudget({ maxBytes: singleSize }));
     assert.deepEqual(r2.records.map((r) => r.value.n), [2]);
     assert.equal(r2.coverage.skipped, 0);
     h.commit("events", r2.records.map((r) => eventToSample(r.value)), r2.next);
@@ -522,10 +522,12 @@ test("AC-5: corrupt checkpoints and version changes reset only the affected sour
 
 test("AC-6: prune() enforces retentionDays and maxStoreBytes, dropping oldest first with atomic rewrites", () => {
   const renames = [];
+  // The samples are committed while they are still inside the window; the clock then moves on.
+  let clock = Date.parse("2026-10-20T00:00:00Z");
   const h = open({
     retentionDays: 30,
     maxStoreBytes: 1200,
-    now: () => Date.parse("2026-12-20T00:00:00Z"),
+    now: () => clock,
     io: {
       rename: (a, b) => (renames.push(path.basename(b)), fs.renameSync(a, b)),
     },
@@ -549,6 +551,7 @@ test("AC-6: prune() enforces retentionDays and maxStoreBytes, dropping oldest fi
     h.commit("events", batch, cp);
     const cpBefore = fs.readFileSync(path.join(historyDir, "checkpoints", "events.json"), "utf8");
     renames.length = 0;
+    clock = Date.parse("2026-12-20T00:00:00Z");
 
     const res = h.prune();
     assert.equal(res.droppedByAge, 2);
@@ -725,4 +728,152 @@ test("writer lock refuses a second live writer and removes a stale lock from a d
     h2.close();
   }
   assert.equal(fs.existsSync(path.join(historyDir, ".lock")), false);
+});
+
+// --- Crash consistency: single-read rotation check, raw bytes, directory flush, short writes, lock, retention ---
+
+const ev = (n, day = "2026-12-01") => ({ n, at: `${day}T0${n % 10}:00:00.000Z` });
+
+test("a file with invalid UTF-8 is not read again: offsets and head are raw bytes", () => {
+  const f = path.join(inputDir, "2026-12-01.jsonl");
+  const first = Buffer.concat([Buffer.from('{"n":1,"at":"2026-12-01T01:00:00.000Z","x":"'), Buffer.from([0xff, 0xfe]), Buffer.from('"}\n')]);
+  fs.writeFileSync(f, first);
+  const h = open();
+  try {
+    const r1 = readIncremental(listInputFiles(inputDir), h.checkpoint("events", EXPECT), createBudget({}));
+    assert.deepEqual(r1.records.map((r) => r.value.n), [1]);
+    assert.equal(r1.next.files["2026-12-01.jsonl"].offset, first.length);
+    h.commit("events", r1.records.map((r) => eventToSample(r.value)), r1.next);
+
+    appendJsonl(f, [ev(2)]);
+    const r2 = readIncremental(listInputFiles(inputDir), h.checkpoint("events", EXPECT), createBudget({}));
+    assert.equal(r2.coverage.rotated, 0);
+    assert.deepEqual(r2.records.map((r) => r.value.n), [2]);
+  } finally {
+    h.close();
+  }
+});
+
+test("a file replaced by a longer file with another head is read from 0, so no record before the old offset is skipped", () => {
+  const f = path.join(inputDir, "2026-12-01.jsonl");
+  writeJsonl(f, [ev(1)]);
+  const h = open();
+  try {
+    const r1 = readIncremental(listInputFiles(inputDir), h.checkpoint("events", EXPECT), createBudget({}));
+    h.commit("events", r1.records.map((r) => eventToSample(r.value)), r1.next);
+
+    writeJsonl(f, [ev(5), ev(6), ev(7)]);
+    const r2 = readIncremental(listInputFiles(inputDir), h.checkpoint("events", EXPECT), createBudget({}));
+    assert.equal(r2.coverage.rotated, 1);
+    assert.deepEqual(r2.records.map((r) => r.value.n), [5, 6, 7]);
+    h.commit("events", r2.records.map((r) => eventToSample(r.value)), r2.next);
+    assert.equal(h.samples({ source: "events" }).length, 4);
+  } finally {
+    h.close();
+  }
+});
+
+test("a log larger than maxFileBytes is read over several runs and the checkpoint moves each run", () => {
+  const f = path.join(inputDir, "2026-12-01.jsonl");
+  writeJsonl(f, [ev(1), ev(2), ev(3), ev(4), ev(5), ev(6)]);
+  const lineLen = fs.statSync(f).size / 6;
+  const limits = { maxFileBytes: Math.floor(lineLen * 2.5) };
+  const h = open();
+  try {
+    const seen = [];
+    let runs = 0;
+    for (; runs < 10; runs++) {
+      const r = readIncremental(listInputFiles(inputDir), h.checkpoint("events", EXPECT), createBudget(limits));
+      if (r.records.length === 0) break;
+      assert.equal(r.records.length, 2);
+      seen.push(...r.records.map((x) => x.value.n));
+      h.commit("events", r.records.map((x) => eventToSample(x.value)), r.next);
+    }
+    assert.deepEqual(seen, [1, 2, 3, 4, 5, 6]);
+    assert.equal(runs, 3);
+  } finally {
+    h.close();
+  }
+});
+
+test("commit flushes the new samples file and its directory before the checkpoint rename, and the rename after", () => {
+  const calls = [];
+  const io = {
+    write: (fd, d) => (calls.push("write"), fs.writeSync(fd, d)),
+    fsync: (fd) => (calls.push("fsync"), fs.fsyncSync(fd)),
+    rename: (a, b) => (calls.push("rename"), fs.renameSync(a, b)),
+    syncDir: (d) => (calls.push(`syncDir:${path.basename(d)}`), syncDir(d)),
+  };
+  const h = open({ io });
+  try {
+    const cp = h.checkpoint("events", EXPECT).checkpoint;
+    h.commit("events", [makeSample()], cp);
+  } finally {
+    h.close();
+  }
+  const rename = calls.indexOf("rename");
+  assert.ok(calls.indexOf("syncDir:samples") > -1 && calls.indexOf("syncDir:samples") < rename);
+  assert.ok(calls.indexOf("syncDir:checkpoints") > rename);
+});
+
+test("a short write is completed; a write that makes no progress rolls back and leaves the old checkpoint", () => {
+  const s = makeSample();
+  const h1 = open({ io: { write: (fd, d) => fs.writeSync(fd, d.subarray(0, Math.min(d.length, 7))) } });
+  try {
+    const cp = h1.checkpoint("events", EXPECT).checkpoint;
+    h1.commit("events", [s], cp);
+    assert.equal(fs.readFileSync(path.join(historyDir, "samples", "events.jsonl"), "utf8"), `${serializeSample(s)}\n`);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(historyDir, "checkpoints", "events.json"), "utf8")).source, "events");
+  } finally {
+    h1.close();
+  }
+
+  const s2 = makeSample({ observation: { at: "2026-12-02T00:00:00.000Z", revision: SHA } });
+  const before = hashTree(historyDir);
+  const h2 = open({ io: { write: () => 0 } });
+  try {
+    const cp = h2.checkpoint("events", EXPECT).checkpoint;
+    assert.throws(() => h2.commit("events", [s2], cp), /short write/);
+  } finally {
+    h2.close();
+  }
+  assert.equal(hashTree(historyDir), before);
+});
+
+test("a lock that cannot be read counts as live; close() removes only its own lock", () => {
+  fs.mkdirSync(historyDir, { recursive: true });
+  fs.writeFileSync(path.join(historyDir, ".lock"), "");
+  assert.throws(() => open(), /locked/);
+  assert.equal(fs.readFileSync(path.join(historyDir, ".lock"), "utf8"), "");
+  fs.rmSync(path.join(historyDir, ".lock"));
+
+  const h = open();
+  assert.deepEqual(fs.readdirSync(historyDir), [".lock"]);
+  const foreign = `${JSON.stringify({ pid: process.pid, owner: "someone-else", at: "2026-12-01T00:00:00.000Z" })}\n`;
+  fs.writeFileSync(path.join(historyDir, ".lock"), foreign);
+  h.close();
+  assert.equal(fs.readFileSync(path.join(historyDir, ".lock"), "utf8"), foreign);
+  fs.rmSync(path.join(historyDir, ".lock"));
+
+  // A stale lock is taken over and leaves no helper file behind.
+  fs.writeFileSync(path.join(historyDir, ".lock"), `${JSON.stringify({ pid: 999_999_999, at: "2026-12-01T00:00:00.000Z" })}\n`);
+  const h2 = open();
+  assert.deepEqual(fs.readdirSync(historyDir), [".lock"]);
+  h2.close();
+});
+
+test("commit stores no sample older than the retention window, so a re-read after prune does not bring it back", () => {
+  const h = open({ retentionDays: 30 });
+  try {
+    const cp = h.checkpoint("events", EXPECT).checkpoint;
+    const old = makeSample({ observation: { at: "2026-10-01T00:00:00.000Z", revision: SHA } });
+    const fresh = makeSample({ observation: { at: "2026-12-19T00:00:00.000Z", revision: SHA } });
+    const r = h.commit("events", [old, fresh], cp);
+    assert.deepEqual(r, { appended: 1, duplicates: 0, expired: 1 });
+    assert.deepEqual(h.samples({ source: "events" }).map((s) => s.observation.at), ["2026-12-19T00:00:00.000Z"]);
+    const again = h.commit("events", [old, fresh], cp);
+    assert.deepEqual(again, { appended: 0, duplicates: 1, expired: 1 });
+  } finally {
+    h.close();
+  }
 });

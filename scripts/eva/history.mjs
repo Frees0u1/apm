@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
-import { atomicWrite, guardWrite } from "./fsutil.mjs";
+import { atomicWrite, guardWrite, syncDir, writeAll } from "./fsutil.mjs";
 import { SAMPLE_VERSION, parseSample, serializeSample, validateSample } from "./sample.mjs";
 import { ID, SAFE_PATH, parseInstant } from "./snapshot.mjs";
 
@@ -16,7 +16,6 @@ export const CHECKPOINT_VERSION = 1;
 export const CHECKPOINT_KIND = "eva.checkpoint";
 
 const DAY_MS = 86_400_000;
-const HASH_CHUNK_BYTES = 64 * 1024;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const SOURCE_RE = /^[A-Za-z0-9][\w.:-]{0,63}$/;
 const EMPTY_HASH = crypto.createHash("sha256").digest("hex");
@@ -104,41 +103,76 @@ function isPidAlive(pid) {
   }
 }
 
+const LOCKED = "history store is locked by another writer";
+
+// The lock is created complete and atomically: the owner record goes into a private temp file, and a hard link makes it
+// the lock (the link fails with EEXIST when a lock exists). So no other writer ever sees an empty lock.
+// An unreadable lock counts as live. A lock whose owner process is gone is taken over by renaming it away first and
+// checking that the renamed file is the one that was read.
 function acquireLock(root, now) {
   const lockPath = guardWrite(root, path.join(root, ".lock"));
-  const payload = `${JSON.stringify({ pid: process.pid, at: new Date(resolveNow(now)).toISOString() })}\n`;
-  const tryCreate = () => {
-    const fd = fs.openSync(lockPath, "wx");
+  const token = crypto.randomBytes(8).toString("hex");
+  const payload = `${JSON.stringify({ pid: process.pid, token, at: new Date(resolveNow(now)).toISOString() })}\n`;
+  const tmp = guardWrite(root, path.join(root, `.lock.${token}.tmp`));
+  fs.writeFileSync(tmp, payload, { flag: "wx" });
+  try {
+    const tryLink = () => {
+      try {
+        fs.linkSync(tmp, lockPath);
+        return true;
+      } catch (e) {
+        if (e?.code === "EEXIST") return false;
+        throw e;
+      }
+    };
+    if (tryLink()) return { lockPath, token };
+    let seen;
+    let owner = null;
     try {
-      fs.writeSync(fd, payload);
-    } finally {
-      fs.closeSync(fd);
+      seen = fs.readFileSync(lockPath, "utf8");
+      const existing = JSON.parse(seen);
+      if (isObject(existing) && posInt(existing.pid)) owner = existing.pid;
+    } catch (e) {
+      if (e?.code === "ENOENT") {
+        if (tryLink()) return { lockPath, token };
+        throw new Error(LOCKED);
+      }
+      owner = null;
     }
-  };
+    if (owner == null || isPidAlive(owner)) throw new Error(LOCKED);
+    const moved = guardWrite(root, path.join(root, `.lock.stale.${token}`));
+    try {
+      fs.renameSync(lockPath, moved);
+    } catch (e) {
+      if (e?.code === "ENOENT") throw new Error(LOCKED);
+      throw e;
+    }
+    if (fs.readFileSync(moved, "utf8") !== seen) {
+      // Another writer replaced the stale lock first: put its live lock back, and give way.
+      try {
+        fs.linkSync(moved, lockPath);
+      } catch (e) {
+        ignore("the other writer's lock was already replaced", e);
+      }
+      fs.rmSync(moved, { force: true });
+      throw new Error(LOCKED);
+    }
+    fs.rmSync(moved, { force: true });
+    if (tryLink()) return { lockPath, token };
+    throw new Error(LOCKED);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+function releaseLock({ lockPath, token }) {
+  let held = false;
   try {
-    tryCreate();
-    return lockPath;
+    held = JSON.parse(fs.readFileSync(lockPath, "utf8")).token === token;
   } catch (e) {
-    if (e?.code !== "EEXIST") throw e;
+    ignore("an unreadable or missing lock is not ours to remove", e);
   }
-  let ownerPid = null;
-  try {
-    const existing = JSON.parse(fs.readFileSync(lockPath, "utf8"));
-    if (isObject(existing) && posInt(existing.pid)) ownerPid = existing.pid;
-  } catch {
-    ownerPid = null;
-  }
-  if (ownerPid != null && isPidAlive(ownerPid)) {
-    throw new Error("history store is locked by another writer");
-  }
-  fs.rmSync(lockPath, { force: true });
-  try {
-    tryCreate();
-    return lockPath;
-  } catch (e) {
-    if (e?.code === "EEXIST") throw new Error("history store is locked by another writer");
-    throw e;
-  }
+  if (held) fs.rmSync(lockPath, { force: true });
 }
 
 function readSampleFile(filePath, privacyOptions) {
@@ -163,37 +197,12 @@ function readSampleFile(filePath, privacyOptions) {
   return { samples, safeEnd, hadPartial };
 }
 
-function hashPrefix(filePath, byteCount) {
-  if (byteCount === 0) return EMPTY_HASH;
-  const hash = crypto.createHash("sha256");
-  const chunk = Buffer.alloc(Math.min(byteCount, HASH_CHUNK_BYTES));
-  const fd = fs.openSync(filePath, "r");
-  try {
-    let remaining = byteCount;
-    let pos = 0;
-    while (remaining > 0) {
-      const toRead = Math.min(remaining, chunk.length);
-      const n = fs.readSync(fd, chunk, 0, toRead, pos);
-      if (n === 0) return null;
-      hash.update(chunk.subarray(0, n));
-      pos += n;
-      remaining -= n;
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
-  return hash.digest("hex");
-}
-
-function sha256Buffer(buf) {
-  return buf.length === 0 ? EMPTY_HASH : crypto.createHash("sha256").update(buf).digest("hex");
-}
-
 const DEFAULT_IO = {
   rename: fs.renameSync,
   write: fs.writeSync,
   fsync: fs.fsyncSync,
   ftruncate: fs.ftruncateSync,
+  syncDir,
 };
 
 // Opens a disposable local sample history store under `dir` (default `.apm/eva/history`).
@@ -215,7 +224,7 @@ export function openHistory({
   const io = { ...DEFAULT_IO, ...ioOverride };
   const root = path.resolve(dir);
   fs.mkdirSync(root, { recursive: true });
-  const lockPath = acquireLock(root, now);
+  const lock = acquireLock(root, now);
   let closed = false;
 
   const ensureOpen = () => {
@@ -296,8 +305,16 @@ export function openHistory({
     const sPath = guardWrite(root, path.join(root, sampleRel(source)));
     const existing = readSampleFile(sPath, privacyOptions);
     const seen = new Set(existing.samples.map(dedupeKey));
+    // A sample older than the retention window is not stored: a re-read from 0 (a rotation to a new name, a reset) must
+    // not bring back what prune() dropped. The window is the one prune() uses.
+    const cutoffMs = resolveNow(now) - retentionDays * DAY_MS;
     const newLines = [];
+    let expired = 0;
     for (const s of validated) {
+      if (Date.parse(s.observation.at) < cutoffMs) {
+        expired++;
+        continue;
+      }
       const key = dedupeKey(s);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -307,12 +324,17 @@ export function openHistory({
     // Step 1: append and fsync samples before updating the checkpoint.
     if (newLines.length > 0 || existing.hadPartial) {
       const sDir = guardWrite(root, path.dirname(sPath));
+      const dirsExisted = fs.existsSync(sDir);
+      const fileExisted = fs.existsSync(sPath);
       fs.mkdirSync(sDir, { recursive: true });
       const fd = fs.openSync(sPath, "a+");
       try {
         if (existing.hadPartial) io.ftruncate(fd, existing.safeEnd);
-        if (newLines.length > 0) io.write(fd, `${newLines.join("\n")}\n`);
+        if (newLines.length > 0) writeAll(io, fd, `${newLines.join("\n")}\n`);
         io.fsync(fd);
+        // A new file or directory entry must be durable before the checkpoint that points past it.
+        if (!fileExisted) io.syncDir(sDir);
+        if (!dirsExisted) io.syncDir(root);
       } catch (e) {
         try {
           io.ftruncate(fd, existing.safeEnd);
@@ -328,7 +350,7 @@ export function openHistory({
 
     // Step 2: atomically replace the checkpoint (temp file + fsync + rename).
     atomicWrite(root, checkpointRel(source), `${JSON.stringify(nextCheckpoint, null, 2)}\n`, io);
-    return { appended: newLines.length, duplicates: validated.length - newLines.length };
+    return { appended: newLines.length, duplicates: validated.length - newLines.length - expired, expired };
   }
 
   function samples({ source, since, until } = {}) {
@@ -447,7 +469,7 @@ export function openHistory({
   function close() {
     if (closed) return;
     closed = true;
-    fs.rmSync(lockPath, { force: true });
+    releaseLock(lock);
   }
 
   return { checkpoint, commit, samples, prune, close };
@@ -460,8 +482,8 @@ export function readIncremental(files, cpOrState, budget) {
   const cp = cpOrState?.checkpoint ?? cpOrState;
   const resetReason = cpOrState?.reason ?? null;
   if (!isObject(cp) || !isObject(cp.files)) throw new Error("a valid checkpoint is required");
-  if (!budget || typeof budget.read !== "function" || typeof budget.take !== "function") {
-    throw new Error("budget must provide read and take");
+  if (!budget || typeof budget.readFrom !== "function" || typeof budget.take !== "function") {
+    throw new Error("budget must provide readFrom and take");
   }
 
   const baseDir = typeof budget.dir === "string" ? budget.dir : null;
@@ -529,60 +551,39 @@ export function readIncremental(files, cpOrState, budget) {
       continue;
     }
 
-    const prev = Object.hasOwn(cp.files, name) ? cp.files[name] : null;
-    let startOffset = 0;
-    if (prev) {
-      if (st.size < prev.offset) {
-        startOffset = 0;
-        coverage.rotated++;
-      } else {
-        const curHead = hashPrefix(filePath, prev.offset);
-        if (curHead !== prev.head) {
-          startOffset = 0;
-          coverage.rotated++;
-        } else if (st.size === prev.offset) {
-          nextFiles[name] = { ...prev };
-          continue;
-        } else {
-          startOffset = prev.offset;
-        }
-      }
-    }
-
-    if (st.size === 0) {
-      nextFiles[name] = { offset: 0, size: 0, head: EMPTY_HASH };
-      continue;
-    }
-
     if (recordLimitHit) {
       coverage.truncated++;
       coverage.skipped++;
       continue;
     }
 
-    const text = budget.read(filePath, budgetCov);
-    if (text == null) {
+    // One read decides rotation and gives the new bytes and the head hash, so the check and the parse see one file.
+    const prev = Object.hasOwn(cp.files, name) ? cp.files[name] : null;
+    const res = budget.readFrom(filePath, prev ? prev.offset : 0, prev ? prev.head : null, budgetCov);
+    if (res == null) {
       coverage.truncated++;
       coverage.skipped++;
       continue;
     }
-
-    const buf = Buffer.from(text, "utf8");
+    if (res.rotated) coverage.rotated++;
+    if (res.partial) coverage.truncated++;
+    const { buf, from } = res;
     coverage.files++;
     coverage.bytes += buf.length;
 
-    let pos = startOffset;
-    let advancedOffset = startOffset;
+    // Offsets are absolute byte positions in the file; `pos` is the position in `buf`.
+    let pos = 0;
+    let advanced = from;
     while (pos < buf.length) {
       const nl = buf.indexOf(0x0a, pos);
       if (nl === -1) {
-        coverage.partialLines++;
+        if (!res.partial) coverage.partialLines++;
         break;
       }
       const lineEnd = nl + 1;
       const raw = buf.subarray(pos, nl).toString("utf8").replace(/\r$/, "");
       if (!raw.trim()) {
-        advancedOffset = lineEnd;
+        advanced = from + lineEnd;
         pos = lineEnd;
         continue;
       }
@@ -596,24 +597,21 @@ export function readIncremental(files, cpOrState, budget) {
         value = JSON.parse(raw);
       } catch {
         coverage.invalid++;
-        advancedOffset = lineEnd;
+        advanced = from + lineEnd;
         pos = lineEnd;
         continue;
       }
-      records.push({ file: name, offset: pos, endOffset: lineEnd, value });
+      records.push({ file: name, offset: from + pos, endOffset: from + lineEnd, value });
       coverage.records++;
-      advancedOffset = lineEnd;
+      advanced = from + lineEnd;
       pos = lineEnd;
     }
 
-    if (advancedOffset > 0) {
-      nextFiles[name] = {
-        offset: advancedOffset,
-        size: buf.length,
-        head: sha256Buffer(buf.subarray(0, advancedOffset)),
-      };
-    } else if (prev == null) {
-      nextFiles[name] = { offset: 0, size: buf.length, head: EMPTY_HASH };
+    if (advanced > 0) {
+      nextFiles[name] = { offset: advanced, size: res.size, head: res.headAt(advanced) };
+    } else if (prev == null || res.rotated) {
+      // A new file, or a replaced file with no complete line yet: the next run reads it from 0.
+      nextFiles[name] = { offset: 0, size: res.size, head: EMPTY_HASH };
     }
   }
 

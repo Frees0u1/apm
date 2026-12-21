@@ -14,7 +14,7 @@ export const DEFAULT_SCRATCH_ROOT = ".apm/tmp/eva";
 
 const newCov = () => ({ files: 0, records: 0, bytes: 0, missing: 0, invalid: 0, truncated: 0, afterCutoff: 0, nulled: 0 });
 
-// collectors: [{ id, version, run(ctx) }]. ctx: { signal, read(file), take(), scratch(rel, data), coverage }.
+// collectors: [{ id, version, run(ctx) }]. ctx: { signal, read(file), readFrom(file, from, expectHead), take(), scratch(rel, data), coverage }.
 // Returns { complete, reason?, collectors: [{ id, version, status, reason?, coverage }], files }.
 export async function runCollectors({
   snapshot,
@@ -83,6 +83,12 @@ export async function runCollectors({
         const text = b.read(file, cov);
         exhausted();
         return text;
+      },
+      readFrom(file, from, expectHead) {
+        alive();
+        const r = b.readFrom(file, from, expectHead, cov);
+        exhausted();
+        return r;
       },
       take() {
         alive();

@@ -100,7 +100,7 @@ A complete run replaces `.apm/eva/report.json` in one atomic rename. An incomple
 `scripts/eva/history.mjs` keeps delivery samples and one checkpoint for each source in `.apm/eva/history/`. Git ignores this directory. It is a library for later scripts and has no command.
 
 - `openHistory({ dir, retentionDays = 90, maxStoreBytes = 64 MiB, now })` returns `{ checkpoint(source, expect), commit(source, samples, nextCheckpoint), samples({ source, since, until }), prune(), close() }`. Call `close()` to release the writer lock.
-- `readIncremental(files, checkpoint, { read, take })` reads only the new complete lines of the input files. It uses the shared budget of the run. It returns `{ records, next, coverage }`.
+- `readIncremental(files, checkpoint, { readFrom, take })` reads only the new complete lines of the input files. It uses the shared budget of the run (`ctx.readFrom` and `ctx.take`, or `createBudget`). It returns `{ records, next, coverage }`.
 - A run calls `checkpoint`, then `readIncremental`, then `commit` with the samples and `next`.
 
 To clean up, delete `.apm/eva/history/`, or delete the two files of one source (`samples/<source>.jsonl` and `checkpoints/<source>.json`). The next run rebuilds from the inputs that are available. Input that the engine already removed cannot come back.
