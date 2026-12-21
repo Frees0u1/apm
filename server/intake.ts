@@ -5,8 +5,8 @@
 import type { PaseoAgent, PaseoAgentHandle, PaseoApi } from "@getpaseo/client";
 import {
   buildBody, changeLine, createLabels, draftPrompt, draftRecheck, FILING_TIMEOUT_MS, firstLineOf, ISSUE_CARD_KIND, issueTypeOf, labelConflictProblem, parseAnswer,
-  patchLabels, REQUEST_TTL_MS, stripMarkers, SUGGESTED_GROUPS, answerJsonSchema,
-  type Answer, type IssueCard, type RequestImage, type RequestRow, type Settings, type Workflow,
+  patchLabels, reconcileTypeDiscrepancy, REQUEST_TTL_MS, stripMarkers, SUGGESTED_GROUPS, answerJsonSchema, typeDiscrepancyOf,
+  type Answer, type IssueCard, type RequestImage, type RequestRow, type Settings, type TypeDiscrepancy, type Workflow,
 } from "../shared/contracts.ts";
 import { lightChoice, models, providers, type LightSpec } from "./drafting-agent.ts";
 import type { RepoFormats } from "./formats.ts";
@@ -49,7 +49,7 @@ export type RequestMeta = {
   turnStartedAt?: string; drafting?: boolean; filing?: boolean;
   failed?: string; fileError?: string; reviseError?: string;
   draft?: Answer; draftType?: string | null; draftState?: string; draftTurnId?: string | null;
-  filed?: number; url?: string; title?: string; state?: string; issueType?: string | null; appliedTurnId?: string | null; similar?: number[]; closed?: boolean;
+  filed?: number; url?: string; title?: string; state?: string; issueType?: string | null; typeDiscrepancy?: TypeDiscrepancy | null; appliedTurnId?: string | null; similar?: number[]; closed?: boolean;
   // Set by Clear on the newest attempt of a failed request: the list never shows it again.
   cleared?: boolean;
 };
@@ -71,7 +71,7 @@ export function createIntake(deps: IntakeDeps) {
   const rows = new Map<string, RequestRow>();
   // Live GitHub status for submitted issues, kept separate from meta.state (which records the start-state guard).
   const synced = new Map<string, SyncedIssue>();
-  const { findFiled, similar, getIssue, patch, closeIssue } = createIntakeGitHub(deps);
+  const { findFiled, similar, getIssue, patch, closeIssue, observeType, fetchSubmitted } = createIntakeGitHub(deps);
   const syncVer = new Map<string, number>();
   // Monotonic and never reset, so a pruned-then-recreated key cannot match an old snapshot version.
   let syncClock = 0;
@@ -110,6 +110,8 @@ export function createIntake(deps: IntakeDeps) {
       : meta.draft && !meta.drafting ? "preview"
       : "drafting";
     const live = meta.filed ? synced.get(issueKey(meta.repo, meta.filed)) : undefined;
+    const issueType = live !== undefined ? live.issueType : (meta.issueType ?? null);
+    const githubState = live !== undefined ? live.githubState : (meta.closed ? "closed" : meta.filed ? "open" : null);
     rows.set(meta.id, {
       id: meta.id, repo: meta.repo, text: meta.text, startedAt: meta.startedAt, agentId,
       status,
@@ -124,8 +126,9 @@ export function createIntake(deps: IntakeDeps) {
         labels: meta.draft.labels,
         state: meta.draftState ?? meta.state ?? "Triage",
       } : null,
-      issueType: live !== undefined ? live.issueType : (meta.issueType ?? null),
-      githubState: live !== undefined ? live.githubState : (meta.closed ? "closed" : meta.filed ? "open" : null),
+      issueType,
+      typeDiscrepancy: reconcileTypeDiscrepancy(meta.typeDiscrepancy, issueType, githubState),
+      githubState,
       similar: meta.similar ?? [],
       error: meta.failed ?? meta.fileError ?? meta.reviseError ?? null,
       retry: meta.failed ? "agent" : meta.fileError ? "github" : null,
@@ -360,12 +363,11 @@ export function createIntake(deps: IntakeDeps) {
     delete meta.reviseError;
     await save(h, meta);
     let issue: FiledIssue | null;
-    let filedType: string | null = null;
+    const requestedType = issueTypeOf(workflow.issueTypes, answer.type, formats.formats.find((f) => f.name === answer.type)?.type ?? null);
     try {
       issue = await findFiled(meta);
       if (!issue) {
-        filedType = issueTypeOf(workflow.issueTypes, answer.type, formats.formats.find((f) => f.name === answer.type)?.type ?? null);
-        const recheck = draftRecheck({ type: prevType, state: prevState }, { type: filedType, state }, answer.labels, workflow.labels);
+        const recheck = draftRecheck({ type: prevType, state: prevState }, { type: requestedType, state }, answer.labels, workflow.labels);
         if (recheck) {
           meta.draft = { ...answer, labels: recheck.labels };
           meta.draftType = recheck.type;
@@ -373,9 +375,9 @@ export function createIntake(deps: IntakeDeps) {
           meta.filing = false;
           return fail(h, meta, recheck.text, turnId);
         }
-        meta.draftType = filedType;
+        meta.draftType = requestedType;
         meta.draftState = state;
-        const payload = { title, body: buildBody(answer.body, meta.text, meta.id), labels: createLabels(state, answer.labels), ...(filedType ? { type: filedType } : {}) };
+        const payload = { title, body: buildBody(answer.body, meta.text, meta.id), labels: createLabels(state, answer.labels), ...(requestedType ? { type: requestedType } : {}) };
         issue = JSON.parse(await deps.gh(["api", "-X", "POST", `repos/${meta.repo}/issues`, "--input", "-"], JSON.stringify(payload)));
       }
     } catch (e) {
@@ -383,11 +385,12 @@ export function createIntake(deps: IntakeDeps) {
     }
     const n = issue!;
     meta.filing = false;
-    const resolvedType = n.type?.name ?? filedType ?? null;
+    const resolvedType = await observeType(meta.repo, n.number, n, workflow.issueTypes);
+    const discrepancy = typeDiscrepancyOf(workflow.issueTypes, requestedType, resolvedType);
     const resolvedGhState: "open" | "closed" = n.state?.toLowerCase() === "closed" ? "closed" : "open";
     const resolvedApmState = n.labels ? (workflow.stateLabels.find((s) => n.labels!.some((l) => l.name === s)) ?? null) : state;
     setSynced(meta.repo, n.number, { title: n.title, issueType: resolvedType, githubState: resolvedGhState, state: resolvedApmState });
-    Object.assign(meta, { filed: n.number, url: n.html_url, title: n.title, state, issueType: resolvedType, appliedTurnId: turnId });
+    Object.assign(meta, { filed: n.number, url: n.html_url, title: n.title, state, issueType: resolvedType, typeDiscrepancy: discrepancy, appliedTurnId: turnId });
     await save(h, meta);
     setRow(meta, h.id);
     await deps.dropImages(meta.id).catch((e) => log(`images: ${(e as Error).message}`));
@@ -449,15 +452,16 @@ export function createIntake(deps: IntakeDeps) {
     const title = stripMarkers(answer.title).trim();
     const body = buildBody(answer.body, meta.text, meta.id);
     const labels = patchLabels(current, workflow.stateLabels, allowed, answer.labels);
-    const type = issueTypeOf(workflow.issueTypes, answer.type, formats.formats.find((f) => f.name === answer.type)?.type ?? issue.type?.name ?? null);
-    await patch(meta.repo, meta.filed, { title, body, labels, ...(type ? { type } : {}) });
-    const resolvedType = type ?? issue.type?.name ?? meta.issueType ?? null;
+    const requestedType = issueTypeOf(workflow.issueTypes, answer.type, formats.formats.find((f) => f.name === answer.type)?.type ?? issue.type?.name ?? null);
+    const patched = await patch(meta.repo, meta.filed, { title, body, labels, ...(requestedType ? { type: requestedType } : {}) });
+    const resolvedType = await observeType(meta.repo, meta.filed, patched, workflow.issueTypes);
+    const discrepancy = typeDiscrepancyOf(workflow.issueTypes, requestedType, resolvedType);
     setSynced(meta.repo, meta.filed, { title, issueType: resolvedType, githubState: "open", state });
     const diff = changeLine({ title: issue.title, body: issue.body ?? "", labels: current, type: issue.type?.name ?? null }, { title, body, labels, type: resolvedType });
-    Object.assign(meta, { title, issueType: resolvedType, appliedTurnId: turnId, draft: answer, draftTurnId: turnId });
+    Object.assign(meta, { title, issueType: resolvedType, typeDiscrepancy: discrepancy, appliedTurnId: turnId, draft: answer, draftTurnId: turnId });
     await save(h, meta);
     setRow(meta, h.id);
-    await card(h, { verb: "updated", repo: meta.repo, number: meta.filed, url: meta.url ?? null, title, type: type ?? answer.type, state, labels, text: diff });
+    await card(h, { verb: "updated", repo: meta.repo, number: meta.filed, url: meta.url ?? null, title, type: resolvedType, state, labels, text: diff });
     await tell({ title: `Updated #${meta.filed}`, body: `${title} · ${meta.repo}`, key: `${meta.id}:${turnId}`, open: { type: "screen", screenId: "apm", params: { repo: meta.repo, issue: String(meta.filed) } }, data: { requestId: meta.id, repo: meta.repo, issue: String(meta.filed) } });
   }
 
@@ -596,47 +600,13 @@ export function createIntake(deps: IntakeDeps) {
       snapVer.set(key, syncVer.get(key) ?? 0);
     }
     if (!byRepo.size) return;
-    type GqlIssue = { number: number; title?: string; state?: string; issueType?: { name: string } | null; labels?: { nodes: { name: string }[] } } | null;
     await Promise.allSettled([...byRepo.entries()].map(async ([repo, numbers]) => {
-      const [owner, name] = repo.split("/");
-      if (!owner || !name) return;
-      const workflow = await deps.workflow(repo);
-      const chunks: number[][] = [];
-      for (let i = 0; i < numbers.length; i += 50) chunks.push(numbers.slice(i, i + 50));
-      for (const first of chunks) {
-        for (let ns = first; ns.length;) {
-          const fields = ns.map((n) => `i${n}: issue(number: ${n}) { number title state issueType { name } labels(first: 50) { nodes { name } } }`).join(" ");
-          const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`;
-          try {
-            const out = JSON.parse(await deps.gh(["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`])) as {
-              data?: { repository?: Record<string, GqlIssue> };
-            };
-            const found = out.data?.repository ?? {};
-            for (const x of Object.values(found)) {
-              if (!x || typeof x.number !== "number") continue;
-              const key = issueKey(repo, x.number);
-              // Do not overwrite a newer local write (e.g. undo/reopen/apply) that finished while this query ran.
-              if ((syncVer.get(key) ?? 0) !== (snapVer.get(key) ?? 0)) continue;
-              const labels = x.labels?.nodes ?? [];
-              const apmState = workflow.stateLabels.find((s) => labels.some((l) => l.name === s)) ?? null;
-              const ghState: "open" | "closed" = x.state?.toUpperCase() === "CLOSED" ? "closed" : "open";
-              synced.set(key, {
-                title: x.title || null,
-                issueType: x.issueType?.name ?? null,
-                githubState: ghState,
-                state: apmState,
-              });
-            }
-            break;
-          } catch (e) {
-            const gone = new Set([...String((e as Error).message).matchAll(/with the number of (\d+)/g)].map((m) => Number(m[1])));
-            if (!gone.size || !ns.some((n) => gone.has(n))) {
-              log(`sync ${repo}: ${(e as Error).message}`);
-              break;
-            }
-            ns = ns.filter((n) => !gone.has(n));
-          }
-        }
+      const fetched = await fetchSubmitted(repo, numbers);
+      for (const [number, next] of fetched) {
+        const key = issueKey(repo, number);
+        // Do not overwrite a newer local write (e.g. undo/reopen/apply/setType) that finished while this query ran.
+        if ((syncVer.get(key) ?? 0) !== (snapVer.get(key) ?? 0)) continue;
+        synced.set(key, next);
       }
     }));
     let changed = false;
@@ -645,8 +615,11 @@ export function createIntake(deps: IntakeDeps) {
       const live = synced.get(issueKey(row.repo, row.number));
       if (!live) continue;
       const nextTitle = live.title ?? row.title;
-      if (row.title !== nextTitle || row.issueType !== live.issueType || row.githubState !== live.githubState || row.state !== live.state) {
-        rows.set(id, { ...row, title: nextTitle, issueType: live.issueType, githubState: live.githubState, state: live.state });
+      const nextDiscrepancy = reconcileTypeDiscrepancy(row.typeDiscrepancy, live.issueType, live.githubState);
+      const discChanged = (row.typeDiscrepancy?.requested ?? null) !== (nextDiscrepancy?.requested ?? null)
+        || (row.typeDiscrepancy?.observed ?? null) !== (nextDiscrepancy?.observed ?? null);
+      if (row.title !== nextTitle || row.issueType !== live.issueType || row.githubState !== live.githubState || row.state !== live.state || discChanged) {
+        rows.set(id, { ...row, title: nextTitle, issueType: live.issueType, typeDiscrepancy: nextDiscrepancy, githubState: live.githubState, state: live.state });
         changed = true;
       }
     }
@@ -932,6 +905,50 @@ export function createIntake(deps: IntakeDeps) {
       });
       if (rows.get(id)?.status === "closed") throw new Error(`Couldn't reopen #${number}. Try again, or reopen it on GitHub.`);
       return { number };
+    },
+
+    // Sets a missing or mismatched native issue type on an already-filed issue (PATCH only, never POST).
+    async setType(api: Api, id: string): Promise<{ number: number; issueType: string | null; typeDiscrepancy: TypeDiscrepancy | null }> {
+      touch(api);
+      const row = rowOf(id);
+      if (!row.number || !row.agentId) throw new Error("Nothing was filed for this request");
+      let refused: string | null = null;
+      let result: { number: number; issueType: string | null; typeDiscrepancy: TypeDiscrepancy | null } | null = null;
+      await hold(id, async () => {
+        const { h, meta } = await fresh(api, row.agentId!);
+        if (!meta?.filed) { refused = "Nothing was filed for this request"; return; }
+        if (meta.closed) { refused = `#${meta.filed} is closed; change it on GitHub.`; return; }
+        const requested = meta.typeDiscrepancy?.requested ?? null;
+        if (!requested) {
+          result = { number: meta.filed, issueType: meta.issueType ?? null, typeDiscrepancy: null };
+          return;
+        }
+        const [issue, workflow] = await Promise.all([getIssue(meta.repo, meta.filed), deps.workflow(meta.repo)]);
+        const currentLabels = issue.labels.map((l) => l.name);
+        const state = currentLabels.find((l) => workflow.stateLabels.includes(l)) ?? null;
+        const ghState: "open" | "closed" = issue.state.toLowerCase() === "closed" ? "closed" : "open";
+        if (ghState === "closed") {
+          setSynced(meta.repo, meta.filed, { title: issue.title, issueType: issue.type?.name ?? null, githubState: "closed", state });
+          meta.issueType = issue.type?.name ?? null;
+          meta.typeDiscrepancy = null;
+          await save(h, meta);
+          setRow(meta, h.id);
+          refused = `#${meta.filed} is closed; change it on GitHub.`;
+          return;
+        }
+        const patched = await patch(meta.repo, meta.filed, { type: requested });
+        const resolvedType = await observeType(meta.repo, meta.filed, patched, workflow.issueTypes);
+        const discrepancy = typeDiscrepancyOf(workflow.issueTypes, requested, resolvedType);
+        setSynced(meta.repo, meta.filed, { title: issue.title, issueType: resolvedType, githubState: "open", state });
+        meta.issueType = resolvedType;
+        meta.typeDiscrepancy = discrepancy;
+        await save(h, meta);
+        setRow(meta, h.id);
+        result = { number: meta.filed, issueType: resolvedType, typeDiscrepancy: discrepancy };
+      });
+      if (refused) throw new Error(refused);
+      if (!result) throw new Error("Couldn't set the issue type. Try again.");
+      return result;
     },
 
     // agent.turn.after: filed requests apply edits to GitHub; unfiled drafts update the preview (never auto-file).

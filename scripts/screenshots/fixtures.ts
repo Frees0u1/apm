@@ -330,6 +330,12 @@ let failedRows = scenario === "failed" ? [
     draft: { type: "Bug", title: "Login button is grey in dark mode", body: "### What happened\nThe login button renders grey instead of accent blue in dark mode.\n\n### Expected\nUses the accent token.", labels: ["Priority:P2", "Area:Board"], state: "Triage" },
     issueType: null, githubState: null, similar: [], error: null, retry: null, updatedAt: ago(2 * minute),
   }),
+] : scenario === "type-mismatch" ? [
+  requestRowSchema.parse({
+    id: "req-type-0001", repo: REPO, text: "Add keyboard shortcut to jump to Requests", startedAt: ago(5 * minute), agentId: "agent-type-0001",
+    status: "filed", archived: false, number: 108, url: `https://github.com/${REPO}/issues/108`, title: "Add keyboard shortcut to jump to Requests", state: "Triage",
+    draft: null, issueType: null, typeDiscrepancy: { requested: "Feature", observed: null }, githubState: "open", similar: [], error: null, retry: null, updatedAt: ago(4 * minute),
+  }),
 ] : [];
 const poolPause = scenario === "pool-pause-no-quota"
   ? { id: "p1", kind: "pause" as const, provider: "agy:gemini", at: ago(minute), by: "engine", reason: "quota: session limit" }
@@ -551,7 +557,7 @@ export const eventFor = (name: string): unknown => (scenario === "queue-held" &&
 // so a frame sequence of the interaction shows the real result. Method names are strings, not imports, so --ref runs still build
 // against a base whose contracts lack one. Returns the answer and the subscription events to push (name, payload).
 // The data is replaced, never edited in place: the client holds the old objects, so only a refetch or a pushed event can show the change.
-export const ACTS = new Set(["apm.issue.move", "apm.decide", "apm.request.clear"]);
+export const ACTS = new Set(["apm.issue.move", "apm.decide", "apm.request.clear", "apm.request.set-type"]);
 export function act(method: string, input: Record<string, unknown>): { result: unknown; push: [string, unknown][] } | null {
   if (method === "apm.issue.move") {
     const board = out[boardIssues.name] as { issues: { number: number; state: string }[] };
@@ -565,6 +571,14 @@ export function act(method: string, input: Record<string, unknown>): { result: u
     failedRows = failedRows.filter((r) => r.id !== input.requestId);
     apmEvents["apm.requests"] = { requests: failedRows };
     return { result: { ok: true }, push: [["apm.requests", apmEvents["apm.requests"]]] };
+  }
+  if (method === "apm.request.set-type") {
+    const target = failedRows.find((r) => r.id === input.requestId);
+    if (!target || !target.number) return null;
+    const requested = (target as { typeDiscrepancy?: { requested: string } | null }).typeDiscrepancy?.requested ?? null;
+    failedRows = failedRows.map((r) => (r.id === input.requestId ? { ...r, issueType: requested, typeDiscrepancy: null } : r));
+    apmEvents["apm.requests"] = { requests: failedRows };
+    return { result: { number: target.number, issueType: requested, typeDiscrepancy: null }, push: [["apm.requests", apmEvents["apm.requests"]]] };
   }
   if (method === "apm.decide") {
     const inboxNow = apmEvents["apm.inbox"] as { decisions: { id: string }[] };

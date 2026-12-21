@@ -107,7 +107,7 @@ export const GROUPS = [
     view: "Request row", file: "Requests.tsx", component: "RequestRowCard",
     controls: [
       ["Open draft preview", "Open draft preview"], ["Discard draft", "Discard draft"], ["Preview draft", "Preview draft before filing"],
-      ["Change", "Change #"], ["Close", "Close #"], ["Open", "Open #", 2], ["Edit", "Edit the request"], ["Retry", "Retry the request"], ["Clear", "Clear the failed request"],
+      ["Change", "Change #"], ["Close", "Close #"], ["Set type", "Set #"], ["Open", "Open #", 2], ["Edit", "Edit the request"], ["Retry", "Retry the request"], ["Clear", "Clear the failed request"],
     ],
   },
   {

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { test } from "node:test";
 import {
   answerJsonSchema, buildBody, canSendRequest, checkLabels, withEditedWords, changeLine, createLabels, draftPrompt, draftRecheck, issueTypeOf, markerOf, paginate, parseAnswer, partitionRequests, patchLabels, quoteOriginal, SINGLE_VALUE_GROUPS,
-  requestChips, requestMarker, requestRowSchema, settingsSchema, stripMarkers, SUBMITTED_PAGE_SIZE, workflowSchema,
+  requestChips, requestMarker, requestRowSchema, reconcileTypeDiscrepancy, settingsSchema, stripMarkers, SUBMITTED_PAGE_SIZE, typeDiscrepancyOf, workflowSchema,
   base64Bytes, imageProblem, imageTypeOf, MAX_IMAGE_BYTES, submitRequest, withEditedImages, type RequestRow,
 } from "../shared/contracts.ts";
 import { loadImages, saveImages } from "../server/images.ts";
@@ -295,4 +295,31 @@ test("draftRecheck: compares effective type, start state, and labels at confirm"
   assert.match(combined.text, /type changed from Bug to none/);
   assert.match(combined.text, /start state changed from Triage to Backlog/);
   assert.match(combined.text, /Area:Old/);
+});
+
+test("typeDiscrepancyOf, reconcileTypeDiscrepancy, and partitionRequests for discrepancy rows", () => {
+  assert.equal(typeDiscrepancyOf([], "Bug", null), null);
+  assert.equal(typeDiscrepancyOf(["Bug", "Feature"], null, null), null);
+  assert.equal(typeDiscrepancyOf(["Bug", "Feature"], "Feature", "feature"), null);
+  assert.deepEqual(typeDiscrepancyOf(["Bug", "Feature"], "Feature", null), { requested: "Feature", observed: null });
+  assert.deepEqual(typeDiscrepancyOf(["Bug", "Feature"], "Feature", "Bug"), { requested: "Feature", observed: "Bug" });
+
+  assert.equal(reconcileTypeDiscrepancy(null, "Bug", "open"), null);
+  assert.equal(reconcileTypeDiscrepancy({ requested: "Feature", observed: null }, "Feature", "open"), null);
+  assert.equal(reconcileTypeDiscrepancy({ requested: "Feature", observed: null }, null, "closed"), null);
+  assert.deepEqual(reconcileTypeDiscrepancy({ requested: "Feature", observed: null }, "Bug", "open"), { requested: "Feature", observed: "Bug" });
+
+  const base = (id: string, extra: Partial<RequestRow> = {}): RequestRow => ({
+    id, repo: "o/r", text: id, status: "filed", startedAt: "2026-12-04T10:00:00Z", agentId: "a1", archived: false,
+    number: 10, url: "https://github.com/o/r/issues/10", title: id, state: "Triage", draft: null, issueType: null,
+    typeDiscrepancy: null, githubState: "open", similar: [], error: null, retry: null, updatedAt: "2026-12-04T10:00:00Z",
+    ...extra,
+  });
+  const parted = partitionRequests([
+    base("d1", { typeDiscrepancy: { requested: "Feature", observed: null } }),
+    base("d2", { typeDiscrepancy: { requested: "Feature", observed: null }, githubState: "closed" }),
+    base("ok", { issueType: "Feature" }),
+  ]);
+  assert.deepEqual(parted.attention.map((r) => r.id), ["d1"]);
+  assert.deepEqual(parted.submitted.map((r) => r.id), ["d2", "ok"]);
 });

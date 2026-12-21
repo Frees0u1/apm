@@ -258,6 +258,35 @@ export function issueTypeOf(issueTypes: string[], answer: string | null, formTyp
   return pick(answer) ?? pick(formType) ?? issueTypes[0];
 }
 
+// Discrepancy between the requested native issue type and what GitHub actually has.
+export const typeDiscrepancySchema = z.object({
+  requested: z.string().min(1),
+  observed: z.string().nullable(),
+});
+export type TypeDiscrepancy = z.infer<typeof typeDiscrepancySchema>;
+
+// Returns null when the repository has no issueTypes, no type was requested, or observed matches requested.
+export function typeDiscrepancyOf(
+  issueTypes: readonly string[],
+  requested: string | null,
+  observed: string | null,
+): TypeDiscrepancy | null {
+  if (!issueTypes.length || !requested) return null;
+  if (observed && observed.toLowerCase() === requested.toLowerCase()) return null;
+  return { requested, observed: observed ?? null };
+}
+
+// Reconciles a stored discrepancy against live GitHub state: clears it when closed or when observed matches requested.
+export function reconcileTypeDiscrepancy(
+  discrepancy: TypeDiscrepancy | null | undefined,
+  observed: string | null,
+  githubState: "open" | "closed" | null,
+): TypeDiscrepancy | null {
+  if (!discrepancy || githubState === "closed") return null;
+  if (observed && observed.toLowerCase() === discrepancy.requested.toLowerCase()) return null;
+  return { requested: discrepancy.requested, observed };
+}
+
 // One muted line of what an update changed, for the issue card in the agent's chat.
 export function changeLine(before: { title: string; body: string; labels: string[]; type: string | null }, after: typeof before): string {
   const parts: string[] = [];
@@ -378,6 +407,8 @@ export const requestRowSchema = z.object({
   draft: requestDraftSchema.nullable().default(null),
   // Native GitHub issue type (e.g. Bug, Feature, Task), synced from GitHub for submitted issues.
   issueType: z.string().nullable().default(null),
+  // Set when workflow.issueTypes is non-empty and GitHub's observed type is missing or differs from requested.
+  typeDiscrepancy: typeDiscrepancySchema.nullable().default(null),
   // GitHub issue open/closed state, synced from GitHub for submitted issues.
   githubState: z.enum(GITHUB_STATES).nullable().default(null),
   similar: z.array(z.number()),
@@ -393,8 +424,11 @@ export function partitionRequests(rows: readonly RequestRow[]): { attention: Req
   const attention: RequestRow[] = [];
   const submitted: RequestRow[] = [];
   for (const row of rows) {
-    if (row.status !== "filed" && row.status !== "closed") attention.push(row);
-    else submitted.push(row);
+    if ((row.status !== "filed" && row.status !== "closed") || (row.status === "filed" && row.githubState !== "closed" && !!row.typeDiscrepancy)) {
+      attention.push(row);
+    } else {
+      submitted.push(row);
+    }
   }
   return { attention, submitted };
 }
