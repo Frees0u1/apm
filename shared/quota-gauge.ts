@@ -1,7 +1,7 @@
 // Quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per provider, one per agy pool, at most two 270 degree rings
 // (weekly outside, session inside), the Fable window as a row beside them. Pure steps over the panel's provider block;
 // the board draws them.
-import { isFableWindow, isSessionWindow, poolName, windowLengthMs } from "./burn-rate.ts";
+import { isFableWindow, isSessionWindow, perHour, poolName, SPEED_SERIES_MS, windowLengthMs, type SpeedSegment } from "./burn-rate.ts";
 import type { ProviderBlock } from "./panel.ts";
 
 export type RingKind = "session" | "weekly" | "fable";
@@ -164,6 +164,27 @@ export function speedGaugeSvg(position: number | null, color: string, track: str
     return tick + text;
   }).join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${arc(0, 1, track)}${fill}${marks}</svg>`;
+}
+
+// The 12 hour speed curve at the gauge size. The x-axis runs from 12 hours before `now` to `now`. The y-axis
+// uses percent per hour. Each segment draws as its own line. A one-point segment draws as a dot. Empty input
+// draws the axis only. `perHour` is the only conversion from percent per minute to percent per hour.
+export function speedChartSvg(segments: SpeedSegment[], now: number, color: string, track: string, size = DIAL_SIZE): string {
+  const pad = 3;
+  const inner = Math.max(1, size - pad * 2);
+  const values = segments.flat().map((p) => perHour(p.perMinute)).filter((v) => Number.isFinite(v) && v > 0);
+  const max = values.length ? Math.max(...values) : 1;
+  const x = (at: number) => pad + Math.min(1, Math.max(0, (at - (now - SPEED_SERIES_MS)) / SPEED_SERIES_MS)) * inner;
+  const y = (perMinute: number) => pad + (1 - Math.min(1, Math.max(0, perHour(perMinute) / max))) * inner;
+  const fmt = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : `${pad}`);
+  const axis = `<path d="M${fmt(pad)} ${fmt(pad + inner)} L${fmt(pad + inner)} ${fmt(pad + inner)}" fill="none" stroke="${track}" stroke-width="1"/>`;
+  const lines = segments.map((seg, i) => {
+    const pts = seg.filter((p) => Number.isFinite(p.at) && Number.isFinite(p.perMinute));
+    if (pts.length === 1) return `<circle cx="${fmt(x(pts[0].at))}" cy="${fmt(y(pts[0].perMinute))}" r="1.5" fill="${color}" data-segment="${i}"/>`;
+    if (!pts.length) return "";
+    return `<path d="M${pts.map((p) => `${fmt(x(p.at))} ${fmt(y(p.perMinute))}`).join(" L")}" fill="none" stroke="${color}" stroke-width="1.5" data-segment="${i}"/>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${axis}${lines}</svg>`;
 }
 
 // A grey empty dial for a provider with no usage report.

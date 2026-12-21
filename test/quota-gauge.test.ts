@@ -1,7 +1,7 @@
 // The fuel-gauge dials the board's Providers block draws (shared/quota-gauge.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DIAL_SIZE, GAUGE_MARKS, gaugePosition, dialCentre, dialLabel, dialReset, dialRings, dialSvg, dialTitle, fableRow, quotaDials, resetIn, ringText, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
+import { DIAL_SIZE, GAUGE_MARKS, gaugePosition, dialCentre, dialLabel, dialReset, dialRings, dialSvg, dialTitle, fableRow, quotaDials, resetIn, ringText, speedChartSvg, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 type W = { id: string | null; name: string; usedPercent: number | null; resetsAt: string | null; pool?: string | null; blocked?: boolean };
@@ -228,6 +228,36 @@ test("speed gauge: one fill colour on the track, two labelled marks in the mark 
   assert.equal(speedGaugeSvg(0.5, "#h", "#t", "#m").match(/stroke="#h"/g)?.length, 1);
   for (const position of [Infinity, 99, -1, 0, 1]) assert.doesNotMatch(speedGaugeSvg(position, "#h", "#t"), /NaN|Infinity/);
   assert.equal(speedGaugeSvg(Infinity, "#h", "#t"), speedGaugeSvg(1, "#h", "#t"));
+});
+
+test("speedChartSvg: segments stay separate, points stay in the viewBox, and the scale uses perHour", () => {
+  const H = 3600_000;
+  const segments = [
+    [{ at: NOW - 2 * H, perMinute: 0.5 }, { at: NOW - H, perMinute: 1 }],
+    [{ at: NOW - 30 * MIN, perMinute: 0.25 }, { at: NOW, perMinute: 0.5 }],
+  ];
+  const svg = speedChartSvg(segments, NOW, "#h", "#t");
+  assert.match(svg, /viewBox="0 0 64 64"/);
+  assert.equal(svg.match(/data-segment="/g)?.length, 2, "one line per segment");
+  assert.doesNotMatch(svg, /NaN|Infinity/);
+  const coords = [...svg.matchAll(/(?:M|L)([\d.]+) ([\d.]+)/g)];
+  assert.ok(coords.length > 0);
+  for (const [, x, y] of coords) {
+    assert.ok(Number(x) >= 0 && Number(x) <= 64, "x coordinate inside the viewBox");
+    assert.ok(Number(y) >= 0 && Number(y) <= 64, "y coordinate inside the viewBox");
+  }
+  // the highest point is 60 %/h (1 %/min through perHour): it sits at the top pad, not at 1 % of the height
+  assert.match(svg, /data-segment="0"/);
+  const topY = Math.min(...coords.map((m) => Number(m[2])));
+  assert.equal(topY, 3);
+});
+
+test("speedChartSvg: empty input and a one-point segment give valid SVG with no NaN", () => {
+  for (const svg of [speedChartSvg([], NOW, "#h", "#t"), speedChartSvg([[{ at: NOW, perMinute: 0.5 }]], NOW, "#h", "#t"), speedChartSvg([[{ at: NOW, perMinute: 0 }]], NOW, "#h", "#t")]) {
+    assert.match(svg, /^<svg /);
+    assert.doesNotMatch(svg, /NaN|Infinity/);
+  }
+  assert.match(speedChartSvg([[{ at: NOW, perMinute: 0.5 }]], NOW, "#h", "#t"), /<circle /);
 });
 
 test("a panel provider keeps the plan its quota reports", () => {
