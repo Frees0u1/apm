@@ -2,16 +2,25 @@
 // test/request.test.ts. Only trusted text reaches the prompt: the maintainer's words and the repository's forms,
 // labels and guidance. Open issues never do.
 import { z } from "zod";
+import {
+  INTAKE_STATES, LANGUAGE_TAG, LABEL_GROUPS, SUGGESTED_GROUPS, SINGLE_VALUE_GROUPS,
+  requestMarker, stripMarkers, markerOf, checkLabels, labelConflictText, labelConflictProblem,
+  labelRecheck, draftRecheck, createLabels, patchLabels, issueTypeOf, typeDiscrepancyOf,
+  reconcileTypeDiscrepancy, validateIntakeDraft, verifyIntakeIssue,
+  type LabelConflict, type LabelCheck, type DraftRecheck, type TypeDiscrepancy,
+  type IntakeConfig, type IntakeDraftInput, type IntakeDraftValidation,
+  type RequestedIssueMeta, type ObservedIssueMeta, type VerifyDifference, type VerifyIntakeResult,
+} from "./intake.mjs";
 
-// Where new issues may start (workflow/spec/states.md section 1), and the language tag rule the CLI uses.
-export const INTAKE_STATES = ["Triage", "Backlog"] as const;
-export const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/;
-// Label groups (workflow/spec/labels.md) and the ones the drafting agent may suggest from.
-export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"] as const;
-export const SUGGESTED_GROUPS = ["priority", "area"];
-// Label groups that hold at most one label on an issue (workflow/spec/labels.md). The group comes from the
-// catalog entry, never from the label name, so a repository can rename its priority labels.
-export const SINGLE_VALUE_GROUPS = ["priority"];
+export {
+  INTAKE_STATES, LANGUAGE_TAG, LABEL_GROUPS, SUGGESTED_GROUPS, SINGLE_VALUE_GROUPS,
+  requestMarker, stripMarkers, markerOf, checkLabels, labelConflictText, labelConflictProblem,
+  labelRecheck, draftRecheck, createLabels, patchLabels, issueTypeOf, typeDiscrepancyOf,
+  reconcileTypeDiscrepancy, validateIntakeDraft, verifyIntakeIssue,
+  type LabelConflict, type LabelCheck, type DraftRecheck, type TypeDiscrepancy,
+  type IntakeConfig, type IntakeDraftInput, type IntakeDraftValidation,
+  type RequestedIssueMeta, type ObservedIssueMeta, type VerifyDifference, type VerifyIntakeResult,
+};
 export const ACTIONS = ["file", "update", "close"] as const;
 // The agent has this long to answer a new request (6.4 step 4).
 export const FILING_TIMEOUT_MS = 5 * 60_000;
@@ -137,16 +146,6 @@ export function parseAnswer(text: string, types: string[], labels: string[]): An
   return null;
 }
 
-// The request's hidden marker. Any copy in the agent's title or body is removed first, and the lookup reads only
-// the body's last line, so a pasted or echoed marker cannot pass for another request (6.4 step 5).
-const MARKER_ANY = /<!--\s*apm:request\b[\s\S]*?-->/g;
-export const requestMarker = (id: string) => `<!-- apm:request ${id} -->`;
-export const stripMarkers = (s: string) => s.replace(MARKER_ANY, "");
-export function markerOf(body: string | null | undefined): string | null {
-  const last = (body ?? "").trimEnd().split("\n").at(-1)?.trim() ?? "";
-  return /^<!-- apm:request ([A-Za-z0-9-]+) -->$/.exec(last)?.[1] ?? null;
-}
-
 // The original words in a fold: every line quoted and `<` escaped, so typed Markdown or `</details>` cannot break out.
 export const quoteOriginal = (text: string) =>
   text.replace(/\r\n?/g, "\n").split("\n").map((l) => `> ${l.replace(/</g, "&lt;")}`.trimEnd()).join("\n");
@@ -155,74 +154,6 @@ export const quoteOriginal = (text: string) =>
 export const buildBody = (agentBody: string, original: string, id: string) =>
   `${stripMarkers(agentBody).trim()}\n\n<details><summary>Original request</summary>\n\n${quoteOriginal(original)}\n\n</details>\n\n${requestMarker(id)}`;
 
-export type LabelConflict = { group: string; labels: string[] };
-export type LabelCheck = { labels: string[]; stale: string[]; conflicts: LabelConflict[] };
-
-// Check labels against the current catalog. Keep only labels in the suggested groups. Report the rest as
-// stale. Report two or more kept labels in a single-value group as a conflict. Names match without case,
-// as in parseAnswer, and kept labels use the catalog spelling.
-export function checkLabels(labels: string[], catalog: RepoLabel[]): LabelCheck {
-  const allowed = catalog.filter((l) => (SUGGESTED_GROUPS as readonly string[]).includes(l.group));
-  const kept: string[] = [];
-  const stale: string[] = [];
-  const byGroup = new Map<string, string[]>();
-  for (const label of labels) {
-    const entry = allowed.find((l) => l.name.toLowerCase() === label.toLowerCase());
-    if (!entry) {
-      if (!stale.some((s) => s.toLowerCase() === label.toLowerCase())) stale.push(label);
-      continue;
-    }
-    if (kept.some((k) => k.toLowerCase() === entry.name.toLowerCase())) continue;
-    kept.push(entry.name);
-    if ((SINGLE_VALUE_GROUPS as readonly string[]).includes(entry.group)) {
-      byGroup.set(entry.group, [...(byGroup.get(entry.group) ?? []), entry.name]);
-    }
-  }
-  const conflicts = [...byGroup.entries()].filter(([, xs]) => xs.length > 1).map(([group, xs]) => ({ group, labels: xs }));
-  return { labels: kept, stale, conflicts };
-}
-
-export const labelConflictText = (conflicts: LabelConflict[]) =>
-  conflicts.map((c) => `${c.labels.join(" and ")} are both ${c.group} labels`).join("; ");
-// The refusal for a conflicting answer, or null when the labels have no conflict.
-export function labelConflictProblem(labels: string[], catalog: RepoLabel[]): string | null {
-  const { conflicts } = checkLabels(labels, catalog);
-  return conflicts.length ? `Conflicting labels: ${labelConflictText(conflicts)}. Keep only one label from that group.` : null;
-}
-// The recheck at confirm: the revised labels and the note for the preview, or null when nothing changed.
-export function labelRecheck(labels: string[], catalog: RepoLabel[]): { labels: string[]; text: string } | null {
-  const checked = checkLabels(labels, catalog);
-  if (!checked.stale.length && !checked.conflicts.length) return null;
-  const parts: string[] = [];
-  if (checked.stale.length) parts.push(`${checked.stale.join(", ")} ${checked.stale.length === 1 ? "is" : "are"} no longer in the label catalog and ${checked.stale.length === 1 ? "was" : "were"} removed from the draft`);
-  if (checked.conflicts.length) parts.push(`conflicting labels: ${labelConflictText(checked.conflicts)}`);
-  const next = checked.conflicts.length && !checked.stale.length ? "Revise the draft to keep only one label from that group." : "Check the draft and confirm again.";
-  return { labels: checked.labels, text: `Labels changed: ${parts.join("; ")}. ${next}` };
-}
-
-export type DraftRecheck = { type: string | null; state: string; labels: string[]; text: string };
-// The full recheck at confirm: compares previewed (type, state) against recomputed values and checks labels against
-// the current catalog. Updates all changed fields in one pass so a second confirm files cleanly.
-export function draftRecheck(
-  prev: { type?: string | null; state?: string },
-  next: { type: string | null; state: string },
-  labels: string[],
-  catalog: RepoLabel[],
-): DraftRecheck | null {
-  const labelResult = labelRecheck(labels, catalog);
-  const typeChanged = prev.type !== undefined && prev.type !== next.type;
-  const stateChanged = prev.state !== undefined && prev.state !== next.state;
-  if (!labelResult && !typeChanged && !stateChanged) return null;
-  if (labelResult && !typeChanged && !stateChanged) {
-    return { type: next.type, state: next.state, labels: labelResult.labels, text: labelResult.text };
-  }
-  const parts: string[] = [];
-  if (typeChanged) parts.push(`type changed from ${prev.type ?? "none"} to ${next.type ?? "none"}`);
-  if (stateChanged) parts.push(`start state changed from ${prev.state} to ${next.state}`);
-  const metaText = `Draft updated: ${parts.join("; ")}. Check the draft and confirm again.`;
-  const text = labelResult ? `${metaText} ${labelResult.text}` : metaText;
-  return { type: next.type, state: next.state, labels: labelResult ? labelResult.labels : labels, text };
-}
 // The words a similar-issue search uses: the longest distinct title words, at most five.
 export const searchWords = (title: string) =>
   [...new Set(title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3))].sort((a, b) => b.length - a.length).slice(0, 5);
@@ -237,55 +168,11 @@ export async function findSimilar(title: string, self: number, search: (words: s
   }
 }
 
-// The labels a create sends: the start state plus the suggested labels the repository has.
-export const createLabels = (state: string, suggested: string[]) => [state, ...suggested.filter((l) => l !== state)];
-
-// The labels a PATCH sends (GitHub replaces the whole list): the issue's current state label, its labels outside
-// the allowed groups, and the answer's allowed labels. The state never changes here (6.6).
-export function patchLabels(current: string[], states: string[], allowed: string[], answer: string[]): string[] {
-  const lower = (xs: string[]) => new Set(xs.map((x) => x.toLowerCase()));
-  const st = lower(states);
-  const al = lower(allowed);
-  const keep = current.filter((l) => st.has(l.toLowerCase()) || !al.has(l.toLowerCase()));
-  return [...keep, ...answer.filter((l) => !keep.some((k) => k.toLowerCase() === l.toLowerCase()))];
-}
-
-// The native type a create sends when issueTypes is not empty: the agent's if listed, else the form's, else the
-// first, because a non-empty issueTypes means every issue has a type (workflow/spec/config.md). null when empty.
-export function issueTypeOf(issueTypes: string[], answer: string | null, formType: string | null): string | null {
-  if (!issueTypes.length) return null;
-  const pick = (t: string | null) => (t ? issueTypes.find((x) => x.toLowerCase() === t.toLowerCase()) : undefined);
-  return pick(answer) ?? pick(formType) ?? issueTypes[0];
-}
-
 // Discrepancy between the requested native issue type and what GitHub actually has.
 export const typeDiscrepancySchema = z.object({
   requested: z.string().min(1),
   observed: z.string().nullable(),
 });
-export type TypeDiscrepancy = z.infer<typeof typeDiscrepancySchema>;
-
-// Returns null when the repository has no issueTypes, no type was requested, or observed matches requested.
-export function typeDiscrepancyOf(
-  issueTypes: readonly string[],
-  requested: string | null,
-  observed: string | null,
-): TypeDiscrepancy | null {
-  if (!issueTypes.length || !requested) return null;
-  if (observed && observed.toLowerCase() === requested.toLowerCase()) return null;
-  return { requested, observed: observed ?? null };
-}
-
-// Reconciles a stored discrepancy against live GitHub state: clears it when closed or when observed matches requested.
-export function reconcileTypeDiscrepancy(
-  discrepancy: TypeDiscrepancy | null | undefined,
-  observed: string | null,
-  githubState: "open" | "closed" | null,
-): TypeDiscrepancy | null {
-  if (!discrepancy || githubState === "closed") return null;
-  if (observed && observed.toLowerCase() === discrepancy.requested.toLowerCase()) return null;
-  return { requested: discrepancy.requested, observed };
-}
 
 // Toast message for Set type success when typeDiscrepancy is cleared.
 export function setTypeSuccessMessage(number: number, issueType: string | null): string {
