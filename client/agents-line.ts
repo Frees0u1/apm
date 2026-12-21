@@ -1,5 +1,5 @@
-// The Agents tab as a production line (docs/design.md section 10), seen from above: five station rows, one per role
-// (plan, implement, review, verify, merge), crossed by one conveyor lane per work item. An item's crate runs down its
+// The Agents tab as a production line (docs/design.md section 10), seen from above: six station rows
+// (plan, implement, review, verify, approval, merge), crossed by one conveyor lane per work item. An item's crate runs down its
 // lane through the stations, the robot of each agent working on it stands on the crate, and every station the crate
 // passed keeps a stamp, so a lane read top to bottom is the item's lifecycle and its hand-offs between roles. Pure:
 // sizes, where a crate stands, the order of the lanes and the queue, the hand-backs, what is new between two frames and
@@ -10,7 +10,7 @@ import { STATIONS, type Crate, type LineData, type LineEvent, type ReplayEvent, 
 // The line's data types and their schemas live in shared/agents-line.ts (the board RPCs parse with them).
 export { STATIONS };
 export type { Crate, EngineHead, LineData, LineEvent, ReplayEvent, Stamp, Station, StationState, Tone } from "../shared/agents-line.ts";
-export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement: "Implement", review: "Review", verify: "Verify", merge: "Merge" };
+export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement: "Implement", review: "Review", verify: "Verify", approval: "Approval", merge: "Merge" };
 
 /* ---------- Geometry ---------- */
 
@@ -187,6 +187,58 @@ export function handBacks(c: Crate): { from: Station; to: Station }[] {
     if (t.outcome === "fail" && next !== "shipped" && STATIONS.indexOf(next) < STATIONS.indexOf(t.station)) out.push({ from: t.station, to: next });
   });
   return out;
+}
+
+// The approval text for a crate at Approval or Merge: one explicit text from
+// `Awaiting approval`, `Human approved`, `Human rejected`,
+// `Supervisor approved`, `Supervisor rejected`. The accessible label also names
+// the actor login when a decision exists.
+export function approvalText(c: Crate): { text: string; a11y: string } | null {
+  const a = c.approval;
+  if (!a) return null;
+  if (!a.by) return { text: a.state, a11y: a.state };
+  return { text: a.state, a11y: `${a.state} by ${a.by}` };
+}
+
+// The rework loop for a crate with a recorded merge hand-back: drawn as a red
+// loop from Merge to Implement with the text `Rework`. A crate without
+// `rework` has no loop.
+export function reworkLoop(c: Crate): { from: Station; to: Station; text: string } | null {
+  return c.rework ? { from: "merge", to: "implement", text: "Rework" } : null;
+}
+
+// The Ship lane endpoint for a shipped item: the marker moves along the shared
+// Ship lane above the task lanes and stops at the right endpoint. The text
+// identifies the task without use of color alone (`Merged` plus the issue and
+// PR numbers).
+export function shipLabel(issue: number, pr: number): string {
+  return `Merged #${issue} PR ${pr}`;
+}
+
+// Where the ship marker stands: always the right endpoint. A first frame, a
+// backward scrub, or reduced motion places it there at once with no
+// translation; otherwise it travels from its last lane position. The helper
+// answers whether the frame animates the travel (`false` lands at once).
+export function shipAnimates(o: { first: boolean; backward: boolean; reduceMotion: boolean }): boolean {
+  return !(o.first || o.backward || o.reduceMotion);
+}
+
+// The right endpoint sits inside the sideways scroll area, past the last task
+// lane, so a crowded phone layout keeps it reachable without folding the
+// shipped item into the queue lane.
+export function shipEndpointX(lanes: number, laneW: number): number {
+  return Math.max(lanes, 1) * laneW - laneW / 2;
+}
+
+// The marker's drawn width floor and the gap between stacked markers. The
+// newest marker centers on the endpoint; earlier ones stack left from there.
+export const SHIP_MARK_W = 104;
+export const SHIP_MARK_GAP = 4;
+
+// The left edge for marker `i` of `count` stacked markers: the newest marker
+// (`i === count - 1`) centers on the endpoint, earlier ones step left.
+export function shipMarkerLeft(endpoint: number, i: number, count: number): number {
+  return Math.max(0, endpoint - SHIP_MARK_W / 2 - (SHIP_MARK_W + SHIP_MARK_GAP) * (count - 1 - i));
 }
 
 /* ---------- Changes between two frames ---------- */

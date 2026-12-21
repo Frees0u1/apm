@@ -82,7 +82,7 @@ test("lineAt: a merge moves the crate to shipped and counts it; a reviewer findi
   const state = history();
   const before = lineAt(state, iso(min(69)));
   assert.equal(before.shipped, 0);
-  assert.equal(stationsOf(before, 7).station, "merge");
+  assert.equal(stationsOf(before, 7).station, "approval");
   assert.equal(stationsOf(before, 7).waitsOnYou, true);
   const after = lineAt(state, iso(min(71)));
   assert.equal(after.shipped, 1);
@@ -537,7 +537,7 @@ function closedWithoutMerge() {
 
 test("lineAt: an issue closed without a merge event is shipped, not waiting on you (#1119)", () => {
   const state = closedWithoutMerge();
-  assert.equal(stationsOf(lineAt(state, iso(min(30))), 9).station, "merge");
+  assert.equal(stationsOf(lineAt(state, iso(min(30))), 9).station, "approval");
   state.snapshot.set(snapOf("o/r", [], min(100)));
   const crate = stationsOf(lineAt(state, iso(min(200))), 9);
   assert.equal(crate.station, "shipped");
@@ -546,18 +546,18 @@ test("lineAt: an issue closed without a merge event is shipped, not waiting on y
 
 test("lineAt: a closed issue with no close event ships from its last activity; with no snapshot nothing ships (#1119)", () => {
   const state = closedWithoutMerge();
-  assert.equal(stationsOf(lineAt(state, iso(min(200))), 9).station, "merge");
+  assert.equal(stationsOf(lineAt(state, iso(min(200))), 9).station, "approval");
   state.snapshot.set(snapOf("o/r", [], min(100)));
   assert.equal(stationsOf(lineAt(state, iso(min(14))), 9).station, "verify");
   assert.equal(stationsOf(lineAt(state, iso(min(40))), 9).station, "shipped");
   state.snapshot.set(snapOf("o/r", [9], min(100)));
-  assert.equal(stationsOf(lineAt(state, iso(min(200))), 9).station, "merge");
+  assert.equal(stationsOf(lineAt(state, iso(min(200))), 9).station, "approval");
 });
 
 test("lineAt: an issue.closed event ships the crate from its time on, not before (#1119)", () => {
   const state = closedWithoutMerge();
   state.events.append({ kind: "issue.closed", issue: 9, title: "Nine", pr: null }, min(60));
-  assert.equal(stationsOf(lineAt(state, iso(min(59))), 9).station, "merge");
+  assert.equal(stationsOf(lineAt(state, iso(min(59))), 9).station, "approval");
   assert.equal(stationsOf(lineAt(state, iso(min(60))), 9).station, "shipped");
   assert.equal(stationsOf(lineAt(state, iso(min(500))), 9).station, "shipped");
   assert.ok(lineEvents(state).events.some((e) => e.kind === "close" && e.issue === 9 && e.text === "#9 closed"));
@@ -568,7 +568,7 @@ test("lineAt: an issue reopened after its close waits on you again while it is o
   state.events.append({ kind: "issue.closed", issue: 9, title: "Nine", pr: null }, min(5));
   state.snapshot.set(snapOf("o/r", [9], min(100)));
   const crate = stationsOf(lineAt(state, iso(min(200))), 9);
-  assert.equal(crate.station, "merge");
+  assert.equal(crate.station, "approval");
   assert.equal(crate.waitsOnYou, true);
   state.events.append({ kind: "issue.closed", issue: 9, title: "Nine", pr: null }, min(150));
   state.snapshot.set(snapOf("o/r", [], min(160)));

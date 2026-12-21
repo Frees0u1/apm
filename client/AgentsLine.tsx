@@ -1,5 +1,5 @@
-// The Agents tab as a production line (docs/design.md section 10), seen from above: five station rows, one per role,
-// crossed by one conveyor lane per work item. The item's crate runs down its lane, the robot of each agent working on it
+// The Agents tab as a production line (docs/design.md section 10), seen from above: six station rows
+// (plan, implement, review, verify, approval, merge), crossed by one conveyor lane per work item. The item's crate runs down its lane, the robot of each agent working on it
 // stands on the crate, and every station it passed keeps a stamp (done or failed, with the PR), so a lane read top to
 // bottom is the item's lifecycle and its hand-offs between roles; a failed verdict draws a loop back up the lane. The
 // engine runs the belts from the control booth. Live and replay are one view: the console at the bottom scrubs the
@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, handBacks, lanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
+  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, handBacks, lanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, SHIP_MARK_W, shipAnimates, shipEndpointX, shipLabel, shipMarkerLeft, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 import { Banner, Btn, IconButton, MONO, PickRow, Press, SettingInput, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
@@ -50,7 +50,7 @@ const useNativeDriver = Platform.OS !== "web";
 const NOOP = () => {};
 const SLAT = 10; // px between two slats of a belt
 const FULL_SIDE = 100; // the station column opened on a phone
-const SHORT_LABEL: Record<Station, string> = { plan: "Plan", implement: "Impl", review: "Review", verify: "Verify", merge: "Merge" };
+const SHORT_LABEL: Record<Station, string> = { plan: "Plan", implement: "Impl", review: "Review", verify: "Verify", approval: "Appr", merge: "Merge" };
 const LOG_W = 280; // the log beside the line on wide
 // A spring leg ends once it is within half a pixel, not at Animated's default rest (0.001 px), which would hold the
 // lane's exit back long after the crate looks still.
@@ -98,6 +98,13 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
   const live = p.replay.live;
   const { onRobot, onCrate } = p;
   const atEvent = p.replay.events[eventAt(p.replay.events, p.replay.at)];
+  // A first frame (at or before the first event) and a backward scrub place
+  // Ship markers at the endpoint at once; forward replay animates the travel.
+  // The scrub and play handlers record the direction; play always runs forward.
+  const [backward, setBackward] = useState(false);
+  const onScrub = useCallback((at: number) => { setBackward(at < p.replay.at); p.replay.onScrub(at); }, [p.replay]);
+  const onPlay = useCallback(() => { setBackward(false); p.replay.onPlay(); }, [p.replay]);
+  const first = !live && eventAt(p.replay.events, p.replay.at) <= 0;
   const running = !!p.data?.engine.running && !p.loading;
   // The one ambient loop of the tab: the belts' slats run down while the engine runs, and stand still when it pauses.
   const tread = useAnimatedValue(0);
@@ -122,12 +129,12 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
           <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} onRobot={onRobot} onCrate={onCrate} /> : null}
+            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} first={first} backward={backward} onRobot={onRobot} onCrate={onCrate} /> : null}
           </View>
           {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
       </ScrollView>
-      <ReplayBar {...p.replay} />
+      <ReplayBar {...p.replay} onScrub={onScrub} onPlay={onPlay} />
     </View>
   );
 }
@@ -217,7 +224,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
 // Memoized: a replay step changes only the time, not the frame, so Play at 60x does not render every lane each step.
 const Floor = memo(FloorView);
-function FloorView({ g, data, loading, tread, fresh, onRobot, onCrate }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void }) {
+function FloorView({ g, data, loading, tread, fresh, first, backward, onRobot, onCrate }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; first: boolean; backward: boolean; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void }) {
   const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
   const shown = useMemo(() => lanes(g, crates, expanded), [g, crates, expanded]);
@@ -231,14 +238,16 @@ function FloorView({ g, data, loading, tread, fresh, onRobot, onCrate }: { g: Ge
   const leaveX = new Map(leaving.map((c) => [c.issue, seen.x.get(c.issue)!]));
   if (seen.data !== data || seen.key !== key) setSeen({ data, key, x: new Map([...x, ...leaveX]) });
   const extra = shown.queue.length || (expanded && folds) ? 1 : 0;
-  const contentW = (shown.lanes.length + extra) * g.laneW;
+  const contentW = Math.max((shown.lanes.length + extra) * g.laneW, g.laneW);
   const stations = new Map((data?.stations ?? []).map((s) => [s.station, s]));
+  const ships = useMemo(() => data?.shipItems ?? [], [data]);
   return (
     <View style={{ height: g.height, flexDirection: "row" }} aria-busy={loading}>
       <Rows g={g} />
       <StationColumn g={g} stations={stations} loading={loading} shipped={data && !loading ? data.shipped : null} />
       <ScrollView horizontal style={{ flex: 1, minWidth: 0 }} showsHorizontalScrollIndicator={false}>
         <View style={{ width: contentW, height: g.height }}>
+          <ShipLane g={g} width={contentW} ships={ships} first={first} backward={backward} />
           {[...shown.lanes, ...leaving].map((c) => (
             <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} tread={tread} fresh={fresh} onRobot={(a) => onRobot(a, c)} onCrate={() => onCrate(c)} />
           ))}
@@ -250,6 +259,46 @@ function FloorView({ g, data, loading, tread, fresh, onRobot, onCrate }: { g: Ge
         <Text style={{ position: "absolute", left: g.side, right: 0, top: bandTop(g, 0) + 32, textAlign: "center", fontSize: type.body.fontSize, color: F.muted }}>No work on the line</Text>
       ) : null}
     </View>
+  );
+}
+
+// The shared Ship lane above the task lanes: confirmed merges travel here to
+// the right endpoint and stop with a purple `Merged` marker. The endpoint sits
+// inside the sideways scroll area, so a crowded phone layout keeps it
+// reachable. The newest marker centers on the endpoint; earlier ones stack
+// left from there. A first frame, a backward scrub, or reduced motion shows
+// each marker at the endpoint at once; forward replay animates the travel.
+function ShipLane({ g, width, ships, first, backward }: { g: Geometry; width: number; ships: { pr: number; issue: number | null; title: string }[]; first: boolean; backward: boolean }) {
+  const { reduceMotion } = useUi();
+  if (!ships.length) return null;
+  const landAtOnce = !shipAnimates({ first, backward, reduceMotion });
+  const y = Math.max(2, g.headH - 20);
+  const endpoint = shipEndpointX(Math.max(1, Math.round(width / g.laneW)), g.laneW);
+  return (
+    <View pointerEvents="none" style={{ position: "absolute", left: 0, top: y, width, height: 18 }}>
+      <View style={{ position: "absolute", left: 0, right: 0, top: 8, height: 2, backgroundColor: F.edge }} />
+      {ships.map((s, i) => (
+        <ShipMarker key={s.pr} ship={s} endLeft={shipMarkerLeft(endpoint, i, ships.length)} landAtOnce={landAtOnce} />
+      ))}
+    </View>
+  );
+}
+
+// One Merged marker: it slides from the lane start to its endpoint slot on
+// forward replay, and lands at the slot at once on a first frame, a backward
+// scrub, or under reduced motion.
+function ShipMarker({ ship: s, endLeft, landAtOnce }: { ship: { pr: number; issue: number | null; title: string }; endLeft: number; landAtOnce: boolean }) {
+  const { reduceMotion } = useUi();
+  const x = useAnimatedValue(landAtOnce || reduced("translate", reduceMotion) ? endLeft : 0);
+  useEffect(() => {
+    if (landAtOnce || reduced("translate", reduceMotion)) { x.setValue(endLeft); return; }
+    springTo(x, endLeft, "flow");
+  }, [endLeft, landAtOnce, reduceMotion, x]);
+  return (
+    <Animated.View accessibilityLabel={s.issue != null ? shipLabel(s.issue, s.pr) : `Merged PR ${s.pr}`}
+      style={{ position: "absolute", left: 0, top: 0, minWidth: SHIP_MARK_W, paddingHorizontal: 6, height: 18, borderRadius: 9, backgroundColor: "#7a4de8", alignItems: "center", justifyContent: "center", transform: [{ translateX: x }] }}>
+      <Text numberOfLines={1} style={{ fontSize: 9, fontWeight: "800", color: "#fff" }}>{s.issue != null ? shipLabel(s.issue, s.pr) : `Merged PR ${s.pr}`}</Text>
+    </Animated.View>
   );
 }
 
@@ -370,15 +419,24 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
         <Animated.View style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH, backgroundColor: F.ok, opacity: 0.28, transformOrigin: "50% 0%", transform: [{ scaleY: lit }] }} />
       </View>
       {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} />)}
+      {reworkLoop(c) ? <HandBack key="rework" g={g} from="merge" to="implement" /> : null}
+      {reworkLoop(c) ? <ReworkMark key="rework-text" g={g} /> : null}
       {STATIONS.map((s) => {
         // A recorded zero-reviewer plan marks the Review station skipped, also while the crate waits there.
         if (s === "review") {
           const skip = skipAt(c);
           if (skip) return <SkipMark key={s} g={g} skip={skip} />;
         }
+        // Approval leaves no stamp: the lane shows the explicit decision text instead.
+        if (s === "approval") {
+          const a = approvalText(c);
+          if (a) return <ApprovalMark key={s} g={g} text={a.text} a11y={a.a11y} />;
+          return null;
+        }
         const at = s === c.station ? null : stampAt(c, s);
         return at ? <StampMark key={s} g={g} stamp={at.stamp} visits={at.visits} fresh={fresh.stamps.has(`${c.issue}/${at.index}`)} /> : null;
       })}
+      {c.merge && c.station === "merge" ? <MergeMark key="merge-progress" g={g} /> : null}
       <CrateRider g={g} crate={c} y={y} freshRobots={fresh.robots} onRobot={onRobot} onCrate={onCrate} />
     </Animated.View>
   );
@@ -419,6 +477,41 @@ function SkipMark({ g, skip }: { g: Geometry; skip: NonNullable<Crate["reviewSki
       <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, borderWidth: 1, borderColor: F.muted, backgroundColor: F.floor }}>
         <Text style={{ fontSize: g.compact ? 9 : 10, fontWeight: "800", color: F.muted, letterSpacing: 0.5 }}>SKIP</Text>
       </View>
+    </View>
+  );
+}
+
+// The approval state as explicit text at the Approval station: one of
+// `Awaiting approval`, `Human approved`, `Human rejected`,
+// `Supervisor approved`, `Supervisor rejected`. The accessible label names the
+// actor login when a decision exists.
+function ApprovalMark({ g, text, a11y }: { g: Geometry; text: string; a11y: string }) {
+  return (
+    <View pointerEvents="none" accessibilityLabel={a11y}
+      style={{ position: "absolute", left: 0, width: g.laneW, top: stampTop(g, "approval"), alignItems: "center" }}>
+      <Text numberOfLines={2} style={{ textAlign: "center", fontSize: g.compact ? 9 : 10, fontWeight: "800", color: F.text }}>{text}</Text>
+    </View>
+  );
+}
+
+// The rework text for a recorded merge hand-back: the red loop comes from
+// `HandBack`, this label names it.
+function ReworkMark({ g }: { g: Geometry }) {
+  return (
+    <View pointerEvents="none" accessibilityLabel="Rework"
+      style={{ position: "absolute", left: 0, width: g.laneW, top: stampTop(g, "merge"), alignItems: "center" }}>
+      <Text style={{ fontSize: g.compact ? 9 : 10, fontWeight: "800", color: F.danger }}>Rework</Text>
+    </View>
+  );
+}
+
+// Merge in progress at the foot of the lane: the crate's PR has an active merge
+// attempt. An approved crate with no `merge` waits at Merge with no progress.
+function MergeMark({ g }: { g: Geometry }) {
+  return (
+    <View pointerEvents="none" accessibilityLabel="Merge in progress"
+      style={{ position: "absolute", left: 0, width: g.laneW, top: stampTop(g, "merge") + 22, alignItems: "center" }}>
+      <Text numberOfLines={2} style={{ textAlign: "center", fontSize: g.compact ? 9 : 10, fontWeight: "700", color: F.muted }}>Merge in progress</Text>
     </View>
   );
 }

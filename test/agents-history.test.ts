@@ -15,12 +15,12 @@ const { memoryState } = await load("../workflow/lib/engine/state/index.mjs");
 
 const keys = <T extends object>(k: Record<keyof T, true>) => Object.keys(k).sort();
 const LINE = keys<LineData>({ crates: true, stations: true, engine: true, shipped: true, shipItems: true, repo: true, supervisor: true });
-const CRATE = keys<Crate>({ issue: true, title: true, prs: true, station: true, agents: true, since: true, trail: true, waitsOnYou: true, paused: true, approval: true, reviewSkip: true, merge: true });
+const CRATE = keys<Crate>({ issue: true, title: true, prs: true, station: true, agents: true, since: true, trail: true, waitsOnYou: true, paused: true, approval: true, rework: true, reviewSkip: true, merge: true });
 const STAMP = keys<Stamp>({ station: true, outcome: true, at: true, pr: true });
 const STATION = keys<StationState>({ station: true, word: true, tone: true, slots: true });
 const HEAD = keys<EngineHead>({ word: true, tone: true, facts: true, running: true });
 const AGENT = keys<CardAgent>({ id: true, run: true, name: true, role: true, provider: true, model: true, status: true, since: true, open: true });
-const OPTIONAL = ["waitsOnYou", "paused", "approval", "reviewSkip", "merge"];
+const OPTIONAL = ["waitsOnYou", "paused", "approval", "rework", "reviewSkip", "merge"];
 const min = (n: number) => Date.parse("2026-12-10T10:00:00Z") + n * 60_000;
 
 function walk(state: unknown, run: string, role: string, steps: [string, number, object?][]) {
@@ -50,7 +50,7 @@ test("lineAt keeps the shape of LineData, Crate, Stamp, StationState, EngineHead
   crate.agents.forEach((a) => own(a, AGENT));
   line.stations.forEach((s) => own(s, STATION));
   own(line.engine, HEAD);
-  assert.equal(line.stations.length, 5);
+  assert.equal(line.stations.length, 6);
   assert.equal(crate.agents[0].provider, "agy");
   // The robot names its run: `id` is the Paseo agent ("a" here), so the run id is its own field.
   assert.equal(crate.agents[0].id, "a");

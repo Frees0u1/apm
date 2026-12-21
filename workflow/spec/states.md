@@ -88,7 +88,7 @@ stateDiagram-v2
 
 When `Ready` has no ready work for free implementer capacity, the engine promotes from `Backlog` after `fill`. `apm-flow pool` and `apm-flow promote` expose the same ranking for manual use. Selection is mechanical from labels, body, and state files.
 
-The engine promotes eligible `Backlog` issues to `Ready` (never while paused or drained), posts a one-line `<!-- apm:promoted -->` comment as the bot, and logs a `backlog.promote` event in `events/<day>.jsonl` (shown in `apm-flow status` and the APM panel). The next tick starts them through normal admission gates.
+The engine promotes eligible `Backlog` issues to `Ready` (never while paused or drained), posts a one-line `<!-- apm:promoted -->` comment as the bot, and logs a `backlog.promote` event in `events/<day>.jsonl` (shown in `apm-flow status` and in `apm-flow engine panel` output). The next tick starts them through normal admission gates.
 
 An issue qualifies when all of the following hold:
 - open and labeled `Backlog`;
