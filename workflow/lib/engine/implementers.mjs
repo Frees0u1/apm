@@ -145,7 +145,7 @@ export function postEvent(state, issue, event, now = Date.now()) {
     if (b.inbox.some((e) => e.key === key) || (b.seen || []).includes(key) || b.turn?.events?.some((e) => e.key === key)) return null;
     if (!TURN_KINDS.includes(event.kind)) throw new Error(`implementer event kind is one of ${TURN_KINDS.join(", ")}`);
     added = true;
-    b.inbox.push({ key, kind: event.kind, head: event.head ?? null, source: event.source ?? "engine", text: event.text ?? "", at: new Date(now).toISOString(), ...(event.relayed ? { relayed: true, relayedBy: event.relayedBy ?? null, origin: event.origin ?? null } : {}) });
+    b.inbox.push({ key, kind: event.kind, head: event.head ?? null, source: event.source ?? "engine", text: event.text ?? "", at: new Date(now).toISOString(), ...(event.pr != null ? { pr: event.pr } : {}), ...(event.reason ? { reason: event.reason } : {}), ...(event.relayed ? { relayed: true, relayedBy: event.relayedBy ?? null, origin: event.origin ?? null } : {}) });
     if (event.pr && !b.pr) b.pr = event.pr;
     if (event.source === "maintainer" && b.stall) {
       remember(b, "unstall", now, { by: "maintainer", reason: b.stall.reason });
@@ -161,7 +161,7 @@ export function postEvent(state, issue, event, now = Date.now()) {
   }, now);
   // A relayed instruction also leaves a short preview in the log: the inbox entry is gone once its turn starts.
   const relayed = event.relayed ? { relayed: true, relayedBy: event.relayedBy ?? null, origin: event.origin ?? null, preview: previewOf(event.text) } : {};
-  if (added) state.events.append({ kind: "implementer.event", issue, event: event.kind, key: binding.inbox.at(-1)?.key ?? null, source: event.source ?? "engine", head: event.head ?? null, ...relayed }, now);
+  if (added) state.events.append({ kind: "implementer.event", issue, event: event.kind, key: binding.inbox.at(-1)?.key ?? null, source: event.source ?? "engine", head: event.head ?? null, pr: event.pr ?? null, ...(event.reason ? { reason: event.reason } : {}), ...relayed }, now);
   return { added, binding };
 }
 

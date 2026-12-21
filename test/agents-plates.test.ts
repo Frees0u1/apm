@@ -154,7 +154,7 @@ test("booth: facts are tick age, holds and live updates", () => {
 });
 
 test("liveLine: the history's words stay until the status feed speaks", () => {
-  const data = { crates: [], stations: [{ station: "plan", word: "History", tone: "muted", slots: null }], engine: { word: "History", tone: "muted", facts: [], running: false }, shipped: 3, repo: [], supervisor: null } as LineData;
+  const data = { crates: [], stations: [{ station: "plan", word: "History", tone: "muted", slots: null }], engine: { word: "History", tone: "muted", facts: [], running: false }, shipped: 3, shipItems: [], repo: [], supervisor: null } as LineData;
   assert.equal(liveLine(data, snap({ status: null }), null, NOW), data);
   const live = liveLine(data, snap({ runs: [run("planner", "running")] }), true, NOW);
   assert.equal(live.shipped, 3);
@@ -164,7 +164,7 @@ test("liveLine: the history's words stay until the status feed speaks", () => {
 });
 
 test("liveLine: the supervisor comes from the status feed's panel, null without an agent id (#1122)", () => {
-  const data = { crates: [], stations: [], engine: { word: "History", tone: "muted", facts: [], running: false }, shipped: 0, repo: [], supervisor: null } as LineData;
+  const data = { crates: [], stations: [], engine: { word: "History", tone: "muted", facts: [], running: false }, shipped: 0, shipItems: [], repo: [], supervisor: null } as LineData;
   assert.equal(liveLine(data, snap(), null, NOW).supervisor, null);
   const sup = (over: object) => ({ id: "s", host: "h", since: at(-60), seen: at(0), agentId: "agent-s", online: true, provider: "agy:gemini", ...over });
   const withSup = (over: object, mode = "autopilot") => liveLine(data, snap({ status: status({ panel: { supervisorMode: mode, supervisor: sup(over) } }) }), null, NOW).supervisor;

@@ -94,6 +94,7 @@ export const EVENT_KEYS = [
   "decision", "again", "request", "subject", "answer", "resolution", "by", "waitMs", "entry",
   "id", "head", "ref", "eventKind", "reason", "role", "for", "file", "provider", "mode", "failure", "agentId",
   "decidedAt",
+  "event", "source", "key", "sha", "mergedAt",
 ];
 export const HOLD_KEYS = ["kind", "id", "issue", "pr", "by", "paused", "reason"];
 const IDENTITY_KEYS = ["dev", "ino", "size", "mtimeNs", "ctimeNs"];
@@ -292,9 +293,15 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
   }
   const runOf = new Map(facts.map((f) => [f.run.run, f]));
   const holds = new Map();
+  const MERGE_REWORK = new Set(["merge-refused", "conflict"]);
   for (const e of log) {
     const at = ms(e.at);
     if (e.kind === "merged") add(at, "merge", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `PR ${e.pr} merged${e.issue ? ` (#${e.issue})` : ""}` });
+    else if (e.kind === "merge.start") add(at, "merge.start", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `merge of PR ${e.pr} started` });
+    else if (e.kind === "merge.failed") add(at, "merge.failed", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `merge of PR ${e.pr} failed${e.failure ? `: ${e.failure}` : ""}` });
+    else if (e.kind === "merge.unknown") add(at, "merge.unknown", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `merge of PR ${e.pr} has an unknown outcome` });
+    else if (e.kind === "merge.done") add(at, "merge.done", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `merge of PR ${e.pr} finished` });
+    else if (e.kind === "implementer.event" && e.event === "sync-main" && MERGE_REWORK.has(e.reason)) add(at, "rework", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `PR ${e.pr} sent back for rework` });
     else if (e.kind === "issue.closed") add(at, "close", { issue: e.issue ?? null, pr: e.pr ?? null, text: `#${e.issue} closed` });
     else if (e.kind === "run.suspended" || e.kind === "run.resumed") {
       const f = runOf.get(e.run);
@@ -455,10 +462,12 @@ export function lineBrief(state, { issue } = {}) {
     else if (e.kind === "supervisor.escalate" && (e.ref?.issue === issue || (e.ref?.pr && issueOfPr.get(e.ref.pr) === issue))) push(at, { kind: "supervisor.escalate", pr: e.ref?.pr ?? null, text: `supervisor escalated ${e.eventKind ?? "an event"}${e.reason ? ` (${e.reason})` : ""}` });
     else if (e.kind === "supervisor.allow") {
       if (live.some((l) => l.role === e.role && l.from <= at && at <= l.to)) push(at, { kind: "supervisor.allow", role: e.role ?? null, by: e.by ?? null, text: `supervisor allowed ${e.role} for ${e.for ?? "a while"}` });
-    } else if (["merge.queue.added", "merge.synced", "merge.start", "merge.done", "merge.failed", "merged"].includes(e.kind) && issueOf(e) === issue) {
-      const text = { "merge.queue.added": `PR ${e.pr} joined the merge queue`, "merge.synced": `PR ${e.pr} synced with the default branch`, "merge.start": `merge of PR ${e.pr} started`, "merge.done": `merge of PR ${e.pr} finished`, "merge.failed": `merge of PR ${e.pr} failed${e.failure ? `: ${e.failure}` : ""}`, merged: `PR ${e.pr} merged` }[e.kind];
+    } else if (["merge.queue.added", "merge.synced", "merge.start", "merge.done", "merge.failed", "merge.unknown", "merged"].includes(e.kind) && issueOf(e) === issue) {
+      const text = { "merge.queue.added": `PR ${e.pr} joined the merge queue`, "merge.synced": `PR ${e.pr} synced with the default branch`, "merge.start": `merge of PR ${e.pr} started`, "merge.done": `merge of PR ${e.pr} finished`, "merge.failed": `merge of PR ${e.pr} failed${e.failure ? `: ${e.failure}` : ""}`, "merge.unknown": `merge of PR ${e.pr} has an unknown outcome`, merged: `PR ${e.pr} merged` }[e.kind];
       push(at, { kind: e.kind, pr: e.pr ?? null, head: e.head ?? null, text });
       if (e.kind === "merge.queue.added" || e.kind === "merge.start") mark.push({ at, kind: e.kind });
+    } else if (e.kind === "implementer.event" && e.event === "sync-main" && ["merge-refused", "conflict"].includes(e.reason) && (e.issue === issue || issueOfPr.get(e.pr) === issue)) {
+      push(at, { kind: "rework", pr: e.pr ?? null, head: e.head ?? null, text: `PR ${e.pr} sent back for rework` });
     } else if (e.kind === "issue.cleaned" && e.issue === issue && !merged) push(at, { kind: "closed", pr: null, text: `#${issue} closed` });
   }
 
@@ -557,11 +566,65 @@ function restStation(trail) {
   return "implement";
 }
 
+// The merge attempts active at `t`, by PR: a `merge.start` opens one for its PR and head; a matching `merge.failed`,
+// `merge.unknown` or `merge.done` (same PR, same head when both carry one), a `merged` for the PR, or a newer start for
+// the same PR with another head ends it. Back-off stays idle: any failure ends the attempt until a new start.
+function mergeProgressAt(log, at, issueOfPr) {
+  const active = new Map();
+  const ordered = log.filter((e) => ["merge.start", "merge.failed", "merge.unknown", "merge.done", "merged"].includes(e.kind) && ms(e.at) <= at)
+    .map((e, i) => [e, i]).sort((a, b) => ms(a[0].at) - ms(b[0].at) || a[1] - b[1]).map((x) => x[0]);
+  for (const e of ordered) {
+    const pr = e.pr ?? null;
+    if (pr == null) continue;
+    if (e.kind === "merge.start") {
+      if (!e.head) continue;
+      active.set(pr, { head: e.head, since: ms(e.at), issue: e.issue ?? issueOfPr.get(pr) ?? null });
+    } else if (e.kind === "merge.failed" || e.kind === "merge.unknown") {
+      const cur = active.get(pr);
+      if (cur && (!e.head || !cur.head || e.head === cur.head)) active.delete(pr);
+    } else if (e.kind === "merge.done") {
+      const cur = active.get(pr);
+      if (cur && (!e.head || !cur.head || e.head === cur.head)) active.delete(pr);
+      else if (!cur) active.delete(pr);
+    } else if (e.kind === "merged") {
+      active.delete(pr);
+    }
+  }
+  return active;
+}
+
+// One shipment per confirmed PR merged at or before `t`: GitHub's merge time when the `merged` event carries a valid
+// one, else the event time. A close or a snapshot absence yields none. Later work on the same issue keeps the first PR's
+// item while the history keeps it.
+function shipItemsAt(log, at, issueOfPr, titles) {
+  const byPr = new Map();
+  const fromDone = new Map();
+  for (const e of log) {
+    const time = ms(e.at);
+    if (!Number.isFinite(time) || time > at || e.pr == null) continue;
+    if (e.kind === "merged") {
+      const mergeTime = Number.isFinite(Date.parse(e.mergedAt ?? "")) ? Date.parse(e.mergedAt) : time;
+      const issue = e.issue ?? issueOfPr.get(e.pr) ?? null;
+      const title = e.title ?? titles.get(e.pr) ?? (issue != null ? titles.get(issue) ?? null : null) ?? `PR ${e.pr}`;
+      const prev = byPr.get(e.pr);
+      if (!prev || mergeTime < ms(prev.at)) byPr.set(e.pr, { pr: e.pr, issue, title, at: iso(mergeTime) });
+    } else if (e.kind === "merge.done") {
+      if (byPr.has(e.pr) || fromDone.has(e.pr)) continue;
+      const issue = e.issue ?? issueOfPr.get(e.pr) ?? null;
+      const title = titles.get(e.pr) ?? (issue != null ? titles.get(issue) ?? null : null) ?? `PR ${e.pr}`;
+      fromDone.set(e.pr, { pr: e.pr, issue, title, at: iso(time) });
+    }
+  }
+  for (const [pr, item] of fromDone) if (!byPr.has(pr)) byPr.set(pr, item);
+  return [...byPr.values()].sort((a, b) => a.pr - b.pr);
+}
+
 // The line at time `t` (ISO or ms): `LineData` of client/agents-line.ts plus `at`, `range` and `truncated`. One crate per
 // issue with work at or before `t`. Its station is where its live run works; with no live run, the next station after its
 // last stamp (a fail stamp sends it back to implement); a merged or closed one is shipped (`merged`, `issue.closed`, or the
 // last activity of an issue the snapshot no longer lists as open). Its trail holds the stamps at or before
-// `t`, so a verifier fail followed by a new implementer run reads as a hand-back.
+// `t`, so a verifier fail followed by a new implementer run reads as a hand-back. `merge` names the crate's active merge
+// attempt, if its PR has one; `shipItems` lists every confirmed PR shipment at or before `t`.
 export function lineAt(state, t) {
   const at = ms(t);
   if (!Number.isFinite(at)) throw fail("--at: not an ISO time");
@@ -574,13 +637,14 @@ export function lineAt(state, t) {
   const titles = new Map([...(snap.issues ?? []), ...(snap.prs ?? [])].map((x) => [x.number, x.title]));
   const facts = all.filter((f) => f.start <= at);
   const live = (f) => f.stateAt(at) !== null && (LIVE.includes(f.stateAt(at)) || f.stateAt(at) === "suspended");
-  // A crate ships at its newest `merged` or `issue.closed` event at or before `t`. An issue that is open now (the snapshot
-  // holds the open issues) ignores the events older than its newest run at `t`: it was reopened, or the merged PR did not
-  // close it, and its work went on. An issue with neither event that is not open now shipped at its last recorded
-  // activity. Without a snapshot nothing ships by that rule.
+  // A crate ships at its newest `merged`, `merge.done` (confirmation-time fallback), or `issue.closed` event at or
+  // before `t`. An issue that is open now (the snapshot holds the open issues) ignores the events older than its newest
+  // run at `t`: it was reopened, or the merged PR did not close it, and its work went on. An issue with neither event
+  // that is not open now shipped at its last recorded activity. Without a snapshot nothing ships by that rule.
   const closed = full.filter((e) => e.kind === "issue.closed" && ms(e.at) <= at);
-  const shipEvents = [...merged, ...closed];
-  const everShipped = new Set(full.filter((e) => e.kind === "issue.closed" || e.kind === "merged").map((e) => e.issue ?? issueOfPr.get(e.pr)).filter(Boolean));
+  const dones = full.filter((e) => e.kind === "merge.done" && ms(e.at) <= at).map((e) => ({ ...e, issue: e.issue ?? issueOfPr.get(e.pr) ?? null }));
+  const shipEvents = [...merged, ...dones, ...closed];
+  const everShipped = new Set(full.filter((e) => e.kind === "issue.closed" || e.kind === "merged" || e.kind === "merge.done").map((e) => e.issue ?? issueOfPr.get(e.pr)).filter(Boolean));
   const openNow = Array.isArray(snap.issues) ? new Set(snap.issues.map((i) => i.number)) : null;
   const lastActivity = (issue) => Math.max(...all.filter((f) => f.issue === issue).flatMap((f) => [f.start, f.end, f.reported]).filter((x) => Number.isFinite(x)));
   const shipTime = (issue) => {
@@ -617,6 +681,8 @@ export function lineAt(state, t) {
     const actor = last.role === "supervisor" ? "supervisor" : "human";
     return { state: approvalState(actor, last.decision), by: last.by ?? null, actor, pr: last.pr ?? pass.pr, head: last.head ?? head, at: last.decidedAt ?? last.at };
   };
+  const progress = mergeProgressAt(full, at, issueOfPr);
+  const shipItems = shipItemsAt(full, at, issueOfPr, titles);
   const crates = [];
   for (const issue of [...new Set(facts.map((f) => f.issue).filter(Boolean))].sort((a, b) => a - b)) {
     const mine = facts.filter((f) => f.issue === issue && f.station).sort((a, b) => a.start - b.start);
@@ -639,7 +705,7 @@ export function lineAt(state, t) {
       station = trail.length ? restStation(trail) : mine.at(-1).station;
       since = trail.length ? trail.at(-1).at : mine.at(-1).start;
     }
-    const prs = [...new Set([...mine.map((f) => f.pr), ...merged.filter((e) => e.issue === issue).map((e) => e.pr)].filter(Boolean))].sort((a, b) => a - b);
+    const prs = [...new Set([...mine.map((f) => f.pr), ...merged.filter((e) => e.issue === issue).map((e) => e.pr), ...dones.filter((e) => e.issue === issue).map((e) => e.pr)].filter(Boolean))].sort((a, b) => a - b);
     const title = shipEvents.find((e) => e.issue === issue && e.title)?.title ?? titles.get(issue) ?? `#${issue}`;
     const agents = running.map((f) => agentOf(f, at, title === `#${issue}` ? null : title));
     const approval = station === "merge" ? crateApproval(issue, trail, mine) : undefined;
@@ -648,12 +714,14 @@ export function lineAt(state, t) {
     const activePr = mine.filter((f) => f.start <= at && f.pr != null).at(-1)?.pr ?? null;
     const skip = activePr === null ? undefined : skips.get(activePr);
     const reviewSkip = skip && skip.at <= at && (skip.issue === null || skip.issue === issue) ? { pr: activePr, at: skip.at, reason: skip.reason } : null;
+    const merge = activePr != null && progress.get(activePr) ? { pr: activePr, head: progress.get(activePr).head, since: progress.get(activePr).since } : undefined;
     crates.push({
       issue, title, prs, station, agents, since, trail,
       ...(station === "merge" && !agents.length ? { waitsOnYou: true } : {}),
       ...(running.some((f) => f.stateAt(at) === "suspended") ? { paused: true } : {}),
       ...(approval ? { approval } : {}),
       ...(reviewSkip ? { reviewSkip } : {}),
+      ...(merge ? { merge } : {}),
     });
   }
   const stationState = (station) => {
@@ -673,7 +741,8 @@ export function lineAt(state, t) {
   return {
     at: iso(at), crates, stations,
     engine: { ...engine, facts: liveRuns.length ? [`${liveRuns.length} run${liveRuns.length === 1 ? "" : "s"} live`] : [], running: running || waiting },
-    shipped: new Set(merged.map((e) => e.pr)).size,
+    shipped: shipItems.length,
+    shipItems,
     repo: facts.filter((f) => f.run.role === "setup" && live(f)).map((f) => agentOf(f, at)),
     supervisor: supervisorAt(full, at),
     range, truncated: first !== null && at < first,

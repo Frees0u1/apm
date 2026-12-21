@@ -382,6 +382,24 @@ export function ackQuietPeriod(engine, keys, now = engine.now()) {
   return keys.length ? ackSupervisorEvents(engineState(engine), keys, { by: "engine", reason: "quiet-period", now }) : { acked: [], already: [] };
 }
 
+// A brief that failed too often is dead: its events never go out again to any agent. Mark each ledger entry dead so
+// `reconcileSupervisorEvents` never selects it again and it never becomes an event dead letter.
+export function markBriefEventsDead(engine, keys, now = engine.now()) {
+  if (!keys?.length) return;
+  const at = new Date(now).toISOString();
+  engineState(engine).doc("supervisor").update((cur) => {
+    const next = { ...(cur ?? {}), ledger: structuredClone(ledgerOf(cur, now)) };
+    let changed = false;
+    for (const key of keys) {
+      const item = next.ledger[key];
+      if (!item || item.dead || item.acked) continue;
+      item.dead = { at };
+      changed = true;
+    }
+    return changed ? next : undefined;
+  });
+}
+
 // Idle mode: the engine acks every live event (reason "idle") so a later switch to copilot or autopilot starts with no
 // backlog. It selects as autopilot does (the widest view) and starts no agent.
 export function idleAckSupervisor(engine, { panel, snap, now = engine.now() }) {

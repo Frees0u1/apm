@@ -220,10 +220,12 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
   return { run, to: pick.target, available: pick.available };
 }
 
-export function buildHealth({ host, ended, started, errors, steps = null, runs, snapshotAt, intervalSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null }) {
+export function buildHealth({ host, ended, started, errors, steps = null, runs, snapshotAt, intervalSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [] }) {
+  const briefLines = (Array.isArray(deliveryErrors) ? deliveryErrors : []).map((e) => `supervisor brief ${e.id}: ${e.error} (try ${e.attempts} of ${e.max ?? 5})`);
+  const parts = [...(errors.length ? errors.map((e) => `${e.step}: ${e.error}`) : []), ...briefLines];
   return {
     v: 1, host, pid: process.pid, lastTick: new Date(ended).toISOString(), durationMs: ended - started,
-    error: errors.length ? errors.map((e) => `${e.step}: ${e.error}`).join("; ") : null, runs, snapshotAt, intervalSeconds,
+    error: parts.length ? parts.join("; ") : null, runs, snapshotAt, intervalSeconds,
     ...(slowTickSeconds != null ? { slowTickSeconds } : {}),
     ...(steps ? { steps } : {}),
     cliVersion: VERSION, commit: COMMIT, contract: CONTRACT, root: PACKAGE_ROOT,

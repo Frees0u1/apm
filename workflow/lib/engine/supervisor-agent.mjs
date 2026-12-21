@@ -27,7 +27,7 @@ import { loadOf, pickProvider } from "./balancer.mjs";
 import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
 import { sendNotify } from "../notify.mjs";
 import { bindAuthorizedAgent, clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf, transferAuthorizedAgent } from "../supervisor-mode.mjs";
-import { ackQuietPeriod, buildSupervisorPanel, commitSupervisorDelivery, evaluateSupervisor, formatEventLines, idleAckSupervisor } from "./supervisor.mjs";
+import { ackQuietPeriod, buildSupervisorPanel, commitSupervisorDelivery, evaluateSupervisor, formatEventLines, idleAckSupervisor, markBriefEventsDead } from "./supervisor.mjs";
 import { engineState } from "./state/index.mjs";
 import { readWatch } from "./watch.mjs";
 import { SUPERVISOR_KEY, SUPERVISOR_WORKSPACE_TITLE } from "./backend.mjs";
@@ -425,7 +425,7 @@ async function switchOff(engine, backend, lock, now) {
   if (!agent?.agentId) return { off: true };
   await archiveAgent(engine, backend, agent);
   // previousAgent is the archived agent: its id keeps a later replacement's idempotency key unique and its conversation can be forked.
-  if (editSession(engine.dir, (cur) => ({ ...(cur || {}), agent: null, previousAgent: agent, briefIntent: null }), now)?.ok === false) return { off: true, waiting: agent.agentId };
+  if (editSession(engine.dir, (cur) => ({ ...(clearBriefs(cur)), agent: null, previousAgent: agent }), now)?.ok === false) return { off: true, waiting: agent.agentId };
   engineState(engine).events.append({ kind: "supervisor.off", agentId: agent.agentId }, now);
   return { off: true, archived: agent.agentId };
 }
@@ -436,6 +436,27 @@ async function switchOff(engine, backend, lock, now) {
 function isRequestKeyConflict(error) {
   return /agent_request_key_conflict/.test(`${error?.code ?? ""} ${error?.message ?? ""}`);
 }
+
+// Bounded per-brief retry: one failed brief never blocks the briefs after it. Constants only, no config keys.
+export const BRIEF_RETRY_MAX = 5;
+export const BRIEF_RETRY_BASE_MS = 60_000;
+
+const briefQueueOf = (lock) => (Array.isArray(lock?.briefQueue) ? lock.briefQueue : []);
+const briefIntentOf = (lock) => lock?.briefIntent ?? null;
+
+// An older engine stored one briefIntent. Read it once into the queue: a stored text that was not refused becomes a
+// queued brief with no try yet. Anything else is dropped and its events stay due for a new brief.
+function migratedQueue(lock, now) {
+  const queue = briefQueueOf(lock);
+  const intent = briefIntentOf(lock);
+  if (!intent || queue.length) return queue;
+  if (intent.text && !intent.refused && intent.agentId && intent.id) {
+    return [{ id: intent.id, agentId: intent.agentId, ids: intent.ids ?? [], events: intent.events ?? [], watch: intent.watch ?? null, text: intent.text, sessionKey: intent.sessionKey ?? null, createdAt: now, attempts: 0, deliveries: [], nextAt: null, lastError: null }];
+  }
+  return queue;
+}
+
+const clearBriefs = (cur) => ({ ...(cur || {}), briefIntent: null, briefQueue: [] });
 
 export async function briefSupervisor(engine, { snap = null, panel = null, enqueueJob = null } = {}) {
   const backend = engine.backends?.[engine.launcher?.backend];
@@ -467,7 +488,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       await backend.archive(view.handle);
       // Like switchOff: the archived agent is the replacement's `previous`, so its idempotency key is new and a retried
       // create cannot hand back an agent archived here.
-      if (editSession(engine.dir, (cur) => ({ ...(cur || {}), agent: null, previousAgent: { kind: backend.kind, agentId: view.handle.agentId, provider: view.provider ?? cur?.agent?.provider ?? cur?.previousAgent?.provider ?? null }, briefIntent: null }), now)?.ok === false) return { waiting: view.handle.agentId };
+      if (editSession(engine.dir, (cur) => ({ ...(clearBriefs(cur)), agent: null, previousAgent: { kind: backend.kind, agentId: view.handle.agentId, provider: view.provider ?? cur?.agent?.provider ?? cur?.previousAgent?.provider ?? null } }), now)?.ok === false) return { waiting: view.handle.agentId };
     }
     lock = readSession(engine.dir);
   }
@@ -498,12 +519,25 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   // from the live view.
   if (quiet) {
     // Only a brief whose own send failed on quota (the rejection is recorded with the brief's id) is known not delivered.
-    const inFlight = lock?.quota?.turn && lock.quota.turn === lock.briefIntent?.id ? lock.briefIntent.events ?? [] : [];
+    const queue = migratedQueue(lock, now);
+    const inFlight = lock?.quota?.turn ? (queue.find((q) => q.id === lock.quota.turn)?.events ?? []) : [];
     if (inFlight.length) {
       ackQuietPeriod(engine, inFlight, now);
-      if (!stored((cur) => (cur?.briefIntent ? { ...cur, briefIntent: { ...cur.briefIntent, events: [] } } : cur))) return { waiting: null };
+      if (!stored((cur) => {
+        const q = briefQueueOf(cur);
+        if (!q.some((e) => e.id === lock.quota.turn)) return cur;
+        const next = q.map((e) => (e.id === lock.quota.turn ? { ...e, events: [] } : e))
+          .filter((e) => (e.ids?.length ?? 0) || (e.events?.length ?? 0) || e.watch);
+        return { ...cur, briefIntent: null, briefQueue: next };
+      })) return { waiting: null };
+      lock = readSession(engine.dir);
+    } else if (briefIntentOf(lock) && !briefQueueOf(lock).length) {
+      // Drop a legacy intent that carries no retry proof; its events stay due for a new brief.
+      stored((cur) => (cur?.briefIntent ? { ...cur, briefIntent: null } : cur));
+      lock = readSession(engine.dir);
     }
-    return open.length || watchDue || lock?.briefIntent || authorizePending ? { waiting: lock?.agent?.agentId ?? null } : null;
+    const pendingQueue = briefQueueOf(lock);
+    return open.length || watchDue || pendingQueue.length || authorizePending ? { waiting: lock?.agent?.agentId ?? null } : null;
   }
   const supFresh = supEval
     ? supEval.fresh.filter((x) => x.kind !== "decision" && !(x.kind === "review" && supEval.queuedReverify.includes(x.fact?.pr)))
@@ -543,11 +577,12 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   // The record (agent: null, previousAgent rotated) is written before the archive, so a refused write changes nothing and a
   // failed archive is retried above.
   const own = found && !found.isClaim && lock?.agent?.agentId === found.handle.agentId ? lock.agent : null;
-  if (own && !busy(found.view) && lock.briefIntent?.agentId !== own.agentId && rotationDue(engine.config, own, now)
+  const ownQueued = own ? briefQueueOf(lock).some((q) => q.agentId === own.agentId) : false;
+  if (own && !busy(found.view) && !ownQueued && rotationDue(engine.config, own, now)
     && (supMode !== "autopilot" || modeRec?.authorizedAgentId === own.agentId)
     && (open.some((d) => d.briefed?.agentId !== own.agentId) || watchDue || supFresh.length > 0)
     && supervisorAvailability(engine, now)(pinnedChoice(engine.config, own.provider ?? null).provider)) {
-    if (editSession(engine.dir, (cur) => ({ ...(cur || {}), agent: null, previousAgent: { ...own, rotated: true }, briefIntent: null }), now)?.ok === false) return { waiting: own.agentId };
+    if (editSession(engine.dir, (cur) => ({ ...(clearBriefs(cur)), agent: null, previousAgent: { ...own, rotated: true } }), now)?.ok === false) return { waiting: own.agentId };
     lock = readSession(engine.dir);
     if (supMode === "autopilot") rotatedFrom = own.agentId;
     await archiveAgent(engine, backend, own);
@@ -589,20 +624,31 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     ? { usage: readUsage(engineState(engine)), load: loadOf(listRuns(engineState(engine))), now }
     : null;
   const choice = !found && !keepsPrevious && (balance || !available(pinned.provider)) ? supervisorChoice(engine.config, { available, balance }) : pinned;
-  // Only an intent that holds its rendered text can be retried: it names one request. An intent of an older engine (no
-  // text) cannot prove what its key carried, and one refused on quota never reached the backend: both start a new intent
-  // with a new key, and the events they named stay due.
-  const intent = found && lock?.briefIntent?.agentId === found.handle.agentId && lock.briefIntent.text && !lock.briefIntent.refused ? lock.briefIntent : null;
-  const pending = !found ? open : open.filter((d) => intent
-    ? intent.ids.includes(d.id)
-    : d.briefed?.agentId !== found.handle.agentId || (quota && d.briefed.at <= quota.observedAt));
-  if (!pending.length && !watchMark && !supFresh.length && !authorizePending) {
-    if (intent && !stored((cur) => ({ ...cur, briefIntent: null }))) return { waiting: null };
+  // The queue holds one brief per send: each failed brief is retried on its own without blocking the briefs after
+  // it. An older engine stored one briefIntent: read it once into the queue, then drop the field.
+  if (briefIntentOf(lock)) {
+    if (!stored((cur) => ({ ...cur, briefIntent: null, briefQueue: migratedQueue(cur, now) }))) return { waiting: found?.handle.agentId ?? null };
+    lock = readSession(engine.dir);
+  }
+  const queue = briefQueueOf(lock);
+  const queueForAgent = found ? queue.filter((q) => q.agentId === found.handle.agentId) : [];
+  const dueQueue = found ? queueForAgent.filter((q) => q.nextAt == null || now >= Date.parse(q.nextAt)) : [];
+  const queuedIds = new Set(queueForAgent.flatMap((q) => q.ids ?? []));
+  const queuedEvents = new Set(queueForAgent.flatMap((q) => q.events ?? []));
+  const queuedWatch = queueForAgent.some((q) => q.watch);
+  const pending = !found ? open : open.filter((d) => !queuedIds.has(d.id)
+    && (d.briefed?.agentId !== found.handle.agentId || (quota && d.briefed.at <= quota.observedAt)));
+  const freshForNew = supFresh.filter((x) => !queuedEvents.has(x.key));
+  const watchForNew = watchMark && !queuedWatch ? watchMark : null;
+  if (!found && !pending.length && !watchMark && !supFresh.length && !authorizePending) return null;
+  if (found && !dueQueue.length && !pending.length && !watchForNew && !freshForNew.length && !authorizePending) {
+    if (queueForAgent.length) return { waiting: found.handle.agentId };
     return null;
   }
   const facts = watchMark ? watch.facts : null;
-  // Quota is a wait in place: the brief goes out again once the supervisor's provider has quota.
-  if (found && ((!intent && busy(found.view)) || (currentProvider && !available(currentProvider)))) {
+  // Quota is a wait in place: the brief goes out again once the supervisor's provider has quota. A busy agent
+  // waits too: no queued retry and no new brief goes out while it is busy.
+  if (found && (busy(found.view) || (currentProvider && !available(currentProvider)))) {
     return { waiting: found.handle.agentId };
   }
   if (!found && !available(choice.provider)) return { waiting: null };
@@ -612,44 +658,131 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   let agentId;
   let created = false;
   let handoff = null;
-  let message = null;
+  const deliveryErrors = [];
+  let briefedIds = [];
+  let sentEventKeys = [];
+  let sentWatch = null;
+  let deliveredCount = 0;
+  const recordSuccess = (entry) => {
+    briefedIds.push(...markBriefed(engineState(engine), entry.ids ?? [], agentId, now));
+    const keys = new Set(entry.events ?? []);
+    const sent = supFresh.filter((x) => keys.has(x.key));
+    if (supEval && sent.length) {
+      const state = !sent.some((x) => x.kind === "quota") ? { ...supEval.state, pendingQuota: null } : supEval.state;
+      commitSupervisorDelivery(engine, state, sent, now, entry.id);
+    }
+    sentEventKeys.push(...sent.map((x) => x.key));
+    if (entry.watch) sentWatch = entry.watch;
+    deliveredCount++;
+  };
+  const removeQueued = (id) => stored((cur) => {
+    const q = briefQueueOf(cur);
+    if (!q.some((e) => e.id === id)) return cur;
+    return { ...cur, briefQueue: q.filter((e) => e.id !== id) };
+  });
+  // Records a failed try on its own brief. Returns false when the session lock is busy: nothing is recorded, so the
+  // caller waits and the next tick retries the same try with the backoff unchanged.
+  const failQueued = (entry, error) => {
+    const message = String(error?.message ?? error).split("\n")[0];
+    const attempts = (entry.attempts ?? 0) + 1;
+    const at = new Date(now).toISOString();
+    if (attempts >= BRIEF_RETRY_MAX) {
+      // Remove from the queue ahead of the side effects: on a busy lock the next tick retries the removal, so one
+      // brief yields one dead letter.
+      if (!removeQueued(entry.id)) return false;
+      engineState(engine).deadLetters.append({
+        id: entry.id, kind: "brief",
+        subject: { agentId: entry.agentId, decisions: entry.ids ?? [], events: entry.events ?? [] },
+        deliveries: [...(entry.deliveries ?? []), at], deadAt: at, lastError: message,
+      });
+      engineState(engine).events.append({ kind: "supervisor.brief-dead-letter", id: entry.id, agentId: entry.agentId }, now);
+      markBriefEventsDead(engine, entry.events ?? [], now);
+      briefedIds.push(...markBriefed(engineState(engine), entry.ids ?? [], entry.agentId, now));
+      return true;
+    }
+    const nextAt = new Date(now + BRIEF_RETRY_BASE_MS * 2 ** (attempts - 1)).toISOString();
+    if (!stored((cur) => {
+      const q = briefQueueOf(cur);
+      if (!q.some((e) => e.id === entry.id)) return cur;
+      return { ...cur, briefQueue: q.map((e) => (e.id === entry.id ? { ...e, attempts, deliveries: [...(e.deliveries ?? []), at], lastError: message, nextAt } : e)) };
+    })) return false;
+    deliveryErrors.push({ id: entry.id, error: message, attempts, max: BRIEF_RETRY_MAX, nextAt });
+    return true;
+  };
   if (found) {
     agentId = found.handle.agentId;
-    const ids = pending.map((d) => d.id);
-    const evDigest = supFresh.length ? `:${supFresh.map((x) => x.key).sort().join(",")}` : "";
-    // The time the intent is made is in its key: a later brief with the same decisions, watch and events is a new request,
-    // for the engine's agent and a claiming session alike.
-    const render = () => supervisorBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, language: engine.config.report?.language ?? "en" });
-    message = intent ?? { agentId, ids, events: supFresh.map((x) => x.key), watch: watchMark, id: messageId(agentId, `brief:${new Date(now).toISOString()}:${quota?.turn ?? "initial"}:${ids.join(",")}:${watchMark?.digest ?? ""}${evDigest}`), text: render() };
-    if (!intent) {
-      if (!await readyToSend(backend, found.handle, found.view)) return { waiting: agentId };
-      if (!stored((cur) => ({ ...cur, briefIntent: { ...message, sessionKey: found.view.sessionKey ?? null } }))) return { waiting: agentId };
-    } else if (intent.sessionKey && found.view.sessionKey !== intent.sessionKey) {
-      return { waiting: agentId };
-    }
-    try {
-      // A retry sends the text of the first attempt: the same key then always names the same request.
-      await deliverMessage(backend, found.handle, message.text, message.id, Boolean(intent));
-    } catch (error) {
-      // The backend refuses a key it holds with another body: that request was accepted earlier (a retry whose
-      // reconcile check missed it). It counts as delivered; the intent names what that brief carried.
-      const conflict = isRequestKeyConflict(error);
-      const rejected = !conflict && currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
-      if (!conflict && !rejected) throw error;
-      if (conflict) {
-        engineState(engine).events.append({ kind: "supervisor.brief-key-conflict", agentId, id: message.id }, now);
-      } else {
-        recordQuotaRejection(engine.dir, rejected, now);
-        quota = { ...rejected, turn: message.id, agentId, observedAt: new Date(now).toISOString() };
-        // The events of this brief were not delivered and the period that follows is quiet: ack them first, then drop them
-        // from the intent (a retry after a refused write acks nothing twice).
-        ackQuietPeriod(engine, message.events ?? [], now);
-        // The refused request holds no key at the backend, and its text names the dropped events: the next brief is a new
-        // intent. This one stays, marked, so the quiet-period check still finds the events it named.
-        const { text: _dropped, watch: _watch, ...rest } = message;
-        stored((cur) => ({ ...cur, briefIntent: { ...rest, events: [], refused: true }, quota }));
-        return { waiting: agentId };
+    for (const entry of dueQueue) {
+      // An entry keyed to a rotated session stays queued but never blocks the briefs after it.
+      if (entry.sessionKey && found.view.sessionKey && entry.sessionKey !== found.view.sessionKey) continue;
+      try {
+        // A retry sends the text of the first attempt: the same key then always names the same request.
+        await deliverMessage(backend, found.handle, entry.text, entry.id, true);
+      } catch (error) {
+        // The backend refuses a key it holds with another body: that request was accepted earlier. It counts as
+        // delivered; the queued entry names what that brief carried.
+        const conflict = isRequestKeyConflict(error);
+        const rejected = !conflict && currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
+        if (conflict) {
+          engineState(engine).events.append({ kind: "supervisor.brief-key-conflict", agentId, id: entry.id }, now);
+          recordSuccess(entry);
+          removeQueued(entry.id);
+          continue;
+        }
+        if (rejected) {
+          recordQuotaRejection(engine.dir, rejected, now);
+          quota = { ...rejected, turn: entry.id, agentId, observedAt: new Date(now).toISOString() };
+          ackQuietPeriod(engine, entry.events ?? [], now);
+          removeQueued(entry.id);
+          stored((cur) => ({ ...cur, quota }));
+          return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
+        }
+        if (!failQueued(entry, error)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
+        continue;
       }
+      recordSuccess(entry);
+      removeQueued(entry.id);
+    }
+    // Decisions and events that no queued brief carries make a new brief, tried in the same tick.
+    const newIds = pending.map((d) => d.id);
+    const newEvents = freshForNew;
+    if (newIds.length || watchForNew || newEvents.length || authorizePending) {
+      if (!await readyToSend(backend, found.handle, found.view)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
+      const newEventLines = supEval ? formatEventLines(newEvents, supEval.state.ledger) : [];
+      const evDigest = newEvents.length ? `:${newEvents.map((x) => x.key).sort().join(",")}` : "";
+      const text = supervisorBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns, facts, fresh, events: newEventLines, mode: supMode, language: engine.config.report?.language ?? "en" });
+      const entry = {
+        agentId, ids: newIds, events: newEvents.map((x) => x.key), watch: watchForNew,
+        id: messageId(agentId, `brief:${new Date(now).toISOString()}:${quota?.turn ?? "initial"}:${newIds.join(",")}:${watchForNew?.digest ?? ""}${evDigest}`),
+        text, sessionKey: found.view.sessionKey ?? null, createdAt: now, attempts: 0, deliveries: [], nextAt: null, lastError: null,
+      };
+      if (!stored((cur) => ({ ...cur, briefQueue: [...briefQueueOf(cur), entry] }))) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
+      try {
+        await deliverMessage(backend, found.handle, entry.text, entry.id, false);
+        recordSuccess(entry);
+        removeQueued(entry.id);
+      } catch (error) {
+        const conflict = isRequestKeyConflict(error);
+        const rejected = !conflict && currentProvider && quotaRejection(currentProvider, error, now, now, quota?.failures);
+        if (conflict) {
+          engineState(engine).events.append({ kind: "supervisor.brief-key-conflict", agentId, id: entry.id }, now);
+          recordSuccess(entry);
+          removeQueued(entry.id);
+        } else if (rejected) {
+          recordQuotaRejection(engine.dir, rejected, now);
+          quota = { ...rejected, turn: entry.id, agentId, observedAt: new Date(now).toISOString() };
+          ackQuietPeriod(engine, entry.events ?? [], now);
+          removeQueued(entry.id);
+          stored((cur) => ({ ...cur, quota }));
+          return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
+        } else if (!failQueued(entry, error)) {
+          return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
+        }
+      }
+    }
+    if (!briefedIds.length && !sentEventKeys.length && !sentWatch && !deliveredCount && !deliveryErrors.length) {
+      const remaining = briefQueueOf(readSession(engine.dir)).filter((q) => q.agentId === agentId);
+      if (remaining.length) return { waiting: agentId };
+      return null;
     }
   } else {
     // No supervisor agent: the engine starts one (no approval; docs/architecture-v3 section 10), once the lock that
@@ -693,7 +826,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     // The rights of a rotated agent move first for the same reason, so that tick finds the replacement already bound.
     engineState(engine).events.append({ kind: "supervisor.created", agentId, provider: choice.provider, ...(choice.why ? { why: choice.why } : {}) }, now);
     if (rotatedFrom && !authorizePending) transferAuthorizedAgent(engine.dir, rotatedFrom, agentId, { now });
-    if (!stored((cur) => ({ ...cur, briefIntent: null, quota: null, previousAgent: null, agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString(), briefs: 1 } }))) return { waiting: null };
+    if (!stored((cur) => ({ ...(clearBriefs(cur)), quota: null, previousAgent: null, lastDeliveredAt: new Date(now).toISOString(), agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString(), briefs: 1 } }))) return { waiting: null };
     if (authorizePending) bindAuthorizedAgent(engine.dir, agentId, { now });
     if (previous !== "none") {
       const fromProvider = prior.provider ?? null;
@@ -701,21 +834,20 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       engineState(engine).events.append({ kind: "supervisor.handoff", fromAgentId: previous, toAgentId: agentId, fromProvider, toProvider: choice.provider, hasContext: Boolean(attachments), reason: prior.rotated ? "rotated" : "original gone" }, now);
     }
   }
-  const briefed = markBriefed(engineState(engine), pending.map((d) => d.id), agentId, now);
-  // What the backend received is what the stored intent names: events and watch marker of a retried brief come from
-  // it, not from this tick's view. Events and facts that appeared since stay due for the next brief. An intent of an
-  // older engine never gets here (it is not retried), so `message` is the brief just sent.
-  const sentKeys = found ? new Set(message.events ?? []) : null;
-  const sentEvents = sentKeys ? supFresh.filter((x) => sentKeys.has(x.key)) : supFresh;
-  const sentWatch = found ? message.watch ?? null : watchMark;
-  if (supEval && sentEvents.length) {
-    // The quota transition rides with a quota event only: another brief leaves it pending.
-    const state = found && !sentEvents.some((x) => x.kind === "quota") ? { ...supEval.state, pendingQuota: null } : supEval.state;
-    commitSupervisorDelivery(engine, state, sentEvents, now, found ? message.id : null);
+  if (!found) {
+    const briefed = markBriefed(engineState(engine), pending.map((d) => d.id), agentId, now);
+    const sentEvents = supFresh;
+    if (supEval && sentEvents.length) {
+      const state = !sentEvents.some((x) => x.kind === "quota") ? { ...supEval.state, pendingQuota: null } : supEval.state;
+      commitSupervisorDelivery(engine, state, sentEvents, now, null);
+    }
+    if (watchMark && !stored((cur) => ({ ...cur, watch: watchMark }))) return { waiting: agentId };
+    return { agentId, briefed, created, ...(watchMark ? { watch: watchMark.digest } : {}), ...(sentEvents.length ? { events: sentEvents.map((x) => x.key) } : {}), ...(handoff ? { handoff } : {}) };
   }
   // A brief delivered to the engine's own agent counts toward its rotation.
-  const counted = (cur) => (found && cur?.agent?.agentId === agentId ? { agent: { ...cur.agent, briefs: (cur.agent.briefs ?? 0) + 1 } } : {});
-  if ((found || sentWatch) && !stored((cur) => ({ ...cur, ...counted(cur), ...(found ? { briefIntent: null } : {}), ...(sentWatch ? { watch: sentWatch } : {}) }))) return { waiting: agentId };
-  return { agentId, briefed, created, ...(sentWatch ? { watch: sentWatch.digest } : {}), ...(sentEvents.length ? { events: sentEvents.map((x) => x.key) } : {}), ...(handoff ? { handoff } : {}) };
+  const counted = (cur) => (found && cur?.agent?.agentId === agentId && deliveredCount ? { agent: { ...cur.agent, briefs: (cur.agent.briefs ?? 0) + deliveredCount } } : {});
+  const at = new Date(now).toISOString();
+  if (!stored((cur) => ({ ...cur, ...counted(cur), ...(sentWatch ? { watch: sentWatch } : {}), ...(deliveredCount ? { lastDeliveredAt: at } : {}) }))) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
+  return { agentId, briefed: briefedIds, created, ...(sentWatch ? { watch: sentWatch.digest } : {}), ...(sentEventKeys.length ? { events: sentEventKeys } : {}), ...(deliveryErrors.length ? { deliveryErrors } : {}) };
 }
 

@@ -42,13 +42,25 @@ export type Approval = z.infer<typeof approvalSchema>;
 export const reviewSkipSchema = z.object({ pr: z.number(), at: z.number(), reason: z.string() });
 export type ReviewSkip = z.infer<typeof reviewSkipSchema>;
 
+// A merge attempt in progress on the crate's PR: the PR, the head the engine tries to merge, and when the attempt
+// started (epoch ms). Absent when no attempt is active: approval, queueing, and branch sync alone leave it unset, and a
+// matching failure, moved head, unknown outcome, or confirmed merge ends it.
+export const mergeStateSchema = z.object({ pr: z.number(), head: z.string(), since: z.number() });
+export type MergeState = z.infer<typeof mergeStateSchema>;
+
+// One confirmed PR shipment: the PR number, the issue it closed (null when the branch maps to no issue), the display
+// title, and the merge time (GitHub's merge time when the engine recorded it, else the confirmation time), as an ISO time.
+// Closure and snapshot absence yield no item. Later work on the same issue keeps the first PR's item.
+export const shipItemSchema = z.object({ pr: z.number(), issue: z.number().nullable(), title: z.string(), at: z.string() });
+export type ShipItem = z.infer<typeof shipItemSchema>;
+
 // One item on the line. `prs` oldest first; `since` is when it reached its station (epoch ms); `trail` its stamps, oldest
 // first; `waitsOnYou` marks a crate held for the maintainer; `paused`, its run waits for quota.
 export const crateSchema = z.object({
   issue: z.number(), title: z.string(), prs: z.array(z.number()), station: z.union([stationSchema, z.literal("shipped")]),
   agents: z.array(cardAgentSchema), since: z.number(), trail: z.array(stampSchema), waitsOnYou: z.boolean().optional(), paused: z.boolean().optional(),
   approval: approvalSchema.optional(),
-  reviewSkip: reviewSkipSchema.optional(),
+  reviewSkip: reviewSkipSchema.optional(), merge: mergeStateSchema.optional(),
 });
 export type Crate = z.infer<typeof crateSchema>;
 
@@ -67,9 +79,10 @@ export const supervisorSchema = z.object({
 export type Supervisor = z.infer<typeof supervisorSchema>;
 
 // `repo`: agents that work for the repository rather than an item (setup), shown in the control booth. `supervisor`: null
-// with no supervisor agent; the default keeps the output of an older engine parsing.
+// with no supervisor agent; the default keeps the output of an older engine parsing. `shipped` counts the merged PRs;
+// `shipItems` lists one item per confirmed PR merge. Old payloads without `shipItems` still parse.
 export const lineDataSchema = z.object({
-  crates: z.array(crateSchema), stations: z.array(stationStateSchema), engine: engineHeadSchema, shipped: z.number(), repo: z.array(cardAgentSchema),
+  crates: z.array(crateSchema), stations: z.array(stationStateSchema), engine: engineHeadSchema, shipped: z.number(), shipItems: z.array(shipItemSchema).default([]), repo: z.array(cardAgentSchema),
   supervisor: supervisorSchema.nullable().default(null),
 });
 export type LineData = z.infer<typeof lineDataSchema>;
