@@ -236,12 +236,10 @@ export function supervisorStale({ lock, supMode, quiet, now = Date.now() }) {
   if (!times.length) return null;
   const oldest = Math.min(...times);
   if (now - oldest <= SUPERVISOR_STALE_MS) return null;
-  const lastDeliveredAt = lock?.lastDeliveredAt ?? null;
-  if (lastDeliveredAt != null) {
-    const delivered = typeof lastDeliveredAt === "number" ? lastDeliveredAt : Date.parse(lastDeliveredAt);
-    if (Number.isFinite(delivered) && now - delivered <= SUPERVISOR_STALE_MS) return null;
-  }
-  return { pending: queue.length, oldestAt: new Date(oldest).toISOString(), lastDeliveredAt: lastDeliveredAt ?? null };
+  const stored = lock?.lastDeliveredAt ?? null;
+  const delivered = typeof stored === "number" ? stored : typeof stored === "string" ? Date.parse(stored) : NaN;
+  if (stored != null && Number.isFinite(delivered) && now - delivered <= SUPERVISOR_STALE_MS) return null;
+  return { pending: queue.length, oldestAt: new Date(oldest).toISOString(), lastDeliveredAt: Number.isFinite(delivered) ? new Date(delivered).toISOString() : null };
 }
 
 // The panel's read model. config: the effective config; dir: the state directory; store: the ConfigStore.

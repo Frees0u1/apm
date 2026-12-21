@@ -959,6 +959,15 @@ test("panel: supervisor.stale marks queued briefs older than 30 minutes with no 
   }
   const parsed = panelSchema.parse(panelState({ config, dir, store, now: T0 }));
   assert.deepEqual(parsed.supervisor?.stale, expected);
+  // A numeric lastDeliveredAt is normalized to an ISO string so the schema keeps it.
+  writeJson(path.join(dir, "supervisor-session.json"), {
+    id: "s1", host: "mira", since: new Date(T0).toISOString(), seen: new Date(T0).toISOString(),
+    briefQueue: [{ id: "b1", agentId: "a1", createdAt: old, attempts: 0 }],
+    lastDeliveredAt: T0 - 60 * 60_000,
+  });
+  const numeric = panelState({ config, dir, store, now: T0 }).supervisor?.stale;
+  assert.deepEqual(numeric, { pending: 1, oldestAt: new Date(old).toISOString(), lastDeliveredAt: delivered });
+  assert.deepEqual(panelSchema.parse(panelState({ config, dir, store, now: T0 })).supervisor?.stale, numeric);
 });
 
 test("panel: supervisor.stale stays absent in idle mode, in a quiet period, with an empty or fresh queue, and clears after a delivery (#1311)", (t) => {
