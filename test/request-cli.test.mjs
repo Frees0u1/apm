@@ -248,7 +248,7 @@ describe("apm-flow request check CLI", () => {
 
 // A fake gh over an in-memory repository: no real network. `failCreate` makes POST throw after the issue is stored,
 // as a timeout does when GitHub did write the issue.
-function fakeRepo({ failCreate = false, dropType = false, existing = [] } = {}) {
+function fakeRepo({ failCreate = false, failMessage = "gh api failed (exit unknown): timeout", dropType = false, existing = [] } = {}) {
   const issues = [...existing];
   const calls = [];
   const gh = (args, input) => {
@@ -259,7 +259,7 @@ function fakeRepo({ failCreate = false, dropType = false, existing = [] } = {}) 
       const p = JSON.parse(input);
       const n = 100 + issues.length;
       issues.push({ number: n, html_url: `https://github.com/acme/app/issues/${n}`, title: p.title, body: p.body, labels: p.labels, type: dropType ? null : (p.type ?? null) });
-      if (failCreate) throw new Error("gh api failed (exit unknown): timeout");
+      if (failCreate) throw new Error(failMessage);
       return JSON.stringify({ number: n, html_url: `https://github.com/acme/app/issues/${n}` });
     }
     if (args[1] === "graphql") {
@@ -358,6 +358,61 @@ describe("fileRequest", () => {
     assert.equal(markerOf(JSON.parse(repo.calls.find((c) => c.input).input).body), "m-1");
     const bad = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "a b" });
     assert.equal(bad.ok, false);
+  });
+});
+
+describe("fileRequest review fixes", () => {
+  const filed = (id, labels, type = "Bug") => ({ number: 7, html_url: "https://github.com/acme/app/issues/7", title: "Fix retry", body: `Details\n\n<!-- apm:request ${id} -->`, labels, type });
+
+  it("an issue found by marker that moved past intake is reported as found, with no move-back advice", () => {
+    const repo = fakeRepo({ existing: [filed("r-1", ["Ready", "Priority:P2"])] });
+    const r = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "r-1" });
+    assert.equal(r.ok, true);
+    assert.equal(r.recovered, true);
+    assert.deepEqual(r.recovery, []);
+    assert.match(r.note, /already in state Ready/);
+    assert.equal(repo.posts(), 0);
+  });
+
+  it("a priority or state difference removes the observed label before it adds the wanted one", () => {
+    const repo = fakeRepo({ existing: [filed("r-2", ["Triage", "Priority:P1"])] });
+    const r = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "r-2" });
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.recovery, [
+      "gh api -X DELETE repos/acme/app/issues/7/labels/Priority%3AP1",
+      "gh api -X POST repos/acme/app/issues/7/labels -f 'labels[]=Priority:P2'",
+    ]);
+    const bk = fakeRepo({ existing: [filed("r-3", ["Backlog", "Priority:P2"])] });
+    const s = fileRequest(DRAFT, { gh: bk.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "r-3" });
+    assert.deepEqual(s.recovery, ["gh api -X DELETE repos/acme/app/issues/7/labels/Backlog", "gh api -X POST repos/acme/app/issues/7/labels -f 'labels[]=Triage'"]);
+  });
+
+  it("quotes a native type with a space in the recovery line and keeps the priority in the retry line", () => {
+    const config = { ...STANDARD_CONFIG, issueTypes: ["Bug", "User Story"] };
+    const repo = fakeRepo({ dropType: true });
+    const r = fileRequest({ ...DRAFT, type: "User Story" }, { gh: repo.gh, config, repo: "acme/app", requestId: "q-1" });
+    assert.deepEqual(r.recovery, ["gh api -X PATCH repos/acme/app/issues/100 -f 'type=User Story'"]);
+    const failing = (args, input) => {
+      if (args[1] === "graphql") throw new Error("boom");
+      return repo.gh(args, input);
+    };
+    const t = fileRequest({ ...DRAFT, type: "User Story" }, { gh: failing, config, repo: "acme/app", requestId: "q-2" });
+    assert.equal(t.stage, "readback");
+    assert.equal(t.retry, "apm-flow request verify 101 --type 'User Story' --state Triage --priority Priority:P2");
+  });
+
+  it("a definite 4xx refusal gives the GitHub message and no retry advice; a 5xx or a timeout stays uncertain", () => {
+    const refused = fakeRepo({ failCreate: true, failMessage: "gh api failed (exit 1): Validation Failed (HTTP 422)" });
+    const r = fileRequest(DRAFT, { gh: refused.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "e-1" });
+    assert.equal(r.uncertain, false);
+    assert.equal(r.retry, undefined);
+    assert.match(r.errors[0], /Validation Failed \(HTTP 422\)/);
+    for (const message of ["gh api failed (exit 1): HTTP 502", "gh api failed (exit 1): HTTP 429", "gh api failed (exit 1): HTTP 408"]) {
+      const repo = fakeRepo({ failCreate: true, failMessage: message });
+      const u = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "e-2" });
+      assert.equal(u.uncertain, true, message);
+      assert.match(u.retry, /--request-id e-2/);
+    }
   });
 });
 

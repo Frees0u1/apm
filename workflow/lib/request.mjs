@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { REQUEST_ID, appendRequestMarker, markerOf, validateIntakeDraft, verifyIntakeIssue } from "../../shared/intake.mjs";
+import { INTAKE_STATES, REQUEST_ID, appendRequestMarker, markerOf, validateIntakeDraft, verifyIntakeIssue } from "../../shared/intake.mjs";
 import { EXAMPLE_PATH, loadConfig, parseConfig } from "./config.mjs";
 
 const DEFAULT_DEPENDS_PATTERN = "Depends on #(\\d+)";
@@ -105,16 +105,37 @@ export function findFiledByMarker(requestId, { gh, repo, since }) {
 }
 
 // The commands that repair one difference between the requested and the observed issue.
+// A value safe to paste into a shell: plain words stay as they are, anything else is single-quoted.
+const shq = (v) => (/^[A-Za-z0-9_.:/=@%-]+$/.test(String(v)) ? String(v) : `'${String(v).replace(/'/g, "'\\''")}'`);
+
+// A state or priority label is a single-value group: remove the observed label first (one command per line),
+// then add the wanted one, so the issue never holds two labels of the group.
+function swapLabel(repo, number, observed, wanted) {
+  const labels = `repos/${repo}/issues/${number}/labels`;
+  const del = (name) => `gh api -X DELETE ${shq(`${labels}/${encodeURIComponent(name)}`)}`;
+  const drop = (Array.isArray(observed) ? observed : observed ? [observed] : []).filter((o) => o.toLowerCase() !== wanted.toLowerCase());
+  return [...drop.map(del), `gh api -X POST ${labels} -f ${shq(`labels[]=${wanted}`)}`];
+}
+
+// The commands that repair one difference between the requested and the observed issue.
 export function recoveryActionsFor(differences, { repo, number, requested }) {
   const actions = [];
   for (const d of differences) {
-    if (d.field === "type") actions.push(`gh api -X PATCH repos/${repo}/issues/${number} -f type=${requested.type}`);
-    else if (d.field === "state") actions.push(`gh api -X POST repos/${repo}/issues/${number}/labels -f 'labels[]=${requested.state}'`);
-    else if (d.field === "priority" && d.requested) actions.push(`gh api -X POST repos/${repo}/issues/${number}/labels -f 'labels[]=${d.requested}'`);
+    if (d.field === "type") actions.push(`gh api -X PATCH repos/${repo}/issues/${number} -f ${shq(`type=${requested.type}`)}`);
+    else if (d.field === "state") actions.push(...swapLabel(repo, number, d.observed, requested.state));
+    else if (d.field === "priority" && d.requested) actions.push(...swapLabel(repo, number, d.observed, d.requested));
     else actions.push(`check ${d.field} of issue #${number} by hand`);
   }
   return actions;
 }
+
+// The HTTP status in a gh error message, or null when it has none (a timeout, a dropped connection).
+const httpStatusOf = (message) => {
+  const m = /\bHTTP (\d{3})\b/.exec(message);
+  return m ? Number(m[1]) : null;
+};
+// GitHub refused the write for a reason a retry cannot change: a 4xx other than timeout (408) and rate limit (429).
+const isDefiniteRefusal = (status) => status !== null && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 // File an intake issue once. Validates first, then looks for the marker (a retry after an uncertain create),
 // creates only when no issue has it, and reads the issue back. Never reports a requested value as observed.
@@ -135,6 +156,7 @@ export function fileRequest(draft, { gh, config, repo, requestId, since }) {
       raw = gh(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-"], JSON.stringify(payload));
     } catch (e) {
       if (/publication refused/.test(e.message)) return { ok: false, stage: "privacy", errors: [e.message] };
+      if (isDefiniteRefusal(httpStatusOf(e.message))) return { ok: false, stage: "create", uncertain: false, requestId: id, errors: [`GitHub refused the create: ${e.message}`] };
       return {
         ok: false,
         stage: "create",
@@ -152,14 +174,21 @@ export function fileRequest(draft, { gh, config, repo, requestId, since }) {
     created = true;
   }
   const base = { requestId: id, created, recovered: !created, number: found.number, url: found.url };
+  const priorityNames = (config.labels ?? []).filter((l) => l.group === "priority").map((l) => l.name);
+  const priority = n.labels.find((l) => priorityNames.includes(l));
   let verify;
   try {
-    verify = verifyRequest(found.number, requested, { gh, config, repo });
+    verify = verifyRequest(found.number, { ...requested, ...(priority ? { priority } : {}) }, { gh, config, repo });
   } catch (e) {
-    return { ...base, ok: false, stage: "readback", errors: [`readback failed: ${e.message}`], retry: `apm-flow request verify ${found.number}${n.type ? ` --type ${n.type}` : ""} --state ${n.state}` };
+    const retry = ["apm-flow request verify", found.number, ...(n.type ? ["--type", shq(n.type)] : []), "--state", shq(n.state), ...(priority ? ["--priority", shq(priority)] : [])].join(" ");
+    return { ...base, ok: false, stage: "readback", errors: [`readback failed: ${e.message}`], retry };
   }
-  const recovery = recoveryActionsFor(verify.differences, { repo, number: found.number, requested });
-  return { ...base, ok: verify.ok, stage: "readback", observed: verify.observed, differences: verify.differences, recovery };
+  // An issue found by its marker may have moved on (the engine set Ready). Its state is no longer the intake
+  // state, and that is no difference to repair: report it as found and never suggest moving it back.
+  const moved = !created && verify.observed.state && !INTAKE_STATES.some((s) => s.toLowerCase() === verify.observed.state.toLowerCase());
+  const differences = moved ? verify.differences.filter((d) => d.field !== "state") : verify.differences;
+  const recovery = recoveryActionsFor(differences, { repo, number: found.number, requested });
+  return { ...base, ok: differences.length === 0, stage: "readback", observed: verify.observed, differences, recovery, ...(moved ? { note: `the issue is already in state ${verify.observed.state}; the state was left as it is` } : {}) };
 }
 
 export function formatFile(result) {
@@ -169,6 +198,7 @@ export function formatFile(result) {
   else lines.push(`request id ${result.requestId}`);
   for (const e of result.errors ?? []) lines.push(`error: ${e}`);
   if (result.observed) lines.push(`observed: type=${result.observed.type ?? "none"} state=${result.observed.state ?? "none"} priority=${result.observed.priority ?? "none"}`);
+  if (result.note) lines.push(`note: ${result.note}`);
   for (const d of result.differences ?? []) lines.push(`- ${d.message}`);
   for (const a of result.recovery ?? []) lines.push(`recover: ${a}`);
   if (result.retry) lines.push(`retry: ${result.retry}`);
