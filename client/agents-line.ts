@@ -5,12 +5,20 @@
 // sizes, where a crate stands, the order of the lanes and the queue, the hand-backs, what is new between two frames and
 // the replay track, so the view only animates between places this module computes, and the tests cover them.
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import { STATIONS, type Crate, type LineData, type LineEvent, type ReplayEvent, type Station, type Stamp } from "../shared/agents-line.ts";
+import { STATIONS, type Crate, type LineData, type LineEvent, type ReplayEvent, type ShipItem, type Station, type Stamp } from "../shared/agents-line.ts";
 
 // The line's data types and their schemas live in shared/agents-line.ts (the board RPCs parse with them).
 export { STATIONS };
-export type { Crate, EngineHead, LineData, LineEvent, ReplayEvent, Stamp, Station, StationState, Tone } from "../shared/agents-line.ts";
+export type { Crate, EngineHead, LineData, LineEvent, ReplayEvent, ShipItem, Stamp, Station, StationState, Tone } from "../shared/agents-line.ts";
 export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement: "Implement", review: "Review", verify: "Verify", approval: "Approval", merge: "Merge" };
+
+// The factory floor: dark steel, a hazard yellow for what needs you, kraft crates.
+export const FACTORY = {
+  floor: "#14161a", floorAlt: "#181b20", panel: "#1e2126", plate: "#2a2f36", edge: "#3a4049", text: "#eceef1", muted: "#9aa1ab",
+  belt: "#0b0c0e", tread: "#2e333a", roller: "#4a5059", steel: "#6b727c",
+  hazard: "#f2b705", ok: "#3ddc84", warn: "#ffb020", danger: "#ff5a4f",
+  crate: "#b8854e", crateEdge: "#8c6238", crateInk: "#2a1d10", sticker: "#efe6d2", visor: "#0e1114",
+};
 
 /* ---------- Geometry ---------- */
 
@@ -32,10 +40,10 @@ export function lineGeometry(compact: boolean, width: number): Geometry {
   if (compact) {
     const side = 60;
     const fit = Math.max(PHONE_LANES, Math.floor((width - side) / PHONE_MIN_LANE));
-    const d = { side, laneW: Math.floor((width - side) / fit), headH: 28, bandH: 68, binH: 36, crateW: 48, crateH: 29, robot: 18, track: 10 };
+    const d = { side, laneW: Math.floor((width - side) / fit), headH: 28, bandH: 68, binH: 50, crateW: 48, crateH: 29, robot: 18, track: 10 };
     return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit };
   }
-  const d = { side: 152, laneW: 100, headH: 44, bandH: 96, binH: 44, crateW: 64, crateH: 36, robot: 26, track: 12 };
+  const d = { side: 152, laneW: 100, headH: 44, bandH: 96, binH: 56, crateW: 64, crateH: 36, robot: 26, track: 12 };
   return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit: Math.max(1, Math.floor((width - d.side) / d.laneW)) };
 }
 
@@ -207,56 +215,67 @@ export function reworkLoop(c: Crate): { from: Station; to: Station; text: string
   return c.rework ? { from: "merge", to: "implement", text: "Rework" } : null;
 }
 
-// The Ship lane endpoint for a shipped item: the marker moves along the shared
-// Ship lane above the task lanes and stops at the right endpoint. The text
-// identifies the task without use of color alone (`Merged` plus the issue and
-// PR numbers).
-export function shipLabel(issue: number, pr: number): string {
-  return `Merged #${issue} PR ${pr}`;
+// The accessible label for a shipped crate on the bottom SHIP conveyor belt:
+// identifies the task without color alone (`Merged` plus the issue and PR
+// numbers, or `Merged PR <pr>` when the PR closed no linked issue).
+export function shipLabel(issue: number | null, pr: number): string {
+  return issue != null ? `Merged #${issue} PR ${pr}` : `Merged PR ${pr}`;
 }
 
-// Where the ship marker stands: always the right endpoint. A first frame, a
-// backward scrub, or reduced motion places it there at once with no
-// translation; otherwise it travels from its last lane position. The helper
-// answers whether the frame animates the travel (`false` lands at once).
+// Whether belt crates animate their entry and slot shift: a first frame, a
+// backward scrub, or reduced motion lands all belt crates directly at their
+// target slots without translation.
 export function shipAnimates(o: { first: boolean; backward: boolean; reduceMotion: boolean }): boolean {
   return !(o.first || o.backward || o.reduceMotion);
 }
 
-// The right endpoint sits inside the sideways scroll area, past the last task
-// lane, so a crowded phone layout keeps it reachable without folding the
-// shipped item into the queue lane.
-export function shipEndpointX(lanes: number, laneW: number): number {
-  return Math.max(lanes, 1) * laneW - laneW / 2;
+// The bottom SHIP conveyor belt renders a windowed slice of the most recent
+// confirmed merges (newest first, left-to-right), with a trailing `+M earlier`
+// chip when more merges exist in history.
+export const SHIP_BELT_LIMIT = 20;
+export const SHIP_BELT_PAD = 10;
+export const SHIP_BELT_GAP = 10;
+export const SHIP_OVERFLOW_W = 88;
+
+export function shipCrateSize(compact: boolean): { w: number; h: number } {
+  return compact ? { w: 78, h: 38 } : { w: 88, h: 42 };
 }
 
-// The marker's drawn width floor and the gap between stacked markers. The
-// newest marker centers on the endpoint; earlier ones stack left from there.
-export const SHIP_MARK_W = 104;
-export const SHIP_MARK_GAP = 4;
+export function shipBeltWindow(items: readonly ShipItem[], limit = SHIP_BELT_LIMIT): { shown: ShipItem[]; overflow: number } {
+  const cap = Math.max(0, limit);
+  return { shown: items.slice(0, cap), overflow: Math.max(0, items.length - cap) };
+}
 
-// The left edge for marker `i` of `count` stacked markers: the newest marker
-// (`i === count - 1`) centers on the endpoint, earlier ones step left.
-export function shipMarkerLeft(endpoint: number, i: number, count: number): number {
-  return Math.max(0, endpoint - SHIP_MARK_W / 2 - (SHIP_MARK_W + SHIP_MARK_GAP) * (count - 1 - i));
+export function shipSlotX(index: number, compact: boolean): number {
+  const { w } = shipCrateSize(compact);
+  return SHIP_BELT_PAD + index * (w + SHIP_BELT_GAP);
+}
+
+export function shipBeltWidth(shownCount: number, overflow: number, compact: boolean): number {
+  const { w } = shipCrateSize(compact);
+  const cratesW = shownCount > 0 ? shownCount * w + (shownCount - 1) * SHIP_BELT_GAP : 0;
+  const overflowW = overflow > 0 ? (shownCount > 0 ? SHIP_BELT_GAP : 0) + SHIP_OVERFLOW_W : 0;
+  return SHIP_BELT_PAD * 2 + cratesW + overflowW;
 }
 
 /* ---------- Changes between two frames ---------- */
 
-export type Arrivals = { crates: Set<number>; robots: Set<string>; stamps: Set<string>; left: Set<number> };
+export type Arrivals = { crates: Set<number>; robots: Set<string>; stamps: Set<string>; left: Set<number>; ships: Set<number> };
 
 // What is new against the earlier frame: crates new on the line, robots that just stepped onto a crate (`issue/agent`),
-// stamps just set (`issue/index` in the trail), and crates that just shipped (their lane leaves). Nothing is new on the
-// first frame.
+// stamps just set (`issue/index` in the trail), crates that just shipped (their lane leaves), and PRs newly added to
+// `shipItems`. Nothing is new on the first frame.
 export function arrivals(prev: LineData | null, next: LineData): Arrivals {
-  if (!prev) return { crates: new Set(), robots: new Set(), stamps: new Set(), left: new Set() };
+  if (!prev) return { crates: new Set(), robots: new Set(), stamps: new Set(), left: new Set(), ships: new Set() };
   const was = new Map(prev.crates.map((c) => [c.issue, c]));
   const rode = new Set(prev.crates.flatMap((c) => c.agents.map((a) => `${c.issue}/${a.id}`)));
+  const prevShips = new Set((prev.shipItems ?? []).map((s) => s.pr));
   return {
     crates: new Set(next.crates.filter((c) => !was.has(c.issue)).map((c) => c.issue)),
     robots: new Set(next.crates.flatMap((c) => c.agents.filter((a) => !rode.has(`${c.issue}/${a.id}`)).map((a) => `${c.issue}/${a.id}`))),
     stamps: new Set(next.crates.flatMap((c) => c.trail.map((_, i) => `${c.issue}/${i}`).slice(was.get(c.issue)?.trail.length ?? c.trail.length))),
     left: new Set(next.crates.filter((c) => c.station === "shipped" && was.has(c.issue) && was.get(c.issue)!.station !== "shipped").map((c) => c.issue)),
+    ships: new Set((next.shipItems ?? []).filter((s) => !prevShips.has(s.pr)).map((s) => s.pr)),
   };
 }
 

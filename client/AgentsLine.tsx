@@ -12,15 +12,17 @@ import { AGENT_COLORS, agentWho, ROLE_ICON, stateWord, visibleAgents, type CardA
 import type { RunRow, RuntimeEntry } from "../shared/contracts";
 import type { Act } from "./act";
 import { AgentProfile, Face, providerRadius, VendorMark } from "./Agents";
-import { crateBrief, robotBrief, type BriefTarget } from "./task-brief";
+import { crateBrief, robotBrief, shipBrief, type BriefTarget } from "./task-brief";
 import { TaskBrief } from "./TaskBrief";
 import { useRequests } from "./Requests";
-import type { Supervisor } from "../shared/agents-line";
+import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, handBacks, lanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, SHIP_MARK_W, shipAnimates, shipEndpointX, shipLabel, shipMarkerLeft, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
+  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, lanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
+export { FACTORY };
+import { ShipBelt } from "./ShipBelt";
 import { Banner, Btn, IconButton, MONO, PickRow, Press, SettingInput, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
 import { exitTo, reduced, spring, springTo, useAnimatedValue, useCountPop, useMeter, usePresence, useRowMotion } from "./motion";
 import { optical, radius, space, type } from "./tokens";
@@ -32,14 +34,7 @@ export type ReplayProps = {
   onScrub(at: number): void; onPlay(): void; onSpeed(): void; onNext(): void; onNow(): void; onRangeOpen(open: boolean): void; onPick(key: string): void;
 };
 
-// The factory floor: dark steel, a hazard yellow for what needs you, kraft crates. The kit's tokens take the nearest
-// part, so buttons, banners and the profile sheet are drawn in the same theme.
-export const FACTORY = {
-  floor: "#14161a", floorAlt: "#181b20", panel: "#1e2126", plate: "#2a2f36", edge: "#3a4049", text: "#eceef1", muted: "#9aa1ab",
-  belt: "#0b0c0e", tread: "#2e333a", roller: "#4a5059", steel: "#6b727c",
-  hazard: "#f2b705", ok: "#3ddc84", warn: "#ffb020", danger: "#ff5a4f",
-  crate: "#b8854e", crateEdge: "#8c6238", crateInk: "#2a1d10", sticker: "#efe6d2", visor: "#0e1114",
-};
+// The kit's tokens take the nearest factory part, so buttons, banners and the profile sheet are drawn in the same theme.
 const F = FACTORY;
 const FACTORY_C: C = {
   surface0: F.floor, surface1: F.panel, surface2: F.plate, border: F.edge, foreground: F.text, foregroundMuted: F.muted,
@@ -71,6 +66,10 @@ export function AgentsLine(p: LineProps) {
   const runs = p.brief.runs;
   const onRobot = useCallback((a: CardAgent, c: Crate | null) => setTarget(robotBrief(a, c?.issue ?? null, c ? `#${c.issue} ${c.title}` : agentWho(a, "the repository"), runs)), [runs]);
   const onCrate = useCallback((c: Crate) => setTarget(crateBrief(c, runs)), [runs]);
+  const onShip = useCallback((item: ShipItem) => {
+    const next = shipBrief(item, runs);
+    if (next) setTarget(next);
+  }, [runs]);
   // The supervisor's profile sheet lives here, so the Escape key below knows when a sheet of the tab is open.
   const [profile, setProfile] = useState(false);
   const requests = useRequests();
@@ -85,18 +84,18 @@ export function AgentsLine(p: LineProps) {
   return (
     <>
       <UiContext.Provider value={factory}>
-        <Line {...p} onRobot={onRobot} onCrate={onCrate} profile={profile} onProfile={setProfile} />
+        <Line {...p} onRobot={onRobot} onCrate={onCrate} onShip={onShip} profile={profile} onProfile={setProfile} />
       </UiContext.Provider>
       <TaskBrief repo={p.brief.repo} target={target} readOnly={!live} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={live ? p.openAgent : undefined} onClose={() => setTarget(null)} />
     </>
   );
 }
 
-function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; profile: boolean; onProfile(open: boolean): void }) {
+function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void; profile: boolean; onProfile(open: boolean): void }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   const live = p.replay.live;
-  const { onRobot, onCrate } = p;
+  const { onRobot, onCrate, onShip } = p;
   const atEvent = p.replay.events[eventAt(p.replay.events, p.replay.at)];
   // A first frame (at or before the first event) and a backward scrub place
   // Ship markers at the endpoint at once; forward replay animates the travel.
@@ -129,7 +128,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
           <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} first={first} backward={backward} onRobot={onRobot} onCrate={onCrate} /> : null}
+            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} first={first} backward={backward} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
           </View>
           {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
@@ -224,7 +223,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
 // Memoized: a replay step changes only the time, not the frame, so Play at 60x does not render every lane each step.
 const Floor = memo(FloorView);
-function FloorView({ g, data, loading, tread, fresh, first, backward, onRobot, onCrate }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; first: boolean; backward: boolean; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void }) {
+function FloorView({ g, data, loading, tread, fresh, first, backward, onRobot, onCrate, onShip }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; first: boolean; backward: boolean; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
   const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
   const shown = useMemo(() => lanes(g, crates, expanded), [g, crates, expanded]);
@@ -241,64 +240,27 @@ function FloorView({ g, data, loading, tread, fresh, first, backward, onRobot, o
   const contentW = Math.max((shown.lanes.length + extra) * g.laneW, g.laneW);
   const stations = new Map((data?.stations ?? []).map((s) => [s.station, s]));
   const ships = useMemo(() => data?.shipItems ?? [], [data]);
+  const seamY = bandTop(g, STATIONS.length);
   return (
     <View style={{ height: g.height, flexDirection: "row" }} aria-busy={loading}>
       <Rows g={g} />
       <StationColumn g={g} stations={stations} loading={loading} shipped={data && !loading ? data.shipped : null} />
-      <ScrollView horizontal style={{ flex: 1, minWidth: 0 }} showsHorizontalScrollIndicator={false}>
-        <View style={{ width: contentW, height: g.height }}>
-          <ShipLane g={g} width={contentW} ships={ships} first={first} backward={backward} />
-          {[...shown.lanes, ...leaving].map((c) => (
-            <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} tread={tread} fresh={fresh} onRobot={(a) => onRobot(a, c)} onCrate={() => onCrate(c)} />
-          ))}
-          {shown.queue.length ? <QueueLane g={g} queue={shown.queue} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(true)} /> : null}
-          {expanded && folds ? <FoldLane g={g} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(false)} /> : null}
-        </View>
-      </ScrollView>
+      <View style={{ flex: 1, minWidth: 0, height: g.height }}>
+        <ScrollView horizontal style={{ height: seamY }} showsHorizontalScrollIndicator={false}>
+          <View style={{ width: contentW, height: seamY }}>
+            {[...shown.lanes, ...leaving].map((c) => (
+              <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} tread={tread} fresh={fresh} onRobot={(a) => onRobot(a, c)} onCrate={() => onCrate(c)} />
+            ))}
+            {shown.queue.length ? <QueueLane g={g} queue={shown.queue} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(true)} /> : null}
+            {expanded && folds ? <FoldLane g={g} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(false)} /> : null}
+          </View>
+        </ScrollView>
+        <ShipBelt g={g} ships={ships} tread={tread} freshShips={fresh.ships} first={first} backward={backward} onShip={onShip} />
+      </View>
       {!loading && data && !shown.lanes.length && !shown.queue.length ? (
         <Text style={{ position: "absolute", left: g.side, right: 0, top: bandTop(g, 0) + 32, textAlign: "center", fontSize: type.body.fontSize, color: F.muted }}>No work on the line</Text>
       ) : null}
     </View>
-  );
-}
-
-// The shared Ship lane above the task lanes: confirmed merges travel here to
-// the right endpoint and stop with a purple `Merged` marker. The endpoint sits
-// inside the sideways scroll area, so a crowded phone layout keeps it
-// reachable. The newest marker centers on the endpoint; earlier ones stack
-// left from there. A first frame, a backward scrub, or reduced motion shows
-// each marker at the endpoint at once; forward replay animates the travel.
-function ShipLane({ g, width, ships, first, backward }: { g: Geometry; width: number; ships: { pr: number; issue: number | null; title: string }[]; first: boolean; backward: boolean }) {
-  const { reduceMotion } = useUi();
-  if (!ships.length) return null;
-  const landAtOnce = !shipAnimates({ first, backward, reduceMotion });
-  const y = Math.max(2, g.headH - 20);
-  const endpoint = shipEndpointX(Math.max(1, Math.round(width / g.laneW)), g.laneW);
-  return (
-    <View pointerEvents="none" style={{ position: "absolute", left: 0, top: y, width, height: 18 }}>
-      <View style={{ position: "absolute", left: 0, right: 0, top: 8, height: 2, backgroundColor: F.edge }} />
-      {ships.map((s, i) => (
-        <ShipMarker key={s.pr} ship={s} endLeft={shipMarkerLeft(endpoint, i, ships.length)} landAtOnce={landAtOnce} />
-      ))}
-    </View>
-  );
-}
-
-// One Merged marker: it slides from the lane start to its endpoint slot on
-// forward replay, and lands at the slot at once on a first frame, a backward
-// scrub, or under reduced motion.
-function ShipMarker({ ship: s, endLeft, landAtOnce }: { ship: { pr: number; issue: number | null; title: string }; endLeft: number; landAtOnce: boolean }) {
-  const { reduceMotion } = useUi();
-  const x = useAnimatedValue(landAtOnce || reduced("translate", reduceMotion) ? endLeft : 0);
-  useEffect(() => {
-    if (landAtOnce || reduced("translate", reduceMotion)) { x.setValue(endLeft); return; }
-    springTo(x, endLeft, "flow");
-  }, [endLeft, landAtOnce, reduceMotion, x]);
-  return (
-    <Animated.View accessibilityLabel={s.issue != null ? shipLabel(s.issue, s.pr) : `Merged PR ${s.pr}`}
-      style={{ position: "absolute", left: 0, top: 0, minWidth: SHIP_MARK_W, paddingHorizontal: 6, height: 18, borderRadius: 9, backgroundColor: "#7a4de8", alignItems: "center", justifyContent: "center", transform: [{ translateX: x }] }}>
-      <Text numberOfLines={1} style={{ fontSize: 9, fontWeight: "800", color: "#fff" }}>{s.issue != null ? shipLabel(s.issue, s.pr) : `Merged PR ${s.pr}`}</Text>
-    </Animated.View>
   );
 }
 
@@ -353,7 +315,14 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
           </View>
         );
       })}
-      <View accessibilityLabel={shipped === null ? "Shipped" : `Shipped: ${shipped}`} style={{ height: g.binH, paddingHorizontal: short ? 4 : space[2], flexDirection: "row", alignItems: "center", gap: short ? 3 : 6, borderTopWidth: 2, borderStyle: "dashed", borderColor: F.hazard, backgroundColor: F.belt }}>
+      <View
+        accessibilityLabel={shipped === null ? "Shipped" : `Shipped: ${shipped}`}
+        style={{
+          height: g.binH, paddingHorizontal: short ? 4 : space[2],
+          flexDirection: g.compact ? "column" : "row", alignItems: g.compact ? "flex-start" : "center", justifyContent: "center",
+          gap: g.compact ? 1 : 6, borderTopWidth: 2, borderStyle: "dashed", borderColor: F.hazard, backgroundColor: F.belt,
+        }}
+      >
         <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.compact ? 9 : type.caption.fontSize, fontWeight: "800", color: F.text, letterSpacing: g.compact ? 0 : 0.5 }}>{short ? "SHIP" : "SHIPPED"}</Text>
         {shipped === null ? null : <Animated.Text style={{ fontSize: g.compact ? 13 : 16, fontWeight: "800", color: F.ok, fontFamily: MONO, ...pop }}>{shipped}</Animated.Text>}
       </View>
@@ -395,15 +364,16 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
   }, [top, leaving, noMove, g.bandH, y, opacity]);
   useEffect(() => () => { ax.stopAnimation(); y.stopAnimation(); opacity.stopAnimation(); }, [ax, y, opacity]);
 
+  const seamY = bandTop(g, STATIONS.length);
   const trackTop = g.headH + 4;
-  const trackH = g.height - trackTop - 4;
+  const trackH = seamY - trackTop - 4;
   const trackLeft = (g.laneW - g.track) / 2;
   const slat = tread.interpolate({ inputRange: [0, 1], outputRange: [-SLAT, 0] });
   // The lit part of the belt reaches the middle of the crate: what the item has travelled.
   const lit = y.interpolate({ inputRange: [trackTop - g.crateH / 2, trackTop + trackH - g.crateH / 2], outputRange: [0, 1], extrapolate: "clamp" });
   const urgent = c.waitsOnYou || c.agents.some((a) => a.status === "attention");
   return (
-    <Animated.View pointerEvents={leaving ? "none" : "box-none"} style={{ position: "absolute", left: 0, top: 0, width: g.laneW, height: g.height, zIndex: leaving ? 2 : 1, opacity, transform: [{ translateX: ax }] }}>
+    <Animated.View pointerEvents={leaving ? "none" : "box-none"} style={{ position: "absolute", left: 0, top: 0, width: g.laneW, height: seamY, zIndex: leaving ? 2 : 1, opacity, transform: [{ translateX: ax }] }}>
       <View style={{ height: g.headH, paddingHorizontal: 6, justifyContent: "center", borderRightWidth: 1, borderColor: F.edge }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {urgent ? <Lamp color={F.hazard} size={6} glow /> : null}
@@ -418,6 +388,7 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
         </Animated.View>
         <Animated.View style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH, backgroundColor: F.ok, opacity: 0.28, transformOrigin: "50% 0%", transform: [{ scaleY: lit }] }} />
       </View>
+      <View pointerEvents="none" style={{ position: "absolute", left: trackLeft - 2, top: trackTop + trackH - 1, width: g.track + 4, height: 4, borderRadius: 2, backgroundColor: F.roller }} />
       {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} />)}
       {reworkLoop(c) ? <HandBack key="rework" g={g} from="merge" to="implement" /> : null}
       {reworkLoop(c) ? <ReworkMark key="rework-text" g={g} /> : null}
