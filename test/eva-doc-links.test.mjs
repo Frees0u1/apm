@@ -73,6 +73,7 @@ test("extractLinks extracts inline links, images and reference definitions with 
     "",
     "[ref-local]: ./notes.md#top",
     "[ref-angle]: <../workflow/spec/states.md> \"States\"",
+    "[Note]: see the section below for details.",
   ].join("\n");
 
   const r = extractLinks(md);

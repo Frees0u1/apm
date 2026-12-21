@@ -82,16 +82,16 @@ function unescapeDest(dest) {
   return dest.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "$1");
 }
 
-// Parse a link destination starting at `pos` inside `text` (after "(" or ":").
-// Returns { dest, next } or null if malformed. `inParens` stops at an unnested ")" or whitespace.
+// Parse a link destination starting at `start` inside `text` (after "(" or ":").
+// Returns { dest, next } or null if malformed. `inParens` requires closing ")"; otherwise requires optional title + EOL.
 function parseDestination(text, start, inParens) {
   let i = start;
   while (i < text.length && (text[i] === " " || text[i] === "\t")) i++;
   if (i >= text.length) return null;
 
+  let dest = "";
   if (text[i] === "<") {
     i++;
-    let dest = "";
     while (i < text.length && text[i] !== ">" && text[i] !== "\n" && text[i] !== "\r") {
       if (text[i] === "\\" && i + 1 < text.length) {
         dest += text[i] + text[i + 1];
@@ -102,72 +102,64 @@ function parseDestination(text, start, inParens) {
     }
     if (text[i] !== ">") return null;
     i++;
-    if (inParens) {
-      while (i < text.length && (text[i] === " " || text[i] === "\t")) i++;
-      // Optional title before ")".
-      if (i < text.length && (text[i] === '"' || text[i] === "'" || text[i] === "(")) {
-        const close = text[i] === "(" ? ")" : text[i];
-        i++;
-        while (i < text.length && text[i] !== close && text[i] !== "\n") {
-          if (text[i] === "\\" && i + 1 < text.length) i += 2;
-          else i++;
-        }
-        if (text[i] !== close) return null;
-        i++;
-        while (i < text.length && (text[i] === " " || text[i] === "\t")) i++;
+    dest = dest.trim();
+  } else {
+    let depth = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === "\n" || ch === "\r") break;
+      if (ch === "\\" && i + 1 < text.length) {
+        dest += ch + text[i + 1];
+        i += 2;
+        continue;
       }
-      if (text[i] !== ")") return null;
+      if (inParens) {
+        if (ch === "(") {
+          depth++;
+          dest += ch;
+          i++;
+          continue;
+        }
+        if (ch === ")") {
+          if (depth === 0) break;
+          depth--;
+          dest += ch;
+          i++;
+          continue;
+        }
+      }
+      if (ch === " " || ch === "\t") break;
+      dest += ch;
       i++;
     }
-    return { dest: unescapeDest(dest.trim()), next: i };
+    if (depth !== 0) return null;
   }
 
-  let dest = "";
-  let depth = 0;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === "\n" || ch === "\r") break;
-    if (ch === "\\" && i + 1 < text.length) {
-      dest += ch + text[i + 1];
-      i += 2;
-      continue;
-    }
-    if (inParens) {
-      if (ch === "(") {
-        depth++;
-        dest += ch;
-        i++;
-        continue;
-      }
-      if (ch === ")") {
-        if (depth === 0) break;
-        depth--;
-        dest += ch;
-        i++;
-        continue;
-      }
-    }
-    if (ch === " " || ch === "\t") break;
-    dest += ch;
+  // Optional whitespace and optional title ("...", '...', (...)).
+  let sawSpace = false;
+  while (i < text.length && (text[i] === " " || text[i] === "\t")) {
+    sawSpace = true;
     i++;
   }
-  if (depth !== 0) return null;
+  if (i < text.length && (text[i] === '"' || text[i] === "'" || text[i] === "(")) {
+    if (!inParens && !sawSpace) return null;
+    const close = text[i] === "(" ? ")" : text[i];
+    i++;
+    while (i < text.length && text[i] !== close && text[i] !== "\n") {
+      if (text[i] === "\\" && i + 1 < text.length) i += 2;
+      else i++;
+    }
+    if (text[i] !== close) return null;
+    i++;
+    while (i < text.length && (text[i] === " " || text[i] === "\t")) i++;
+  }
 
   if (inParens) {
-    while (i < text.length && (text[i] === " " || text[i] === "\t")) i++;
-    if (i < text.length && (text[i] === '"' || text[i] === "'" || text[i] === "(")) {
-      const close = text[i] === "(" ? ")" : text[i];
-      i++;
-      while (i < text.length && text[i] !== close && text[i] !== "\n") {
-        if (text[i] === "\\" && i + 1 < text.length) i += 2;
-        else i++;
-      }
-      if (text[i] !== close) return null;
-      i++;
-      while (i < text.length && (text[i] === " " || text[i] === "\t")) i++;
-    }
     if (text[i] !== ")") return null;
     i++;
+  } else if (i < text.length && text[i] !== "\n" && text[i] !== "\r") {
+    // Reference definitions may not have trailing non-whitespace prose after the destination/title.
+    return null;
   }
 
   return { dest: unescapeDest(dest), next: i };
