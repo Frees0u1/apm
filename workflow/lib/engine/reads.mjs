@@ -5,7 +5,7 @@ import { readSession } from "../supervisor-session.mjs";
 import { quiesceCommand } from "../quiesce-cli.mjs";
 import { attentionRuns, formatAsks, formatDecision, formatEngineStatus, formatRun, queuedList } from "./cli.mjs";
 import * as decisions from "./decisions.mjs";
-import { isPinned, newestFirst, pendingPermissions, slimRun } from "./panel.mjs";
+import { isPinned, liveRunSet, newestFirst, pendingPermissions, slimRun } from "./panel.mjs";
 import { listRuns, readRun, RUN_STATES } from "./runs.mjs";
 import { listBindings } from "./implementers.mjs";
 import * as signals from "./signals.mjs";
@@ -35,18 +35,46 @@ const DEFAULT_PAGE = 50;
 // `engine runs --rows`: one page of the Runs list's rows the panel leaves out (so never the live or attention runs the panel
 // always carries), newest admitted first, as the panel's slim rows. since: an ISO time or `24h`, the window's lower bound;
 // before: a run id, the page starts after it (the panel's runsCursor, then the last row of the previous page); limit: rows.
+// A `before` that names no run in the paging read restarts at the first page with `restarted: true`, so the client drops
+// its old pages (the run left the page set or storage); a missing `before` reads the first page. Order is admitted time
+// descending, then run id descending (`newestFirst`).
 export function runRows(runs, { since, before, limit, now }) {
   const lower = since === null ? null : /^\d+h$/.test(since) ? now - Number.parseInt(since, 10) * 3600_000 : Date.parse(since);
   if (lower !== null && Number.isNaN(lower)) throw fail(`--since: not an ISO time or <n>h: ${since}`);
   const size = limit === null ? DEFAULT_PAGE : Number(limit);
   if (!Number.isInteger(size) || size < 1) throw fail(`--limit: not a positive integer: ${limit}`);
-  // The cursor is found among all runs: it may have become live or left the window since the previous page.
+  // The cursor is found among all runs: it may have become live or left the window since the previous page, so the page
+  // is read from the full sorted list and the anchor stays in place across state changes.
   const sorted = [...runs].sort(newestFirst);
-  const from = before === null ? 0 : sorted.findIndex((r) => r.run === before) + 1;
-  if (before !== null && from === 0) throw fail(`--before: no run ${before}`);
+  let from = 0;
+  let restarted = false;
+  if (before !== null) {
+    const at = sorted.findIndex((r) => r.run === before);
+    if (at === -1) restarted = true;
+    else from = at + 1;
+  }
   const list = sorted.slice(from).filter((r) => !isPinned(r) && (lower === null || Date.parse(r.times?.updated || r.times?.admitted) >= lower));
   const page = list.slice(0, size);
-  return { runs: page.map((r) => slimRun(r, null)), more: list.length - page.length, cursor: page.at(-1)?.run ?? null };
+  return { runs: page.map((r) => slimRun(r, null)), more: list.length - page.length, cursor: page.at(-1)?.run ?? null, restarted };
+}
+
+// `engine runs --rows --attention`: one page of the attention rows only (the runs
+// `attentionRuns` selects), from the live run set, in the same order. Pinned runs
+// are attention by definition here, so they are kept, not left out.
+export function attentionRunRows(runs, { before, limit, now }) {
+  const size = limit === null ? DEFAULT_PAGE : Number(limit);
+  if (!Number.isInteger(size) || size < 1) throw fail(`--limit: not a positive integer: ${limit}`);
+  const sorted = [...runs].filter((r) => attentionRuns([r]).length > 0).sort(newestFirst);
+  let from = 0;
+  let restarted = false;
+  if (before !== null) {
+    const at = sorted.findIndex((r) => r.run === before);
+    if (at === -1) restarted = true;
+    else from = at + 1;
+  }
+  void now;
+  const page = sorted.slice(from, from + size);
+  return { runs: page.map((r) => slimRun(r, null)), more: sorted.length - from - page.length, cursor: page.at(-1)?.run ?? null, restarted };
 }
 
 // The queue view (merge-queue.mjs queueView) over the read-only state: the record file and the `merged` events, with nothing
@@ -81,8 +109,14 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     const states = option("--state", null)?.split(",").map((s) => s.trim()).filter(Boolean) ?? null;
     const bad = states?.filter((s) => !RUN_STATES.includes(s)) ?? [];
     if (bad.length || (states && !states.length)) throw fail(`unknown run state ${bad.join(", ") || "(none given)"}; valid: ${RUN_STATES.join(", ")}`);
-    // --rows pages the whole registry: it ignores --all and --state.
-    if (flag("--rows")) return { out: json(runRows(listRuns(stateOf(dir)), { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
+    // --rows pages the whole registry: it ignores --all and --state. --rows --attention
+    // pages the attention rows only, from the live run set (the index plus the card
+    // facts, no history read), in the same order. Each flag reads once: flag() removes
+    // what it finds, so a second read would miss it.
+    const rows = flag("--rows");
+    const attention = flag("--attention");
+    if (rows && attention) return { out: json(attentionRunRows(liveRunSet(stateOf(dir)), { before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
+    if (rows) return { out: json(runRows(listRuns(stateOf(dir)), { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
     // Without --all or --state only live, unrouted and today's runs are read (the index plus the last day folder).
     const runs = listRuns(stateOf(dir), states || all ? {} : { since: Date.now() - 24 * 3600_000 }).filter((r) => states ? states.includes(r.state) : all || !ENDED.includes(r.state) || attentionRuns([r]).length);
     // --all reads the whole history, so the text says which days that is; --json stays an array unless --range asks for the envelope.

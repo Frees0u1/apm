@@ -2,7 +2,7 @@
   "name": "apm",
   "private": true,
   "apm": {
-    "engineHost": 2
+    "engineHost": 3
   },
   "version": "0.7.1",
   "files": [

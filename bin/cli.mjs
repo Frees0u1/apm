@@ -64,7 +64,7 @@ import { pushPrAssets } from "../workflow/lib/prassets.mjs";
 import * as webhook from "../workflow/lib/webhook.mjs";
 import { brokerPass, engineAlerts, readHealth, readQueue, tick as engineTick } from "../workflow/lib/engine/tick.mjs"; import { listBindings } from "../workflow/lib/engine/implementers.mjs"; import { readReview } from "../workflow/lib/engine/reviews.mjs";
 import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
-import { panelState } from "../workflow/lib/engine/panel.mjs";
+import { livePanelState, panelState } from "../workflow/lib/engine/panel.mjs";
 import { answerPermission, formatPermissionAnswer, parseAnswersOption, resolvePermissionTarget } from "../workflow/lib/engine/permissions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";import { heldReason, workCommand } from "../workflow/lib/engine/work.mjs";
 import { handbackCli } from "../workflow/lib/engine/handback-check.mjs";
@@ -189,12 +189,12 @@ const FLAGS = {
   "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false }, "engine quiesce": { "--for": true, "--reason": true, "--wait": false, "--timeout": true, "--off": false },
   "engine status": { "--json": false },
   "engine rebuild-line": {},
-  "engine runs": { "--all": false, "--range": false, "--state": true, "--json": false, "--rows": false, "--since": true, "--before": true, "--limit": true },
+  "engine runs": { "--all": false, "--range": false, "--state": true, "--json": false, "--rows": false, "--attention": false, "--since": true, "--before": true, "--limit": true },
   "engine asks": { "--json": false }, "engine merge-queue": { "--json": false },
   "engine signals": { "--all": false, "--json": false },
   "engine line": { "--at": true, "--events": false, "--brief": false, "--since": true, "--issue": true, "--since-merge": true, "--json": false },
   "engine ack": { "--by": true },
-  "engine panel": { "--json": false }, "engine run": { "--json": false },
+  "engine panel": { "--json": false, "--live": false }, "engine run": { "--json": false },
   "engine retry": { "--by": true },
   "engine cancel": { "--by": true },
   "engine handoff": { "--by": true, "--to": true, "--json": false },
@@ -1351,7 +1351,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | status [--json] | panel [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
@@ -1412,8 +1412,8 @@ async function main() {
       if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
         const root = repoRoot();
-        const config = loadConfig(root);
-        return console.log(JSON.stringify(panelState({ config, dir: stateDir(primaryRoot(root)), store: configStore(root) })));
+        const input = { config: loadConfig(root), dir: stateDir(primaryRoot(root)), store: configStore(root) };
+        return console.log(JSON.stringify(flag("--live") ? livePanelState(input) : panelState(input)));
       }
       if (sub === "retry") {
         const by = byLogin(repoRoot());

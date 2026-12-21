@@ -11,13 +11,14 @@ import { kitDefaults } from "../shared/config-schema.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
 import { recommend, requestDecision } from "../workflow/lib/engine/decisions.mjs";
-import { panelState, slimRun } from "../workflow/lib/engine/panel.mjs";
+import { livePanelState, liveRunSet, panelState, slimRun } from "../workflow/lib/engine/panel.mjs";
+import { compactRun } from "../workflow/lib/engine/card-facts.mjs";
 import { usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
 import { allSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { createRun, listRuns, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { markOpened, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
-import { runRows } from "../workflow/lib/engine/reads.mjs";
+import { attentionRunRows, runRows } from "../workflow/lib/engine/reads.mjs";
 import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
@@ -647,8 +648,144 @@ test("runs: --rows pages the window's other runs, newest first, from a cursor (#
   startedRun(dir, "f60x", T0 - 60_500, "running");
   assert.equal(runRows(listRuns(dir), { since: "24h", before: "f60x", limit: "50", now: T0 + 1000 }).runs[0].run, "f61");
   assert.throws(() => runRows(listRuns(dir), { since: "yesterday", before: null, limit: null, now: T0 }), /--since/);
-  assert.throws(() => runRows(listRuns(dir), { since: null, before: "nope", limit: null, now: T0 }), /--before/);
   assert.throws(() => runRows(listRuns(dir), { since: null, before: null, limit: "0", now: T0 }), /--limit/);
+  // A cursor that names no stored run restarts at the first page instead of failing.
+  const restarted = runRows(listRuns(dir), { since: "24h", before: "nope", limit: "50", now: T0 + 1000 });
+  assert.equal(restarted.restarted, true);
+  assert.deepEqual(restarted.runs.map((r) => r.run), Array.from({ length: 50 }, (_, i) => `f${i}`));
+  // The first history page reads with no cursor: 50 non-pinned rows with more and cursor.
+  const page1 = runRows(listRuns(dir), { since: "24h", before: null, limit: null, now: T0 });
+  assert.equal(page1.restarted, false);
+  assert.equal(page1.runs.length, 50);
+  assert.equal(page1.more, 70);
+  assert.equal(page1.cursor, "f49");
+});
+
+test("runs: pages hold no gap and no duplicate across page boundaries and run state transitions (#1303)", (t) => {
+  const { dir } = setup(t);
+  finishedRuns(dir, 120);
+  startedRun(dir, "live1", T0 - 400_000, "running");
+  const p1 = runRows(listRuns(dir), { since: "24h", before: "f49", limit: "50", now: T0 + 1000 });
+  assert.deepEqual(p1.runs.map((r) => r.run), Array.from({ length: 50 }, (_, i) => `f${50 + i}`));
+  // live1 ends (recorded, routed) between pages: it joins the page set at its admitted slot, last.
+  transition(dir, "live1", "ended", {}, T0 + 1000);
+  transition(dir, "live1", "reported", {}, T0 + 1000);
+  transition(dir, "live1", "recorded", { routed: { next: "none" } }, T0 + 1000);
+  // f60 moves into the attention set between pages: it leaves the page set (pinned now).
+  updateRun(dir, "f60", { state: "lost" }, T0 + 1000);
+  const p2 = runRows(listRuns(dir), { since: "24h", before: p1.cursor, limit: "50", now: T0 + 1000 });
+  const ids = [...p1.runs, ...p2.runs].map((r) => r.run);
+  assert.equal(new Set(ids).size, ids.length, "no duplicate run across pages");
+  assert.deepEqual(ids, [...Array.from({ length: 50 }, (_, i) => `f${50 + i}`), ...Array.from({ length: 20 }, (_, i) => `f${100 + i}`), "live1"]);
+  assert.equal(p2.more, 0);
+});
+
+test("liveRunSet: merges the index with the card facts, newer updated wins, a tie keeps the indexed record (#1303)", (t) => {
+  const { dir, engine } = setup(t);
+  startedRun(dir, "live1", T0 - 2000, "running");
+  const st = engine.state;
+  const rec = st.runs.get("live1");
+  const iso = (ms) => new Date(ms).toISOString();
+  // A facts row older than the record loses; a tie keeps the indexed record.
+  st.doc("card-facts").set({ v: 1, at: iso(T0), runs: [{ ...compactRun(rec), times: { ...rec.times, updated: iso(T0 - 5000) } }] });
+  assert.equal(liveRunSet(st, T0).find((r) => r.run === "live1").backend.kind, "memory");
+  st.doc("card-facts").set({ v: 1, at: iso(T0), runs: [{ ...compactRun(rec), times: { ...rec.times, updated: rec.times.updated } }] });
+  assert.equal(liveRunSet(st, T0).find((r) => r.run === "live1").backend.kind, "memory");
+  // A newer facts row wins, and a facts-only run joins the set.
+  const newer = iso(T0 + 500);
+  st.doc("card-facts").set({ v: 1, at: iso(T0 + 600), runs: [{ ...compactRun(rec), times: { ...rec.times, updated: newer } }, { ...compactRun({ ...rec, run: "ghost1" }), run: "ghost1" }] });
+  const merged = liveRunSet(st, T0 + 600);
+  assert.equal(merged.find((r) => r.run === "live1").times.updated, newer);
+  assert.ok(merged.some((r) => r.run === "ghost1"), "a facts-only run joins the set");
+  // A stale, versioned or version-mismatched facts file leaves the indexed records only.
+  st.doc("card-facts").set({ v: 1, at: iso(T0 - 16 * 60_000), runs: [{ ...compactRun(rec), run: "ghost2" }] });
+  assert.ok(!liveRunSet(st, T0).some((r) => r.run === "ghost2"), "stale facts are ignored");
+  st.doc("card-facts").set({ v: 99, at: iso(T0), runs: [{ ...compactRun(rec), run: "ghost3" }] });
+  assert.ok(!liveRunSet(st, T0).some((r) => r.run === "ghost3"), "another version is ignored");
+});
+
+test("live panel: the read succeeds with an unreadable finished non-indexed record and holds no finished non-indexed run (#1303)", (t) => {
+  const { dir, store, config } = setup(t);
+  startedRun(dir, "live1", T0 - 1000, "running");
+  const at = T0 - 3600_000;
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 7, run: "old1" }, at), at);
+  transition(dir, "old1", "starting", {}, at);
+  transition(dir, "old1", "cancelled", { routed: { next: "none" } }, at);
+  const dayDir = path.join(dir, "runs", new Date(at).toISOString().slice(0, 10));
+  const file = fs.readdirSync(dayDir).find((n) => n.includes("old1"));
+  assert.ok(file, "the finished run has a day file");
+  fs.writeFileSync(path.join(dayDir, file), "{corrupt");
+  const p = livePanelState({ config, dir, store, now: T0 });
+  assert.equal(p.live, true);
+  assert.ok(p.runs.some((r) => r.run === "live1"));
+  assert.ok(!p.runs.some((r) => r.run === "old1"), "no finished non-indexed run");
+  assert.equal(p.runsTotal, p.runs.length);
+  assert.equal(p.runsMore, 0);
+  assert.equal(p.runsCursor, null);
+});
+
+test("live panel: the read uses the index and the card facts, never a run day folder (#1303)", (t) => {
+  const { dir, store, config } = setup(t);
+  startedRun(dir, "live1", T0 - 1000, "running");
+  const at = T0 - 3 * 86_400_000;
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 7, run: "old1" }, at), at);
+  transition(dir, "old1", "starting", {}, at);
+  transition(dir, "old1", "cancelled", { routed: { next: "none" } }, at);
+  fs.rmSync(path.join(dir, "runs", new Date(at).toISOString().slice(0, 10)), { recursive: true, force: true });
+  const p = livePanelState({ config, dir, store, now: T0 });
+  assert.ok(p.runs.some((r) => r.run === "live1"));
+  assert.ok(!p.runs.some((r) => r.run === "old1"));
+});
+
+test("live panel: live rows, capacity, queue, queued, attention, decisions, permissions and provider running rows agree with the full panel (#1303)", (t) => {
+  const { dir, store, config, engine } = setup(t);
+  startedRun(dir, "live1", T0 - 1000, "running");
+  startedRun(dir, "lost1", T0 - 2000, "lost");
+  const at = T0 - 3600_000;
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 7, run: "fin1" }, at), at);
+  transition(dir, "fin1", "starting", {}, at);
+  transition(dir, "fin1", "cancelled", { routed: { next: "none" } }, at);
+  const st = engine.state;
+  const iso = (ms) => new Date(ms).toISOString();
+  st.doc("card-facts").set({ v: 1, at: iso(T0), runs: [compactRun(st.runs.get("live1")), compactRun(st.runs.get("lost1"))] });
+  const live = livePanelState({ config, dir, store, now: T0 });
+  const full = panelState({ config, dir, store, now: T0 });
+  assert.equal(full.live, undefined, "the full panel output stays unchanged");
+  const ids = new Set(live.runs.map((r) => r.run));
+  assert.deepEqual(live.runs.map((r) => r.run).sort(), ["live1", "lost1"]);
+  const fullLive = full.runs.filter((r) => ids.has(r.run));
+  assert.deepEqual(fullLive.map((r) => r.run), live.runs.map((r) => r.run));
+  assert.deepEqual(fullLive.map((r) => [r.run, r.state, r.role, r.provider]), live.runs.map((r) => [r.run, r.state, r.role, r.provider]));
+  assert.deepEqual(live.capacity, full.capacity);
+  assert.deepEqual([live.queue, live.queued], [full.queue, full.queued]);
+  assert.deepEqual([live.attention, live.decisions, live.permissions], [full.attention, full.decisions, full.permissions]);
+  assert.deepEqual(live.noVerdict, full.noVerdict);
+  assert.deepEqual(live.toApprove, full.toApprove);
+  assert.deepEqual(live.providers.map((p) => p.running), full.providers.map((p) => p.running));
+});
+
+test("attention rows: only attention runs, admitted then run id order, with restart on an unknown cursor (#1303)", (t) => {
+  const { dir, engine } = setup(t);
+  startedRun(dir, "live1", T0 - 1000, "running");
+  const waitState = (run) => (run.startsWith("wait") ? "waiting" : "lost");
+  for (const [run, at] of [["wait2", T0 - 2000], ["wait1", T0 - 2000], ["lost1", T0 - 3000]]) {
+    createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 9, run }, at), at);
+    transition(dir, run, "starting", {}, at);
+    transition(dir, run, "running", { backend: { kind: "memory", agentId: `agent-${run}` } }, at);
+    transition(dir, run, waitState(run), {}, at);
+  }
+  // lost1 is unrouted, so only the card facts bring it into the live set.
+  engine.state.doc("card-facts").set({ v: 1, at: new Date(T0).toISOString(), runs: [compactRun(engine.state.runs.get("lost1"))] });
+  const set = liveRunSet(engine.state, T0);
+  const page = attentionRunRows(set, { before: null, limit: null, now: T0 });
+  assert.deepEqual(page.runs.map((r) => r.run), ["wait2", "wait1", "lost1"]);
+  assert.deepEqual([page.more, page.cursor, page.restarted], [0, "lost1", false]);
+  const next = attentionRunRows(set, { before: "wait2", limit: "1", now: T0 });
+  assert.deepEqual([next.runs.map((r) => r.run), next.more, next.cursor], [["wait1"], 1, "wait1"]);
+  const restarted = attentionRunRows(set, { before: "nope", limit: null, now: T0 });
+  assert.equal(restarted.restarted, true);
+  assert.deepEqual(restarted.runs.map((r) => r.run), ["wait2", "wait1", "lost1"]);
+  assert.throws(() => attentionRunRows(set, { before: null, limit: "0", now: T0 }), /--limit/);
 });
 
 test("panel: an active run on a provider dropped from the active profile renders with null status without crashing (#754)", (t) => {

@@ -364,8 +364,20 @@ export const runsFeedSchema = z.object({ repo: z.string(), runs: z.array(runRowS
 // How many older runs one `apm.runs.page` reads.
 export const RUNS_PAGE = 50;
 // One page of older runs (`engine runs --rows`): `more` runs remain after it, `cursor` is where the next page starts.
-export const runsPageSchema = z.object({ runs: z.array(runRowSchema), more: z.number(), cursor: z.string().nullable() });
+// `restarted` marks a page that restarted at the first row because `before` named no stored run (the run left the page
+// set or storage): the client drops its old pages. A first page read with no `before` leaves it unset.
+export const runsPageSchema = z.object({ runs: z.array(runRowSchema), more: z.number(), cursor: z.string().nullable(), restarted: z.boolean().optional() });
 export type RunsPage = z.infer<typeof runsPageSchema>;
+// One page of the attention rows (`engine runs --rows --attention --json`): the runs `attentionRuns` selects, admitted
+// time descending, then run id descending, from the live run set (the index plus the card facts, no history read).
+export const attentionPageSchema = z.object({ runs: z.array(runRowSchema), more: z.number(), cursor: z.string().nullable(), restarted: z.boolean().optional() });
+export type AttentionPage = z.infer<typeof attentionPageSchema>;
+// The live panel (`engine panel --live --json`, workflow/lib/engine/panel.mjs `livePanelState`): the same shape as the
+// full panel, with `live: true` marking it. It carries the live run set only: history fields hold the live count with a
+// null cursor (`runsMore: 0`), `day.merged`, `promotions` and `relays` are empty, `models` covers the live set, and
+// `mergeQueue` is the raw record without the merged tail.
+export const livePanelSchema = panelSchema.extend({ live: z.literal(true).optional() });
+export type LivePanel = z.infer<typeof livePanelSchema>;
 export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(runtimeEntrySchema), error: z.string().nullable() });
 
 // One link of a value's chain (`config --sources`, `config explain`): the layer and what qualifies it.

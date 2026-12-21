@@ -101,6 +101,24 @@ test("cli: engine merge-queue reads the local record and merged events alone, ch
   assert.deepEqual(JSON.parse(run("status", "--json").stdout).mergeQueue.prs.map((e) => e.pr), [6, 7]);
 });
 
+test("cli: engine panel --live reads the live set with no run history; engine runs --rows --attention lists attention rows (#1303)", (t) => {
+  const { run } = scratch(t);
+  const live = run("engine", "panel", "--live", "--json");
+  assert.equal(live.status, 0, live.stderr);
+  const p = JSON.parse(live.stdout);
+  assert.equal(p.live, true);
+  assert.deepEqual([p.runs, p.runsMore, p.runsCursor], [[], 0, null]);
+  const full = run("engine", "panel", "--json");
+  assert.equal(full.status, 0, full.stderr);
+  assert.equal(JSON.parse(full.stdout).live, undefined);
+  const attention = run("engine", "runs", "--rows", "--attention", "--json");
+  assert.equal(attention.status, 0, attention.stderr);
+  assert.deepEqual(JSON.parse(attention.stdout), { runs: [], more: 0, cursor: null, restarted: false });
+  const restarted = run("engine", "runs", "--rows", "--before", "nope", "--json");
+  assert.equal(restarted.status, 0, restarted.stderr);
+  assert.equal(JSON.parse(restarted.stdout).restarted, true);
+});
+
 test("cli: admit prints the decision and exits 3 when refused; it writes nothing", (t) => {
   const { dir, run } = scratch(t);
   // A v1 PAUSED_DISPATCH is not read; the runtime layer's pause is.
@@ -268,7 +286,7 @@ test("cli: engine status, runs, signals and ack read the registry; engine tick w
   const panelOut = run("engine", "panel", "--json").stdout;
   assert.equal(panelOut.trim().split("\n").length, 1);
   assert.deepEqual(JSON.parse(panelOut).runs.map((r) => r.run), ["v5"]);
-  assert.deepEqual(JSON.parse(run("engine", "runs", "--all", "--since", "24h", "--limit", "50", "--json", "--rows").stdout), { runs: [], more: 0, cursor: null });
+  assert.deepEqual(JSON.parse(run("engine", "runs", "--all", "--since", "24h", "--limit", "50", "--json", "--rows").stdout), { runs: [], more: 0, cursor: null, restarted: false });
   assert.equal(JSON.parse(run("engine", "runs", "--json").stdout)[0].run, "v5", "without the new flags the output keeps its shape");
   // --rows reads every run, with or without --all: an ended run is a row and a valid cursor.
   runs.createRun(dir, runs.newRun({ issue: 6, role: "verifier", pr: 10, run: "v6" }));
