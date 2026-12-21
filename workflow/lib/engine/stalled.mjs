@@ -228,7 +228,7 @@ function stallOptions(engine, s, original) {
     ...fresh,
     { id: "hold", label: "Park it", subscribable: true, effect: `pauses ${where(s)} so nothing runs on it until you release it (or until a chosen signal fires)` },
     { id: "drop", label: "Give up", maintainerOnly: true, effect: `cancels active work on ${where(s)}${s.issue ? ", releases its session" : ""}${gone ? `, and ${gone}` : ""}` },
-    ...(onIssue(s) ? [{ id: "close", label: "Close (not planned)", maintainerOnly: true, effect: `the engine stops all work on #${s.issue}, closes its PR and closes the issue as not planned` }] : []),
+    ...(onIssue(s) ? [{ id: "close", label: "Close issue as not planned", maintainerOnly: true, effect: `the engine stops all work on #${s.issue}, closes its open PR with a closed note, deletes its branch and worktree, and closes the issue as not planned` }] : []),
   ];
 }
 

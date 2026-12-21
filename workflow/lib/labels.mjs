@@ -1,6 +1,6 @@
 // Label sync and check. Rules: workflow/spec/labels.md.
 import { KIT_GROUPS } from "./config.mjs";
-import { isBlockerNote, MANUAL_LABEL, phaseOf } from "./protocol.mjs";
+import { isBlockerNote, MANUAL_LABEL, phaseOf, typeProblem } from "./protocol.mjs";
 
 const norm = (s) => (s || "").toLowerCase();
 
@@ -77,7 +77,12 @@ export function checkIssues(issues, config) {
     if (verdicts.length) problems.push(`${ref}: a verdict label is for PRs only: ${verdicts.join(", ")}`);
     if (i.state === "open" && states.length !== 1) problems.push(`${ref}: needs exactly one state label, has ${states.length ? states.join(", ") : "none"}`);
     if (i.state === "closed" && states.length) problems.push(`${ref}: closed but still has state ${states.join(", ")}`);
-    if (types.length && !types.includes(i.type)) problems.push(`${ref}: issue type ${i.type ? `"${i.type}" is not one of ${types.join(", ")}` : "missing"}`);
+    if (types.length) {
+      const problem = typeProblem({ type: i.type }, types);
+      if (problem?.reason === "missing") problems.push(`${ref}: issue type missing`);
+      else if (problem?.reason === "unsupported") problems.push(`${ref}: issue type "${problem.type}" is not one of ${types.join(", ")}`);
+      else if (problem?.reason === "unavailable") problems.push(`${ref}: issue type unavailable (GitHub did not return the type)`);
+    }
     if (i.state === "open" && states.includes("Blocked") && !(i.comments || []).some((c) => isBlockerNote(c.body) || phaseOf(c.body) === "needs-user")) {
       problems.push(`${ref}: Blocked without a blocker comment (<!-- apm:blocked --> or <!-- apm:needs-user -->)`);
     }

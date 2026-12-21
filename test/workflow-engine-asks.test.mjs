@@ -210,7 +210,10 @@ test("an implementer's needs-user opens one maintainer-only ask with its options
   mem.finish(first, askReport(first, { options: OPTS, recommend: "B" }), new Date(engine.now()).toISOString());
   await tick(engine);
   const [d] = decisions.openDecisions(dir);
-  assert.deepEqual([d.kind, d.target, d.maintainerOnly, d.question, d.options.map((o) => [o.id, o.effect])], ["ask", "issue-12", true, "Keep the field?", [["A", "the field stays"], ["B", "the field goes"], ["block", "the issue is parked in Blocked and its runs stop until you resume it"], ["close", "the engine stops all work on #12, closes its PR and closes the issue as not planned"]]]);
+  assert.deepEqual([d.kind, d.target, d.maintainerOnly, d.question, d.options.map((o) => [o.id, o.effect])], ["ask", "issue-12", true, "Keep the field?", [["A", "the field stays"], ["B", "the field goes"], ["reply", "your answer (the note) is posted on the issue and the worker goes on with it"], ["block", "the issue is parked in Blocked and its runs stop until you resume it"], ["close", "the engine stops all work on #12, closes its open PR with a closed note, deletes its branch and worktree, and closes the issue as not planned"]]]);
+  assert.equal(d.options.find((o) => o.id === "reply").label, "None of these — Reply");
+  assert.equal(d.options.find((o) => o.id === "reply").needsNote, true);
+  assert.equal(d.options.find((o) => o.id === "close").label, "Close issue as not planned");
   assert.equal(d.recommendation.option, "B");
   await tick(engine);
   assert.equal(decisions.openDecisions(dir).length, 1, "a second route of the run opens no second card");
@@ -233,10 +236,13 @@ test("an ask stores each option's pros and cons and the recommendation's reason 
 test("a planner's needs-user opens an ask on the issue; a verifier's opens one on its PR with the report's options (#571 AC-1)", async (t) => {
   const { dir, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   const planner = await ask(engine, "planner", "p1");
-  assert.deepEqual([planner.kind, planner.target, planner.context.role, planner.options.length], ["ask", "issue-12", "planner", 4]);
+  assert.deepEqual([planner.kind, planner.target, planner.context.role, planner.options.length], ["ask", "issue-12", "planner", 5]);
   const { openAsk } = await import("../workflow/lib/engine/asks.mjs");
   const v = openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "Is it intended?", options: OPTS, recommend: "A", pr: 55, head: "a".repeat(40) }, engine.now());
-  assert.deepEqual([v.kind, v.target, v.maintainerOnly, v.options.map((o) => o.id), decisions.readDecision(dir, v.id).recommendation.option, v.context.head], ["ask", "pr-55", true, ["A", "B"], "A", "a".repeat(40)]);
+  assert.deepEqual([v.kind, v.target, v.maintainerOnly, v.options.map((o) => o.id), decisions.readDecision(dir, v.id).recommendation.option, v.context.head], ["ask", "pr-55", true, ["A", "B", "reply"], "A", "a".repeat(40)]);
+  assert.equal(v.options.find((o) => o.id === "reply").label, "None of these — Reply");
+  assert.equal(v.options.find((o) => o.id === "reply").needsNote, true);
+  assert.match(v.options.find((o) => o.id === "reply").effect, /posted on the PR and the verifier runs again/);
   // Outside APM (no issue) the card is on the PR as well.
   const outside = openAsk(engine, { run: "v2", ref: { pr: 77 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "Which?", pr: 77, head: "b".repeat(40) }, engine.now());
   assert.deepEqual([outside.target, outside.options.map((o) => o.id)], ["pr-77", ["reply", "drop"]]);
@@ -366,8 +372,10 @@ test("answering close on a planner's ask card records one work close, lifts no B
   const gh = askGh();
   engine.mergeGh = gh;
   const d = await ask(engine, "planner", "p1", { options: [{ id: "C", label: "Close #12", does: "close it" }] }, { engineBlocked: true, priorState: "Ready" });
-  assert.deepEqual(d.options.map((o) => o.id), ["C", "block", "close"]);
-  assert.match(d.options.find((o) => o.id === "close").effect, /closes the issue as not planned/);
+  assert.deepEqual(d.options.map((o) => o.id), ["C", "reply", "block", "close"]);
+  assert.equal(d.options.find((o) => o.id === "reply").label, "None of these — Reply");
+  assert.equal(d.options.find((o) => o.id === "close").label, "Close issue as not planned");
+  assert.match(d.options.find((o) => o.id === "close").effect, /closes its open PR with a closed note, deletes its branch and worktree, and closes the issue as not planned/);
   decisions.decide(dir, d.id, "close", { by: "alice", note: "not needed" });
   const res = await tick(engine);
   assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "close");
@@ -438,6 +446,30 @@ test("an answer posts once, wakes the worker once and restores the engine's Bloc
   assert.deepEqual(gh.wrote.states, [[12, "Working"]]);
   assert.equal(askEvents(dir, d.id), 1);
   assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "B");
+  await tick(engine);
+  await tick(engine);
+  assert.equal(gh.wrote.comments.length, 1, "later ticks post nothing again");
+  assert.equal(askEvents(dir, d.id), 1, "and wake the worker once");
+});
+
+test("answering reply on a card with report options posts the note and wakes the worker once (#1246 AC-2)", async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const gh = askGh();
+  engine.mergeGh = gh;
+  const first = (await tick(engine)).started[0].run;
+  mem.finish(first, askReport(first, { options: OPTS }), new Date(engine.now()).toISOString());
+  runs.updateRun(dir, first, { delivery: { published: { priorState: "Working", engineBlocked: true } } }, engine.now());
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  assert.deepEqual(d.options.map((o) => o.id), ["A", "B", "reply", "block", "close"]);
+  decisions.decide(dir, d.id, "reply", { by: "alice", note: "none of these, keep both" });
+  await tick(engine);
+  assert.equal(gh.wrote.comments.length, 1);
+  assert.match(gh.wrote.comments[0][1], /None of these — Reply/);
+  assert.match(gh.wrote.comments[0][1], /none of these, keep both/);
+  assert.deepEqual(gh.wrote.states, [[12, "Working"]]);
+  assert.equal(askEvents(dir, d.id), 1, "one wake event");
+  assert.equal(decisions.readDecision(dir, d.id).answer.applied.what, "reply");
   await tick(engine);
   await tick(engine);
   assert.equal(gh.wrote.comments.length, 1, "later ticks post nothing again");

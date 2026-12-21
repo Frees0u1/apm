@@ -48,11 +48,12 @@ const isBot = (a) => a?.__typename === "Bot";
 const item = (c, at = c.createdAt) => ({ body: c.body || "", at, login: login(c.author), bot: isBot(c.author), ...(c.url ? { url: c.url } : {}) });
 const byAt = (a, b) => String(a.at).localeCompare(String(b.at));
 
-export function normalizeIssue(n) {
+export function normalizeIssue(n, { withType = true } = {}) {
+  const type = !withType || !Object.hasOwn(n, "issueType") ? undefined : n.issueType ? { name: n.issueType.name } : null;
   return {
     number: n.number, title: n.title, body: n.body || "", labels: (n.labels?.nodes || []).map((l) => ({ name: l.name })),
     user: n.author ? { login: login(n.author), type: isBot(n.author) ? "Bot" : "User" } : null,
-    type: n.issueType ? { name: n.issueType.name } : null, created_at: n.createdAt, updated_at: n.updatedAt,
+    type, created_at: n.createdAt, updated_at: n.updatedAt,
     // The body's last edit (the plan goes stale when a maintainer or trusted bot edits it after the plan: plan.mjs).
     lastEditedAt: n.lastEditedAt ?? null, editor: n.editor ? login(n.editor) : null, editorBot: isBot(n.editor),
     // GitHub's native relations: the issues blocking this one (its dependencies, read before the body's lines) and its parent.
@@ -191,7 +192,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
     defaultBranch ??= r.defaultBranchRef?.name ?? null;
     defaultBranchOid ??= r.defaultBranchRef?.target?.oid ?? null;
     if (!main && r.defaultBranchRef?.target?.oid) main = mainChecks(r.defaultBranchRef.target);
-    if (vars.issues) issues.push(...(r.issues?.nodes || []).map(normalizeIssue));
+    if (vars.issues) issues.push(...(r.issues?.nodes || []).map((n) => normalizeIssue(n, { withType })));
     if (vars.prs) prs.push(...(r.pullRequests?.nodes || []).map(normalizePr));
     vars = {
       ...vars,
@@ -200,7 +201,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
     };
   }
   const done = now();
-  return { v: SNAPSHOT_VERSION, repo, at: new Date(done).toISOString(), tookMs: done - started, pages, defaultBranch, defaultBranchOid, ...(main ? { main } : {}), ...(rateLimit ? { rateLimit } : {}), issues, prs };
+  return { v: SNAPSHOT_VERSION, repo, at: new Date(done).toISOString(), tookMs: done - started, pages, defaultBranch, defaultBranchOid, withType, ...(main ? { main } : {}), ...(rateLimit ? { rateLimit } : {}), issues, prs };
 }
 
 // Runs a query through the gh CLI (makeGh(root).gh). Variables: strings with -f, booleans with -F; nulls are left out.

@@ -62,10 +62,13 @@ export function openAsk(engine, run, res, now = engine.now()) {
   if (!target) return null;
   const onIssue = !target.startsWith("pr-");
   const blockOption = { id: BLOCK, label: "Block (park)", effect: "the issue is parked in Blocked and its runs stop until you resume it" };
-  const closeOption = { id: CLOSE, label: "Close (not planned)", effect: `the engine stops all work on #${issue}, closes its PR and closes the issue as not planned` };
+  const closeOption = { id: CLOSE, label: "Close issue as not planned", effect: `the engine stops all work on #${issue}, closes its open PR with a closed note, deletes its branch and worktree, and closes the issue as not planned` };
+  const replyEffect = res.role === "verifier" ? "your answer (the note) is posted on the PR and the verifier runs again" : "your answer (the note) is posted on the issue and the worker goes on with it";
+  const replyOption = { id: REPLY, label: "None of these — Reply", needsNote: true, effect: replyEffect };
   const options = res.options?.length
     ? [
       ...res.options.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.pros?.length ? { pros: o.pros } : {}), ...(o.cons?.length ? { cons: o.cons } : {}), ...(o.subscribe ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) })),
+      replyOption,
       ...(onIssue && !res.options.some((o) => o.id === BLOCK) ? [blockOption] : []),
       ...(onIssue ? [closeOption] : []),
     ]
