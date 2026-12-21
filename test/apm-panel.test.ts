@@ -5,6 +5,7 @@ import test from "node:test";
 import { createApm, inboxCount, LAST_READ_MAX_MS, partOf, refusalOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
 import { createLineReader } from "../server/line.ts";
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
+import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, isCurrent, joinPage, livePanelSchema, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
@@ -1391,4 +1392,90 @@ test("runs sections: the attention label keeps the panel count until its page ar
   assert.equal(attentionLabelCount([], "gone", 0, 3), 3, "a failed read: the panel count names the filter");
   assert.equal(attentionLabelCount(rows, null, 4, 6), 6, "rows past the one page stay unread: the panel count wins");
   assert.equal(attentionLabelCount(rows, null, 0, 2), 2, "a whole page: the loaded row count names the filter");
+});
+
+// The deferred answers behind the Runs section tracker: each test resolves or rejects them by hand.
+const flush = () => new Promise((res) => setImmediate(res, 0));
+const track = () => {
+  const emitted: SectionsSnap[] = [];
+  const attentionAnswers: { resolve(v: PageResult): void; reject(e: unknown): void }[] = [];
+  const historyAnswers: { resolve(v: PageResult): void; reject(e: unknown): void }[] = [];
+  const runAnswers: { resolve(v: unknown): void; reject(e: unknown): void }[] = [];
+  const calls: string[] = [];
+  const fetch: FetchRunsSections = {
+    attentionPage: (repo) => {
+      calls.push(`attention:${repo}`);
+      return new Promise<PageResult>((resolve, reject) => void attentionAnswers.push({ resolve, reject }));
+    },
+    runsPage: (repo, before) => {
+      calls.push(`history:${repo}:${before ?? "-"}`);
+      return new Promise<PageResult>((resolve, reject) => void historyAnswers.push({ resolve, reject }));
+    },
+    runRecord: (repo, runId) => {
+      calls.push(`run:${repo}:${runId}`);
+      return new Promise<unknown>((resolve, reject) => void runAnswers.push({ resolve, reject }));
+    },
+  };
+  const tracker = createRunsTracker(fetch, (s) => void emitted.push(structuredClone(s)), String);
+  return { tracker, emitted, calls, attentionAnswers, historyAnswers, runAnswers };
+};
+const recordOf = (runId: string) => ({ ...run({ run: runId }), backend: { agentId: `agent-${runId}` } });
+
+test("runs tracker: a deep-link answer after a repository switch writes nothing and consumes no nonce (#1304)", async () => {
+  const t = track();
+  const opened: string[] = [];
+  const settled: number[] = [];
+  t.tracker.select("acme/a", "active", "", new Set());
+  t.tracker.deepLink("acme/a", "r9", 7, (r) => void opened.push(r.run), (n) => void settled.push(n));
+  assert.deepEqual(t.calls, ["run:acme/a:r9"]);
+  t.tracker.select("acme/b", "active", "", new Set());
+  t.runAnswers[0].resolve(recordOf("r9"));
+  await flush();
+  await flush();
+  assert.equal(opened.length, 0, "the old repository's row never opens in the new repository");
+  assert.equal(settled.length, 0, "the old nonce is not consumed in the new repository");
+  // A deep link in the current repository still applies, and a failure still consumes its nonce there.
+  t.tracker.deepLink("acme/b", "r9", 8, (r) => void opened.push(r.run), (n) => void settled.push(n));
+  t.runAnswers[1].resolve(recordOf("r9"));
+  await flush();
+  await flush();
+  assert.deepEqual(opened, ["r9"]);
+  assert.deepEqual(settled, [8]);
+  t.tracker.deepLink("acme/b", "r8", 9, (r) => void opened.push(r.run), (n) => void settled.push(n));
+  t.runAnswers[2].reject(new Error("gone"));
+  await flush();
+  await flush();
+  assert.deepEqual(opened, ["r9"], "a failed read opens nothing");
+  assert.deepEqual(settled, [8, 9], "a failed read still consumes its nonce in its own repository");
+});
+
+test("runs tracker: a live tick while the first history page loads sends no second request and keeps the answer (#1304)", async () => {
+  const t = track();
+  t.tracker.select("acme/a", "all", "", new Set(["live"]));
+  assert.deepEqual(t.calls, ["history:acme/a:-"]);
+  t.tracker.select("acme/a", "all", "", new Set(["live", "r2"]));
+  assert.deepEqual(t.calls, ["history:acme/a:-"], "no duplicate first-page request on a live tick");
+  t.historyAnswers[0].resolve({ runs: [run({ run: "h1" }), run({ run: "r2" })], more: 5, cursor: "h1" });
+  await flush();
+  await flush();
+  const history = t.emitted.at(-1)?.history;
+  assert.deepEqual(history?.runs.map((r) => r.run), ["h1"], "the answer survives, joined against the current live ids");
+  assert.equal(history?.more, 5);
+  // A changed attention set drops the pages and reads the first page again.
+  t.tracker.select("acme/a", "all", "r9", new Set(["live"]));
+  assert.deepEqual(t.calls, ["history:acme/a:-", "history:acme/a:-"], "a base change reads the first page again");
+});
+
+test("runs tracker: attention reads once and a late answer under a moved filter reads again (#1304)", async () => {
+  const t = track();
+  t.tracker.select("acme/a", "attention", "", new Set());
+  t.tracker.select("acme/a", "attention", "", new Set());
+  assert.deepEqual(t.calls, ["attention:acme/a"], "one request per section and key");
+  t.tracker.select("acme/a", "active", "", new Set());
+  t.attentionAnswers[0].resolve({ runs: [run({ run: "a1" })], more: 0, cursor: "a1" });
+  await flush();
+  await flush();
+  assert.equal(t.emitted.at(-1)?.attention, null, "the late answer under a moved filter writes nothing");
+  t.tracker.select("acme/a", "attention", "", new Set());
+  assert.deepEqual(t.calls, ["attention:acme/a", "attention:acme/a"], "coming back reads again");
 });
