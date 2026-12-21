@@ -117,6 +117,11 @@ Setup
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
   labels sync [--prune] [--dry-run]         make GitHub labels match the config
   labels check [--json]                     labels and every issue against the rules
+  request check [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--json]
+                                            validate an intake draft against the repository config; exits 1 on errors
+  request verify <n> [--file <path|->] [--type <t>] [--state <s>] [--priority <p>] [--parent <n>] [--milestone <m>] [--project <p>]... [--depends-on <n>]... [--json]
+                                            read issue #<n> back from GitHub and report differences between requested
+                                            and observed metadata; exits 1 on any difference
   schedule install|uninstall <job...>       ${SCHEDULE_JOBS.join(", ")} (launchd on macOS, systemd on Linux)
   schedule print <job> [--format launchd|systemd|cron]
   hooks install|uninstall|status --provider claude [--scope user|project]
@@ -334,4 +339,16 @@ Maintenance
                                             in Triage, with versions unless --no-env; --dry-run only prints it
   lint                                      lint the kit's own skills and agents
   version`;
+
+// The HELP lines for one command, with their continuation lines.
+export function usage(cmd) {
+  const lines = HELP.split("\n");
+  const out = [];
+  lines.forEach((l, i) => {
+    if (l !== `  ${cmd}` && !l.startsWith(`  ${cmd} `)) return;
+    out.push(l);
+    for (let j = i + 1; /^ {6,}\S/.test(lines[j] || ""); j++) out.push(lines[j]);
+  });
+  return out.length ? `Usage:\n${out.join("\n")}` : HELP;
+}
 

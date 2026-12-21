@@ -371,7 +371,7 @@ The state icon on the card repeats the column's, so a card still tells its state
 1. Press Move. A host `Modal` opens titled `Move #214`. On compact it presents as a bottom sheet (assumed; see section 5).
 2. The body lists every column in board order as full-width rows, min height 44 (48 on compact), 14/500 `foreground`.
 3. The row of the card's state is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press. A row the state machine does not allow from the card's state (`canMoveTo`, [states.md](../workflow/spec/states.md) section 1) is `foregroundMuted` and disabled the same way, without the check. A `PendingDesign` card has no checked row: it can move to `Working`, the column it shows in (the design accepted, or feedback), though a drop on that column is no move.
-4. Choosing a row closes the modal at once and runs the same optimistic move as a drop. The card travels to its new place on `glide` (3), and the wide board scrolls sideways to the column on `flow` when it is off screen.
+4. Choosing a row closes the modal at once and runs the same optimistic move as a drop. The card lands at the tail of the target column until the server list settles the move. The card travels to its new place on `glide` (3), and the wide board scrolls sideways to the column on `flow` when it is off screen.
 5. Escape, the scrim, and the host close button dismiss it. Focus returns to the Move control.
 
 There is no "Cancel" row; the host close is enough.
@@ -931,7 +931,7 @@ The output schema, built per repository so `type` and `labels` are enums of what
 - The agent never asks before filing. What it is unsure about goes into the body as an `### Open questions` section (and the issue lands in the start state, `Triage` by default, where a maintainer looks), not into a dialog.
 - There is no state in the answer. Every request lands in `intake.state` (`Triage` by default), and only a maintainer moves it on, on the board or on GitHub; whatever the request says, the agent cannot make an issue eligible for automatic picking (`workflow/spec/states.md` section 1.1).
 - Labels outside the allowed groups and types outside the repository's formats are dropped by the board.
-- The board checks the labels with `checkLabels` in `shared/request.ts`. The check reads the group from the catalog entry. It does not read the group from the label name. Two labels from a single-value group (`priority`) form a conflict. A conflicting first draft fails with a reason that names the labels. A conflicting revision keeps the previous draft. The board writes nothing to GitHub in either case.
+- The board checks the labels with `checkLabels` in `shared/intake.mjs` (re-exported by `shared/request.ts`). The check reads the group from the catalog entry. It does not read the group from the label name. Two labels from a single-value group (`priority`) form a conflict. A conflicting first draft fails with a reason that names the labels. A conflicting revision keeps the previous draft. The board writes nothing to GitHub in either case. The same module backs `apm-flow request check` and `apm-flow request verify <n>`.
 - `action` is `file` on the first turn. On later turns (6.6) it is `update`, or `close` when the maintainer says to drop it or calls it a duplicate.
 
 ### 6.6 Changing it: the agent's chat in Paseo
