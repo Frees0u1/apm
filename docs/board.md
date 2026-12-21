@@ -146,7 +146,7 @@ Survey of button-click flows:
 | Engine on/off, Retry now, Start supervisor | No | A multi-step change with no single known result; a wrong "off" is worse than waiting. |
 | Work Pause / Resume / Close | No | Close is destructive with a confirm; the engine decides the result of the others. |
 | Requests Discard / Close / Retry / Confirm | No | They start agent or GitHub work whose result (an issue number, a failure) is not known ahead. |
-| Open chat, Details, Other actions, Show more, Copy | Not applicable | No server write. |
+| Open chat, Details, Show actions, Hide actions, Show more, Copy | Not applicable | No server write. |
 
 In the review sheet, **Revise** (not shown on your own PRs) submits a GitHub **Request changes** review on the head you saw; the PR moves to **Agents revising** at once.
 
@@ -196,6 +196,8 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
 **Hand back.** When this host runs the repository's engine, **Hand back** runs `apm-flow work handback <n> --check --json` and opens a **Hand back** sheet. The sheet lists the agents the check suggests as chips and has an **Agent ID** field. The agent is optional: with no chip and an empty field, the board runs `work handback <n> --no-agent`; with an agent, `--agent <id>`. Evidence the PR body lacks (the `missing` list) shows in the sheet, and the button becomes **Hand back anyway** (`--anyway`). A state problem, such as a closed or Blocked issue, shows inline and keeps the button off. If the CLI refuses the agent, the sheet shows its reason, the item stays `Manual`, and the sheet reads the check again so its **Missing** list and button match the current facts. The CLI records the request and the engine removes `Manual` at its next tick, which can still refuse the agent; so an engine hand-back has no optimistic overlay and the card shows `Manual` until the server stops saying so. When this host runs no engine for the repository, **Hand back** removes the label with one click, as **Take over** adds it.
 
 On the **Needs you** hand-back card (an `ask` with `context.role` `handback`), the title is `#<n> <title> · Hand back`, the **Use my session** note field is labeled **Agent ID**, and the reason the engine refused the last agent ID shows on its own line (the decision's `refused` field in `apm-flow engine panel --json`).
+
+**Decision cards.** A decision card shows one question and a short set of comparable choices. Each choice shows its identifier and label (an A to F or number id reads as `C. label`), its effect, and its pros and cons beside its own control. The recommended choice carries the mark and the reason. The reason shows one time. **Show actions** opens the **Workflow** group (Reply, Park, Give up, Use my session) and the close option. **Hide actions** closes them. **Close issue as not planned** uses the danger button, shows its effect on the issue and the open PR, and asks for a confirmation. It is never the primary choice. A record without pros, cons, or a reason still renders and still answers.
 
 ### Tasks cards, progress, and avatars
 

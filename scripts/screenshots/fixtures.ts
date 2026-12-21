@@ -280,9 +280,12 @@ const inbox = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("prs
     id: "d-7", kind: "ask", title: "Rename legacy export in shared helpers", question: "The plan says to rename the export, but two callers outside the repo import it. Rename anyway or keep an alias?",
     facts: null, ref: { issue: 72, pr: 51 }, run: "r1", agentId: "a1", at: ago(6 * minute), maintainerOnly: true, context: { role: "implementer" },
     options: [
-      { id: "alias", label: "Keep an alias", effect: "the old name stays as an alias and the worker goes on" },
+      { id: "alias", label: "Keep an alias", effect: "the old name stays as an alias and the worker goes on",
+        pros: ["the two outside callers keep working"], cons: ["the old name stays exported"] },
       { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
       { id: "drop", label: "Give up", effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
+      { id: "block", label: "Block (park)", effect: "the issue is parked in Blocked and its runs stop until you resume it" },
+      { id: "close", label: "Close issue as not planned", effect: "the engine stops all work on #72, closes its open PR with a closed note, deletes its branch and worktree, and closes the issue as not planned" },
     ],
     recommendation: { option: "alias", why: "the two outside callers keep working", by: "supervisor", at: ago(5 * minute) },
   }, {
