@@ -56,6 +56,7 @@ const DEFAULTS = {
   verification: [],
   designSkills: { primary: "", secondary: [] },
   docSkills: {},
+  selfReview: { enabled: false },
   schedule: { jobs: [], intervalMinutes: 10 },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
   approveCommand: "/approve",
@@ -109,7 +110,7 @@ export function parseConfig(text) {
 
 export function validateConfig(raw) {
   const c = { ...DEFAULTS, ...raw };
-  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "intake", "stats", "balancer"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "stats", "balancer"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   c.dispatch.nonBlocking = { ...DEFAULTS.dispatch.nonBlocking, ...(isObj(raw.dispatch?.nonBlocking) ? raw.dispatch.nonBlocking : {}) };
   c.dispatch.roles = isObj(raw.dispatch?.roles) ? { ...raw.dispatch.roles } : {};
@@ -250,6 +251,8 @@ export function validateConfig(raw) {
       if (!/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(lang)) errors.push(`docSkills.${lang}: a language tag such as en or zh-CN`);
       else if (!(skill === "" || skillName(skill))) errors.push(`docSkills.${lang}: a skill name such as asd-ste100, or "" for none`);
     }
+  if (raw.selfReview !== undefined && !isObj(raw.selfReview)) errors.push("selfReview: a mapping with {enabled: true|false}");
+  else if (typeof c.selfReview.enabled !== "boolean") errors.push("selfReview.enabled: use true or false");
   // The board applies the same rules to approveCommand and board.* (server/workflow.ts); a test keeps them aligned.
   const states = Array.isArray(c.labels) ? c.labels.filter((l) => isObj(l) && l.group === "state").map((l) => l.name) : [];
   // A config that still names the renamed state is an error that names the migration, never a silent fallback.
