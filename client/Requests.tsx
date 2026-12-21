@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import {
-  canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, clearRequest, reviseRequest, setRequestType, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
+  canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, clearRequest, reviseRequest, setRequestType, setTypeSuccessMessage, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
   type IssueCard, type RequestChip, type RequestImage, type RequestRow,
 } from "../shared/contracts";
 import { canAttach, ImageTarget, pickImages, readImages, Thumbnails } from "./images";
@@ -256,7 +256,7 @@ export function RequestsProvider(p: {
     if (res.typeDiscrepancy) {
       toastApi.error(`GitHub still reports ${res.typeDiscrepancy.observed ?? "no type"} for #${res.number} (requested ${res.typeDiscrepancy.requested}).`);
     } else {
-      toastApi.show(`Set #${res.number} type to ${res.issueType}`, { variant: "success" });
+      toastApi.show(setTypeSuccessMessage(res.number, res.issueType), { variant: "success" });
       void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
     }
   });

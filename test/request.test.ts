@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { test } from "node:test";
 import {
   answerJsonSchema, buildBody, canSendRequest, checkLabels, withEditedWords, changeLine, createLabels, draftPrompt, draftRecheck, issueTypeOf, markerOf, paginate, parseAnswer, partitionRequests, patchLabels, quoteOriginal, SINGLE_VALUE_GROUPS,
-  requestChips, requestMarker, requestRowSchema, reconcileTypeDiscrepancy, settingsSchema, stripMarkers, SUBMITTED_PAGE_SIZE, typeDiscrepancyOf, workflowSchema,
+  requestChips, requestMarker, requestRowSchema, reconcileTypeDiscrepancy, setTypeSuccessMessage, settingsSchema, stripMarkers, SUBMITTED_PAGE_SIZE, typeDiscrepancyOf, workflowSchema,
   base64Bytes, imageProblem, imageTypeOf, MAX_IMAGE_BYTES, submitRequest, withEditedImages, type RequestRow,
 } from "../shared/contracts.ts";
 import { loadImages, saveImages } from "../server/images.ts";
@@ -308,6 +308,8 @@ test("typeDiscrepancyOf, reconcileTypeDiscrepancy, and partitionRequests for dis
   assert.equal(reconcileTypeDiscrepancy({ requested: "Feature", observed: null }, "Feature", "open"), null);
   assert.equal(reconcileTypeDiscrepancy({ requested: "Feature", observed: null }, null, "closed"), null);
   assert.deepEqual(reconcileTypeDiscrepancy({ requested: "Feature", observed: null }, "Bug", "open"), { requested: "Feature", observed: "Bug" });
+  assert.equal(setTypeSuccessMessage(108, "Feature"), "Set #108 type to Feature");
+  assert.equal(setTypeSuccessMessage(108, null), "Cleared type mismatch for #108");
 
   const base = (id: string, extra: Partial<RequestRow> = {}): RequestRow => ({
     id, repo: "o/r", text: id, status: "filed", startedAt: "2026-12-04T10:00:00Z", agentId: "a1", archived: false,

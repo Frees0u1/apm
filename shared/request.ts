@@ -287,6 +287,11 @@ export function reconcileTypeDiscrepancy(
   return { requested: discrepancy.requested, observed };
 }
 
+// Toast message for Set type success when typeDiscrepancy is cleared.
+export function setTypeSuccessMessage(number: number, issueType: string | null): string {
+  return issueType ? `Set #${number} type to ${issueType}` : `Cleared type mismatch for #${number}`;
+}
+
 // One muted line of what an update changed, for the issue card in the agent's chat.
 export function changeLine(before: { title: string; body: string; labels: string[]; type: string | null }, after: typeof before): string {
   const parts: string[] = [];
