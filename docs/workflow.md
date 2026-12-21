@@ -49,6 +49,8 @@ To turn off verdict labels, remove both labels from `labels` in `.github/apm.exa
 
 **Corrections.** When a PR answers a maintainer comment, verifier fail, or reviewer finding, the **Corrections** and **Reviewer findings** tables must name the check (`lint`, `type`, `test`, `doctor`, or `api`) that now catches that mistake, or explain why none is possible. `apm-flow corrections <pr>` validates the tables and the verifier counts every listed problem as blocking ([report.md](../workflow/spec/report.md)).
 
+**Intake request validation.** `apm-flow request check` validates an intake draft against the repository config (`labels`, `issueTypes`, and `intake`). It accepts `--file <path|->` (JSON) or flags (`--title`, `--body`, `--type`, `--state`, repeatable `--label`, `--json`). It exits 1 when the draft has a validation error. `apm-flow request verify <n>` reads issue `#<n>` back from GitHub and compares the observed native type, state, priority, and requested links (`--parent`, `--milestone`, `--project`, `--depends-on`) against the requested values. It exits 1 on any difference and never reports a requested value as observed. Both commands are read-only (`read`, `gh-read`) and available to all roles.
+
 ## Design review
 
 Design review happens on the draft PR's description ([design-review.md](../workflow/spec/design-review.md)). For the first review and every revision of a `Design` draft:

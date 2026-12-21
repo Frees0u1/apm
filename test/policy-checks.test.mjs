@@ -67,8 +67,8 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
   // to broker-judged so Tier 0 blocked-engine-only can inspect labels: their prefix allow rules are gone on purpose.
   const dropped = new Set(["npm run test", "npm run check", "npm run build", "gh pr create", "gh pr edit", "apm-flow pr-label"]);
   const droppedRule = (r) => [...dropped].some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:npm (test|run (test|typecheck|lint|check|build)`));
-  // `apm-flow artifacts`, `apm-flow skills check` and `apm-flow supervisor` are commands added since main's lists were recorded; so are the exact-name `Skill(<name>)` rules.
-  const isCheckRule = (r) => /^Skill\([^*()]+\)$/.test(r) || /apm-flow (?:artifacts|skills check|supervisor\b)/.test(r) || Object.values(config.checks).some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(`));
+  // `apm-flow artifacts`, `apm-flow request`, `apm-flow skills check` and `apm-flow supervisor` are commands added since main's lists were recorded; so are the exact-name `Skill(<name>)` rules.
+  const isCheckRule = (r) => /^Skill\([^*()]+\)$/.test(r) || /apm-flow (?:artifacts|request\b|skills check|supervisor\b)/.test(r) || Object.values(config.checks).some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(`));
   for (const provider of COMPILED_PROVIDERS) {
     if (provider === "codex" || provider === "muse") continue;
     for (const role of POLICY_ROLES) {

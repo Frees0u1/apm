@@ -74,6 +74,8 @@ The board refuses an answer with two labels from a single-value group. The `prio
 
 At confirm, the board checks the stored labels against the current catalog again. It removes labels that left the catalog. It keeps valid labels. If the check removed a label or found a conflict, the board files nothing. It stores the revised labels and returns the draft to preview with a note. A second confirm files the revised labels.
 
+The CLI exposes the same intake rules through `apm-flow request check` and `apm-flow request verify <n>` (`shared/intake.mjs`). `request check` rejects two priority labels (by catalog group, including custom priority names), a missing or unknown native type when `issueTypes` is non-empty, a state outside `Triage` and `Backlog` or absent from the catalog, and any unconfigured or non-suggested label. It never invents size, owner, or dependencies. `request verify <n>` reads issue `#<n>` back from GitHub, reports every difference in native type, state, priority, and requested links, and exits 1 on any difference. It never reports a requested value as observed.
+
 ## Issue types
 
 When the repository uses GitHub native issue types, every issue (open and closed) must have one. List valid types under `issueTypes` in `.github/apm.example.yml`. `apm-flow labels check` enforces this rule (in this repository, CI runs it on `main`, daily, and on demand — not on pull requests, because issue state is not PR code).
