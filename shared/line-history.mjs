@@ -620,7 +620,7 @@ function shipItemsAt(log, at, issueOfPr, titles) {
     }
   }
   for (const [pr, item] of fromDone) if (!byPr.has(pr)) byPr.set(pr, item);
-  return [...byPr.values()].sort((a, b) => a.pr - b.pr);
+  return [...byPr.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.pr - a.pr);
 }
 
 // The line at time `t` (ISO or ms): `LineData` of client/agents-line.ts plus `at`, `range` and `truncated`. One crate per

@@ -165,6 +165,7 @@ export const GROUPS = [
   { view: "Crate rider", file: "AgentsLine.tsx", component: "Rider", controls: [["Open robot", "{label}"]] },
   { view: "Queue lane", file: "AgentsLine.tsx", component: "QueueLane", controls: [["Show", "Show "]] },
   { view: "Fold lane", file: "AgentsLine.tsx", component: "FoldLane", controls: [["Fold", "Fold the queued items"]] },
+  { view: "Ship belt", file: "ShipBelt.tsx", component: "ShipCrate", controls: [["Open shipped crate", "{`${label}. Open`}"]] },
   {
     view: "Replay bar", file: "AgentsLine.tsx", component: "ReplayBar",
     controls: [["Range", "Range: "], ["Play or pause", "{p.playing ? \"Pause\" : \"Play\"}"], ["Event", "{label}"], ["Next event", "Next event"], ["Speed", "Speed "], ["Back to now", "Back to now"]],
