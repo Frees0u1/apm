@@ -21,27 +21,29 @@ const fail = (station: Station, at: number, pr: number | null = null): Stamp => 
 const st = (station: Station, word: string, tone: Tone, slots: string | null = null): StationState => ({ station, word, tone, slots });
 const running: EngineHead = { word: "Running", tone: "ok", facts: ["tick 12 s", "1 hold", "live updates on"], running: true };
 
-// The replayed item's day, stamp by stamp: planned, PR 230 built, failed at verify and sent back, PR 236 built, verified.
-const trail212 = [ok("plan", t(8, 31)), ok("implement", t(9, 12), 230), fail("verify", t(9, 42), 230), ok("implement", t(10, 5), 236), ok("verify", t(11, 40), 236)];
-const c220 = crate(220, "Docs: setup guide", "merge", t(7, 55), [], [240], [ok("plan", t(6, 10)), ok("implement", t(6, 50), 240), ok("verify", t(7, 20), 240), ok("review", t(7, 55), 240)], { waitsOnYou: true });
-const trail209 = [ok("plan", t(5, 0)), ok("implement", t(5, 40), 233), ok("verify", t(6, 20), 233), ok("review", t(7, 10), 233)];
+// The replayed item's day, stamp by stamp: planned, PR 230 built and reviewed, failed at verify and sent back, PR 236
+// built and still in review (its reviewer asks a permission).
+const trail212 = [ok("plan", t(8, 31)), ok("implement", t(9, 12), 230), ok("review", t(9, 20), 230), fail("verify", t(9, 42), 230), ok("implement", t(10, 5), 236)];
+const c220 = crate(220, "Docs: setup guide", "merge", t(7, 55), [], [240], [ok("plan", t(6, 10)), ok("implement", t(6, 50), 240), ok("review", t(7, 20), 240), ok("verify", t(7, 40), 240)], { waitsOnYou: true });
+const trail209 = [ok("plan", t(5, 0)), ok("implement", t(5, 40), 233), ok("review", t(6, 20), 233), ok("verify", t(7, 10), 233)];
 
 const liveCrates: Crate[] = [
   crate(214, "Board: drag between lanes", "plan", t(13, 58), [agent("run-p214", "planner", "claude", "running", "opus")]),
   crate(218, "Agents: history read model", "plan", t(13, 12)),
   crate(216, "Settings: profile diff", "implement", t(13, 31), [agent("run-i216", "implementer", "agy", "idle")], [], [ok("plan", t(12, 50))], { paused: true }),
-  crate(219, "Agents: live line", "implement", t(13, 50), [agent("run-i219", "implementer", "codex", "running", "gpt-5")], [241], [ok("plan", t(13, 20))]),
-  crate(215, "Stats: cost per model", "verify", t(13, 40), [agent("run-v215", "verifier", "claude", "running", "sonnet")], [238], [ok("plan", t(11, 5)), ok("implement", t(13, 30), 238)]),
+  crate(219, "Agents: live line", "implement", t(13, 50), [agent("run-i219", "implementer", "codex", "running", "gpt-5")], [241], [ok("plan", t(13, 20))],
+    { reviewSkip: { pr: 241, at: t(13, 52), reason: "implementer self-review is enough" } }),
+  crate(215, "Stats: cost per model", "verify", t(13, 40), [agent("run-v215", "verifier", "claude", "running", "sonnet")], [238], [ok("plan", t(11, 5)), ok("implement", t(13, 30), 238), ok("review", t(13, 35), 238)]),
   crate(212, "Webhook retries back off", "review", t(14, 2), [agent("run-r212", "reviewer", "codex", "attention", "gpt-5")], [230, 236], trail212),
-  crate(221, "CLI: doctor hints", "review", t(13, 20), [agent("run-r221", "reviewer", "claude", "running", "opus")], [242], [ok("plan", t(10, 10)), ok("implement", t(12, 30), 242), ok("verify", t(13, 20), 242)]),
+  crate(221, "CLI: doctor hints", "review", t(13, 20), [agent("run-r221", "reviewer", "claude", "running", "opus")], [242], [ok("plan", t(10, 10)), ok("implement", t(12, 30), 242)]),
   c220,
   crate(209, "Logs: rotate files", "shipped", t(10, 5), [], [233], [...trail209, ok("merge", t(10, 5), 233)]),
 ];
 const liveStations: StationState[] = [
   st("plan", "Admitted", "ok", "1 of 2"),
   st("implement", "Quota wait", "warn", "2 of 3"),
-  st("verify", "Running", "ok", "1 of 2"),
   st("review", "Permission ask", "warn", "2 of 2"),
+  st("verify", "Running", "ok", "1 of 2"),
   st("merge", "Needs approval", "warn"),
 ];
 const live: LineData = { crates: liveCrates, stations: liveStations, engine: running, shipped: 14, repo: [],
@@ -50,8 +52,10 @@ const live: LineData = { crates: liveCrates, stations: liveStations, engine: run
 // The same day as events: the line at each one is rebuilt from the run records (here, by hand).
 export const EVENTS: ReplayEvent[] = [
   [t(8, 10), "planner started on #212"], [t(8, 31), "planner handed #212 to implement"], [t(8, 33), "implementer started on #212"],
-  [t(9, 12), "PR 230 opened, to verify"], [t(9, 42), "verifier failed PR 230, back to implement"], [t(10, 5), "PR 236 opened, to verify; PR 233 merged"],
-  [t(11, 50), "#212 to review; planner started on #214"], [t(13, 31), "implementer paused for quota"], [t(13, 50), "PR 241 opened"], [t(14, 2), "reviewer asks a permission"], [t(14, 8), "supervisor approved PR 236"],
+  [t(9, 12), "PR 230 opened, to review"], [t(9, 20), "reviewers approved PR 230"], [t(9, 42), "verifier failed PR 230, back to implement"],
+  [t(10, 5), "PR 236 opened, to review; PR 233 merged"],
+  [t(11, 50), "#212 still in review; planner started on #214"], [t(13, 31), "implementer paused for quota"], [t(13, 50), "PR 241 opened"],
+  [t(13, 52), "Review skipped for PR 241: implementer self-review is enough"], [t(14, 2), "reviewer asks a permission"], [t(14, 8), "supervisor approved PR 236"],
 ].map(([at, what]) => ({ at: at as number, clock: clock(at as number), what: what as string }));
 
 // A busy day: 1,700 events from 06:00 to 14:00 (every 17 s), so the track must merge its ticks (design 10.9).

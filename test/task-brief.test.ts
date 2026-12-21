@@ -50,6 +50,17 @@ test("an ended item draws its whole timeline: a node per entry, a round header o
   assert.ok(rows.indexOf(gap!) === rows.length - 2, "the wait sits before the merge");
 });
 
+test("a recorded review skip draws its own timeline node with the plan's reason and adds no run time", () => {
+  const b = brief([
+    run("r1", "planner", 0, { status: "planned" }),
+    run("r2", "implementer", 10, { sinceMs: 600_000, status: "awaiting-approval", pr: 9 }),
+    { kind: "review.skip", at: iso(20), sinceMs: 600_000, round: 1, issue: 7, pr: 9, text: "Review skipped: self-review is enough" },
+  ]);
+  const n = nodes(briefView(b, null, NOW).rows);
+  assert.equal(n.length, 3);
+  assert.deepEqual([n[2].title, n[2].fail, n[2].run, n[2].waits], ["Review skipped: self-review is enough", false, null, []]);
+});
+
 test("a lane is the role's badge in the provider's color; an unknown role or provider is neutral", () => {
   const b = brief([run("r1", "reviewer", 0), run("r2", "robot", 1, { provider: "mystery" })]);
   const [known, unknown] = nodes(briefView(b, null, NOW).rows);

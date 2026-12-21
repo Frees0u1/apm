@@ -307,12 +307,15 @@ export async function reviewStep(engine, snap, runs = listRuns(engineState(engin
     let rec = readReview(state, pr.number);
     if (!rec) {
       if (!binding) continue; // not an agent PR the engine follows
-      const planned = plannedReviewers(snap.issues.find((i) => i.number === issue), config) ?? { reviewers: [], why: "no plan" };
+      const found = plannedReviewers(snap.issues.find((i) => i.number === issue), config);
+      const planned = found ?? { reviewers: [], why: "no plan" };
       rec = writeReview(state, {
         v: 1, pr: pr.number, issue, h0: pr.headRefOid, at: new Date(now).toISOString(), planned: planned.reviewers.length, why: planned.why, sent: planned.reviewers.length === 0, released: null,
         slots: planned.reviewers.map((r, i) => ({ i, focus: r.focus, paths: r.paths, status: "pending", attempts: 0, providers: [], run: null, findings: [], summary: null, by: null })),
       });
-      state.events.append({ kind: "review.planned", pr: pr.number, issue, head: rec.h0, reviewers: rec.planned }, now);
+      // A valid plan that names no reviewer skips the review: the reason travels on the event, so the line can show
+      // the skip without reading the review record. A missing plan stays unknown (no reason).
+      state.events.append({ kind: "review.planned", pr: pr.number, issue, head: rec.h0, reviewers: rec.planned, ...(found && found.reviewers.length === 0 && found.why ? { reason: found.why } : {}) }, now);
     }
     if (!rec.planned) continue;
     let changed = false;

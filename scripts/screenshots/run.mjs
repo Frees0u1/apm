@@ -255,7 +255,9 @@ try {
     }
     // brief-*: press a crate or a robot of issue 219, so the picture shows the task brief it opens (brief-replay: at PR 241, read-only).
     if (state === "brief-replay") {
-      await page.getByRole("button", { name: /PR 241 opened/ }).first().click();
+      // The ticks around PR 241 share one tick on a phone (the skip was recorded two minutes after the PR opened):
+      // press the tick by the last event of its group, which matches merged and unmerged alike.
+      await page.getByRole("button", { name: /supervisor approved PR 236/ }).first().click();
       await page.waitForTimeout(1200);
     }
     if (state.startsWith("brief")) {

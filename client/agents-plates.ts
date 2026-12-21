@@ -19,7 +19,7 @@ import { STATIONS, type EngineHead, type LineData, type Station, type StationSta
 import type { RepoEngineSnapshot } from "../shared/cards.ts";
 import { ENGINE, ago, engineHeader, isQuotaPause, panelSupervisorMode, type EngineStatus, type MergeEntry, type RunRow, type RuntimeEntry } from "../shared/panel.ts";
 
-const ROLE: Record<Exclude<Station, "merge">, string> = { plan: "planner", implement: "implementer", verify: "verifier", review: "reviewer" };
+const ROLE: Record<Exclude<Station, "merge">, string> = { plan: "planner", implement: "implementer", review: "reviewer", verify: "verifier" };
 const LIVE_RUN = new Set(["starting", "running", "waiting"]);
 const MINUTE = 60_000;
 

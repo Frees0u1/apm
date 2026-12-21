@@ -4,7 +4,7 @@ import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema, lineEventsSchema } from "./agents-line.ts";
-import { configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, mergeQueueSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
+import { attentionPageSchema, configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, mergeQueueSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -198,8 +198,13 @@ export const sidebarSummary = defineSubscription({ name: "apm.sidebar", input: z
 export const configGet = defineRpc({ name: "apm.config.get", input: repoIn, output: configViewSchema });
 export const configExplain = defineRpc({ name: "apm.config.explain", input: repoIn.extend({ key: z.string().min(1) }), output: z.object({ key: z.string(), value: z.unknown().optional(), chain: z.array(sourceSchema).optional(), leaves: z.record(z.string(), z.array(sourceSchema)).optional() }) });
 export const runGet = defineRpc({ name: "apm.run.get", input: repoIn.extend({ run: z.string() }), output: z.object({ run: z.record(z.string(), z.unknown()), events: z.array(z.record(z.string(), z.unknown())) }) });
-// The next page of the Runs list's All filter, older than `before` (the feed's runsCursor, then the last page's cursor).
-export const runsPage = defineRpc({ name: "apm.runs.page", input: repoIn.extend({ before: z.string() }), output: runsPageSchema });
+// The next page of the Runs list's All filter: the first page with no `before` (50 non-pinned rows with `more` and
+// `cursor`), then older than `before` (the feed's runsCursor, then the last page's cursor). A `before` that names no
+// stored run restarts at the first page with `restarted` true. Rows stay in admitted time, then run id, order.
+export const runsPage = defineRpc({ name: "apm.runs.page", input: repoIn.extend({ before: z.string().optional() }), output: runsPageSchema });
+// The attention rows of the live run set, newest first (`engine runs --rows --attention`): the runs `attentionRuns`
+// selects, as the board server reads them. `before` pages and restarts like `apm.runs.page`.
+export const attentionPage = defineRpc({ name: "apm.attention.page", input: repoIn.extend({ before: z.string().optional(), limit: z.number().int().positive().optional() }), output: attentionPageSchema });
 // The For you Merge Queue (docs/design.md section 9), read from the local record on its own: the panel's feed is not waited on.
 // `mergeQueue` is null when the repository has no record yet.
 export const mergeQueueGet = defineRpc({ name: "apm.merge-queue.get", input: repoIn, output: z.object({ mergeQueue: mergeQueueSchema.nullable() }) });

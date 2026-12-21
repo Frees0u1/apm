@@ -12,7 +12,7 @@
 // workflow/lib/engine/history.mjs re-exports it. It imports no Node built-in.
 import { KNOWN_PROVIDERS } from "./config-schema.mjs";
 
-export const STATIONS = ["plan", "implement", "verify", "review", "merge"];
+export const STATIONS = ["plan", "implement", "review", "verify", "merge"];
 const STATION_OF = { planner: "plan", implementer: "implement", verifier: "verify", reviewer: "review" };
 // The report statuses that hand the item on (workflow/spec/report.md); `needs-user` and `failed` leave the item where it is.
 const HANDS_ON = { planner: ["planned"], implementer: ["awaiting-approval", "design-review", "split"], verifier: ["pass", "fail"], reviewer: ["reviewed"] };
@@ -374,6 +374,7 @@ export function lineBrief(state, { issue } = {}) {
   const source = sourceOf(state);
   const log = source.events({});
   const { facts, issueOfPr } = foldRuns(source, log);
+  const skips = skipOf(log, source.reviewOf);
   const issueOf = (e) => e.issue ?? issueOfPr.get(e.pr ?? e.ref?.pr) ?? null;
   const mine = facts.filter((f) => f.issue === issue && f.run.role !== "setup").sort((a, b) => a.start - b.start);
   const fallback = mine.some((f) => !log.some((e) => e.kind === "run" && e.run === f.run.run));
@@ -438,6 +439,12 @@ export function lineBrief(state, { issue } = {}) {
     if (h) holds.set(h.id, h);
     if (h && (h.issue === issue || issueOfPr.get(h.pr) === issue)) push(at, { kind: "hold", pr: h.pr ?? null, by: h.by ?? null, text: `${h.paused ? "paused" : "held"} #${issue}${h.reason ? `: ${h.reason}` : ""}` });
     else if (e.type === "runtime.remove" && e.kind === "hold" && holds.has(e.id) && (holds.get(e.id).issue === issue || issueOfPr.get(holds.get(e.id).pr) === issue)) push(at, { kind: "hold.cleared", pr: holds.get(e.id).pr ?? null, by: e.by ?? null, text: `hold on #${issue} released` });
+    else if (e.kind === "review.planned") {
+      // One entry for the PR the skip was recorded for, at the recorded time, with the full plan reason. It adds no
+      // run or reviewer time: the durations only sum runs.
+      const s = skips.get(e.pr);
+      if (s && s.issue === issue && s.at === at) push(s.at, { kind: "review.skip", pr: e.pr, text: `Review skipped: ${s.reason}` });
+    }
     else if (e.kind === "supervisor.approve" && issueOf(e) === issue) { push(at, { kind: "supervisor.approve", pr: e.pr, by: e.by ?? null, head: e.head ?? null, text: `supervisor approved PR ${e.pr}` }); mark.push({ at, kind: e.kind }); }
     else if (e.kind === "approval" && (e.issue === issue || issueOfPr.get(e.pr) === issue)) {
       const actor = e.role === "supervisor" ? "supervisor" : "human";
@@ -515,17 +522,38 @@ const agentOf = (f, t, title = null) => {
   return { id: agentId ?? f.run.run, run: f.run.run, name: `${f.run.phase ?? f.run.role}${ref ? ` ·${ref}` : ""}`, role: f.run.role, provider: providerOf(f.run.provider), model: f.run.model ?? null, status: f.stateAt(t) === "suspended" ? "idle" : "running", since: iso(f.start), open: agentId && live ? "self" : null };
 };
 
+// A recorded zero-reviewer plan per PR (PR to { at, reason, issue }): the `review.planned` event's own reason for a new
+// skip, else the retained review record when it says the plan named no reviewer for a recorded reason. A missing plan
+// (`no plan`), a missing or unreadable record, and a plan that names reviewers are unknown. One entry per PR (its first
+// head). The record is read through `reviewOf` only for a reason-less event, so a frame whose skips all carry their
+// reason costs no record read.
+function skipOf(log, reviewOf) {
+  const skips = new Map();
+  for (const e of log) {
+    if (e.kind !== "review.planned" || e.pr == null || skips.has(e.pr)) continue;
+    if (typeof e.reason === "string" && e.reason) skips.set(e.pr, { at: ms(e.at), reason: e.reason, issue: e.issue ?? null });
+    else if (typeof reviewOf === "function") {
+      const rec = reviewOf(e.pr);
+      if (rec && rec.planned === 0 && typeof rec.why === "string" && rec.why && rec.why !== "no plan") {
+        skips.set(e.pr, { at: ms(e.at), reason: rec.why, issue: e.issue ?? null });
+      }
+    }
+  }
+  return skips;
+}
+
 // Where a crate with no live run waits, from its trail (stamps by report time). The stamps after the newest implement stamp
 // are the round of the current head: a fail in it (a verifier fail, or a reviewer with a finding, whichever reported
-// first) sends the crate back to implement; a verifier pass leaves only the approval, so it waits at merge; reviewers come
-// before the verifier (engine.md, The reviewer gate), so a clean review waits at verify. After implement it waits at
-// verify, after plan at implement.
+// first) sends the crate back to implement; a verifier pass leaves only the approval, so it waits at merge; a clean
+// review waits at verify, because reviewers come before the verifier (engine.md, The reviewer gate); after implement it
+// waits at review, after plan at implement.
 function restStation(trail) {
   const from = trail.findLastIndex((s) => s.station === "implement") + 1;
   const round = trail.slice(from).filter((s) => s.station === "review" || s.station === "verify");
   if (round.some((s) => s.outcome === "fail")) return "implement";
   if (round.some((s) => s.station === "verify")) return "merge";
-  if (round.length || from > 0) return "verify";
+  if (round.length) return "verify";
+  if (from > 0) return "review";
   return "implement";
 }
 
@@ -540,6 +568,7 @@ export function lineAt(state, t) {
   const source = sourceOf(state);
   const full = source.events({});
   const { facts: all, issueOfPr } = foldRuns(source, full);
+  const skips = skipOf(full, source.reviewOf);
   const merged = full.filter((e) => e.kind === "merged" && ms(e.at) <= at).map((e) => ({ ...e, issue: e.issue ?? issueOfPr.get(e.pr) ?? null }));
   const snap = source.snapshot() ?? {};
   const titles = new Map([...(snap.issues ?? []), ...(snap.prs ?? [])].map((x) => [x.number, x.title]));
@@ -613,11 +642,17 @@ export function lineAt(state, t) {
     const title = shipEvents.find((e) => e.issue === issue && e.title)?.title ?? titles.get(issue) ?? `#${issue}`;
     const agents = running.map((f) => agentOf(f, at, title === `#${issue}` ? null : title));
     const approval = station === "merge" ? crateApproval(issue, trail, mine) : undefined;
+    // The PR active in the frame is the newest run's PR at or before `t`; its recorded zero-reviewer plan, if any,
+    // marks the review station skipped from the recorded time. A later PR without a skip clears an earlier PR's mark.
+    const activePr = mine.filter((f) => f.start <= at && f.pr != null).at(-1)?.pr ?? null;
+    const skip = activePr === null ? undefined : skips.get(activePr);
+    const reviewSkip = skip && skip.at <= at && (skip.issue === null || skip.issue === issue) ? { pr: activePr, at: skip.at, reason: skip.reason } : null;
     crates.push({
       issue, title, prs, station, agents, since, trail,
       ...(station === "merge" && !agents.length ? { waitsOnYou: true } : {}),
       ...(running.some((f) => f.stateAt(at) === "suspended") ? { paused: true } : {}),
       ...(approval ? { approval } : {}),
+      ...(reviewSkip ? { reviewSkip } : {}),
     });
   }
   const stationState = (station) => {

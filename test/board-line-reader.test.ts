@@ -67,6 +67,26 @@ test("with a valid projection the reader starts no CLI process and equals the CL
   assert.deepEqual(calls, []);
 });
 
+test("the reader serves a recorded zero-reviewer skip from the retained review record like the CLI fold", async (t) => {
+  const { base, dir, state } = fixture(t);
+  state.events.append({ kind: "review.planned", pr: 30, issue: 7, head: "h".repeat(40), reviewers: 0 }, min(15));
+  fs.mkdirSync(path.join(dir, "reviews"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "reviews", "pr-30.json"), JSON.stringify({
+    v: 1, pr: 30, issue: 7, h0: "h".repeat(40), at: iso(min(15)), planned: 0, why: "self-review is enough", sent: true, released: null, slots: [],
+  }));
+  assert.equal(updateActivity(dir), "published");
+  const { line, calls } = reader(base);
+  const source = readOnlyState(dir);
+  const at = iso(min(40));
+  assert.deepEqual(jsonOf(await line.lineAt(REPO, at)), jsonOf(lineAt(source, at)));
+  assert.deepEqual(jsonOf(await line.lineBrief(REPO, 7)), jsonOf(lineBrief(source, { issue: 7 })));
+  assert.deepEqual(calls, [], "no CLI call while the projection is usable");
+  const crate = jsonOf(await line.lineAt(REPO, at)).crates.find((c: { issue: number }) => c.issue === 7);
+  assert.deepEqual(crate.reviewSkip, { pr: 30, at: min(15), reason: "self-review is enough" });
+  const skip = jsonOf(await line.lineBrief(REPO, 7)).entries.filter((e: { kind: string }) => e.kind === "review.skip");
+  assert.deepEqual(skip.map((e: { pr: number; text: string }) => [e.pr, e.text]), [[30, "Review skipped: self-review is enough"]]);
+});
+
 test("a changed projection file is read again, with no CLI call", async (t) => {
   const { base, dir, state } = fixture(t);
   const { line, calls } = reader(base);

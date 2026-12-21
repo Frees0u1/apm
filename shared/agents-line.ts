@@ -9,7 +9,7 @@ import { AGENT_PROVIDERS, AGENT_ROLES } from "./agents.ts";
 // It starts with a digit: `Date.parse` alone accepts `-1` and `--since-merge 1`.
 export const isoTimeSchema = z.string().regex(/^\d/, "not an ISO time").refine((s) => !Number.isNaN(Date.parse(s)), "not an ISO time");
 
-export const STATIONS = ["plan", "implement", "verify", "review", "merge"] as const;
+export const STATIONS = ["plan", "implement", "review", "verify", "merge"] as const;
 export type Station = (typeof STATIONS)[number];
 const stationSchema = z.enum(STATIONS);
 
@@ -37,6 +37,10 @@ export const approvalSchema = z.object({
   state: z.string(), by: z.string().nullable(), actor: z.string().nullable(), pr: z.number().nullable(), head: z.string().nullable(), at: z.string(),
 });
 export type Approval = z.infer<typeof approvalSchema>;
+// A recorded zero-reviewer plan for the crate's PR: the review station was deliberately skipped, with the plan's reason
+// and the time it was recorded (epoch ms). Absent when the review is pending, unknown, or ran.
+export const reviewSkipSchema = z.object({ pr: z.number(), at: z.number(), reason: z.string() });
+export type ReviewSkip = z.infer<typeof reviewSkipSchema>;
 
 // One item on the line. `prs` oldest first; `since` is when it reached its station (epoch ms); `trail` its stamps, oldest
 // first; `waitsOnYou` marks a crate held for the maintainer; `paused`, its run waits for quota.
@@ -44,6 +48,7 @@ export const crateSchema = z.object({
   issue: z.number(), title: z.string(), prs: z.array(z.number()), station: z.union([stationSchema, z.literal("shipped")]),
   agents: z.array(cardAgentSchema), since: z.number(), trail: z.array(stampSchema), waitsOnYou: z.boolean().optional(), paused: z.boolean().optional(),
   approval: approvalSchema.optional(),
+  reviewSkip: reviewSkipSchema.optional(),
 });
 export type Crate = z.infer<typeof crateSchema>;
 
