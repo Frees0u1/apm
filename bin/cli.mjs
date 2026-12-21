@@ -31,6 +31,7 @@ import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } 
 import * as envelope from "../workflow/lib/report.mjs";
 import * as corrections from "../workflow/lib/corrections.mjs";
 import * as artifacts from "../workflow/lib/artifacts.mjs";import { skillsReport } from "../workflow/lib/skill-check.mjs";
+import * as requestCli from "../workflow/lib/request.mjs";
 import { readPrInputs } from "../workflow/lib/prbody.mjs";
 import * as mcp from "../workflow/lib/mcp.mjs";
 import * as mcpAuth from "../workflow/lib/mcp-auth.mjs";
@@ -74,7 +75,7 @@ import { formatModelSummary, lightModels } from "../workflow/lib/engine/models.m
 import { backlogBudget, formatQuota, heldQuotaTargets, overQuotaTargets, readUsage } from "../workflow/lib/engine/quota.mjs";
 import { recoveryProviderStatus } from "../workflow/lib/engine/recovery.mjs";
 import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
-import { HELP } from "../workflow/lib/help.mjs";
+import { HELP, usage } from "../workflow/lib/help.mjs";
 import { cleanupOrphans } from "../workflow/lib/orphans.mjs";
 
 const argv = process.argv.slice(2);
@@ -218,6 +219,8 @@ const FLAGS = {
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
   corrections: { "--body-file": true, "--base": true },
   artifacts: { "--body-file": true, "--base": true, "--design": false },
+  "request check": { "--file": true, "--title": true, "--body": true, "--type": true, "--state": true, "--label": true, "--json": false }, "request file": { "--file": true, "--title": true, "--body": true, "--type": true, "--state": true, "--label": true, "--request-id": true, "--since": true, "--json": false },
+  "request verify": { "--file": true, "--type": true, "--state": true, "--priority": true, "--parent": true, "--milestone": true, "--project": true, "--depends-on": true, "--json": false },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
   stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--flow": false, "--limit": true },
@@ -226,18 +229,6 @@ const FLAGS = {
   memory: { "--section": true, "--pr": true, "--issue": true },
   feedback: { "--title": true, "--body-file": true, "--no-env": false, "--dry-run": false },
 };
-
-// The HELP lines for one command, with their continuation lines.
-function usage(cmd) {
-  const lines = HELP.split("\n");
-  const out = [];
-  lines.forEach((l, i) => {
-    if (l !== `  ${cmd}` && !l.startsWith(`  ${cmd} `)) return;
-    out.push(l);
-    for (let j = i + 1; /^ {6,}\S/.test(lines[j] || ""); j++) out.push(lines[j]);
-  });
-  return out.length ? `Usage:\n${out.join("\n")}` : HELP;
-}
 
 // --help/-h prints the command's usage and exits 0; an unknown flag exits 2. Both before anything runs.
 function checkArgs(cmd, args) {
@@ -1641,6 +1632,8 @@ async function main() {
       process.exitCode = problems.length ? 1 : 0;
       return;
     }
+    case "request":
+      return requestCli.runRequestCli({ sub, root: repoRoot(), flag, option, options, positional, fail, makeGh, repoSlug, log: console.log });
     case "review": {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
       const config = loadRepoConfig();
