@@ -51,6 +51,13 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
   const [confirmClose, setConfirmClose] = useState<string | null>(null);
+  const [discussErrors, setDiscussErrors] = useState<Record<string, string>>({});
+  const clearDiscussError = (k: string) => setDiscussErrors((prev) => {
+    if (!(k in prev)) return prev;
+    const next = { ...prev };
+    delete next[k];
+    return next;
+  });
   // What the user typed for an answer, and what a refused answer said, outlive this component: the For you tab unmounts
   // on a tab switch while the answer is still on its way (client/kept.ts, client/answered.ts).
   const [noteFor, setNoteFor] = useKept<{ key: string; option: string } | null>("needs:noteFor", null);
@@ -285,6 +292,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
             ))}
           </View>
           {failure(repo, key)}
+          {discussErrors[key] ? <InlineError text={`Couldn't start discussion: ${discussErrors[key]}`} /> : null}
           {actions(<>
             {workflow.length || closeOption ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
             <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
@@ -294,11 +302,15 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
                 label="Start discussion"
                 a11y={`Start discussion for ${d.id}`}
                 disabled={!!busy}
-                onPress={() => void a.act(`${key}:discuss`, async () => {
-                  const res = await discuss({ repo, id: d.id });
-                  p.openAgent!(res.agentId);
-                  return {};
-                }, "Discussion opened", (m) => answered.fail(repo, key.slice(repo.length + 1), m))}
+                onPress={() => {
+                  clearDiscussError(key);
+                  void a.act(`${key}:discuss`, async () => {
+                    const res = await discuss({ repo, id: d.id });
+                    clearDiscussError(key);
+                    p.openAgent!(res.agentId);
+                    return {};
+                  }, "Discussion opened", (m) => setDiscussErrors((prev) => ({ ...prev, [key]: m })));
+                }}
               />
             ) : null}
             {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}

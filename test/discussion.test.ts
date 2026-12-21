@@ -215,7 +215,7 @@ describe("createDiscussion", () => {
 });
 
 describe("NeedsYou Start discussion wiring", () => {
-  it("wires discussDecision without dismissing the card", () => {
+  it("wires discussDecision without dismissing the card and tracks discussion errors separately", () => {
     const src = readFileSync("client/NeedsYou.tsx", "utf8");
     assert.match(src, /useRpc\(discussDecision\)/);
     assert.match(src, /label="Start discussion"/);
@@ -223,5 +223,10 @@ describe("NeedsYou Start discussion wiring", () => {
     // Start discussion uses a.act directly rather than send/answered.answer so the card stays open.
     assert.match(src, /a\.act\(`\$\{key\}:discuss`/);
     assert.match(src, /p\.openAgent!\(res\.agentId\)/);
+    // Discussion errors are tracked separately from answered.fail and cleared on retry/success.
+    assert.match(src, /const \[discussErrors, setDiscussErrors\]/);
+    assert.match(src, /clearDiscussError\(key\)/);
+    assert.match(src, /setDiscussErrors\(\(prev\) => \(\{ \.\.\.prev, \[key\]: m \}\)\)/);
+    assert.doesNotMatch(src, /"Discussion opened",\s*\(m\) => answered\.fail/);
   });
 });
