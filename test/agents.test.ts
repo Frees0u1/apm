@@ -7,7 +7,7 @@ import {
   ADJECTIVES, AGENT_COLORS, agentLabel, agentName, cardAgents, fnv1a, issueAgents, issueCardAgents, itemAgents, namesFor, profileAction, runsLedger, providerOf, rowLabel, SURNAMES, visibleAgents,
   type PaseoAgentInfo,
 } from "../shared/agents.ts";
-import { agentsOf, engineRecordsOf, supervisorAgent, repoAgents, stateDirOf } from "../server/agents.ts";
+import { agentsOf, cardFactsOf, engineRecordsOf, supervisorAgent, repoAgents, stateDirOf } from "../server/agents.ts";
 
 test("names: 64 x 64 Docker-style words, stable for an id, _2 on a clash", () => {
   assert.equal(ADJECTIVES.length, 64);
@@ -330,6 +330,96 @@ test("run records are parsed again only when their file changed; added, changed 
     assert.deepEqual(ids(), ["a22", "c2"]);
     put("d.json", { id: "d1", state: "running" });
     assert.deepEqual(ids(), ["a22", "c2", "d1"]);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("board reads the index and the card facts without opening other day files", (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-card-facts-"));
+  try {
+    const dir = path.join(base, "acme-widgets");
+    const day = "2026-12-06";
+    fs.mkdirSync(path.join(dir, "runs", day), { recursive: true });
+    const live = { v: 2, run: "live1", ref: { issue: 12, pr: null }, role: "implementer", state: "running", backend: { agentId: "live-agent" }, provider: "claude", times: { admitted: "2026-12-06T09:00:00Z", updated: "2026-12-06T09:00:00Z" } };
+    fs.writeFileSync(path.join(dir, "runs", day, "live1.json"), JSON.stringify(live));
+    // A non-indexed run file in the same folder: the facts path never opens it.
+    fs.writeFileSync(path.join(dir, "runs", day, "decoy.json"), JSON.stringify({ v: 2, run: "decoy", state: "running" }));
+    fs.writeFileSync(path.join(dir, "runs", "active.json"), JSON.stringify({ live1: day }));
+    const facts = {
+      v: 1,
+      at: "2026-12-06T10:00:00Z",
+      runs: [{ v: 2, run: "done1", ref: { issue: 12, pr: null }, role: "implementer", state: "recorded", backend: { agentId: "old-agent" }, provider: "codex", times: { admitted: "2026-12-05T09:00:00Z", updated: "2026-12-05T10:00:00Z" } }],
+    };
+    fs.writeFileSync(path.join(dir, "card-facts.json"), JSON.stringify(facts));
+    const opened: string[] = [];
+    const real = fs.readFileSync;
+    t.mock.method(fs, "readFileSync", (f: unknown, ...rest: unknown[]) => {
+      if (typeof f === "string" && f.includes("decoy.json")) throw new Error("non-indexed run file was read");
+      if (typeof f === "string") opened.push(f);
+      return (real as typeof fs.readFileSync)(f as string, ...(rest as [object]));
+    });
+    const r = repoAgents("acme/widgets", base);
+    assert.deepEqual(agentsOf(r, 12).map((a) => a.id).sort(), ["live-agent", "old-agent"]);
+    assert.ok(!opened.some((f) => f.includes("decoy.json")));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("board keeps an old live run, a routed verifier result and its wait from the facts", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-card-facts-"));
+  try {
+    const dir = path.join(base, "acme-widgets");
+    const oldDay = "2026-11-01";
+    fs.mkdirSync(path.join(dir, "runs", oldDay), { recursive: true });
+    const live = { v: 2, run: "old-live", ref: { issue: 12, pr: null }, role: "implementer", state: "running", backend: { agentId: "old-live-agent" }, provider: "claude", times: { admitted: "2026-11-01T09:00:00Z", updated: "2026-11-01T09:00:00Z" } };
+    fs.writeFileSync(path.join(dir, "runs", oldDay, "old-live.json"), JSON.stringify(live));
+    fs.writeFileSync(path.join(dir, "runs", "active.json"), JSON.stringify({ "old-live": oldDay }));
+    const head = "a".repeat(40);
+    const facts = {
+      v: 1,
+      at: "2026-12-06T10:00:00Z",
+      runs: [
+        { v: 2, run: "archived", ref: { issue: 12, pr: null }, role: "implementer", state: "recorded", backend: { agentId: "archived-agent" }, provider: "codex", times: { admitted: "2026-12-05T09:00:00Z", updated: "2026-12-05T10:00:00Z" } },
+        { v: 2, run: "ver1", ref: { issue: 12, pr: 30 }, role: "verifier", state: "recorded", backend: null, provider: "claude", targetHead: head, result: { status: "pass", head }, wait: null, routed: { next: "none" }, reconciliation: { status: "ok" }, times: { admitted: "2026-12-06T09:00:00Z", updated: "2026-12-06T09:30:00Z" } },
+        { v: 2, run: "ver-wait", ref: { issue: null, pr: 30 }, role: "verifier", state: "running", backend: null, provider: "claude", wait: { head }, times: { admitted: "2026-12-06T09:00:00Z", updated: "2026-12-06T09:10:00Z" } },
+      ],
+    };
+    fs.writeFileSync(path.join(dir, "card-facts.json"), JSON.stringify(facts));
+    const ledger = repoAgents("acme/widgets", base);
+    assert.deepEqual(agentsOf(ledger, [12, 30]).map((a) => a.id).sort(), ["archived-agent", "old-live-agent"]);
+    const records = engineRecordsOf("acme/widgets", base);
+    assert.ok(records.runs.some((r) => (r as { run?: string }).run === "old-live"), "an old live run still shows");
+    assert.ok(records.runs.some((r) => (r as { run?: string }).run === "ver1"), "a routed verifier result still shows");
+    assert.deepEqual(records.runWaits.get(30)?.map((w) => w.role), ["verifier"]);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("board uses the bounded scan when the facts are missing, invalid, of another version or newer than the build", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-card-facts-"));
+  try {
+    const dir = path.join(base, "acme-widgets");
+    const day = "2026-12-06";
+    fs.mkdirSync(path.join(dir, "runs", day), { recursive: true });
+    const rec = (run: string, agent: string) => ({ v: 2, run, ref: { issue: 12, pr: null }, role: "implementer", state: "recorded", backend: { agentId: agent }, provider: "claude", times: { admitted: `${day}T09:00:00Z`, updated: `${day}T09:00:00Z` } });
+    fs.writeFileSync(path.join(dir, "runs", day, "a.json"), JSON.stringify(rec("a", "agent-a")));
+    fs.writeFileSync(path.join(dir, "runs", "active.json"), JSON.stringify({}));
+    const ids = () => agentsOf(repoAgents("acme/widgets", base), 12).map((a) => a.id).sort();
+    assert.deepEqual(ids(), ["agent-a"]);
+    assert.equal(cardFactsOf(dir), null);
+    fs.writeFileSync(path.join(dir, "card-facts.json"), "{not json");
+    assert.equal(cardFactsOf(dir), null);
+    assert.deepEqual(ids(), ["agent-a"]);
+    fs.writeFileSync(path.join(dir, "card-facts.json"), JSON.stringify({ v: 2, at: `${day}T10:00:00Z`, runs: [] }));
+    assert.equal(cardFactsOf(dir), null);
+    assert.deepEqual(ids(), ["agent-a"]);
+    fs.writeFileSync(path.join(dir, "card-facts.json"), JSON.stringify({ v: 1, at: `${day}T10:00:00Z`, runs: [] }));
+    assert.deepEqual(ids(), []);
+    fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ v: 9999 }));
+    assert.deepEqual(ids(), ["agent-a"]);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
