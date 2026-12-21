@@ -183,6 +183,13 @@ try {
         await page.waitForTimeout(800);
         await page.getByRole("button", { name: "New request" }).first().click({ timeout: 3000 });
         await page.waitForTimeout(600);
+      } else if (view === "request-preview") {
+        await page.reload();
+        await page.waitForTimeout(800);
+        await page.getByRole("button", { name: /^Requests/ }).first().click({ timeout: 3000 });
+        await page.waitForTimeout(400);
+        await page.getByRole("button", { name: "Preview draft before filing" }).first().click({ timeout: 3000 });
+        await page.waitForTimeout(600);
       } else if (view === "apm-config" || view === "stats-checkout") {
         // From a fresh page (an earlier view may have left a page open). The tab, then the control that opens the page; a ref
         // that predates it has the old place instead (the gear's APM pane, the Agent statistics group of Settings).
@@ -226,7 +233,7 @@ try {
       const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}${reduce ? "-reduce" : ""}.png`);
       await page.screenshot({ path: file });
       console.log(file);
-      if (view === "request") { await page.reload(); await page.waitForTimeout(800); } // closes the sheet for the next view
+      if (view === "request" || view === "request-preview") { await page.reload(); await page.waitForTimeout(800); } // closes the sheet for the next view
     }
     await page.close();
   }
