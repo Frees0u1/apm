@@ -25,8 +25,7 @@
 // drops waits: admit.mjs providerEnabled; other profile changes affect new issues only); every loop is bounded
 // (LIMITS): past a budget the binding stalls, a recorded fact (stalls.mjs) that the maintainer's next comment lifts.
 import { clearStall, recordStall } from "./stalls.mjs";
-import { handoverAssignment, layoutAssignment } from "../handover-experiment.mjs";
-import { listRuns, transition, updateRun } from "./runs.mjs";
+import { listRuns, transition } from "./runs.mjs";
 import { SIGNALS, checkedSubscription, subscriptionOf } from "./subscription.mjs";
 
 export const TURN_KINDS = ["implement", "review-fix", "revise", "ci-fix", "sync-main"];
@@ -291,18 +290,13 @@ export function beginTurn(state, issue, { run, kind, head = null, events = [], p
   }, now);
 }
 
-// Record the binding and any study assignment before building or sending the prompt.
+// Record the binding before building or sending the prompt.
 export function prepareImplementerTurn(state, job, record, phase, head, config, now) {
   const text = phase === "implement" ? `Implement issue #${job.issue}.` : `${phase} for ${job.pr ? `PR #${job.pr}` : `#${job.issue}`}.`;
   const events = job.turn?.events ?? [{ key: `start:${record.run}`, kind: phase, head: null, source: sourceOf(job), text }];
   const { turn } = beginTurn(state, job.issue, {
     run: record.run, kind: phase, head: head ?? job.turn?.head ?? null, events, pr: job.pr,
   }, now);
-  const assignment = {
-    ...(config.handoverPreflight ? { handoverExperiment: handoverAssignment(record.repo, job.issue, events) } : {}),
-    ...(config.promptLayoutExperiment ? { promptLayoutExperiment: layoutAssignment(record.repo, job.issue, config.handoverPreflight ? [] : events) } : {}),
-  };
-  if (config.handoverPreflight || config.promptLayoutExperiment) record = updateRun(state, record.run, assignment, now);
   return { job: { ...job, phase, turn }, record };
 }
 
