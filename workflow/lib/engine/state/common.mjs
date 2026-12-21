@@ -31,10 +31,16 @@ const matchRun = (r, f) => (f.state ? r.state === f.state : true)
   && (f.issue ? r.ref?.issue === f.issue : true)
   && (f.pr ? r.ref?.pr === f.pr : true)
   && (f.active ? ACTIVE_STATES.includes(r.state) : true);
-// A run is in the files backend's runs/active.json index while it is live or not yet routed (that covers every run that
-// attentionRuns lists); every other run is found by the UTC day of `times.admitted`.
+// A run is in the files backend's runs/active.json index while it is live, not yet routed, carrying an active wait, or
+// pending historical quota reconciliation; every other run is found by the UTC day of `times.admitted`.
 export const RECENT_DAYS = 2;
-export const indexed = (r) => !TERMINAL_STATES.includes(r.state) || !r.routed;
+const pendingQuotaCheck = (r) =>
+  (["no_report", "failed"].includes(r.state) || (["reported", "published"].includes(r.state) && r.result?.status === "failed"))
+  && !r.quotaReconciledAt
+  && (r.quotaChecks ?? 0) < 2
+  && !r.goneAt
+  && Boolean(r.backend?.agentId);
+export const indexed = (r) => !TERMINAL_STATES.includes(r.state) || !r.routed || Boolean(r.wait) || pendingQuotaCheck(r);
 export const runDay = (r) => {
   const t = Date.parse(r?.times?.admitted ?? "");
   return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;

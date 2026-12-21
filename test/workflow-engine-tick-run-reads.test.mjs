@@ -177,3 +177,47 @@ test("verifierFailJob: counts older packed verifier fails in failStreak inside w
     assert.equal(job, null, "3rd consecutive fail (2 packed + 1 recent) opens verifier-loop card instead of revise job");
   }, { now: engine.now });
 });
+
+test("indexed: routed runs with an active wait or pending quota check stay in active.json and the tick cache", (t) => {
+  const DAY_MS = 86_400_000;
+  const { engine } = setup(t);
+  const T0 = engine.now();
+  const oldMs = T0 - 5 * DAY_MS;
+
+  // Finding 1: routed recorded run with an active wait stays indexed and is not packed.
+  const waitingRec = runs.newRun({ issue: 12, role: "planner", run: "old-wait" }, oldMs);
+  engine.state.runs.create({
+    ...waitingRec,
+    state: "recorded",
+    times: { ...waitingRec.times, updated: new Date(oldMs).toISOString() },
+    routed: { at: new Date(oldMs).toISOString(), next: "none" },
+    wait: { signal: "main-green", since: new Date(oldMs).toISOString() },
+  });
+
+  // Finding 2: routed failed run with a backend handle and quotaChecks < 2 stays indexed until checked twice.
+  const quotaRec = runs.newRun({ issue: 13, role: "planner", run: "old-quota-fail" }, oldMs);
+  engine.state.runs.create({
+    ...quotaRec,
+    state: "failed",
+    backend: { kind: "paseo", agentId: "ag-1" },
+    times: { ...quotaRec.times, ended: new Date(T0 - 3_600_000).toISOString(), updated: new Date(oldMs).toISOString() },
+    routed: { at: new Date(T0 - 3_600_000).toISOString(), next: "none" },
+    quotaChecks: 1,
+  });
+
+  assert.equal(engine.state.pack({ at: T0 }), 0, "neither waiting nor pending-quota-check run is packed");
+  engine.state.runs.withCache(() => {
+    const ids = engine.state.runs.list().map((r) => r.run);
+    assert.ok(ids.includes("old-wait"), "old waiting run visible in tick cache");
+    assert.ok(ids.includes("old-quota-fail"), "old pending-quota-check run visible in tick cache");
+  }, { now: engine.now });
+
+  // Clearing wait and finishing quotaChecks removes both from active.json so they leave the tick cache.
+  engine.state.runs.update("old-wait", (r) => ({ ...r, wait: null }));
+  engine.state.runs.update("old-quota-fail", (r) => ({ ...r, quotaChecks: 2 }));
+  engine.state.runs.withCache(() => {
+    const ids = engine.state.runs.list().map((r) => r.run);
+    assert.equal(ids.includes("old-wait"), false, "cleared wait leaves tick cache");
+    assert.equal(ids.includes("old-quota-fail"), false, "checked quota run leaves tick cache");
+  }, { now: engine.now });
+});
