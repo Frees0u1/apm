@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 import { createHash } from "node:crypto";
 import { createApm, PUSH_MS, type ApmDeps } from "../server/apm.ts";
 import { createLineReader, fsLineDeps, parseProjection } from "../server/line.ts";
-import { projectionSource } from "../shared/line-history.mjs";
+import { PROJECTION_VERSION, projectionSource } from "../shared/line-history.mjs";
 
 // The engine is plain JavaScript with no declarations: its modules come in as `any`.
 const load = async (file: string) => import(file);
@@ -120,7 +120,7 @@ test("a missing, invalid or newer projection takes one CLI call per read, and sa
   assert.deepEqual(calls.at(-1), ["engine", "line", "--brief", "--issue", "7"]);
   assert.match(logs.at(-1) ?? "", /is invalid/);
 
-  bad(JSON.stringify({ ...JSON.parse(good), meta: { v: 2, files: [] } }));
+  bad(JSON.stringify({ ...JSON.parse(good), meta: { v: PROJECTION_VERSION + 1, files: [] } }));
   await line.lineAt(REPO, iso(min(1)));
   assert.deepEqual(calls.at(-1), ["engine", "line", "--at", iso(min(1))]);
   assert.match(logs.at(-1) ?? "", /newer format/);
