@@ -1,6 +1,6 @@
 // One scan of the repository's workflow state, shared by `status`, `pool`, the scheduled report and the engine's GitHub
 // signals. Zero LLM tokens.
-import { backlogCandidates, blockedReply, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, phaseOf, queueOrder, resumeSignal, userSignal } from "./protocol.mjs";
+import { backlogCandidates, backlogTypeExclusions, blockedReply, hasManualLabel, isMaintainer, isSignalItem, issueFromBranch, phaseOf, queueOrder, resumeSignal, typeReasonText, userSignal } from "./protocol.mjs";
 import { providerNames } from "./providers.mjs";
 import { ciState } from "./engine/snapshot.mjs";
 import { filedChildren } from "./engine/publisher.mjs";
@@ -104,7 +104,10 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
         .filter(({ items }) => isUnanswered(items, opts))
         .map(({ i, items }) => ({ number: i.number, title: i.title, at: byTime(items).at(-1).at }))
     : [];
-  return { prs, blocked, ready, ranks, waiting, waitingOn, open, unanswered };
+  const linked = new Set(rawPrs.map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
+  const backlogExcluded = (config.issueTypes?.length ? backlogTypeExclusions(issues, { open, skip: new Set(deferredIssues(config.root, { issues })), linked, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: () => null }) : [])
+    .map((e) => ({ number: e.issue.number, title: e.issue.title, priority: e.priority, reason: e.reason, type: e.type, remedy: e.remedy, detail: typeReasonText({ reason: e.reason, type: e.type }, config.issueTypes) }));
+  return { prs, blocked, ready, ranks, waiting, waitingOn, open, unanswered, backlogExcluded };
 }
 
 // The supervisor's summary: what needs whom. queue: the merge queue record (engine/merge-queue.mjs); with it, a PR is under
@@ -173,6 +176,7 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
     nextUp: s.ready.slice(0, 5).map((i) => ({ number: i.number, title: i.title, labels: names(i), ...(s.ranks?.get(i.number) ?? {}) })),
     dependencyWait: s.waiting,
     dependencyWaitOn: s.waitingOn ?? s.waiting.map((number) => ({ number, on: [] })),
+    backlogExcluded: s.backlogExcluded ?? [],
   };
 }
 
@@ -196,6 +200,7 @@ export function formatSummary(sum) {
   if (sum.engine?.alerts.length) lines.push(`Engine       ${sum.engine.alerts.map((a) => a.text).join(" · ")}`);
   lines.push(`Ready        ${sum.readyQueue}${sum.nextUp[0] ? ` (next: issue #${sum.nextUp[0].number} ${sum.nextUp[0].title})` : ""}`);
   for (const n of sum.nextUp) if (n.rank) lines.push(`  ${n.rank}. #${n.number} ${n.why}`);
+  if (sum.backlogExcluded?.length) lines.push(`Backlog excluded  ${sum.backlogExcluded.map((e) => `#${e.number} (${e.priority}): ${e.detail ?? e.reason}; ${e.remedy}`).join(", ")}`);
   if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${(sum.dependencyWaitOn ?? sum.dependencyWait.map((number) => ({ number, on: [] }))).map((w) => `#${w.number}${w.on.length ? ` (waiting on ${w.on.map((n) => `#${n}`).join(", ")})` : ""}`).join(", ")}`);
   return lines.join("\n");
 }

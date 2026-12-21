@@ -132,6 +132,48 @@ export function queueOrder(issues, { open, dependsPattern, catalog }) {
 
 export const typeOf = (issue) => issue.type?.name ?? issue.type ?? null;
 
+// The type rule as a value: null when the issue passes, or { reason, type } when the rule alone keeps it out.
+// reason is missing (no type), unsupported (the type is not in issueTypes) or unavailable (GitHub did not
+// return the type field, so issue.type is undefined). type is the unsupported name, else null.
+export function typeProblem(issue, issueTypes) {
+  if (!issueTypes?.length) return null;
+  if (issue?.type === undefined) return { reason: "unavailable", type: null };
+  const name = typeOf(issue);
+  if (name == null) return { reason: "missing", type: null };
+  if (!issueTypes.includes(name)) return { reason: "unsupported", type: name };
+  return null;
+}
+
+// One human line for a typeProblem: the reason and the remedy share the helper with pool, status and labels check.
+export const typeRemedy = (issueTypes) => `set one of ${issueTypes.join(", ")}`;
+export function typeReasonText(problem, issueTypes) {
+  if (!problem) return "";
+  if (problem.reason === "missing") return "issue type missing";
+  if (problem.reason === "unavailable") return "issue type unavailable (GitHub did not return the type)";
+  return `issue type "${problem.type}" is not one of ${issueTypes.join(", ")}`;
+}
+
+// Backlog issues the type rule alone keeps out: the same base checks as backlogCandidates (Backlog, not Manual,
+// skip, linked, open dependency, exclude, trust), then only the issues typeProblem rejects, in queue order.
+// Each entry is { issue, priority, reason, remedy }. The admission result does not change.
+export function backlogTypeExclusions(issues, { open, skip = new Set(), linked = new Set(), dependsPattern, catalog, issueTypes = [], exclude = [], trust, labeler = () => null }) {
+  if (!Array.isArray(catalog)) throw new Error("backlogTypeExclusions needs the label catalog (config.labels)");
+  if (!trust?.maintainers) throw new Error("backlogTypeExclusions needs trust: { maintainers, identity }");
+  if (!issueTypes?.length) return [];
+  const trusted = (u) => Boolean(u?.login) && isTrustedActor(u.login, u.bot, trust);
+  const waits = dependsOnOpen(dependsPattern, open);
+  return issues
+    .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !skip.has(i.number) && !linked.has(i.number) && !waits(i))
+    .filter((i) => !labelNames(i).some((n) => exclude.includes(n)))
+    .filter((i) => trusted({ login: i.user?.login, bot: i.user?.type === "Bot" }) || trusted(labeler(i.number)))
+    .filter((i) => typeProblem(i, issueTypes))
+    .sort(compareQueue(catalog))
+    .map((issue) => {
+      const problem = typeProblem(issue, issueTypes);
+      return { issue, priority: priorityText(issue, catalog), reason: problem.reason, type: problem.type, remedy: typeRemedy(issueTypes) };
+    });
+}
+
 // Backlog issues the supervisor or dispatcher may move to Ready on their own, best first. Mechanical: labels,
 // body and the lists below, no judgment. Ranked as the queue (compareQueue): priority, then lowest issue number; type and
 // size only decide eligibility. An issue with the largest size label is kept with `plan: true`: a planner splits it, nobody implements it.
@@ -147,7 +189,7 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
   const largest = catalog.filter((l) => l.group === "size").at(-1)?.name;
   return issues
     .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !skip.has(i.number) && !linked.has(i.number) && !waits(i))
-    .filter((i) => !issueTypes.length || issueTypes.includes(typeOf(i)))
+    .filter((i) => !typeProblem(i, issueTypes))
     .filter((i) => !labelNames(i).some((n) => exclude.includes(n)))
     .filter((i) => trusted({ login: i.user?.login, bot: i.user?.type === "Bot" }) || trusted(labeler(i.number)))
     .sort(compareQueue(catalog))
