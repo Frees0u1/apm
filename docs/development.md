@@ -95,6 +95,18 @@ A complete run replaces `.apm/eva/report.json` in one atomic rename. An incomple
 
 `scripts/eva/sample.mjs` defines the record that an Eva detector emits after it reads a snapshot. It exports `validateSample`, `parseSample`, `serializeSample`, `sampleId` and `SAMPLE_VERSION`. It is a library for later scripts and has no command. [Delivery sample](../workflow/spec/report.md#delivery-sample) gives the format, the identity rule and the compatibility rules. `test/eva-sample.test.mjs` tests the module.
 
+### Sample history
+
+`scripts/eva/history.mjs` keeps delivery samples and one checkpoint for each source in `.apm/eva/history/`. Git ignores this directory. It is a library for later scripts and has no command.
+
+- `openHistory({ dir, retentionDays = 90, maxStoreBytes = 64 MiB, now })` returns `{ checkpoint(source, expect), commit(source, samples, nextCheckpoint), samples({ source, since, until }), prune(), close() }`. Call `close()` to release the writer lock.
+- `readIncremental(files, checkpoint, { read, take })` reads only the new complete lines of the input files. It uses the shared budget of the run. It returns `{ records, next, coverage }`.
+- A run calls `checkpoint`, then `readIncremental`, then `commit` with the samples and `next`.
+
+To clean up, delete `.apm/eva/history/`, or delete the two files of one source (`samples/<source>.jsonl` and `checkpoints/<source>.json`). The next run rebuilds from the inputs that are available. Input that the engine already removed cannot come back.
+
+[Sample history](../workflow/spec/report.md#sample-history) gives the layout, the commit order, the checkpoint format, the reset rules and the retention. `test/eva-history.test.mjs` tests the module with fixtures in a temporary directory.
+
 ### Layout and CI
 
 Repository layout:

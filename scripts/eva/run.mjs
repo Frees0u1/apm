@@ -5,64 +5,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createBudget, resolveLimits } from "./budget.mjs";
+import { atomicWrite, guardWrite } from "./fsutil.mjs";
 
+export { guardWrite };
 export const REPORT_VERSION = 1;
 export const DEFAULT_STORE_DIR = ".apm/eva";
 export const DEFAULT_SCRATCH_ROOT = ".apm/tmp/eva";
-
-const inside = (root, p) => p === root || p.startsWith(root + path.sep);
-
-// The nearest existing ancestor of `p`, resolved through symlinks, with the missing tail put back.
-function realTarget(p) {
-  const tail = [];
-  let cur = path.resolve(p);
-  for (;;) {
-    try {
-      return path.join(fs.realpathSync(cur), ...tail.reverse());
-    } catch {
-      // A name that exists but does not resolve (a dangling symlink, a loop) is not "not created yet": refuse it, since a write
-      // would follow the link.
-      let exists = true;
-      try {
-        fs.lstatSync(cur);
-      } catch {
-        exists = false;
-      }
-      if (exists) throw new Error("write path does not resolve; refused");
-      const up = path.dirname(cur);
-      if (up === cur) return path.resolve(p);
-      tail.push(path.basename(cur));
-      cur = up;
-    }
-  }
-}
-
-// Returns the resolved path, or throws when `p` is outside `root` (a `..` path or a symlink escape included).
-export function guardWrite(root, p) {
-  const r = realTarget(root);
-  const t = realTarget(path.resolve(root, p));
-  if (!inside(r, t)) throw new Error("write outside the allowed root refused");
-  return t;
-}
-
-function atomicWrite(root, name, text, io) {
-  const target = guardWrite(root, path.join(root, name));
-  const tmp = guardWrite(root, path.join(root, `.${name}.${crypto.randomBytes(4).toString("hex")}.tmp`));
-  try {
-    // Write through a descriptor and flush it before the rename, so a crash cannot leave an empty report.json.
-    const fd = fs.openSync(tmp, "wx");
-    try {
-      io.write(fd, text);
-      io.fsync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    io.rename(tmp, target);
-  } catch (e) {
-    fs.rmSync(tmp, { force: true });
-    throw e;
-  }
-}
 
 const newCov = () => ({ files: 0, records: 0, bytes: 0, missing: 0, invalid: 0, truncated: 0, afterCutoff: 0, nulled: 0 });
 

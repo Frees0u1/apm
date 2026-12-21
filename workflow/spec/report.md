@@ -187,6 +187,46 @@ A detector reads a snapshot and emits delivery samples. [`scripts/eva/sample.mjs
 
 `serializeSample` writes canonical JSON with sorted keys. `parseSample` and `serializeSample` give a stable round trip.
 
+## Sample history
+
+[`scripts/eva/history.mjs`](../../scripts/eva/history.mjs) keeps validated delivery samples and one checkpoint for each source. A later run reads only the input that is new since the checkpoint. The result is the same as a full read of the same retained window. The module is offline. It makes no network call and imports no engine code. It writes only under its history directory. The write guard of [Run budget](#run-budget) checks each path (`scripts/eva/fsutil.mjs`).
+
+**Layout.** The default directory is `.apm/eva/history/`. Git ignores it.
+
+- `samples/<source>.jsonl` holds one canonical sample on each line. The store appends to it.
+- `checkpoints/<source>.json` holds the checkpoint of one source.
+- `.lock` is the writer lock. The store creates it with the `wx` flag. A second live writer is refused. A lock whose owner process is gone is removed.
+
+**Dedupe.** The key of a sample is `(id, observation.at, observation.revision)`. The store writes a sample once for each key. Each sample passes `validateSample` before the store writes it. When one sample is invalid, the store refuses the whole commit and writes nothing.
+
+**Commit order.** `commit(source, samples, nextCheckpoint)` does two steps in this order:
+
+1. Append the new samples and flush them with fsync.
+2. Replace the checkpoint atomically: write a temporary file in the same directory, flush it and rename it.
+
+If a run stops between the two steps, the old checkpoint stays. The next run reads the same records again, and the dedupe key removes the repeats. When a sample write fails, the store cuts the samples file back to its last complete line. A reader skips an incomplete last line.
+
+**Checkpoint.** `{ v, kind: "eva.checkpoint", source, detector{id,version}, sample, input{kind,v}, files }`.
+
+- `v` is `1`. `sample` is the major version of the sample format.
+- `files` maps each relative input name to `{ offset, size, head }`. `head` is the SHA-256 hash of the first `offset` bytes.
+- The offset moves only to the end of the last complete line that the run processed. A partial trailing line, a record that the budget truncated and a file that the run did not read do not move it.
+- The store keeps no watermark on event time. A record that is appended later to an older file is therefore still read.
+
+**Rotation.** When a file is smaller than its offset, or its `head` hash differs, the reader reads the file from 0. An example is the rotation of `events.jsonl` to `events.1.jsonl`. The reader removes a file that no longer exists from the checkpoint. `coverage` counts `rotated` and `deleted` files.
+
+**Reset.** The store resets the checkpoint and the samples of one source, and no other source, in these cases. The source then rebuilds from the inputs that are still available. `coverage.reset` gives the reason.
+
+- `corrupt:json`: the checkpoint does not parse.
+- `corrupt:version`: the checkpoint `v` is unknown.
+- `corrupt:offset`: an offset is not valid, or is larger than its `size`.
+- `corrupt:schema`: another field is not valid.
+- `version:detector`, `version:sample` or `version:input`: the checkpoint differs from the current run in the detector `id` or `version`, in the sample major version, or in the input `kind` or `v`.
+
+A rebuild cannot restore input that the engine already removed.
+
+**Retention.** `retentionDays` has the default 90. `maxStoreBytes` has the default 64 MiB. The caller gives the current time as `now`. `prune()` rewrites each samples file atomically. It drops samples that are older than the retention window. While the store is above the byte bound, it drops the oldest samples first. It does not change checkpoints.
+
 ## Quality metrics
 
 `apm-flow stats --quality` measures the inner loop from GitHub alone ([`workflow/lib/quality.mjs`](../lib/quality.mjs)), reading merged PRs in the window (`--since`, up to `--limit`) and regression issues. Without `--quality`, `stats` makes no GitHub calls.
