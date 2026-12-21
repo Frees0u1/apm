@@ -6,7 +6,7 @@ import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useKept } from "./kept";
 import { Text, View } from "react-native";
-import { actorText, ago, decideRpc, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
+import { actorText, ago, decideRpc, discussDecision, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
 import { useAct } from "./act";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, INPUT_FONT_COMPACT, InlineError, MONO, Skeleton, useUi } from "./kit";
@@ -43,6 +43,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const toast = useToast();
   const a = useAct(toast);
   const decide = useRpc(decideRpc);
+  const discuss = useRpc(discussDecision);
   const respond = useRpc(permissionRespond);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [more, setMore] = useState(false);
@@ -287,6 +288,19 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
           {actions(<>
             {workflow.length || closeOption ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
             <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
+            {p.openAgent ? (
+              <Btn
+                kind="quiet"
+                label="Start discussion"
+                a11y={`Start discussion for ${d.id}`}
+                disabled={!!busy}
+                onPress={() => void a.act(`${key}:discuss`, async () => {
+                  const res = await discuss({ repo, id: d.id });
+                  p.openAgent!(res.agentId);
+                  return {};
+                }, "Discussion opened", (m) => answered.fail(repo, key.slice(repo.length + 1), m))}
+              />
+            ) : null}
             {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
           </>)}
           {detailsOpen ? (

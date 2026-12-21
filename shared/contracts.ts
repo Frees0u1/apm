@@ -236,6 +236,11 @@ export const docsRead = defineRpc({ name: "apm.docs.read", input: repoIn.extend(
 // Writes: each checks the repository is selected in board settings, validates with the shared schema, and is recorded
 // in the event log with the maintainer's gh login.
 export const decideRpc = defineRpc({ name: "apm.decide", input: repoIn.extend({ id: z.string(), option: z.string(), note: z.string().optional() }), output: ok });
+export const discussDecision = defineRpc({
+  name: "apm.decision.discuss",
+  input: repoIn.extend({ id: z.string().min(1) }),
+  output: z.object({ ok: z.literal(true), agentId: z.string() }),
+});
 export const permissionRespond = defineRpc({
   name: "apm.permission.respond",
   input: repoIn.extend({

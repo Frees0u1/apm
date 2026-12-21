@@ -8,7 +8,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   aboutView, acceptDesign, agentStats, docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
-  sidebarSummary, configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
+  sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, lineEvents, mergeQueueGet, runGet, runHandoff, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
@@ -18,6 +18,8 @@ import { allWorkflows, clearWorkflowCache, repoWorkflow } from "./server/workflo
 import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
 import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
+import { createDiscussion } from "./server/discussion";
+import { repoSnapshot } from "./server/agents";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
 import { createDocs } from "./server/docs";
@@ -85,6 +87,21 @@ export default function contribute(server: PluginServerContext) {
     },
     now: Date.now,
   });
+  const lightModels = (() => {
+    let cached: Map<string, { model: string; thinking: string | null }> | null = null;
+    return async () => {
+      if (cached) return cached;
+      try {
+        const { stdout } = await runCli(cache, ["model", "--light"]);
+        const parsed = JSON.parse(stdout) as { lights?: { provider: string; model: string; thinking: string | null }[] };
+        cached = new Map((parsed.lights ?? []).map((x) => [x.provider, { model: x.model, thinking: x.thinking }]));
+        return cached;
+      } catch (e) {
+        ignore("falls back to provider default model when the bundled CLI is unavailable", e);
+        return new Map();
+      }
+    };
+  })();
   // New request (docs/design.md section 6).
   const intake = createIntake({
     gh: (args, input) => gh(args, input),
@@ -104,21 +121,7 @@ export default function contribute(server: PluginServerContext) {
     saveImages: (id, images) => saveImages(join(cache, "request-images", id), images),
     loadImages: (id) => loadImages(join(cache, "request-images", id)),
     dropImages: (id) => rm(join(cache, "request-images", id), { recursive: true, force: true }),
-    lightModels: (() => {
-      let cached: Map<string, { model: string; thinking: string | null }> | null = null;
-      return async () => {
-        if (cached) return cached;
-        try {
-          const { stdout } = await runCli(cache, ["model", "--light"]);
-          const parsed = JSON.parse(stdout) as { lights?: { provider: string; model: string; thinking: string | null }[] };
-          cached = new Map((parsed.lights ?? []).map((x) => [x.provider, { model: x.model, thinking: x.thinking }]));
-          return cached;
-        } catch (e) {
-          ignore("falls back to provider default model when the bundled CLI is unavailable", e);
-          return new Map();
-        }
-      };
-    })(),
+    lightModels,
     remoteOf,
     now: Date.now,
     log: (m) => console.warn(m),
@@ -223,7 +226,17 @@ export default function contribute(server: PluginServerContext) {
   server.handle(lineBrief, ({ repo, issue }) => apm.lineBrief(repo, issue));
   server.handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));
   server.handle(profileExport, ({ repo, name }) => apm.exportProfile(repo, name));
+  const discussion = createDiscussion({
+    checkRepo,
+    checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
+    read: (repo) => apm.read(repo),
+    settings: readSettings,
+    lightModels,
+    snapshot: repoSnapshot,
+    titles: issueTitles,
+  });
   server.handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));
+  server.handle(discussDecision, ({ repo, id }, { paseo }) => discussion.start(paseo, repo, id));
   server.handle(permissionRespond, ({ repo, run, request, answer, answers }) => apm.permission(repo, run, request, answer, answers));
   server.handle(runRetry, ({ repo, run }) => apm.retry(repo, run));
   server.handle(runCancel, ({ repo, run }) => apm.cancel(repo, run));

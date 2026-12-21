@@ -76,7 +76,7 @@ export const GROUPS = [
     controls: [
       ["Open review", "Open review of PR #"], ["Deny", "Deny: "], ["Allow once", "Allow once: "],
       ["Always allow", "{always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`}"],
-      ["Cancel", "Cancel"], ["Answer", "Answer ", 4], ["Show or hide actions", "{`${menuOpen ? \"Hide\" : \"Show\"} actions for ${d.id}`}"], ["Details", "{`${detailsOpen ? \"Hide\" : \"Show\"} details for ${d.id}`}"], ["Open chat", "Open chat for ", 2], ["Confirm", "Confirm ", 2],
+      ["Cancel", "Cancel"], ["Answer", "Answer ", 4], ["Show or hide actions", "{`${menuOpen ? \"Hide\" : \"Show\"} actions for ${d.id}`}"], ["Details", "{`${detailsOpen ? \"Hide\" : \"Show\"} details for ${d.id}`}"], ["Start discussion", "Start discussion for "], ["Open chat", "Open chat for ", 2], ["Confirm", "Confirm ", 2],
       ["Note", "{noteLabel}"], ["Send note", "Send "], ["Cancel note", "Cancel the note for "],
       ["Question option", "{`${item.multiSelect ? \"Toggle\" : \"Select\"} ${opt.label} for ${item.question}`}"],
       ["Custom answer", "Custom answer for "],
