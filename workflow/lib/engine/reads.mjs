@@ -114,7 +114,8 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     // what it finds, so a second read would miss it.
     const rows = flag("--rows");
     const attention = flag("--attention");
-    if (rows && attention) return { out: json(attentionRunRows(liveRunSet(stateOf(dir)), { before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
+    if (attention && !rows) throw fail(`--attention: needs --rows`, true);
+    if (rows && attention) return { out: json(attentionRunRows(liveRunSet(stateOf(dir)), { before: option("--before", null), limit: option("--limit", null) })) };
     if (rows) return { out: json(runRows(listRuns(stateOf(dir)), { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
     // Without --all or --state only live, unrouted and today's runs are read (the index plus the last day folder).
     const runs = listRuns(stateOf(dir), states || all ? {} : { since: Date.now() - 24 * 3600_000 }).filter((r) => states ? states.includes(r.state) : all || !ENDED.includes(r.state) || attentionRuns([r]).length);

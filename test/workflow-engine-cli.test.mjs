@@ -117,6 +117,9 @@ test("cli: engine panel --live reads the live set with no run history; engine ru
   const restarted = run("engine", "runs", "--rows", "--before", "nope", "--json");
   assert.equal(restarted.status, 0, restarted.stderr);
   assert.equal(JSON.parse(restarted.stdout).restarted, true);
+  // A lone --attention without --rows is a usage error, not the normal runs list.
+  const lone = run("engine", "runs", "--attention", "--json");
+  assert.equal(lone.status, 2, lone.stderr);
 });
 
 test("cli: admit prints the decision and exits 3 when refused; it writes nothing", (t) => {

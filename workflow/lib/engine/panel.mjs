@@ -405,14 +405,15 @@ const updatedOf = (r) => {
 };
 
 // The run set the live panel and the attention read use: the indexed records
-// (`runs.live`, the index only, no day folder is opened) merged with the
-// card-facts rows, by run id, with the newer `times.updated` winning (a tie
-// keeps the indexed record: a facts row can only be as old as the record it
-// was written from). A missing, unreadable, versioned or stale facts file
-// leaves the indexed records only, never a day folder scan.
+// (`runs.indexed`: the live runs plus the runs that are not yet routed, from the
+// index only, no day folder is opened) merged with the card-facts rows, by run
+// id, with the newer `times.updated` winning (a tie keeps the indexed record: a
+// facts row can only be as old as the record it was written from). A missing,
+// unreadable, versioned or stale facts file leaves the indexed records only,
+// never a day folder scan.
 export function liveRunSet(state, now = Date.now()) {
   const merged = new Map();
-  for (const r of state.runs.live()) if (r?.run) merged.set(r.run, r);
+  for (const r of state.runs.indexed()) if (r?.run) merged.set(r.run, r);
   const facts = state.doc("card-facts").get(null);
   if (facts && facts.v === CARD_FACTS_VERSION && typeof facts.at === "string" && Array.isArray(facts.runs)) {
     const age = now - Date.parse(facts.at);

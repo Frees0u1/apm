@@ -680,6 +680,24 @@ test("runs: pages hold no gap and no duplicate across page boundaries and run st
   assert.equal(p2.more, 0);
 });
 
+test("runs: a run that leaves attention between pages is missed by the next page but returns on a first-page re-read (#1303)", (t) => {
+  const { dir } = setup(t);
+  finishedRuns(dir, 120);
+  // fail1 is attention (failed, unrouted: pinned) when page 1 reads, and sorts before the page-1 cursor.
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 9, run: "fail1" }, T0 - 500), T0 - 500);
+  transition(dir, "fail1", "starting", {}, T0 - 500);
+  transition(dir, "fail1", "failed", {}, T0 - 500);
+  const p1 = runRows(listRuns(dir), { since: "24h", before: "f49", limit: "50", now: T0 });
+  assert.ok(!p1.runs.some((r) => r.run === "fail1"), "an attention run is pinned, not a page row");
+  // Its attention clears between pages: once routed, a failed run is a normal history row sorted before the cursor.
+  updateRun(dir, "fail1", { routed: { next: "none" } }, T0 + 1000);
+  const p2 = runRows(listRuns(dir), { since: "24h", before: p1.cursor, limit: "50", now: T0 + 1000 });
+  assert.ok(!p2.runs.some((r) => r.run === "fail1"), "the next page starts after it: the gap the client cannot detect");
+  // The prescribed recovery is a re-read from the first page, which returns the run.
+  const fresh = runRows(listRuns(dir), { since: "24h", before: null, limit: "50", now: T0 + 1000 });
+  assert.deepEqual(fresh.runs.map((r) => r.run).slice(0, 3), ["f0", "fail1", "f1"]);
+});
+
 test("liveRunSet: merges the index with the card facts, newer updated wins, a tie keeps the indexed record (#1303)", (t) => {
   const { dir, engine } = setup(t);
   startedRun(dir, "live1", T0 - 2000, "running");
@@ -722,6 +740,24 @@ test("live panel: the read succeeds with an unreadable finished non-indexed reco
   assert.equal(p.runsTotal, p.runs.length);
   assert.equal(p.runsMore, 0);
   assert.equal(p.runsCursor, null);
+});
+
+test("live panel: the live set holds terminal-but-unrouted runs older than the card-facts window (#1303)", (t) => {
+  const { dir, store, config, engine } = setup(t);
+  startedRun(dir, "live1", T0 - 1000, "running");
+  // An implementer run admitted three days ago fails tonight without routing: the full panel counts it in attention
+  // (indexed, pinned), so the live set must hold it even with no card-facts row for it.
+  const at = T0 - 3 * 86_400_000;
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 7, run: "oldfail" }, at), at);
+  transition(dir, "oldfail", "starting", {}, at);
+  transition(dir, "oldfail", "failed", {}, at + 1000);
+  const set = liveRunSet(engine.state, T0);
+  assert.ok(set.some((r) => r.run === "oldfail"), "the index seed covers terminal-but-unrouted runs");
+  const p = livePanelState({ config, dir, store, now: T0 });
+  assert.ok(p.runs.some((r) => r.run === "oldfail"));
+  assert.deepEqual(attentionRunRows(set, { before: null, limit: null }).runs.map((r) => r.run), ["oldfail"]);
+  const full = panelState({ config, dir, store, now: T0 });
+  assert.equal(p.attention, full.attention);
 });
 
 test("live panel: the read uses the index and the card facts, never a run day folder (#1303)", (t) => {
