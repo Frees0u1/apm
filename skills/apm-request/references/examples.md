@@ -64,7 +64,7 @@ The user asks: "Draft an issue for a retry limit. Do not file it."
 ```
 
 1. Run `apm-flow request check --file .apm/tmp/draft.json`. It prints `ok`.
-2. Show the draft to the user. Do not run `apm-flow request file`. The test asserts that no write reaches GitHub.
+2. Show the draft to the user. Do not run `apm-flow request file`.
 
 ## Case: duplicate
 
@@ -83,7 +83,7 @@ The user asks: "File an issue: the board filter by area."
 }
 ```
 
-The draft above must not be filed. The test asserts that no write reaches GitHub in this case.
+The draft above must not be filed.
 
 ## Case: missing-type
 

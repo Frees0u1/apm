@@ -29,6 +29,7 @@ function drafts() {
   return out;
 }
 const DRAFTS = drafts();
+const EXAMPLES_MD = fs.readFileSync(path.join(SKILL_DIR, "references", "examples.md"), "utf8");
 
 // A fake gh over an in-memory repository. failCreate stores the issue and then throws, as a timeout does.
 function fakeRepo({ failCreate = false, dropType = false } = {}) {
@@ -67,6 +68,10 @@ for (const [id, c] of Object.entries(fixture.cases)) {
     assert.equal(r.normalized.state, c.check.state);
     assert.deepEqual(r.normalized.labels, c.check.labels);
     assert.match(formatCheck(r), /^ok \(/);
+    if (c.check.output) {
+      assert.equal(formatCheck(r), c.check.output);
+      assert.ok(EXAMPLES_MD.includes(c.check.output), "examples.md states the exact check output");
+    }
   });
 }
 
@@ -85,23 +90,31 @@ for (const id of ["feature", "bug", "task"]) {
   });
 }
 
-test("example draft-only: the draft validates and no write reaches GitHub", () => {
-  const repo = fakeRepo();
+test("example draft-only: the draft validates, and the example says to show it and not file", () => {
+  const section = EXAMPLES_MD.split(/^## Case: /m).find((s) => s.startsWith("draft-only"));
   assert.equal(checkRequest(DRAFTS["draft-only"], config).ok, true);
   assert.equal(fixture.cases["draft-only"].file, null);
-  assert.equal(repo.writes(), 0);
-  assert.equal(repo.issues.length, 0);
+  assert.match(section, /Do not run `apm-flow request file`/);
 });
 
-test("example duplicate: an open issue covers the request, so the answer is its URL and no write", () => {
-  const repo = fakeRepo();
-  const [dup] = fixture.cases.duplicate.existing;
-  assert.equal(dup.state, "open");
-  assert.equal(dup.title, DRAFTS.duplicate.title.replace(/^\[agent\] /, ""));
-  assert.equal(fixture.cases.duplicate.file, null);
-  assert.equal(repo.writes(), 0);
-  const md = fs.readFileSync(path.join(SKILL_DIR, "references", "examples.md"), "utf8");
-  assert.ok(md.includes(dup.url));
+test("example duplicate: the stated search finds the open issue, so the answer is its URL and no filing", () => {
+  const dup = fixture.cases.duplicate;
+  const [hit] = dup.existing;
+  // A fake gh answers the search of step 3 from the fixture.
+  const searched = [];
+  const gh = (args) => {
+    searched.push(args.join(" "));
+    const words = args[args.indexOf("--search") + 1].toLowerCase().split(" ");
+    return JSON.stringify(dup.existing.filter((i) => words.every((w) => i.title.toLowerCase().includes(w))));
+  };
+  const found = JSON.parse(gh(["issue", "list", "--state", "all", "--search", dup.search, "--json", "number,title,state,url"]));
+  assert.deepEqual(found.map((i) => i.number), [hit.number]);
+  assert.equal(hit.state, "open");
+  assert.equal(hit.title, DRAFTS.duplicate.title.replace(/^\[agent\] /, ""));
+  assert.ok(EXAMPLES_MD.includes(`gh issue list --state all --search "${dup.search}"`), "examples.md states the search");
+  assert.ok(EXAMPLES_MD.includes(`#${hit.number} ${hit.title}`), "examples.md states the hit");
+  assert.ok(EXAMPLES_MD.includes(hit.url), "examples.md gives the URL");
+  assert.equal(dup.file, null);
 });
 
 test("example missing-type: a response with no native type is a difference with a recovery command, not success", () => {
