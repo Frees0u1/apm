@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { skillCheck, skillHints, skillsOf } from "../workflow/lib/skill-check.mjs";
+import { skillCheck, skillDirs, skillHints, skillsOf } from "../workflow/lib/skill-check.mjs";
 
 const config = { docSkills: { en: "asd-ste100", "zh-CN": "zh-writer" }, designSkills: { primary: "oil-ui", secondary: [] }, intake: { language: "en" } };
 const check = (o) => skillCheck({ config, files: ["docs/workflow.md"], skills: [], installed: () => true, ...o });
@@ -71,4 +73,12 @@ test("skillHints: a plugin skill (unknown install state) is named; a skill known
   const h = skillHints({ config: cfg, provider: "claude", design: true });
   assert.equal(h.design, "figma:figma-use");
   assert.deepEqual(h.docs, {});
+});
+
+test("skillDirs: expands leading tilde in configured skillsDir.user (#1353)", () => {
+  const home = process.env.HOME || os.homedir();
+  const cfg = { providers: { agy: { skillsDir: { user: "~/.gemini/config/skills", project: ".agents/skills" } } } };
+  const dirs = skillDirs(cfg, "agy:gemini", "/repo");
+  assert.ok(dirs.includes(path.join(home, ".gemini/config/skills")));
+  assert.ok(!dirs.some((d) => d.startsWith("~")));
 });

@@ -1,6 +1,7 @@
 // Skills evidence: which writing and design skills a change requires, and which of them a run loaded.
 // skillCheck is pure; skillDirs and installedIn read the provider's skill folders for the callers that have a root.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { docSkillFor } from "./config.mjs";
 import { issueFromBranch } from "./protocol.mjs";
@@ -88,13 +89,24 @@ export function skillHints({ config, provider, design = false, root = config.roo
   return { design: design ? keep(config.designSkills?.primary) : null, docs };
 }
 
+const expandHome = (p) => {
+  if (typeof p !== "string") return p;
+  if (p === "~" || p.startsWith("~/") || p.startsWith("~\\")) {
+    const home = process.env.HOME || os.homedir();
+    return home ? path.join(home, p.slice(2)) : p;
+  }
+  return p;
+};
+
 // The skill folders of one dispatch target (`agy:gemini`, `claude`): user, project and extra, as doctor reads them.
 export function skillDirs(config, target, root) {
   try {
     const prov = resolveProvider(config, target);
     const sd = prov.skillsDir;
     const extra = typeof prov.extraSkillsDirs === "function" ? prov.extraSkillsDirs() : Array.isArray(prov.extraSkillsDirs) ? prov.extraSkillsDirs : [];
-    return [...(sd ? [typeof sd.user === "function" ? sd.user() : sd.user, sd.project && path.join(root, sd.project)] : []), ...extra].filter(Boolean);
+    return [...(sd ? [typeof sd.user === "function" ? sd.user() : sd.user, sd.project && path.join(root, sd.project)] : []), ...extra]
+      .filter(Boolean)
+      .map(expandHome);
   } catch {
     return [];
   }

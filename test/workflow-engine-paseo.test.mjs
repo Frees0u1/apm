@@ -823,6 +823,14 @@ test("paseo skillsLoaded: replays real agy and muse Paseo timeline fixtures and 
     truncated: false,
   });
 
+  // Tilde-prefixed skillsDir from a profile (e.g. "~/.gemini/config/skills") still matches absolute file paths.
+  const home = process.env.HOME || "/Users/u";
+  api.setTimeline("a-agy", [
+    { turnId: "acp:t1", timestamp: "2026-12-21T12:45:57.076Z", item: { type: "tool_call", name: "read_file", status: "completed", detail: { type: "read", filePath: `${home}/.gemini/config/skills/asd-ste100/SKILL.md` } } },
+  ]);
+  const tildeGot = await paseoBackend(api).skillsLoaded({ agentId: "a-agy" }, { since: "2026-12-21T12:45:50.000Z", skillsDirs: ["~/.gemini/config/skills"], provider: "agy:gemini" });
+  assert.deepEqual(tildeGot.skills, [{ name: "asd-ste100", via: "skill-file", at: "2026-12-21T12:45:57.076Z" }]);
+
   // Real muse timeline fixture (read tool call with filePath: "read_skill" and <read-skill-result name="..." status="ok">).
   const museEntry = (name, status, callStatus, at) => ({
     turnId: "t1",

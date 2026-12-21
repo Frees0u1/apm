@@ -14,6 +14,7 @@
 // - lastTurn: the final turn's assistant text from the timeline.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
 import { acceptsOutputSchema, BYPASS_MODES, hasObservableSkills, paseoModeAlias, providerFor } from "../../providers/index.mjs";
 import { toPaseo } from "../models.mjs";
@@ -135,7 +136,13 @@ function museSkillName(content) {
 // One result per name, the first load. [{ name, via, at }].
 export function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
   const from = since ? Date.parse(since) : NaN;
-  const dirs = skillsDirs.filter(Boolean).map((d) => String(d).replace(/\\/g, "/").replace(/\/+$/, ""));
+  const home = (process.env.HOME || os.homedir() || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  const dirs = skillsDirs
+    .filter(Boolean)
+    .map((d) => {
+      const s = String(d).replace(/\\/g, "/").replace(/\/+$/, "");
+      return home && (s === "~" || s.startsWith("~/")) ? `${home}${s.slice(1)}` : s;
+    });
   const found = new Map();
   for (const e of entries) {
     const item = e?.item;
