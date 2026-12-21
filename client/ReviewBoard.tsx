@@ -87,6 +87,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
     return m;
   }, [queueRepo, queueQuery.data]);
   const sections = reviewSections(prs, engines, panelQueues);
+  const reviewCount = sections.find((s) => s.key === "waits")?.items.length ?? 0;
   const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && x.repo.toLowerCase() === repo.toLowerCase());
   const needs = useContext(OpenNeedsContext);
@@ -101,7 +102,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   else if (view.kind === "loading") body = <View style={{ padding: pad, gap: space[2] }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
   else if (view.kind === "none") body = null;
   else if (!sections.length) {
-    body = <Empty title="No pull requests" />;
+    body = null;
   } else {
     body = (
       <>
@@ -120,7 +121,15 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
           : loginFailed ? <Banner text="Couldn't confirm your GitHub login" onRetry={retry} /> : null}
         {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}`} detail={e.message} onRetry={retry} />)}
         <View onLayout={(e) => { needsY.current = e.nativeEvent.layout.y; }}>
-          <NeedsYou sources={sources} openAgent={openAgent} canOpenReview={(repo, n) => !!prOf(repo, n)} onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }} />
+          <NeedsYou
+            sources={sources}
+            prsLoaded={view.kind === "full"}
+            prsError={!!q.error || loginFailed || errors.length > 0}
+            reviewCount={reviewCount}
+            openAgent={openAgent}
+            canOpenReview={(repo, n) => !!prOf(repo, n)}
+            onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }}
+          />
         </View>
         {body}
         {sources[0] ? <MergeQueuePanel repo={sources[0].repo} /> : null}
