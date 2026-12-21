@@ -386,7 +386,7 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
         </View>
         {g.compact ? null : <Text numberOfLines={1} style={{ fontSize: 10, lineHeight: 13, color: F.muted }}>{c.title}</Text>}
         {c.idle ? (
-          <View accessibilityLabel={idleText(c) ?? undefined} style={{ marginTop: 2 }}>
+          <View accessibilityLabel={idleText(c) ?? undefined} {...{ title: idleText(c) ?? undefined }} style={{ marginTop: 2 }}>
             <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, fontWeight: "800", color: toneColor(c.idle.tone) }}>{c.idle.status}</Text>
             {c.idle.reason ? <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, color: F.muted }}>{c.idle.reason}</Text> : null}
           </View>

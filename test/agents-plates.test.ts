@@ -220,6 +220,32 @@ test("liveLine: a crate with no agent says it waits for dispatch, with the first
   assert.deepEqual([idleOf(you, 1)?.reason, idleOf(you, 1)?.tone, idleOf(you, 2)?.reason, idleOf(you, 2)?.tone], ["Waits on you", "warn", null, "muted"]);
 });
 
+test("liveLine: a queued job not yet refused is not admitted while its station is paused or the engine backs off (#1380)", () => {
+  const job1 = [{ role: "planner", issue: 4, reasons: [] }];
+  const paused = liveLine(line([ic(4, { station: "plan" })]), snap({ queued: job1, status: status({ pauses: [pause({ role: "planner" })] }) }), null, NOW);
+  assert.deepEqual([idleOf(paused, 4)?.reason, idleOf(paused, 4)?.tone], ["Paused", "warn"]);
+  const limited = status({ panel: { health: { lastTick: at(0), error: null, rateLimitBackoff: { attempts: 1, until: at(2.5) } } } });
+  const back = liveLine(line([ic(4, { station: "plan" })]), snap({ queued: job1, status: limited }), null, NOW);
+  assert.match(idleOf(back, 4)?.reason ?? "", /^Backing off/);
+  // The job's own refusal still wins over the pause.
+  const refused = liveLine(line([ic(4, { station: "plan" })]), snap({ queued: [{ role: "planner", issue: 4, reasons: ["capacity: 1 of 1"] }], status: status({ pauses: [pause({ role: "planner" })] }) }), null, NOW);
+  assert.equal(idleOf(refused, 4)?.reason, "capacity: 1 of 1");
+});
+
+test("liveLine: an open decision or permission of the issue in the inbox is a wait on you at any station (#1380)", () => {
+  const decision = liveLine(line([ic(1), ic(2)]), snap({ inbox: inbox({ decisions: [{ id: "d", kind: "ask", ref: { issue: 1 } }] }) }), null, NOW);
+  assert.deepEqual([idleOf(decision, 1)?.reason, idleOf(decision, 1)?.tone, idleOf(decision, 2)?.reason], ["Waits on you", "warn", null]);
+  const ask = liveLine(line([ic(1)]), snap({ inbox: inbox({ permissions: [{ run: "r", request: "q", role: "implementer", ref: { issue: 1 } }] }) }), null, NOW);
+  assert.equal(idleOf(ask, 1)?.reason, "Waits on you");
+});
+
+test("liveLine: a hold on a PR of the crate is its reason, but starts no crate (#1380)", () => {
+  const out = liveLine(line([ic(1, { prs: [30] }), ic(2, { prs: [31] })]), snap({ runtime: [{ id: "h", kind: "hold", at: at(-5), by: "m", pr: 30, reason: "wait for CI" }, { id: "h2", kind: "hold", at: at(-5), by: "m", pr: 99 }] }), null, NOW);
+  assert.equal(idleOf(out, 1)?.reason, "Held: wait for CI");
+  assert.equal(idleOf(out, 2)?.reason, null);
+  assert.deepEqual(out.crates.map((c) => c.issue), [1, 2]);
+});
+
 test("liveLine: a crate with an agent, or a shipped one, gets no idle state", () => {
   const out = liveLine(line([ic(1, { agents: [{ id: "a" }] }), ic(2, { station: "shipped" })]), snap({ runtime: [{ id: "h", kind: "hold", at: at(-5), by: "m", issue: 1 }] }), null, NOW);
   assert.equal(idleOf(out, 1), undefined);
