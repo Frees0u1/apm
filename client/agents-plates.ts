@@ -6,7 +6,7 @@
 //   1. Paused        an engine-wide or role pause (a runtime pause that is not a provider pause, not a quota pause, not expired;
 //                    a `no new work` pause shows at Plan only)
 //   2. Permission ask a run of the role waits on a permission request
-//   3. Needs approval (merge) a PR in the queue or in `holds` needs the maintainer, or waits for its approval
+//   3. Awaiting approval (approval) a PR in the queue or in `holds` needs the maintainer, or waits for its approval
 //   4. Backing off Nm the engine's GitHub rate-limit back-off (`health.rateLimitBackoff.until`) is ahead; (merge) an entry in stage `backing-off`
 //   5. Quota wait    a run of the role is suspended for quota, or a queued job of the role was refused for quota
 //   6. Running       a run of the role starts, runs or waits; (merge) an entry merges or syncs
@@ -19,11 +19,11 @@ import { STATIONS, type EngineHead, type LineData, type Station, type StationSta
 import type { RepoEngineSnapshot } from "../shared/cards.ts";
 import { ENGINE, ago, engineHeader, isQuotaPause, panelSupervisorMode, type EngineStatus, type MergeEntry, type RunRow, type RuntimeEntry } from "../shared/panel.ts";
 
-const ROLE: Record<Exclude<Station, "merge">, string> = { plan: "planner", implement: "implementer", review: "reviewer", verify: "verifier" };
+const ROLE: Record<Exclude<Station, "merge" | "approval">, string> = { plan: "planner", implement: "implementer", review: "reviewer", verify: "verifier" };
 const LIVE_RUN = new Set(["starting", "running", "waiting"]);
 const MINUTE = 60_000;
 
-const roleOf = (s: Station) => (s === "merge" ? null : ROLE[s]);
+const roleOf = (s: Station) => (s === "merge" || s === "approval" ? null : ROLE[s]);
 const future = (iso: string | null | undefined, now: number) => {
   const t = iso ? Date.parse(iso) : NaN;
   return Number.isFinite(t) && t > now ? t : null;
@@ -59,9 +59,16 @@ function plate(station: Station, snap: RepoEngineSnapshot, status: EngineStatus,
   const engineBack = future(status.panel?.health?.rateLimitBackoff?.until, now);
   if (pausedFor(status, role, now)) return out("Paused", "warn");
 
+  if (station === "approval") {
+    // Approval has its own live plate: no run role maps to it and it leaves
+    // no stamp. An item that waits on the maintainer shows here, not at Merge.
+    if (needsYou(snap)) return out("Awaiting approval", "warn");
+    if (engineBack) return out(`Backing off ${minutes(engineBack, now)}m`, "warn");
+    return out("Idle", "muted");
+  }
+
   if (station === "merge") {
     const entries = mergeEntries(snap);
-    if (needsYou(snap)) return out("Needs approval", "warn");
     const back = engineBack ?? entries.map((e) => (e.stage === "backing-off" ? future(e.until, now) : null)).find((t) => t !== null);
     if (back) return out(`Backing off ${minutes(back, now)}m`, "warn");
     if (entries.some((e) => e.stage === "merging" || e.stage === "syncing")) return out("Running", "ok");
