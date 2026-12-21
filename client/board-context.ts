@@ -1,7 +1,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from "react";
-import { boardIssues, boardPrs } from "../shared/contracts";
+import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import { boardIssues, boardPrPreview, boardPrs } from "../shared/contracts";
 import { applied, type IssueList, type PrList } from "./applied";
 import { scopeIssues } from "./repo-scope";
 import { LIST_GC_MS, LIST_STALE_MS, LIVE_REFRESH_MS, REFRESH_MS } from "./refresh";
@@ -28,16 +28,31 @@ export function useIssues() {
 // ApmScreen sits outside LiveContext, so it passes the interval (the same one useIssues reads from the context).
 export function usePrs(enabled: boolean, ms: number) {
   const list = useRpc(boardPrs);
+  // A Retry reads the config again on the server; the flag lasts for that one fetch.
+  const fresh = useRef(false);
   // What the user just did is laid over the server's list until the server shows it (client/applied.ts).
   const version = useSyncExternalStore(applied.subscribe, applied.version);
   const select = useCallback((d: PrList) => applied.overlayPrs(d), [version]); // eslint-disable-line react-hooks/exhaustive-deps -- re-selects when a record is added or dropped
-  const q = useQuery({ queryKey: ["apm", "prs"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, enabled, select });
+  const q = useQuery({
+    queryKey: ["apm", "prs"],
+    queryFn: () => { const f = fresh.current; fresh.current = false; return list(f ? { fresh: true } : {}); },
+    refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, enabled, select,
+  });
   const qc = useQueryClient();
   useEffect(() => {
     const raw = qc.getQueryData<PrList>(["apm", "prs"]);
     if (raw) applied.settlePrs(raw);
   }, [qc, q.dataUpdatedAt]);
-  return q;
+  const { refetch } = q;
+  const retry = useCallback(() => { fresh.current = true; return refetch(); }, [refetch]);
+  return { ...q, retry };
+}
+
+// The local preview of one repository's PRs (the engine's snapshot, no login or config), keyed by repository so a late
+// answer for another repository lands in its own entry.
+export function usePrPreview(repo: string) {
+  const read = useRpc(boardPrPreview);
+  return useQuery({ queryKey: ["apm", "prs-preview", repo], queryFn: () => read({ repo }), enabled: !!repo, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS });
 }
 
 // The issue a New request just filed: its card is outlined for 2 s (docs/design.md 6.4 step 7).

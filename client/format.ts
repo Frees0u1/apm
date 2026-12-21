@@ -5,6 +5,10 @@ import { inboxItems, type Inbox } from "../shared/panel.ts";
 import { placePrReview } from "../shared/review-placement.mjs";
 
 // Compact relative age for card metadata: 12m, 5h, 6d, 2w.
+// The Retry of a failed review action in the sheet: not for a stale head, and not once the PR has left the full list
+// (a failed list read), where no action may be sent.
+export const canRetryAct = (stale: boolean, listed: boolean): boolean => !stale && listed;
+
 export function age(iso: string, now = Date.now()): string {
   const m = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
   if (m < 60) return `${m}m`;

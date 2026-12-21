@@ -128,6 +128,8 @@ const TTL_MS = 60_000;
 const cache = new Map<string, { at: number; value: Promise<RepoWorkflow> }>();
 // Settings asks for fresh values, so an edited .github/apm.yml shows at once there.
 export const clearWorkflowCache = () => cache.clear();
+// Drops the last good config of one repository, so the list reads it again and reports a failure instead of the old value.
+export const forgetWorkflow = (repo: string) => { lastGood.delete(repo); };
 
 // For Settings: one repository that cannot be read shows its error with defaults, without hiding the others.
 export async function allWorkflows(repos: string[]): Promise<RepoWorkflow[]> {
