@@ -216,14 +216,15 @@ test("skillPreflight off keeps the prompt hashes and experimentVersion at their 
   // Literals taken from main before the switch existed (the experiment's freeze rule). They moved once when the report
   // schema in the prompt gained option pros/cons and recommendWhy, and once more when a verifier's needs-user began to require head; the switch itself still changes nothing.
   const PINNED = { template: "1e1a2617b92443cb", layout: "1e1a2617b92443cb", preflightTemplate: "92b3e78cbf9373fd", preflight: "7d0cffa9d3f6cd77" };
+  const cfg = { ...config, selfReview: { enabled: true } };
   const got = {
-    template: promptHashes(config).template, layout: promptHashes(config).layout,
-    preflightTemplate: promptHashes(config, { handoverPreflight: true }).template,
-    preflight: experimentVersion({ ...promptHashes(config) }).preflight,
+    template: promptHashes(cfg).template, layout: promptHashes(cfg).layout,
+    preflightTemplate: promptHashes(cfg, { handoverPreflight: true }).template,
+    preflight: experimentVersion({ ...promptHashes(cfg), selfReview: true }).preflight,
   };
   assert.deepEqual(got, PINNED);
-  assert.deepEqual(promptHashes({ ...config, skillPreflight: false }), promptHashes(config));
-  assert.deepEqual(experimentVersion({ ...promptHashes(config), skillPreflight: false }), experimentVersion({ ...promptHashes(config) }));
+  assert.deepEqual(promptHashes({ ...cfg, skillPreflight: false }), promptHashes(cfg));
+  assert.deepEqual(experimentVersion({ ...promptHashes(cfg), skillPreflight: false, selfReview: true }), experimentVersion({ ...promptHashes(cfg), selfReview: true }));
 });
 
 test("skillPreflight is a boolean that defaults to false", () => {
@@ -359,7 +360,7 @@ test("verifier prompt: the engine's facts name the handover range and the review
   assert.deepEqual(handoverRange(null), { current: null, previous: null, handovers: 0 });
   bindAgent(filesState(dir), 12, { agent: { agentId: "ag" }, provider: "claude", model: "sonnet" }, "new", Date.parse("2026-12-10T10:00:00Z"));
   recordHandover(filesState(dir), 12, a, Date.parse("2026-12-10T10:10:00Z"));
-  const l = createLauncher(config, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/checkout" });
+  const l = createLauncher({ ...config, selfReview: { enabled: true } }, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/checkout" });
   const job = { role: "verifier", issue: 12, pr: 30 };
   let p = l.build(job, { job }, { run: "v1" }).prompt;
   assert.match(p, new RegExp(`Handover head ${a}; this is the first handover`));
@@ -370,6 +371,10 @@ test("verifier prompt: the engine's facts name the handover range and the review
   p = l.build(job, { job }, { run: "v2" }).prompt;
   assert.match(p, new RegExp(`the latest self-review covers ${a}\\.\\.${b}`));
   assert.match(p, /Reviewers: 1\/2 returned, 1 skipped by a maintainer approval/);
+  // When selfReview.enabled is false, the verifier is told not to require a Self-review entry or ponytail-review trace.
+  const lOff = createLauncher({ ...config, selfReview: { enabled: false } }, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/checkout" });
+  const pOff = lOff.build(job, { job }, { run: "v3" }).prompt;
+  assert.match(pOff, /Self-review is disabled/);
   // Other roles get no engine facts.
   assert.doesNotMatch(l.build({ role: "implementer", issue: 12 }, { job: {} }, { run: "i" }).prompt, /Engine facts/);
 });

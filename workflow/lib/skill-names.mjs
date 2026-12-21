@@ -25,7 +25,8 @@ const kitSkills = () => {
 export function configuredSkills(config) {
   const ds = config?.designSkills || {};
   const doc = config?.docSkills && typeof config.docSkills === "object" ? Object.values(config.docSkills) : [];
-  const names = [ds.primary, ...(Array.isArray(ds.secondary) ? ds.secondary : []), ...doc, ...kitSkills()];
+  const selfReview = config?.selfReview?.enabled === true ? ["ponytail-review"] : [];
+  const names = [ds.primary, ...(Array.isArray(ds.secondary) ? ds.secondary : []), ...doc, ...selfReview, ...kitSkills()];
   return [...new Set(names.filter((n) => typeof n === "string" && n.trim() !== "").map((n) => n.trim()))];
 }
 
