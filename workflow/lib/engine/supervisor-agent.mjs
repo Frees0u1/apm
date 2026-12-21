@@ -680,12 +680,17 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     if (!q.some((e) => e.id === id)) return cur;
     return { ...cur, briefQueue: q.filter((e) => e.id !== id) };
   });
+  // Records a failed try on its own brief. Returns false when the session lock is busy: nothing is recorded, so the
+  // caller waits and the next tick retries the same try with the backoff unchanged.
   const failQueued = (entry, error) => {
     const message = String(error?.message ?? error).split("\n")[0];
     const attempts = (entry.attempts ?? 0) + 1;
     const at = new Date(now).toISOString();
     if (attempts >= BRIEF_RETRY_MAX) {
-      engine.state.deadLetters.append({
+      // Remove from the queue ahead of the side effects: on a busy lock the next tick retries the removal, so one
+      // brief yields one dead letter.
+      if (!removeQueued(entry.id)) return false;
+      engineState(engine).deadLetters.append({
         id: entry.id, kind: "brief",
         subject: { agentId: entry.agentId, decisions: entry.ids ?? [], events: entry.events ?? [] },
         deliveries: [...(entry.deliveries ?? []), at], deadAt: at, lastError: message,
@@ -693,21 +698,22 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       engineState(engine).events.append({ kind: "supervisor.brief-dead-letter", id: entry.id, agentId: entry.agentId }, now);
       markBriefEventsDead(engine, entry.events ?? [], now);
       briefedIds.push(...markBriefed(engineState(engine), entry.ids ?? [], entry.agentId, now));
-      removeQueued(entry.id);
-      return;
+      return true;
     }
     const nextAt = new Date(now + BRIEF_RETRY_BASE_MS * 2 ** (attempts - 1)).toISOString();
-    stored((cur) => {
+    if (!stored((cur) => {
       const q = briefQueueOf(cur);
       if (!q.some((e) => e.id === entry.id)) return cur;
       return { ...cur, briefQueue: q.map((e) => (e.id === entry.id ? { ...e, attempts, deliveries: [...(e.deliveries ?? []), at], lastError: message, nextAt } : e)) };
-    });
+    })) return false;
     deliveryErrors.push({ id: entry.id, error: message, attempts, max: BRIEF_RETRY_MAX, nextAt });
+    return true;
   };
   if (found) {
     agentId = found.handle.agentId;
     for (const entry of dueQueue) {
-      if (entry.sessionKey && found.view.sessionKey && entry.sessionKey !== found.view.sessionKey) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
+      // An entry keyed to a rotated session stays queued but never blocks the briefs after it.
+      if (entry.sessionKey && found.view.sessionKey && entry.sessionKey !== found.view.sessionKey) continue;
       try {
         // A retry sends the text of the first attempt: the same key then always names the same request.
         await deliverMessage(backend, found.handle, entry.text, entry.id, true);
@@ -730,7 +736,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
           stored((cur) => ({ ...cur, quota }));
           return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
         }
-        failQueued(entry, error);
+        if (!failQueued(entry, error)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
         continue;
       }
       recordSuccess(entry);
@@ -768,8 +774,8 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
           removeQueued(entry.id);
           stored((cur) => ({ ...cur, quota }));
           return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
-        } else {
-          failQueued(entry, error);
+        } else if (!failQueued(entry, error)) {
+          return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
         }
       }
     }

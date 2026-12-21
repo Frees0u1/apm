@@ -1215,3 +1215,110 @@ test("supervisor brief queue: quota, key conflict, busy agent and a legacy brief
   assert.deepEqual(readSession(dir).briefQueue ?? [], []);
   advance(1000);
 });
+
+test("supervisor brief queue: a fifth failure dead-letters without engine.state (review 1)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  ask(dir, "run:r0:seed");
+  await briefSupervisor(engine);
+  const agentId = readSession(dir).agent.agentId;
+  idle(mem, agentId);
+  const d = ask(dir, "run:r1:lost");
+  mem.send = () => { throw new Error("brief down"); };
+  mem.hasMessage = () => false;
+  delete engine.state;
+  assert.equal(engine.state, undefined, "the tick docs do not list state: the dir backend fills in");
+  for (let i = 0; i < BRIEF_RETRY_MAX; i++) {
+    await briefSupervisor(engine);
+    idle(mem, agentId);
+    if (i < BRIEF_RETRY_MAX - 1) advance(Date.parse(readSession(dir).briefQueue[0].nextAt) - engine.now() + 1000);
+  }
+  assert.deepEqual(readSession(dir).briefQueue ?? [], [], "the brief leaves the queue");
+  const dead = filesState(dir).deadLetters.list().filter((x) => x.kind === "brief");
+  assert.equal(dead.length, 1, "one dead letter is recorded through the dir backend");
+  assert.equal(dead[0].lastError, "brief down");
+  assert.deepEqual(dead[0].subject.decisions, [d.id]);
+});
+
+test("supervisor brief queue: a busy session lock on the last try writes one dead letter (review 2)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  ask(dir, "run:r0:seed");
+  await briefSupervisor(engine);
+  const agentId = readSession(dir).agent.agentId;
+  idle(mem, agentId);
+  ask(dir, "run:r1:lost");
+  mem.send = () => { throw new Error("brief down"); };
+  mem.hasMessage = () => false;
+  for (let i = 0; i < BRIEF_RETRY_MAX - 1; i++) {
+    const r = await briefSupervisor(engine);
+    assert.equal(r.deliveryErrors?.length, 1);
+    idle(mem, agentId);
+    advance(Date.parse(readSession(dir).briefQueue[0].nextAt) - engine.now() + 1000);
+  }
+  // Four tries are recorded. The fifth try runs while another process holds the session lock.
+  const mutex = path.join(dir, "supervisor.claiming");
+  fs.writeFileSync(mutex, `${engine.now()} 1 busy`);
+  const busy = await briefSupervisor(engine);
+  fs.rmSync(mutex);
+  assert.deepEqual(busy, { waiting: agentId }, "nothing is recorded while the lock is busy");
+  assert.equal(readSession(dir).briefQueue.length, 1, "the entry stays queued with its old attempts");
+  assert.equal(engine.state.deadLetters.list().filter((x) => x.kind === "brief").length, 0, "no dead letter yet");
+  // The next tick retries the removal and writes the one dead letter.
+  idle(mem, agentId);
+  await briefSupervisor(engine);
+  assert.deepEqual(readSession(dir).briefQueue ?? [], []);
+  assert.equal(engine.state.deadLetters.list().filter((x) => x.kind === "brief").length, 1, "exactly one dead letter");
+});
+
+test("supervisor brief queue: a busy session lock records no try and keeps the backoff (review 3)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  ask(dir, "run:r0:seed");
+  await briefSupervisor(engine);
+  const agentId = readSession(dir).agent.agentId;
+  idle(mem, agentId);
+  ask(dir, "run:r1:lost");
+  mem.send = () => { throw new Error("brief down"); };
+  mem.hasMessage = () => false;
+  const first = await briefSupervisor(engine);
+  assert.equal(first.deliveryErrors?.length, 1);
+  const nextAt = readSession(dir).briefQueue[0].nextAt;
+  advance(Date.parse(nextAt) - engine.now() + 1000);
+  // The retry runs while another process holds the session lock.
+  const mutex = path.join(dir, "supervisor.claiming");
+  fs.writeFileSync(mutex, `${engine.now()} 1 busy`);
+  const busy = await briefSupervisor(engine);
+  fs.rmSync(mutex);
+  assert.deepEqual(busy, { waiting: agentId }, "health names no try that was never persisted");
+  assert.equal(readSession(dir).briefQueue[0].attempts, 1, "the busy try is not counted");
+  assert.equal(readSession(dir).briefQueue[0].nextAt, nextAt, "the backoff is unchanged");
+  // The next tick retries the same second try.
+  idle(mem, agentId);
+  const retried = await briefSupervisor(engine);
+  assert.equal(retried.deliveryErrors?.length, 1);
+  assert.equal(retried.deliveryErrors[0].attempts, 2);
+});
+
+test("supervisor brief queue: a stale sessionKey never blocks the briefs after it (review 4)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  ask(dir, "run:r0:seed");
+  await briefSupervisor(engine);
+  const agentId = readSession(dir).agent.agentId;
+  idle(mem, agentId);
+  mem.agents.get(agentId).sessionKey = "first-session";
+  const dA = ask(dir, "run:rA:lost");
+  mem.send = () => { throw new Error("brief down"); };
+  mem.hasMessage = () => false;
+  const failedA = await briefSupervisor(engine);
+  assert.equal(failedA.deliveryErrors?.length, 1);
+  // The backend session rotates: the queued entry keeps the old key.
+  mem.agents.get(agentId).sessionKey = "rotated-session";
+  advance(BRIEF_RETRY_BASE_MS + 1000);
+  idle(mem, agentId);
+  const dB = ask(dir, "run:rB:no_report");
+  const both = await briefSupervisor(engine);
+  const bId = (readSession(dir).briefQueue ?? []).find((q) => (q.ids ?? []).includes(dB.id))?.id;
+  assert.equal(both.deliveryErrors?.length, 1, "the stale entry is skipped and the next brief is tried");
+  assert.equal(both.deliveryErrors[0].id, bId, "the error belongs to the new brief, not the stale one");
+  assert.ok(!(both.briefed ?? []).includes(dA.id), "the stale brief is not delivered under the new session");
+  const aEntry = (readSession(dir).briefQueue ?? []).find((q) => (q.ids ?? []).includes(dA.id));
+  assert.equal(aEntry?.attempts, 1, "the skipped try is not counted again");
+});
