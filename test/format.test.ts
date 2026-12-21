@@ -203,7 +203,7 @@ test("AC-6 regression: a merge-column PR with only an awaiting-approval hold for
 });
 
 test("Transitional section hides a merge-column PR the engine already queues, and labels who merges next", () => {
-  const queued = new Map([["o/r", { inbox: { mergeQueue: { prs: [{ pr: 1, head: "aaa" }] } } }]]);
+  const queued = new Map([["o/r", { inbox: { mergeQueue: { prs: [{ pr: 1, head: "aaa", stage: "next" }] } } }]]);
   assert.equal(isMergeQueued({ repo: "o/r", number: 1, headSha: "aaa" }, queued), true);
   assert.equal(isMergeQueued({ repo: "o/r", number: 1, headSha: "bbb" }, queued), false);
   assert.deepEqual(reviewSections([{ column: "merge", repo: "o/r", number: 1, headSha: "aaa" }], queued), [], "a queued merge shows only in the Merge queue panel");
@@ -211,4 +211,27 @@ test("Transitional section hides a merge-column PR the engine already queues, an
   assert.equal(approvalTransitionStatus({ manual: false, state: "PendingReview", issues: [], verdict: "pass" }, false), "Approved · Waiting for engine");
   assert.equal(approvalTransitionStatus({ manual: true }, false), "Approved · You merge on GitHub");
   assert.equal(approvalTransitionStatus({ manual: false, verdict: null }, false), "Approved · Maintainer merges on GitHub");
+});
+
+test("A hold-stage entry in prs is not a queued row, and a merged PR leaves the transitional section", () => {
+  // An old record can store a hold (awaiting-approval, refused, ...) inside prs; the panel shows no queued row for it.
+  const holdInPrs = new Map([["o/r", { inbox: { mergeQueue: { prs: [{ pr: 1, head: "aaa", stage: "awaiting-approval" }] } } }]]);
+  assert.equal(isMergeQueued({ repo: "o/r", number: 1, headSha: "aaa" }, holdInPrs), false);
+  assert.deepEqual(reviewSections([{ column: "merge", repo: "o/r", number: 1, headSha: "aaa" }], holdInPrs).map((s) => s.key), ["approving"]);
+  // A same-tick merge lists the PR under merged while the open-PR list lags: no duplicate row.
+  const merged = new Map([["o/r", { inbox: { mergeQueue: { prs: [], merged: [{ pr: 1, sha: "aaa", at: 1 }] } } }]]);
+  assert.equal(isMergeQueued({ repo: "o/r", number: 1, headSha: "aaa" }, merged), true);
+  assert.equal(isMergeQueued({ repo: "o/r", number: 1, headSha: "bbb" }, merged), false, "a merged sha for another head hides nothing");
+  assert.deepEqual(reviewSections([{ column: "merge", repo: "o/r", number: 1, headSha: "aaa" }], merged), [], "a merged PR shows only under Recently merged");
+});
+
+test("The panel's own queue read decides the handoff once it answers", () => {
+  const inboxQueued = new Map([["o/r", { inbox: { mergeQueue: { prs: [{ pr: 1, head: "aaa", stage: "next" }] } } }]]);
+  const row = { column: "merge" as const, repo: "o/r", number: 1, headSha: "aaa" };
+  // The panel has not answered yet: the inbox snapshot hides the transitional row.
+  assert.deepEqual(reviewSections([row], inboxQueued, new Map()), [], "inbox fallback hides a queued merge");
+  // The panel answered and already lists the head: one row, in the panel only.
+  assert.deepEqual(reviewSections([row], inboxQueued, new Map([["o/r", { prs: [{ pr: 1, head: "aaa", stage: "next" }], merged: [] }]])), [], "panel data hides a queued merge");
+  // The panel answered but its record predates the queue entry: the transitional row stays until the next poll.
+  assert.deepEqual(reviewSections([row], inboxQueued, new Map([["o/r", { prs: [], merged: [] }]])).map((s) => s.key), ["approving"], "no duplicate and no gap while the panel catches up");
 });

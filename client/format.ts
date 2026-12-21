@@ -1,7 +1,7 @@
 import { type RepoEngineSnapshot } from "../shared/cards.ts";
 import type { Pr } from "../shared/contracts";
 import type { PrActKind } from "./applied.ts";
-import { inboxItems, type Inbox } from "../shared/panel.ts";
+import { inboxItems, MERGE_STAGES, type Inbox } from "../shared/panel.ts";
 import { placePrReview } from "../shared/review-placement.mjs";
 
 // Compact relative age for card metadata: 12m, 5h, 6d, 2w.
@@ -78,21 +78,39 @@ export const REVIEW_SECTIONS = [
   { key: "revising", title: "Agents revising", columns: ["revise", "working"] },
 ] as const satisfies readonly { key: string; title: string; columns: readonly Pr["column"][] }[];
 
-type MergeQueueRef = { pr: number; head?: string | null };
-type EnginesRef = ReadonlyMap<string, { inbox?: { mergeQueue?: { prs?: readonly MergeQueueRef[] } | null } | null }>;
+export type QueueRef = {
+  prs?: readonly { pr: number; head?: string | null; stage?: string | null }[] | null;
+  merged?: readonly { pr: number; sha?: string | null }[] | null;
+};
+type EnginesRef = ReadonlyMap<string, { inbox?: { mergeQueue?: QueueRef | null } | null }>;
+// The Merge queue panel's own read (`apm.merge-queue.get`), by lowercase repository, when it has answered. While it
+// answers, it decides the handoff: the panel and the list read the same record, so a PR is never in both or in neither.
+export type PanelQueuesRef = ReadonlyMap<string, QueueRef | null>;
 
-// A merge-column PR the engine already queues for its head belongs to the Merge queue panel, not to the list.
+const headMatch = (entryHead: string | null | undefined, headSha: string | null | undefined): boolean =>
+  !headSha || !entryHead || entryHead === headSha;
+
+// A merge-column PR the engine already queues for its head belongs to the Merge queue panel, not to the list. Only the
+// queue's own stages count (`queueOrder` in shared/panel.ts): a hold-stage entry in `prs` is not queued. A PR the record
+// lists under `merged` is already in Recently merged. The panel's own read wins when it has answered; otherwise the
+// engine-panel inbox snapshot decides.
 export function isMergeQueued(
   pr: Pick<Pr, "repo" | "number"> & Partial<Pick<Pr, "headSha">>,
   engines?: EnginesRef | null,
+  panelQueues?: PanelQueuesRef | null,
 ): boolean {
-  if (!engines) return false;
-  const queue = engines.get(pr.repo.toLowerCase())?.inbox?.mergeQueue?.prs ?? [];
-  return queue.some((e) => e.pr === pr.number && (!pr.headSha || !e.head || e.head === pr.headSha));
+  const key = pr.repo.toLowerCase();
+  const queue: QueueRef | null = panelQueues?.has(key) ? (panelQueues.get(key) ?? null) : (engines?.get(key)?.inbox?.mergeQueue ?? null);
+  if (!queue) return false;
+  const head = pr.headSha ?? null;
+  if ((queue.prs ?? []).some((e) => e.pr === pr.number
+    && (!!e.stage && (MERGE_STAGES as readonly string[]).includes(e.stage))
+    && headMatch(e.head, head))) return true;
+  return (queue.merged ?? []).some((m) => m.pr === pr.number && headMatch(m.sha, head));
 }
 
 export function reviewSections<T extends Pick<Pr, "column" | "repo" | "number"> & Partial<Pick<Pr, "headSha">>>(
-  prs: readonly T[], engines?: EnginesRef | null,
+  prs: readonly T[], engines?: EnginesRef | null, panelQueues?: PanelQueuesRef | null,
 ): { key: string; title: string; items: T[] }[] {
   return REVIEW_SECTIONS
     .map((s) => ({
@@ -100,7 +118,7 @@ export function reviewSections<T extends Pick<Pr, "column" | "repo" | "number"> 
       title: s.title,
       items: s.columns.flatMap((col) => prs.filter((p) => {
         if (p.column !== col) return false;
-        if (col === "merge" && isMergeQueued(p, engines)) return false;
+        if (col === "merge" && isMergeQueued(p, engines, panelQueues)) return false;
         return true;
       })),
     }))

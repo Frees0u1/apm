@@ -16,9 +16,9 @@ import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { useHandBack } from "./HandBack";
 import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { PrAgents, usePrAgents } from "./Stats";
-import { age, approvalConfirmation, approvalTransitionStatus, canRetryAct, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
+import { age, approvalConfirmation, approvalTransitionStatus, canRetryAct, neededPreview, reviewSections, reviewsWhileVerifying, stageOf, type PanelQueuesRef, type QueueRef } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
-import { MERGE_QUEUE_KEY, MergeQueuePanel } from "./MergeQueuePanel";
+import { MERGE_QUEUE_KEY, MergeQueuePanel, useMergeQueue } from "./MergeQueuePanel";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { progressDetail, progressParts } from "../shared/progress";
 import { stateFamily } from "./tint";
@@ -76,10 +76,18 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
     if (target) consume();
   }, [target, consume]);
   const repos = useContext(ReposContext);
-  const sections = reviewSections(prs, engines);
-  const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   // Needs you: one source per repository, from the same cached feeds as Tasks. The engine chip scrolls to it.
   const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, error: e?.inboxError ?? null }; });
+  // The Merge queue panel's own read decides the handoff: the list and the panel share it, so a PR is never in both.
+  const queueRepo = sources[0]?.repo ?? null;
+  const queueQuery = useMergeQueue(queueRepo);
+  const panelQueues: PanelQueuesRef = useMemo(() => {
+    const m = new Map<string, QueueRef | null>();
+    if (queueRepo && queueQuery.data) m.set(queueRepo.toLowerCase(), queueQuery.data.mergeQueue);
+    return m;
+  }, [queueRepo, queueQuery.data]);
+  const sections = reviewSections(prs, engines, panelQueues);
+  const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && x.repo.toLowerCase() === repo.toLowerCase());
   const needs = useContext(OpenNeedsContext);
   const scroller = useRef<NativeScrollView | null>(null);
