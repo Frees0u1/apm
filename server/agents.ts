@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { itemAgents, runsLedger, type LedgerAgent } from "../shared/agents.ts";
 import { ignore } from "../shared/ignore.mjs";
+import { STATE_VERSION } from "../shared/state-version.mjs";
+import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../shared/card-facts.mjs";
 import type { Raw as ProgressRaw } from "../shared/progress.ts";
 import type { MergeQueueEntryLike, QueuedJobLike, RunLike } from "../shared/review-placement.d.mts";
 
@@ -54,9 +56,79 @@ export function repoAgents(repo: string, base = stateBase()): RepoAgents {
   return { ledger: runsLedger(runRecords(dir)), supervisor: supervisorAgent(json(path.join(dir, "supervisor-session.json")) ?? json(path.join(dir, "overseer.json"))) };
 }
 
+// A file name for a run id (workflow/lib/engine/store.mjs `fileKey`): capitals are
+// percent-encoded, so the board finds the indexed file without reading a folder.
+const fileKey = (key: string) =>
+  Array.from(String(key), (c) => (/[.A-Z]/.test(c) ? `%${c.charCodeAt(0).toString(16).toUpperCase()}` : encodeURIComponent(c))).join("");
+
+// The state layout version in state.json, or null when it is missing or unreadable.
+function stateVersionOf(dir: string): number | null {
+  const v = json(path.join(dir, "state.json")) as { v?: unknown } | null;
+  return typeof v?.v === "number" ? v.v : null;
+}
+
+// The card facts the engine writes each tick (workflow/lib/engine/card-facts.mjs):
+// compact rows for open work, or null when the file is missing, unreadable, of
+// another version, or older than the max age (a stopped engine or a failed
+// snapshot writes none, so stale facts would keep showing long-gone agents).
+export function cardFactsOf(dir: string, now: number = Date.now(), maxAgeMs: number = CARD_FACTS_MAX_AGE_MS): unknown[] | null {
+  const doc = json(path.join(dir, "card-facts.json")) as { v?: unknown; at?: unknown; runs?: unknown } | null;
+  if (!doc || doc.v !== CARD_FACTS_VERSION || typeof doc.at !== "string" || !Array.isArray(doc.runs)) return null;
+  const age = now - Date.parse(doc.at);
+  if (!Number.isFinite(age) || age < 0 || age > maxAgeMs) return null;
+  return doc.runs;
+}
+
+// The indexed run records only, by file name for each `{run: day}` entry of
+// runs/active.json. Finished runs come from the card facts, so no day folder is scanned.
+function indexedRecords(dir: string): unknown[] {
+  const root = path.join(dir, "runs");
+  const index = json(path.join(root, "active.json")) as Record<string, string> | null;
+  if (!index || typeof index !== "object" || Array.isArray(index)) return [];
+  const dayRe = /^\d{4}-\d{2}-\d{2}$/;
+  const kept = parsedRecords.get(root) ?? new Map<string, ParsedRecord>();
+  parsedRecords.set(root, kept);
+  const files = new Set(Object.entries(index)
+    .filter(([id, day]) => typeof id === "string" && id && typeof day === "string" && dayRe.test(day))
+    .map(([id, day]) => path.join(root, day, `${fileKey(id)}.json`)));
+  for (const f of kept.keys()) if (!files.has(f)) kept.delete(f);
+  return [...files].map((f) => recordOf(kept, f));
+}
+
+const updatedOf = (r: unknown): number => {
+  const t = (r as { times?: { updated?: unknown } } | null)?.times?.updated;
+  const n = typeof t === "string" ? Date.parse(t) : NaN;
+  return Number.isFinite(n) ? n : -Infinity;
+};
+
+const runIdOf = (r: unknown): string | null => {
+  const id = (r as { run?: unknown } | null)?.run;
+  return typeof id === "string" && id ? id : null;
+};
+
+type ParsedRecord = { mtimeMs: number; size: number; value: unknown };
+const parsedRecords = new Map<string, Map<string, ParsedRecord>>();
+function recordOf(kept: Map<string, ParsedRecord>, file: string): unknown {
+  // The status is read before the content: a change in between shows as a new parse on the next read.
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(file);
+  } catch {
+    kept.delete(file);
+    return null;
+  }
+  const hit = kept.get(file);
+  if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) return hit.value;
+  const value = json(file);
+  // A file that could not be read or parsed (a half-written record) is not kept: the next read tries it again.
+  if (value === null) kept.delete(file);
+  else kept.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, value });
+  return value;
+}
+
 // The run records the board needs: runs/active.json (the live and unrouted runs, id -> day), the last two UTC day folders
 // (runs/<YYYY-MM-DD>/<run>.json) and the top-level files an unmigrated state still has.
-function runRecords(dir: string): unknown[] {
+function boundedRecords(dir: string): unknown[] {
   const root = path.join(dir, "runs");
   let names: string[] = [];
   try {
@@ -84,24 +156,28 @@ function runRecords(dir: string): unknown[] {
   return [...files].map((f) => recordOf(kept, f));
 }
 
-type ParsedRecord = { mtimeMs: number; size: number; value: unknown };
-const parsedRecords = new Map<string, Map<string, ParsedRecord>>();
-function recordOf(kept: Map<string, ParsedRecord>, file: string): unknown {
-  // The status is read before the content: a change in between shows as a new parse on the next read.
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(file);
-  } catch {
-    kept.delete(file);
-    return null;
+// The merged run records the board reads: the indexed records plus the card
+// facts, by run id, with the newer `times.updated` winning (a tie keeps the
+// live indexed record: the facts row can only be older than or equal to it).
+// A missing, unreadable, versioned or stale facts file, or a state directory
+// newer than this build reads, uses the bounded scan, so no card loses data.
+function runRecords(dir: string): unknown[] {
+  const version = stateVersionOf(dir);
+  if (version !== null && version > STATE_VERSION) return boundedRecords(dir);
+  const facts = cardFactsOf(dir);
+  if (!facts) return boundedRecords(dir);
+  const merged = new Map<string, unknown>();
+  for (const r of indexedRecords(dir)) {
+    const id = runIdOf(r);
+    if (id) merged.set(id, r);
   }
-  const hit = kept.get(file);
-  if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) return hit.value;
-  const value = json(file);
-  // A file that could not be read or parsed (a half-written record) is not kept: the next read tries it again.
-  if (value === null) kept.delete(file);
-  else kept.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, value });
-  return value;
+  for (const f of facts) {
+    const id = runIdOf(f);
+    if (!id) continue;
+    const old = merged.get(id);
+    if (!old || updatedOf(f) > updatedOf(old)) merged.set(id, f);
+  }
+  return [...merged.values()];
 }
 
 // The engine's v3 records for this repository on this host, for the cards' progress line: the implementer bindings

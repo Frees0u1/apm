@@ -580,7 +580,7 @@ Status: **accepted** (the draft was converted to Ready for review with no furthe
 
 #### 2.6.1 Which agents, and what a press opens
 
-> **Architecture v2.** The engine starts every agent as a Paseo agent, so the sources below are now its run registry (`runs/*.json`: `ref`, `role`, `state`, `backend.agentId`, `provider`, `times`; running while the run is queued, starting, running or waiting) and the Paseo agents it labelled `apm.repo=<owner>/<name>`, `apm.issue=<n>` (or `apm.pr=<n>`) and `apm.role=<role>`, matched on the repository and the number. An agent whose conversation is gone opens the engine's supervisor agent (`supervisor-session.json` `agent`, the one the engine briefs with its decisions), not the supervisor session's. The v1 ledger, archives and claim-based rules below are history.
+> **Architecture v2.** The engine starts every agent as a Paseo agent, so the sources below are now its live run index (`runs/active.json`) and its card facts (`card-facts.json`, written each tick with the compact rows for open work), plus the Paseo agents it labelled `apm.repo=<owner>/<name>`, `apm.issue=<n>` (or `apm.pr=<n>`) and `apm.role=<role>`, matched on the repository and the number. An agent whose conversation is gone opens the engine's supervisor agent (`supervisor-session.json` `agent`, the one the engine briefs with its decisions), not the supervisor session's. The v1 ledger, archives and claim-based rules below are history.
 
 The board merges two sources, keyed by agent id:
 

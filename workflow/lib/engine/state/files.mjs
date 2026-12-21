@@ -33,6 +33,7 @@ const SINGLE_FILES = {
   "merge-lock": "merge-lock.json",
   "merge-queue": "merge-queue.json",
   "dispatch-order": "dispatch-order.json",
+  "card-facts": "card-facts.json",
   version: "state.json",
   "repo-base": "repo-base.json",
   "decision-seq": "decision-seq.json",
