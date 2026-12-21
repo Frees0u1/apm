@@ -1,0 +1,27 @@
+{
+  "config": {
+    "issueTypes": ["Bug", "Feature", "Task"],
+    "intake": { "state": "Triage", "language": "en", "guidance": "" },
+    "dependsPattern": "Depends on #(\\d+)",
+    "labels": [
+      { "name": "Triage", "group": "state" },
+      { "name": "Backlog", "group": "state" },
+      { "name": "Ready", "group": "state" },
+      { "name": "Priority:P0", "group": "priority" },
+      { "name": "Priority:P1", "group": "priority" },
+      { "name": "Priority:P2", "group": "priority" },
+      { "name": "Size:S", "group": "size" },
+      { "name": "Area:Kit", "group": "area" },
+      { "name": "Area:Board", "group": "area" }
+    ]
+  },
+  "cases": {
+    "feature": { "check": { "ok": true, "state": "Triage", "labels": ["Priority:P2", "Area:Board"] }, "file": { "ok": true, "created": true, "createLabels": ["Triage", "Priority:P2", "Area:Board"] } },
+    "bug": { "check": { "ok": true, "state": "Triage", "labels": ["Priority:P1"] }, "file": { "ok": true, "created": true, "createLabels": ["Triage", "Priority:P1"] } },
+    "task": { "check": { "ok": true, "state": "Backlog", "labels": ["Priority:P2", "Area:Kit"] }, "file": { "ok": true, "created": true, "createLabels": ["Backlog", "Priority:P2", "Area:Kit"] } },
+    "draft-only": { "check": { "ok": true, "state": "Triage", "labels": ["Priority:P2"] }, "file": null },
+    "duplicate": { "check": { "ok": true, "state": "Triage", "labels": [] }, "file": null, "existing": [{ "number": 321, "title": "Board: filter cards by area label", "state": "open", "url": "https://github.com/acme/app/issues/321" }] },
+    "missing-type": { "check": { "ok": true, "state": "Triage", "labels": ["Priority:P2"] }, "file": { "ok": false, "created": true, "dropType": true, "differences": ["type"], "recovery": ["gh api -X PATCH repos/acme/app/issues/100 -f type=Feature"] } },
+    "uncertain-write": { "check": { "ok": true, "state": "Triage", "labels": ["Priority:P2"] }, "file": { "requestId": "example-req-1", "failCreate": true } }
+  }
+}
