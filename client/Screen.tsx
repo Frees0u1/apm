@@ -17,7 +17,7 @@ import { scopePrs } from "./repo-scope";
 import { useRepoChoice } from "./useRepoChoice";
 import { SupervisorOutbox } from "./SupervisorOutbox";
 import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
-import { boardGate, loginState, type ConfigData } from "./login";
+import { boardGate, loginHeld, loginState, type ConfigData } from "./login";
 import { LIST_GC_MS, LIVE_REFRESH_MS, REFRESH_MS, useUserRefresh } from "./refresh";
 import { AgentsTab } from "./AgentsTab";
 import { DocsView } from "./Docs";
@@ -160,7 +160,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const prs = { ...allPrs, data: scoped, retry: retryPrs } as typeof allPrs;
   // A failed login read counts as a failed list: the rows of an older read do not stand in for it.
   // The login read's error (also a failed refetch that kept the earlier user) and a confirmed signed-out answer take precedence.
-  const loginFailed = login === "failed" || who.isError || !!who.data?.error || (!!who.data && !who.data.user);
+  const loginFailed = loginHeld(who);
   // A configured board draws when the login read failed too (it shows the error and a Retry where the login is needed).
   const data: ConfigData | null = settings && (who.data || login === "pending" || (login === "failed" && configured)) ? {
     settings, login, user: who.data?.user ?? null, error: who.data?.error ?? (login === "failed" ? msg(who.error) : null),

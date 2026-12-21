@@ -11,6 +11,16 @@ export function loginState(q: { data?: { user: string | null } | undefined; isEr
   return q.isError ? "failed" : "pending";
 }
 
+// The login read counts against the PR list when it failed, when its last refetch failed although an earlier answer
+// is kept, when the answer carries an error, and when it says nobody is signed in.
+export function loginHeld(q: { data?: { user: string | null; error: string | null } | undefined; isError: boolean }): boolean {
+  return loginState(q) === "failed" || q.isError || !!q.data?.error || (!!q.data && !q.data.user);
+}
+
+// The full PR list (and its review actions) shows only while none of these holds. `retrying` stays set from a press of
+// Retry until the retried list has answered, so a login that recovers first does not bring back the rows of an older read.
+export const listHeld = (a: { listError: boolean; loginHeld: boolean; retrying: boolean }): boolean => a.listError || a.loginHeld || a.retrying;
+
 export type SettingsStatus = "loading" | "ready" | "error" | "invalid";
 export type BoardGate = "loading" | "settings-error" | "login-failed" | "onboarding" | "board";
 

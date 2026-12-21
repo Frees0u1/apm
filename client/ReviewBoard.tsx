@@ -16,7 +16,7 @@ import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { useHandBack } from "./HandBack";
 import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { PrAgents, usePrAgents } from "./Stats";
-import { age, approvalConfirmation, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
+import { age, approvalConfirmation, canRetryAct, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
 import { MergeQueuePanel } from "./MergeQueuePanel";
 import { ProvidersPanel } from "./ProvidersPanel";
@@ -26,6 +26,7 @@ import { optical, radius, space, type } from "./tokens";
 import { usePrs, FocusPrContext, ReposContext, OpenNeedsContext, HighlightContext } from "./board-context";
 import { NO_PRS, NO_SUPERVISORS, Multiline } from "./TaskBoard";
 import { PREVIEW_MAX_AGE_MS, prsView, type PreviewRead } from "./repo-scope";
+import { listHeld } from "./login";
 import { useTone, ToneScope, refOf, ManualBadge } from "./Board";
 
 /* ---------- For you: a list in sections, one row per PR, and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
@@ -55,7 +56,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
     const t = setTimeout(() => setNow(Date.now()), left + 1000);
     return () => clearTimeout(t);
   }, [previewAt]);
-  const view = prsView({ data: q.data, failed: !!q.error || loginFailed || retrying, loading: q.isLoading, repo, preview, now });
+  const view = prsView({ data: q.data, failed: listHeld({ listError: !!q.error, loginHeld: loginFailed, retrying }), loading: q.isLoading, repo, preview, now });
   const listedPrs = view.kind === "full" ? q.data?.prs ?? NO_PRS : NO_PRS;
   const prs = useMemo(() => reviewsWhileVerifying(listedPrs, engines), [listedPrs, engines]);
   const { focus: focusPr, consume } = useContext(FocusPrContext);
@@ -397,7 +398,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // and retrying never need a scroll.
   const footer = (
     <>
-      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale || !listed ? undefined : () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); }} /> : null}
+      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={canRetryAct(!!stale, listed) ? () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); } : undefined} /> : null}
       {sent ? <Text accessibilityLabel="Sent message" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
       {boxOpen ? <Multiline label="Message" hideLabel autoFocus initial={text} onChange={setText} /> : null}
       {notice.mounted && confirm.warning ? (

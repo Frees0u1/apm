@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { boardGate, loginState } from "../client/login.ts";
+import { boardGate, listHeld, loginHeld, loginState } from "../client/login.ts";
+import { canRetryAct } from "../client/format.ts";
 import { LIST_GC_MS, LIST_STALE_MS } from "../client/refresh.ts";
 
 test("loginState maps the query to pending, failed, signed-out and signed-in", () => {
@@ -29,6 +30,29 @@ test("without repositories onboarding still waits for the login", () => {
 test("a failed login read shows the failed view without repositories, and the board with them (AC-3)", () => {
   assert.equal(boardGate("ready", "failed", true), "board");
   assert.equal(boardGate("ready", "failed", false), "login-failed");
+});
+
+test("loginHeld: a failed refetch that kept the earlier user, an error in the answer and a signed-out answer all hold the list (AC-3)", () => {
+  assert.equal(loginHeld({ data: { user: "me", error: null }, isError: false }), false);
+  assert.equal(loginHeld({ data: undefined, isError: false }), false); // pending: the list read decides
+  assert.equal(loginHeld({ data: undefined, isError: true }), true);
+  assert.equal(loginHeld({ data: { user: "me", error: null }, isError: true }), true);
+  assert.equal(loginHeld({ data: { user: "me", error: "gh failed" }, isError: false }), true);
+  assert.equal(loginHeld({ data: { user: null, error: null }, isError: false }), true);
+});
+
+test("listHeld: the list stays held from a press of Retry until the retried list answers, also after the login recovered (AC-3)", () => {
+  assert.equal(listHeld({ listError: false, loginHeld: false, retrying: false }), false);
+  assert.equal(listHeld({ listError: true, loginHeld: false, retrying: false }), true);
+  assert.equal(listHeld({ listError: false, loginHeld: true, retrying: false }), true);
+  // Retry pressed, the login came back first, the list read is still pending.
+  assert.equal(listHeld({ listError: false, loginHeld: false, retrying: true }), true);
+});
+
+test("canRetryAct: a failed review action offers Retry only for a current head and a PR still in the full list", () => {
+  assert.equal(canRetryAct(false, true), true);
+  assert.equal(canRetryAct(true, true), false);
+  assert.equal(canRetryAct(false, false), false);
 });
 
 test("settings states come first", () => {
