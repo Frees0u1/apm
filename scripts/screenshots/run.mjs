@@ -248,6 +248,7 @@ try {
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
     await page.goto(`file://${path.join(tmp, "agents.html")}?state=${state}${s.compact ? "&compact=1" : ""}`);
     await page.waitForTimeout(800);
+    for (const text of openText ? openText.split(">") : []) { await page.getByLabel(text.trim()).first().click({ timeout: 3000 }); await page.waitForTimeout(600); }
     // replay: press the tick of the failed verdict, so the picture shows the line as it stood at 09:42.
     if (state === "replay") {
       await page.getByRole("button", { name: /verifier failed PR 230/ }).first().click();
@@ -264,7 +265,7 @@ try {
       await page.getByRole("button", { name: state === "brief-robot" ? /implementer.*Open$/i : /^#219 .*Open$/ }).first().click();
       await page.waitForTimeout(1200);
     }
-    const file = path.join(out, `agents-${state}-${size}.png`);
+    const file = path.join(out, `agents-${state}-${size}${openText ? "-open" : ""}.png`);
     await page.screenshot({ path: file });
     console.log(file);
     await page.close();

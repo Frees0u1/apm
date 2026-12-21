@@ -18,17 +18,17 @@ import { useRequests } from "./Requests";
 import type { Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, handBacks, lanes, lineGeometry, nearestEvent, queueCounts, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, trackTicks, visitsNow,
+  bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, handBacks, lanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
-import { Banner, Btn, IconButton, MONO, PickRow, Press, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
+import { Banner, Btn, IconButton, MONO, PickRow, Press, SettingInput, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
 import { exitTo, reduced, spring, springTo, useAnimatedValue, useCountPop, useMeter, usePresence, useRowMotion } from "./motion";
 import { optical, radius, space, type } from "./tokens";
 
-// One choice in the range sheet; `key` names it (`today`, `issue:212`, `merge:228`).
+// One choice in the range sheet; `key` names it (`day`, `week`, `month`, `issue:212`).
 export type RangeChoice = { key: string; group: string; label: string; sub?: string };
 export type ReplayProps = {
-  range: string; rangeKey: string; live: boolean; choices: RangeChoice[]; rangeOpen: boolean; events: ReplayEvent[]; now: number; at: number; playing: boolean; speed: number;
+  range: string; rangeKey: string; live: boolean; choices: RangeChoice[]; rangeOpen: boolean; events: ReplayEvent[]; now: number; at: number; playing: boolean; speed: number; notice: string | null;
   onScrub(at: number): void; onPlay(): void; onSpeed(): void; onNext(): void; onNow(): void; onRangeOpen(open: boolean): void; onPick(key: string): void;
 };
 
@@ -670,6 +670,9 @@ function ReplayBar(p: ReplayProps) {
           </Text>
         </View>
       </View>
+      {p.notice ? (
+        <Text accessibilityLabel={p.notice} numberOfLines={2} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted }}>{p.notice}</Text>
+      ) : null}
       <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? optical : space[2] }}>
         <IconButton icon={p.playing ? "Pause" : "Play"} label={p.playing ? "Pause" : "Play"} onPress={p.onPlay} pressed={p.playing} />
         <View ref={(n) => { pan.g.node = n; }} {...pan.handlers} style={{ flex: 1, height: 32, justifyContent: "center", marginHorizontal: space[2] }} onLayout={(e) => { setWidth(e.nativeEvent.layout.width); pan.measure(); }}
@@ -701,19 +704,41 @@ function ReplayBar(p: ReplayProps) {
   );
 }
 
-// The range choices, grouped: Today, the issues on the line, and the merges of Today. The current one is checked.
+// The range choices: three rolling presets and Task life, an issue number the maintainer types.
 function RangeSheet(p: ReplayProps) {
-  const groups = [...new Set(p.choices.map((c) => c.group))];
+  const [draft, setDraft] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const [resetKey, setResetKey] = useState(0);
+  const submit = (text: string) => {
+    const n = parseIssueInput(text);
+    if (n === null) { setInvalid(true); return; }
+    setInvalid(false);
+    p.onPick(`issue:${n}`);
+  };
+  // When the sheet opens, start from the current issue range so the maintainer sees what is shown; on any
+  // other range, or when the sheet closes, drop the old draft and error so neither greets the next open.
+  const onOpenChange = (open: boolean) => {
+    // The field is uncontrolled: a new default value shows only with a new reset key.
+    setDraft(taskLifeDraft(open ? p.rangeKey : null));
+    setResetKey((n) => n + 1);
+    setInvalid(false);
+    p.onRangeOpen(open);
+  };
   return (
-    <Sheet title="Range" open={p.rangeOpen} onOpenChange={p.onRangeOpen}>
-      {groups.map((g) => (
-        <View key={g}>
-          <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1, paddingHorizontal: space[4], paddingVertical: space[1] }}>{g.toUpperCase()}</Text>
-          {p.choices.filter((c) => c.group === g).map((c) => (
-            <PickRow key={c.key} label={c.label} sub={c.sub} current={c.key === p.rangeKey} onPress={() => p.onPick(c.key)} />
-          ))}
-        </View>
-      ))}
+    <Sheet title="Range" open={p.rangeOpen} onOpenChange={onOpenChange}>
+      <View>
+        <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1, paddingHorizontal: space[4], paddingVertical: space[1] }}>RANGE</Text>
+        {p.choices.map((c) => (
+          <PickRow key={c.key} label={c.label} sub={c.sub} current={c.key === p.rangeKey} onPress={() => p.onPick(c.key)} />
+        ))}
+      </View>
+      <View style={{ gap: space[2], paddingHorizontal: space[4], paddingTop: space[3] }}>
+        <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>TASK LIFE</Text>
+        <SettingInput value={draft} onChangeText={(t) => { setDraft(t); if (invalid) setInvalid(false); }} placeholder="Issue number" label="Task life issue number" invalid={invalid} mono resetKey={resetKey}
+          keyboardType="numeric" returnKeyType="done" onSubmitEditing={() => submit(draft)} />
+        {invalid ? <Text style={{ fontSize: type.meta.fontSize, color: F.danger }}>Enter a positive issue number.</Text> : null}
+        <Btn kind="secondary" label="Show task life" a11y="Show task life" onPress={() => submit(draft)} />
+      </View>
     </Sheet>
   );
 }
