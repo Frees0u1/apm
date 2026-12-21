@@ -91,6 +91,20 @@ test("a missing plan on either side is not a switch", () => {
   assert.equal(readUsageHistory(withReport).providers.claude.plan, "Plan B");
 });
 
+test("a plan change on a report that is not new keeps the stored samples", () => {
+  const state = memoryState();
+  recordUsageHistory(state, report(T0, [w(10)], "claude", "Plan A"), T0);
+  // An error report with a new fetchedAt and a different plan is not new: samples stay under plan A.
+  const err = normalizeUsage({ providers: [{ providerId: "claude", status: "error", fetchedAt: new Date(T0 + 6 * MIN).toISOString(), plan: "Plan B", windows: [{ id: "5h", label: "5h", usedPct: 50, resetsAt: null }] }] }, T0 + 6 * MIN);
+  recordUsageHistory(state, err, T0 + 6 * MIN);
+  assert.deepEqual(samples(state), [{ at: T0, usedPercent: 10 }]);
+  assert.equal(readUsageHistory(state).providers.claude.plan, "Plan A");
+  // An unchanged fetchedAt with a different plan is not new either.
+  recordUsageHistory(state, report(T0, [w(60)], "claude", "Plan B"), T0 + 12 * MIN);
+  assert.deepEqual(samples(state), [{ at: T0, usedPercent: 10 }]);
+  assert.equal(readUsageHistory(state).providers.claude.plan, "Plan A");
+});
+
 test("a missing or corrupt history reads as empty; the quota step still runs", async () => {
   const state = memoryState();
   assert.deepEqual(readUsageHistory(state), { v: 1, providers: {} });

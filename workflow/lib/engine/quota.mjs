@@ -322,16 +322,18 @@ export function readUsageHistory(dir) {
 
 // Adds one sample per measured window of every provider whose report is new (fetchedAt changed) and whose last sample
 // is at least SAMPLE_EVERY_MS old. A sample's `at` is the report's fetchedAt, the time of the reading. Samples older
-// than KEEP_MS are dropped; a window whose usage fell (a reset) starts again. When the report names a plan different
+// than KEEP_MS are dropped; a window whose usage fell (a reset) starts again. When a new report names a plan different
 // from the stored plan (both sides name one), the provider's samples are dropped first: the history of one provider
-// never holds samples from two account plans. A missing plan on either side is not a switch. Returns the history it wrote.
+// never holds samples from two account plans. A missing plan on either side is not a switch. A report that is not
+// new (same fetchedAt, or status error or unavailable) never counts as a switch. Returns the history it wrote.
 export function recordUsageHistory(state, usage, now = Date.now()) {
   const history = readUsageHistory(state);
   const providers = {};
   for (const [id, u] of Object.entries(usage?.providers || {})) {
     const prev = history.providers[id];
     const fetched = Date.parse(u?.fetchedAt);
-    const switched = typeof u?.plan === "string" && u.plan !== "" && typeof prev?.plan === "string" && prev.plan !== "" && u.plan !== prev.plan;
+    const isNew = Number.isFinite(fetched) && u.fetchedAt !== prev?.fetchedAt && u.status !== "unavailable" && u.status !== "error";
+    const switched = isNew && typeof u?.plan === "string" && u.plan !== "" && typeof prev?.plan === "string" && prev.plan !== "" && u.plan !== prev.plan;
     const windows = {};
     if (!switched) {
       for (const [wid, list] of Object.entries(prev?.windows || {})) {
@@ -339,7 +341,6 @@ export function recordUsageHistory(state, usage, now = Date.now()) {
         if (kept.length) windows[wid] = kept;
       }
     }
-    const isNew = Number.isFinite(fetched) && u.fetchedAt !== prev?.fetchedAt && u.status !== "unavailable" && u.status !== "error";
     if (isNew) {
       for (const w of u.windows || []) {
         if (typeof w.usedPct !== "number" || w.id == null) continue;
@@ -351,7 +352,9 @@ export function recordUsageHistory(state, usage, now = Date.now()) {
       }
     }
     if (Object.keys(windows).length) {
-      const plan = typeof u?.plan === "string" && u.plan !== "" ? u.plan : typeof prev?.plan === "string" && prev.plan !== "" ? prev.plan : undefined;
+      const fresh = isNew && typeof u?.plan === "string" && u.plan !== "" ? u.plan : undefined;
+      const kept = typeof prev?.plan === "string" && prev.plan !== "" ? prev.plan : undefined;
+      const plan = fresh ?? kept;
       providers[id] = { fetchedAt: isNew ? u.fetchedAt : prev?.fetchedAt ?? u.fetchedAt ?? null, ...(plan !== undefined ? { plan } : {}), windows };
     }
   }
