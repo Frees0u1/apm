@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import {
-  answerJsonSchema, buildBody, canSendRequest, checkLabels, withEditedWords, changeLine, createLabels, draftPrompt, issueTypeOf, markerOf, paginate, parseAnswer, partitionRequests, patchLabels, quoteOriginal, SINGLE_VALUE_GROUPS,
+  answerJsonSchema, buildBody, canSendRequest, checkLabels, withEditedWords, changeLine, createLabels, draftPrompt, draftRecheck, issueTypeOf, markerOf, paginate, parseAnswer, partitionRequests, patchLabels, quoteOriginal, SINGLE_VALUE_GROUPS,
   requestChips, requestMarker, requestRowSchema, settingsSchema, stripMarkers, SUBMITTED_PAGE_SIZE, workflowSchema,
   base64Bytes, imageProblem, imageTypeOf, MAX_IMAGE_BYTES, submitRequest, withEditedImages, type RequestRow,
 } from "../shared/contracts.ts";
@@ -268,4 +268,31 @@ test("requests list: partition attention vs submitted, paginate submitted, and b
     { kind: "github", label: "Open" },
     { kind: "apm", label: "Triage" },
   ]);
+});
+
+test("draftRecheck: compares effective type, start state, and labels at confirm", () => {
+  assert.equal(draftRecheck({ type: "Bug", state: "Triage" }, { type: "Bug", state: "Triage" }, ["Priority:P1"], labels), null);
+  // Legacy persisted metadata without draftType does not trigger a spurious type-change rejection.
+  assert.equal(draftRecheck({ state: "Triage" }, { type: "Bug", state: "Triage" }, ["Priority:P1"], labels), null);
+
+  const typeOnly = draftRecheck({ type: "Bug", state: "Triage" }, { type: "Task", state: "Triage" }, ["Priority:P1"], labels);
+  assert.ok(typeOnly);
+  assert.equal(typeOnly.type, "Task");
+  assert.equal(typeOnly.state, "Triage");
+  assert.deepEqual(typeOnly.labels, ["Priority:P1"]);
+  assert.match(typeOnly.text, /type changed from Bug to Task/);
+
+  const stateOnly = draftRecheck({ type: "Bug", state: "Triage" }, { type: "Bug", state: "Backlog" }, ["Priority:P1"], labels);
+  assert.ok(stateOnly);
+  assert.equal(stateOnly.state, "Backlog");
+  assert.match(stateOnly.text, /start state changed from Triage to Backlog/);
+
+  const combined = draftRecheck({ type: "Bug", state: "Triage" }, { type: null, state: "Backlog" }, ["Priority:P1", "Area:Old"], labels);
+  assert.ok(combined);
+  assert.equal(combined.type, null);
+  assert.equal(combined.state, "Backlog");
+  assert.deepEqual(combined.labels, ["Priority:P1"]);
+  assert.match(combined.text, /type changed from Bug to none/);
+  assert.match(combined.text, /start state changed from Triage to Backlog/);
+  assert.match(combined.text, /Area:Old/);
 });

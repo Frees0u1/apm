@@ -4,12 +4,13 @@
 // with a fake PaseoApi and a fake gh.
 import type { PaseoAgent, PaseoAgentHandle, PaseoApi } from "@getpaseo/client";
 import {
-  buildBody, changeLine, createLabels, draftPrompt, FILING_TIMEOUT_MS, findSimilar, firstLineOf, ISSUE_CARD_KIND, issueTypeOf, labelConflictProblem, labelRecheck, markerOf, parseAnswer,
+  buildBody, changeLine, createLabels, draftPrompt, draftRecheck, FILING_TIMEOUT_MS, firstLineOf, ISSUE_CARD_KIND, issueTypeOf, labelConflictProblem, parseAnswer,
   patchLabels, REQUEST_TTL_MS, stripMarkers, SUGGESTED_GROUPS, answerJsonSchema,
   type Answer, type IssueCard, type RequestImage, type RequestRow, type Settings, type Workflow,
 } from "../shared/contracts.ts";
 import { lightChoice, models, providers, type LightSpec } from "./drafting-agent.ts";
 import type { RepoFormats } from "./formats.ts";
+import { createIntakeGitHub, type FiledIssue, type SyncedIssue } from "./intake-github.ts";
 
 type Api = Pick<PaseoApi, "agents" | "providers">;
 type Entry = Awaited<ReturnType<PaseoAgentHandle["timeline"]["refetch"]>>["entries"][number];
@@ -47,7 +48,7 @@ export type RequestMeta = {
   provider?: string;
   turnStartedAt?: string; drafting?: boolean; filing?: boolean;
   failed?: string; fileError?: string; reviseError?: string;
-  draft?: Answer; draftState?: string; draftTurnId?: string | null;
+  draft?: Answer; draftType?: string | null; draftState?: string; draftTurnId?: string | null;
   filed?: number; url?: string; title?: string; state?: string; issueType?: string | null; appliedTurnId?: string | null; similar?: number[]; closed?: boolean;
   // Set by Clear on the newest attempt of a failed request: the list never shows it again.
   cleared?: boolean;
@@ -69,8 +70,8 @@ export function createIntake(deps: IntakeDeps) {
   // The Requests list, a view rebuilt from the agents' metadata by every reconcile.
   const rows = new Map<string, RequestRow>();
   // Live GitHub status for submitted issues, kept separate from meta.state (which records the start-state guard).
-  type SyncedIssue = { title: string | null; issueType: string | null; githubState: "open" | "closed"; state: string | null };
   const synced = new Map<string, SyncedIssue>();
+  const { findFiled, similar, getIssue, patch, closeIssue } = createIntakeGitHub(deps);
   const syncVer = new Map<string, number>();
   // Monotonic and never reset, so a pruned-then-recreated key cannot match an old snapshot version.
   let syncClock = 0;
@@ -117,7 +118,7 @@ export function createIntake(deps: IntakeDeps) {
       title: live?.title ?? meta.title ?? null,
       state: live !== undefined ? live.state : (meta.closed ? null : meta.state ?? meta.draftState ?? null),
       draft: meta.draft ? {
-        type: meta.draft.type,
+        type: meta.draftType !== undefined ? meta.draftType : meta.draft.type,
         title: stripMarkers(meta.draft.title).trim(),
         body: stripMarkers(meta.draft.body).trim(),
         labels: meta.draft.labels,
@@ -294,20 +295,23 @@ export function createIntake(deps: IntakeDeps) {
     }
     const conflict = labelConflictProblem(answer.labels, workflow.labels);
     if (conflict) return fail(h, meta, conflict, turn.turnId);
+    const effectiveType = issueTypeOf(workflow.issueTypes, answer.type, formats.formats.find((f) => f.name === answer.type)?.type ?? null);
     // Never auto-file on GitHub: hold the draft in preview until the user explicitly confirms.
-    await ready(h, meta, answer, turn.turnId, workflow.intake.state);
+    await ready(h, meta, answer, turn.turnId, workflow.intake.state, effectiveType);
   }
 
-  async function ready(h: PaseoAgentHandle, meta: RequestMeta, answer: Answer, turnId: string | null, state: string) {
+  async function ready(h: PaseoAgentHandle, meta: RequestMeta, answer: Answer, turnId: string | null, state: string, effectiveType: string | null) {
     const prev = meta.draft;
+    const prevType = meta.draftType !== undefined ? meta.draftType : (prev?.type ?? null);
     const title = stripMarkers(answer.title).trim();
     const diff = prev
       ? changeLine(
-        { title: stripMarkers(prev.title).trim(), body: stripMarkers(prev.body).trim(), labels: prev.labels, type: prev.type },
-        { title, body: stripMarkers(answer.body).trim(), labels: answer.labels, type: answer.type },
+        { title: stripMarkers(prev.title).trim(), body: stripMarkers(prev.body).trim(), labels: prev.labels, type: prevType },
+        { title, body: stripMarkers(answer.body).trim(), labels: answer.labels, type: effectiveType },
       )
       : "Not filed yet — preview and confirm on the board.";
     meta.draft = answer;
+    meta.draftType = effectiveType;
     meta.draftState = state;
     meta.draftTurnId = turnId;
     meta.title = title;
@@ -316,7 +320,7 @@ export function createIntake(deps: IntakeDeps) {
     delete meta.fileError;
     await save(h, meta);
     setRow(meta, h.id);
-    await card(h, { verb: "drafted", repo: meta.repo, number: null, url: null, title, type: answer.type, state, labels: createLabels(state, answer.labels), text: diff });
+    await card(h, { verb: "drafted", repo: meta.repo, number: null, url: null, title, type: effectiveType, state, labels: createLabels(state, answer.labels), text: diff });
     await tell({
       title: prev ? "Updated draft ready" : "Draft ready to review",
       body: `${title} · ${meta.repo}`,
@@ -324,17 +328,6 @@ export function createIntake(deps: IntakeDeps) {
       open: { type: "screen", screenId: "apm", params: { preview: meta.id } },
       data: { requestId: meta.id, preview: meta.id },
     });
-  }
-
-  // The marker lookup: the maintainer's issues since startedAt, closed ones included, from the REST list (not search).
-  type FiledIssue = { number: number; html_url: string; title: string; state?: string; labels?: { name: string }[]; type?: { name: string } | null };
-  async function findFiled(meta: RequestMeta): Promise<FiledIssue | null> {
-    const login = await deps.login();
-    // `since` compares GitHub's clock with this host's: a margin keeps a fast local clock from hiding the issue.
-    const since = new Date(Date.parse(meta.startedAt) - 15 * 60_000).toISOString();
-    const out = await deps.gh(["api", `repos/${meta.repo}/issues?creator=${encodeURIComponent(login)}&since=${encodeURIComponent(since)}&state=all&per_page=100`]);
-    const issues = JSON.parse(out) as (FiledIssue & { body: string | null; pull_request?: unknown })[];
-    return issues.find((i) => !i.pull_request && markerOf(i.body) === meta.id) ?? null;
   }
 
   async function file(h: PaseoAgentHandle, meta: RequestMeta, answer: Answer, turnId: string | null) {
@@ -355,11 +348,12 @@ export function createIntake(deps: IntakeDeps) {
     } catch (e) {
       return failFile(e);
     }
+    const prevState = meta.draftState;
+    const prevType = meta.draftType;
     const state = workflow.intake.state;
     const title = stripMarkers(answer.title).trim();
     // Stored before the create, so a failed create can be retried without a new agent.
     meta.draft = answer;
-    meta.draftState = state;
     meta.draftTurnId = turnId;
     meta.filing = true;
     delete meta.fileError;
@@ -370,9 +364,17 @@ export function createIntake(deps: IntakeDeps) {
     try {
       issue = await findFiled(meta);
       if (!issue) {
-        const recheck = labelRecheck(answer.labels, workflow.labels);
-        if (recheck) { meta.draft = { ...answer, labels: recheck.labels }; meta.filing = false; return fail(h, meta, recheck.text, turnId); }
         filedType = issueTypeOf(workflow.issueTypes, answer.type, formats.formats.find((f) => f.name === answer.type)?.type ?? null);
+        const recheck = draftRecheck({ type: prevType, state: prevState }, { type: filedType, state }, answer.labels, workflow.labels);
+        if (recheck) {
+          meta.draft = { ...answer, labels: recheck.labels };
+          meta.draftType = recheck.type;
+          meta.draftState = recheck.state;
+          meta.filing = false;
+          return fail(h, meta, recheck.text, turnId);
+        }
+        meta.draftType = filedType;
+        meta.draftState = state;
         const payload = { title, body: buildBody(answer.body, meta.text, meta.id), labels: createLabels(state, answer.labels), ...(filedType ? { type: filedType } : {}) };
         issue = JSON.parse(await deps.gh(["api", "-X", "POST", `repos/${meta.repo}/issues`, "--input", "-"], JSON.stringify(payload)));
       }
@@ -394,28 +396,11 @@ export function createIntake(deps: IntakeDeps) {
       await save(h, meta);
       setRow(meta, h.id);
     }
-    await card(h, { verb: "filed", repo: meta.repo, number: n.number, url: n.html_url, title: n.title, type: answer.type, state, labels: createLabels(state, answer.labels), text: "" });
+    await card(h, { verb: "filed", repo: meta.repo, number: n.number, url: n.html_url, title: n.title, type: resolvedType, state, labels: createLabels(state, answer.labels), text: "" });
     await tell({
       title: `Filed #${n.number} in ${state}`, body: `${n.title} · ${meta.repo}`, key: `${meta.id}:${turnId}`,
       open: { type: "screen", screenId: "apm", params: { repo: meta.repo, issue: String(n.number) } }, data: { requestId: meta.id, repo: meta.repo, issue: String(n.number) },
     });
-  }
-
-  // Shown only to the maintainer in the Requests list; never put in a prompt or in the issue.
-  const similar = (repo: string, title: string, self: number) =>
-    findSimilar(title, self, async (words) => JSON.parse(await deps.gh(["api", "-X", "GET", "search/issues", "-f", `q=repo:${repo} is:issue is:open in:title ${words.join(" OR ")}`, "-f", "per_page=4", "--jq", "[.items[].number]"])) as number[]);
-
-  /* ---------- Issue writes ---------- */
-
-  type GhIssue = { number: number; state: string; title: string; body: string | null; html_url: string; labels: { name: string }[]; type?: { name: string } | null };
-  const getIssue = async (repo: string, n: number): Promise<GhIssue> => JSON.parse(await deps.gh(["api", `repos/${repo}/issues/${n}`]));
-  const patch = (repo: string, n: number, body: Record<string, unknown>) => deps.gh(["api", "-X", "PATCH", `repos/${repo}/issues/${n}`, "--input", "-"], JSON.stringify(body));
-
-  // Close as not planned and remove the state label (closed issues carry none, states.md section 1).
-  async function closeIssue(repo: string, n: number) {
-    const [issue, workflow] = await Promise.all([getIssue(repo, n), deps.workflow(repo)]);
-    const labels = issue.labels.map((l) => l.name).filter((l) => !workflow.stateLabels.includes(l));
-    await patch(repo, n, { state: "closed", state_reason: "not_planned", labels });
   }
 
   /* ---------- Changes from the agent's chat (6.6) ---------- */
