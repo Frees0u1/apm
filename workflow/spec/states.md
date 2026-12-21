@@ -157,7 +157,7 @@ Agent comments begin with one or more **leading marker lines** of the form `<!--
 | `<!-- apm:rejected -->` | Maintainer, supervisor | yes | Closed after `/reject` |
 | `<!-- apm:blocked -->` | People, supervisor, planner, board | no | Manual block before work started |
 | `<!-- apm:dropped -->` | Engine | no | Maintainer dropped the work (`drop` answer): PR closed with branch kept, issue moved to `Triage` |
-| `<!-- apm:closed -->` | Engine | no | Maintainer closed the work (`apm-flow work close`, or the `Close (not planned)` answer on an `ask` or `stalled` card): `closed by <who>: <reason>`, issue closed as not planned with no state label ([engine.md](engine.md)) |
+| `<!-- apm:closed -->` | Engine | no | Maintainer closed the work (`apm-flow work close`, or the `Close issue as not planned` answer on an `ask` or `stalled` card): `closed by <who>: <reason>`, issue closed as not planned with no state label ([engine.md](engine.md)). Every `ask` card offers `None of these — Reply` for a free-text answer |
 | `<!-- apm:promoted -->` | Engine, supervisor (`apm-flow promote`) | no | Promoted from `Backlog` automatically; includes the rank and priority |
 | `<!-- apm:report -->` | Engine publisher | no | Worker final report: details followed by the `apm-report` block ([report.md](report.md)) |
 | `<!-- apm:note -->` | Any agent | no | Any other agent comment |
