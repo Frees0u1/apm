@@ -2,10 +2,10 @@
 // a press on a filled cell opens a card (a menu under the cell on wide, a sheet on compact) with the run's facts and two buttons.
 import { useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { capacityOverride, cellPlan, endedRuns, filterRuns, needsAttention, refText, RUN_FILTERS, runCaption, runPill, runSlots, runsEmpty, slotRuns, slotWhere, startedByText, type EngineStatus, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
+import { attentionLabelCount, capacityOverride, cellPlan, endedRuns, needsAttention, refText, RUN_FILTERS, runCaption, runPill, runSlots, runsEmpty, slotRuns, slotWhere, startedByText, type EngineStatus, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
 import { Group, Row, Title } from "./panel-kit";
 import { RunAvatar, RunPresence, StatePill, runAge } from "./run-ui";
-import { AnchoredMenu, Btn, Press, Segmented, Sheet, Skeleton, TABULAR, useUi } from "./kit";
+import { AnchoredMenu, Btn, InlineError, Press, Segmented, Sheet, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber, usePresence } from "./motion";
 import { RunsMore } from "./RunsMore";
 import { radius, space, type } from "./tokens";
@@ -17,33 +17,40 @@ const runWords = (r: RunRow) => (r.title ? `${runName(r)}, ${r.title}` : runName
 const nothing = (filter: RunFilter) => (filter === "attention" ? "No run needs attention." : "Nothing is running. Every slot is free.");
 
 type More = { count: number; loading: boolean; error: string | null; onPress(): void };
+type Section = { rows: RunRow[] | null; loading: boolean; error: string | null; more: number };
 type Props = {
   data: RunRow[] | null; status: EngineStatus | null; me: string | null; more: More;
+  filter: RunFilter; onFilter(f: RunFilter): void;
+  attention: Section & { onRetry(): void };
+  history: { rows: RunRow[] | null; loading: boolean; error: string | null; onRetry(): void };
   onOpen(r: RunRow): void; openAgent?: (agentId: string) => void; onSettings(): void;
 };
 type Shown = { run: RunRow; anchor: { x: number; y: number; width: number; height: number } | null };
 
 export function RunSlotsPanel(p: Props) {
   const { compact } = useUi();
-  const [filter, setFilter] = useState<RunFilter>("active");
+  const { filter } = p;
   const [shown, setShown] = useState<Shown | null>(null);
   const now = useNow(1000);
+  // The cells always come from the live feed rows: attention and history sections never move them.
   const slots = useMemo(() => (p.data && p.status?.panel ? runSlots(p.status.panel.capacity, p.data) : null), [p.data, p.status?.panel]);
   // The card follows its run's newest row, and shows no more when the feed no longer lists the run.
   const live = shown ? p.data?.find((r) => r.run === shown.run.run) ?? null : null;
   if (!p.data || !slots || !p.status?.panel) return <View style={{ gap: space[2] }}><Title text="Runs" /><Skeleton h={132} r={radius.panel} /></View>;
   const holding = slotRuns(slots);
-  const attention = filterRuns(p.data, "attention");
+  // Before the attention rows arrive, when their read fails, and while rows past the one page stay unread, the live
+  // panel's attention count names the filter.
+  const attentionCount = attentionLabelCount(p.attention.rows, p.attention.error, p.attention.more, p.status.panel.attention ?? 0);
   // Active counts what Active shows: the runs that fill a cell.
-  const label = (f: RunFilter) => (f === "active" ? `Active ${holding.size}` : f === "attention" ? `${compact ? "Attention" : "Needs attention"} ${attention.length}` : compact ? "All" : "All · 24 h");
+  const label = (f: RunFilter) => (f === "active" ? `Active ${holding.size}` : f === "attention" ? `${compact ? "Attention" : "Needs attention"} ${attentionCount}` : compact ? "All" : "All · 24 h");
   const pills = (
     <View style={{ width: compact ? undefined : 400 }}>
-      <Segmented<RunFilter> a11y="Show runs" value={filter} onChange={setFilter} options={RUN_FILTERS.map((f): { value: RunFilter; label: string } => ({ value: f, label: label(f) }))} />
+      <Segmented<RunFilter> a11y="Show runs" value={filter} onChange={p.onFilter} options={RUN_FILTERS.map((f): { value: RunFilter; label: string } => ({ value: f, label: label(f) }))} />
     </View>
   );
-  const ended = filter === "all" ? endedRuns(p.data, slots) : [];
+  const ended = filter === "all" ? endedRuns(p.history.rows ?? [], slots) : [];
   const open = (run: RunRow, anchor: Shown["anchor"]) => setShown((s) => (s && s.run.run === run.run && !compact ? null : { run, anchor }));
-  const empty = runsEmpty(filter, attention.length, holding.size);
+  const empty = runsEmpty(filter, attentionCount, holding.size);
   return (
     <View style={{ gap: space[2] }}>
       <Title text="Runs" count={holding.size} right={compact ? null : pills} />
@@ -53,22 +60,32 @@ export function RunSlotsPanel(p: Props) {
           onChange={p.onSettings} onOpen={open} />
       ))}
       {empty ? <Muted text={nothing(filter)} /> : null}
-      {filter === "attention" && !empty ? (
-        <Group>
-          {attention.map((r, i) => (
-            <Row key={r.run} first={i === 0} onPress={() => p.onOpen(r)} label={`${runWords(r)}, ${runPill(r.state, r).word}. Open details`}>
-              <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
-                <RunAvatar r={r} />
-                <AttentionText r={r} now={now} />
-                <StatePill state={r.state} run={r} />
-              </View>
-            </Row>
-          ))}
-        </Group>
+      {filter === "attention" ? (
+        p.attention.error && (p.attention.rows ?? []).length === 0 ? (
+          <InlineError text={`Couldn't load runs that need attention: ${p.attention.error}`} onRetry={p.attention.onRetry} />
+        ) : p.attention.rows === null ? (
+          <Skeleton h={68} r={radius.panel} />
+        ) : !empty ? (
+          <Group>
+            {p.attention.rows.map((r, i) => (
+              <Row key={r.run} first={i === 0} onPress={() => p.onOpen(r)} label={`${runWords(r)}, ${runPill(r.state, r).word}. Open details`}>
+                <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
+                  <RunAvatar r={r} />
+                  <AttentionText r={r} now={now} />
+                  <StatePill state={r.state} run={r} />
+                </View>
+              </Row>
+            ))}
+          </Group>
+        ) : null
       ) : null}
       {filter === "all" ? (
         <View style={{ gap: space[2] }}>
           <Ended runs={ended} selected={shown?.run.run ?? null} onOpen={open} />
+          {p.history.rows === null ? <Skeleton h={68} r={radius.panel} /> : null}
+          {p.history.error && (p.history.rows ?? []).length === 0 ? (
+            <InlineError text={`Couldn't load older runs: ${p.history.error}`} onRetry={p.history.onRetry} />
+          ) : null}
           <RunsMore {...p.more} />
         </View>
       ) : null}
