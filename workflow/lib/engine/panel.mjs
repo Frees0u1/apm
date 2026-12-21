@@ -34,6 +34,7 @@ import { engineAlerts, engineStale, readHealth, readQueue } from "./tick.mjs";
 import { engineVersionCheck } from "../preflight.mjs";
 import { attentionRuns, queuedList, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
+import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../../../shared/card-facts.mjs";
 import { isLongWindow, poolOfWindow, quotaCheck, quotaSettingsFor, readUsage, readUsageHistory, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
@@ -395,5 +396,207 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     signals: pendingSignals(stateOf(dir)).length,
     promotions: recentPromotions(dir, now, RECENT_MS),
     relays: recentRelays(dir, now, RECENT_MS),
+  };
+}
+
+const updatedOf = (r) => {
+  const t = Date.parse(r?.times?.updated ?? "");
+  return Number.isFinite(t) ? t : -Infinity;
+};
+
+// The run set the live panel and the attention read use: the indexed records
+// (`runs.indexed`: the live runs plus the runs that are not yet routed, from the
+// index only, no day folder is opened) merged with the card-facts rows, by run
+// id, with the newer `times.updated` winning (a tie keeps the indexed record: a
+// facts row can only be as old as the record it was written from). A missing,
+// unreadable, versioned or stale facts file leaves the indexed records only,
+// never a day folder scan.
+export function liveRunSet(state, now = Date.now()) {
+  const merged = new Map();
+  for (const r of state.runs.indexed()) if (r?.run) merged.set(r.run, r);
+  const facts = state.doc("card-facts").get(null);
+  if (facts && facts.v === CARD_FACTS_VERSION && typeof facts.at === "string" && Array.isArray(facts.runs)) {
+    const age = now - Date.parse(facts.at);
+    if (Number.isFinite(age) && age >= 0 && age <= CARD_FACTS_MAX_AGE_MS) {
+      for (const f of facts.runs) {
+        if (typeof f?.run !== "string" || !f.run) continue;
+        const old = merged.get(f.run);
+        // Compact rows lack `model` and `result.summary`, which the slim row
+        // schema requires: fill them so a facts row parses like a record.
+        if (!old || updatedOf(f) > updatedOf(old)) merged.set(f.run, { model: null, ...f, result: f.result ? { status: f.result.status ?? null, summary: f.result.summary ?? null } : null });
+      }
+    }
+  }
+  return [...merged.values()];
+}
+
+// The live panel's read model: the same Engine data, live rows, queue jobs,
+// capacity and action counts as `panelState`, but built from `liveRunSet`
+// only. It opens no run day folder and reads no event: `day.merged`,
+// `promotions` and `relays` are empty, `models` covers the live set only,
+// `mergeQueue` is the raw record without the merged tail, and the history
+// fields carry the live count with a null cursor (`runsMore: 0`).
+export function livePanelState({ config, dir, state = filesState(dir), store = null, now = Date.now() }) {
+  const st = stateOf(state?.runs ? state : dir);
+  const health = readHealth(dir);
+  const lock = readSession(dir);
+  const online = activeSession(dir, now);
+  const preflight = st.doc("preflight").get();
+  const snap = readSnapshot(dir);
+  const runtime = runtimeEntries(store, now, snap);
+  const live = runtime.entries.filter((e) => !e.expired);
+  const runs = liveRunSet(st, now);
+  const queued = readQueue(dir);
+
+  const supMode = supervisorModeOf(config, dir);
+  const authorizePending = supMode === "autopilot" && Boolean(readMode(dir)?.authorizePending);
+  const needsAuthorization = supMode === "autopilot" && !authorizePending && !readMode(dir)?.authorizedAgentId;
+  const hasSupervisorAgent = Boolean(online || lock?.agent?.agentId);
+  const supWaiting = !hasSupervisorAgent && supMode !== "idle"
+    && !supervisorCandidates(config).some((t) => supervisorAvailability({ config, store, dir, now: () => now }, now)(t))
+    ? "quota"
+    : null;
+  const previousAgentId = lock?.previousAgent?.agentId ?? null;
+  const supervisorDoc = st.doc("supervisor").get();
+  const quiet = supMode === "idle" ? null : supervisorDoc?.quiet ?? null;
+  const supervisorDeadLetters = new Set(st.deadLetters.list().map((d) => d.id).filter((id) => {
+    const item = supervisorDoc?.ledger?.[id];
+    return item?.dead && !item.acked;
+  })).size;
+  const decisionTitle = (d) => {
+    if (d.title) return d.title;
+    if (d.ref?.issue) {
+      const issue = snap?.issues?.find((i) => i.number === d.ref.issue);
+      if (issue?.title) return issue.title;
+    }
+    if (d.ref?.pr) {
+      const pr = snap?.prs?.find((p) => p.number === d.ref.pr);
+      if (pr?.title) return pr.title;
+    }
+    return null;
+  };
+  const decisions = showDecisions(openDecisions(st), supMode).map((d) => ({
+    id: d.id, kind: d.kind, title: decisionTitle(d), question: refusedNote(d), refused: refusedReason(d), facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run,
+    at: d.at,
+    agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
+    maintainerOnly: Boolean(d.maintainerOnly), notifySupervisor: (d.notifySupervisor ?? d.notifyOverseer) !== false, recommendation: d.recommendation ?? null,
+    context: {
+      role: d.context?.role ?? null,
+      ...(d.context?.shape !== undefined ? { shape: d.context.shape } : {}),
+      ...(d.context?.pattern !== undefined ? { pattern: d.context.pattern } : {}),
+      ...(d.context?.count !== undefined ? { count: d.context.count } : {}),
+      ...(d.context?.rule !== undefined ? { rule: d.context.rule } : {}),
+    },
+  }));
+
+  const bindings = listBindings(st);
+  const permissions = pendingPermissions(runs, lock, bindings);
+
+  const noVerdict = pendingReviewJobs({ config, gh: null, merges: readMerges(st) }, snap, runs, []).map((j) => {
+    const pr = snap?.prs?.find((p) => p.number === j.pr);
+    const gate = reviewHold(st, j.pr, j.issue ?? null);
+    const refusal = gate ? null : queuedRefusal(dir, { role: "verifier", pr: j.pr });
+    return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null, waiting: gate ? gate.why : verifierRefusalText(dir, j.pr), selfClearing: Boolean(gate ? gate.selfClearing : refusal?.selfClearing) };
+  });
+  const queue = readMergeQueue(st);
+  const bindingByIssue = new Map(bindings.map((b) => [b.issue, b]));
+  const toApprove = (snap?.prs || [])
+    .filter((p) => {
+      const labels = names(p);
+      if (p.isDraft || labels.includes("Working")) return false;
+      const issue = issueFromBranch(config.branchPrefix, p.headRefName || "");
+      const verdict = p.complete === false
+        ? (labels.includes(VERDICT_LABELS.pass) ? "pass" : labels.includes(VERDICT_LABELS.fail) ? "fail" : "none")
+        : (verifiedFor(p.comments || [], p.headRefOid, config) ?? "none");
+      const approved = (p.reviewItems || []).some((r) => r.approved && r.commit === p.headRefOid);
+      const stateLabels = labels.filter((l) => l === REVIEW_STATE || l === DESIGN_STATE || l === WORKING_STATE || l === BLOCKED_STATE);
+      const placed = placePrReview({
+        pr: p.number,
+        headSha: p.headRefOid ?? null,
+        isDraft: false,
+        states: stateLabels,
+        checks: ciState(p),
+        conflicting: p.mergeable === "CONFLICTING",
+        verdict,
+        approved,
+        engine: {
+          mergeQueue: queue,
+          runs,
+          queued,
+          binding: issue != null ? bindingByIssue.get(issue) ?? null : null,
+          review: readReview(st, p.number) ?? null,
+          issues: issue != null ? [issue] : [],
+        },
+      });
+      return placed.readyForReview;
+    })
+    .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
+
+  const active = activeByRole(runs);
+  const capacity = [...new Set([...CAPACITY_ROLES, ...Object.keys(active)])].map((role) => ({ role, active: active[role] || 0, max: capacityFor(config, role) }));
+  const shownRuns = [...runs].sort(newestFirst);
+
+  const versionCheck = engineVersionCheck(health);
+  const cachedFailed = (preflight?.results || []).filter((c) => !c.ok && c.id !== "engine.version" && c.id !== "engine").map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
+  const liveFailed = versionCheck && !versionCheck.ok
+    ? [{ id: versionCheck.id, level: versionCheck.level ?? "error", detail: versionCheck.detail ?? "", fix: versionCheck.fix ?? null, command: versionCheck.command ?? null }]
+    : [];
+  const panelPreflight = preflight
+    ? { at: preflight.at ?? null, failed: [...cachedFailed, ...liveFailed] }
+    : liveFailed.length
+      ? { at: new Date(now).toISOString(), failed: liveFailed }
+      : null;
+
+  return {
+    v: 1,
+    live: true,
+    at: new Date(now).toISOString(),
+    health,
+    stale: health ? engineStale(health, now) : null,
+    alerts: engineAlerts(health, now),
+    supervisorMode: supMode,
+    supervisorDeadLetters,
+    supervisor: (lock || authorizePending || supWaiting || needsAuthorization || quiet) ? {
+      id: lock?.id ?? null, host: lock?.host ?? null, since: lock?.since ?? null, seen: lock?.seen ?? null,
+      agentId: (online ? online.paseoAgentId : null) || lock?.agent?.agentId || null,
+      online: hasSupervisorAgent,
+      ...(authorizePending ? { authorizePending: true } : {}),
+      ...(needsAuthorization ? { needsAuthorization: true } : {}),
+      ...(supWaiting ? { waiting: supWaiting } : {}),
+      ...(quiet ? { quiet: { until: quiet.until ?? null, reason: quiet.reason } } : {}),
+      ...(previousAgentId ? { previousAgentId } : {}),
+      ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
+    } : null,
+    preflight: panelPreflight,
+    profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
+    runtime: runtime.entries,
+    runtimeError: runtime.error,
+    paused: pausedWork(store),
+    narrative: readNarrative(dir),
+    outbox: readOutbox(dir),
+    watch: readWatch(dir),
+    stalls: readStalls(st),
+    models: reportRates(runs, now),
+    decisions,
+    permissions,
+    noVerdict,
+    toApprove,
+    mergeQueue: queue,
+    runs: shownRuns.map((r) => slimRun(r, { config, dir, now: () => now }, snap)),
+    day: {
+      opened: Object.values(snap?.opened ?? {}).filter((t) => t >= now - LOCAL_DAY_MS),
+      merged: [],
+    },
+    runsTotal: shownRuns.length,
+    runsMore: 0,
+    runsCursor: null,
+    attention: attentionRuns(runs).length,
+    capacity,
+    providers: providers(config, dir, runs, live.filter((e) => e.kind === "pause"), now),
+    queue: queued.length,
+    queued: queuedList(dir),
+    signals: pendingSignals(st).length,
+    promotions: [],
+    relays: [],
   };
 }
