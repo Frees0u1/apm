@@ -33,10 +33,29 @@ const matchRun = (r, f) => (f.state ? r.state === f.state : true)
   && (f.active ? ACTIVE_STATES.includes(r.state) : true);
 // A run is in the files backend's runs/active.json index while it is live or not yet routed (that covers every run that
 // attentionRuns lists); every other run is found by the UTC day of `times.admitted`.
+export const RECENT_DAYS = 2;
 export const indexed = (r) => !TERMINAL_STATES.includes(r.state) || !r.routed;
 export const runDay = (r) => {
   const t = Date.parse(r?.times?.admitted ?? "");
   return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+};
+const updatedDay = (r) => {
+  const t = Date.parse(r?.times?.updated ?? "");
+  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+};
+export const packable = (r, bound, firstRecent) => {
+  if (!r?.run || indexed(r) || bound.has(r.run)) return false;
+  const admitted = runDay(r);
+  const updated = updatedDay(r);
+  return admitted !== null && updated !== null && admitted < firstRecent && updated < firstRecent;
+};
+const boundRunIds = (p) => {
+  const ids = new Set();
+  for (const b of p.all("implementers")) {
+    if (b?.agent?.run) ids.add(b.agent.run);
+    if (b?.turn?.run) ids.add(b.turn.run);
+  }
+  return ids;
 };
 const TERMINAL_DECISIONS = ["applied", "superseded", "dismissed"];
 // The UTC day a closed decision was last touched: the newest of its closing times, else when it was opened.
@@ -250,16 +269,22 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     }),
   };
 
+  // Packs ended, routed, unbound runs older than RECENT_DAYS UTC days into one archive file per day (files backend).
+  const pack = ({ at = now() } = {}) => {
+    const firstRecent = new Date(toMs(at) - (RECENT_DAYS - 1) * 86400000).toISOString().slice(0, 10);
+    const bound = boundRunIds(p);
+    const packed = p.pack?.({ bound, firstRecent }) ?? 0;
+    if (packed) cache = null;
+    return packed;
+  };
+
   // Removes what is older than `keepDays` UTC days (today counts as one): event days, run records, closed decisions and
   // logs. Never an indexed run (live or not yet routed) and never an open or answered decision. `day` is the first day kept.
   const prune = ({ keepDays, at = now() }) => {
     const first = new Date(toMs(at) - (keepDays - 1) * 86400000).toISOString().slice(0, 10);
     const removed = { first, runs: 0, decisions: 0, events: 0, logs: 0 };
-    const boundRuns = new Set();
-    for (const b of p.all("implementers")) {
-      if (b?.agent?.run) boundRuns.add(b.agent.run);
-      if (b?.turn?.run) boundRuns.add(b.turn.run);
-    }
+    const boundRuns = boundRunIds(p);
+    removed.runs += p.pruneArchives?.({ first, bound: boundRuns }) ?? 0;
     for (const r of p.all("runs")) {
       if (r.run && !indexed(r) && !boundRuns.has(r.run) && (runDay(r) ?? "9999") < first) {
         guard("runs", r.run, () => {
@@ -304,7 +329,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
   });
 
   return {
-    runs, events, signals, decisions, prune, range, deadLetters,
+    runs, events, signals, decisions, pack, prune, range, deadLetters,
     bindings: keyed("implementers"),
     reviews: keyed("reviews"),
     stalls: single("stalls"),
