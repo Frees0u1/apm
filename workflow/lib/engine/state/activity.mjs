@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { EVENTS, eventDayFiles, eventLines, LEGACY_EVENTS } from "../store.mjs";
 import { withActivityLock } from "./activity-lock.mjs";
-import { checkProjection, EVENT_KEYS as eventKeys, HOLD_KEYS as holdKeys, PROJECTION_VERSION as VERSION, projectionSource, RUN_KEYS as runKeys, RUN_PATH as runPath } from "../../../../shared/line-history.mjs";
+import { checkProjection, EVENT_KEYS as eventKeys, HOLD_KEYS as holdKeys, PROJECTION_VERSION as VERSION, projectionSource, RUN_ARCHIVE_PATH as runArchivePath, RUN_KEYS as runKeys, RUN_PATH as runPath } from "../../../../shared/line-history.mjs";
 import { runsStore } from "./files.mjs";
 import { assertStateVersion, STATE_VERSION } from "./version.mjs";
 
@@ -73,13 +73,7 @@ export function activitySource(dir) {
   return projectionSource(cache);
 }
 
-function compactRun(text) {
-  let record;
-  try {
-    record = JSON.parse(text);
-  } catch {
-    return null;
-  }
+function compactRunRecord(record) {
   if (!object(record)) return null;
   const row = pick(record, runKeys);
   if (object(record.backend)) row.backend = pick(record.backend, ["agentId"]);
@@ -88,6 +82,27 @@ function compactRun(text) {
     if (Array.isArray(record.result.findings)) row.result.findings = record.result.findings.length;
   }
   return row;
+}
+
+function compactRun(text) {
+  let record;
+  try {
+    record = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  return compactRunRecord(record);
+}
+
+function compactArchive(text) {
+  let archive;
+  try {
+    archive = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  if (!object(archive) || archive.v !== 1 || !object(archive.runs)) return [];
+  return Object.values(archive.runs).map(compactRunRecord).filter(Boolean);
 }
 
 function compactEvents(text) {
@@ -149,12 +164,13 @@ export function reconcileActivity(dir, line, { rebuild = false } = {}) {
   const events = [];
   for (const file of files) {
     const rel = file.path;
-    const isRun = runPath.test(rel);
+    const isArchive = runArchivePath.test(rel);
+    const isRun = isArchive || runPath.test(rel);
     let group = groups.get(rel);
     if (!group || !same(identities.get(rel), file)) {
       const text = sampleSource(() => fs.readFileSync(path.join(dir, rel), "utf8"));
       if (text === undefined) return "changed";
-      group = isRun ? { path: rel, row: compactRun(text) } : { path: rel, rows: compactEvents(text) };
+      group = isArchive ? { path: rel, rows: compactArchive(text) } : isRun ? { path: rel, row: compactRun(text) } : { path: rel, rows: compactEvents(text) };
     }
     (isRun ? runs : events).push(group);
   }

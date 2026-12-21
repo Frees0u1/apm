@@ -1,7 +1,7 @@
 // The task brief's view model (docs/design.md 10.11): one item's timeline from `apm.line.brief` as rows the component
 // draws, with the pressed run selected. Pure, so a test reads it without a screen.
 import { AGENT_COLORS, isAgentRole, providerOf, ROLE_ICON, type AgentRole, type CardAgent } from "../shared/agents.ts";
-import type { LineBrief } from "../shared/agents-line.ts";
+import type { LineBrief, ShipItem } from "../shared/agents-line.ts";
 import { canCancel, canHandOff, canRetry, clock, type RunRow } from "../shared/panel.ts";
 
 type Entry = LineBrief["entries"][number];
@@ -119,4 +119,10 @@ export function crateBrief(crate: { issue: number; title: string; agents: CardAg
   const newest = [...crate.agents].sort((a, b) => Date.parse(b.since ?? "") - Date.parse(a.since ?? "") || 0)[0];
   const t = newest ? robotBrief(newest, crate.issue, title, runs) : { issue: crate.issue, title, run: null, row: null, sub: null };
   return { ...t, issue: crate.issue, title };
+}
+
+// A shipped crate on the bottom SHIP belt: opens the task brief for its linked issue, or null when the PR closed no issue.
+export function shipBrief(item: ShipItem, runs: RunRow[] | null): BriefTarget | null {
+  if (item.issue === null) return null;
+  return crateBrief({ issue: item.issue, title: item.title, agents: [] }, runs);
 }

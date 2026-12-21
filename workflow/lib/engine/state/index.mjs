@@ -42,9 +42,10 @@ export function retention(engine, at) {
   const keepDays = engine.config?.state?.keepDays ?? 30;
   const prune = (line = null) => {
     if (st.doc("retention").get(null)?.day === today) return { removed: null };
+    const packed = st.pack ? st.pack({ at }) : 0;
     const removed = st.prune({ keepDays, at });
     const projection = line && reconcileActivity(st.dir, line);
-    if (projection !== "changed") st.doc("retention").set({ day: today, at: new Date(at).toISOString(), keepDays, removed });
+    if (projection !== "changed") st.doc("retention").set({ day: today, at: new Date(at).toISOString(), keepDays, packed, removed });
     return { removed };
   };
   if (!st.dir) return prune().removed;
