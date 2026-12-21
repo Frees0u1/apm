@@ -209,7 +209,8 @@ export const attentionPage = defineRpc({ name: "apm.attention.page", input: repo
 // `mergeQueue` is null when the repository has no record yet.
 export const mergeQueueGet = defineRpc({ name: "apm.merge-queue.get", input: repoIn, output: z.object({ mergeQueue: mergeQueueSchema.nullable() }) });
 // The Agents line (docs/design.md section 10): the line as it stood at `at` (ISO), and the events of a range. A range is
-// `since` (Today: the client's local midnight), `issue` (one item's life) or `sinceMerge` (after that PR's merge).
+// `since` (the sheet's rolling window: Last day, Last week or Last month), `issue` (one item's life) or `sinceMerge`
+// (after that PR's merge; kept for callers that still read it, the sheet no longer offers it).
 export const lineAt = defineRpc({ name: "apm.line.at", input: repoIn.extend({ at: isoTimeSchema }), output: lineAtSchema });
 export const lineEvents = defineRpc({
   name: "apm.line.events",

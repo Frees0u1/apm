@@ -3,7 +3,7 @@ import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { copyText, Icon, Modal, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Animated, Modal as RNModal, Platform, Pressable, Text, useWindowDimensions, View, type PressableProps, type ViewStyle } from "react-native";
+import { ActivityIndicator, Animated, Modal as RNModal, Platform, Pressable, Text, useWindowDimensions, View, type PressableProps, type ReturnKeyTypeOptions, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { errorText } from "./format";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
@@ -508,11 +508,11 @@ export function Switch({ value, onValueChange, label, disabled }: { value: boole
 
 // The one text field of a settings row. Uncontrolled (typing never resets the cursor): the parent holds the draft and
 // bumps `resetKey` to show another value.
-export function SettingInput(p: { value: string; onChangeText(t: string): void; placeholder?: string; label: string; invalid?: boolean; secure?: boolean; mono?: boolean; resetKey?: string | number; autoFocus?: boolean }) {
+export function SettingInput(p: { value: string; onChangeText(t: string): void; placeholder?: string; label: string; invalid?: boolean; secure?: boolean; mono?: boolean; resetKey?: string | number; autoFocus?: boolean; keyboardType?: "default" | "numeric"; returnKeyType?: ReturnKeyTypeOptions; onSubmitEditing?: () => void }) {
   const { c, compact, touch } = useUi();
   return (
     <TextInput key={p.resetKey} autoFocus={p.autoFocus && !touch} defaultValue={p.value} onChangeText={p.onChangeText} placeholder={p.placeholder} placeholderTextColor={c.foregroundMuted}
-      accessibilityLabel={p.label} secureTextEntry={p.secure} autoCapitalize="none" autoCorrect={false}
+      accessibilityLabel={p.label} secureTextEntry={p.secure} autoCapitalize="none" autoCorrect={false} keyboardType={p.keyboardType} returnKeyType={p.returnKeyType} onSubmitEditing={p.onSubmitEditing}
       style={{
         alignSelf: "stretch", maxWidth: 420, minHeight: touch ? 44 : 36, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1,
         borderColor: p.invalid ? c.statusDanger : c.border, backgroundColor: c.surface0, color: c.foreground,
