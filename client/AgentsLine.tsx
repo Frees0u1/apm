@@ -715,13 +715,13 @@ function RangeSheet(p: ReplayProps) {
     setInvalid(false);
     p.onPick(`issue:${n}`);
   };
-  // When the sheet opens, start from the current issue range so the maintainer sees what is shown.
+  // When the sheet opens, start from the current issue range so the maintainer sees what is shown; on any
+  // other range, or when the sheet closes, drop the old draft and error so neither greets the next open.
   const onOpenChange = (open: boolean) => {
-    if (open && p.rangeKey.startsWith("issue:")) {
-      setDraft(p.rangeKey.slice(6));
-      setInvalid(false);
-      setResetKey((n) => n + 1);
-    }
+    // The field is uncontrolled: a new default value shows only with a new reset key.
+    setDraft(open && p.rangeKey.startsWith("issue:") ? p.rangeKey.slice(6) : "");
+    setResetKey((n) => n + 1);
+    setInvalid(false);
     p.onRangeOpen(open);
   };
   return (
@@ -734,7 +734,8 @@ function RangeSheet(p: ReplayProps) {
       </View>
       <View style={{ gap: space[2], paddingHorizontal: space[4], paddingTop: space[3] }}>
         <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>TASK LIFE</Text>
-        <SettingInput value={draft} onChangeText={(t) => { setDraft(t); if (invalid) setInvalid(false); }} placeholder="Issue number" label="Task life issue number" invalid={invalid} mono resetKey={resetKey} />
+        <SettingInput value={draft} onChangeText={(t) => { setDraft(t); if (invalid) setInvalid(false); }} placeholder="Issue number" label="Task life issue number" invalid={invalid} mono resetKey={resetKey}
+          keyboardType="numeric" returnKeyType="done" onSubmitEditing={() => submit(draft)} />
         {invalid ? <Text style={{ fontSize: type.meta.fontSize, color: F.danger }}>Enter a positive issue number.</Text> : null}
         <Btn kind="secondary" label="Show task life" a11y="Show task life" onPress={() => submit(draft)} />
       </View>

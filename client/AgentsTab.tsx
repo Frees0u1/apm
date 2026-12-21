@@ -135,10 +135,11 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   const now = Math.max(line.dataUpdatedAt, events.dataUpdatedAt);
   const truncated = events.data?.truncated ?? false;
 
-  // A range that was just picked enters the replay at its first event once its events arrive. The key is kept
-  // so a late response from a previous selection cannot move the replay position or replace the message.
+  // A range that was just picked enters the replay at its first event once its fresh events arrive. The key
+  // is kept so a late response from a previous selection cannot move the replay position or replace the message;
+  // a cached response still fetching, or a failed read, does not enter.
   const [enterKey, setEnterKey] = useState<string | null>(null);
-  if (enterKey !== null && enterKey === rangeKey && events.data) {
+  if (enterKey !== null && enterKey === rangeKey && events.data && !events.isFetching && !events.error) {
     setEnterKey(null);
     if (list.length) go(list[0].at);
   }
@@ -170,7 +171,8 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   const choices = useMemo<RangeChoice[]>(() => (PRESET_RANGES as readonly { key: string; label: string }[]).map((p) => ({ key: p.key, group: "Range", label: p.label })), []);
   const replay: ReplayProps = {
     range: rangeLabel(rangeKey), rangeKey, choices, rangeOpen, events: list, now, at: at ?? now, live: !replaying, playing, speed, notice: rangeMessage,
-    onScrub: (t) => { scrubbed.current = t !== at; go(t); },
+    // A manual move takes over from a pending auto-enter: only an untouched pick jumps to its first event.
+    onScrub: (t) => { setEnterKey(null); scrubbed.current = t !== at; go(t); },
     onPlay: () => {
       if (playing) { setPlaying(false); return; }
       if (!list.length) return;
@@ -179,10 +181,11 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
     },
     onSpeed: () => { const s = nextSpeed(speed); writeSpeed(s); setSpeed(s); },
     onNext: () => {
+      setEnterKey(null);
       const t = at === null ? list[0]?.at ?? null : nextEventAt(list, at);
       if (t !== null) go(t);
     },
-    onNow: goLive,
+    onNow: () => { setEnterKey(null); goLive(); },
     onRangeOpen: setRangeOpen,
     onPick: (key) => {
       setRangeOpen(false);
