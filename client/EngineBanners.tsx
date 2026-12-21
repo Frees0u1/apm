@@ -1,6 +1,6 @@
 import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
-import { engineHeader, type EngineStatus } from "../shared/contracts";
+import { ago, engineHeader, type EngineStatus } from "../shared/contracts";
 import { Banner, Btn, IconButton, MONO, useUi } from "./kit";
 import { useNow } from "./useNow";
 import { optical, radius, space, type } from "./tokens";
@@ -16,9 +16,27 @@ export function EngineBanners({ data, a, repo, onCreateSupervisor }: { data: Eng
   if (!data) return null;
   const h = engineHeader(data, now);
   const failed = data.panel?.preflight?.failed ?? [];
+  const stale = data.panel?.supervisor?.stale ?? null;
+  const healthError = data.panel?.health?.error ?? null;
+  const briefError = healthError
+    ? healthError.split("; ").filter((part) => part.startsWith("supervisor brief ")).at(-1) ?? null
+    : null;
+  const staleText = stale
+    ? `Supervisor briefs are stale: ${stale.pending} waiting, oldest ${ago(stale.oldestAt, now)}${briefError ? `. Last error: ${briefError}` : ""}`
+    : null;
   return (
     <>
       {h.state === "error" ? <Banner text={h.line} /> : null}
+      {staleText ? (
+        <View accessibilityRole="alert" style={{ borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.card, paddingHorizontal: space[3], paddingVertical: space[2], gap: space[2] }}>
+          <View style={{ flexDirection: "row", gap: space[2], alignItems: "flex-start" }}>
+            <View style={{ paddingTop: optical }}>
+              <Icon name="TriangleAlert" size={16} color={c.statusWarning} />
+            </View>
+            <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>{staleText}</Text>
+          </View>
+        </View>
+      ) : null}
       {data.panel?.supervisor?.needsAuthorization && repo && onCreateSupervisor ? (
         <View accessibilityRole="alert" style={{ borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.card, paddingHorizontal: space[3], paddingVertical: space[2], gap: space[2], flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center" }}>
           <View style={{ flexDirection: "row", gap: space[2], alignItems: "center", flex: compact ? undefined : 1 }}>

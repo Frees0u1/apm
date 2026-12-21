@@ -214,6 +214,34 @@ export function pendingPermissions(runs, lock, bindings = []) {
   return permissions;
 }
 
+// A supervisor with briefs that wait too long gets a stale marker for the board banner.
+export const SUPERVISOR_STALE_MS = 30 * 60_000;
+
+const briefTimeOf = (entry) => {
+  const created = entry?.createdAt;
+  if (typeof created === "number" && Number.isFinite(created)) return created;
+  if (typeof created === "string") {
+    const parsed = Date.parse(created);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+
+export function supervisorStale({ lock, supMode, quiet, now = Date.now() }) {
+  if (supMode === "idle") return null;
+  if (quiet) return null;
+  const queue = Array.isArray(lock?.briefQueue) ? lock.briefQueue : [];
+  if (!queue.length) return null;
+  const times = queue.map(briefTimeOf).filter((t) => t != null);
+  if (!times.length) return null;
+  const oldest = Math.min(...times);
+  if (now - oldest <= SUPERVISOR_STALE_MS) return null;
+  const stored = lock?.lastDeliveredAt ?? null;
+  const delivered = typeof stored === "number" ? stored : typeof stored === "string" ? Date.parse(stored) : NaN;
+  if (stored != null && Number.isFinite(delivered) && now - delivered <= SUPERVISOR_STALE_MS) return null;
+  return { pending: queue.length, oldestAt: new Date(oldest).toISOString(), lastDeliveredAt: Number.isFinite(delivered) ? new Date(delivered).toISOString() : null };
+}
+
 // The panel's read model. config: the effective config; dir: the state directory; store: the ConfigStore.
 export function panelState({ config, dir, state = filesState(dir), store = null, now = Date.now() }) {
   const health = readHealth(dir);
@@ -334,6 +362,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     : liveFailed.length
       ? { at: new Date(now).toISOString(), failed: liveFailed }
       : null;
+  const staleBrief = supervisorStale({ lock, supMode, quiet, now });
 
   return {
     v: 1,
@@ -345,7 +374,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     // agent the engine created. online: either is there.
     supervisorMode: supMode,
     supervisorDeadLetters,
-    supervisor: (lock || authorizePending || supWaiting || needsAuthorization || quiet) ? {
+    supervisor: (lock || authorizePending || supWaiting || needsAuthorization || quiet || staleBrief) ? {
       id: lock?.id ?? null, host: lock?.host ?? null, since: lock?.since ?? null, seen: lock?.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock?.agent?.agentId || null,
       online: hasSupervisorAgent,
@@ -353,6 +382,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       ...(needsAuthorization ? { needsAuthorization: true } : {}),
       ...(supWaiting ? { waiting: supWaiting } : {}),
       ...(quiet ? { quiet: { until: quiet.until ?? null, reason: quiet.reason } } : {}),
+      ...(staleBrief ? { stale: staleBrief } : {}),
       ...(previousAgentId ? { previousAgentId } : {}),
       // Only for the agent the engine created (not a claiming session): its provider and why it was chosen.
       ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
@@ -546,6 +576,7 @@ export function livePanelState({ config, dir, state = filesState(dir), store = n
     : liveFailed.length
       ? { at: new Date(now).toISOString(), failed: liveFailed }
       : null;
+  const staleBrief = supervisorStale({ lock, supMode, quiet, now });
 
   return {
     v: 1,
@@ -556,7 +587,7 @@ export function livePanelState({ config, dir, state = filesState(dir), store = n
     alerts: engineAlerts(health, now),
     supervisorMode: supMode,
     supervisorDeadLetters,
-    supervisor: (lock || authorizePending || supWaiting || needsAuthorization || quiet) ? {
+    supervisor: (lock || authorizePending || supWaiting || needsAuthorization || quiet || staleBrief) ? {
       id: lock?.id ?? null, host: lock?.host ?? null, since: lock?.since ?? null, seen: lock?.seen ?? null,
       agentId: (online ? online.paseoAgentId : null) || lock?.agent?.agentId || null,
       online: hasSupervisorAgent,
@@ -564,6 +595,7 @@ export function livePanelState({ config, dir, state = filesState(dir), store = n
       ...(needsAuthorization ? { needsAuthorization: true } : {}),
       ...(supWaiting ? { waiting: supWaiting } : {}),
       ...(quiet ? { quiet: { until: quiet.until ?? null, reason: quiet.reason } } : {}),
+      ...(staleBrief ? { stale: staleBrief } : {}),
       ...(previousAgentId ? { previousAgentId } : {}),
       ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
     } : null,
