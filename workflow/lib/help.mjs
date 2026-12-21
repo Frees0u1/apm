@@ -239,11 +239,15 @@ Work
                                             the run registry: live runs and those needing attention (--all: every
                                             run; --range with --all --json: { range, runs }; --state: only runs in
                                             those states; --rows [--since <ISO|24h>] [--before <run>] [--limit <n>]:
-                                            one page of the runs the panel leaves out; ignores --all and --state)
+                                            one page of the runs the panel leaves out; ignores --all and --state;
+                                            --rows --attention [--before <run>] [--limit <n>]: one page of the
+                                            attention rows only, from the live run set, same order)
   engine asks [--json]                      pending permission requests of every run and of the supervisor
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
-  engine panel                              the board's status panel as JSON: health, supervisor, preflight, profile,
-                                            runtime, what waits on the maintainer, runs, capacity, providers
+  engine panel [--live]                   the board's status panel as JSON: health, supervisor, preflight, profile,
+                                            runtime, what waits on the maintainer, runs, capacity, providers;
+                                            --live: the live panel from the indexed runs plus the card facts, with
+                                            no run history read (history fields carry the live count, cursor null)
   engine merge-queue [--json]               the Merge Queue from the local record and merged events alone (no GitHub,
                                             no run registry): the queue view that status and the panel carry; JSON
                                             null without a record
