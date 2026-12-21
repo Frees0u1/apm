@@ -7,7 +7,7 @@ import { createLineReader } from "../server/line.ts";
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
-  canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, isCurrent, joinPage, livePanelSchema, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
+  canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, isCurrent, joinPage, livePanelSchema, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
   decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -1383,4 +1383,12 @@ test("runs sections: a late answer writes no row; pages join without duplicates 
   assert.deepEqual(joinPage([id("a")], [id("a"), id("b"), id("live")], false, new Set(["live"])).map((r) => r.run), ["a", "b"], "a repeat run id drops");
   assert.deepEqual(joinPage([id("a")], [id("b")], true, new Set()).map((r) => r.run), ["b"], "a restarted page replaces the old pages");
   assert.deepEqual(joinPage([id("a")], [], undefined, new Set()).map((r) => r.run), ["a"], "an empty page keeps the kept rows");
+});
+
+test("runs sections: the attention label keeps the panel count until its page arrives whole (#1304)", () => {
+  const rows = [run({ run: "a" }), run({ run: "b" })];
+  assert.equal(attentionLabelCount(null, null, 0, 3), 3, "no rows yet: the panel count names the filter");
+  assert.equal(attentionLabelCount([], "gone", 0, 3), 3, "a failed read: the panel count names the filter");
+  assert.equal(attentionLabelCount(rows, null, 4, 6), 6, "rows past the one page stay unread: the panel count wins");
+  assert.equal(attentionLabelCount(rows, null, 0, 2), 2, "a whole page: the loaded row count names the filter");
 });

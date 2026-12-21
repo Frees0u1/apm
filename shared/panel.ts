@@ -708,6 +708,11 @@ export type SectionAsk = { repo: string; filter: RunFilter; base: string };
 export function isCurrent(req: SectionAsk, cur: SectionAsk): boolean {
   return req.repo === cur.repo && req.filter === cur.filter && req.base === cur.base;
 }
+// The Needs attention filter label: the loaded row count once its page arrived whole, otherwise the live panel count,
+// which still holds every attention run when the page left more rows unread.
+export function attentionLabelCount(rows: RunRow[] | null, error: string | null, more: number, panelCount: number): number {
+  return rows === null || error !== null || more > 0 ? panelCount : rows.length;
+}
 // Join a new history or attention page into the kept rows: a restarted page starts over (its cursor named no stored
 // run), and a run id the kept rows or the live list already holds is dropped, so no run shows twice and a state
 // change between pages leaves no gap the list can show.

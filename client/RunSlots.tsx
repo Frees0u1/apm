@@ -2,7 +2,7 @@
 // a press on a filled cell opens a card (a menu under the cell on wide, a sheet on compact) with the run's facts and two buttons.
 import { useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { capacityOverride, cellPlan, endedRuns, needsAttention, refText, RUN_FILTERS, runCaption, runPill, runSlots, runsEmpty, slotRuns, slotWhere, startedByText, type EngineStatus, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
+import { attentionLabelCount, capacityOverride, cellPlan, endedRuns, needsAttention, refText, RUN_FILTERS, runCaption, runPill, runSlots, runsEmpty, slotRuns, slotWhere, startedByText, type EngineStatus, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
 import { Group, Row, Title } from "./panel-kit";
 import { RunAvatar, RunPresence, StatePill, runAge } from "./run-ui";
 import { AnchoredMenu, Btn, InlineError, Press, Segmented, Sheet, Skeleton, TABULAR, useUi } from "./kit";
@@ -17,11 +17,12 @@ const runWords = (r: RunRow) => (r.title ? `${runName(r)}, ${r.title}` : runName
 const nothing = (filter: RunFilter) => (filter === "attention" ? "No run needs attention." : "Nothing is running. Every slot is free.");
 
 type More = { count: number; loading: boolean; error: string | null; onPress(): void };
-type Section = { rows: RunRow[] | null; loading: boolean; error: string | null };
+type Section = { rows: RunRow[] | null; loading: boolean; error: string | null; more: number };
 type Props = {
   data: RunRow[] | null; status: EngineStatus | null; me: string | null; more: More;
   filter: RunFilter; onFilter(f: RunFilter): void;
-  attention: Section & { onRetry(): void }; history: Section & { rows: RunRow[] | null } & { onRetry(): void };
+  attention: Section & { onRetry(): void };
+  history: { rows: RunRow[] | null; loading: boolean; error: string | null; onRetry(): void };
   onOpen(r: RunRow): void; openAgent?: (agentId: string) => void; onSettings(): void;
 };
 type Shown = { run: RunRow; anchor: { x: number; y: number; width: number; height: number } | null };
@@ -37,8 +38,9 @@ export function RunSlotsPanel(p: Props) {
   const live = shown ? p.data?.find((r) => r.run === shown.run.run) ?? null : null;
   if (!p.data || !slots || !p.status?.panel) return <View style={{ gap: space[2] }}><Title text="Runs" /><Skeleton h={132} r={radius.panel} /></View>;
   const holding = slotRuns(slots);
-  // Before the attention rows arrive, and when their read fails, the live panel's attention count names the filter.
-  const attentionCount = p.attention.rows === null || p.attention.error ? (p.status.panel.attention ?? 0) : p.attention.rows.length;
+  // Before the attention rows arrive, when their read fails, and while rows past the one page stay unread, the live
+  // panel's attention count names the filter.
+  const attentionCount = attentionLabelCount(p.attention.rows, p.attention.error, p.attention.more, p.status.panel.attention ?? 0);
   // Active counts what Active shows: the runs that fill a cell.
   const label = (f: RunFilter) => (f === "active" ? `Active ${holding.size}` : f === "attention" ? `${compact ? "Attention" : "Needs attention"} ${attentionCount}` : compact ? "All" : "All · 24 h");
   const pills = (
