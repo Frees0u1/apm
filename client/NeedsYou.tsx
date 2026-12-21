@@ -239,6 +239,8 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       // the effect, and the pros and cons when the record has them. An old record shows its effect only.
       const optionLabel = (o: DecisionOption) =>
         `${displayOptionLabel(o.id, o.label)}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}`;
+      // On compact widths the control sits below the option body instead of squeezing beside it.
+      const optionRow = compact ? "column" as const : "row" as const;
       const optionBody = (o: DecisionOption) => (
         <View style={{ flex: 1, gap: optical }}>
           <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>
@@ -272,9 +274,9 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
             {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
             {choices.map((o) => (
               <View key={o.id} style={{ gap: optical }}>
-                <View style={{ flexDirection: "row", gap: space[2], alignItems: "flex-start" }}>
+                <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
                   {optionBody(o)}
-                  <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
+                  <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
                     onPress={() => answer(o)} />
                 </View>
                 {marked ? <RecommendedMark rec={marked} marked={marked.option === o.id} /> : null}
@@ -301,14 +303,14 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
                   <Meta text="Workflow" />
                   {workflow.map((o) => (
                     <View key={o.id} style={{ gap: optical }}>
-                      <View style={{ flexDirection: "row", gap: space[2], alignItems: "flex-start" }}>
+                      <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
                         {optionBody(o)}
                         {o.id === "drop" && confirmDrop !== d.id
-                          ? <Btn kind="quiet" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />
+                          ? <Btn kind="quiet" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />
                           : o.id === "drop"
-                            ? <Btn kind="danger" label={`${o.label}: close and release everything`} a11y={`Confirm ${d.id}: ${o.label}`} disabled={!!busy}
+                            ? <Btn kind="danger" label={`${optionLabel(o)}: close and release everything`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
                               onPress={() => void send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
-                            : <Btn kind="secondary" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
+                            : <Btn kind="secondary" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
                               onPress={() => answer(o)} />}
                       </View>
                       {marked ? <RecommendedMark rec={marked} marked={marked.option === o.id} /> : null}
@@ -318,11 +320,11 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
               ) : null}
               {closeOption ? (
                 <View style={{ gap: optical }}>
-                  <View style={{ flexDirection: "row", gap: space[2], alignItems: "flex-start" }}>
+                  <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
                     {optionBody(closeOption)}
                     {confirmClose !== d.id
-                      ? <Btn kind="quiet" label={closeOption.label} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}`} disabled={!!busy} onPress={() => setConfirmClose(d.id)} />
-                      : <Btn kind="danger" label={`Confirm: ${closeOption.label}`} a11y={`Confirm ${d.id}: ${closeOption.label}`} disabled={!!busy}
+                      ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => setConfirmClose(d.id)} />
+                      : <Btn kind="danger" label={`Confirm: ${optionLabel(closeOption)}`} a11y={`Confirm ${d.id}: ${optionLabel(closeOption)}`} disabled={!!busy}
                         onPress={() => void send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`)} />}
                   </View>
                 </View>
