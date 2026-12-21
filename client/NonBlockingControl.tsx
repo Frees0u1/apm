@@ -46,6 +46,7 @@ export function NonBlockingControl({ state, disabled, onToggle, onSaveWait }: Pr
             placeholder="15m"
             label="Non-blocking wait threshold"
             invalid={Boolean(error)}
+            resetKey={serverWait}
             mono
           />
         </View>
