@@ -164,9 +164,9 @@ export function backlogTypeExclusions(issues, { open, skip = new Set(), linked =
   const waits = dependsOnOpen(dependsPattern, open);
   return issues
     .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !skip.has(i.number) && !linked.has(i.number) && !waits(i))
+    .filter((i) => typeProblem(i, issueTypes))
     .filter((i) => !labelNames(i).some((n) => exclude.includes(n)))
     .filter((i) => trusted({ login: i.user?.login, bot: i.user?.type === "Bot" }) || trusted(labeler(i.number)))
-    .filter((i) => typeProblem(i, issueTypes))
     .sort(compareQueue(catalog))
     .map((issue) => {
       const problem = typeProblem(issue, issueTypes);
