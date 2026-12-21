@@ -10,7 +10,7 @@ import {
   type EngineStatus, type Inbox, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { useAct, type Act } from "./act";
-import { Promotions, Relays, SupervisorSays } from "./ApmFeeds";
+import { SupervisorSays } from "./ApmFeeds";
 import { RecentActivity, Runtime } from "./ApmSide";
 import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
@@ -94,7 +94,6 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
       attention={{ ...attention, onRetry: retry }} history={{ rows: historyRows, loading: historyLoading, error: more.error, onRetry: retry }}
       onOpen={setSheet} openAgent={p.openAgent} onSettings={p.onSettings} />
   );
-  const promoted = <Promoted repo={p.repo} panel={status.data?.panel} />;
   const engine = <EnginePanel repo={p.repo} data={status.data} runs={all} a={a} openAgent={p.openAgent} onSettings={p.onSettings} />;
   const side = <SidePanels repo={p.repo} status={status.data} runtime={runtime.data} a={a} />;
   const gap = compact ? space[4] : space[5];
@@ -103,9 +102,9 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
       <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap }}>
         {lost ? <Banner text={`Couldn't read the APM status: ${msg(status.state.status === "error" ? status.state.error : "")}`} /> : null}
         <EngineBanners data={status.data} a={a} repo={p.repo} onCreateSupervisor={() => startSupervisor({ repo: p.repo })} />
-        {compact ? <View style={{ gap }}>{engine}{runsPanel}{promoted}{side}</View> : (
+        {compact ? <View style={{ gap }}>{engine}{runsPanel}{side}</View> : (
           <View style={{ flexDirection: "row", gap: space[5], alignItems: "flex-start" }}>
-            <View style={{ flex: 1, gap, minWidth: 0 }}>{runsPanel}{promoted}</View>
+            <View style={{ flex: 1, gap, minWidth: 0 }}>{runsPanel}</View>
             <View style={{ width: 340, gap, flexShrink: 0 }}>{engine}{side}</View>
           </View>
         )}
@@ -113,12 +112,6 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
       <TaskBrief repo={p.repo} target={sheet ? rowBrief(sheet, runTitle(sheet)) : null} runtime={runtime.data?.entries ?? null} me={me} a={a} toast={p.toast} openAgent={p.openAgent} onClose={() => setSheet(null)} />
     </ScrollView>
   );
-}
-
-type Panel = NonNullable<EngineStatus["panel"]>;
-
-function Promoted({ repo, panel }: { repo: string; panel?: Panel | null }) {
-  return <><Promotions repo={repo} items={panel?.promotions ?? null} /><Relays repo={repo} items={panel?.relays ?? null} /></>;
 }
 
 function SidePanels({ repo, status, runtime, a }: { repo: string; status: EngineStatus | null; runtime: { entries: RuntimeEntry[]; error: string | null } | null; a: Act }) {

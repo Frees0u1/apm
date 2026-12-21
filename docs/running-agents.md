@@ -76,7 +76,7 @@ Run `apm-flow schedule install report audit` to install the optional notificatio
 
 The engine always picks `Ready` issues first. Ready and Backlog use one order: priority, then lowest issue number (issue type and size do not rank); an issue with an open dependency waits until it closes. `apm-flow status` and `apm-flow pool` show the order, and the promotion comment names the rank. When no `Ready` work remains and implementer capacity is free, the engine promotes eligible `Backlog` issues to `Ready`:
 
-- Promotion posts an `apm:promoted` comment and logs a `backlog.promote` event in `events/<day>.jsonl` (shown in `apm-flow status` and the APM panel).
+- Promotion posts an `apm:promoted` comment and logs a `backlog.promote` event in `events/<day>.jsonl` (shown in `apm-flow status` and in `apm-flow engine panel` output).
 - Candidates are ranked by priority, then lowest issue number.
 - Each tick promotes at most `dispatch.backlog.maxPerRun` issues (or the free capacity if unset), and only while an unpaused implementer provider's usage is below `dispatch.backlog.quotaPercent` (and `quota.startWorkPercent` when set).
 - The next tick starts promoted issues through the normal admission gates.
