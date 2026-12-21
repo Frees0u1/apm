@@ -370,11 +370,11 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)), skills: verifierSkills(job, cwd, snap, issueLabels, expectedHead), decisions: verifierDecisions(job) } : null;
       const isDesign = issueLabels.includes("Design");
       const hints = job.role === "implementer" && provider ? skillHints({ config, provider, design: isDesign }) : null;
+      const preflightOn = config.handoverPreflight === true;
       const common = {
         prompt: rolePrompt({
           ...job, ...(provider ? { provider } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
-          handoverPreflight: run?.handoverExperiment?.arm === "preflight",
-          stablePromptPrefix: run?.promptLayoutExperiment?.arm === "stable-prefix",
+          handoverPreflight: preflightOn,
         }, run.run, config),
         // The agent's name carries the issue's title whenever the run has an issue (the PR's title only for a PR without one).
         title: (job.issue && snap?.issues?.find((i) => i.number === job.issue)?.title) || item?.title || "",
@@ -390,7 +390,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo) };
       }
       // The implementer's worktree workspace joins the repository's agents project too, like every other role's.
-      common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, skillPreflight: config.skillPreflight === true, ...promptHashes(config, { handoverPreflight: run?.handoverExperiment?.arm === "preflight", stablePromptPrefix: run?.promptLayoutExperiment?.arm === "stable-prefix" }) });
+      common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, skillPreflight: config.skillPreflight === true, ...promptHashes(config, { handoverPreflight: preflightOn }) });
       return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, project: agentProject(dir, snap?.repo ?? run.repo), ...(wt.blocked ? { blocked: wt.blocked } : {}) };
     },
     // A new agent is about to start in `built`'s existing worktree: reads what the folder holds (or takes `stored`, the

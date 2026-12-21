@@ -17,7 +17,7 @@ import { reask, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
 import { planItem } from "./plan-helper.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
-import { experimentVersion, handoverAssignment, layoutAssignment } from "../workflow/lib/handover-experiment.mjs";
+import { experimentVersion } from "../workflow/lib/handover-experiment.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -154,38 +154,36 @@ test("launcher: build gives the backend the prompt, worktree, title and, for Cod
   assert.equal(c.outputSchema.properties.role.enum[0], "implementer");
 });
 
-function engineFor(t, { backend = memoryBackend() } = {}) {
+function engineFor(t, { backend = memoryBackend(), cfg = config } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-launch-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   writeSnapshot(dir, snap());
   let clock = Date.parse("2026-12-06T10:00:00Z");
-  const engine = { ...cliEngine(config, null, dir, { refresh: false, backend, launcherDeps: { branchExists: () => false, checkout: (root, dir, run) => `/tmp/checkout-${run}` } }), repo: "acme/widgets", now: () => clock };
+  const engine = { ...cliEngine(cfg, null, dir, { refresh: false, backend, launcherDeps: { branchExists: () => false, checkout: (root, dir, run) => `/tmp/checkout-${run}` } }), repo: "acme/widgets", now: () => clock };
   return { dir, engine, backend, advance: (ms) => (clock += ms) };
 }
 
-test("handover experiment persists the arm and gives only eligible treatment turns the preflight", async (t) => {
-  for (const arm of ["control", "preflight"]) {
-    const { dir, engine, backend } = engineFor(t);
-    engine.config = { ...engine.config, handoverPreflight: true, promptLayoutExperiment: true };
-    while (handoverAssignment(engine.repo, 12).arm !== arm) engine.repo += "x";
+test("handover preflight rolls out to all eligible implementer turns and promptLayoutExperiment is a retired no-op", async (t) => {
+  for (const enabled of [false, true]) {
+    const { dir, engine, backend } = engineFor(t, { cfg: { ...config, handoverPreflight: enabled, promptLayoutExperiment: true } });
     queueStart(dir, startJob({ role: "implementer", target: "12" }));
     const started = (await tick(engine)).started[0].run;
     const run = runs.readRun(dir, started);
-    assert.equal(run.handoverExperiment.arm, arm);
-    assert.deepEqual(run.promptLayoutExperiment, layoutAssignment(engine.repo, 12));
-    assert.equal(backend.byRun(started).spec.prompt.startsWith("Run every git"), run.promptLayoutExperiment.arm === "stable-prefix");
-    assert.equal(backend.byRun(started).spec.prompt.includes("Run `apm-flow artifacts <pr>`"), arm === "preflight");
+    assert.equal(run.handoverExperiment, undefined);
+    assert.equal(run.promptLayoutExperiment, undefined);
+    assert.ok(backend.byRun(started).spec.prompt.startsWith("Use the apm-work-issue skill"), "original layout is always used");
+    assert.equal(backend.byRun(started).spec.prompt.includes("Run `apm-flow artifacts <pr>`"), enabled);
     assert.doesNotMatch(backend.byRun(started).spec.prompt, /each one has a row/);
     const job = { role: "implementer", issue: 12, pr: 30 };
     const buildPrompt = (phase) => engine.launcher.build(job, { job: { phase } }, { ...run, phase }).prompt;
-    assert.equal(buildPrompt("review-fix").includes("advisory preflight"), arm === "preflight");
+    assert.equal(buildPrompt("review-fix").includes("advisory preflight"), enabled);
     assert.doesNotMatch(buildPrompt("revise"), /advisory preflight/);
     const bundled = {
       ...job, turn: { kind: "sync-main", events: [{ kind: "sync-main" }, { kind: "review-fix", source: "reviewer" }] },
     };
     const sync = engine.launcher.build(bundled, { job: { phase: "sync-main" } }, { ...run, phase: "sync-main" }).prompt;
-    assert.equal(sync.includes("advisory preflight"), arm === "preflight");
-    assert.equal(sync.includes("each one has a row"), arm === "preflight");
+    assert.equal(sync.includes("advisory preflight"), enabled);
+    assert.equal(sync.includes("each one has a row"), enabled);
     assert.doesNotMatch(buildPrompt("sync-main"), /advisory preflight/);
   }
 });

@@ -40,7 +40,7 @@ const DEFAULTS = {
   identity: "human",
   appSlug: "",
   agentPrefix: true,
-  handoverPreflight: false,
+  handoverPreflight: true,
   skillPreflight: false,
   promptLayoutExperiment: false,
   branchPrefix: "agent/issue-",

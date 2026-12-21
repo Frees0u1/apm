@@ -35,19 +35,19 @@
     "handoverPreflight": {
       "type": "boolean",
       "x-apm-scope": "repo",
-      "description": "Run the advisory handover preflight experiment",
-      "default": false
+      "description": "Add the advisory handover preflight to implementer implementation and reviewer-findings turns",
+      "default": true
     },
     "skillPreflight": {
       "type": "boolean",
       "x-apm-scope": "repo",
-      "description": "Add the skill pre-check to the preflight arm of the handover experiment",
+      "description": "Add the skill pre-check to the advisory handover preflight",
       "default": false
     },
     "promptLayoutExperiment": {
       "type": "boolean",
       "x-apm-scope": "repo",
-      "description": "Run the stable prompt prefix experiment",
+      "description": "Retired no-op from the concluded stable prompt prefix experiment (original layout is always used)",
       "default": false
     },
     "branchPrefix": {
@@ -512,7 +512,6 @@
         },
         "nonBlocking": {
           "type": "object",
-          "description": "Non-blocking mode: release role capacity and maxOpenIssues slots when work waits on the maintainer past waitMinutes",
           "properties": {
             "enabled": {
               "type": "boolean",
@@ -521,12 +520,13 @@
             },
             "waitMinutes": {
               "type": "integer",
-              "description": "minutes a run or standby binding waits on user judgment before releasing its slot (1 to 300)",
               "minimum": 1,
               "maximum": 300,
+              "description": "minutes a run or standby binding waits on user judgment before releasing its slot (1 to 300)",
               "default": 15
             }
-          }
+          },
+          "description": "Non-blocking mode: release role capacity and maxOpenIssues slots when work waits on the maintainer past waitMinutes"
         }
       },
       "x-apm-scope": "policy"
@@ -906,8 +906,8 @@
         "cleanupArchivesPerTick": {
           "type": "integer",
           "minimum": 1,
-          "default": 3,
-          "description": "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick"
+          "description": "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick",
+          "default": 3
         },
         "slowTickSeconds": {
           "type": "integer",
