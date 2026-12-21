@@ -292,13 +292,13 @@ export function syncManualQuotaPauses(engine, usage, now = engine.now?.() ?? Dat
   return out;
 }
 
-// Usage history (docs/design.md 9.2a): a short list of readings for each window of each provider, what the panel's
+// Usage history (docs/design.md 9.2a): a 12-hour list of readings for each window of each provider, what the panel's
 // burn speed (shared/burn-rate.ts currentSpeed) is computed from.
 export const SAMPLE_EVERY_MS = 5 * 60_000;
-export const KEEP_MS = 60 * 60_000;
+export const KEEP_MS = 12 * 60 * 60_000;
 
-// { v: 1, providers: { <paseo id>: { fetchedAt, windows: { <window id>: [{ at, usedPercent }] } } } }; a missing or
-// corrupt doc reads as empty.
+// { v: 1, providers: { <paseo id>: { fetchedAt, plan?, windows: { <window id>: [{ at, usedPercent }] } } } }; a missing or
+// corrupt doc reads as empty. `plan` is the account plan the provider's report named when the samples were stored.
 // The valid samples of one window's stored list (anything else, a malformed entry or a non-list, is dropped).
 const validSamples = (list) => (Array.isArray(list) ? list.filter((s) => Number.isFinite(s?.at) && typeof s.usedPercent === "number" && Number.isFinite(s.usedPercent)) : []);
 
@@ -322,19 +322,25 @@ export function readUsageHistory(dir) {
 
 // Adds one sample per measured window of every provider whose report is new (fetchedAt changed) and whose last sample
 // is at least SAMPLE_EVERY_MS old. A sample's `at` is the report's fetchedAt, the time of the reading. Samples older
-// than KEEP_MS are dropped; a window whose usage fell (a reset) starts again. Returns the history it wrote.
+// than KEEP_MS are dropped; a window whose usage fell (a reset) starts again. When a new report names a plan different
+// from the stored plan (both sides name one), the provider's samples are dropped first: the history of one provider
+// never holds samples from two account plans. A missing plan on either side is not a switch. A report that is not
+// new (same fetchedAt, or status error or unavailable) never counts as a switch. Returns the history it wrote.
 export function recordUsageHistory(state, usage, now = Date.now()) {
   const history = readUsageHistory(state);
   const providers = {};
   for (const [id, u] of Object.entries(usage?.providers || {})) {
     const prev = history.providers[id];
     const fetched = Date.parse(u?.fetchedAt);
-    const windows = {};
-    for (const [wid, list] of Object.entries(prev?.windows || {})) {
-      const kept = list.filter((s) => s.at > now - KEEP_MS);
-      if (kept.length) windows[wid] = kept;
-    }
     const isNew = Number.isFinite(fetched) && u.fetchedAt !== prev?.fetchedAt && u.status !== "unavailable" && u.status !== "error";
+    const switched = isNew && typeof u?.plan === "string" && u.plan !== "" && typeof prev?.plan === "string" && prev.plan !== "" && u.plan !== prev.plan;
+    const windows = {};
+    if (!switched) {
+      for (const [wid, list] of Object.entries(prev?.windows || {})) {
+        const kept = list.filter((s) => s.at > now - KEEP_MS);
+        if (kept.length) windows[wid] = kept;
+      }
+    }
     if (isNew) {
       for (const w of u.windows || []) {
         if (typeof w.usedPct !== "number" || w.id == null) continue;
@@ -345,7 +351,12 @@ export function recordUsageHistory(state, usage, now = Date.now()) {
         windows[w.id] = [...(reset ? [] : list), { at: fetched, usedPercent: w.usedPct }];
       }
     }
-    if (Object.keys(windows).length) providers[id] = { fetchedAt: isNew ? u.fetchedAt : prev?.fetchedAt ?? u.fetchedAt ?? null, windows };
+    if (Object.keys(windows).length) {
+      const fresh = isNew && typeof u?.plan === "string" && u.plan !== "" ? u.plan : undefined;
+      const kept = typeof prev?.plan === "string" && prev.plan !== "" ? prev.plan : undefined;
+      const plan = fresh ?? kept;
+      providers[id] = { fetchedAt: isNew ? u.fetchedAt : prev?.fetchedAt ?? u.fetchedAt ?? null, ...(plan !== undefined ? { plan } : {}), windows };
+    }
   }
   const next = { v: 1, providers };
   state.doc("usage-history").set(next);

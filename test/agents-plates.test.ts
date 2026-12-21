@@ -31,9 +31,9 @@ const pause = (over: object = {}) => ({ id: "p1", kind: "pause", at: at(-10), by
 
 test("plates: one per station, idle when nothing happens, slots from capacity", () => {
   const all = plates(snap(), NOW);
-  assert.deepEqual(all.map((p) => p.station), ["plan", "implement", "review", "verify", "merge"]);
-  assert.deepEqual(all.map((p) => p.word), ["Idle", "Idle", "Idle", "Idle", "Idle"]);
-  assert.deepEqual(all.map((p) => p.slots), ["1 of 2", "2 of 3", "2 of 2", "0 of 2", null]);
+  assert.deepEqual(all.map((p) => p.station), ["plan", "implement", "review", "verify", "approval", "merge"]);
+  assert.deepEqual(all.map((p) => p.word), ["Idle", "Idle", "Idle", "Idle", "Idle", "Idle"]);
+  assert.deepEqual(all.map((p) => p.slots), ["1 of 2", "2 of 3", "2 of 2", "0 of 2", null, null]);
   assert.ok(all.every((p) => p.tone === "muted"));
 });
 
@@ -47,7 +47,7 @@ test("plates: Running, Quota wait, Permission ask, Backing off", () => {
   // The GitHub rate-limit back-off stops every start; one that ended is no back-off.
   const limited = (min: number) => status({ panel: { health: { lastTick: at(0), error: null, rateLimitBackoff: { attempts: 1, until: at(min) } } } });
   const backs = plates(snap({ status: limited(2.5) }), NOW);
-  assert.deepEqual(backs.map((p) => p.word), Array(5).fill("Backing off 3m"));
+  assert.deepEqual(backs.map((p) => p.word), Array(6).fill("Backing off 3m"));
   assert.ok(backs.every((p) => p.tone === "warn"));
   assert.equal(word(snap({ status: limited(-1) }), "plan").word, "Idle");
 });
@@ -74,17 +74,18 @@ test("plates: a quota refusal on a queued job is a Quota wait", () => {
 
 test("plates: a no-new-work pause shows at Plan only", () => {
   const s = snap({ status: status({ pauses: [pause({ noNew: true })] }), runs: [run("verifier", "running")], inbox: queue(entry({ stage: "next" })) });
-  assert.deepEqual(plates(s, NOW).map((p) => p.word), ["Paused", "Idle", "Idle", "Running", "Next: PR 240"]);
+  assert.deepEqual(plates(s, NOW).map((p) => p.word), ["Paused", "Idle", "Idle", "Running", "Idle", "Next: PR 240"]);
   // A hard or draining pause (no noNew) stops every station.
   assert.ok(plates(snap({ status: status({ pauses: [pause({ hard: true })] }) }), NOW).every((p) => p.word === "Paused"));
 });
 
-test("plates: merge words", () => {
-  assert.equal(word(snap({ inbox: queue(entry({ needsYou: true })) }), "merge").word, "Needs approval");
+test("plates: approval words", () => {
+  assert.equal(word(snap({ inbox: queue(entry({ needsYou: true })) }), "approval").word, "Awaiting approval");
   // The engine writes a PR that waits on the maintainer to `holds`: needsYou, or an approval wait without it.
-  assert.equal(word(snap({ inbox: holds(entry({ stage: "unknown", needsYou: true })) }), "merge").word, "Needs approval");
-  assert.equal(word(snap({ inbox: holds(entry({ stage: "awaiting-approval" })) }), "merge").word, "Needs approval");
-  assert.equal(word(snap({ inbox: holds(entry({ stage: "stale-approval" })) }), "merge").word, "Needs approval");
+  assert.equal(word(snap({ inbox: holds(entry({ stage: "unknown", needsYou: true })) }), "approval").word, "Awaiting approval");
+  assert.equal(word(snap({ inbox: holds(entry({ stage: "awaiting-approval" })) }), "approval").word, "Awaiting approval");
+  assert.equal(word(snap({ inbox: holds(entry({ stage: "stale-approval" })) }), "approval").word, "Awaiting approval");
+  assert.equal(word(snap({ inbox: holds(entry({ stage: "waiting" })) }), "approval").word, "Idle");
   assert.equal(word(snap({ inbox: holds(entry({ stage: "waiting" })) }), "merge").word, "Idle");
   // A held entry is queued but the engine does not merge it: not "Next".
   assert.deepEqual([word(snap({ inbox: queue(entry({ stage: "held", position: 1 })) }), "merge").word], ["Queued"]);
@@ -101,10 +102,10 @@ test("plates: merge words", () => {
 test("plates: precedence", () => {
   // A pause beats a running run, a permission ask and the merge queue.
   const s = snap({ status: status({ pauses: [pause()] }), runs: [run("planner", "running")], inbox: inbox({ permissions: [{ run: "r", request: "q", role: "planner" }] }) });
-  assert.deepEqual(plates(s, NOW).map((p) => p.word), ["Paused", "Paused", "Paused", "Paused", "Paused"]);
+  assert.deepEqual(plates(s, NOW).map((p) => p.word), ["Paused", "Paused", "Paused", "Paused", "Paused", "Paused"]);
   // A role pause stops only its station.
   const role = plates(snap({ status: status({ pauses: [pause({ role: "verifier" })] }) }), NOW).map((p) => p.word);
-  assert.deepEqual(role, ["Idle", "Idle", "Idle", "Paused", "Idle"]);
+  assert.deepEqual(role, ["Idle", "Idle", "Idle", "Paused", "Idle", "Idle"]);
   // Expired, provider and quota pauses are no station pause.
   const none = status({ pauses: [pause({ expired: true }), pause({ provider: "claude" }), pause({ by: "engine", reason: "quota: claude 5h 92%" }), pause({ until: at(-5) })] });
   assert.equal(word(snap({ status: none }), "plan").word, "Idle");
@@ -116,8 +117,9 @@ test("plates: precedence", () => {
   const both = [run("planner", "suspended"), run("planner", "running")];
   assert.equal(word(snap({ runs: both }), "plan").word, "Quota wait");
   assert.equal(word(snap({ status: limited, runs: both }), "plan").word, "Backing off 3m");
-  // Needs approval beats Next and Running at merge.
-  assert.equal(word(snap({ inbox: queue(entry({ stage: "merging" }), entry({ pr: 2, needsYou: true })) }), "merge").word, "Needs approval");
+  // Awaiting approval shows at Approval, not at Merge.
+  assert.equal(word(snap({ inbox: queue(entry({ stage: "merging" }), entry({ pr: 2, needsYou: true })) }), "approval").word, "Awaiting approval");
+  assert.equal(word(snap({ inbox: queue(entry({ stage: "merging" }), entry({ pr: 2, needsYou: true })) }), "merge").word, "Running");
 });
 
 test("booth: word, tone and running for each engine state", () => {
@@ -158,7 +160,7 @@ test("liveLine: the history's words stay until the status feed speaks", () => {
   assert.equal(liveLine(data, snap({ status: null }), null, NOW), data);
   const live = liveLine(data, snap({ runs: [run("planner", "running")] }), true, NOW);
   assert.equal(live.shipped, 3);
-  assert.equal(live.stations.length, 5);
+  assert.equal(live.stations.length, 6);
   assert.equal(live.stations[0].word, "Running");
   assert.equal(live.engine.word, "Running");
 });
