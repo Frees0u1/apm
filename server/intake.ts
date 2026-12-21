@@ -450,6 +450,8 @@ export function createIntake(deps: IntakeDeps) {
     const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group)).map((l) => l.name);
     const answer = parseAnswer(textOf(turn.entries), types, allowed);
     if (!answer) return skip(NOT_APPLIED);
+    const conflict = labelConflictProblem(answer.labels, workflow.labels);
+    if (conflict) return skip(`Not applied: ${conflict.charAt(0).toLowerCase()}${conflict.slice(1)} Please say it again.`);
     if (answer.action === "close") {
       await closeIssue(meta.repo, meta.filed);
       setSynced(meta.repo, meta.filed, { title: issue.title, issueType: issue.type?.name ?? meta.issueType ?? null, githubState: "closed", state: null });
@@ -459,8 +461,6 @@ export function createIntake(deps: IntakeDeps) {
       await card(h, { verb: "closed", repo: meta.repo, number: meta.filed, url: meta.url ?? null, title: meta.title ?? "", type: null, state: null, labels: [], text: "Closed as not planned" });
       return tell({ title: `Closed #${meta.filed}`, body: `${meta.title ?? ""} · ${meta.repo}`, key: `${meta.id}:${turnId}`, open: { type: "screen", screenId: "apm", params: { repo: meta.repo, issue: String(meta.filed) } }, data: { requestId: meta.id, repo: meta.repo, issue: String(meta.filed) } });
     }
-    const conflict = labelConflictProblem(answer.labels, workflow.labels);
-    if (conflict) return skip(`Not applied: ${conflict.charAt(0).toLowerCase()}${conflict.slice(1)} Please say it again.`);
     const title = stripMarkers(answer.title).trim();
     const body = buildBody(answer.body, meta.text, meta.id);
     const labels = patchLabels(current, workflow.stateLabels, allowed, answer.labels);

@@ -677,6 +677,15 @@ test("labels: a conflicting follow-up edit makes no PATCH and says Not applied",
   assert.match(String(s.agent.appended.at(-1)!.data.text), /Not applied: conflicting labels: Priority:P1 and Priority:P2/);
 });
 
+test("labels: a conflicting close answer makes no PATCH and says Not applied", async () => {
+  const s = await filed();
+  s.agent.entries = [say("t2", answer({ labels: ["Priority:P1", "Priority:P2"], action: "close" }))];
+  await s.intake.onTurn(s.paseo, turn(s.agent, "t2"));
+  assert.equal(s.calls.filter((c) => c.args.includes("PATCH")).length, 0);
+  assert.equal(s.issues.get(240)!.state, "open");
+  assert.match(String(s.agent.appended.at(-1)!.data.text), /Not applied: conflicting labels: Priority:P1 and Priority:P2/);
+});
+
 test("labels: a label removed between preview and confirm returns the draft to preview, then a second confirm files the revised labels", async () => {
   const s = setup({ script: (a) => { a.entries = [say("t1", answer({ labels: ["Priority:P1", "Area:Board"] }))]; } });
   await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
