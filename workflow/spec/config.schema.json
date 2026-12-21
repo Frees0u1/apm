@@ -509,6 +509,24 @@
               "default": []
             }
           }
+        },
+        "nonBlocking": {
+          "type": "object",
+          "description": "Non-blocking mode: release role capacity and maxOpenIssues slots when work waits on the maintainer past waitMinutes",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "suspend runs and standby bindings waiting on user judgment past waitMinutes so the next Ready issue can start",
+              "default": false
+            },
+            "waitMinutes": {
+              "type": "integer",
+              "description": "minutes a run or standby binding waits on user judgment before releasing its slot (1 to 300)",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 15
+            }
+          }
         }
       },
       "x-apm-scope": "policy"

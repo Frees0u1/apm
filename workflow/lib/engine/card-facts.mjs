@@ -26,6 +26,7 @@ export const CARD_FACTS_FIELDS = [
   "routed",
   "reconciliation",
   "suspension",
+  "userWaitSuspended",
   "note",
 ];
 
@@ -54,6 +55,7 @@ export function compactRun(run) {
     routed: run.routed ? { next: run.routed.next ?? null } : null,
     reconciliation: run.reconciliation ? { status: run.reconciliation.status ?? null } : null,
     suspension: run.suspension ?? null,
+    userWaitSuspended: run.userWaitSuspended ?? null,
     note: run.note ?? null,
   };
 }

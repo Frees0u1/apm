@@ -126,6 +126,13 @@ export const SCHEMA = obj({
         maxPerRun: union([int({ min: 1 }), node("null")], { default: null }),
         exclude: list(str(), { default: [] }),
       }),
+      nonBlocking: obj(
+        {
+          enabled: bool({ default: false, doc: "suspend runs and standby bindings waiting on user judgment past waitMinutes so the next Ready issue can start" }),
+          waitMinutes: int({ default: 15, min: 1, max: 300, doc: "minutes a run or standby binding waits on user judgment before releasing its slot (1 to 300)" }),
+        },
+        { doc: "Non-blocking mode: release role capacity and maxOpenIssues slots when work waits on the maintainer past waitMinutes" },
+      ),
     },
     { scope: "policy", removed: REMOVED_KEYS },
   ),
