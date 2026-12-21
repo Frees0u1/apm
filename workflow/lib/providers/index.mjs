@@ -30,6 +30,7 @@
 //                 permissions.mjs shares); apply(command, profile): the command with the profile loaded;
 //                 runHint?: why `permissions run` refuses the provider
 //   quota         { pooled, banner, pool(match) }: the provider's own quota banner (agy's pools, muse's subscription window); recovery reads rejections by them
+//   usageProbe?   { command, args }: a CLI that prints the provider's usage windows when Paseo reports none (muse: `muse usage --json`)
 //   paseoModel(model, thinking) -> { model, thinking, notes }: the Paseo model and thinking ids of APM's words
 //   asyncQuestion(request)  identifies a dismissible provider question that duplicates the worker report channel
 //   outputSchema  true: the Paseo create call takes an outputSchema for this provider

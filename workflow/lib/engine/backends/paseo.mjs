@@ -13,10 +13,11 @@
 //   hook events.
 // - lastTurn: the final turn's assistant text from the timeline.
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
-import { acceptsOutputSchema, BYPASS_MODES, hasObservableSkills, paseoModeAlias, providerFor } from "../../providers/index.mjs";
+import { acceptsOutputSchema, BYPASS_MODES, hasObservableSkills, paseoModeAlias, PROVIDER_IDS, providerFor } from "../../providers/index.mjs";
 import { toPaseo } from "../models.mjs";
 import { isTransportError } from "../../../../shared/transport.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
@@ -225,6 +226,30 @@ export function usageFromReports(payload) {
   return { fetchedAt: null, providers };
 }
 
+// `muse usage --json` (schemaVersion 1) -> a usage entry in the shape of usageFromReports, or null for any other shape.
+// The session window and the weekly window each need a numeric usedPercent; one without it is dropped, and no window at
+// all is unknown usage (never a zero).
+export function usageFromMuseCli(stdout, providerId = "muse", now = Date.now()) {
+  let doc;
+  try { doc = JSON.parse(stdout); } catch { return null; }
+  if (doc?.schemaVersion !== 1 || !doc.allowance || typeof doc.allowance !== "object") return null;
+  const windows = [["session", "Session", doc.allowance.window], ["weekly", "Weekly", doc.allowance.weekly]]
+    .filter(([, , w]) => typeof w?.usedPercent === "number")
+    .map(([id, label, w]) => ({
+      id, label, usedPct: w.usedPercent,
+      resetsAt: Number.isFinite(w.resetsAtMs) ? new Date(w.resetsAtMs).toISOString().replace(/\.\d+Z$/, "Z") : null,
+    }));
+  if (!windows.length) return null;
+  const fetchedAt = Number.isFinite(doc.asOfMs) ? new Date(doc.asOfMs).toISOString() : new Date(now).toISOString();
+  return { providerId, status: "available", fetchedAt, windows, plan: typeof doc.allowance.tier === "string" ? doc.allowance.tier : null, error: null };
+}
+
+// The real runner of a usage probe: the CLI's stdout, or a throw (missing binary, non-zero exit, timeout).
+export const CLI_USAGE_TIMEOUT_MS = 10_000;
+export const cliUsageRunner = () => (command, args) => new Promise((resolve, reject) => {
+  execFile(command, args, { timeout: CLI_USAGE_TIMEOUT_MS, maxBuffer: 1 << 20 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
+});
+export const CLI_USAGE_TTL_MS = 5 * 60_000;
 
 // The waits before each reconnect of a read that failed on a broken connection: at most this many tries, 3.5 s in all.
 export const RECONNECT_BACKOFF_MS = [500, 1000, 2000];
@@ -232,8 +257,41 @@ export const RECONNECT_BACKOFF_MS = [500, 1000, 2000];
 // `reconnect` (optional, from connectEngine): (delayMs) => Promise<{ api, client }>, a new connection made after the
 // wait (the engine itself never waits, so the wait belongs to the connection). With it, a daemon read (modes, models,
 // list, status) that fails on a broken connection reconnects with a capped backoff and runs again.
-export function paseoBackend(initialApi, { client: initialClient = null, reconnect = null, log = () => {}, now = () => Date.now() } = {}) {
+// `cliUsage` (optional): (command, args) => Promise<stdout>, the runner of a provider's usageProbe (cliUsageRunner()).
+// Without it no CLI is started (tests, one-off commands).
+export function paseoBackend(initialApi, { client: initialClient = null, reconnect = null, log = () => {}, now = () => Date.now(), cliUsage = null } = {}) {
   let api = initialApi;
+  // The newest CLI usage read per provider, a success or a failure, for CLI_USAGE_TTL_MS.
+  const cliCache = new Map();
+  const cliEntry = async (adapter) => {
+    const hit = cliCache.get(adapter.id);
+    if (hit && now() - hit.at < CLI_USAGE_TTL_MS) return hit.entry;
+    let entry = null;
+    try {
+      entry = usageFromMuseCli(await cliUsage(adapter.usageProbe.command, adapter.usageProbe.args), adapter.paseoId, now());
+    } catch (e) {
+      log(`usage ${adapter.id} cli: ${e.message}; usage unknown`);
+    }
+    cliCache.set(adapter.id, { at: now(), entry });
+    return entry;
+  };
+  // Paseo's measured windows win; the CLI entry fills a provider Paseo reports no measured window for.
+  const withCliUsage = async (result, wanted = null) => {
+    if (!cliUsage) return result;
+    const providers = result?.providers ?? [];
+    const added = [];
+    for (const id of PROVIDER_IDS) {
+      const adapter = providerFor(id);
+      if (!adapter?.usageProbe || (wanted && !wanted.has(adapter.paseoId))) continue;
+      const own = providers.find((p) => p.providerId === adapter.paseoId);
+      if (own?.windows?.some((w) => typeof w?.usedPct === "number" || typeof w?.remainingPct === "number")) continue;
+      const entry = await cliEntry(adapter);
+      if (entry) added.push(entry);
+    }
+    if (!added.length) return result;
+    const ids = new Set(added.map((p) => p.providerId));
+    return { fetchedAt: null, ...result, providers: [...providers.filter((p) => !ids.has(p.providerId)), ...added] };
+  };
   let client = initialClient;
   const models = new Map();
   const modes = new Map();
@@ -670,6 +728,14 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     // The per-account reports (`client.listUsageReports`) carry each account's own fetchedAt; the legacy list stamps every
     // provider with the oldest source's time, which made a current 98% read as stale. The legacy list stays the fallback.
     async usage(opts = {}) {
+      const result = await paseoUsage(opts);
+      // A daemon without the usage RPC (null) still gets the CLI windows of a provider that has a probe.
+      return withCliUsage(result, Array.isArray(opts?.providers) ? new Set(opts.providers) : null);
+    },
+  };
+
+  async function paseoUsage(opts) {
+    {
       if (client && typeof client.listUsageReports === "function") {
         try {
           const payload = await client.listUsageReports({});
@@ -714,6 +780,6 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
         if (/^Update the host/.test(String(e?.message))) return null;
         throw e;
       }
-    },
-  };
+    }
+  }
 }

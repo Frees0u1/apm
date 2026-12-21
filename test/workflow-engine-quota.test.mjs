@@ -6,12 +6,26 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { usageFromMuseCli } from "../workflow/lib/engine/backends/paseo.mjs";
+import { normalizeUsage, quotaCheck } from "../workflow/lib/engine/quota.mjs";
 import { quotaRejection } from "../workflow/lib/engine/recovery.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
 import { attachStore, bare, issue, report, setup, stalledDecisions } from "./engine-tick-helper.mjs";
+
+test("quota: muse CLI windows pause over the threshold and clear once the window drops or resets", () => {
+  const now = Date.parse("2026-12-22T01:00:00Z");
+  const config = { quota: { enabled: true, pausePercent: 90 } };
+  const usage = (session, weekly, resetsAt) => normalizeUsage({ providers: [usageFromMuseCli(JSON.stringify({ schemaVersion: 1, allowance: { window: { usedPercent: session, resetsAtMs: Date.parse(resetsAt) }, weekly: { usedPercent: weekly, resetsAtMs: Date.parse("2026-12-28T00:00:00Z") } } }), "muse", now)] }, now);
+  const over = quotaCheck(config, usage(95, 10, "2026-12-22T05:00:00Z"), "muse", 90, now);
+  assert.equal(over.over, true);
+  assert.match(over.detail, /Session 95% >= 90%/);
+  assert.equal(quotaCheck(config, usage(30, 10, "2026-12-22T05:00:00Z"), "muse", 90, now).over, false, "the window dropped");
+  assert.equal(quotaCheck(config, usage(95, 10, "2026-12-22T05:00:00Z"), "muse", 90, Date.parse("2026-12-22T05:00:01Z")).over, false, "the window reset");
+  assert.equal(quotaCheck(config, usage(20, 100, "2026-12-22T05:00:00Z"), "muse", 90, now).over, true, "a full weekly window pauses");
+});
 
 test("quota rejection recognizes structured and explicit provider limits, but not transient throttles", () => {
   const now = Date.parse("2026-12-06T10:00:00Z");

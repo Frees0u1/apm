@@ -492,7 +492,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
         "quota",
         !unknown.length,
         `guard (${summary || "no provider"})${unknown.length ? `; no fresh Paseo usage for ${unknown.join(", ")}, so admission counts it available` : ""}`,
-        "keep Paseo running with the APM plugin: the engine reads provider usage every tick (paseo usage ls shows it); CodeBuddy and OpenCode have no usage source",
+        "keep Paseo running with the APM plugin: the engine reads provider usage every tick (paseo usage ls shows it); Muse needs a signed-in muse CLI (1.4.13 or later) on this host; CodeBuddy and OpenCode have no usage source",
         "warn",
       ),
     );

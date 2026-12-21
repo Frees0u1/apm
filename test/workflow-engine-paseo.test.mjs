@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { assertBackend } from "../workflow/lib/engine/backend.mjs";
-import { agentView, connectEngine, finalTurn, markAgentTitle, paseoBackend, pickMode } from "../workflow/lib/engine/backends/paseo.mjs";
+import { agentView, connectEngine, finalTurn, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli } from "../workflow/lib/engine/backends/paseo.mjs";
 import { connectPaseo, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
 
 // A fake PaseoApi with the calls the backend makes, recording them.
@@ -225,6 +225,62 @@ test("paseo: usage is Paseo's report; a daemon without the usage RPC reports not
   assert.equal(await paseoBackend(api).usage(), null);
   api.providers.listUsage = async () => Promise.reject(new Error("socket closed"));
   await assert.rejects(paseoBackend(api).usage(), /socket closed/);
+});
+
+const MUSE_USAGE = JSON.stringify({ schemaVersion: 1, allowance: { tier: "pro", window: { usedPercent: 42, resetsAtMs: Date.parse("2026-12-22T05:00:00Z") }, weekly: { usedPercent: 10.5, resetsAtMs: Date.parse("2026-12-28T00:00:00Z") } }, asOfMs: Date.parse("2026-12-22T01:00:00Z"), source: "api" });
+
+test("muse usage: a schema 1 payload maps to a session and a weekly window with ISO resets; other shapes are unknown", () => {
+  const e = usageFromMuseCli(MUSE_USAGE);
+  assert.deepEqual(e.windows, [
+    { id: "session", label: "Session", usedPct: 42, resetsAt: "2026-12-22T05:00:00Z" },
+    { id: "weekly", label: "Weekly", usedPct: 10.5, resetsAt: "2026-12-28T00:00:00Z" },
+  ]);
+  assert.deepEqual([e.providerId, e.status, e.fetchedAt, e.plan], ["muse", "available", "2026-12-22T01:00:00.000Z", "pro"]);
+  const onlyWeekly = usageFromMuseCli(JSON.stringify({ schemaVersion: 1, allowance: { window: { resetsAtMs: 1 }, weekly: { usedPercent: 5 } } }));
+  assert.deepEqual(onlyWeekly.windows.map((w) => w.id), ["weekly"]);
+  for (const bad of ["not json", "{}", JSON.stringify({ schemaVersion: 2, allowance: { window: { usedPercent: 1 } } }), JSON.stringify({ schemaVersion: 1, allowance: null }), JSON.stringify({ schemaVersion: 1, allowance: {} })]) assert.equal(usageFromMuseCli(bad), null);
+});
+
+test("paseo: muse CLI usage fills a muse entry only when Paseo has no measured muse window, cached for 5 minutes", async () => {
+  const api = fakeApi();
+  api.providers.listUsage = async () => ({ providers: [{ providerId: "claude", status: "available", windows: [] }] });
+  let t = Date.parse("2026-12-22T01:00:00Z");
+  const runs = [];
+  const cliUsage = async (command, args) => { runs.push([command, ...args]); return MUSE_USAGE; };
+  const b = paseoBackend(api, { cliUsage, now: () => t });
+  const muse = (u) => u.providers.find((p) => p.providerId === "muse");
+  assert.equal(muse(await b.usage()).windows.length, 2);
+  t += 4 * 60_000;
+  await b.usage();
+  assert.deepEqual(runs, [["muse", "usage", "--json"]], "one run inside 5 minutes");
+  t += 61_000;
+  await b.usage();
+  assert.equal(runs.length, 2, "a new run after 5 minutes");
+  // Without a probe runner no CLI starts; a provider filter that leaves muse out skips it.
+  assert.equal(muse(await paseoBackend(api).usage()), undefined);
+  assert.equal(muse(await paseoBackend(api, { cliUsage }).usage({ providers: ["claude"] })), undefined);
+  assert.equal(runs.length, 2);
+  // Paseo's own measured window wins.
+  api.providers.listUsage = async () => ({ providers: [{ providerId: "muse", status: "available", windows: [{ id: "x", label: "X", usedPct: 7 }] }] });
+  const own = muse(await paseoBackend(api, { cliUsage, now: () => t }).usage());
+  assert.deepEqual(own.windows.map((w) => w.usedPct), [7]);
+  // A daemon without the usage RPC still gets the CLI windows.
+  api.providers.listUsage = async () => Promise.reject(new Error("Update the host to list provider usage."));
+  assert.equal(muse(await paseoBackend(api, { cliUsage, now: () => t }).usage()).windows.length, 2);
+});
+
+test("paseo: a muse CLI failure is unknown usage, never a zero window, and the failure is cached too", async () => {
+  const api = fakeApi();
+  api.providers.listUsage = async () => ({ providers: [] });
+  const outputs = [() => { throw Object.assign(new Error("spawn muse ENOENT"), { code: "ENOENT" }); }, () => "not json", () => JSON.stringify({ schemaVersion: 1, allowance: null }), () => JSON.stringify({ schemaVersion: 9 })];
+  for (const out of outputs) {
+    let runs = 0;
+    const b = paseoBackend(api, { cliUsage: async () => { runs++; return out(); }, log: () => {} });
+    const u = await b.usage();
+    assert.deepEqual(u.providers, []);
+    await b.usage();
+    assert.equal(runs, 1, "the failure is cached");
+  }
 });
 
 test("paseo: usage prefers the per-account reports, whose fetchedAt is current, over the legacy list (#400)", async () => {

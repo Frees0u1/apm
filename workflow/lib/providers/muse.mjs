@@ -58,6 +58,9 @@ export default {
   // reports `needs-user` instead (headless runs also pass `--disable-request-user-input`, so they never ask it).
   asyncQuestion: (request) => request.kind === "question" && /request_user_input/.test(request.name ?? ""),
   quota: { pooled: false, banner: QUOTA_BANNER, pool: quotaPool },
+  // Paseo reports no Muse usage, so the engine host reads the subscription windows from the CLI (no model turn;
+  // Muse 1.4.13 and later). A missing or old CLI reports unknown usage, and the 429 banner above stays the fallback.
+  usageProbe: { command: "muse", args: ["usage", "--json"] },
   observableSkills: true,
   compile,
   // Where `apm-flow mcp list` reads this provider's MCP servers and how it checks their login (pure facts, no IO).
