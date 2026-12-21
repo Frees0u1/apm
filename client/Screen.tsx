@@ -59,7 +59,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [view, setView] = useState<BoardView>("reviews");
   // Settings (host preferences) and the APM configuration page of the selected repository replace the view while open (docs/design.md 9.1): null when closed.
   const [panel, setPanel] = useState<"settings" | "apm-config" | null>(null);
-  const rememberApmOpener = useFocusReturn(panel === "apm-config"); // Back from the APM configuration page refocuses the Profile row or Change button
+  const [configFocus, setConfigFocus] = useState<"profile">();
+  const rememberApmOpener = useFocusReturn(panel === "apm-config");
   // Full screen of the Agents tab (docs/design.md 10.2): the Toolbar is not drawn. Any move to another view or page ends it.
   const [agentsFull, setAgentsFull] = useState(false);
   const place = agentsFullPlace(view, panel, repo);
@@ -101,6 +102,12 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     if (own) switchRepo(own);
     return own;
   };
+  const openProfile = (name: string) => guard(() => {
+    if (!select(name)) return;
+    rememberApmOpener();
+    setConfigFocus("profile");
+    setPanel("apm-config");
+  });
   const openApm = (name?: string, runId?: string) => guard(() => {
     select(name);
     setApmRun((prev) => (runId ? { run: runId, nonce: (prev?.nonce ?? 0) + 1 } : null));
@@ -223,14 +230,14 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           <Animated.View style={[{ flex: 1 }, enter]}>
           {panel === "settings" ? <SettingsView data={data} onRetry={retry} repo={repo} onStats={() => guard(() => { setView("stats"); closeSettings(); })} />
             // The page of one repository: a switch remounts it, and the guard has asked about its edits before that.
-            : panel === "apm-config" ? <ApmConfigPage key={repo} repo={repo} onBack={() => guard(closeSettings)} onDirty={reportDirty} />
+            : panel === "apm-config" ? <ApmConfigPage key={repo} repo={repo} focus={configFocus} onBack={() => guard(closeSettings)} onDirty={reportDirty} />
             // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
             : view === "tasks" ? <TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
             : view === "docs" ? <DocsView key={repo} repo={repo} />
             : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} />
-            : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
-            : <ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} />}
+            : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
+            : <ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} />}
           </Animated.View>
           </OpenNeedsContext.Provider>
           </FocusPrContext.Provider>

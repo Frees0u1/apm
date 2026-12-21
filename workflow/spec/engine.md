@@ -555,7 +555,15 @@ One GraphQL query per page reads every open issue and PR: labels, issue type, th
 | `apm-flow resume [--provider <p>] [--all] [--restart-stopped \| --drop-stopped] [--drop <run,...>]` | lifts the off state or provider pause; after a hard off, requeues stopped runs as continuations (`continuation: true`) unless `--drop-stopped` (or `--drop`) is passed; a dropped planner run is replaced on the next tick unless the issue is held, deferred or `Manual` |
 | `apm-flow status [--json]` | the summary, plus the registry's live runs, runs needing attention, off/draining state (and runs stopped by a hard off), pauses and holds from the runtime layer, open decisions (one `Decisions` line right after To act, each decision once, and the full records as `decisions` in `--json`: an issue that waits on one is listed there, never as a revise signal, Blocked or Unanswered; `needsUser` (the exit code 1 and the "APM needs you" notification) counts only maintainer-only ones, since the supervisor answers the rest in `autopilot`; the engine's own signal scan passes no decisions and keeps the old rows), the merge queue (the record's Merge queue section, and `mergeQueue` in `--json`; only PRs that can merge now) and recent Backlog promotions (24 h) |
 
-The board uses each provider or pool key as the tile title and shows the provider logo when available. The optional `quota.plan` appears as a tag beside the title. Compact quota and speed gauges sit directly above a small caption with the reason and a live recovery countdown when the active pause or quota gate supplies a future time. The switch conveys the pause state.
+Each provider in `engine panel --json` has a `targets` array. It lists that provider's participating dispatch targets, including named pools. If the panel includes a provider only because it has a live run, its array is empty.
+
+In **For you**, **Providers** uses a populated `targets` array to select the tiles. A bare target gives one provider tile. A named pool gives one tile even if it has no quota windows. An active pause adds a tile for an unselected pool of a listed provider. If the array is empty or an older engine omits it, the board uses the quota windows to select tiles.
+
+When a provider reports quota and has selected pools, `quota.poolWindows` maps each selected pool target to the windows from `usageFor`. It includes any provider-wide fallback windows that the quota gate uses. An empty list means that the target has no applicable windows. Older payloads can omit `poolWindows`. In that case, the board uses matching pool labels and then unlabelled windows for a selected pool.
+
+The heading uses `profile.name` from the same snapshot as the tiles. The name opens **Profile** in **APM configuration** for the repository that supplied the snapshot. If the name is null, the heading shows **No active profile**. The board still renders the tiles from the provider blocks.
+
+The tile title shows the provider or pool key, with the provider logo when available. The optional `quota.plan` appears beside the title. The caption below the gauges shows the pause reason and a countdown if the pause or quota gate supplies a future time. The switch shows the pause state.
 
 ## Upgrade on restart
 

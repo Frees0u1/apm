@@ -1400,7 +1400,13 @@ Status: **implemented** (`client/RunSlots.tsx`, with `runSlots` in `shared/panel
 
 ### 9.4 The APM configuration page
 
-The page is the repository's run configuration on this host, in the row anatomy of 1.7 (`SettingGroup`, `SettingRow`, `Switch`). There is no helper text under a field. Its header is a quiet **Back** button (`ChevronLeft`, "APM"; accessible name "Back to the APM view") and the heading `APM configuration · acme/widgets`, max width 760, centred. The page shows the repository the board title selects (2.1) and has no repository picker; a switch in the title asks about unsaved edits (9.1) and then reloads the page. It has three states: loading (three bars), load-failed (a `Banner` with Retry) and no profile (the **Active** row reads `None` with its note; edits cannot be saved until a profile is active). The supervisor mode is not set here: the Engine header has the one switch (9.2). The repository's own values are not here either: they are read-only facts and show in About (2.4.2).
+The page shows the repository's run configuration on this host. It uses the rows in 1.7 (`SettingGroup`, `SettingRow`, `Switch`). Fields have no helper text below them. The centred header has a maximum width of 760. It has a quiet **Back** button with a `ChevronLeft` icon and a heading such as `APM configuration · acme/widgets`.
+
+The Back button shows **APM** with the accessible name **Back to the APM view** when the user opens the page from APM. In **For you**, the active profile link in **Providers** opens this page at **Profile** for the card's repository. The Back button then shows **For you** with the accessible name **Back to For you**.
+
+The page shows the repository that the board title selects (2.1). A repository switch in the title asks about unsaved edits (9.1) before it reloads the page. Three bars indicate loading. A `Banner` with **Retry** indicates a load failure. If there is no active profile, the **Active** row shows **None** and a note. The user can save edits only when a profile is active.
+
+The supervisor mode switch is in the Engine header (9.2). **About** shows the repository's read-only values (2.4.2).
 
 - **Profile:** a group with an **Active** row (a picker button) and **Diff** and **New** in the group header. The picker sheet lists the local profiles (choosing one shows the diff, then the toast "Switched to X · takes effect within 30 s"), "Create from template" for each repository template, and Suggest as template (exports the profile and opens a New request with it; copies it when requests are unavailable).
 - **Overrides:** a group with one row per active override (the key, then `capacity.implementer = 1 · until 18:00 · by alice · land one at a time`) and a **Remove** button.

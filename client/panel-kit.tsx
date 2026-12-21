@@ -9,12 +9,13 @@ import { optical, radius, space, type } from "./tokens";
 import type { Vendor } from "./vendor-icons";
 
 // A panel title; a numeric count eases to its new value and never animates on mount.
-export function Title({ text, count, right }: { text: string; count?: number | string; right?: ReactNode }) {
+export function Title({ text, count, beside, right }: { text: string; count?: number | string; beside?: ReactNode; right?: ReactNode }) {
   const { c } = useUi();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 28 }}>
       <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{text}</Text>
       {typeof count === "number" ? <CountText value={count} /> : count !== undefined ? <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{count}</Text> : null}
+      {beside}
       <View style={{ flex: 1 }} />
       {right}
     </View>

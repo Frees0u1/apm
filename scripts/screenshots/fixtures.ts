@@ -74,6 +74,9 @@ function statsFixture() {
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both),
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
+const top3 = scenario === "providers-top3" || scenario === "providers-top3-paused-pool";
+const noProfile = scenario === "providers-no-profile";
+const activeProfile = top3 ? "Top3" : "claude-only";
 export const LOGIN_DELAY_MS = 3000;
 export const REPO2 = "acme/docs-site";
 export const settings = settingsSchema.parse({ repos: scenario === "onboarding" || scenario === "signedout" ? [] : scenario === "repos" ? [REPO, REPO2] : [REPO], ...(scenario === "gh-stale" ? { ghUser: "maintainer-old" } : {}) });
@@ -111,15 +114,15 @@ const out = {
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
   [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
-    repo: REPO, profile: "claude-only", revision: "r1", warnings: [], errors: [], file: "profiles/claude-only.yml",
-    config: { dispatch: { capacity: { implementer: 2, planner: 1, verifier: 2 }, maxOpenIssues: null, provider: "claude", permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"] },
+    repo: REPO, profile: activeProfile, revision: "r1", warnings: [], errors: [], file: `profiles/${activeProfile}.yml`,
+    config: { dispatch: { capacity: { implementer: 2, planner: 1, verifier: 2 }, maxOpenIssues: null, provider: top3 ? "codex" : "claude", ...(top3 ? { providers: ["codex", "claude", "agy:gemini"] } : {}), permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"] },
     sources: {
       "dispatch.capacity.implementer": { layer: "runtime", id: "o1", by: "maintainer", reason: "land one at a time", until: "2026-12-11T18:00:00Z" },
-      "dispatch.capacity.planner": { layer: "profile", profile: "claude-only" }, "dispatch.capacity.verifier": { layer: "kit" }, "dispatch.maxOpenIssues": { layer: "kit" },
-      "dispatch.provider": { layer: "profile", profile: "claude-only" }, "dispatch.backlog.enabled": { layer: "kit" }, "dispatch.permissionMode": { layer: "profile", profile: "claude-only" },
-      "quota.enabled": { layer: "kit" }, "quota.pausePercent": { layer: "profile", profile: "claude-only" }, "review.maxReviewers": { layer: "kit" }, maintainers: { layer: "repo", file: ".github/apm.example.yml" },
+      "dispatch.capacity.planner": { layer: "profile", profile: activeProfile }, "dispatch.capacity.verifier": { layer: "kit" }, "dispatch.maxOpenIssues": { layer: "kit" },
+      "dispatch.provider": { layer: "profile", profile: activeProfile }, "dispatch.backlog.enabled": { layer: "kit" }, "dispatch.permissionMode": { layer: "profile", profile: activeProfile },
+      "quota.enabled": { layer: "kit" }, "quota.pausePercent": { layer: "profile", profile: activeProfile }, "review.maxReviewers": { layer: "kit" }, maintainers: { layer: "repo", file: ".github/apm.example.yml" },
     },
-    profiles: [{ name: "claude-only", kind: "local", active: true, file: "claude-only.yml" }, { name: "repo:fast", kind: "template", active: false, file: "fast.yml" }],
+    profiles: [{ name: activeProfile, kind: "local", active: true, file: `${activeProfile}.yml` }, { name: "repo:fast", kind: "template", active: false, file: "fast.yml" }],
     grants: [{ id: "g1", role: "implementer", pattern: "npm test", by: "maintainer", at: "2026-12-09T10:00:00Z" }],
   },
   // The review sheet of the first PR to review: a long summary, so the pinned footer is visible, and the actions it can take.
@@ -322,12 +325,23 @@ const quotaPauses = scenario === "provider-countdown" ? [
   { id: "quota-claude", kind: "pause" as const, provider: "claude", at: ago(minute), by: "engine", reason: "quota: session limit", until: providers[0].quota.windows[0].resetsAt },
   { id: "quota-agy", kind: "pause" as const, provider: "agy:gemini", at: ago(minute), by: "engine", reason: "quota: session limit", until: providers[1].quota.windows[0].resetsAt },
 ] : [];
-const shownProviders = providers.map((provider) => {
+const shownProviders = providers.filter(({ name }) => {
+  if (noProfile) return name === "claude";
+  return !top3 || name !== "codebuddy";
+}).map((provider) => {
   if (poolPause && provider.name === "agy") return { ...provider, quota: null, pause: poolPause };
   const windows = provider.quota.windows.map((window) => {
     if (!quotaPauses.some((pause) => pause.until === window.resetsAt)) return window;
     return { ...window, usedPercent: 93, blocked: true, history: samples([77, 79, 86, 93]) };
   });
+  if (top3) {
+    return {
+      ...provider,
+      targets: [provider.name === "agy" ? "agy:gemini" : provider.name],
+      quota: { ...provider.quota, windows: windows.filter((window) => window.pool !== "flash") },
+    };
+  }
+  if (noProfile) return { ...provider, targets: ["claude"] };
   return { ...provider, quota: { ...provider.quota, windows } };
 });
 const apmEvents = {
@@ -339,7 +353,7 @@ const apmEvents = {
     panel: {
       health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
       supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", quiet: { until: new Date(Date.now() + 2 * 3600_000).toISOString(), reason: "exhausted" }, ...(scenario === "norights" ? { needsAuthorization: true } : {}) },
-      preflight: { at: ago(minute), failed: [] }, profile: { name: "claude-only", overrides: 0 },
+      preflight: { at: ago(minute), failed: [] }, profile: { name: noProfile ? null : activeProfile, overrides: 0 },
       providers: shownProviders,
       capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 1, max: 1 }, { role: "reviewer", active: 0, max: 2 }], attention: 1, queue: 0, promotions: [], relays: [{ at: ago(8 * minute), issue: 98, relayedBy: "maintainer:ann", origin: "maintainer", text: "Use the shared helper instead of a new parser" }], narrative: { at: ago(4 * minute), by: "supervisor:ab", now: "#98 is being implemented; #101 waits for its verifier", stuck: "nothing is stuck", needs: "nothing", watch: null },
       outbox: [
@@ -381,6 +395,8 @@ const apmEvents = {
   "apm.runtime": runtimeFeedSchema.parse({ repo: REPO, entries: [
     ...(poolPause ? [poolPause] : []),
     ...quotaPauses,
+    ...(noProfile ? [{ id: "defaults-pause", kind: "pause", provider: "claude", at: ago(minute), by: "maintainer", reason: "maintenance" }] : []),
+    ...(scenario === "providers-top3-paused-pool" ? [{ id: "dropped-pool", kind: "pause", provider: "agy:claude-gpt", at: ago(minute), by: "maintainer", reason: "maintenance" }] : []),
     { id: "h1", kind: "hold", at: ago(2 * 3600_000), by: "maintainer", reason: "release freeze", issue: 47, paused: true },
     { id: "h2", kind: "hold", at: ago(40 * minute), by: "supervisor", reason: "stall hold (decision d-245) held until pr-merged #951", pr: 930, title: "Board: show held PRs in their own section", decision: "d-245", release: { signal: "pr-merged", target: 951, since: ago(40 * minute) } },
   ], error: null }),
