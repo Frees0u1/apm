@@ -7,7 +7,7 @@
 // the claiming session's own Paseo agent (PASEO_AGENT_ID), so the board opens its conversation and the engine briefs it.
 // agent is the supervisor agent the engine created when no session held the claim (engine/supervisor-agent.mjs); a claim
 // keeps it. agent.briefs counts the briefs delivered to it, and agent.at is its creation time: both drive the engine's
-// rotation to a fresh agent. briefQueue holds one brief per send with its tries, backoff and last error; lastDeliveredAt
+// rotation to a fresh agent. briefQueue holds one brief per send with its tries, backoff and last error. lastDeliveredAt
 // is the last delivered brief. A rotated agent is recorded as previousAgent with rotated: true.
 import crypto from "node:crypto";
 import fs from "node:fs";
