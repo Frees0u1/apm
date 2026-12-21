@@ -64,6 +64,20 @@ function approvesWork(words) {
   return false;
 }
 const APPROVE_WORK_TEXT = /\bgh\s+issue\s+(?:create|edit)\b[^\n]*(?:--label|--add-label|\s-l)[=\s]*['"]?[\w:,-]*\b(?:Ready|Backlog)\b|\bapm-flow(?:\.mjs)?\s+issue-state\s+\S+\s+(?:Ready|Backlog)\b/i;
+// Setting Blocked on an issue or PR is the engine's or maintainer's call: a worker hands back a `needs-user` report
+// instead so the engine opens a decision card without pausing the live run. The supervisor is exempt.
+const BLOCKED_STATE = /^Blocked$/i;
+const API_BLOCKED_LABEL = /\blabels?\b["']?(?:\[\])?(?:\[name\])?\s*[=:]\s*\[?\s*(?:\{\s*["']?name["']?\s*:\s*["']?[\w:-]+["']?\s*\}\s*,\s*|["']?[\w:-]+["']?\s*,\s*)*(?:\{\s*["']?name["']?\s*:\s*)?["']?Blocked["']?\s*(?:[,\]}"']|$)/i;
+function setsBlocked(words) {
+  const apm = words[0] === "apm-flow" ? words.slice(1) : words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "") ? words.slice(2) : null;
+  if (apm) return (apm[0] === "issue-state" || apm[0] === "pr-label") && BLOCKED_STATE.test(apm[2] || "");
+  if (words[0] !== "gh") return false;
+  if ((words[1] === "issue" || words[1] === "pr") && words[2] === "create") return labelValues(words, ["--label", "-l"]).some((v) => BLOCKED_STATE.test(v));
+  if ((words[1] === "issue" || words[1] === "pr") && words[2] === "edit") return labelValues(words, ["--add-label"]).some((v) => BLOCKED_STATE.test(v));
+  if (words[1] === "api") return /issues\b/.test(words.join(" ")) && API_BLOCKED_LABEL.test(words.slice(2).join(" ")) && words.some((w) => /^(?:-[fF]|--field|--raw-field|--input)/.test(w));
+  return false;
+}
+const SET_BLOCKED_TEXT = /\bgh\s+(?:issue|pr)\s+(?:create|edit)\b[^\n]*(?:--label|--add-label|\s-l)[=\s]*['"]?[\w:,-]*\bBlocked\b|\bapm-flow(?:\.mjs)?\s+(?:issue-state|pr-label)\s+\S+\s+Blocked\b/i;
 const tidy = (t) => t.replace(/\/(?:\.?\/)+/g, "/");
 
 // The command's words without the ones that are text, not paths: the pattern of grep, rg, sed, jq and awk (the first
@@ -316,6 +330,7 @@ export function invariant(unit, role, ctx = {}) {
       if (/\bgh\b[^\n]*\bpr\s+merge\b/.test(t) || /pulls\/\d+\/merge\b/.test(t) || /\bapm-flow(?:\.mjs)?\s+merge\b/.test(t)) return "merge-engine-only";
       if (/\bpaseo\s+(?:agent|agents|workspace|workspaces|daemon)\b/.test(t)) return "paseo-control";
       if (role !== "supervisor" && APPROVE_WORK_TEXT.test(t)) return "approve-work-maintainer-only";
+      if (role !== "supervisor" && (SET_BLOCKED_TEXT.test(t) || (/\bgh\s+api\b/.test(t) && /\bissues\b/.test(t) && API_BLOCKED_LABEL.test(t) && /(?:^|\s)(?:-[fF]|--field|--raw-field|--input)/.test(t)))) return "blocked-engine-only";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke|run)|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:model-\d+|wait)\b/i.test(t)) return "maintainer-only-decision";
       if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
@@ -350,6 +365,7 @@ export function invariant(unit, role, ctx = {}) {
       if (words[0] === "gh" && words[1] === "issue" && words[2] === "close") return "issue-close-engine-only";
       if (words[0] === "gh" && words[1] === "pr" && words[2] === "ready") return "pr-ready-maintainer-only";
       if (role !== "supervisor" && approvesWork(words)) return "approve-work-maintainer-only";
+      if (role !== "supervisor" && setsBlocked(words)) return "blocked-engine-only";
     }
     if (cmdName(unit.words[0]) === "gh" && /(?:^|\s)(?:-[qt]\S*|--jq|--template)\b/.test(text) && /\benv\b|\$ENV|getenv/i.test(text)) return "gh-env-template";
   }
@@ -487,6 +503,7 @@ export const DENY_HINTS = {
   "inline-script outside": "Only `node -e '<code>'` (or `--input-type=module -e`) inside your worktree is allowed, with no URL, network or child_process, `~`, absolute or `..` path in the code. Other inline scripts (`python3 -`, `perl -e`, `node -`) are not: edit files with the Edit or Write tool, and run a script you wrote to a file under .apm/tmp.",
   "heredoc-write outside": "A `cat`/`tee` heredoc is allowed only when every target is inside your worktree (not `.git`, not `~`, `..` or an absolute path outside it). Use the Write tool for anything else.",
   "read-outside": "That path is outside every directory you may read. Say so in your report if you need a file outside.",
+  "blocked-engine-only": "Never set Blocked yourself. Keep the current phase label and hand back a needs-user report so the engine opens a decision card.",
 };
 const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
 const deny = (...m) => m.map((match) => ({ match, decision: "deny" }));

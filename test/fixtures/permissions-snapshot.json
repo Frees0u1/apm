@@ -384,8 +384,6 @@
             "Bash(gh run view:*)",
             "Bash(gh run list:*)",
             "Bash(gh repo view:*)",
-            "Bash(gh pr create:*)",
-            "Bash(gh pr edit:*)",
             "Bash(gh pr comment:*)",
             "Bash(gh issue comment:*)",
             "Bash(gh run rerun:*)",
@@ -513,8 +511,6 @@
             "Bash(gh run view:*)",
             "Bash(gh run list:*)",
             "Bash(gh repo view:*)",
-            "Bash(gh pr create:*)",
-            "Bash(gh pr edit:*)",
             "Bash(gh pr comment:*)",
             "Bash(gh issue comment:*)",
             "Bash(gh run rerun:*)",
@@ -622,8 +618,6 @@
             "Bash(gh run view:*)",
             "Bash(gh run list:*)",
             "Bash(gh repo view:*)",
-            "Bash(gh pr create:*)",
-            "Bash(gh pr edit:*)",
             "Bash(gh pr comment:*)",
             "Bash(gh issue comment:*)",
             "Bash(gh run rerun:*)",
@@ -890,7 +884,8 @@
           "deny": [
             "command(gh pr merge)",
             "command(node bin/apm-flow.mjs merge)",
-            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)"
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
+            "command(regex:.*gh (issue|pr) (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?[Bb][Ll][Oo][Cc][Kk][Ee][Dd](['\",].*| .*)?)"
           ]
         }
       }
@@ -929,7 +924,8 @@
           "deny": [
             "command(gh pr merge)",
             "command(node bin/apm-flow.mjs merge)",
-            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)"
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
+            "command(regex:.*gh (issue|pr) (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?[Bb][Ll][Oo][Cc][Kk][Ee][Dd](['\",].*| .*)?)"
           ]
         }
       }
@@ -968,7 +964,8 @@
           "deny": [
             "command(gh pr merge)",
             "command(node bin/apm-flow.mjs merge)",
-            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)"
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
+            "command(regex:.*gh (issue|pr) (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?[Bb][Ll][Oo][Cc][Kk][Ee][Dd](['\",].*| .*)?)"
           ]
         }
       }
@@ -1048,7 +1045,8 @@
           "deny": [
             "command(gh pr merge)",
             "command(node bin/apm-flow.mjs merge)",
-            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)"
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
+            "command(regex:.*gh (issue|pr) (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?[Bb][Ll][Oo][Cc][Kk][Ee][Dd](['\",].*| .*)?)"
           ]
         }
       }
@@ -1121,7 +1119,8 @@
           "deny": [
             "command(gh pr merge)",
             "command(node bin/apm-flow.mjs merge)",
-            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)"
+            "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
+            "command(regex:.*gh (issue|pr) (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?[Bb][Ll][Oo][Cc][Kk][Ee][Dd](['\",].*| .*)?)"
           ]
         }
       }
@@ -1557,8 +1556,6 @@
             "Bash(gh run view:*)",
             "Bash(gh run list:*)",
             "Bash(gh repo view:*)",
-            "Bash(gh pr create:*)",
-            "Bash(gh pr edit:*)",
             "Bash(gh pr comment:*)",
             "Bash(gh issue comment:*)",
             "Bash(gh run rerun:*)",
@@ -1686,8 +1683,6 @@
             "Bash(gh run view:*)",
             "Bash(gh run list:*)",
             "Bash(gh repo view:*)",
-            "Bash(gh pr create:*)",
-            "Bash(gh pr edit:*)",
             "Bash(gh pr comment:*)",
             "Bash(gh issue comment:*)",
             "Bash(gh run rerun:*)",
@@ -1795,8 +1790,6 @@
             "Bash(gh run view:*)",
             "Bash(gh run list:*)",
             "Bash(gh repo view:*)",
-            "Bash(gh pr create:*)",
-            "Bash(gh pr edit:*)",
             "Bash(gh pr comment:*)",
             "Bash(gh issue comment:*)",
             "Bash(gh run rerun:*)",
@@ -2185,7 +2178,8 @@
         "deny": [
           "command(gh pr merge)",
           "command(node bin/apm-flow.mjs merge)",
-          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)"
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
+          "command(regex:.*gh (issue|pr) (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?[Bb][Ll][Oo][Cc][Kk][Ee][Dd](['\",].*| .*)?)"
         ]
       },
       "apm-reviewer": {
@@ -2194,7 +2188,8 @@
         "deny": [
           "command(gh pr merge)",
           "command(node bin/apm-flow.mjs merge)",
-          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)"
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
+          "command(regex:.*gh (issue|pr) (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?[Bb][Ll][Oo][Cc][Kk][Ee][Dd](['\",].*| .*)?)"
         ]
       },
       "apm-verifier": {
@@ -2203,7 +2198,8 @@
         "deny": [
           "command(gh pr merge)",
           "command(node bin/apm-flow.mjs merge)",
-          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)"
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
+          "command(regex:.*gh (issue|pr) (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?[Bb][Ll][Oo][Cc][Kk][Ee][Dd](['\",].*| .*)?)"
         ]
       },
       "apm-implementer": {
@@ -2212,7 +2208,8 @@
         "deny": [
           "command(gh pr merge)",
           "command(node bin/apm-flow.mjs merge)",
-          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)"
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
+          "command(regex:.*gh (issue|pr) (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?[Bb][Ll][Oo][Cc][Kk][Ee][Dd](['\",].*| .*)?)"
         ]
       },
       "apm-setup": {
@@ -2221,7 +2218,8 @@
         "deny": [
           "command(gh pr merge)",
           "command(node bin/apm-flow.mjs merge)",
-          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)"
+          "command(regex:.*gh issue (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?([Rr][Ee][Aa][Dd][Yy]|[Bb][Aa][Cc][Kk][Ll][Oo][Gg])(['\",].*| .*)?)",
+          "command(regex:.*gh (issue|pr) (create|edit) .*(-l ?|--label[= ]|--add-label[= ])['\"]?([^ '\"]*,)?[Bb][Ll][Oo][Cc][Kk][Ee][Dd](['\",].*| .*)?)"
         ]
       },
       "apm-supervisor": {

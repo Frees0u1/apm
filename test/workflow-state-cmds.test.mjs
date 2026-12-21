@@ -42,6 +42,18 @@ test("a PR can be labeled Blocked", () => {
   assert.equal(prLabel(fake(["PendingReview"]), 87, "Blocked", { labels: [] }), "Blocked");
 });
 
+test("issueState and prLabel refuse Blocked for worker sessions without mutating labels (#1351)", () => {
+  const issue = fake(["Working", "Size:M"]);
+  assert.throws(() => issueState(issue, 70, "Blocked", { worker: true }), /needs-user/);
+  assert.equal(issue.json().labels.map((l) => l.name).join(), "Working,Size:M");
+  assert.equal(issueState(issue, 70, "PendingReview", { worker: true }), "Size:M, PendingReview");
+
+  const pr = fake(["Working"]);
+  assert.throws(() => prLabel(pr, 87, "Blocked", { labels: [] }, { worker: true }), /needs-user/);
+  assert.equal(pr.json().labels.map((l) => l.name).join(), "Working");
+  assert.equal(prLabel(pr, 87, "PendingReview", { labels: [] }, { worker: true }), "PendingReview");
+});
+
 test("labelsCheck and audit report an open PR still Blocked while its issue is not", () => {
   const labels = ["Ready", "Working", "PendingReview", "Blocked"].map((name) => ({ name, group: "state", color: "ededed", description: "" }));
   const config = { branchPrefix: "agent/issue-", issueTypes: [], nativeStatus: false, labels };

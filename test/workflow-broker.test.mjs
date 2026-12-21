@@ -1179,6 +1179,57 @@ test("Tier 0: no agent but the supervisor approves work by putting an issue in R
   assert.notEqual(asR("supervisor", "apm-flow issue-state 309 Ready").rule, "invariant:approve-work-maintainer-only");
 });
 
+test("broker: Tier 0 denies non-supervisor workers from setting Blocked and hints needs-user (#1351)", () => {
+  const asR = (role, command) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx });
+  for (const c of [
+    "apm-flow issue-state 1255 Blocked",
+    "apm-flow issue-state 1255 blocked",
+    "node bin/apm-flow.mjs issue-state 1255 Blocked",
+    "apm-flow pr-label 1343 Blocked",
+    "apm-flow pr-label 1343 blocked",
+    "node bin/apm-flow.mjs pr-label 1343 Blocked",
+    "gh issue create --title x --label Blocked",
+    "gh issue create --title x -lBlocked",
+    "gh issue create --title x --label=Size:M,Blocked",
+    "gh issue edit 1255 --add-label Blocked",
+    "gh issue edit 1255 --add-label=blocked",
+    "gh pr create --title x --label Blocked",
+    "gh pr create --title x -l Blocked",
+    "gh pr edit 1343 --add-label Blocked",
+    "gh api -X POST repos/o/r/issues/1255/labels -f 'labels[]=Blocked'",
+    "gh api -X PATCH repos/o/r/issues/1255 -f 'labels[]=blocked'",
+    "gh api -X POST repos/o/r/issues/1255/labels -f 'labels[][name]=Blocked'",
+    "gh api -X POST repos/o/r/issues/1255/labels --raw-field 'labels=[\"Size:M\",{\"name\":\"Blocked\"}]'",
+    "bash -c \"apm-flow issue-state 1255 Blocked\"",
+    "env FOO=1 gh pr edit 1343 --add-label Blocked",
+  ]) {
+    for (const role of ["implementer", "planner", "reviewer", "verifier", "setup"]) {
+      const res = asR(role, c);
+      assert.equal(res.decision, "deny", `${role}: ${c}`);
+      assert.equal(res.rule, "invariant:blocked-engine-only", `${role}: ${c}`);
+      assert.match(res.response.message, /needs-user/, `${role}: ${c}`);
+    }
+  }
+  // Removals, list filters, comment/title text, other states, and supervisor remain allowed by this invariant.
+  for (const c of [
+    "gh issue edit 1255 --remove-label Blocked",
+    "gh pr edit 1343 --remove-label Blocked",
+    "gh issue list --label Blocked",
+    "gh pr list --label Blocked",
+    "gh issue create --title 'Fix Blocked handling' --label Triage",
+    "gh pr create --title 'Fix Blocked handling' --body 'Avoid setting Blocked'",
+    "gh api -X POST repos/o/r/issues/1255/comments -f body='Blocked by upstream'",
+    "gh api -X PATCH repos/o/r/issues/1255 -f title='Blocked label bug'",
+    "apm-flow issue-state 1255 Working",
+    "apm-flow pr-label 1343 Working",
+  ]) {
+    assert.notEqual(asR("implementer", c).rule, "invariant:blocked-engine-only", c);
+  }
+  for (const c of ["apm-flow issue-state 1255 Blocked", "apm-flow pr-label 1343 Blocked", "gh issue edit 1255 --add-label Blocked"]) {
+    assert.notEqual(asR("supervisor", c).rule, "invariant:blocked-engine-only", c);
+  }
+});
+
 test("broker: npm pkg edits and a worktree-installed tool run through npx are local commands; anything that could download still asks (#298)", () => {
   const wt = "/h/.paseo/worktrees/x/agent-issue-1";
   const installed = new Set([`${wt}/node_modules/.bin/eslint`, `${wt}/node_modules/.bin/tsc`]);

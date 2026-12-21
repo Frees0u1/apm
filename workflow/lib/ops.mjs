@@ -255,7 +255,10 @@ export function promote(config, gh, n, prefix = "") {
 
 // Sets the PR's state, then its verdict label: every implementer and revise ends with this after a push, so a verdict
 // for an older head is cleared here. A failed verdict sync is named, never fatal: the state label is set.
-export function prLabel(gh, pr, want, config) {
+export function prLabel(gh, pr, want, config, { worker = false } = {}) {
+  if (worker && /^Blocked$/i.test(want)) {
+    throw new Error("Workers may not set Blocked on a PR; keep the current phase label and hand back a needs-user report instead. Labels left unchanged.");
+  }
   if (want !== "none" && !PR_STATES.includes(want)) throw new Error(`Use one of ${PR_STATES.join(", ")} or none`);
   gh.setState(pr, STATES, want === "none" ? null : want); // lifecycle: cli-pr-label
   let note = "";
@@ -283,7 +286,10 @@ export function engineBlockedNow(items) {
 
 // Claiming (`Working`) is refused while the work is held (`held`: the reason from the runtime store, or null) or a person
 // set Blocked on it (no `apm:engine-blocked` comment); the labels stay as they are.
-export function issueState(gh, issue, to, { held = null } = {}) {
+export function issueState(gh, issue, to, { held = null, worker = false } = {}) {
+  if (worker && /^Blocked$/i.test(to)) {
+    throw new Error("Workers may not set Blocked on an issue; keep the current phase label and hand back a needs-user report instead. Labels left unchanged.");
+  }
   if (!STATES.includes(to)) throw new Error(`Use one of ${STATES.join(", ")}`);
   if (to === "Working") {
     if (held) throw new Error(`#${issue} is held (${held}); the maintainer releases it (apm-flow work resume ${issue}, or hold release). Labels left unchanged.`);
