@@ -187,6 +187,30 @@ A detector reads a snapshot and emits delivery samples. [`scripts/eva/sample.mjs
 
 `serializeSample` writes canonical JSON with sorted keys. `parseSample` and `serializeSample` give a stable round trip.
 
+## ESLint suppression samples
+
+[`scripts/eva/eslint-suppressions.mjs`](../../scripts/eva/eslint-suppressions.mjs) reads `eslint-suppressions.json` at a pinned git revision and emits delivery samples. It exports `scanSuppressions` and `createCollector`. The module runs offline under the shared run budget. It never installs packages, runs `npm` or `npx`, or modifies tracked files.
+
+**Input.** The collector resolves `revision` to a full 40-character SHA. It reads `<sha>:eslint-suppressions.json` and each target file with `git cat-file` through `execFileSync` with argument arrays and no shell. Each target path must match `SAFE_PATH` and the canonical-path rule before git reads it. The collector checks each blob size with `git cat-file -s` against `maxFileBytes` before it reads the blob. An empty suppression file (`{}`) produces zero samples and zero failed checks.
+
+**Classes.** The collector lints each file in memory with the ESLint Node API (`new ESLint({ cwd, overrideConfigFile, fix: false, cache: false })` and `lintText`). It applies no suppressions and counts only messages whose `ruleId` matches the entry.
+
+- `active-violation`: the rule reports one or more messages.
+- `obsolete-suppression`: the rule reports zero messages.
+
+Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-suppressions"`. `input` is `{ kind: "eslint.suppressions", v: 1 }`. `target.symbol` encodes the rule ID reversibly (`/` becomes `:`, leading `@` becomes `$`). `evidence` holds a deterministic check ID hashed from the revision, path and rule. `observation.revision` equals the pinned SHA.
+
+**Failed checks.** Any other outcome becomes a failed check `{ check, path, rule, reason }` and produces no sample. A failed check holds no error text, no absolute path and no private text. Reason codes:
+
+- `stale-revision`: the revision does not resolve, or `eslint.config.mjs` or `eslint/**` in the checkout differs from the pinned revision. The collector lints no entry.
+- `rule-unavailable`: the rule is undefined, disabled or absent from the config for the file.
+- `file-missing`: the file is absent at the pinned revision.
+- `parse-error`: ESLint reports a fatal parse error for the file.
+- `too-large`: the blob exceeds `maxFileBytes`.
+- `bad-entry`: the entry has an unsafe path, an invalid shape, private content or an unencodable rule ID.
+
+**Isolation and budget.** Each entry costs one `take()`. Entries beyond `maxRecords` or after an abort count as `truncated`, so the collector finishes as `partial` instead of `ok`. The scan writes nothing to the worktree, the index, refs or `eslint-suppressions.json`.
+
 ## Quality metrics
 
 `apm-flow stats --quality` measures the inner loop from GitHub alone ([`workflow/lib/quality.mjs`](../lib/quality.mjs)), reading merged PRs in the window (`--since`, up to `--limit`) and regression issues. Without `--quality`, `stats` makes no GitHub calls.

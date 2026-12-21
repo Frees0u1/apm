@@ -95,6 +95,10 @@ A complete run replaces `.apm/eva/report.json` in one atomic rename. An incomple
 
 `scripts/eva/sample.mjs` defines the record that an Eva detector emits after it reads a snapshot. It exports `validateSample`, `parseSample`, `serializeSample`, `sampleId` and `SAMPLE_VERSION`. It is a library for later scripts and has no command. [Delivery sample](../workflow/spec/report.md#delivery-sample) gives the format, the identity rule and the compatibility rules. `test/eva-sample.test.mjs` tests the module.
 
+### ESLint suppression samples
+
+`scripts/eva/eslint-suppressions.mjs` reads `eslint-suppressions.json` at a pinned git revision and checks each entry with the repository ESLint config in isolation. It exports `scanSuppressions` and `createCollector` for `runCollectors`. It emits `active-violation` and `obsolete-suppression` samples in the shared format and records failed checks by reason code. It is offline, writes no tracked files and has no new command. [ESLint suppression samples](../workflow/spec/report.md#eslint-suppression-samples) gives the input, classes, reason codes and isolation rules. `test/eva-eslint-suppressions.test.mjs` tests the module with isolated git fixtures.
+
 ### Layout and CI
 
 Repository layout:
