@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, lanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
+  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, lanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -98,11 +98,13 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
   const { onRobot, onCrate, onShip } = p;
   const atEvent = p.replay.events[eventAt(p.replay.events, p.replay.at)];
   // A first frame (at or before the first event) and a backward scrub place
-  // Ship markers at the endpoint at once; forward replay animates the travel.
-  // The scrub and play handlers record the direction; play always runs forward.
+  // Ship belt crates at their target slots at once; forward replay and live
+  // merges animate the choreography. Play, Next, and Now clear backward.
   const [backward, setBackward] = useState(false);
-  const onScrub = useCallback((at: number) => { setBackward(at < p.replay.at); p.replay.onScrub(at); }, [p.replay]);
-  const onPlay = useCallback(() => { setBackward(false); p.replay.onPlay(); }, [p.replay]);
+  const onScrub = useCallback((at: number) => { setBackward(shipBackwardAfter(at < p.replay.at ? "scrub-back" : "scrub-forward")); p.replay.onScrub(at); }, [p.replay]);
+  const onPlay = useCallback(() => { setBackward(shipBackwardAfter("play")); p.replay.onPlay(); }, [p.replay]);
+  const onNext = useCallback(() => { setBackward(shipBackwardAfter("next")); p.replay.onNext(); }, [p.replay]);
+  const onNow = useCallback(() => { setBackward(shipBackwardAfter("now")); p.replay.onNow(); }, [p.replay]);
   const first = !live && eventAt(p.replay.events, p.replay.at) <= 0;
   const running = !!p.data?.engine.running && !p.loading;
   // The one ambient loop of the tab: the belts' slats run down while the engine runs, and stand still when it pauses.
@@ -120,7 +122,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
         <Text accessibilityRole="header" style={{ fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: "700", color: F.text }}>Agents</Text>
         <View style={{ flex: 1 }} />
         {live ? <ModeTag lamp={F.ok} label="Live" />
-          : <ModeTag lamp={F.hazard} label={`Replay · ${atEvent?.clock ?? "start"}`} onNow={p.replay.onNow} />}
+          : <ModeTag lamp={F.hazard} label={`Replay · ${atEvent?.clock ?? "start"}`} onNow={onNow} />}
         {p.onFull ? <IconButton icon={p.full ? "Minimize2" : "Maximize2"} label={p.full ? "Exit full screen" : "Full screen"} onPress={() => p.onFull?.(!p.full)} /> : null}
       </View>
       <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={live ? p.openAgent : undefined} onRobot={onRobot} loading={p.loading} error={!!p.error && !p.data} />
@@ -128,12 +130,12 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
           <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} first={first} backward={backward} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
+            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} first={first} backward={!live && backward} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
           </View>
           {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
       </ScrollView>
-      <ReplayBar {...p.replay} onScrub={onScrub} onPlay={onPlay} />
+      <ReplayBar {...p.replay} onScrub={onScrub} onPlay={onPlay} onNext={onNext} onNow={onNow} />
     </View>
   );
 }

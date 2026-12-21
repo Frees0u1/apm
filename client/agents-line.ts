@@ -229,6 +229,20 @@ export function shipAnimates(o: { first: boolean; backward: boolean; reduceMotio
   return !(o.first || o.backward || o.reduceMotion);
 }
 
+// Tracks whether the latest replay navigation moved backward. Any forward
+// navigation (scrub forward, Play, Next, or returning to live via Now) clears
+// the backward flag so subsequent ShipBelt choreography animates normally.
+export function shipBackwardAfter(action: "scrub-back" | "scrub-forward" | "play" | "next" | "now"): boolean {
+  return action === "scrub-back";
+}
+
+// Every ShipCrate settles to full visibility and full seal scale on every
+// frame, even when a fresh crate's entry animation was interrupted by a rapid
+// next frame before it finished.
+export function shipCrateSettleTargets(slotX: number): { x: number; opacity: number; sealScale: number } {
+  return { x: slotX, opacity: 1, sealScale: 1 };
+}
+
 // The bottom SHIP conveyor belt renders a windowed slice of the most recent
 // confirmed merges (newest first, left-to-right), with a trailing `+M earlier`
 // chip when more merges exist in history.

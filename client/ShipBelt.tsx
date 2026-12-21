@@ -5,7 +5,7 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Animated, Text, View } from "react-native";
 import {
-  FACTORY, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSize, shipLabel, shipSlotX,
+  FACTORY, SHIP_OVERFLOW_W, shipAnimates, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX,
   type Geometry, type ShipItem,
 } from "./agents-line";
 import { MONO, Press, TABULAR, useUi } from "./kit";
@@ -98,19 +98,18 @@ function ShipCrate({
   const sealScale = useAnimatedValue(isFresh && !landAtOnce && !noScale ? 0.4 : 1);
 
   useEffect(() => {
+    const target = shipCrateSettleTargets(slotX);
     if (landAtOnce) {
-      x.setValue(slotX);
-      opacity.setValue(1);
-      sealScale.setValue(1);
+      x.setValue(target.x);
+      opacity.setValue(target.opacity);
+      sealScale.setValue(target.sealScale);
       return;
     }
     const run = () => {
-      springTo(x, slotX, "glide");
-      if (isFresh) {
-        springTo(opacity, 1, "glide");
-        if (noScale) sealScale.setValue(1);
-        else springTo(sealScale, 1, "pop");
-      }
+      springTo(x, target.x, "glide");
+      springTo(opacity, target.opacity, "glide");
+      if (noScale) sealScale.setValue(target.sealScale);
+      else springTo(sealScale, target.sealScale, "pop");
     };
     const timer = hasFresh ? setTimeout(run, SHIP_ENTER_DELAY_MS) : null;
     if (!timer) run();
@@ -120,7 +119,7 @@ function ShipCrate({
       opacity.stopAnimation();
       sealScale.stopAnimation();
     };
-  }, [slotX, isFresh, hasFresh, landAtOnce, noScale, x, opacity, sealScale]);
+  }, [slotX, hasFresh, landAtOnce, noScale, x, opacity, sealScale]);
 
   const box = (
     <View
