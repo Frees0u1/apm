@@ -66,6 +66,14 @@ Choose one option for existing GitHub labels:
 
 Run `apm-flow labels sync --dry-run` first to preview all creates, renames, and updates.
 
+## New request labels
+
+The board checks labels from a New request before it writes to GitHub. The check is `checkLabels` in `shared/request.ts`. The check reads each group from the catalog entry. It does not read a group from the label name.
+
+The board refuses an answer with two labels from a single-value group. The `priority` group is single-value. A first draft fails with a reason that names the conflict. A revision keeps the previous draft. A follow-up edit makes no PATCH request and adds a "Not applied" note.
+
+At confirm, the board checks the stored labels against the current catalog again. It removes labels that left the catalog. It keeps valid labels. If the check removed a label or found a conflict, the board files nothing. It stores the revised labels and returns the draft to preview with a note. A second confirm files the revised labels.
+
 ## Issue types
 
 When the repository uses GitHub native issue types, every issue (open and closed) must have one. List valid types under `issueTypes` in `.github/apm.example.yml`. `apm-flow labels check` enforces this rule (in this repository, CI runs it on `main`, daily, and on demand — not on pull requests, because issue state is not PR code).
