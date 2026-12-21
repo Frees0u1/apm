@@ -17,7 +17,7 @@ import { reask, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
 import { planItem } from "./plan-helper.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
-import { experimentVersion, handoverAssignment, layoutAssignment } from "../workflow/lib/handover-experiment.mjs";
+import { experimentVersion, handoverAssignment, layoutAssignment, PREFLIGHT_LINES } from "../workflow/lib/handover-experiment.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -233,6 +233,12 @@ test("skillPreflight is a boolean that defaults to false", () => {
   assert.match(withKey("handoverPreflight: false\nskillPreflight: true").errors.join("\n"), /skillPreflight: has no effect without handoverPreflight/);
   assert.equal(withKey("handoverPreflight: true\nskillPreflight: true").config.skillPreflight, true);
   assert.match(withKey("skillPreflight: maybe").errors.join("\n"), /skillPreflight: use true or false/);
+  // When selfReview is disabled and skillPreflight is enabled, the skills preflight line refers to handover details, not Self-review.
+  const skillsOff = PREFLIGHT_LINES(false, { skills: true, selfReview: false }).join("\n");
+  assert.match(skillsOff, /in your handover details/);
+  assert.doesNotMatch(skillsOff, /Self-review/);
+  const skillsOn = PREFLIGHT_LINES(false, { skills: true, selfReview: true }).join("\n");
+  assert.match(skillsOn, /in the latest Self-review entry/);
 });
 
 test("skillPreflight on adds the skill pre-check to the preflight arm only and moves the hashes", () => {

@@ -18,7 +18,9 @@ export const PREFLIGHT_LINES = (reviewerFindings, { skills = false, selfReview =
     ? "- Match the PR's full head SHA to your handover report. Check the latest Self-review entry covers the range from the previous handover, or the whole PR on the first handover, and quotes the actual Must fix, Should fix and Nit verdict."
     : "- Match the PR's full head SHA to your handover report.",
   "- Check the required local check commands, results and tested commit SHAs in the PR body against the final handover head. Fix missing or stale evidence before handing over.",
-  ...(skills ? ["- Run `apm-flow skills check <pr>` and state its required, loaded and missing result in the latest Self-review entry. Load a missing skill and redo the affected work in this turn, or give the reason it could not load."] : []),
+  ...(skills ? [selfReview
+    ? "- Run `apm-flow skills check <pr>` and state its required, loaded and missing result in the latest Self-review entry. Load a missing skill and redo the affected work in this turn, or give the reason it could not load."
+    : "- Run `apm-flow skills check <pr>` and state its required, loaded and missing result in your handover details. Load a missing skill and redo the affected work in this turn, or give the reason it could not load."] : []),
   "- If a preflight check cannot run, briefly describe the failure in your handover details and follow the usual handover rules. The verifier still makes the verdict.",
 ];
 
