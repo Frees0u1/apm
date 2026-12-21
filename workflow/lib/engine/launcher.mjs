@@ -138,7 +138,7 @@ function taskLines(job, config) {
         `You are in this issue's worktree${branch ? ` on branch ${job.heldBranch ?? branch}` : ""}. Do not switch the branch of the primary checkout.`,
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
         ...skillLines(job.skillHints, phase === "implement" || job.skillHints?.isDesign),
-        ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? PREFLIGHT_LINES(reviewerFindings, { skills: config.skillPreflight === true }) : []),
+        ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? PREFLIGHT_LINES(reviewerFindings, { skills: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true }) : []),
       ];
     }
     case "verifier": {
@@ -149,7 +149,7 @@ function taskLines(job, config) {
         expected
           ? `Verify ${target(job)} at expected commit \`${expected}\`. The engine prepared this detached checkout for you. Stay read-only: do not fetch, switch commits, or write files. Check \`git rev-parse HEAD\` against \`${expected}\` and the live PR head from \`gh pr view ${job.pr} --json headRefOid\`; if either disagrees, stop and return a \`failed\` report naming the head mismatch.`
           : `Verify ${target(job)}. The engine prepared this detached checkout for you. Stay read-only: do not fetch, switch commits, or write files. Check \`git rev-parse HEAD\` against the live PR head from \`gh pr view ${job.pr} --json headRefOid\`; if they disagree, stop and return a \`failed\` report naming the head mismatch.`,
-        ...verifyFacts(job.verify),
+        ...verifyFacts(job.verify, config),
       ];
     }
     case "planner":
@@ -189,13 +189,17 @@ function skillLines(hints, wanted) {
 
 // The engine's facts for the verifier's process checks: the handover range the latest self-review must cover and the
 // reviewers planned for the PR against those that returned.
-function verifyFacts(v) {
+function verifyFacts(v, config = {}) {
   if (!v) return [];
   const lines = ["", "Engine facts for the process checks:"];
   const { current, previous } = v.range ?? {};
-  lines.push(current
-    ? `- Handover head ${current}; ${previous ? `the latest self-review covers ${previous}..${current}` : "this is the first handover, so the self-review covers the whole change"}.`
-    : "- No handover head is recorded; take the range from the PR body's latest self-review entry and check it starts at the previous handover.");
+  if (config.selfReview?.enabled === true) {
+    lines.push(current
+      ? `- Handover head ${current}; ${previous ? `the latest self-review covers ${previous}..${current}` : "this is the first handover, so the self-review covers the whole change"}.`
+      : "- No handover head is recorded; take the range from the PR body's latest self-review entry and check it starts at the previous handover.");
+  } else {
+    lines.push("- Self-review is disabled (`selfReview.enabled: false`); do not require a Self-review entry or a `ponytail-review` skill trace.");
+  }
   const r = v.reviews;
   if (!r || !r.planned) lines.push("- The plan asks for no independent reviewer.");
   else lines.push(`- Reviewers: ${r.returned}/${r.planned} returned${r.skipped ? `, ${r.skipped} skipped by a maintainer approval` : ""}${r.missing ? `, ${r.missing} never reported` : ""}; they reviewed ${r.head}. Every finding they posted must be fixed by a commit or rejected with factual evidence.`);
@@ -390,7 +394,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo) };
       }
       // The implementer's worktree workspace joins the repository's agents project too, like every other role's.
-      common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, skillPreflight: config.skillPreflight === true, ...promptHashes(config, { handoverPreflight: run?.handoverExperiment?.arm === "preflight", stablePromptPrefix: run?.promptLayoutExperiment?.arm === "stable-prefix" }) });
+      common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, skillPreflight: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true, ...promptHashes(config, { handoverPreflight: run?.handoverExperiment?.arm === "preflight", stablePromptPrefix: run?.promptLayoutExperiment?.arm === "stable-prefix" }) });
       return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, project: agentProject(dir, snap?.repo ?? run.repo), ...(wt.blocked ? { blocked: wt.blocked } : {}) };
     },
     // A new agent is about to start in `built`'s existing worktree: reads what the folder holds (or takes `stored`, the

@@ -1098,7 +1098,7 @@ test("live panel parity: the shared feed and the sidebar keep their counts on th
   });
   const live = panel({
     live: true, runs: liveRows, runsTotal: liveRows.length, runsMore: 0, runsCursor: null,
-    day: { opened: [NOW - 1000], merged: [] }, queue: 1, queued,
+    day: { opened: [NOW - 1000], merged: [NOW - 2000] }, queue: 1, queued,
     promotions: [], relays: [], attention: 1,
   });
   assert.equal(livePanelSchema.parse({ ...live, live: true }).live, true);
@@ -1123,11 +1123,9 @@ test("live panel parity: the shared feed and the sidebar keep their counts on th
   assert.deepEqual(liveRuns.queued, fullRuns.queued, "queued jobs stay equal");
   const fullSide = sidebarOf([{ repo: "acme/widgets", read: { checkout: "/x", panel: full, error: null }, host }], DAY);
   const liveSide = sidebarOf([{ repo: "acme/widgets", read: { checkout: "/x", panel: live, error: null }, host }], DAY);
-  assert.deepEqual([liveSide.engine, liveSide.decisions, liveSide.toApprove, liveSide.running, liveSide.todayOpened],
-    [fullSide.engine, fullSide.decisions, fullSide.toApprove, fullSide.running, fullSide.todayOpened],
-    "the sidebar keeps engine, decisions, toApprove, running and opened-today");
-  assert.deepEqual([liveSide.todayMerged], [0],
-    "the live read leaves merged-today empty, as the docs state");
+  assert.deepEqual([liveSide.engine, liveSide.decisions, liveSide.toApprove, liveSide.running, liveSide.todayOpened, liveSide.todayMerged],
+    [fullSide.engine, fullSide.decisions, fullSide.toApprove, fullSide.running, fullSide.todayOpened, fullSide.todayMerged],
+    "the sidebar keeps engine, decisions, toApprove, running, opened-today and merged-today");
 });
 
 test("panel from an older engine: only overseer and overseerMode still read as the supervisor and its mode", () => {

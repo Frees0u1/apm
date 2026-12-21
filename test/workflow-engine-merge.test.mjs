@@ -13,7 +13,7 @@ import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
 import { fill } from "../workflow/lib/engine/queue.mjs";
 import { decide, markApplied, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
-import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges, retryMerge, SYNC_ATTEMPTS } from "../workflow/lib/engine/merge.mjs";
+import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges, recordMerged, retryMerge, SYNC_ATTEMPTS } from "../workflow/lib/engine/merge.mjs";
 import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, queueView, readMergeQueue, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
@@ -1676,4 +1676,21 @@ test("merge gate: a legacy headless question with an open card still holds; a ca
   decide(engine.state, card.id, "drop", { by: "alice", maintainers: ["alice"], now: Date.parse("2026-12-06T09:40:00Z") });
   const dropped = [askReport(H, "r5")];
   assert.deepEqual(pendingReviewJobs(engine, snapOf([prOf({ comments: dropped, reviewItems: [] })]), []), []);
+});
+
+test("merge queue (#1342): recordMergeQueue and recordMerged maintain 26 h dayMerged without duplicates", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const now = Date.parse("2026-12-06T12:00:00Z");
+  const old = now - 27 * 3600_000;
+  const recent = now - 3600_000;
+  engine.now = () => now;
+  engine.state.events.append({ kind: "merged", pr: 1, issue: 10, base: "main", sha: "1".repeat(40), files: [] }, old);
+  engine.state.events.append({ kind: "merged", pr: 2, issue: 11, base: "main", sha: "2".repeat(40), files: [] }, recent);
+  const q = recordMergeQueue(engine, snapOf([]), { now });
+  assert.deepEqual(q.dayMerged, [recent], "recordMergeQueue keeps only merged timestamps within LOCAL_DAY_MS");
+  assert.deepEqual(readMergeQueue(engine.state).dayMerged, [recent]);
+  assert.equal(recordMerged(engine, { pr: 3, issue: 12, facts: { sha: "3".repeat(40), base: "main", title: "x", files: [] } }), true);
+  assert.deepEqual(readMergeQueue(engine.state).dayMerged, [recent, now], "recordMerged appends now");
+  assert.equal(recordMerged(engine, { pr: 3, issue: 12, facts: { sha: "3".repeat(40), base: "main", title: "x", files: [] } }), false);
+  assert.deepEqual(readMergeQueue(engine.state).dayMerged, [recent, now], "deduplicated (pr, sha) is not added twice");
 });

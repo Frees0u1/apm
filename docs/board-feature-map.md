@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-104 views, 309 sites.
+104 views, 310 sites.
 
 ## Board
 
@@ -344,6 +344,7 @@ Component `RequestRowCard` in `client/Requests.tsx`.
 | Request row › Preview draft | control |
 | Request row › Change | control |
 | Request row › Close | control |
+| Request row › Set type | control |
 | Request row › Open (×2) | control |
 | Request row › Edit | control |
 | Request row › Retry | control |
