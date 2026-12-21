@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  aboutView, acceptDesign, agentStats, docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  aboutView, acceptDesign, agentStats, docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, lineEvents, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
+  profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, lineEvents, mergeQueueGet, runGet, runHandoff, runRetry, runsFeed, runsPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -213,6 +213,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
   server.handle(runGet, ({ repo, run }) => apm.run(repo, run));
   server.handle(runsPage, ({ repo, before }) => apm.runsPage(repo, before));
+  server.handle(mergeQueueGet, ({ repo }) => apm.mergeQueue(repo));
   server.handle(lineChanged, ({ repo }, { push, signal }) => {
     void apm.watchLine(repo, push, signal).catch((e) => console.warn(`apm line ${repo}: ${(e as Error).message}`));
   });
@@ -360,10 +361,11 @@ export default function contribute(server: PluginServerContext) {
     engines.nudge(repo, { refreshGithub: true });
     return res;
   });
-  server.handle(boardPrs, async () => {
-    const { items, errors, supervisors } = await board.listPrs();
-    return { prs: items, errors, supervisors };
+  server.handle(boardPrs, async ({ fresh }) => {
+    const { items, errors, supervisors, repos } = await board.listPrs(fresh);
+    return { prs: items, repos, errors, supervisors };
   });
+  server.handle(boardPrPreview, ({ repo }) => board.prPreview(repo));
   server.handle(approvePr, async ({ repo, number, headSha }) => {
     await board.approvePr(repo, number, headSha);
     return { ok: true as const };

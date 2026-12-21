@@ -16,15 +16,17 @@ import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { useHandBack } from "./HandBack";
 import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { PrAgents, usePrAgents } from "./Stats";
-import { age, approvalConfirmation, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
+import { age, approvalConfirmation, canRetryAct, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
-import { MergeQueuePanel } from "./MergeQueuePanel";
+import { MERGE_QUEUE_KEY, MergeQueuePanel } from "./MergeQueuePanel";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { progressDetail, progressParts } from "../shared/progress";
 import { stateFamily } from "./tint";
 import { optical, radius, space, type } from "./tokens";
 import { usePrs, FocusPrContext, ReposContext, OpenNeedsContext, HighlightContext } from "./board-context";
 import { NO_PRS, NO_SUPERVISORS, Multiline } from "./TaskBoard";
+import { PREVIEW_MAX_AGE_MS, prsView, type PreviewRead } from "./repo-scope";
+import { listHeld } from "./login";
 import { useTone, ToneScope, refOf, ManualBadge } from "./Board";
 
 /* ---------- For you: a list in sections, one row per PR, and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
@@ -35,11 +37,28 @@ const canActOn = (pr: Pr) => pr.column === "review" && (pr.draft || !pr.mine || 
 // Wide rows: the grid the header and every row share. Compact rows drop Agent and Updated.
 const COL = { agent: 168, checks: 112, verdict: 96, updated: 52, action: 96 } as const;
 
-export function ReviewBoard({ q, openAgent, onOpenProfile }: { q: ReturnType<typeof usePrs>; openAgent?: (agentId: string) => void; onOpenProfile(repo: string): void }) {
-  const pull = useUserRefresh(() => q.refetch());
+export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent, onOpenProfile }: {
+  q: ReturnType<typeof usePrs>; repo: string; preview: PreviewRead | undefined; loginFailed: boolean; retrying: boolean;
+  openAgent?: (agentId: string) => void; onOpenProfile(repo: string): void;
+}) {
+  const queryClient = useQueryClient();
+  const pull = useUserRefresh(() => Promise.all([q.refetch(), queryClient.invalidateQueries({ queryKey: MERGE_QUEUE_KEY })]));
   const { c, compact, reduceMotion } = useUi();
   const engines = useContext(RepoEnginesContext);
-  const listedPrs = q.data?.prs ?? NO_PRS;
+  // The full list drives every action. While a read failed or has not answered, the local preview stands in for it as
+  // plain links; its rows open GitHub only, so no review sheet or action comes from it.
+  // The preview expires at the snapshot limit even when no read comes in: a timer renders the screen again then.
+  const [now, setNow] = useState(() => Date.now());
+  const previewAt = preview?.preview ? Date.parse(preview.preview.at) : null;
+  useEffect(() => {
+    if (previewAt === null) return;
+    const left = previewAt + PREVIEW_MAX_AGE_MS - Date.now();
+    if (left <= 0) return;
+    const t = setTimeout(() => setNow(Date.now()), left + 1000);
+    return () => clearTimeout(t);
+  }, [previewAt]);
+  const view = prsView({ data: q.data, failed: listHeld({ listError: !!q.error, loginHeld: loginFailed, retrying }), loading: q.isLoading, repo, preview, now });
+  const listedPrs = view.kind === "full" ? q.data?.prs ?? NO_PRS : NO_PRS;
   const prs = useMemo(() => reviewsWhileVerifying(listedPrs, engines), [listedPrs, engines]);
   const { focus: focusPr, consume } = useContext(FocusPrContext);
   const [sel, setSel] = useState<{ key: string; snapshot: Pr } | null>(null);
@@ -70,8 +89,9 @@ export function ReviewBoard({ q, openAgent, onOpenProfile }: { q: ReturnType<typ
   }, [needs.nonce, reduceMotion]);
   const pad = compact ? space[3] : space[4];
   let body: ReactNode;
-  if (q.isLoading) body = <View style={{ padding: pad, gap: space[2] }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
-  else if (!q.data) body = null;
+  if (view.kind === "preview") body = <PrPreviewList preview={view.preview} />;
+  else if (view.kind === "loading") body = <View style={{ padding: pad, gap: space[2] }}><Skeleton /><Skeleton h={56} /><Skeleton h={56} /></View>;
+  else if (view.kind === "none") body = null;
   else if (!sections.length) {
     body = <Empty title="No pull requests" />;
   } else {
@@ -83,21 +103,43 @@ export function ReviewBoard({ q, openAgent, onOpenProfile }: { q: ReturnType<typ
     );
   }
   const errors = q.data?.errors ?? [];
+  const retry = () => void q.retry();
   return (
     <AgentsProvider items={prs} supervisors={q.data?.supervisors ?? NO_SUPERVISORS} openAgent={openAgent}>
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[6], gap: space[1] }}
         refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
-        {q.error ? <LoadError what="pull requests" error={q.error} onRetry={() => void q.refetch()} /> : null}
-        {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}`} detail={e.message} onRetry={() => void q.refetch()} />)}
+        {q.error ? <LoadError what="pull requests" error={q.error} onRetry={retry} />
+          : loginFailed ? <Banner text="Couldn't confirm your GitHub login" onRetry={retry} /> : null}
+        {errors.map((e) => <Banner key={e.repo} text={`Couldn't load pull requests from ${e.repo}`} detail={e.message} onRetry={retry} />)}
         <View onLayout={(e) => { needsY.current = e.nativeEvent.layout.y; }}>
           <NeedsYou sources={sources} openAgent={openAgent} canOpenReview={(repo, n) => !!prOf(repo, n)} onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }} />
         </View>
         {body}
-        {sources[0] ? <MergeQueuePanel repo={sources[0].repo} inbox={sources[0].inbox} error={sources[0].error} /> : null}
+        {sources[0] ? <MergeQueuePanel repo={sources[0].repo} /> : null}
         {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
     </AgentsProvider>
+  );
+}
+
+// The local preview: the engine's snapshot of the open PRs as GitHub links, with the time it was taken.
+function PrPreviewList({ preview }: { preview: NonNullable<PreviewRead["preview"]> }) {
+  const { c } = useUi();
+  return (
+    <View accessibilityLabel="Pull requests from the local snapshot" style={{ gap: space[1] }}>
+      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, marginTop: space[3], paddingHorizontal: space[3] }}>
+        Local snapshot from {age(preview.at)} ago. Links open GitHub.
+      </Text>
+      {preview.prs.length ? preview.prs.map((p) => (
+        <Press key={p.number} accessibilityRole="link" accessibilityLabel={`Open PR #${p.number} on GitHub: ${p.title}`} onPress={() => open(p.url)}
+          style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space[3], borderBottomWidth: 1, borderColor: c.border }}>
+          <Text numberOfLines={2} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: type.title.fontWeight, color: c.foreground }}>
+            <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{p.number}  </Text>{p.title}
+          </Text>
+        </Press>
+      )) : <Empty title="No open pull requests in the snapshot" />}
+    </View>
   );
 }
 
@@ -357,7 +399,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // and retrying never need a scroll.
   const footer = (
     <>
-      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={stale ? undefined : () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); }} /> : null}
+      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={canRetryAct(!!stale, listed) ? () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); } : undefined} /> : null}
       {sent ? <Text accessibilityLabel="Sent message" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
       {boxOpen ? <Multiline label="Message" hideLabel autoFocus initial={text} onChange={setText} /> : null}
       {notice.mounted && confirm.warning ? (

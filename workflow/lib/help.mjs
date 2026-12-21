@@ -244,7 +244,10 @@ Work
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
   engine panel                              the board's status panel as JSON: health, supervisor, preflight, profile,
                                             runtime, what waits on the maintainer, runs, capacity, providers
-  engine run <id> [--json]                  one run and its events
+  engine merge-queue [--json]               the Merge Queue from the local record and merged events alone (no GitHub,
+                                            no run registry): the queue view that status and the panel carry; JSON
+                                            null without a record
+  engine run <id> [--json]                one run and its events
   engine line --brief --issue <n>           the life of one item as one ordered JSON list: its runs with their waits,
                                             the events between runs, the round of each entry and the time per role
   engine cancel <run> | retry <run> [--by <login>]

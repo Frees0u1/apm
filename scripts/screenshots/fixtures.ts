@@ -70,8 +70,11 @@ function statsFixture() {
 
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
 // login (the gh login read never answers, the board reads do), login-slow (it answers after LOGIN_DELAY_MS), quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
+// prs-slow (only the PR list answers after LOGIN_DELAY_MS), prs-error (the PR list and the login fail; the local PR preview answers in every scenario),
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both),
-// gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings).
+// gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings),
+// repos also gives the second repository its own queue (the first answers late: isolation on a switch),
+// queue-held (the engine feeds never answer, the Merge queue still shows), queue-error (its first read fails; Retry recovers), queue-empty (no record: no section).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
 const top3 = scenario === "providers-top3" || scenario === "providers-top3-paused-pool";
 const noProfile = scenario === "providers-no-profile";
@@ -233,7 +236,7 @@ const providers = [
     { id: "five_hour", name: "Session", usedPercent: 22, resetsAt: ago(-180 * minute), pool: null, blocked: false, history: samples([22]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
 ];
-const inbox = inboxSchema.parse(scenario === "quiet" ? {
+const inbox = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("prs-") ? {
   repo: REPO, permissions: [], error: null, decisions: [], noVerdict: [], toApprove: [], mergeQueue: null,
 } : {
   repo: REPO,
@@ -439,6 +442,14 @@ out["apm.line.brief"] = lineBriefSchema.parse({
   durations: { rounds: [], maintainerWait: { totalMs: 15 * minute, spans: [{ why: "pass", from: bt(175), to: bt(190), ms: 15 * minute }] } },
   range: { from: "2026-12-10", to: "2026-12-18" }, truncated: false,
 });
+// The local PR preview (the method name is a string, so a --ref run builds against a base without it).
+out["apm.prs.preview"] = {
+  repo: REPO,
+  preview: { at: new Date(Date.now() - 4 * 60_000).toISOString(), prs: [
+    { number: 51, title: "Board: keep the card moved after Approve", url: `https://github.com/${REPO}/pull/51` },
+    { number: 52, title: "Design: Reviews board layout", url: `https://github.com/${REPO}/pull/52` },
+  ] },
+};
 out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: null, lastDelivery: Date.now() - 20_000, lastRejected: null, repos: [{ repo: REPO, lastDelivery: Date.now() - 20_000, lastEvent: "pull_request" }], recent: [] };
 
 // A Docs file reads as a short document with a heading, a list, a table and code, whatever its path.
@@ -449,7 +460,19 @@ const docText = (path: string) => [
   "```", "npm run screenshots -- --views docs", "```",
 ].join("\n");
 
+// The Merge queue's own local read (`apm.merge-queue.get`; a string name so a `--ref` run still builds against a base without it).
+// queue-held: the full panel never answers, the queue still shows. queue-error: the first read fails, Retry recovers.
+out["apm.merge-queue.get"] = { mergeQueue: scenario === "queue-empty" ? null : mergeQueue };
+let queueReads = 0;
+
 export const fixtureFor = (method: string, input?: unknown): unknown => {
+  if (method === "apm.merge-queue.get" && scenario === "queue-error" && queueReads++ === 0) throw new Error("engine merge-queue exited 1");
+  // repos: each repository has its own queue, and the first one answers late, so a switch made before it answers must
+  // never show its rows under the second repository.
+  if (method === "apm.merge-queue.get" && scenario === "repos") {
+    if ((input as { repo?: string } | undefined)?.repo === REPO2) return { mergeQueue: { ...mergeQueue, prs: [entry(91, "next", "every gate passes; merges when its turn comes", { position: 1, enqueuedAt: ago(minute) })], holds: [], merged: [] } };
+    return new Promise((resolve) => setTimeout(() => resolve(out[method]), 1200));
+  }
   // Docs states: no checkout on this host, and a checkout with no tracked Markdown file.
   if (method === "apm.docs.list" && scenario === "docs-nocheckout") return { status: "no-checkout" };
   if (method === "apm.docs.list" && scenario === "docs-empty") return { status: "ok", files: [] };
@@ -459,6 +482,8 @@ export const fixtureFor = (method: string, input?: unknown): unknown => {
   if (scenario === "error" && board(method)) throw new Error("GitHub returned 502");
   if (scenario === "empty" && method === boardIssues.name) return { ...(out[method] as object), issues: [] };
   if (scenario === "empty" && method === boardPrs.name) return { ...(out[method] as object), prs: [] };
+  if (scenario === "prs-slow" && method === boardPrs.name) return new Promise((resolve) => setTimeout(() => resolve(out[method]), LOGIN_DELAY_MS));
+  if (scenario === "prs-error" && (method === boardPrs.name || method === whoami.name)) throw new Error("GitHub returned 502");
   if (scenario === "login" && method === whoami.name) return new Promise(() => {});
   if (scenario === "login-slow" && method === whoami.name) return new Promise((resolve) => setTimeout(() => resolve(out[method]), LOGIN_DELAY_MS));
   if (scenario === "signedout" && method === whoami.name) return { user: null, error: null };
@@ -473,7 +498,7 @@ export const fixtureFor = (method: string, input?: unknown): unknown => {
   return out[method];
 };
 // What a subscription pushes once on subscribing; undefined for the ones the screenshots leave quiet.
-export const eventFor = (name: string): unknown => apmEvents[name];
+export const eventFor = (name: string): unknown => (scenario === "queue-held" && ["apm.inbox", "apm.engine.status", "apm.runs", "apm.runtime"].includes(name) ? undefined : apmEvents[name]);
 
 // Calls that change what the board shows. A moved card stays in its new state and answering a decision drops it from the inbox,
 // so a frame sequence of the interaction shows the real result. Method names are strings, not imports, so --ref runs still build

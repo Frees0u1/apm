@@ -33,6 +33,7 @@ const SINGLE_FILES = {
   "merge-lock": "merge-lock.json",
   "merge-queue": "merge-queue.json",
   "dispatch-order": "dispatch-order.json",
+  "card-facts": "card-facts.json",
   version: "state.json",
   "repo-base": "repo-base.json",
   "decision-seq": "decision-seq.json",
@@ -286,6 +287,19 @@ export function readOnlyState(dir) {
       return { from: days[0] ?? null, to: new Date().toISOString().slice(0, 10) };
     },
   };
+}
+
+// The events as they lie, legacy logs included, with every field: nothing is folded or migrated. (The activity projection of
+// readOnlyState keeps only the line's fields, so it has no `sha` of a `merged` event.) Refuses a newer layout.
+export function readOnlyEvents(dir, filter = {}) {
+  assertStateVersion(dir, { maxVersion: STATE_VERSION });
+  return readEvents(dir, filter, { migrate: false });
+}
+
+// One small JSON document by name (SINGLE_FILES), read as it lies: null when absent. Writes nothing; refuses a newer layout.
+export function readOnlyDoc(dir, name) {
+  assertStateVersion(dir, { maxVersion: STATE_VERSION });
+  return readJson(path.join(dir, SINGLE_FILES[name]), null);
 }
 
 // Stats uses projection run facts and reads events as they would appear after migration.
