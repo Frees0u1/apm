@@ -292,6 +292,13 @@ test("doctor: versions and skill drift evaluation", () => {
   assert.ok(ok.ok);
   const drift = evaluateSkills("claude", [{ scope: "user", units: [u("0.1.0"), u("0.1.0")] }, { scope: "project", units: [u(null), u(null)] }], "0.2.0", true);
   assert.ok(!drift.ok && drift.fix === "apm-flow skills update --provider claude --scope user");
+  const quiet = { until: "2026-12-21T14:00:00.000Z", reason: "upgrade" };
+  const driftQuiet = evaluateSkills("claude", [{ scope: "user", units: [u("0.1.0"), u("0.1.0")] }, { scope: "project", units: [u(null), u(null)] }], "0.2.0", true, null, null, quiet);
+  assert.equal(driftQuiet.ok, false);
+  assert.equal(driftQuiet.level, "error");
+  assert.match(driftQuiet.detail, /^hot update in progress \(engine quiesced until 2026-12-21T14:00:00\.000Z: upgrade\); 2 installed unit\(s\) built for 0\.1\.0, CLI is 0\.2\.0$/);
+  assert.match(driftQuiet.fix, /wait for the hot update to finish/);
+  assert.match(driftQuiet.fix, /apm-flow doctor --offline/);
   // Same base, different builds (a git checkout CLI at 0.2.0 and a CI tarball CLI at 0.2.0-ci.NNN): no drift either way.
   const ciStamp = evaluateSkills("claude", [{ scope: "user", units: [u("0.2.0-ci.5.gabcdef1"), u("0.2.0-ci.5.gabcdef1")] }, { scope: "project", units: [u(null), u(null)] }], "0.2.0", true);
   assert.ok(ciStamp.ok);

@@ -141,7 +141,7 @@ export function engineCheck(dir, now = Date.now()) {
   return check("engine", false, `engine.json is stale: last tick ${h.lastTick} on ${h.host}${h.error ? ` (${h.error})` : ""}; Paseo does not restart a crashed plugin`, "paseo plugin reload apm", "error", "paseo plugin reload apm");
 }
 
-const hotUpdateNote = (q) => `hot update in progress (engine quiesced until ${q.until}${q.reason ? `: ${q.reason}` : ""})`;
+export const hotUpdateNote = (q) => `hot update in progress (engine quiesced until ${q.until}${q.reason ? `: ${q.reason}` : ""})`;
 
 // `quiet`: the active quiesce marker, if any. During a hot update the new CLI runs next to the old engine for a while:
 // that is a warning, not an error, so a handover can go on. A running engine of another build but the same kit

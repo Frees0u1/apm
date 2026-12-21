@@ -89,6 +89,51 @@ test("runDoctor includes the checks results, using the injected probe", () => {
   assert.equal(byId(none, "checks.ci")?.ok, false);
 });
 
+test("runDoctor threads active and expired quiesce markers into skills drift checks (#1341)", () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doctor-quiesce-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doctor-quiesce-state-"));
+  const skillsDir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doctor-quiesce-skills-"));
+  try {
+    spawnSync("git", ["init", "-q"], { cwd: repo });
+    spawnSync("git", ["remote", "add", "origin", "https://github.com/octo/repo.git"], { cwd: repo });
+    fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+    const base = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
+    fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), base);
+    useLocalProfile(repo, {
+      text: `dispatch:\n  provider: claude\nproviders:\n  claude:\n    skillsDir:\n      user: ${skillsDir}\n      project: .claude/skills\n`,
+    });
+    const skillPath = path.join(skillsDir, "apm-work-issue", "SKILL.md");
+    fs.mkdirSync(path.dirname(skillPath), { recursive: true });
+    fs.writeFileSync(skillPath, "---\nname: apm-work-issue\nmetadata:\n  version: 0.0.1\n  contract: old\n---\n");
+    const probe = {
+      run: (c) => (c === "git" ? { ok: true, out: "git version 2.45.0" } : c === "gh" ? { ok: true, out: "gh version 2.69.0" } : { ok: true, out: "1.0.0" }),
+      which: () => "/usr/local/bin/x",
+      whichAll: () => [],
+      exists: () => false,
+      read: () => null,
+      listWorkflows: () => [],
+    };
+    const now = Date.parse("2026-12-21T13:00:00.000Z");
+    fs.writeFileSync(path.join(dir, "quiesce.json"), JSON.stringify({ v: 1, by: "test", reason: "upgrade", at: "2026-12-21T12:59:00.000Z", until: "2026-12-21T13:15:00.000Z" }));
+    const active = byId(runDoctor({ cwd: repo, offline: true, probe, dir, now }), "skills.claude");
+    assert.equal(active?.ok, false);
+    assert.equal(active?.level, "error");
+    assert.match(active?.detail || "", /^hot update in progress \(engine quiesced until 2026-12-21T13:15:00\.000Z: upgrade\); /);
+    assert.match(active?.fix || "", /wait for the hot update to finish/);
+
+    fs.writeFileSync(path.join(dir, "quiesce.json"), JSON.stringify({ v: 1, by: "test", reason: "upgrade", at: "2026-12-21T12:00:00.000Z", until: "2026-12-21T12:15:00.000Z" }));
+    const expired = byId(runDoctor({ cwd: repo, offline: true, probe, dir, now }), "skills.claude");
+    assert.equal(expired?.ok, false);
+    assert.equal(expired?.level, "error");
+    assert.doesNotMatch(expired?.detail || "", /hot update in progress/);
+    assert.match(expired?.fix || "", /^apm-flow skills update --provider claude/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(skillsDir, { recursive: true, force: true });
+  }
+});
+
 test("blockedCheck lists a Blocked issue the engine has no record for, and passes when there is none (#572 AC-4)", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doctor-blocked-"));
   try {

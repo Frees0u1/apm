@@ -488,6 +488,7 @@ A manual `npm i -g` does not set the marker. npm renames the old package folder 
 - `engine status` shows an active marker.
 - `engine broker` does not read the marker. A quiesced tick still brokers, so the engine still answers permission requests.
 - While a marker is active, the preflight checks `engine` and `engine.version` give warnings ("hot update in progress") and not errors. A handover can then continue.
+- While a marker is active, `skills.<provider>` checks in `apm-flow doctor` stay error-level. Their detail starts with `"hot update in progress"` and their fix says to wait about a minute and run `apm-flow doctor --offline` again. The `apm-work-issue` preflight waits about 60 seconds and retries up to 3 times before escalating to `needs-user`.
 
 Only a maintainer can run the command. It does not wait for agent turns.
 
