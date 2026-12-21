@@ -34,6 +34,29 @@ test("provider tiles keep the original provider name for gauges and show only th
   assert.deepEqual(tiles([], [older]), [{ key: "agy", block: older }]);
 });
 
+test("a bare base next to its pools shows only the pool tiles", () => {
+  const mixed = providerSchema.parse({ ...agy, targets: ["agy", "agy:gemini", "agy:claude-gpt"] });
+  assert.deepEqual(tiles([], [mixed]).map(({ key }) => key), ["agy:gemini", "agy:claude-gpt"]);
+  // A base-wide pause is inherited by each pool tile, so no bare tile is needed for Resume.
+  const paused = tiles([pause("agy")], [mixed]);
+  assert.deepEqual(paused.map(({ block }) => block.pause?.provider), ["agy", "agy"]);
+  // A bare-only profile keeps its single tile.
+  const bare = providerSchema.parse({ ...agy, targets: ["agy"] });
+  assert.deepEqual(tiles([], [bare]).map(({ key }) => key), ["agy"]);
+});
+
+test("each pool tile shows only its own runs", () => {
+  const run = (runId: string, provider: string | null) => ({ run: runId, role: "implementer", ref: { issue: 1, pr: null }, provider });
+  const block = providerSchema.parse({
+    ...agy,
+    targets: ["agy:gemini", "agy:claude-gpt"],
+    running: [run("gemini-run", "agy:gemini"), run("gpt-run", "agy:claude-gpt"), run("legacy-run", null)],
+  });
+  const [gemini, gpt] = tiles([], [block]);
+  assert.deepEqual(gemini.block.running.map((r) => r.run), ["gemini-run", "legacy-run"]);
+  assert.deepEqual(gpt.block.running.map((r) => r.run), ["gpt-run", "legacy-run"]);
+});
+
 test("tiles include both selected pools even when one has no usage yet", () => {
   const provider = { ...agy, targets: ["agy:gemini", "agy:claude-gpt"] };
   const gptPause = pause("agy:claude-gpt");

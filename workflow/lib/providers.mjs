@@ -185,10 +185,23 @@ export function roleProviders(config, role = "implementer") {
   return [config.dispatch?.provider || "claude"];
 }
 
+// A bare base target ("agy") is redundant when the same base also has pooled targets ("agy:gemini"): per-pool
+// targets already track that base's quota, pauses and runs separately, while the bare entry would add a second tile
+// with no windows of its own. Drop it so every union over enabled targets tracks per pool. Per-role fallback order
+// (`roleProviders`) is left untouched: an explicit list there is the author's dispatch order.
+export function normalizeTargets(targets) {
+  const list = [...new Set((targets || []).filter(Boolean))];
+  const pooledBases = new Set(list.filter((t) => parseTarget(t).pool).map((t) => parseTarget(t).provider));
+  return list.filter((t) => {
+    const { provider, pool } = parseTarget(t);
+    return pool || !pooledBases.has(provider);
+  });
+}
+
 // Every provider target (preserving :pool) enabled across dispatch, per-role routing and review.
 export function allParticipatingTargets(config) {
   const roles = Object.values(config.dispatch?.roles || {}).flatMap((v) => (Array.isArray(v) ? v : v ? [v] : []));
-  return [...new Set([config.dispatch?.provider, ...(config.dispatch?.providers || []), ...roles, ...(config.review?.providers || [])].filter(Boolean))];
+  return normalizeTargets([config.dispatch?.provider, ...(config.dispatch?.providers || []), ...roles, ...(config.review?.providers || [])]);
 }
 
 // Every unique base provider CLI enabled across dispatch, per-role routing and review.
