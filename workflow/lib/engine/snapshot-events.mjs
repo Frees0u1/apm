@@ -93,7 +93,7 @@ export function conflictEvents(engine, snap) {
     const end = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
     if ((end && Date.parse(end.at) >= Date.parse(snap.at)) || (b.seen || []).includes(`sync-main:${pr.headRefOid}`)) continue;
     const { added } = postEvent(engine.state, b.issue, {
-      key: `sync-main:conflict:${pr.headRefOid}:${snap.defaultBranchOid ?? ""}`, kind: "sync-main", head: pr.headRefOid, source: "engine", pr: pr.number,
+      key: `sync-main:conflict:${pr.headRefOid}:${snap.defaultBranchOid ?? ""}`, kind: "sync-main", head: pr.headRefOid, source: "engine", pr: pr.number, reason: "conflict",
       text: syncMainText(`PR #${pr.number} conflicts with ${base} at head ${pr.headRefOid.slice(0, 12)}, so GitHub runs no CI on it.`, base),
     }, engine.now());
     if (added) out.push({ issue: b.issue, pr: pr.number, head: pr.headRefOid });

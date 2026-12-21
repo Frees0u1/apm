@@ -17,7 +17,7 @@ import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
 
 export const LINE_KEY = ["apm", "line"] as const;
-const NO_DATA: LineData = { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, repo: [], supervisor: null };
+const NO_DATA: LineData = { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, shipItems: [], repo: [], supervisor: null };
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const MAX_ISSUES = 30; // issues offered in the range sheet
 const SCRUB_DEBOUNCE_MS = 150; // times asked for while the scrubber moves within this window cause one read

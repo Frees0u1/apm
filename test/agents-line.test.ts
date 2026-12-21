@@ -11,7 +11,7 @@ const crate = (issue: number, station: Crate["station"], since: number, agents: 
   ({ issue, title: `t${issue}`, prs: [], station, agents, since, trail, waitsOnYou });
 const ok = (station: Stamp["station"], pr: number | null = null): Stamp => ({ station, outcome: "done", at: 0, pr });
 const fail = (station: Stamp["station"], pr: number | null = null): Stamp => ({ station, outcome: "fail", at: 0, pr });
-const line = (crates: Crate[]): LineData => ({ crates, stations: [], engine: { word: "Running", tone: "ok", facts: [], running: true }, shipped: 0, repo: [], supervisor: null });
+const line = (crates: Crate[]): LineData => ({ crates, stations: [], engine: { word: "Running", tone: "ok", facts: [], running: true }, shipped: 0, shipItems: [], repo: [], supervisor: null });
 
 test("the line is five station rows under the lane heads and above the Shipped row; it fits a phone", () => {
   const g = lineGeometry(true, 390);
