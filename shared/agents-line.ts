@@ -28,11 +28,22 @@ export const cardAgentSchema = z.object({
 export const stampSchema = z.object({ station: stationSchema, outcome: z.enum(["done", "fail"]), at: z.number(), pr: z.number().nullable() });
 export type Stamp = z.infer<typeof stampSchema>;
 
+// An approval decision on a crate: the outcome and who made it, or the wait
+// for it. `state` is one of `Awaiting approval`, `Human approved`,
+// `Human rejected`, `Supervisor approved`, `Supervisor rejected`; `by` is the
+// actor's login, `actor` is `human` or `supervisor`, `at` is the decision
+// time. Optional, so the output of an older engine still parses.
+export const approvalSchema = z.object({
+  state: z.string(), by: z.string().nullable(), actor: z.string().nullable(), pr: z.number().nullable(), head: z.string().nullable(), at: z.string(),
+});
+export type Approval = z.infer<typeof approvalSchema>;
+
 // One item on the line. `prs` oldest first; `since` is when it reached its station (epoch ms); `trail` its stamps, oldest
 // first; `waitsOnYou` marks a crate held for the maintainer; `paused`, its run waits for quota.
 export const crateSchema = z.object({
   issue: z.number(), title: z.string(), prs: z.array(z.number()), station: z.union([stationSchema, z.literal("shipped")]),
   agents: z.array(cardAgentSchema), since: z.number(), trail: z.array(stampSchema), waitsOnYou: z.boolean().optional(), paused: z.boolean().optional(),
+  approval: approvalSchema.optional(),
 });
 export type Crate = z.infer<typeof crateSchema>;
 
@@ -70,6 +81,7 @@ export type LineAt = z.infer<typeof lineAtSchema>;
 export const lineEventSchema = z.object({
   at: z.string(), kind: z.string(), issue: z.number().nullable(), pr: z.number().nullable(), role: z.string().nullable(), station: stationSchema.nullable(),
   run: z.string().nullable(), outcome: z.string().nullable(), provider: z.string().nullable(), text: z.string(),
+  approval: approvalSchema.optional(),
 });
 export type LineEvent = z.infer<typeof lineEventSchema>;
 export const lineEventsSchema = z.object({ events: z.array(lineEventSchema), range: lineRangeSchema, truncated: z.boolean() });

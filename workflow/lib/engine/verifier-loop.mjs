@@ -10,6 +10,7 @@
 //                              hold     the issue is paused (the same as `block`)
 //   verifierOverrideOf       the override for one PR head, or null
 import { marker } from "../protocol.mjs";
+import { verifierLoopApproval } from "./approvals.mjs";
 import { engineState } from "./state/index.mjs";
 import { allDecisions, dismissDecisions, markApplied, markStep, openDecisions, requestDecision } from "./decisions.mjs";
 import { eventFromJob, postEvent } from "./implementers.mjs";
@@ -129,9 +130,13 @@ export async function applyVerifierLoopAnswer(engine, gh, d, o, now) {
   if (o.id === REWORK && !done.has("wake")) {
     // postEvent creates a missing binding, as the revise of a fail did before the card.
     postEvent(engine.state, ctx.issue, { ...eventFromJob(ctx.job), ...(d.answer.note ? { text: `${ctx.job.text} The maintainer chose Rework and wrote: ${d.answer.note}` } : {}) }, now);
+    const approval = verifierLoopApproval({ ...d, answer: { ...d.answer, applied: { what: REWORK, at: new Date(now).toISOString() } } }, REWORK);
+    if (approval && !st.events.read({ kind: "approval" }).some((e) => e.id === approval.id)) st.events.append({ kind: "approval", ...approval }, now);
     markStep(st, d.id, "wake", now);
   } else if (o.id === APPROVE && !done.has("override")) {
     st.events.append({ kind: "verifier.override", pr: ctx.pr, issue: ctx.issue, head: ctx.head, by, decision: d.id }, now);
+    const approval = verifierLoopApproval({ ...d, answer: { ...d.answer, applied: { what: APPROVE, at: new Date(now).toISOString() } } }, APPROVE);
+    if (approval && !st.events.read({ kind: "approval" }).some((e) => e.id === approval.id)) st.events.append({ kind: "approval", ...approval }, now);
     markStep(st, d.id, "override", now);
   } else if (o.id === HOLD && !done.has("block")) {
     requestWork(engine.dir, { action: "pause", issue: ctx.issue, by, reason: d.answer.note || "the verifier keeps failing this PR" }, now);

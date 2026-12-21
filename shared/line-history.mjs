@@ -87,12 +87,13 @@ export function projectionSource(cache, today = () => new Date().toISOString().s
 }
 
 // The projection's format (docs/design.md 10.12.2): the keys a compact row may hold, and the check both readers apply.
-export const PROJECTION_VERSION = 1;
+export const PROJECTION_VERSION = 2;
 export const RUN_KEYS = ["v", "run", "role", "phase", "profile", "ref", "provider", "model", "attempt", "state", "times", "note", "backend", "result"];
 export const EVENT_KEYS = [
   "at", "kind", "type", "run", "from", "to", "note", "issue", "pr", "title", "pool", "requeued",
   "decision", "again", "request", "subject", "answer", "resolution", "by", "waitMs", "entry",
   "id", "head", "ref", "eventKind", "reason", "role", "for", "file", "provider", "mode", "failure", "agentId",
+  "decidedAt",
 ];
 export const HOLD_KEYS = ["kind", "id", "issue", "pr", "by", "paused", "reason"];
 const IDENTITY_KEYS = ["dev", "ino", "size", "mtimeNs", "ctimeNs"];
@@ -211,6 +212,34 @@ function supervisorEvent(e, issueOfPr) {
   return { kind: "supervisor.mode", text: `supervisor mode ${e.mode}` };
 }
 
+// An approval decision event (`approval` kind): who decided what on which head.
+// The event carries the observation time in `at` and the GitHub or answer
+// time in `decidedAt`. `role` is the actor (`human` or `supervisor`),
+// `decision` is `approved` or `rejected`, `reason` names the source.
+const APPROVAL_TEXT = {
+  "human:approved": "human approved",
+  "human:rejected": "human rejected",
+  "supervisor:approved": "supervisor approved",
+  "supervisor:rejected": "supervisor rejected",
+};
+function approvalLineEvent(e, issueOfPr) {
+  const actor = e.role === "supervisor" ? "supervisor" : "human";
+  const word = e.decision === "rejected" ? "rejected" : "approved";
+  return {
+    kind: "approval",
+    pr: e.pr ?? null,
+    issue: e.issue ?? issueOfPr.get(e.pr) ?? null,
+    outcome: e.decision ?? null,
+    text: `${APPROVAL_TEXT[`${actor}:${word}`] ?? `${actor} ${word}`} PR ${e.pr}`,
+    approval: { state: approvalState(actor, e.decision), by: e.by ?? null, actor, pr: e.pr ?? null, head: e.head ?? null, at: e.decidedAt ?? e.at },
+  };
+}
+const approvalState = (actor, decision) => {
+  if (decision === "rejected") return actor === "supervisor" ? "Supervisor rejected" : "Human rejected";
+  if (actor === "supervisor") return "Supervisor approved";
+  return "Human approved";
+};
+
 // The supervisor at `t`: the agent the latest `supervisor.created` made, unless a `supervisor.off` came after it, and the
 // latest mode (copilot, the default, with none). `supervisor.retired` retires a tracked item, not the agent, so it is not read.
 function supervisorAt(log, at) {
@@ -278,6 +307,9 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
     } else if (SUPERVISOR_KINDS.includes(e.kind)) {
       const s = supervisorEvent(e, issueOfPr);
       add(at, s.kind, s);
+    } else if (e.kind === "approval") {
+      const s = approvalLineEvent(e, issueOfPr);
+      out.push({ at: iso(at), kind: s.kind, issue: s.issue, pr: s.pr, role: e.role ?? null, station: null, run: null, outcome: s.outcome, provider: null, text: s.text, approval: s.approval });
     } else if (e.type === "runtime.remove" && e.kind === "hold") {
       const h = holds.get(e.id);
       add(at, "hold.cleared", { issue: h?.issue ?? null, pr: h?.pr ?? null, text: `${h ? (h.issue ? `#${h.issue}` : `PR ${h.pr}`) : "a hold"} released` });
@@ -407,6 +439,12 @@ export function lineBrief(state, { issue } = {}) {
     if (h && (h.issue === issue || issueOfPr.get(h.pr) === issue)) push(at, { kind: "hold", pr: h.pr ?? null, by: h.by ?? null, text: `${h.paused ? "paused" : "held"} #${issue}${h.reason ? `: ${h.reason}` : ""}` });
     else if (e.type === "runtime.remove" && e.kind === "hold" && holds.has(e.id) && (holds.get(e.id).issue === issue || issueOfPr.get(holds.get(e.id).pr) === issue)) push(at, { kind: "hold.cleared", pr: holds.get(e.id).pr ?? null, by: e.by ?? null, text: `hold on #${issue} released` });
     else if (e.kind === "supervisor.approve" && issueOf(e) === issue) { push(at, { kind: "supervisor.approve", pr: e.pr, by: e.by ?? null, head: e.head ?? null, text: `supervisor approved PR ${e.pr}` }); mark.push({ at, kind: e.kind }); }
+    else if (e.kind === "approval" && (e.issue === issue || issueOfPr.get(e.pr) === issue)) {
+      const actor = e.role === "supervisor" ? "supervisor" : "human";
+      const word = e.decision === "rejected" ? "rejected" : "approved";
+      push(at, { kind: "approval", pr: e.pr ?? null, by: e.by ?? null, head: e.head ?? null, text: `${actor} ${word} PR ${e.pr}` });
+      if (e.decision === "approved") mark.push({ at, kind: e.kind });
+    }
     else if (e.kind === "supervisor.escalate" && (e.ref?.issue === issue || (e.ref?.pr && issueOfPr.get(e.ref.pr) === issue))) push(at, { kind: "supervisor.escalate", pr: e.ref?.pr ?? null, text: `supervisor escalated ${e.eventKind ?? "an event"}${e.reason ? ` (${e.reason})` : ""}` });
     else if (e.kind === "supervisor.allow") {
       if (live.some((l) => l.role === e.role && l.from <= at && at <= l.to)) push(at, { kind: "supervisor.allow", role: e.role ?? null, by: e.by ?? null, text: `supervisor allowed ${e.role} for ${e.for ?? "a while"}` });
@@ -526,6 +564,29 @@ export function lineAt(state, t) {
     }
     return null;
   };
+  // The approval state of one crate at `at`: only a crate waiting at merge
+  // carries one. The current head is the newest verifier pass of the current
+  // round; a decision on another head, or before a new implement round, does
+  // not carry over. With no decision yet, the crate awaits approval.
+  const crateApproval = (issue, trail, mine) => {
+    const from = trail.findLastIndex((s) => s.station === "implement") + 1;
+    const round = trail.slice(from);
+    const pass = round.filter((s) => s.station === "verify" && s.outcome === "done").at(-1);
+    if (!pass) return undefined;
+    const verifiers = mine
+      .filter((f) => f.run.role === "verifier" && f.reported !== null && f.reported <= at && f.outcome === "done")
+      .sort((a, b) => a.reported - b.reported);
+    const head = verifiers.at(-1)?.run?.result?.head
+      ?? full.filter((e) => e.kind === "approval" && ms(e.at) <= at && (e.issue === issue || issueOfPr.get(e.pr) === issue) && e.pr === pass.pr).sort((a, b) => ms(a.at) - ms(b.at)).at(-1)?.head
+      ?? null;
+    const decisions = full
+      .filter((e) => e.kind === "approval" && ms(e.at) <= at && (e.issue === issue || issueOfPr.get(e.pr) === issue) && e.pr === pass.pr && (head === null || e.head === head))
+      .sort((a, b) => ms(a.at) - ms(b.at));
+    const last = decisions.at(-1);
+    if (!last) return { state: "Awaiting approval", by: null, actor: null, pr: pass.pr, head, at: iso(pass.at) };
+    const actor = last.role === "supervisor" ? "supervisor" : "human";
+    return { state: approvalState(actor, last.decision), by: last.by ?? null, actor, pr: last.pr ?? pass.pr, head: last.head ?? head, at: last.decidedAt ?? last.at };
+  };
   const crates = [];
   for (const issue of [...new Set(facts.map((f) => f.issue).filter(Boolean))].sort((a, b) => a - b)) {
     const mine = facts.filter((f) => f.issue === issue && f.station).sort((a, b) => a.start - b.start);
@@ -551,10 +612,12 @@ export function lineAt(state, t) {
     const prs = [...new Set([...mine.map((f) => f.pr), ...merged.filter((e) => e.issue === issue).map((e) => e.pr)].filter(Boolean))].sort((a, b) => a - b);
     const title = shipEvents.find((e) => e.issue === issue && e.title)?.title ?? titles.get(issue) ?? `#${issue}`;
     const agents = running.map((f) => agentOf(f, at, title === `#${issue}` ? null : title));
+    const approval = station === "merge" ? crateApproval(issue, trail, mine) : undefined;
     crates.push({
       issue, title, prs, station, agents, since, trail,
       ...(station === "merge" && !agents.length ? { waitsOnYou: true } : {}),
       ...(running.some((f) => f.stateAt(at) === "suspended") ? { paused: true } : {}),
+      ...(approval ? { approval } : {}),
     });
   }
   const stationState = (station) => {
