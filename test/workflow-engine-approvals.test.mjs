@@ -284,6 +284,16 @@ test("lineAt: an approved decision moves the crate to merge; only an active merg
   assert.equal(ended.merge, undefined, "a matching failure ends the attempt");
 });
 
+test("lineAt: a stale merge attempt on an old head shows no progress while the crate awaits a new head", () => {
+  const state = historyWithPass();
+  state.events.append({ kind: "merge.start", pr: 30, issue: 7, head: HEAD }, min(24));
+  walk(state, { run: "i2", role: "implementer", from: 40, result: { status: "awaiting-approval", head: HEAD2 } });
+  walk(state, { run: "v2", role: "verifier", from: 50, result: { status: "pass", head: HEAD2 } });
+  const crate = lineAt(state, iso(min(60))).crates.find((c) => c.issue === 7);
+  assert.equal(crate.station, "approval");
+  assert.equal(crate.merge, undefined, "the open attempt on the old head is stale for the new head");
+});
+
 test("lineAt: rework comes only from a recorded hand-back for the active PR and clears on new work", () => {
   const state = historyWithPass();
   state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:1", decidedAt: iso(min(26)) }, min(27));

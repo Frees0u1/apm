@@ -18,17 +18,17 @@ import { useRequests } from "./Requests";
 import type { Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, handBacks, lanes, lineGeometry, nearestEvent, queueCounts, reworkLoop, shipEndpointX, shipLabel, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, trackTicks, visitsNow,
+  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, handBacks, lanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, SHIP_MARK_W, shipAnimates, shipEndpointX, shipLabel, shipMarkerLeft, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
-import { Banner, Btn, IconButton, MONO, PickRow, Press, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
+import { Banner, Btn, IconButton, MONO, PickRow, Press, SettingInput, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
 import { exitTo, reduced, spring, springTo, useAnimatedValue, useCountPop, useMeter, usePresence, useRowMotion } from "./motion";
 import { optical, radius, space, type } from "./tokens";
 
-// One choice in the range sheet; `key` names it (`today`, `issue:212`, `merge:228`).
+// One choice in the range sheet; `key` names it (`day`, `week`, `month`, `issue:212`).
 export type RangeChoice = { key: string; group: string; label: string; sub?: string };
 export type ReplayProps = {
-  range: string; rangeKey: string; live: boolean; choices: RangeChoice[]; rangeOpen: boolean; events: ReplayEvent[]; now: number; at: number; playing: boolean; speed: number;
+  range: string; rangeKey: string; live: boolean; choices: RangeChoice[]; rangeOpen: boolean; events: ReplayEvent[]; now: number; at: number; playing: boolean; speed: number; notice: string | null;
   onScrub(at: number): void; onPlay(): void; onSpeed(): void; onNext(): void; onNow(): void; onRangeOpen(open: boolean): void; onPick(key: string): void;
 };
 
@@ -98,6 +98,13 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
   const live = p.replay.live;
   const { onRobot, onCrate } = p;
   const atEvent = p.replay.events[eventAt(p.replay.events, p.replay.at)];
+  // A first frame (at or before the first event) and a backward scrub place
+  // Ship markers at the endpoint at once; forward replay animates the travel.
+  // The scrub and play handlers record the direction; play always runs forward.
+  const [backward, setBackward] = useState(false);
+  const onScrub = useCallback((at: number) => { setBackward(at < p.replay.at); p.replay.onScrub(at); }, [p.replay]);
+  const onPlay = useCallback(() => { setBackward(false); p.replay.onPlay(); }, [p.replay]);
+  const first = !live && eventAt(p.replay.events, p.replay.at) <= 0;
   const running = !!p.data?.engine.running && !p.loading;
   // The one ambient loop of the tab: the belts' slats run down while the engine runs, and stand still when it pauses.
   const tread = useAnimatedValue(0);
@@ -122,12 +129,12 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
           <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} onRobot={onRobot} onCrate={onCrate} /> : null}
+            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} first={first} backward={backward} onRobot={onRobot} onCrate={onCrate} /> : null}
           </View>
           {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
       </ScrollView>
-      <ReplayBar {...p.replay} />
+      <ReplayBar {...p.replay} onScrub={onScrub} onPlay={onPlay} />
     </View>
   );
 }
@@ -217,7 +224,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
 // Memoized: a replay step changes only the time, not the frame, so Play at 60x does not render every lane each step.
 const Floor = memo(FloorView);
-function FloorView({ g, data, loading, tread, fresh, onRobot, onCrate }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void }) {
+function FloorView({ g, data, loading, tread, fresh, first, backward, onRobot, onCrate }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; first: boolean; backward: boolean; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void }) {
   const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
   const shown = useMemo(() => lanes(g, crates, expanded), [g, crates, expanded]);
@@ -240,7 +247,7 @@ function FloorView({ g, data, loading, tread, fresh, onRobot, onCrate }: { g: Ge
       <StationColumn g={g} stations={stations} loading={loading} shipped={data && !loading ? data.shipped : null} />
       <ScrollView horizontal style={{ flex: 1, minWidth: 0 }} showsHorizontalScrollIndicator={false}>
         <View style={{ width: contentW, height: g.height }}>
-          <ShipLane g={g} width={contentW} ships={ships} />
+          <ShipLane g={g} width={contentW} ships={ships} first={first} backward={backward} />
           {[...shown.lanes, ...leaving].map((c) => (
             <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} tread={tread} fresh={fresh} onRobot={(a) => onRobot(a, c)} onCrate={() => onCrate(c)} />
           ))}
@@ -258,24 +265,40 @@ function FloorView({ g, data, loading, tread, fresh, onRobot, onCrate }: { g: Ge
 // The shared Ship lane above the task lanes: confirmed merges travel here to
 // the right endpoint and stop with a purple `Merged` marker. The endpoint sits
 // inside the sideways scroll area, so a crowded phone layout keeps it
-// reachable. Markers show at the endpoint at once on a first frame, on a
-// backward scrub, and under reduced motion (no travel from a stale position).
-function ShipLane({ g, width, ships }: { g: Geometry; width: number; ships: { pr: number; issue: number | null; title: string }[] }) {
+// reachable. The newest marker centers on the endpoint; earlier ones stack
+// left from there. A first frame, a backward scrub, or reduced motion shows
+// each marker at the endpoint at once; forward replay animates the travel.
+function ShipLane({ g, width, ships, first, backward }: { g: Geometry; width: number; ships: { pr: number; issue: number | null; title: string }[]; first: boolean; backward: boolean }) {
   const { reduceMotion } = useUi();
-  void reduceMotion;
   if (!ships.length) return null;
+  const landAtOnce = !shipAnimates({ first, backward, reduceMotion });
   const y = Math.max(2, g.headH - 20);
   const endpoint = shipEndpointX(Math.max(1, Math.round(width / g.laneW)), g.laneW);
   return (
     <View pointerEvents="none" style={{ position: "absolute", left: 0, top: y, width, height: 18 }}>
       <View style={{ position: "absolute", left: 0, right: 0, top: 8, height: 2, backgroundColor: F.edge }} />
       {ships.map((s, i) => (
-        <View key={s.pr} accessibilityLabel={s.issue != null ? shipLabel(s.issue, s.pr) : `Merged PR ${s.pr}`}
-          style={{ position: "absolute", left: Math.max(0, endpoint - 44 * (ships.length - i)), top: 0, paddingHorizontal: 6, height: 18, borderRadius: 9, backgroundColor: "#7a4de8", alignItems: "center", justifyContent: "center" }}>
-          <Text numberOfLines={1} style={{ fontSize: 9, fontWeight: "800", color: "#fff" }}>{s.issue != null ? shipLabel(s.issue, s.pr) : `Merged PR ${s.pr}`}</Text>
-        </View>
+        <ShipMarker key={s.pr} ship={s} endLeft={shipMarkerLeft(endpoint, i, ships.length)} landAtOnce={landAtOnce} />
       ))}
     </View>
+  );
+}
+
+// One Merged marker: it slides from the lane start to its endpoint slot on
+// forward replay, and lands at the slot at once on a first frame, a backward
+// scrub, or under reduced motion.
+function ShipMarker({ ship: s, endLeft, landAtOnce }: { ship: { pr: number; issue: number | null; title: string }; endLeft: number; landAtOnce: boolean }) {
+  const { reduceMotion } = useUi();
+  const x = useAnimatedValue(landAtOnce || reduced("translate", reduceMotion) ? endLeft : 0);
+  useEffect(() => {
+    if (landAtOnce || reduced("translate", reduceMotion)) { x.setValue(endLeft); return; }
+    springTo(x, endLeft, "flow");
+  }, [endLeft, landAtOnce, reduceMotion, x]);
+  return (
+    <Animated.View accessibilityLabel={s.issue != null ? shipLabel(s.issue, s.pr) : `Merged PR ${s.pr}`}
+      style={{ position: "absolute", left: 0, top: 0, minWidth: SHIP_MARK_W, paddingHorizontal: 6, height: 18, borderRadius: 9, backgroundColor: "#7a4de8", alignItems: "center", justifyContent: "center", transform: [{ translateX: x }] }}>
+      <Text numberOfLines={1} style={{ fontSize: 9, fontWeight: "800", color: "#fff" }}>{s.issue != null ? shipLabel(s.issue, s.pr) : `Merged PR ${s.pr}`}</Text>
+    </Animated.View>
   );
 }
 
@@ -413,7 +436,7 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
         const at = s === c.station ? null : stampAt(c, s);
         return at ? <StampMark key={s} g={g} stamp={at.stamp} visits={at.visits} fresh={fresh.stamps.has(`${c.issue}/${at.index}`)} /> : null;
       })}
-      {c.merge ? <MergeMark key="merge-progress" g={g} /> : null}
+      {c.merge && c.station === "merge" ? <MergeMark key="merge-progress" g={g} /> : null}
       <CrateRider g={g} crate={c} y={y} freshRobots={fresh.robots} onRobot={onRobot} onCrate={onCrate} />
     </Animated.View>
   );
@@ -740,6 +763,9 @@ function ReplayBar(p: ReplayProps) {
           </Text>
         </View>
       </View>
+      {p.notice ? (
+        <Text accessibilityLabel={p.notice} numberOfLines={2} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted }}>{p.notice}</Text>
+      ) : null}
       <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? optical : space[2] }}>
         <IconButton icon={p.playing ? "Pause" : "Play"} label={p.playing ? "Pause" : "Play"} onPress={p.onPlay} pressed={p.playing} />
         <View ref={(n) => { pan.g.node = n; }} {...pan.handlers} style={{ flex: 1, height: 32, justifyContent: "center", marginHorizontal: space[2] }} onLayout={(e) => { setWidth(e.nativeEvent.layout.width); pan.measure(); }}
@@ -771,19 +797,41 @@ function ReplayBar(p: ReplayProps) {
   );
 }
 
-// The range choices, grouped: Today, the issues on the line, and the merges of Today. The current one is checked.
+// The range choices: three rolling presets and Task life, an issue number the maintainer types.
 function RangeSheet(p: ReplayProps) {
-  const groups = [...new Set(p.choices.map((c) => c.group))];
+  const [draft, setDraft] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const [resetKey, setResetKey] = useState(0);
+  const submit = (text: string) => {
+    const n = parseIssueInput(text);
+    if (n === null) { setInvalid(true); return; }
+    setInvalid(false);
+    p.onPick(`issue:${n}`);
+  };
+  // When the sheet opens, start from the current issue range so the maintainer sees what is shown; on any
+  // other range, or when the sheet closes, drop the old draft and error so neither greets the next open.
+  const onOpenChange = (open: boolean) => {
+    // The field is uncontrolled: a new default value shows only with a new reset key.
+    setDraft(taskLifeDraft(open ? p.rangeKey : null));
+    setResetKey((n) => n + 1);
+    setInvalid(false);
+    p.onRangeOpen(open);
+  };
   return (
-    <Sheet title="Range" open={p.rangeOpen} onOpenChange={p.onRangeOpen}>
-      {groups.map((g) => (
-        <View key={g}>
-          <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1, paddingHorizontal: space[4], paddingVertical: space[1] }}>{g.toUpperCase()}</Text>
-          {p.choices.filter((c) => c.group === g).map((c) => (
-            <PickRow key={c.key} label={c.label} sub={c.sub} current={c.key === p.rangeKey} onPress={() => p.onPick(c.key)} />
-          ))}
-        </View>
-      ))}
+    <Sheet title="Range" open={p.rangeOpen} onOpenChange={onOpenChange}>
+      <View>
+        <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1, paddingHorizontal: space[4], paddingVertical: space[1] }}>RANGE</Text>
+        {p.choices.map((c) => (
+          <PickRow key={c.key} label={c.label} sub={c.sub} current={c.key === p.rangeKey} onPress={() => p.onPick(c.key)} />
+        ))}
+      </View>
+      <View style={{ gap: space[2], paddingHorizontal: space[4], paddingTop: space[3] }}>
+        <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>TASK LIFE</Text>
+        <SettingInput value={draft} onChangeText={(t) => { setDraft(t); if (invalid) setInvalid(false); }} placeholder="Issue number" label="Task life issue number" invalid={invalid} mono resetKey={resetKey}
+          keyboardType="numeric" returnKeyType="done" onSubmitEditing={() => submit(draft)} />
+        {invalid ? <Text style={{ fontSize: type.meta.fontSize, color: F.danger }}>Enter a positive issue number.</Text> : null}
+        <Btn kind="secondary" label="Show task life" a11y="Show task life" onPress={() => submit(draft)} />
+      </View>
     </Sheet>
   );
 }

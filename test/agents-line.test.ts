@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { approvalText, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, shipAnimates, shipEndpointX, shipLabel, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, skipAt, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { approvalText, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_MARK_W, shipAnimates, shipEndpointX, shipLabel, shipMarkerLeft, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -354,10 +354,50 @@ test("a robot that moves into the +N chip is not leaving: presence runs on the w
 
 test("rangeQuery names the apm.line.events input of a range key and never a NaN", () => {
   const now = new Date(2026, 11, 19, 15, 30).getTime();
-  assert.deepEqual(rangeQuery("today", now), { since: new Date(2026, 11, 19).toISOString() });
+  assert.deepEqual(PRESET_RANGES.map((p) => p.key), ["day", "week", "month"]);
+  assert.deepEqual(rangeQuery("day", now), { since: new Date(now - 24 * 60 * 60_000).toISOString() });
+  assert.deepEqual(rangeQuery("week", now), { since: new Date(now - 7 * 24 * 60 * 60_000).toISOString() });
+  assert.deepEqual(rangeQuery("month", now), { since: new Date(now - 30 * 24 * 60 * 60_000).toISOString() });
   assert.deepEqual(rangeQuery("issue:212", now), { issue: 212 });
-  assert.deepEqual(rangeQuery("merge:228", now), { sinceMerge: 228 });
-  for (const bad of ["merge:", "issue:", "issue:abc", "merge:0", "merge:-3", "merge:1.5", "merge:1e3", "since", ""]) assert.equal(rangeQuery(bad, now), null, bad);
+  for (const bad of ["today", "merge:228", "merge:", "issue:", "issue:abc", "issue:0", "issue:-3", "issue:1.5", "issue:1e3", "issue:9007199254740993", "since", ""]) assert.equal(rangeQuery(bad, now), null, bad);
+});
+
+test("a pending pick enters only on its key's fresh, successful events", () => {
+  assert.equal(shouldEnterReplay("week", "week", true, false, false), true);
+  assert.equal(shouldEnterReplay(null, "week", true, false, false), false, "nothing pending");
+  assert.equal(shouldEnterReplay("day", "week", true, false, false), false, "another key's data");
+  assert.equal(shouldEnterReplay("day", "day", true, true, false), false, "cached data still fetching");
+  assert.equal(shouldEnterReplay("day", "day", false, false, false), false, "no data yet");
+  assert.equal(shouldEnterReplay("day", "day", true, false, true), false, "a failed read never enters");
+});
+
+test("a pick arms the pending enter key and a manual move clears it", () => {
+  // Pick Task life for an issue with a slow read, then scrub, play Next, or press Now before the events
+  // arrive: each manual move clears the pending key, so the late response cannot jump the position.
+  assert.equal(pendingEnterKey({ kind: "pick", key: "issue:212" }), "issue:212");
+  assert.equal(pendingEnterKey({ kind: "clear" }), null);
+});
+
+test("the Task life draft resets on every sheet open and close", () => {
+  // Type invalid text on Last day, submit, close, and reopen on Last day: the draft is empty both times.
+  assert.equal(taskLifeDraft("day"), "");
+  assert.equal(taskLifeDraft(null), "");
+  assert.equal(taskLifeDraft("issue:212"), "212");
+  assert.equal(taskLifeDraft("issue:"), "");
+});
+
+test("validRangeKey gates the query without reading the clock", () => {
+  assert.equal(validRangeKey("day"), true);
+  assert.equal(validRangeKey("week"), true);
+  assert.equal(validRangeKey("month"), true);
+  assert.equal(validRangeKey("issue:212"), true);
+  for (const bad of ["today", "merge:228", "", "issue:0"]) assert.equal(validRangeKey(bad), false, bad);
+});
+
+test("parseIssueInput takes a positive safe integer without any RPC and rejects the rest", () => {
+  assert.equal(parseIssueInput("212"), 212);
+  assert.equal(parseIssueInput("  212  "), 212);
+  for (const bad of ["", "   ", "abc", "0", "-3", "1.5", "1e3", "212a", "#212", "9007199254740993"]) assert.equal(parseIssueInput(bad), null, JSON.stringify(bad));
 });
 
 test("full screen is on only for the Agents view with no page open, and Escape leaves it only with no sheet open", () => {
@@ -399,3 +439,13 @@ test("ship endpoint carries the merged issue and PR and stays in the scroll area
   assert.equal(shipAnimates({ first: false, backward: false, reduceMotion: true }), false);
   assert.equal(shipAnimates({ first: false, backward: false, reduceMotion: false }), true);
 });
+
+test("the newest ship marker centers on the endpoint and earlier ones stack left", () => {
+  const endpoint = 500;
+  assert.equal(shipMarkerLeft(endpoint, 0, 1) + SHIP_MARK_W / 2, endpoint);
+  const two = [shipMarkerLeft(endpoint, 0, 2), shipMarkerLeft(endpoint, 1, 2)];
+  assert.equal(two[1] + SHIP_MARK_W / 2, endpoint);
+  assert.ok(two[0] < two[1]);
+  assert.equal(two[1] - two[0], SHIP_MARK_W + 4);
+});
+

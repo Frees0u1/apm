@@ -733,7 +733,16 @@ export function lineAt(state, t) {
     }
     const skip = activePr === null ? undefined : skips.get(activePr);
     const reviewSkip = skip && skip.at <= at && (skip.issue === null || skip.issue === issue) ? { pr: activePr, at: skip.at, reason: skip.reason } : null;
-    const merge = activePr != null && progress.get(activePr) ? { pr: activePr, head: progress.get(activePr).head, since: progress.get(activePr).since } : undefined;
+    // The current head is the newest verified head of the current round; a
+    // merge attempt on another head is stale (a later round kept the PR but
+    // moved the head), so only an attempt on the current head reads as
+    // progress. With no verified head yet every open attempt still reads, as
+    // before.
+    const verifiedHead = mine
+      .filter((f) => f.run.role === "verifier" && f.reported !== null && f.reported <= at && f.outcome === "done")
+      .sort((a, b) => a.reported - b.reported).at(-1)?.run?.result?.head ?? null;
+    const openMerge = activePr != null ? progress.get(activePr) : undefined;
+    const merge = openMerge && (verifiedHead === null || openMerge.head === verifiedHead) ? { pr: activePr, head: openMerge.head, since: openMerge.since } : undefined;
     crates.push({
       issue, title, prs, station, agents, since, trail,
       ...((station === "approval" || station === "merge") && !agents.length ? { waitsOnYou: true } : {}),

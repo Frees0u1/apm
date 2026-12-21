@@ -40,6 +40,10 @@ One failed brief never blocks the briefs after it. A send error stays on its own
 
 A permission request is delivered again later than in earlier versions. The first redelivery now comes after about 8.6 min, not after 90 s.
 
+## Stale briefs
+
+When briefs wait in the queue and the supervisor gets no delivery for 30 minutes, the panel marks the supervisor as stale. The board shows a warning banner with the waiting count and the age of the oldest brief. The banner also names the latest brief error when the engine recorded one. A delivery clears the marker. The marker never appears in idle mode or during a quiet period.
+
 ## Quiet period
 
 A quiet period starts when the provider of the supervisor has no quota, or is paused. The quota-protection pause is one such pause. During the period the engine sends no brief and creates no supervisor agent. The engine also stops the clock for redelivery. No event becomes a dead letter, and no notification about a busy supervisor goes to you.
