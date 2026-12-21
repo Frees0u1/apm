@@ -63,8 +63,9 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
   assert.ok(Object.keys(example.checks).length > 0, "the repository lists its checks");
   const config = { commands: { test: example.commands.test, setup: example.commands.setup }, checks: example.checks };
   const v = { ...vars, worktree: "wt", repo: "repo", state: "state", skills: "skills", gitdir: "gd", gitcommon: "gc", test: config.commands.test, setup: config.commands.setup };
-  // npm scripts the old built-in list allowed that package.json does not define: their rules are gone on purpose.
-  const dropped = new Set(["npm run test", "npm run check", "npm run build"]);
+  // npm scripts the old built-in list allowed that package.json does not define, and PR label/create/edit commands moved
+  // to broker-judged so Tier 0 blocked-engine-only can inspect labels: their prefix allow rules are gone on purpose.
+  const dropped = new Set(["npm run test", "npm run check", "npm run build", "gh pr create", "gh pr edit", "apm-flow pr-label"]);
   const droppedRule = (r) => [...dropped].some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:npm (test|run (test|typecheck|lint|check|build)`));
   // `apm-flow artifacts`, `apm-flow skills check` and `apm-flow supervisor` are commands added since main's lists were recorded; so are the exact-name `Skill(<name>)` rules.
   const isCheckRule = (r) => /^Skill\([^*()]+\)$/.test(r) || /apm-flow (?:artifacts|skills check|supervisor\b)/.test(r) || Object.values(config.checks).some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(`));
@@ -76,8 +77,8 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
       assert.deepEqual(now.problems, [], key);
       const { allow, deny = [] } = now.settings.permissions;
       // Denies added since main's lists were recorded: the Codex rules file (permissions-codex-execpolicy.test.mjs covers
-      // it) and the maintainer-only `apm-flow profile drain` (the manifest's admin subcommands).
-      assert.deepEqual(deny.filter((r) => r !== "Edit(**/.codex/rules/**)" && !/apm-flow (?:profile drain|work handback|engine quiesce|(?:supervisor|supervisor) (?:mode|approve|allow|answer))/.test(r)), golden[key].deny, `${key} deny`);
+      // it), Tier 0 blocked-engine-only regexes on agy, and the maintainer-only `apm-flow profile drain` (the manifest's admin subcommands).
+      assert.deepEqual(deny.filter((r) => r !== "Edit(**/.codex/rules/**)" && !/\[Bb\]\[Ll\]\[Oo\]\[Cc\]\[Kk\]\[Ee\]\[Dd\]/.test(r) && !/apm-flow (?:profile drain|work handback|engine quiesce|(?:supervisor|supervisor) (?:mode|approve|allow|answer))/.test(r)), golden[key].deny, `${key} deny`);
       const removed = golden[key].allow.filter((r) => !allow.includes(r));
       const added = allow.filter((r) => !golden[key].allow.includes(r));
       assert.ok(removed.every(droppedRule), `${key} removed: ${removed.filter((r) => !droppedRule(r)).join(", ")}`);
@@ -87,7 +88,7 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
   for (const provider of ["codex", "muse"]) for (const role of POLICY_ROLES) assert.deepEqual(compile(config, role, provider, v).args ?? null, golden[`${provider}/${role}`].args, `${provider}/${role}`);
   const kit = agyKitSpec(config);
   for (const [g, def] of Object.entries(golden.agy.groups)) {
-    assert.deepEqual((kit.groups[g]?.deny ?? []).filter((r) => !/apm-flow (?:profile drain|work handback|engine quiesce|(?:supervisor|supervisor) (?:mode|approve|allow|answer))/.test(r)), def.deny, `agy group ${g} deny`);
+    assert.deepEqual((kit.groups[g]?.deny ?? []).filter((r) => !/\[Bb\]\[Ll\]\[Oo\]\[Cc\]\[Kk\]\[Ee\]\[Dd\]/.test(r) && !/apm-flow (?:profile drain|work handback|engine quiesce|(?:supervisor|supervisor) (?:mode|approve|allow|answer))/.test(r)), def.deny, `agy group ${g} deny`);
     const allow = kit.groups[g]?.allow ?? [];
     assert.ok(def.allow.filter((r) => !allow.includes(r)).every(droppedRule), `agy group ${g} removed`);
     assert.ok(allow.filter((r) => !def.allow.includes(r)).every(isCheckRule), `agy group ${g} added`);
