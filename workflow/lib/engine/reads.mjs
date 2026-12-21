@@ -61,7 +61,7 @@ export function runRows(runs, { since, before, limit, now }) {
 // `engine runs --rows --attention`: one page of the attention rows only (the runs
 // `attentionRuns` selects), from the live run set, in the same order. Pinned runs
 // are attention by definition here, so they are kept, not left out.
-export function attentionRunRows(runs, { before, limit, now }) {
+export function attentionRunRows(runs, { before, limit }) {
   const size = limit === null ? DEFAULT_PAGE : Number(limit);
   if (!Number.isInteger(size) || size < 1) throw fail(`--limit: not a positive integer: ${limit}`);
   const sorted = [...runs].filter((r) => attentionRuns([r]).length > 0).sort(newestFirst);
@@ -72,7 +72,6 @@ export function attentionRunRows(runs, { before, limit, now }) {
     if (at === -1) restarted = true;
     else from = at + 1;
   }
-  void now;
   const page = sorted.slice(from, from + size);
   return { runs: page.map((r) => slimRun(r, null)), more: sorted.length - from - page.length, cursor: page.at(-1)?.run ?? null, restarted };
 }
