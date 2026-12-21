@@ -8,8 +8,9 @@ import { hasOption, needsNetwork, writes } from "./common.mjs";
 // The modes `muse exec --sandbox-network` accepts in Muse Code 1.4.28 (checked with `muse exec --help`):
 // an `unrestricted` value the kit once allowed is refused by the CLI, so it is no longer a valid profile value.
 const SANDBOX_NETWORKS = ["enabled", "proxy-only", "restricted"];
-// The quota banner of Muse's own subscription window. Paseo reports no usage window for Muse (so usage is unknown:
-// admit treats it as available, never paused), and the engine only learns muse quota from its own 429s, observed as
+// The quota banner of Muse's own subscription window. Paseo reports no usage window for Muse (the engine reads it from
+// `muse usage --json`, see usageProbe below; with no usable CLI usage is unknown: admit treats it as available, never
+// paused), and the engine then learns muse quota only from its own 429s, observed as
 // e.g. "API error 429 […]: Subscription quota exhausted. Your usage window resets at 2026-12-14T11:47:12Z.
 // (rate_limit_error)". The match names the pool; the reset time comes from the shared "resets at <ISO>" parse.
 const QUOTA_BANNER = /subscription quota exhausted/i;
