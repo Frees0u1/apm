@@ -599,13 +599,14 @@ export function lineAt(state, t) {
   const titles = new Map([...(snap.issues ?? []), ...(snap.prs ?? [])].map((x) => [x.number, x.title]));
   const facts = all.filter((f) => f.start <= at);
   const live = (f) => f.stateAt(at) !== null && (LIVE.includes(f.stateAt(at)) || f.stateAt(at) === "suspended");
-  // A crate ships at its newest `merged` or `issue.closed` event at or before `t`. An issue that is open now (the snapshot
-  // holds the open issues) ignores the events older than its newest run at `t`: it was reopened, or the merged PR did not
-  // close it, and its work went on. An issue with neither event that is not open now shipped at its last recorded
-  // activity. Without a snapshot nothing ships by that rule.
+  // A crate ships at its newest `merged`, `merge.done` (confirmation-time fallback), or `issue.closed` event at or
+  // before `t`. An issue that is open now (the snapshot holds the open issues) ignores the events older than its newest
+  // run at `t`: it was reopened, or the merged PR did not close it, and its work went on. An issue with neither event
+  // that is not open now shipped at its last recorded activity. Without a snapshot nothing ships by that rule.
   const closed = full.filter((e) => e.kind === "issue.closed" && ms(e.at) <= at);
-  const shipEvents = [...merged, ...closed];
-  const everShipped = new Set(full.filter((e) => e.kind === "issue.closed" || e.kind === "merged").map((e) => e.issue ?? issueOfPr.get(e.pr)).filter(Boolean));
+  const dones = full.filter((e) => e.kind === "merge.done" && ms(e.at) <= at).map((e) => ({ ...e, issue: e.issue ?? issueOfPr.get(e.pr) ?? null }));
+  const shipEvents = [...merged, ...dones, ...closed];
+  const everShipped = new Set(full.filter((e) => e.kind === "issue.closed" || e.kind === "merged" || e.kind === "merge.done").map((e) => e.issue ?? issueOfPr.get(e.pr)).filter(Boolean));
   const openNow = Array.isArray(snap.issues) ? new Set(snap.issues.map((i) => i.number)) : null;
   const lastActivity = (issue) => Math.max(...all.filter((f) => f.issue === issue).flatMap((f) => [f.start, f.end, f.reported]).filter((x) => Number.isFinite(x)));
   const shipTime = (issue) => {
@@ -642,7 +643,7 @@ export function lineAt(state, t) {
       station = trail.length ? restStation(trail) : mine.at(-1).station;
       since = trail.length ? trail.at(-1).at : mine.at(-1).start;
     }
-    const prs = [...new Set([...mine.map((f) => f.pr), ...merged.filter((e) => e.issue === issue).map((e) => e.pr)].filter(Boolean))].sort((a, b) => a - b);
+    const prs = [...new Set([...mine.map((f) => f.pr), ...merged.filter((e) => e.issue === issue).map((e) => e.pr), ...dones.filter((e) => e.issue === issue).map((e) => e.pr)].filter(Boolean))].sort((a, b) => a - b);
     const title = shipEvents.find((e) => e.issue === issue && e.title)?.title ?? titles.get(issue) ?? `#${issue}`;
     const agents = running.map((f) => agentOf(f, at, title === `#${issue}` ? null : title));
     // The PR active in the frame is the newest run's PR at or before `t`; its recorded zero-reviewer plan, if any,
@@ -676,7 +677,7 @@ export function lineAt(state, t) {
   return {
     at: iso(at), crates, stations,
     engine: { ...engine, facts: liveRuns.length ? [`${liveRuns.length} run${liveRuns.length === 1 ? "" : "s"} live`] : [], running: running || waiting },
-    shipped: new Set(merged.map((e) => e.pr)).size,
+    shipped: shipItems.length,
     shipItems,
     repo: facts.filter((f) => f.run.role === "setup" && live(f)).map((f) => agentOf(f, at)),
     supervisor: supervisorAt(full, at),

@@ -117,10 +117,15 @@ test("AC-4: each confirmed merge yields one ship item at GitHub's merge time; le
   // A duplicate merged event for the same PR keeps one item.
   state.events.append({ kind: "merged", pr: 30, issue: 7, title: "Seven", base: "main", sha: "abc" }, min(71));
   assert.equal(lineAt(state, iso(72)).shipItems.length, 1);
-  // A merge.done without a merged event still ships the PR at the confirmation time.
+  // A merge.done without a merged event still ships the PR at the confirmation time, and the count,
+  // the list, and the crate station agree on that fallback path.
   const other = base();
   other.events.append({ kind: "merge.done", pr: 31, issue: 7, head: H, sha: "d".repeat(40), leftovers: [], memory: null, archived: [], cleaned: true }, min(40));
-  assert.deepEqual(lineAt(other, iso(41)).shipItems, [{ pr: 31, issue: 7, title: "PR 31", at: iso(40) }]);
+  const fallback = lineAt(other, iso(41));
+  assert.deepEqual(fallback.shipItems, [{ pr: 31, issue: 7, title: "PR 31", at: iso(40) }]);
+  assert.equal(fallback.shipped, 1);
+  assert.equal(crateOf(fallback, 7).station, "shipped");
+  assert.ok(crateOf(fallback, 7).prs.includes(31));
 });
 
 test("AC-5: closure and snapshot absence yield no ship items; later work keeps the first shipment", () => {
