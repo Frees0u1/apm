@@ -220,6 +220,16 @@ test("apm server: changed(repo) immediately pushes updated state to all panel an
   assert.equal(runsEvents.length, 2);
   assert.equal(runtimeEvents.length, 2);
   assert.equal(sidebarEvents.length, 2);
+
+  // Case-insensitive repo matching: origin-remote casing still clears caches and notifies subscriptions.
+  f.outputs["engine panel --live --json"] = panel({ live: true, decisions: [] });
+  apm.changed("ACME/Widgets");
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(statusEvents.length, 3);
+  assert.equal((statusEvents.at(-1) as EngineStatus).counts.waits, 0);
+  assert.equal(inboxEvents.length, 3);
+  assert.equal(sidebarEvents.length, 3);
   ctl.abort();
 });
 

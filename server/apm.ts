@@ -193,9 +193,17 @@ export function createApm(deps: ApmDeps) {
     }
   }
   const changed = (repo: string) => {
-    reads.delete(repo);
-    drop(repo);
-    for (const fn of listeners.get(repo) ?? []) fn();
+    const want = repo.toLowerCase();
+    const keys = new Set<string>([repo]);
+    for (const k of reads.keys()) if (k.toLowerCase() === want) keys.add(k);
+    for (const k of lastGood.keys()) if (k.toLowerCase() === want) keys.add(k);
+    for (const k of writes.keys()) if (k.toLowerCase() === want) keys.add(k);
+    for (const k of listeners.keys()) if (k.toLowerCase() === want) keys.add(k);
+    for (const k of keys) {
+      reads.delete(k);
+      drop(k);
+      for (const fn of listeners.get(k) ?? []) fn();
+    }
   };
 
   // A subscription: pushes the part now, every PUSH_MS, and right after a write to the repository, until aborted.
