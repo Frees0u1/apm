@@ -10,8 +10,9 @@
 //      again, the engine removes its own quota pause. A pause the maintainer wrote is never touched.
 // Admission reads the same cache (providerStatus): a provider over the threshold, or over `quota.startWorkPercent` for
 // new work, is skipped for the next one in the role's list. A report older than USAGE_MAX_AGE_MS, a provider Paseo
-// has no usage source for (CodeBuddy, OpenCode, Muse), or a failed fetch (status error, or no measured window) counts as unknown:
-// available, and never clears a quota pause.
+// has no usage source for (CodeBuddy, OpenCode), or a failed fetch (status error, or no measured window) counts as unknown:
+// available, and never clears a quota pause. Muse is the exception to "Paseo reports it": the Paseo backend fills its
+// windows from `muse usage --json` (adapter usageProbe, cached 5 minutes), and unknown when that CLI fails.
 import { ignore } from "../../../shared/ignore.mjs";
 import { PROVIDERS, normalizeTargets, parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { DISPATCH_ROLES } from "../protocol.mjs";
@@ -56,6 +57,8 @@ export function normalizeUsage(payload, now = Date.now()) {
     at: new Date(now).toISOString(),
     providers,
     ...(payload?.manualRefreshAt && Object.keys(payload.manualRefreshAt).length ? { manualRefreshAt: payload.manualRefreshAt } : {}),
+    // The CLI usage reads of the last ticks ({ at, entry } per provider), so a tick in a new process keeps the 5 minute TTL.
+    ...(payload?.cliUsage && Object.keys(payload.cliUsage).length ? { cliUsage: payload.cliUsage } : {}),
   };
 }
 
@@ -371,7 +374,7 @@ export async function refreshQuota(engine) {
   const backend = Object.values(engine.backends || {}).find((b) => typeof b.usage === "function");
   const prev = readUsage(engineState(engine));
   const wantedProviders = [...new Set(profileProviders(engine.config).map((t) => paseoProviderId(parseTarget(t).provider)))];
-  const report = backend ? await backend.usage({ providers: wantedProviders, lastManualRefreshAt: prev?.manualRefreshAt || {} }) : null;
+  const report = backend ? await backend.usage({ providers: wantedProviders, lastManualRefreshAt: prev?.manualRefreshAt || {}, cliUsage: prev?.cliUsage || {} }) : null;
   const usage = report ? normalizeUsage(report, now) : prev;
   if (report) {
     writeUsage(engineState(engine), usage);
