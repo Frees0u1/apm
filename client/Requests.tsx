@@ -511,7 +511,9 @@ function PreviewBody(p: {
     setFieldKey((k) => k + 1);
     void p.onRevise(r, text);
   };
-  const tags = d ? [d.type, d.state, ...d.labels.filter((l) => l !== d.state)].filter((x): x is string => !!x) : [];
+  const extraLabels = d ? d.labels.filter((l) => l !== d.state) : [];
+  const stateTone = d ? cachedTone(c, stateFamily(d.state)) : null;
+  const hasTags = !!d && (!!d.type || !!d.state || extraLabels.length > 0);
   return (
     <View style={{ gap: space[3] }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[2], flexWrap: "wrap" }}>
@@ -523,11 +525,21 @@ function PreviewBody(p: {
       {d ? (
         <View style={{ borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, padding: space[3], gap: space[2] + optical, opacity: regenerating ? 0.6 : 1 }}>
           <Text style={{ fontSize: type.section.fontSize, fontWeight: "600", color: c.foreground }}>{d.title}</Text>
-          {tags.length ? (
+          {hasTags ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1] + optical }}>
-              {tags.map((t, i) => (
-                <View key={`${i}:${t}`} style={{ borderRadius: radius.control, paddingHorizontal: space[1] + optical, paddingVertical: optical, backgroundColor: c.surface2 }}>
-                  <Text style={{ fontSize: type.caption.fontSize, fontWeight: "500", color: c.foreground }}>{t}</Text>
+              {d.type ? (
+                <View accessibilityLabel={`Issue type: ${d.type}`} style={{ borderRadius: radius.control, paddingHorizontal: space[1] + optical, paddingVertical: optical, backgroundColor: c.surface2 }}>
+                  <Text style={{ fontSize: type.caption.fontSize, fontWeight: "500", color: c.foreground }}>{d.type}</Text>
+                </View>
+              ) : null}
+              {d.state ? (
+                <View accessibilityLabel={`Start state: ${d.state}`} style={{ borderRadius: radius.control, paddingHorizontal: space[1] + optical, paddingVertical: optical, backgroundColor: stateTone?.chip ?? c.surface2 }}>
+                  <Text style={{ fontSize: type.caption.fontSize, fontWeight: "500", color: stateTone?.muted ?? c.foregroundMuted }}>{d.state}</Text>
+                </View>
+              ) : null}
+              {extraLabels.map((l, i) => (
+                <View key={`${i}:${l}`} accessibilityLabel={`Label: ${l}`} style={{ borderRadius: radius.control, paddingHorizontal: space[1] + optical, paddingVertical: optical, backgroundColor: c.surface2 }}>
+                  <Text style={{ fontSize: type.caption.fontSize, fontWeight: "500", color: c.foreground }}>{l}</Text>
                 </View>
               ))}
             </View>
@@ -784,7 +796,7 @@ function RequestRowCard(p: {
     if (r.draft) actions = [<Btn key="preview" kind="secondary" label="Preview" a11y="Open draft preview" onPress={() => p.onPreview(r)} />];
   } else if (r.status === "preview") {
     // A draft waiting for the user's confirmation is unfinished work: it sits with the pending items, never in the collapsed Submitted section.
-    line = <Text style={{ fontSize: type.meta.fontSize, color: c.accent }}>Draft ready · {r.draft?.state ?? "Triage"}{where}</Text>;
+    line = <Text style={{ fontSize: type.meta.fontSize, color: c.accent }}>Draft ready · {r.draft?.type ? `${r.draft.type} · ` : ""}{r.draft?.state ?? "Triage"}{where}</Text>;
     actions = [
       <Btn key="discard" kind="quiet" label={p.busy === `${r.id}:discard` ? "Discarding…" : "Discard"} a11y="Discard draft" disabled={p.busy === `${r.id}:discard`} onPress={() => p.onDiscard(r)} />,
       <Btn key="preview" kind="accent" label="Preview" a11y="Preview draft before filing" onPress={() => p.onPreview(r)} />,

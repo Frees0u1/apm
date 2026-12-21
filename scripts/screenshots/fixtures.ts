@@ -323,6 +323,13 @@ const failedRow = (id: string, text: string, error: string, retry: "agent" | "gi
 let failedRows = scenario === "failed" ? [
   failedRow("req-0001-aaaa", "The login button is grey in dark mode", "The agent stopped: provider quota exhausted", "agent"),
   failedRow("req-0002-bbbb", "Export fails with a timeout on big boards", "HTTP 422: Label does not exist", "github"),
+] : scenario === "preview" ? [
+  requestRowSchema.parse({
+    id: "req-prev-0001", repo: REPO, text: "The login button is grey in dark mode", startedAt: ago(3 * minute), agentId: "agent-prev-0001",
+    status: "preview", archived: false, number: null, url: null, title: "Login button is grey in dark mode", state: "Triage",
+    draft: { type: "Bug", title: "Login button is grey in dark mode", body: "### What happened\nThe login button renders grey instead of accent blue in dark mode.\n\n### Expected\nUses the accent token.", labels: ["Priority:P2", "Area:Board"], state: "Triage" },
+    issueType: null, githubState: null, similar: [], error: null, retry: null, updatedAt: ago(2 * minute),
+  }),
 ] : [];
 const poolPause = scenario === "pool-pause-no-quota"
   ? { id: "p1", kind: "pause" as const, provider: "agy:gemini", at: ago(minute), by: "engine", reason: "quota: session limit" }

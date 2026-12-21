@@ -66,10 +66,13 @@ export function projectionSource(cache, today = () => new Date().toISOString().s
   // A record appears once; the copy with the newer times.updated wins, as runsStore.peek does.
   const records = () => {
     const by = new Map();
-    for (const { row } of cache.runs) {
-      if (!row) continue;
-      const old = by.get(row.run);
-      if (!old || String(row.times?.updated ?? "") > String(old.times?.updated ?? "")) by.set(row.run, row);
+    for (const group of cache.runs) {
+      const list = Array.isArray(group.rows) ? group.rows : [group.row];
+      for (const row of list) {
+        if (!row) continue;
+        const old = by.get(row.run);
+        if (!old || String(row.times?.updated ?? "") > String(old.times?.updated ?? "")) by.set(row.run, row);
+      }
     }
     return [...by.values()];
   };
@@ -100,6 +103,7 @@ export const EVENT_KEYS = [
 export const HOLD_KEYS = ["kind", "id", "issue", "pr", "by", "paused", "reason"];
 const IDENTITY_KEYS = ["dev", "ino", "size", "mtimeNs", "ctimeNs"];
 export const RUN_PATH = /^runs\/(?:(?:\d{4}-\d{2}-\d{2}|_migrating)\/)?[^/]+\.json$/;
+export const RUN_ARCHIVE_PATH = /^runs\/archive\/\d{4}-\d{2}-\d{2}\.json$/;
 const EVENT_PATH = /^(?:events\/\d{4}-\d{2}-\d{2}|events(?:\.1)?)\.jsonl$/;
 const HEX = /^[0-9a-f]{64}$/;
 const DECIMAL = /^-?(?:0|[1-9]\d*)$/;
@@ -126,12 +130,12 @@ export function checkProjection(cache, digest) {
     if (!object(file) || typeof file.path !== "string" || seen.has(file.path) ||
         !IDENTITY_KEYS.every((key) => typeof file[key] === "string" && DECIMAL.test(file[key])) ||
         file.ino === "0" || file.ctimeNs === "0" || file.size.startsWith("-")) return "invalid";
-    if (RUN_PATH.test(file.path) && file.path !== "runs/active.json") runPaths.push(file.path);
+    if ((RUN_PATH.test(file.path) || RUN_ARCHIVE_PATH.test(file.path)) && file.path !== "runs/active.json") runPaths.push(file.path);
     else if (EVENT_PATH.test(file.path)) eventPaths.push(file.path);
     else return "invalid";
     seen.add(file.path);
   }
-  if (!validGroups(runs, runPaths, (group) => validRun(group.row)) ||
+  if (!validGroups(runs, runPaths, (group) => RUN_ARCHIVE_PATH.test(group.path) ? Array.isArray(group.rows) && group.rows.every(validRun) : validRun(group.row)) ||
       !validGroups(events, eventPaths, (group) => Array.isArray(group.rows) && group.rows.every(validEvent)) ||
       digest(JSON.stringify({ meta, runs, events })) !== checksum) return "invalid";
   return "valid";
