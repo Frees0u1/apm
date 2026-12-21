@@ -53,8 +53,18 @@ const liveStations: StationState[] = [
   st("approval", "Awaiting approval", "warn"),
   st("merge", "Running", "ok"),
 ];
-const live: LineData = { crates: liveCrates, stations: liveStations, engine: running, shipped: 14, shipItems: [{ pr: 233, issue: 209, title: "Logs: rotate files", at: new Date(t(10, 5)).toISOString() }], repo: [],
-  supervisor: { agentId: "agent-sup", provider: "claude", mode: "autopilot", since: null, status: "running" } };
+const live: LineData = {
+  crates: liveCrates, stations: liveStations, engine: running, shipped: 14,
+  shipItems: [
+    { pr: 233, issue: 209, title: "Logs: rotate files", at: new Date(t(10, 5)).toISOString() },
+    { pr: 229, issue: 207, title: "Board: compact header", at: new Date(t(9, 40)).toISOString() },
+    { pr: 227, issue: 205, title: "Engine: merge queue", at: new Date(t(9, 15)).toISOString() },
+    { pr: 225, issue: 203, title: "CLI: doctor checks", at: new Date(t(8, 50)).toISOString() },
+    { pr: 224, issue: null, title: "Chore: update lockfile", at: new Date(t(8, 20)).toISOString() },
+  ],
+  repo: [],
+  supervisor: { agentId: "agent-sup", provider: "claude", mode: "autopilot", since: null, status: "running" },
+};
 
 // The same day as events: the line at each one is rebuilt from the run records (here, by hand).
 export const EVENTS: ReplayEvent[] = [

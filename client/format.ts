@@ -125,6 +125,24 @@ export function reviewSections<T extends Pick<Pr, "column" | "repo" | "number"> 
     .filter((s) => s.items.length > 0);
 }
 
+// The For you empty state: true only when both the inbox and PR list loaded with no error, and neither Needs you nor
+// To review has an item. Agents revising and Merge queue rows do not suppress All clear.
+export function forYouClear(input: {
+  inboxLoaded: boolean;
+  inboxError: boolean;
+  inboxCount: number;
+  prsLoaded: boolean;
+  prsError: boolean;
+  reviewCount: number;
+}): boolean {
+  return input.inboxLoaded
+    && !input.inboxError
+    && input.prsLoaded
+    && !input.prsError
+    && input.inboxCount === 0
+    && input.reviewCount === 0;
+}
+
 // What a transitional row says: Approving while the GitHub request runs, then who merges next. Managed PRs wait on the
 // engine; a Manual or unmanaged PR waits on a person to merge it on GitHub.
 export function approvalTransitionStatus(

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { approvalText, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_MARK_W, shipAnimates, shipEndpointX, shipLabel, shipMarkerLeft, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { approvalText, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type ShipItem, type Stamp } from "../client/agents-line.ts";
+import { shipBrief } from "../client/task-brief.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -15,12 +16,12 @@ const line = (crates: Crate[]): LineData => ({ crates, stations: [], engine: { w
 
 test("the line is six station rows under the lane heads and above the Shipped row; it fits a phone", () => {
   const g = lineGeometry(true, 390);
-  assert.deepEqual([bandTop(g, 0), bandTop(g, 5), bandTop(g, 6), g.height], [28, 368, 436, 472]);
-  assert.ok(g.headH <= 28 && g.bandH <= 68);
+  assert.deepEqual([bandTop(g, 0), bandTop(g, 5), bandTop(g, 6), g.height], [28, 368, 436, 486]);
+  assert.ok(g.headH <= 28 && g.bandH <= 68 && g.binH === 50);
   // The crate holds its stencil (line 13), a 1 px gap and the PR sticker (line 11) inside its 2 px border.
   assert.ok(g.crateH - 4 >= 13 + 1 + 11);
   const w = lineGeometry(false, 964);
-  assert.deepEqual([w.side, w.laneW, w.fit, w.headH, w.bandH], [152, 100, 8, 44, 96]); // wide does not change
+  assert.deepEqual([w.side, w.laneW, w.fit, w.headH, w.bandH, w.binH], [152, 100, 8, 44, 96, 56]);
 });
 
 test("on a phone at least three lanes show in full and they share the width: no lane is cut off at the edge", () => {
@@ -40,7 +41,7 @@ test("a crate stands low in its station's row, so its robots stand above it in t
   assert.equal(crateTop(g, "verify"), 232 + 68 - 29 - 6);
   assert.equal(crateTop(g, "approval"), 300 + 68 - 29 - 6);
   assert.equal(crateTop(g, "merge"), 368 + 68 - 29 - 6);
-  assert.equal(crateTop(g, "shipped"), 436 + 3.5);
+  assert.equal(crateTop(g, "shipped"), 436 + 10.5);
   // The robots stand directly above the crate (rider height 12 + 1.18 * robot) and stay inside their row, on a phone and wide.
   for (const compact of [true, false]) {
     const w = lineGeometry(compact, 390);
@@ -113,10 +114,13 @@ test("a failed verdict followed by an earlier station is a hand-back up the lane
 
 test("new crates, robots and stamps and the crates that just shipped count only against an earlier frame", () => {
   const before = line([crate(1, "plan", 0, [agent("a")]), crate(9, "merge", 0)]);
-  const none = { crates: new Set(), robots: new Set(), stamps: new Set(), left: new Set() };
+  const none = { crates: new Set(), robots: new Set(), stamps: new Set(), left: new Set(), ships: new Set() };
   assert.deepEqual(arrivals(null, before), none);
-  const after = line([crate(1, "implement", 0, [agent("b")], [ok("plan")]), crate(2, "plan", 5), crate(9, "shipped", 0, [], [ok("merge")])]);
-  assert.deepEqual(arrivals(before, after), { crates: new Set([2]), robots: new Set(["1/b"]), stamps: new Set(["1/0", "9/0"]), left: new Set([9]) });
+  const after: LineData = {
+    ...line([crate(1, "implement", 0, [agent("b")], [ok("plan")]), crate(2, "plan", 5), crate(9, "shipped", 0, [], [ok("merge")])]),
+    shipItems: [{ pr: 90, issue: 9, title: "t9", at: "2026-12-11T10:00:00.000Z" }],
+  };
+  assert.deepEqual(arrivals(before, after), { crates: new Set([2]), robots: new Set(["1/b"]), stamps: new Set(["1/0", "9/0"]), left: new Set([9]), ships: new Set([90]) });
   assert.deepEqual(arrivals(after, after), none);
 });
 
@@ -429,23 +433,42 @@ test("rework draws a loop from merge to implement only with a recorded hand-back
   assert.equal(reworkLoop(crate(219, "implement", 0)), null);
 });
 
-test("ship endpoint carries the merged issue and PR and stays in the scroll area", () => {
+test("ship belt labels, animation guards, windowing, slot positions, and brief target", () => {
   assert.equal(shipLabel(212, 230), "Merged #212 PR 230");
-  const g = lineGeometry(true, 390);
-  const endpoint = shipEndpointX(3, g.laneW);
-  assert.ok(endpoint > 0 && endpoint < 3 * g.laneW);
+  assert.equal(shipLabel(null, 231), "Merged PR 231");
   assert.equal(shipAnimates({ first: true, backward: false, reduceMotion: false }), false);
   assert.equal(shipAnimates({ first: false, backward: true, reduceMotion: false }), false);
   assert.equal(shipAnimates({ first: false, backward: false, reduceMotion: true }), false);
   assert.equal(shipAnimates({ first: false, backward: false, reduceMotion: false }), true);
-});
 
-test("the newest ship marker centers on the endpoint and earlier ones stack left", () => {
-  const endpoint = 500;
-  assert.equal(shipMarkerLeft(endpoint, 0, 1) + SHIP_MARK_W / 2, endpoint);
-  const two = [shipMarkerLeft(endpoint, 0, 2), shipMarkerLeft(endpoint, 1, 2)];
-  assert.equal(two[1] + SHIP_MARK_W / 2, endpoint);
-  assert.ok(two[0] < two[1]);
-  assert.equal(two[1] - two[0], SHIP_MARK_W + 4);
+  const many: ShipItem[] = Array.from({ length: 462 }, (_, i) => ({
+    pr: 1000 - i, issue: 500 - i, title: `Ship ${i}`, at: new Date(Date.UTC(2026, 11, 11, 12, 0) - i * 60_000).toISOString(),
+  }));
+  const win = shipBeltWindow(many);
+  assert.equal(win.shown.length, SHIP_BELT_LIMIT);
+  assert.equal(win.overflow, 462 - SHIP_BELT_LIMIT);
+  assert.equal(win.shown[0].pr, 1000);
+  assert.equal(win.shown[1].pr, 999);
+
+  for (const compact of [true, false]) {
+    const { w } = shipCrateSize(compact);
+    assert.equal(shipSlotX(0, compact), SHIP_BELT_PAD);
+    assert.equal(shipSlotX(1, compact), SHIP_BELT_PAD + w + SHIP_BELT_GAP);
+    assert.ok(shipSlotX(2, compact) > shipSlotX(1, compact));
+    assert.equal(shipBeltWidth(2, 0, compact), SHIP_BELT_PAD * 2 + 2 * w + SHIP_BELT_GAP);
+    assert.equal(shipBeltWidth(2, 5, compact), SHIP_BELT_PAD * 2 + 2 * w + SHIP_BELT_GAP * 2 + SHIP_OVERFLOW_W);
+  }
+
+  const linked = shipBrief({ pr: 230, issue: 212, title: "Webhook retries", at: "2026-12-11T10:00:00.000Z" }, null);
+  assert.equal(linked?.issue, 212);
+  assert.equal(linked?.title, "#212 Webhook retries");
+  assert.equal(shipBrief({ pr: 231, issue: null, title: "PR 231", at: "2026-12-11T10:00:00.000Z" }, null), null);
+
+  assert.equal(shipBackwardAfter("scrub-back"), true);
+  assert.equal(shipBackwardAfter("scrub-forward"), false);
+  assert.equal(shipBackwardAfter("play"), false);
+  assert.equal(shipBackwardAfter("next"), false);
+  assert.equal(shipBackwardAfter("now"), false);
+  assert.deepEqual(shipCrateSettleTargets(98), { x: 98, opacity: 1, sealScale: 1 });
 });
 
