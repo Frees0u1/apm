@@ -136,11 +136,11 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     return print(`acked: ${res.acked.join(" ") || "none"}; already acked: ${res.already.join(" ") || "none"}${res.unknown.length ? `; no such event now (kept 10 min): ${res.unknown.join(" ")}` : ""}`);
   }
   if (sub === "dead-letters") {
-    // Events the supervisor never acked within the delivery window, newest first.
+    // Events the supervisor never acked within the delivery window, and briefs that failed too often, newest first.
     const list = stateOf(dir).deadLetters.list().reverse();
     if (flag("--json")) return print(JSON.stringify(list, null, 2));
     const subject = (s) => (typeof s === "string" ? s : s == null ? "" : JSON.stringify(s));
-    return print(list.length ? list.map((d) => `${d.deadAt}  ${d.kind}  ${d.id}  ${subject(d.subject)}  (${d.deliveries?.length ?? 0} deliveries)`).join("\n") : "no dead letters");
+    return print(list.length ? list.map((d) => `${d.deadAt}  ${d.kind}  ${d.id}  ${subject(d.subject)}  (${d.deliveries?.length ?? 0} deliveries)${d.lastError ? `  ${d.lastError}` : ""}`).join("\n") : "no dead letters");
   }
   if (sub === "watch") {
     const w = readWatch(dir);

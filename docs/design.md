@@ -1582,6 +1582,7 @@ Checked again on the shipped tab container (the `agents.html` page of `npm run s
 3. **Replay console (built, #915):** the range sheet (Today, an issue's life, Since a merge), the pan gesture, tick merging, and Play, Next event and the speeds over the fetched events, with the frame pace of 10.5. The screenshot states `replay` and `busy` show it.
 4. **Plates and booth (built, #916):** the 10.4 words from the engine feeds that `engine panel --json` fills (`client/agents-plates.ts`, tested in `test/agents-plates.test.ts`); the booth uses the `ENGINE` words of the Engine panel header. The screenshot states `warnings` and `backoff` show the warning words.
 5. **Docs and screenshots (built, #917):** the README lines, the reference pictures and the headless motion check of the real tab. The motion pass on a device is not part of this slice (see 10.9).
+6. **Merge progress, rework, and shipment (issue #1316):** the line records a dated merge attempt per PR and head (`merge.start` to `merge.failed`, `merge.unknown`, `merge.done`, or `merged`), one `rework` event per accepted merge-related `sync-main` hand-back, and one `shipItems` entry per confirmed PR merge at GitHub's merge time. A close adds no shipment. The crate carries its active attempt in `merge`. The track shows the attempt and the hand-back in replay.
 
 ### 10.11 Task brief (issue #1133)
 

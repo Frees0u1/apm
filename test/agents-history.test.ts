@@ -14,13 +14,13 @@ const { createRun, newRun, transition } = await load("../workflow/lib/engine/run
 const { memoryState } = await load("../workflow/lib/engine/state/index.mjs");
 
 const keys = <T extends object>(k: Record<keyof T, true>) => Object.keys(k).sort();
-const LINE = keys<LineData>({ crates: true, stations: true, engine: true, shipped: true, repo: true, supervisor: true });
-const CRATE = keys<Crate>({ issue: true, title: true, prs: true, station: true, agents: true, since: true, trail: true, waitsOnYou: true, paused: true, reviewSkip: true });
+const LINE = keys<LineData>({ crates: true, stations: true, engine: true, shipped: true, shipItems: true, repo: true, supervisor: true });
+const CRATE = keys<Crate>({ issue: true, title: true, prs: true, station: true, agents: true, since: true, trail: true, waitsOnYou: true, paused: true, reviewSkip: true, merge: true });
 const STAMP = keys<Stamp>({ station: true, outcome: true, at: true, pr: true });
 const STATION = keys<StationState>({ station: true, word: true, tone: true, slots: true });
 const HEAD = keys<EngineHead>({ word: true, tone: true, facts: true, running: true });
 const AGENT = keys<CardAgent>({ id: true, run: true, name: true, role: true, provider: true, model: true, status: true, since: true, open: true });
-const OPTIONAL = ["waitsOnYou", "paused", "reviewSkip"];
+const OPTIONAL = ["waitsOnYou", "paused", "reviewSkip", "merge"];
 const min = (n: number) => Date.parse("2026-12-10T10:00:00Z") + n * 60_000;
 
 function walk(state: unknown, run: string, role: string, steps: [string, number, object?][]) {
