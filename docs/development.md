@@ -97,7 +97,7 @@ A complete run replaces `.apm/eva/report.json` in one atomic rename. An incomple
 
 ### Local link samples
 
-`scripts/eva/doc-links.mjs` scans relative Markdown file links in `docs/` and `workflow/spec/` at one fixed git revision. It exports `scanLinks`, `docLinksCollector` and `extractLinks`. The detector runs offline under `runCollectors` and emits delivery samples for missing local targets. [Local link samples](../workflow/spec/report.md#local-link-samples) gives the parser, path, sample and budget rules. `test/eva-doc-links.test.mjs` tests the module.
+`scripts/eva/doc-links.mjs` scans relative Markdown file links in `docs/` and `workflow/spec/` at one fixed git revision. It exports `scanLinks`, `docLinksCollector` and `extractLinks`. The detector runs offline under `runCollectors`. It emits a delivery sample for each missing local target. [Local link samples](../workflow/spec/report.md#local-link-samples) gives the parser, path, sample and budget rules. `test/eva-doc-links.test.mjs` tests the module.
 
 ### Layout and CI
 
