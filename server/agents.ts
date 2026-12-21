@@ -7,7 +7,7 @@ import path from "node:path";
 import { itemAgents, runsLedger, type LedgerAgent } from "../shared/agents.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { STATE_VERSION } from "../shared/state-version.mjs";
-import { CARD_FACTS_VERSION } from "../shared/card-facts.mjs";
+import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../shared/card-facts.mjs";
 import type { Raw as ProgressRaw } from "../shared/progress.ts";
 import type { MergeQueueEntryLike, QueuedJobLike, RunLike } from "../shared/review-placement.d.mts";
 
@@ -68,10 +68,14 @@ function stateVersionOf(dir: string): number | null {
 }
 
 // The card facts the engine writes each tick (workflow/lib/engine/card-facts.mjs):
-// compact rows for open work, or null when the file is missing, unreadable or of another version.
-export function cardFactsOf(dir: string): unknown[] | null {
+// compact rows for open work, or null when the file is missing, unreadable, of
+// another version, or older than the max age (a stopped engine or a failed
+// snapshot writes none, so stale facts would keep showing long-gone agents).
+export function cardFactsOf(dir: string, now: number = Date.now(), maxAgeMs: number = CARD_FACTS_MAX_AGE_MS): unknown[] | null {
   const doc = json(path.join(dir, "card-facts.json")) as { v?: unknown; at?: unknown; runs?: unknown } | null;
   if (!doc || doc.v !== CARD_FACTS_VERSION || typeof doc.at !== "string" || !Array.isArray(doc.runs)) return null;
+  const age = now - Date.parse(doc.at);
+  if (!Number.isFinite(age) || age < 0 || age > maxAgeMs) return null;
   return doc.runs;
 }
 
@@ -153,9 +157,10 @@ function boundedRecords(dir: string): unknown[] {
 }
 
 // The merged run records the board reads: the indexed records plus the card
-// facts, by run id, with the newer `times.updated` winning. A missing,
-// unreadable or versioned facts file, or a state directory newer than this
-// build reads, uses the bounded scan, so no card loses data.
+// facts, by run id, with the newer `times.updated` winning (a tie keeps the
+// live indexed record: the facts row can only be older than or equal to it).
+// A missing, unreadable, versioned or stale facts file, or a state directory
+// newer than this build reads, uses the bounded scan, so no card loses data.
 function runRecords(dir: string): unknown[] {
   const version = stateVersionOf(dir);
   if (version !== null && version > STATE_VERSION) return boundedRecords(dir);
@@ -170,7 +175,7 @@ function runRecords(dir: string): unknown[] {
     const id = runIdOf(f);
     if (!id) continue;
     const old = merged.get(id);
-    if (!old || updatedOf(f) >= updatedOf(old)) merged.set(id, f);
+    if (!old || updatedOf(f) > updatedOf(old)) merged.set(id, f);
   }
   return [...merged.values()];
 }

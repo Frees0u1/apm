@@ -348,7 +348,7 @@ test("board reads the index and the card facts without opening other day files",
     fs.writeFileSync(path.join(dir, "runs", "active.json"), JSON.stringify({ live1: day }));
     const facts = {
       v: 1,
-      at: "2026-12-06T10:00:00Z",
+      at: new Date().toISOString(),
       runs: [{ v: 2, run: "done1", ref: { issue: 12, pr: null }, role: "implementer", state: "recorded", backend: { agentId: "old-agent" }, provider: "codex", times: { admitted: "2026-12-05T09:00:00Z", updated: "2026-12-05T10:00:00Z" } }],
     };
     fs.writeFileSync(path.join(dir, "card-facts.json"), JSON.stringify(facts));
@@ -379,7 +379,7 @@ test("board keeps an old live run, a routed verifier result and its wait from th
     const head = "a".repeat(40);
     const facts = {
       v: 1,
-      at: "2026-12-06T10:00:00Z",
+      at: new Date().toISOString(),
       runs: [
         { v: 2, run: "archived", ref: { issue: 12, pr: null }, role: "implementer", state: "recorded", backend: { agentId: "archived-agent" }, provider: "codex", times: { admitted: "2026-12-05T09:00:00Z", updated: "2026-12-05T10:00:00Z" } },
         { v: 2, run: "ver1", ref: { issue: 12, pr: 30 }, role: "verifier", state: "recorded", backend: null, provider: "claude", targetHead: head, result: { status: "pass", head }, wait: null, routed: { next: "none" }, reconciliation: { status: "ok" }, times: { admitted: "2026-12-06T09:00:00Z", updated: "2026-12-06T09:30:00Z" } },
@@ -398,7 +398,31 @@ test("board keeps an old live run, a routed verifier result and its wait from th
   }
 });
 
-test("board uses the bounded scan when the facts are missing, invalid, of another version or newer than the build", () => {
+test("a merge tie keeps the live indexed record, not the facts row", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-card-facts-"));
+  try {
+    const dir = path.join(base, "acme-widgets");
+    const day = "2026-12-06";
+    fs.mkdirSync(path.join(dir, "runs", day), { recursive: true });
+    const updated = "2026-12-06T09:30:00Z";
+    // The indexed record was updated after the tick wrote facts, within the same millisecond.
+    fs.writeFileSync(path.join(dir, "runs", day, "tie.json"), JSON.stringify({ v: 2, run: "tie", ref: { issue: 12, pr: null }, role: "implementer", state: "running", backend: { agentId: "live-agent" }, provider: "claude", times: { admitted: "2026-12-06T09:00:00Z", updated } }));
+    fs.writeFileSync(path.join(dir, "runs", "active.json"), JSON.stringify({ tie: day }));
+    fs.writeFileSync(path.join(dir, "card-facts.json"), JSON.stringify({
+      v: 1,
+      at: new Date().toISOString(),
+      runs: [{ v: 2, run: "tie", ref: { issue: 12, pr: null }, role: "implementer", state: "recorded", backend: { agentId: "old-agent" }, provider: "codex", times: { admitted: "2026-12-06T09:00:00Z", updated } }],
+    }));
+    const records = engineRecordsOf("acme/widgets", base);
+    assert.equal(records.runs.length, 1);
+    assert.equal((records.runs[0] as { state?: string }).state, "running");
+    assert.deepEqual(agentsOf(repoAgents("acme/widgets", base), 12).map((a) => a.id), ["live-agent"]);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("board uses the bounded scan when the facts are missing, invalid, stale, of another version or newer than the build", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-card-facts-"));
   try {
     const dir = path.join(base, "acme-widgets");
@@ -413,10 +437,13 @@ test("board uses the bounded scan when the facts are missing, invalid, of anothe
     fs.writeFileSync(path.join(dir, "card-facts.json"), "{not json");
     assert.equal(cardFactsOf(dir), null);
     assert.deepEqual(ids(), ["agent-a"]);
-    fs.writeFileSync(path.join(dir, "card-facts.json"), JSON.stringify({ v: 2, at: `${day}T10:00:00Z`, runs: [] }));
+    fs.writeFileSync(path.join(dir, "card-facts.json"), JSON.stringify({ v: 2, at: new Date().toISOString(), runs: [] }));
     assert.equal(cardFactsOf(dir), null);
     assert.deepEqual(ids(), ["agent-a"]);
     fs.writeFileSync(path.join(dir, "card-facts.json"), JSON.stringify({ v: 1, at: `${day}T10:00:00Z`, runs: [] }));
+    assert.equal(cardFactsOf(dir), null);
+    assert.deepEqual(ids(), ["agent-a"]);
+    fs.writeFileSync(path.join(dir, "card-facts.json"), JSON.stringify({ v: 1, at: new Date().toISOString(), runs: [] }));
     assert.deepEqual(ids(), []);
     fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ v: 9999 }));
     assert.deepEqual(ids(), ["agent-a"]);
