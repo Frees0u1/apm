@@ -109,6 +109,18 @@ test("a line count that disagrees with the lcov is stale", () => {
   assert.equal(r.unknown.stale, 1);
 });
 
+test("a very large lcov record does not overflow the stack and still gives the right result", () => {
+  const n = 300_000;
+  const text = `${complexSource()}${"\n".repeat(n)}`;
+  const da = Array.from({ length: n }, (_, i) => `DA:${i + 1},1`).join("\n");
+  const body = lcov("scripts/a.mjs", { miss: [5] }).replace("end_of_record", `${da}\nend_of_record`);
+  const r = run({ files: [{ path: "scripts/a.mjs", text }], coverage: { revision: REV, lcov: body } });
+  assert.equal(r.samples.length, 1);
+  assert.deepEqual(r.unknown, { missing: 0, stale: 0, notInstrumented: 0 });
+  const past = run({ files: [{ path: "scripts/a.mjs", text }], coverage: { revision: REV, lcov: body.replace("end_of_record", `DA:${n + 100},1\nend_of_record`) } });
+  assert.equal(past.unknown.stale, 1);
+});
+
 test("excluded files are counted by reason", () => {
   const text = complexSource();
   const gen = `// @generated\n${text}`;
