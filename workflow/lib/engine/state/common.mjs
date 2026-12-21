@@ -167,6 +167,9 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     // filter.since (ms or ISO) narrows where to look: the index plus the day folders from its UTC day on; without it, every run.
     list: ({ since = null, ...filter } = {}) => runsFrom(since).filter((r) => r.v === 2 && r.run && matchRun(r, filter)).sort(byAdmitted).map(clone),
     live: () => (scopes ? cached() : p.live ? p.live() : p.all("runs")).filter((r) => r.v === 2 && r.run && OWNING_STATES.includes(r.state)).sort(byAdmitted).map(clone),
+    // The indexed records only (the index, no day folder is opened): live runs and runs that are not yet routed (every
+    // run `attentionRuns` selects). Without a `live` primitive the backend lists every run and the index filter applies.
+    indexed: () => (scopes ? cached() : p.live ? p.live() : p.all("runs")).filter((r) => r.v === 2 && r.run && indexed(r)).sort(byAdmitted).map(clone),
     // By times.updated, so a run admitted on an earlier day and updated since is returned: it reads every run.
     since: (t) => runs.list().filter((r) => Date.parse(r.times?.updated ?? r.times?.admitted ?? "") >= toMs(t)),
   };

@@ -16,9 +16,9 @@ import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { useHandBack } from "./HandBack";
 import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { PrAgents, usePrAgents } from "./Stats";
-import { age, approvalConfirmation, canRetryAct, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
+import { age, approvalConfirmation, approvalTransitionStatus, canRetryAct, neededPreview, reviewSections, reviewsWhileVerifying, stageOf, type PanelQueuesRef, type QueueRef } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
-import { MERGE_QUEUE_KEY, MergeQueuePanel } from "./MergeQueuePanel";
+import { MERGE_QUEUE_KEY, MergeQueuePanel, useMergeQueue } from "./MergeQueuePanel";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { progressDetail, progressParts } from "../shared/progress";
 import { stateFamily } from "./tint";
@@ -76,10 +76,18 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
     if (target) consume();
   }, [target, consume]);
   const repos = useContext(ReposContext);
-  const sections = reviewSections(prs);
-  const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   // Needs you: one source per repository, from the same cached feeds as Tasks. The engine chip scrolls to it.
   const sources = repos.map((repo) => { const e = engines.get(repo.toLowerCase()); return { repo, inbox: e?.inbox ?? null, error: e?.inboxError ?? null }; });
+  // The Merge queue panel's own read decides the handoff: the list and the panel share it, so a PR is never in both.
+  const queueRepo = sources[0]?.repo ?? null;
+  const queueQuery = useMergeQueue(queueRepo);
+  const panelQueues: PanelQueuesRef = useMemo(() => {
+    const m = new Map<string, QueueRef | null>();
+    if (queueRepo && queueQuery.data) m.set(queueRepo.toLowerCase(), queueQuery.data.mergeQueue);
+    return m;
+  }, [queueRepo, queueQuery.data]);
+  const sections = reviewSections(prs, engines, panelQueues);
+  const open = (pr: Pr) => setSel({ key: keyOf(pr), snapshot: pr });
   const prOf = (repo: string, n: number) => prs.find((x) => x.number === n && x.repo.toLowerCase() === repo.toLowerCase());
   const needs = useContext(OpenNeedsContext);
   const scroller = useRef<NativeScrollView | null>(null);
@@ -222,8 +230,10 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void
   ) : (
     <Btn kind="quiet" label="Open" a11y={`Open PR ${ref}`} onPress={onOpen} />
   );
-  const { failed } = usePrAct(pr);
+  const { failed, last } = usePrAct(pr);
   const waiting = usePrWaiting(pr);
+  const transitionPending = last?.status === "pending" && (last.variables?.kind === "approve" || last.variables?.kind === "own") && last.variables?.headSha === pr.headSha;
+  const transition = pr.column === "merge" ? approvalTransitionStatus(pr, transitionPending) : null;
   const flags = (
     <>
       {failed ? <Chip icon="CircleX" tone={c.statusDanger} label={failed.variables.kind === "accept" ? "Accept failed" : failed.variables.kind === "own" ? "Comment failed" : "Approve failed"} /> : null}
@@ -244,6 +254,8 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void
       </Press>
       {pr.blocked ? (
         <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: pr.blocker ? c.foreground : c.foregroundMuted }}>{pr.blocker ? neededPreview(pr.blocker) : "No reason given"}</Text>
+      ) : transition ? (
+        <Text accessibilityLabel={`Approval status: ${transition}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{transition}</Text>
       ) : progress ? (
         <Text accessibilityLabel={`Progress: ${progress.line}`} numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{progress.line}</Text>
       ) : null}
@@ -380,8 +392,8 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   const verb = design ? "Accept" : "Approve";
   // The state pill is left out where the section already says it: PendingReview or PendingDesign in To review. A PR
   // in To review on a passing verdict while still labeled Working shows that label, a PR in Agents revising shows
-  // whether it still waits on review or an agent is already revising it, and a PR in the merge column (it has no
-  // section, the sheet opens from a Needs you card or a Tasks button) shows its state.
+  // whether it still waits on review or an agent is already revising it, and a PR in the merge column (transitional
+  // section, or the sheet opens from a Needs you card or a Tasks button) shows its state.
   const pill = pr.column === "working" || pr.column === "revise" || pr.column === "merge" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
   // The pill takes its own state's tone, not the section's: a revised PR in To review still reads as Working.
   const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));

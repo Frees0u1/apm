@@ -43,7 +43,11 @@ const apply = <T extends Issue | Pr>(field: Field, x: T, r: Rec): T =>
 
 // The records still to be shown over what the server shows now (`s`): the server showing a record's result settles it and
 // every older one; showing neither the start nor a result means it moved on by itself, so nothing is shown; an expired
-// record or a PR action on another head no longer counts.
+// record or a PR action on another head no longer counts. An approve/own record settles once the server shows the merge
+// column; the transitional For you row after that is kept by `reconcileReviews`, which holds the merge column while the
+// engine snapshot still predates the approval (head-matched awaiting-approval / stale-approval hold), until the engine
+// queues the head or records the merge, the head moves, the PR leaves, placement moves it to revise/working, a refusal
+// drops it, or the record expires.
 function resolve(recs: Rec[], s: Val, now: number, head?: string): Rec[] {
   let live = recs.filter((r) => now - r.at < APPLIED_TTL_MS && (r.head === undefined || r.head === head));
   const k = live.map((r) => r.to).lastIndexOf(s);

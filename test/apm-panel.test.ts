@@ -207,6 +207,19 @@ test("apm server: runsPage reads the next page of the window through engine runs
   await assert.rejects(createApm(f.deps).runsPage("evil/repo", "f49"), /not one of/);
 });
 
+test("apm server: runsPage reads the first page with no before and omits --before; attentionPage reads the attention rows (#1303)", async () => {
+  const f = fakes();
+  f.outputs["engine runs --all --since 24h --limit 50 --json --rows"] = { runs: [], more: 0, cursor: null, restarted: false };
+  const first = await createApm(f.deps).runsPage("acme/widgets");
+  assert.deepEqual([first.more, first.cursor, first.restarted], [0, null, false]);
+  f.outputs["engine runs --rows --attention --limit 50 --json"] = { runs: [run({ run: "w1" })], more: 0, cursor: "w1", restarted: false };
+  const attention = await createApm(f.deps).attentionPage("acme/widgets");
+  assert.deepEqual(attention.runs.map((r) => r.run), ["w1"]);
+  f.outputs["engine runs --rows --attention --before w1 --limit 50 --json"] = { runs: [], more: 0, cursor: null, restarted: false };
+  assert.deepEqual((await createApm(f.deps).attentionPage("acme/widgets", "w1")).cursor, null);
+  await assert.rejects(createApm(f.deps).attentionPage("evil/repo"), /not one of/);
+});
+
 test("apm server: mergeQueue reads engine merge-queue alone while the full panel read is held (#1301)", async () => {
   const held = new Promise<string>(() => {});
   const f = fakes();

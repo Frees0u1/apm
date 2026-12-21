@@ -1,7 +1,7 @@
 import { type RepoEngineSnapshot } from "../shared/cards.ts";
 import type { Pr } from "../shared/contracts";
 import type { PrActKind } from "./applied.ts";
-import { inboxItems, type Inbox } from "../shared/panel.ts";
+import { inboxItems, MERGE_STAGES, type Inbox } from "../shared/panel.ts";
 import { placePrReview } from "../shared/review-placement.mjs";
 
 // Compact relative age for card metadata: 12m, 5h, 6d, 2w.
@@ -68,17 +68,75 @@ export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked"> &
   : !pr.state ? (pr.draft ? "Draft" : null)
   : pr.draft ? "Designing" : "Coding";
 
-// The For you list: sections in reading order, each holding the PR columns it shows (docs/design.md 2.3). The merge
-// column has no section: the Merge queue panel shows it. Empty sections are left out, and PRs keep their column order within a section, then their input order.
+// The For you list: sections in reading order, each holding the PR columns it shows (docs/design.md 2.3). A PR in the
+// merge column with no head-matched `mergeQueue.prs` entry sits in the transitional section until the engine queues it
+// or records its merge; a queued PR shows only in the Merge queue panel. Empty sections are left out, and PRs keep
+// their column order within a section, then their input order.
 export const REVIEW_SECTIONS = [
   { key: "waits", title: "To review", columns: ["review"] },
+  { key: "approving", title: "Approved · Waiting for engine", columns: ["merge"] },
   { key: "revising", title: "Agents revising", columns: ["revise", "working"] },
 ] as const satisfies readonly { key: string; title: string; columns: readonly Pr["column"][] }[];
 
-export function reviewSections<T extends Pick<Pr, "column">>(prs: readonly T[]): { key: string; title: string; items: T[] }[] {
+export type QueueRef = {
+  prs?: readonly { pr: number; head?: string | null; stage?: string | null }[] | null;
+  merged?: readonly { pr: number; sha?: string | null }[] | null;
+};
+type EnginesRef = ReadonlyMap<string, { inbox?: { mergeQueue?: QueueRef | null } | null }>;
+// The Merge queue panel's own read (`apm.merge-queue.get`), by lowercase repository, when it has answered. While it
+// answers, it decides the handoff: the panel and the list read the same record, so a PR is never in both or in neither.
+export type PanelQueuesRef = ReadonlyMap<string, QueueRef | null>;
+
+const headMatch = (entryHead: string | null | undefined, headSha: string | null | undefined): boolean =>
+  !headSha || !entryHead || entryHead === headSha;
+
+// A merge-column PR the engine already queues for its head belongs to the Merge queue panel, not to the list. Only the
+// queue's own stages count (`queueOrder` in shared/panel.ts): a hold-stage entry in `prs` is not queued. A PR the record
+// lists under `merged` is already in Recently merged. The panel's own read wins when it has answered; otherwise the
+// engine-panel inbox snapshot decides.
+export function isMergeQueued(
+  pr: Pick<Pr, "repo" | "number"> & Partial<Pick<Pr, "headSha">>,
+  engines?: EnginesRef | null,
+  panelQueues?: PanelQueuesRef | null,
+): boolean {
+  const key = pr.repo.toLowerCase();
+  const queue: QueueRef | null = panelQueues?.has(key) ? (panelQueues.get(key) ?? null) : (engines?.get(key)?.inbox?.mergeQueue ?? null);
+  if (!queue) return false;
+  const head = pr.headSha ?? null;
+  if ((queue.prs ?? []).some((e) => e.pr === pr.number
+    && (!!e.stage && (MERGE_STAGES as readonly string[]).includes(e.stage))
+    && headMatch(e.head, head))) return true;
+  return (queue.merged ?? []).some((m) => m.pr === pr.number && headMatch(m.sha, head));
+}
+
+export function reviewSections<T extends Pick<Pr, "column" | "repo" | "number"> & Partial<Pick<Pr, "headSha">>>(
+  prs: readonly T[], engines?: EnginesRef | null, panelQueues?: PanelQueuesRef | null,
+): { key: string; title: string; items: T[] }[] {
   return REVIEW_SECTIONS
-    .map((s) => ({ key: s.key, title: s.title, items: s.columns.flatMap((col) => prs.filter((p) => p.column === col)) }))
+    .map((s) => ({
+      key: s.key,
+      title: s.title,
+      items: s.columns.flatMap((col) => prs.filter((p) => {
+        if (p.column !== col) return false;
+        if (col === "merge" && isMergeQueued(p, engines, panelQueues)) return false;
+        return true;
+      })),
+    }))
     .filter((s) => s.items.length > 0);
+}
+
+// What a transitional row says: Approving while the GitHub request runs, then who merges next. Managed PRs wait on the
+// engine; a Manual or unmanaged PR waits on a person to merge it on GitHub.
+export function approvalTransitionStatus(
+  pr: Pick<Pr, "manual"> & Partial<Pick<Pr, "state" | "issues" | "verdict">>,
+  pending: boolean,
+): string {
+  if (pending) return "Approving…";
+  if (pr.manual) return "Approved · You merge on GitHub";
+  const states = pr.state ? [pr.state] : [];
+  const managed = states.length > 0 || (pr.issues?.length ?? 0) > 0 || (pr.verdict ?? null) !== null;
+  if (!managed) return "Approved · Maintainer merges on GitHub";
+  return "Approved · Waiting for engine";
 }
 
 export function reviewBadge(inboxes: readonly (Inbox | null | undefined)[]): number {
@@ -118,13 +176,21 @@ export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column"
       } : null,
     });
     // An approval just clicked is still behind in the engine's holds (awaiting-approval / stale-approval): keep the card
-    // in the merge column until the server catches up; real failures or rework (revise / working) still demote it.
+    // in the merge column until the engine catches up; real failures or rework (revise / working) still demote it.
+    // The server's merge column already reflects the GitHub approval, while the engine snapshot can lag a tick
+    // behind, so a head-matched approval hold (or no hold/queue record yet) keeps the row even after the optimistic
+    // overlay settled.
     const optimisticApproval = pr.column === "merge" && (pr.optimistic === "approve" || pr.optimistic === "own") && placed.column === "review";
+    const holds = engine?.inbox?.mergeQueue?.holds ?? [];
+    const laggingApprovalHold = pr.column === "merge" && placed.column === "review" && holds.some((h) =>
+      h.pr === pr.number && (h.stage === "awaiting-approval" || h.stage === "stale-approval")
+      && (!pr.headSha || !h.head || h.head === pr.headSha));
+    const keepMerge = optimisticApproval || laggingApprovalHold;
     const demoted = (pr.column === "review" && (placed.column === "revise" || placed.column === "working"))
-      || (pr.column === "merge" && placed.column !== "merge" && !optimisticApproval);
+      || (pr.column === "merge" && placed.column !== "merge" && !keepMerge);
     const column = demoted ? placed.column : pr.column;
     const verifying = placed.verifying || undefined;
-    const reason = optimisticApproval ? undefined : placed.reason;
+    const reason = keepMerge ? undefined : placed.reason;
     if (column === pr.column && !verifying && !reason) return pr;
     return { ...pr, column, ...(verifying ? { verifying } : {}), reason };
   });

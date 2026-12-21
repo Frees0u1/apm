@@ -250,9 +250,16 @@ test("AC-3 lifecycle transition: red CI -> repair -> verify -> Pass -> approve -
   for (const s of steps) {
     const got = placePrReview(s.input);
     assert.equal(got.section, s.want, s.name);
-    const secs = reviewSections([{ number: 681, column: got.column }]);
-    // The merge column is placed but has no list section: the Merge queue panel shows it.
-    assert.equal(secs.length, got.column === "merge" ? 0 : 1, `${s.name}: one section, none for the merge column`);
+    const prs = [{ repo: "O/R", number: 681, headSha: (s.input as { headSha?: string }).headSha ?? H1, column: got.column }];
+    const queuePrs = ((s.input as { engine?: { mergeQueue?: { prs?: { pr: number; head?: string; stage?: string }[] } } }).engine?.mergeQueue?.prs ?? [])
+      .map((e) => ({ pr: e.pr, head: (e as { head?: string }).head, stage: (e as { stage?: string }).stage }));
+    const engines = new Map([["o/r", { inbox: { mergeQueue: { prs: queuePrs } } }]]);
+    const secs = reviewSections(prs, engines);
+    // A queued merge shows only in the Merge queue panel; an unqueued merge sits in the transitional section.
+    const queued = queuePrs.some((e) => e.pr === 681 && (e as { stage?: string }).stage !== undefined
+      && ["merging", "syncing", "next", "backing-off", "held"].includes((e as { stage?: string }).stage!)
+      && (!e.head || e.head === prs[0].headSha));
+    assert.equal(secs.length, got.column === "merge" && queued ? 0 : 1, `${s.name}: one section, none for a queued merge`);
     if (secs.length) assert.equal(secs[0].items.length, 1, `${s.name}: exactly one row`);
   }
 
@@ -364,7 +371,8 @@ test("review-fix regressions: wrapped queue.json jobs, missing entry.head, role 
   assert.equal(maskedQueued.column, "revise");
   assert.equal(maskedQueued.readyForReview, false);
 
-  // 7. Client live reconciliation demotes Merging -> To review when live hold becomes stale-approval
+  // 7. Client live reconciliation keeps a server merge against a lagging stale-approval hold (the engine has not
+  // seen the approval of the current head yet); a real rework signal still demotes it.
   const staleInbox = inboxSchema.parse({
     repo: "o/r", decisions: [], permissions: [], noVerdict: [], error: null,
     mergeQueue: {
@@ -372,11 +380,11 @@ test("review-fix regressions: wrapped queue.json jobs, missing entry.head, role 
       holds: [{ pr: 90, head: H1, approvedHead: OLD, stage: "stale-approval", why: "approved older commit", needsYou: false }],
     },
   });
-  const demoted = reconcileReviews(
+  const kept = reconcileReviews(
     [{ repo: "O/R", number: 90, column: "merge" as const, draft: false, verdict: "pass" as const, manual: false, headSha: H1, checks: "pass" as const, state: "PendingReview" }],
     new Map([["o/r", { inbox: staleInbox, runs: [], queued: [] }]]),
   );
-  assert.equal(demoted[0].column, "review");
+  assert.equal(kept[0].column, "merge");
 });
 
 // Optimistic Approve / own approval: the overlay's Merging column survives a lagging awaiting-approval hold.
@@ -418,6 +426,7 @@ test("an optimistic approval stays in Merging against a lagging hold, but not ag
   const moved = { ...toReview, headSha: H2 };
   assert.equal((c.overlayPrs({ prs: [moved as never] }).prs[0] as unknown as { column: string }).column, "review");
 
-  // AC-4: a non-optimistic server merge still demotes on stale-approval.
-  assert.equal(reconcileReviews([{ ...prBase, column: "merge" as const }], lag("stale-approval"))[0].column, "review");
+  // A server merge stays in the merge column against a lagging approval hold, even after the overlay settled.
+  assert.equal(reconcileReviews([{ ...prBase, column: "merge" as const }], lag("stale-approval"))[0].column, "merge");
+  assert.equal(reconcileReviews([{ ...prBase, column: "merge" as const }], lag("awaiting-approval"))[0].column, "merge");
 });
