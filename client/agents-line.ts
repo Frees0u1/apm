@@ -113,9 +113,12 @@ export function lanes(g: Geometry, crates: readonly Crate[], expanded: boolean):
 export const queueCounts = (queue: readonly Crate[]) => STATIONS.map((s) => queue.filter((c) => c.station === s).length);
 
 // A recorded zero-reviewer plan shows a Skip pill at the review station instead of a stamp: the plan skipped the
-// review, so no reviewer ran and no stamp exists. A review stamp (a review that ran) wins over the skip.
-export const skipAt = (c: Crate): NonNullable<Crate["reviewSkip"]> | null =>
-  c.reviewSkip && !c.trail.some((t) => t.station === "review") ? c.reviewSkip : null;
+// review of that PR, so no reviewer ran for it and no stamp names it. A review stamp for the same PR (a review that
+// ran) wins over the skip; a stamp of an earlier PR does not hide the later PR's skip.
+export const skipAt = (c: Crate): NonNullable<Crate["reviewSkip"]> | null => {
+  const skip = c.reviewSkip;
+  return skip && !c.trail.some((t) => t.station === "review" && t.pr === skip.pr) ? skip : null;
+};
 
 // What a station row shows in a lane: its last stamp there and how often the crate passed it, or null.
 export function stampAt(c: Crate, s: Station): { stamp: Stamp; index: number; visits: number } | null {

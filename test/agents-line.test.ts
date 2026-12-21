@@ -87,11 +87,12 @@ test("the stations run plan, implement, review, verify, merge: review comes befo
   assert.deepEqual([...STATIONS], ["plan", "implement", "review", "verify", "merge"]);
 });
 
-test("a recorded zero-reviewer plan shows Skip at the review station; a review stamp wins over the skip", () => {
+test("a recorded zero-reviewer plan shows Skip at the review station; only a stamp of the same PR wins over the skip", () => {
   const skip = { pr: 241, at: 0, reason: "self-review is enough" };
   assert.deepEqual(skipAt({ ...crate(219, "implement", 0), reviewSkip: skip }), skip);
   assert.deepEqual(skipAt({ ...crate(219, "review", 0), reviewSkip: skip }), skip, "the pill shows while the crate waits at review");
-  assert.equal(skipAt({ ...crate(219, "verify", 0, [], [ok("review", 240)]), reviewSkip: skip }), null);
+  assert.equal(skipAt({ ...crate(219, "verify", 0, [], [ok("review", 241)]), reviewSkip: skip }), null, "a review that ran wins");
+  assert.deepEqual(skipAt({ ...crate(219, "verify", 0, [], [ok("review", 240)]), reviewSkip: skip }), skip, "a stamp of an earlier PR does not hide the later PR's skip");
   assert.equal(skipAt(crate(219, "verify", 0)), null, "a pending or unknown review shows no Skip");
 });
 
