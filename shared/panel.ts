@@ -223,8 +223,6 @@ export const promotionSchema = z.object({
   why: z.string(),
   quota: z.string(),
 });
-export type Promotion = z.infer<typeof promotionSchema>;
-
 export const relaySchema = z.object({
   at: z.string(),
   issue: z.number(),
@@ -232,8 +230,6 @@ export const relaySchema = z.object({
   origin: z.string().nullable(),
   text: z.string(),
 });
-export type Relay = z.infer<typeof relaySchema>;
-
 export const narrativeSchema = z.object({ at: z.string(), by: z.string().nullable(), now: z.string(), stuck: z.string(), needs: z.string(), watch: z.string().nullable() });
 export type Narrative = z.infer<typeof narrativeSchema>;
 export const watchFactSchema = z.object({ key: z.string(), kind: z.string(), issue: z.number().nullable(), pr: z.number().nullable(), text: z.string(), since: z.string().nullable() });
@@ -356,7 +352,7 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, promotions: true, relays: true, narrative: true, outbox: true, watch: true, models: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, narrative: true, outbox: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(), // only the decisions routed to the supervisor (notifySupervisor is not false)

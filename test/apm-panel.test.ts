@@ -1126,8 +1126,8 @@ test("live panel parity: the shared feed and the sidebar keep their counts on th
   assert.deepEqual([liveSide.engine, liveSide.decisions, liveSide.toApprove, liveSide.running, liveSide.todayOpened],
     [fullSide.engine, fullSide.decisions, fullSide.toApprove, fullSide.running, fullSide.todayOpened],
     "the sidebar keeps engine, decisions, toApprove, running and opened-today");
-  assert.deepEqual([liveSide.todayMerged, liveStatus.panel?.promotions, liveStatus.panel?.relays], [0, [], []],
-    "the live read leaves merged-today, promotions and relays empty, as the docs state");
+  assert.deepEqual([liveSide.todayMerged], [0],
+    "the live read leaves merged-today empty, as the docs state");
 });
 
 test("panel from an older engine: only overseer and overseerMode still read as the supervisor and its mode", () => {

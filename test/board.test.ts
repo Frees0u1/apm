@@ -535,8 +535,6 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
       capacity: [{ role: "implementer", active: 0, max: 2 }],
       attention: 0,
       queue: 0,
-      promotions: [],
-      relays: [],
       narrative: null,
       outbox: [],
       watch: { at: null, digest: null, facts: [] },
