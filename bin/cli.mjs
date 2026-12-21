@@ -48,8 +48,7 @@ import { repoSlug, stateDir, statePath } from "../workflow/lib/state.mjs";
 import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 import { report } from "../workflow/lib/notify.mjs";
 import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, exportState, filesState, stateOf, listWaits, dispatchStatus, formatDecisions, formatStatusSections, queuedList, recentPromotions } from "../workflow/lib/engine/cli.mjs";
-import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
+import { attentionRuns, cliEngine, exportState, filesState, stateOf, listWaits, dispatchStatus, formatDecisions, formatStatusSections, queuedList, recentPromotions, runNonBlockingCli } from "../workflow/lib/engine/cli.mjs"; import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
 import { botGh } from "../workflow/lib/engine/publisher.mjs";
 import { sayCommand } from "../workflow/lib/engine/relay.mjs";
 import { describeMerge, mergeNow } from "../workflow/lib/engine/merge.mjs";
@@ -186,7 +185,7 @@ const FLAGS = {
   "webhook setup": { "--url": true, "--repo": true, "--secret-stdin": false },
   "webhook status": { "--url": true, "--repo": true, "--json": false },
   "engine broker": { "--paseo": false, "--agent": true, "--json": false },
-  "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false }, "engine quiesce": { "--for": true, "--reason": true, "--wait": false, "--timeout": true, "--off": false },
+  "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false }, "engine quiesce": { "--for": true, "--reason": true, "--wait": false, "--timeout": true, "--off": false }, "engine non-blocking": { "--on": false, "--off": false, "--wait": true, "--by": true, "--json": false },
   "engine status": { "--json": false },
   "engine rebuild-line": {},
   "engine runs": { "--all": false, "--range": false, "--state": true, "--json": false, "--rows": false, "--attention": false, "--since": true, "--before": true, "--limit": true },
@@ -1351,7 +1350,8 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
+      if (sub === "non-blocking") return console.log(runNonBlockingCli({ on: flag("--on"), off: flag("--off"), wait: option("--wait", null), by: option("--by", null), json: flag("--json"), loadCtx: ctx, stateDirOf: stateDir, primaryRootOf: primaryRoot, byLoginOf: byLogin, fail }));
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");

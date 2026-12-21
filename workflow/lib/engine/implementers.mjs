@@ -50,9 +50,9 @@ export const listBindings = (state) => state.bindings.list().filter((b) => b.v =
 // it has work: an inbox event (the maintainer's reply) or a turn that starts. A standby session after a handover
 // (awaiting approval, verification or CI) stays active.
 const WAIT_OUTCOMES = ["needs-user", "failed", "lost", "no_report", "cancelled", "missing"];
-export function bindingWaits(b, runState = () => null) {
-  if (b.stall || b.paused || b.wait) return true;
-  if (b.turn) return runState(b.turn.run) === "suspended";
+export function bindingWaits(b, runState = () => null, runSuspended = () => false) {
+  if (b.stall || b.paused || b.wait || b.userWaitSuspended) return true;
+  if (b.turn) return runState(b.turn.run) === "suspended" || Boolean(runSuspended(b.turn.run));
   if (b.inbox?.length) return false;
   const last = [...(b.history || [])].reverse().find((h) => h.what === "turn.end");
   return !last || WAIT_OUTCOMES.includes(last.outcome);
@@ -60,7 +60,8 @@ export function bindingWaits(b, runState = () => null) {
 // The issues whose binding is in the active queue. runs: the run registry (listRuns).
 export function activeBindings(state, runs = []) {
   const runStates = new Map(runs.map((r) => [r.run, r.state]));
-  return listBindings(state).filter((b) => !bindingWaits(b, (run) => runStates.get(run) ?? null));
+  const runSuspended = new Map(runs.map((r) => [r.run, Boolean(r.userWaitSuspended)]));
+  return listBindings(state).filter((b) => !bindingWaits(b, (run) => runStates.get(run) ?? null, (run) => runSuspended.get(run) ?? false));
 }
 
 const emptyCounts = () => ({ turns: 0, syncMain: 0, ciFix: {}, recoveries: 0 });
