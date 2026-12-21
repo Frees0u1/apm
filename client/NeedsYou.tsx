@@ -8,6 +8,7 @@ import { useKept } from "./kept";
 import { Text, View } from "react-native";
 import { actorText, ago, decideRpc, discussDecision, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
 import { useAct } from "./act";
+import { forYouClear } from "./format";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, INPUT_FONT_COMPACT, InlineError, MONO, Skeleton, useUi } from "./kit";
 import { displayOptionLabel, groupDecisionOptions, recAttribution, type Rec } from "./recommendation";
@@ -37,8 +38,17 @@ function RecommendedMark({ rec, marked }: { rec: Rec; marked: boolean }) {
 export type NeedsSource = { repo: string; inbox: Inbox | null; error?: string | null };
 type NeedsCard = { src: NeedsSource; it: InboxItem };
 
-// Every row has an icon, one sentence and its action. Nothing to show (no cards, no error, nothing loading) renders nothing.
-export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: string) => void; canOpenReview(repo: string, pr: number): boolean; onOpenReview(repo: string, pr: number): void }) {
+// Every row has an icon, one sentence and its action. The Needs you heading always shows; All clear shows below it
+// only when both inbox and PR list loaded with no error and nothing waits in Needs you or To review.
+export function NeedsYou(p: {
+  sources: NeedsSource[];
+  prsLoaded: boolean;
+  prsError: boolean;
+  reviewCount: number;
+  openAgent?: (agentId: string) => void;
+  canOpenReview(repo: string, pr: number): boolean;
+  onOpenReview(repo: string, pr: number): void;
+}) {
   const { c, compact } = useUi();
   const toast = useToast();
   const a = useAct(toast);
@@ -71,8 +81,29 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const items: NeedsCard[] = p.sources.flatMap((src) => (src.inbox ? inboxItems(src.inbox) : []).map((it) => ({ src, it })));
   // A source that failed to read: its inbox says so, or its subscription failed before the first event.
   const errors = p.sources.map((s) => ({ repo: s.repo, error: s.inbox?.error ?? (s.inbox ? null : s.error ?? null) })).filter((s) => s.error);
-  if (!items.length && !errors.length && p.sources.every((s) => s.inbox)) return null;
-  if (!items.length && !errors.length) return <View style={{ gap: space[2] }}><Title text="Needs you" /><Skeleton h={88} r={radius.panel} /></View>;
+  const inboxLoaded = p.sources.every((s) => !!s.inbox);
+  const clear = forYouClear({
+    inboxLoaded,
+    inboxError: errors.length > 0,
+    inboxCount: items.length,
+    prsLoaded: p.prsLoaded,
+    prsError: p.prsError,
+    reviewCount: p.reviewCount,
+  });
+  if (!items.length && !errors.length && !inboxLoaded) return <View style={{ gap: space[2] }}><Title text="Needs you" /><Skeleton h={88} r={radius.panel} /></View>;
+  if (!items.length && !errors.length) {
+    return (
+      <View style={{ gap: space[2] }}>
+        <Title text="Needs you" />
+        {clear ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingVertical: space[2], paddingHorizontal: space[1] }}>
+            <Icon name="CircleCheck" size={16} color={c.statusSuccess} />
+            <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>All clear</Text>
+          </View>
+        ) : null}
+      </View>
+    );
+  }
   const shown = compact && !more ? items.slice(0, 2) : items;
   const busy = a.busy;
   // An answer takes its card out of Needs you at once (client/answered.ts); a refusal brings the card back with the server's message.
