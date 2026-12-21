@@ -462,9 +462,10 @@ export function liveRunSet(state, now = Date.now()) {
 
 // The live panel's read model: the same Engine data, live rows, queue jobs,
 // capacity and action counts as `panelState`, but built from `liveRunSet`
-// only. It opens no run day folder and reads no event: `day.merged`,
-// `promotions` and `relays` are empty, `models` covers the live set only,
-// `mergeQueue` is the raw record without the merged tail, and the history
+// only. It opens no run day folder and reads no event: `day.merged` is
+// populated from `merge-queue.json`'s `dayMerged`, `promotions` and `relays`
+// are empty, `models` covers the live set only,
+// `mergeQueue` is the raw record without the merged tail or `dayMerged`, and the history
 // fields carry the live count with a null cursor (`runsMore: 0`).
 export function livePanelState({ config, dir, state = filesState(dir), store = null, now = Date.now() }) {
   const st = stateOf(state?.runs ? state : dir);
