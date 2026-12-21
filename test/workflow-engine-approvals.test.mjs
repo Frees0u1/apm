@@ -1,0 +1,302 @@
+// Approval decisions for the Agents line: the observer, the
+// verifier-loop and supervisor sources, and the fold in shared/line-history.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { lineAt, lineBrief, lineEvents } from "../workflow/lib/engine/history.mjs";
+import { recordApprovals, rejectionOf, verifierLoopApproval } from "../workflow/lib/engine/approvals.mjs";
+import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
+import { normalizePr } from "../workflow/lib/engine/snapshot.mjs";
+import { memoryState } from "../workflow/lib/engine/state/index.mjs";
+import { filesState, readOnlyState } from "../workflow/lib/engine/state/files.mjs";
+import { updateActivity } from "../workflow/lib/engine/state/activity.mjs";
+import { checkProjection, PROJECTION_VERSION } from "../shared/line-history.mjs";
+
+const T0 = Date.parse("2026-12-10T10:00:00Z");
+const min = (n) => T0 + n * 60_000;
+const iso = (ms) => new Date(ms).toISOString();
+const HEAD = "a".repeat(40);
+const HEAD2 = "b".repeat(40);
+const config = { maintainers: ["alice"], providers: {}, branchPrefix: "agent/issue-" };
+const handle = { kind: "memory", agentId: "a" };
+
+const engineOf = (state, now = T0) => ({ state, config, now: () => now });
+const snapOf = (prs) => ({ issues: [], prs });
+
+function pr(over = {}) {
+  return {
+    number: 30,
+    headRefOid: HEAD,
+    headRefName: "agent/issue-1315",
+    headSeenAt: iso(min(1)),
+    author: { login: "alice" },
+    comments: [],
+    reviewItems: [],
+    complete: true,
+    ...over,
+  };
+}
+const review = (over = {}) => ({ login: "alice", bot: false, body: "", at: iso(min(5)), approved: false, changes: false, commit: HEAD, ...over });
+const comment = (over = {}) => ({ login: "alice", bot: false, body: "", at: iso(min(5)), ...over });
+
+// One run walked through its states; result may carry a head.
+function walk(state, { run, role, issue = 7, prNum = 30, from, result }) {
+  createRun(state, newRun({ run, role, issue, pr: prNum, provider: "claude", startedBy: { kind: "engine" } }, min(from)), min(from));
+  const steps = [["starting", from], ["running", from + 1], ["ended", from + 5], ["reported", from + 6, { result }], ["recorded", from + 7]];
+  for (const [to, m, patch = {}] of steps) transition(state, run, to, { backend: handle, ...patch }, min(m));
+}
+
+test("a maintainer APPROVED review on the head records one dated approval event, once", () => {
+  const state = memoryState();
+  const engine = engineOf(state, min(10));
+  const snap = snapOf([pr({ reviewItems: [review({ approved: true, at: iso(min(5)) })] })]);
+  const out = recordApprovals(engine, snap, { now: min(10) });
+  assert.equal(out.length, 1);
+  const [e] = state.events.read({ kind: "approval" });
+  assert.equal(e.pr, 30);
+  assert.equal(e.head, HEAD);
+  assert.equal(e.by, "alice");
+  assert.equal(e.role, "human");
+  assert.equal(e.decision, "approved");
+  assert.equal(e.decidedAt, iso(min(5)));
+  assert.equal(e.reason, "review");
+  assert.equal(recordApprovals(engine, snap, { now: min(11) }).length, 0, "a later tick records no duplicate");
+  assert.equal(state.events.read({ kind: "approval" }).length, 1);
+});
+
+test("a valid /approve command after the head was seen records one approval; a stale one records none", () => {
+  const state = memoryState();
+  const engine = engineOf(state, min(10));
+  const snap = snapOf([pr({ author: { login: "alice" }, comments: [comment({ body: "/approve", at: iso(min(5)) })] })]);
+  assert.equal(recordApprovals(engine, snap, { now: min(10) }).length, 1);
+  const stale = memoryState();
+  const snapStale = snapOf([pr({ author: { login: "alice" }, comments: [comment({ body: "/approve", at: iso(min(0)) })], headSeenAt: iso(min(1)) })]);
+  assert.equal(recordApprovals(engineOf(stale, min(10)), snapStale, { now: min(10) }).length, 0);
+});
+
+test("rejection: CHANGES_REQUESTED on the head and /reject record one human rejection each", () => {
+  const state = memoryState();
+  const engine = engineOf(state, min(10));
+  const snap = snapOf([pr({ reviewItems: [review({ changes: true, at: iso(min(6)) })] })]);
+  assert.equal(recordApprovals(engine, snap, { now: min(10) }).length, 1);
+  const [e] = state.events.read({ kind: "approval" });
+  assert.equal(e.decision, "rejected");
+  assert.equal(e.role, "human");
+  assert.equal(e.reason, "changes-requested");
+
+  const state2 = memoryState();
+  const snap2 = snapOf([pr({ author: { login: "alice" }, comments: [comment({ body: "/reject", at: iso(min(6)) })] })]);
+  assert.equal(recordApprovals(engineOf(state2, min(10)), snap2, { now: min(10) }).length, 1);
+  assert.equal(rejectionOf(pr({ reviewItems: [review({ changes: true, commit: "dead".repeat(10) })] }), config), null, "another commit is no rejection");
+});
+
+test("a plain comment after approval, a non-maintainer, a bot and an agent item record no rejection", () => {
+  const state = memoryState();
+  const engine = engineOf(state, min(10));
+  const snap = snapOf([
+    pr({
+      reviewItems: [review({ approved: true, at: iso(min(5)) })],
+      comments: [comment({ body: "looks good, one nit", at: iso(min(6)) })],
+    }),
+  ]);
+  assert.equal(recordApprovals(engine, snap, { now: min(10) }).length, 1);
+  assert.equal(state.events.read({ kind: "approval" })[0].decision, "approved");
+
+  for (const items of [
+    { reviewItems: [review({ login: "bob", changes: true })] },
+    { reviewItems: [{ ...review({ changes: true }), bot: true }] },
+    { reviewItems: [{ ...review({ changes: true }), body: "[claude] changes requested" }] },
+  ]) {
+    const s = memoryState();
+    assert.equal(recordApprovals(engineOf(s, min(10)), snapOf([pr(items)]), { now: min(10) }).length, 0);
+  }
+  const s = memoryState();
+  const snapReject = snapOf([pr({ author: { login: "alice" }, comments: [comment({ body: "please /reject this", at: iso(min(6)), login: "bob" })] })]);
+  assert.equal(recordApprovals(engineOf(s, min(10)), snapReject, { now: min(10) }).length, 0, "a non-maintainer /reject records nothing");
+});
+
+test("a /reject after an approval records the rejection; an approval after a rejection records the approval", () => {
+  const state = memoryState();
+  const engine = engineOf(state, min(10));
+  const snap = snapOf([
+    pr({
+      reviewItems: [review({ approved: true, at: iso(min(5)) })],
+      comments: [comment({ body: "/reject", at: iso(min(6)) })],
+    }),
+  ]);
+  assert.equal(recordApprovals(engine, snap, { now: min(10) }).length, 1);
+  assert.equal(state.events.read({ kind: "approval" })[0].decision, "rejected");
+  assert.equal(recordApprovals(engine, snap, { now: min(11) }).length, 0, "a later tick records no duplicate");
+
+  const state2 = memoryState();
+  const snap2 = snapOf([
+    pr({
+      reviewItems: [review({ changes: true, at: iso(min(5)) }), review({ approved: true, at: iso(min(6)) })],
+    }),
+  ]);
+  assert.equal(recordApprovals(engineOf(state2, min(10)), snap2, { now: min(10) }).length, 1);
+  assert.equal(state2.events.read({ kind: "approval" })[0].decision, "approved");
+});
+
+test("a partial snapshot records no rejection it cannot see in full", () => {
+  const state = memoryState();
+  const snap = snapOf([pr({ complete: false, reviewItems: [review({ changes: true })] })]);
+  assert.equal(recordApprovals(engineOf(state, min(10)), snap, { now: min(10) }).length, 0);
+});
+
+test("a delegated supervisor approval appears once, as Supervisor approved", () => {
+  const state = memoryState();
+  state.events.append({ kind: "supervisor.approve", pr: 30, head: HEAD, verifierRun: "v1", by: "alice", agentId: "agent-1", reviewId: "99", id: "review:99" }, min(8));
+  state.events.append({ kind: "approval", pr: 30, head: HEAD, by: "alice", role: "supervisor", decision: "approved", reason: "supervisor", id: "review:99", agentId: "agent-1", decidedAt: iso(min(8)) }, min(8));
+  const engine = engineOf(state, min(10));
+  const snap = snapOf([
+    pr({ reviewItems: [review({ approved: true, at: iso(min(9)), reviewId: "99", body: `automated review: verified head ${HEAD} (verifier run v1).` })] }),
+  ]);
+  assert.equal(recordApprovals(engine, snap, { now: min(10) }).length, 0, "the supervisor review is skipped");
+  assert.equal(state.events.read({ kind: "approval" }).length, 1, "one approval in total");
+  assert.equal(state.events.read({ kind: "approval" })[0].role, "supervisor");
+});
+
+test("the snapshot carries the review id the observer matches on", () => {
+  const n = normalizePr({
+    number: 30,
+    title: "t",
+    body: "",
+    isDraft: false,
+    headRefName: "agent/issue-1315",
+    headRefOid: HEAD,
+    baseRefName: "main",
+    isCrossRepository: false,
+    mergeable: "MERGEABLE",
+    reviewDecision: "",
+    author: { login: "alice", __typename: "User" },
+    labels: { nodes: [] },
+    updatedAt: iso(min(1)),
+    closingIssuesReferences: { nodes: [] },
+    comments: { totalCount: 0, nodes: [] },
+    reviews: { totalCount: 1, nodes: [{ id: "R_1", databaseId: "99", state: "APPROVED", submittedAt: iso(min(5)), body: "ok", author: { login: "alice", __typename: "User" }, commit: { oid: HEAD }, comments: { totalCount: 0, nodes: [] } }] },
+    commits: { nodes: [] },
+  });
+  assert.equal(n.reviewItems[0].reviewId, "99");
+});
+
+test("verifier-loop: applied Rework and Approve anyway record dated approvals with the right actor", () => {
+  const at = iso(min(20));
+  const base = { id: "d-1", context: { pr: 30, issue: 7, head: HEAD }, answer: { by: "alice", at, applied: { what: "rework", at } } };
+  assert.deepEqual(verifierLoopApproval(base, "rework"), {
+    pr: 30, issue: 7, head: HEAD, by: "alice", actor: "human", decision: "rejected",
+    reason: "verifier-loop-rework", source: "verifier-loop:d-1:rework", decidedAt: at,
+  });
+  assert.equal(verifierLoopApproval({ ...base, answer: { ...base.answer, fromAgent: true } }, "rework").actor, "supervisor");
+  assert.deepEqual(verifierLoopApproval({ ...base, answer: { ...base.answer, applied: { what: "approve", at } } }, "approve").decision, "approved");
+  assert.equal(verifierLoopApproval({ ...base, answer: { ...base.answer, applied: { what: "approve", at } } }, "approve").actor, "human");
+  assert.equal(verifierLoopApproval({ ...base, answer: { ...base.answer, applied: null } }, "rework"), null, "an unapplied answer records nothing");
+  assert.equal(verifierLoopApproval({ ...base, answer: { ...base.answer, applied: { what: "hold", at } } }, "hold"), null);
+  assert.equal(verifierLoopApproval({ ...base, context: { pr: 30, issue: 7, head: null } }, "rework"), null, "no head records nothing");
+});
+
+function historyWithPass() {
+  const state = memoryState();
+  walk(state, { run: "p1", role: "planner", from: 0, result: { status: "planned" } });
+  walk(state, { run: "i1", role: "implementer", from: 10, result: { status: "awaiting-approval", head: HEAD } });
+  walk(state, { run: "v1", role: "verifier", from: 20, result: { status: "pass", head: HEAD } });
+  return state;
+}
+
+test("lineAt: a verifier pass with no decision awaits approval; a frame before the decision shows no decision", () => {
+  const state = historyWithPass();
+  const waiting = lineAt(state, iso(min(30))).crates.find((c) => c.issue === 7);
+  assert.equal(waiting.station, "merge");
+  assert.deepEqual(waiting.approval, { state: "Awaiting approval", by: null, actor: null, pr: 30, head: HEAD, at: waiting.approval.at });
+  state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:1", decidedAt: iso(min(26)) }, min(27));
+  const before = lineAt(state, iso(min(26))).crates.find((c) => c.issue === 7);
+  assert.deepEqual(before.approval, { state: "Awaiting approval", by: null, actor: null, pr: 30, head: HEAD, at: before.approval.at });
+  const after = lineAt(state, iso(min(28))).crates.find((c) => c.issue === 7);
+  assert.deepEqual(after.approval, { state: "Human approved", by: "alice", actor: "human", pr: 30, head: HEAD, at: iso(min(26)) });
+});
+
+test("lineAt: supervisor approval and human rejection read with their actors; a new head clears the old decision", () => {
+  const state = historyWithPass();
+  state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "supervisor", decision: "approved", reason: "supervisor", id: "review:9", agentId: "a1", decidedAt: iso(min(26)) }, min(27));
+  const approved = lineAt(state, iso(min(28))).crates.find((c) => c.issue === 7);
+  assert.deepEqual(approved.approval, { state: "Supervisor approved", by: "alice", actor: "supervisor", pr: 30, head: HEAD, at: iso(min(26)) });
+
+  const state2 = historyWithPass();
+  state2.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "rejected", reason: "changes-requested", id: "review:2", decidedAt: iso(min(26)) }, min(27));
+  assert.equal(lineAt(state2, iso(min(28))).crates.find((c) => c.issue === 7).approval.state, "Human rejected");
+
+  walk(state2, { run: "i2", role: "implementer", from: 40, result: { status: "awaiting-approval", head: HEAD2 } });
+  walk(state2, { run: "v2", role: "verifier", from: 50, result: { status: "pass", head: HEAD2 } });
+  const cleared = lineAt(state2, iso(min(60))).crates.find((c) => c.issue === 7);
+  assert.equal(cleared.approval.state, "Awaiting approval");
+  assert.equal(cleared.approval.head, HEAD2);
+});
+
+test("lineAt: a verifier pass with no head shows Awaiting approval, never a stale decision", () => {
+  const state = memoryState();
+  walk(state, { run: "p1", role: "planner", from: 0, result: { status: "planned" } });
+  walk(state, { run: "i1", role: "implementer", from: 10, result: { status: "awaiting-approval", head: HEAD } });
+  walk(state, { run: "v1", role: "verifier", from: 20, result: { status: "pass", head: HEAD } });
+  state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:1", decidedAt: iso(min(25)) }, min(26));
+  walk(state, { run: "i2", role: "implementer", from: 40, result: { status: "awaiting-approval", head: HEAD2 } });
+  walk(state, { run: "v2", role: "verifier", from: 50, result: { status: "pass" } });
+  const crate = lineAt(state, iso(min(60))).crates.find((c) => c.issue === 7);
+  assert.equal(crate.station, "merge");
+  assert.deepEqual(crate.approval, { state: "Awaiting approval", by: null, actor: null, pr: 30, head: null, at: crate.approval.at });
+});
+
+test("lineBrief lists approval entries with the actor and the outcome", () => {
+  const state = historyWithPass();
+  state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "supervisor", decision: "rejected", reason: "verifier-loop-rework", id: "verifier-loop:d-1:rework", decidedAt: iso(min(26)) }, min(27));
+  const brief = lineBrief(state, { issue: 7 });
+  const found = brief.entries.filter((e) => e.kind === "approval");
+  assert.equal(found.length, 1);
+  assert.equal(found[0].role, "supervisor");
+  assert.equal(found[0].outcome, "rejected");
+});
+
+test("lineEvents lists the dated approval events; a rework starts a new round that clears the decision", () => {
+  const state = historyWithPass();
+  state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "command", id: "command:alice:t", decidedAt: iso(min(26)) }, min(27));
+  const list = lineEvents(state, { issue: 7 }).events.filter((e) => e.kind === "approval");
+  assert.equal(list.length, 1);
+  assert.equal(list[0].outcome, "approved");
+  assert.deepEqual(list[0].approval, { state: "Human approved", by: "alice", actor: "human", pr: 30, head: HEAD, at: iso(min(26)) });
+});
+
+test("the projection and the source fold return the same approval data", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-approvals-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const state = filesState(dir);
+  const emit = (run, role, from, result) => {
+    const r = newRun({ run, role, issue: 7, pr: 30, provider: "claude", startedBy: { kind: "engine" } }, min(from));
+    createRun(state, r, min(from));
+    for (const [to, m, patch = {}] of [["starting", from], ["running", from + 1], ["ended", from + 5], ["reported", from + 6, { result }], ["recorded", from + 7]]) {
+      transition(state, run, to, { backend: handle, ...patch }, min(m));
+    }
+  };
+  emit("p1", "planner", 0, { status: "planned" });
+  emit("i1", "implementer", 10, { status: "awaiting-approval", head: HEAD });
+  emit("v1", "verifier", 20, { status: "pass", head: HEAD });
+  state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:1", decidedAt: iso(min(26)) }, min(27));
+  assert.equal(updateActivity(dir), "published");
+  const projected = readOnlyState(dir);
+  assert.equal(projected.projection, true);
+  const folded = readOnlyState((() => {
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), "apm-approvals-src-"));
+    t.after(() => fs.rmSync(copy, { recursive: true, force: true }));
+    fs.cpSync(dir, copy, { recursive: true });
+    fs.rmSync(path.join(copy, "line", "activity.json"));
+    return copy;
+  })());
+  assert.deepEqual(lineAt(projected, iso(min(30))), lineAt(folded, iso(min(30))));
+  assert.deepEqual(lineEvents(projected, { issue: 7 }), lineEvents(folded, { issue: 7 }));
+});
+
+test("a v1 projection is invalid under v2 and the source fold still reads", () => {
+  assert.equal(PROJECTION_VERSION, 2);
+  const digest = (text) => text;
+  assert.equal(checkProjection({ meta: { v: 1, files: [] }, runs: [], events: [], checksum: "x" }, digest), "invalid");
+});

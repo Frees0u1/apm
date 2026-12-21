@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { PROJECTION_VERSION } from "../shared/line-history.mjs";
 import { activityInventory, readActivity, updateActivity } from "../workflow/lib/engine/state/activity.mjs";
 import { filesState, retention } from "../workflow/lib/engine/state/index.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
@@ -109,12 +110,12 @@ test("both writer paths rebuild unusable caches and preserve a newer projection"
   write(dir, today, `${event}\n`);
   const rebuilt = [];
   for (const rebuild of [false, true]) {
-    for (const old of ["{", '{"meta":{"v":0}}', '{"meta":{"v":1,"files":[]},"checksum":"bad"}']) {
+    for (const old of ["{", '{"meta":{"v":0}}', `{"meta":{"v":${PROJECTION_VERSION - 1},"files":[]},"checksum":"bad"}`]) {
       write(dir, "line/activity.json", old);
       assert.equal(updateActivity(dir, { rebuild }), "published");
       rebuilt.push(readActivity(dir).cache);
     }
-    const newer = '{"meta":{"v":2},"different":"format"}';
+    const newer = `{"meta":{"v":${PROJECTION_VERSION + 1}},"different":"format"}`;
     write(dir, "line/activity.json", newer);
     assert.equal(updateActivity(dir, { rebuild }), "newer");
     assert.equal(fs.readFileSync(activity(dir), "utf8"), newer);
