@@ -11,7 +11,7 @@ import { listBindings } from "./implementers.mjs";
 import * as signals from "./signals.mjs";
 import { stateOf } from "./state/index.mjs";
 import { formatRange } from "./state/common.mjs";
-import { readOnlyDoc, readOnlyState } from "./state/files.mjs";
+import { readOnlyDoc, readOnlyEvents, readOnlyState } from "./state/files.mjs";
 import { formatMergeQueue, queueView } from "./merge-queue.mjs";
 import { updateActivity } from "./state/activity.mjs";
 import { lineAt, lineBrief, lineEvents } from "./history.mjs";
@@ -52,10 +52,9 @@ export function runRows(runs, { since, before, limit, now }) {
 // The queue view (merge-queue.mjs queueView) over the read-only state: the record file and the `merged` events, with nothing
 // folded, migrated, locked or written, so a legacy event log still gives its merges. JSON `null` is no record yet.
 export function readQueueView(dir, now = Date.now()) {
-  const source = readOnlyState(dir);
   const state = {
     doc: (name) => ({ get: (fallback) => readOnlyDoc(dir, name) ?? fallback }),
-    events: { since: (t, kinds = null) => source.events({ since: t }).filter((e) => !kinds || kinds.includes(e.kind)) },
+    events: { since: (t, kinds = null) => readOnlyEvents(dir, { since: t }).filter((e) => !kinds || kinds.includes(e.kind)) },
   };
   return queueView(state, now);
 }

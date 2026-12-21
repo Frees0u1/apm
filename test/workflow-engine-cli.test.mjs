@@ -8,6 +8,8 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as signals from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
+import { appendEvent } from "../workflow/lib/engine/store.mjs";
+import { readOnlyState } from "../workflow/lib/engine/state/files.mjs";
 import { formatEngineStatus, formatQueuedJob, formatStatusSections, normalizeQueued } from "../workflow/lib/engine/cli.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -84,6 +86,13 @@ test("cli: engine merge-queue reads the local record and merged events alone, ch
   assert.deepEqual(fs.readdirSync(dir).sort(), before);
   assert.equal(fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"), legacy);
   assert.equal(got.calls, "", "the queue read calls no GitHub");
+  assert.equal(view.merged[0].sha, "a".repeat(40));
+  // With a valid activity projection (which keeps no `sha` of a merge) the read still gives the full merged event.
+  appendEvent(dir, { kind: "merged", pr: 8, issue: 2, sha: "b".repeat(40) }, now - 10_000);
+  assert.equal(run("engine", "rebuild-line").status, 0);
+  assert.equal(readOnlyState(dir).projection, true);
+  const projected = JSON.parse(run("engine", "merge-queue", "--json").stdout);
+  assert.deepEqual(projected.merged.map((m) => [m.pr, m.sha]), [[8, "b".repeat(40)], [5, "a".repeat(40)]]);
   // The status output keeps its own view of the same record.
   assert.deepEqual(JSON.parse(run("status", "--json").stdout).mergeQueue.prs.map((e) => e.pr), [6, 7]);
 });
