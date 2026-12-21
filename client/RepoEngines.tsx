@@ -1,6 +1,6 @@
 // The per-repository engine snapshot (status, inbox, runs, runtime), subscribed once per repository for the whole screen:
 // Tasks cards (Start now refusal reasons, Working run lookup, Blocked engine waits), the For you badge and Needs you read it.
-// It shares the same cached `engine panel --json` read as EngineChip on the server (server/apm.ts).
+// It shares the same cached `engine panel --live --json` read as EngineChip on the server (server/apm.ts).
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { inboxItems, type EngineStatus, type RepoEngineSnapshot } from "../shared/contracts";
 import { useRepoEngineSnapshot } from "./Apm";

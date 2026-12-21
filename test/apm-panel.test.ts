@@ -5,9 +5,10 @@ import test from "node:test";
 import { createApm, inboxCount, LAST_READ_MAX_MS, partOf, refusalOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
 import { createLineReader } from "../server/line.ts";
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
+import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
-  canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, clock, configRows, engineHeader, filterRuns, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
+  canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, isCurrent, joinPage, livePanelSchema, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
   decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -19,7 +20,9 @@ const run = (over: Partial<RunRow> = {}): RunRow => ({
   startedBy: { kind: "engine" }, times: { admitted: iso(60_000), updated: iso(1000) }, note: null, agentId: "a1", result: null, delivery: null, routed: null, ...over,
 });
 
-const panel = (over: Partial<Panel> = {}): Panel => ({
+// `live` marks a fixture as a live panel read (`engine panel --live --json`): the live schema accepts it, and the
+// shared feed functions read the same fields from it as from a full read.
+const panel = (over: Partial<Panel> & { live?: boolean } = {}): Panel => ({
   at: iso(0), health: { host: "mira", lastTick: iso(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
   supervisor: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: true },
   preflight: { at: iso(0), failed: [] }, profile: { name: "codebuddy-only", overrides: 2 }, runtime: [], runtimeError: null,
@@ -31,7 +34,7 @@ function fakes(over: Partial<ApmDeps> = {}) {
   const calls: { checkout: string; args: string[] }[] = [];
   const timers: (() => void)[] = [];
   let nudged = 0;
-  const outputs: Record<string, unknown> = { "engine panel --json": panel() };
+  const outputs: Record<string, unknown> = { "engine panel --live --json": panel({ live: true }) };
   const deps: ApmDeps = {
     checkoutOf: async (repo) => (repo === "acme/widgets" ? "/src/widgets" : null),
     host: () => ({ checkout: "/src/widgets", running: false, lastTick: NOW - 12_000, error: null }),
@@ -166,13 +169,13 @@ test("apm server: a subscription pushes its part now, after a write, and stops w
   assert.equal(f.calls.filter((c) => c.args[1] === "panel").length, 1, "both parts share one read");
   const s = pushed[0] as EngineStatus;
   assert.deepEqual([s.panel?.profile.name, s.counts.runs, s.counts.waits], ["codebuddy-only", 1, 0]);
-  f.outputs["engine panel --json"] = panel({ decisions: [{ id: "d-1", kind: "stalled", question: "Retry?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds" }], ref: { pr: 137 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
+  f.outputs["engine panel --live --json"] = panel({ live: true, decisions: [{ id: "d-1", kind: "stalled", question: "Retry?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds" }], ref: { pr: 137 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
   await apm.decide("acme/widgets", "d-0", "retry");
   await new Promise((r) => setTimeout(r, 10));
   assert.equal((pushed.at(-1) as EngineStatus).counts.waits, 1);
   assert.equal(inboxPushed.length, 2);
   ctl.abort();
-  f.outputs["engine panel --json"] = panel();
+  f.outputs["engine panel --live --json"] = panel({ live: true });
   await apm.decide("acme/widgets", "d-1", "A");
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(inboxPushed.length, 2, "nothing after abort");
@@ -183,10 +186,10 @@ test("apm server: a panel whose output only differs in its read time is not pars
   const f = fakes();
   const apm = createApm(f.deps);
   const first = await apm.read("acme/widgets", true);
-  f.outputs["engine panel --json"] = panel({ at: iso(-5000) });
+  f.outputs["engine panel --live --json"] = panel({ live: true, at: iso(-5000) });
   const same = await apm.read("acme/widgets", true);
   assert.equal(same.panel, first.panel, "the parsed panel is reused");
-  f.outputs["engine panel --json"] = panel({ at: iso(-9000), queue: 3 });
+  f.outputs["engine panel --live --json"] = panel({ live: true, at: iso(-9000), queue: 3 });
   const changed = await apm.read("acme/widgets", true);
   assert.notEqual(changed.panel, first.panel);
   assert.equal(changed.panel?.queue, 3);
@@ -231,7 +234,7 @@ test("apm server: mergeQueue reads engine merge-queue alone while the full panel
   f.outputs["engine merge-queue --json"] = queue;
   const got = await apm.mergeQueue("acme/widgets");
   assert.deepEqual(got.mergeQueue?.prs.map((e) => e.pr), [7]);
-  assert.deepEqual(calls, ["engine panel --json", "engine merge-queue --json"]);
+  assert.deepEqual(calls, ["engine panel --live --json", "engine merge-queue --json"]);
   // JSON null is no record; a body the schema refuses and an unknown repository reject, the section shows the error.
   f.outputs["engine merge-queue --json"] = null;
   assert.deepEqual(await apm.mergeQueue("acme/widgets"), { mergeQueue: null });
@@ -285,7 +288,7 @@ test("apm server: Start supervisor nudges in copilot mode and re-authorizes in a
   await assert.rejects(createApm(f.deps).startSupervisor("evil/repo"), /not one of the configured repositories/);
 
   const fAuto = fakes();
-  fAuto.outputs["engine panel --json"] = panel({ supervisorMode: "autopilot", supervisor: null });
+  fAuto.outputs["engine panel --live --json"] = panel({ live: true, supervisorMode: "autopilot", supervisor: null });
   const rAuto = await createApm(fAuto.deps).startSupervisor("acme/widgets");
   assert.equal(rAuto.ok, true);
   assert.deepEqual(fAuto.calls.at(-1), { checkout: "/src/widgets", args: ["supervisor", "mode", "autopilot", "--authorize", "--by", "alice"] });
@@ -753,8 +756,8 @@ test("apm server: startWork returns alreadyRunning metadata when admit refuses s
           stdout: JSON.stringify({ ok: false, reasons: ["already running: #191 implementer (run r9)"] }),
         });
       }
-      if (cmd === "engine panel --json") {
-        return JSON.stringify(panel({ runs: runActive ? [run({ run: "r9", ref: { issue: 191, pr: null }, state: "running", agentId: "agent-9" })] : [] }));
+      if (cmd === "engine panel --live --json") {
+        return JSON.stringify(panel({ live: true, runs: runActive ? [run({ run: "r9", ref: { issue: 191, pr: null }, state: "running", agentId: "agent-9" })] : [] }));
       }
       return "unexpected";
     },
@@ -787,7 +790,7 @@ test("apm server: startWork returns alreadyRunning metadata when admit refuses s
           stdout: JSON.stringify({ ok: false, reasons: ["already running: #191 implementer (run r10)"] }),
         });
       }
-      if (cmd === "engine panel --json") return JSON.stringify(panel({ runs: [] }));
+      if (cmd === "engine panel --live --json") return JSON.stringify(panel({ live: true, runs: [] }));
       if (cmd === "engine run r10 --json") {
         return JSON.stringify({ run: { run: "r10", state: "starting", backend: { kind: "paseo", agentId: null } }, events: [] });
       }
@@ -862,7 +865,7 @@ test("runtimeEntrySchema and runtimeWhat support unattended-allow, and ZodError 
   assert.deepEqual(parsed.preflight?.failed.map((f) => f.command ?? null), ["paseo plugin reload apm", null, null]);
 
   const f = fakes();
-  f.outputs["engine panel --json"] = { invalid: true };
+  f.outputs["engine panel --live --json"] = { invalid: true };
   const apm = createApm(f.deps);
   const pushed: EngineStatus[] = [];
   const ctl = new AbortController();
@@ -1006,7 +1009,7 @@ test("sidebarHandler: the subscription stays open past a slow panel read and end
   await turn();
   assert.equal(s.got.events.length, 1);
   assert.equal(s.got.closed, null, "still open after the first push");
-  f.outputs["engine panel --json"] = panel({ decisions: [decision("d-9")] });
+  f.outputs["engine panel --live --json"] = panel({ live: true, decisions: [decision("d-9")] });
   await apm.retry("acme/widgets", "r1");
   await turn();
   assert.equal((s.got.events.at(-1) as { decisions: number }).decisions, 1, "later changes still arrive");
@@ -1051,16 +1054,80 @@ test("watchSidebar: shares the panel read with the board, pushes only a changed 
   await apm.watch("acme/widgets", "status", (e) => void statusPushed.push(e), ctl.signal);
   await apm.watchSidebar(["acme/widgets"], DAY, (e) => void pushed.push(e), ctl.signal);
   assert.equal(f.calls.length, 1, "one engine panel read serves both");
-  assert.deepEqual(f.calls[0].args, ["engine", "panel", "--json"]);
+  assert.deepEqual(f.calls[0].args, ["engine", "panel", "--live", "--json"]);
   assert.equal(pushed.length, 1);
   f.timers[f.timers.length - 1]();
   await new Promise((res) => setTimeout(res, 10));
   assert.equal(pushed.length, 1, "an unchanged summary is not pushed again");
-  f.outputs["engine panel --json"] = panel({ decisions: [decision("d-9")] });
+  f.outputs["engine panel --live --json"] = panel({ live: true, decisions: [decision("d-9")] });
   await apm.retry("acme/widgets", "r1");
   await new Promise((res) => setTimeout(res, 10));
   assert.equal((pushed.at(-1) as { decisions: number }).decisions, 1, "a write to the repository pushes at once");
   ctl.abort();
+});
+
+test("board reads: board open and APM open share one live panel read per repository, with no history or attention read (#1304)", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  const ctl = new AbortController();
+  const pushed: unknown[] = [];
+  const push = (e: unknown) => void pushed.push(e);
+  // Board open: the rich sidebar over every repository. APM open on Active: the four subscriptions.
+  await apm.watchSidebar(["acme/widgets"], DAY, push, ctl.signal);
+  await apm.watch("acme/widgets", "status", push, ctl.signal);
+  await apm.watch("acme/widgets", "inbox", push, ctl.signal);
+  await apm.watch("acme/widgets", "runs", push, ctl.signal);
+  await apm.watch("acme/widgets", "runtime", push, ctl.signal);
+  assert.equal(pushed.length, 5);
+  assert.equal(f.calls.length, 1, "one shared read serves the sidebar and all four subscriptions");
+  assert.deepEqual(f.calls[0].args, ["engine", "panel", "--live", "--json"]);
+  assert.ok(!f.calls.some((c) => c.args[1] === "runs"), "no history page and no attention page at open");
+  ctl.abort();
+});
+
+test("live panel parity: the shared feed and the sidebar keep their counts on the live read (#1304)", () => {
+  const liveRows = [run(), run({ run: "r2", state: "waiting" })];
+  const historyRows = [run({ run: "e1", state: "recorded" }), run({ run: "e2", state: "recorded" })];
+  const queued = [{ role: "implementer", phase: "implement", issue: 7, pr: null, attempt: 1, at: iso(0), reasons: [], selfClearing: false }];
+  const full = panel({
+    runs: [...liveRows, ...historyRows], runsTotal: 4, runsMore: 2, runsCursor: "e2",
+    day: { opened: [NOW - 1000], merged: [NOW - 2000] }, queue: 1, queued,
+    promotions: [{ at: iso(0), issue: 7, title: null, why: "merged", quota: "ok" }],
+    relays: [{ at: iso(0), issue: 7, relayedBy: null, origin: null, text: "go" }],
+    attention: 1,
+  });
+  const live = panel({
+    live: true, runs: liveRows, runsTotal: liveRows.length, runsMore: 0, runsCursor: null,
+    day: { opened: [NOW - 1000], merged: [] }, queue: 1, queued,
+    promotions: [], relays: [], attention: 1,
+  });
+  assert.equal(livePanelSchema.parse({ ...live, live: true }).live, true);
+  const host = hostOf(false);
+  const fullStatus = partOf("acme/widgets", "status", { checkout: "/x", panel: full, error: null }, host, NOW) as EngineStatus;
+  const liveStatus = partOf("acme/widgets", "status", { checkout: "/x", panel: live, error: null }, host, NOW) as EngineStatus;
+  assert.deepEqual(liveStatus.counts, fullStatus.counts, "running count and wait count stay equal");
+  assert.deepEqual(liveStatus.openDecisions, fullStatus.openDecisions);
+  assert.deepEqual(liveStatus.panel?.capacity, fullStatus.panel?.capacity, "capacity stays equal");
+  assert.deepEqual(liveStatus.panel?.queue, fullStatus.panel?.queue, "queued jobs stay equal");
+  assert.deepEqual(liveStatus.panel?.providers, fullStatus.panel?.providers);
+  assert.deepEqual(liveStatus.panel?.attention, fullStatus.panel?.attention);
+  const fullInbox = partOf("acme/widgets", "inbox", { checkout: "/x", panel: full, error: null }, host, NOW) as Inbox;
+  const liveInbox = partOf("acme/widgets", "inbox", { checkout: "/x", panel: live, error: null }, host, NOW) as Inbox;
+  assert.deepEqual(liveInbox.decisions, fullInbox.decisions, "decisions stay equal");
+  assert.deepEqual(liveInbox.permissions, fullInbox.permissions, "permission requests stay equal");
+  assert.deepEqual(live.toApprove, full.toApprove, "runs waiting only for approval stay equal");
+  const fullRuns = runsFeedSchema.parse(partOf("acme/widgets", "runs", { checkout: "/x", panel: full, error: null }, host, NOW));
+  const liveRuns = runsFeedSchema.parse(partOf("acme/widgets", "runs", { checkout: "/x", panel: live, error: null }, host, NOW));
+  assert.deepEqual(liveRuns, { repo: "acme/widgets", runs: liveRows, runsTotal: liveRows.length, runsMore: 0, runsCursor: null, queued, error: null });
+  assert.deepEqual(fullRuns.runs, [...liveRows, ...historyRows]);
+  assert.deepEqual(liveRuns.queued, fullRuns.queued, "queued jobs stay equal");
+  const fullSide = sidebarOf([{ repo: "acme/widgets", read: { checkout: "/x", panel: full, error: null }, host }], DAY);
+  const liveSide = sidebarOf([{ repo: "acme/widgets", read: { checkout: "/x", panel: live, error: null }, host }], DAY);
+  assert.deepEqual([liveSide.engine, liveSide.decisions, liveSide.toApprove, liveSide.running, liveSide.todayOpened],
+    [fullSide.engine, fullSide.decisions, fullSide.toApprove, fullSide.running, fullSide.todayOpened],
+    "the sidebar keeps engine, decisions, toApprove, running and opened-today");
+  assert.deepEqual([liveSide.todayMerged, liveStatus.panel?.promotions, liveStatus.panel?.relays], [0, [], []],
+    "the live read leaves merged-today, promotions and relays empty, as the docs state");
 });
 
 test("panel from an older engine: only overseer and overseerMode still read as the supervisor and its mode", () => {
@@ -1111,7 +1178,7 @@ test("apm server: a new subscription gets the last good read while the fresh rea
   first.abort();
   h.clockAt.now += 4_000;
   const release = h.hold();
-  h.f.outputs["engine panel --json"] = panel({ queue: 4 });
+  h.f.outputs["engine panel --live --json"] = panel({ live: true, queue: 4 });
   const got: EngineStatus[] = [];
   const ctl = new AbortController();
   const done = apm.watch("acme/widgets", "status", (e) => void got.push(e as EngineStatus), ctl.signal);
@@ -1304,4 +1371,111 @@ test("runs panel helpers: ended block, caption, card role row, leaving cells, em
   assert.equal(runsEmpty("attention", 0, 2), true);
   assert.equal(runsEmpty("active", 0, 0), true);
   assert.equal(runsEmpty("all", 0, 1), false);
+});
+
+test("runs sections: a late answer writes no row; pages join without duplicates and a restart replaces (#1304)", () => {
+  const req = { repo: "acme/widgets", filter: "attention" as const, base: "" };
+  assert.equal(isCurrent(req, req), true);
+  assert.equal(isCurrent(req, { ...req, repo: "acme/other" }), false, "a repository change drops the answer");
+  assert.equal(isCurrent(req, { ...req, filter: "all" }), false, "a filter change drops the answer");
+  assert.equal(isCurrent(req, { ...req, base: "r9" }), false, "a page base change drops the answer");
+  const id = (runId: string) => run({ run: runId });
+  assert.deepEqual(joinPage([id("a")], [id("b"), id("c")], false, new Set(["live"])).map((r) => r.run), ["a", "b", "c"]);
+  assert.deepEqual(joinPage([id("a")], [id("a"), id("b"), id("live")], false, new Set(["live"])).map((r) => r.run), ["a", "b"], "a repeat run id drops");
+  assert.deepEqual(joinPage([id("a")], [id("b")], true, new Set()).map((r) => r.run), ["b"], "a restarted page replaces the old pages");
+  assert.deepEqual(joinPage([id("a")], [], undefined, new Set()).map((r) => r.run), ["a"], "an empty page keeps the kept rows");
+});
+
+test("runs sections: the attention label keeps the panel count until its page arrives whole (#1304)", () => {
+  const rows = [run({ run: "a" }), run({ run: "b" })];
+  assert.equal(attentionLabelCount(null, null, 0, 3), 3, "no rows yet: the panel count names the filter");
+  assert.equal(attentionLabelCount([], "gone", 0, 3), 3, "a failed read: the panel count names the filter");
+  assert.equal(attentionLabelCount(rows, null, 4, 6), 6, "rows past the one page stay unread: the panel count wins");
+  assert.equal(attentionLabelCount(rows, null, 0, 2), 2, "a whole page: the loaded row count names the filter");
+});
+
+// The deferred answers behind the Runs section tracker: each test resolves or rejects them by hand.
+const flush = () => new Promise((res) => setImmediate(res, 0));
+const track = () => {
+  const emitted: SectionsSnap[] = [];
+  const attentionAnswers: { resolve(v: PageResult): void; reject(e: unknown): void }[] = [];
+  const historyAnswers: { resolve(v: PageResult): void; reject(e: unknown): void }[] = [];
+  const runAnswers: { resolve(v: unknown): void; reject(e: unknown): void }[] = [];
+  const calls: string[] = [];
+  const fetch: FetchRunsSections = {
+    attentionPage: (repo) => {
+      calls.push(`attention:${repo}`);
+      return new Promise<PageResult>((resolve, reject) => void attentionAnswers.push({ resolve, reject }));
+    },
+    runsPage: (repo, before) => {
+      calls.push(`history:${repo}:${before ?? "-"}`);
+      return new Promise<PageResult>((resolve, reject) => void historyAnswers.push({ resolve, reject }));
+    },
+    runRecord: (repo, runId) => {
+      calls.push(`run:${repo}:${runId}`);
+      return new Promise<unknown>((resolve, reject) => void runAnswers.push({ resolve, reject }));
+    },
+  };
+  const tracker = createRunsTracker(fetch, (s) => void emitted.push(structuredClone(s)), String);
+  return { tracker, emitted, calls, attentionAnswers, historyAnswers, runAnswers };
+};
+const recordOf = (runId: string) => ({ ...run({ run: runId }), backend: { agentId: `agent-${runId}` } });
+
+test("runs tracker: a deep-link answer after a repository switch writes nothing and consumes no nonce (#1304)", async () => {
+  const t = track();
+  const opened: string[] = [];
+  const settled: number[] = [];
+  t.tracker.select("acme/a", "active", "", new Set());
+  t.tracker.deepLink("acme/a", "r9", 7, (r) => void opened.push(r.run), (n) => void settled.push(n));
+  assert.deepEqual(t.calls, ["run:acme/a:r9"]);
+  t.tracker.select("acme/b", "active", "", new Set());
+  t.runAnswers[0].resolve(recordOf("r9"));
+  await flush();
+  await flush();
+  assert.equal(opened.length, 0, "the old repository's row never opens in the new repository");
+  assert.equal(settled.length, 0, "the old nonce is not consumed in the new repository");
+  // A deep link in the current repository still applies, and a failure still consumes its nonce there.
+  t.tracker.deepLink("acme/b", "r9", 8, (r) => void opened.push(r.run), (n) => void settled.push(n));
+  t.runAnswers[1].resolve(recordOf("r9"));
+  await flush();
+  await flush();
+  assert.deepEqual(opened, ["r9"]);
+  assert.deepEqual(settled, [8]);
+  t.tracker.deepLink("acme/b", "r8", 9, (r) => void opened.push(r.run), (n) => void settled.push(n));
+  t.runAnswers[2].reject(new Error("gone"));
+  await flush();
+  await flush();
+  assert.deepEqual(opened, ["r9"], "a failed read opens nothing");
+  assert.deepEqual(settled, [8, 9], "a failed read still consumes its nonce in its own repository");
+});
+
+test("runs tracker: a live tick while the first history page loads sends no second request and keeps the answer (#1304)", async () => {
+  const t = track();
+  t.tracker.select("acme/a", "all", "", new Set(["live"]));
+  assert.deepEqual(t.calls, ["history:acme/a:-"]);
+  t.tracker.select("acme/a", "all", "", new Set(["live", "r2"]));
+  assert.deepEqual(t.calls, ["history:acme/a:-"], "no duplicate first-page request on a live tick");
+  t.historyAnswers[0].resolve({ runs: [run({ run: "h1" }), run({ run: "r2" })], more: 5, cursor: "h1" });
+  await flush();
+  await flush();
+  const history = t.emitted.at(-1)?.history;
+  assert.deepEqual(history?.runs.map((r) => r.run), ["h1"], "the answer survives, joined against the current live ids");
+  assert.equal(history?.more, 5);
+  // A changed attention set drops the pages and reads the first page again.
+  t.tracker.select("acme/a", "all", "r9", new Set(["live"]));
+  assert.deepEqual(t.calls, ["history:acme/a:-", "history:acme/a:-"], "a base change reads the first page again");
+});
+
+test("runs tracker: attention reads once and a late answer under a moved filter reads again (#1304)", async () => {
+  const t = track();
+  t.tracker.select("acme/a", "attention", "", new Set());
+  t.tracker.select("acme/a", "attention", "", new Set());
+  assert.deepEqual(t.calls, ["attention:acme/a"], "one request per section and key");
+  t.tracker.select("acme/a", "active", "", new Set());
+  t.attentionAnswers[0].resolve({ runs: [run({ run: "a1" })], more: 0, cursor: "a1" });
+  await flush();
+  await flush();
+  assert.equal(t.emitted.at(-1)?.attention, null, "the late answer under a moved filter writes nothing");
+  t.tracker.select("acme/a", "attention", "", new Set());
+  assert.deepEqual(t.calls, ["attention:acme/a", "attention:acme/a"], "coming back reads again");
 });

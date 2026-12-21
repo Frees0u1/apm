@@ -373,7 +373,7 @@ const apmEvents = {
     ? { repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 1, copilot: 0, autopilot: 0, offline: 0 }, decisions: 0, toApprove: 0, running: 0, todayOpened: 0, todayMerged: 0, errors: [] }
     : { repos: 2, engine: scenario === "error" ? { running: 1, stopped: 0, error: 1 } : { running: 2, stopped: 0, error: 0 }, supervisor: scenario === "error" ? { idle: 0, copilot: 0, autopilot: 1, offline: 1 } : { idle: 0, copilot: 0, autopilot: 2, offline: 0 }, decisions: 2, toApprove: 3, running: 4, todayOpened: 12, todayMerged: 23, errors: [] },
   "apm.runs": runsFeedSchema.parse({
-    repo: REPO, error: null, runsMore: 12, runsCursor: "r3",
+    repo: REPO, error: null, runsTotal: 3, runsMore: 0, runsCursor: null,
     queued: [
       { role: "implementer", phase: "revise", issue: 43, pr: null, attempt: 1, at: ago(4 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
       { role: "verifier", phase: null, issue: null, pr: 66, attempt: 1, at: ago(2 * minute), reasons: ["verifier not started: claude paused (quota)"], selfClearing: true },
@@ -389,9 +389,6 @@ const apmEvents = {
     }, {
       run: "r3", role: "implementer", phase: "implement", ref: { issue: 71, pr: null }, state: "waiting", attempt: 1, provider: "claude", model: "opus", startedBy: { kind: "engine" },
       times: { admitted: ago(9 * minute), updated: ago(9_000) }, note: "waiting for claude quota", agentId: null, title: "Docs: clarify reviewer access", slot: false, result: null, delivery: null, denials: [{ shape: "git fetch", rule: "policy:read-only/no-git" }], routed: null,
-    }, {
-      run: "r4", role: "verifier", phase: "verify", ref: { issue: 60, pr: 61 }, state: "published", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
-      times: { admitted: ago(3 * 3600_000), started: ago(3 * 3600_000), updated: ago(2 * 3600_000) }, note: null, agentId: "a4", title: "Board: keep the card moved after Approve", slot: false, result: null, delivery: null, routed: null,
     }],
   }),
   // One paused piece of work (the Blocked card 47): its card shows who paused it and why, with Resume.
@@ -423,6 +420,25 @@ if (scenario === "supervisor-stale") {
     status.panel.health = { ...(status.panel.health as Record<string, unknown>), error: "supervisor brief b1: connection reset (try 2 of 5)" };
   }
 }
+// The on-demand Runs sections (client/useRunsPaging.ts): the attention page holds the live feed's waiting run, and
+// the history pages the ended runs the live feed no longer carries. The first page reads with no `before`; a page
+// with a `before` reads older than it, and an unknown one restarts at the first page.
+const endedRows = [{
+  run: "r4", role: "verifier", phase: "verify", ref: { issue: 60, pr: 61 }, state: "published", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
+  times: { admitted: ago(3 * 3600_000), started: ago(3 * 3600_000), updated: ago(2 * 3600_000) }, note: null, agentId: "a4", title: "Board: keep the card moved after Approve", slot: false, result: null, delivery: null, routed: null,
+}, {
+  run: "r5", role: "implementer", phase: "implement", ref: { issue: 72, pr: null }, state: "recorded", attempt: 2, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
+  times: { admitted: ago(5 * 3600_000), started: ago(5 * 3600_000), updated: ago(4 * 3600_000) }, note: null, agentId: "a5", title: "Docs: clarify reviewer access", slot: false, result: { status: "pass", summary: null }, delivery: { source: "comment", lastError: null, publishError: null }, routed: null,
+}, {
+  run: "r6", role: "verifier", phase: "verify", ref: { issue: 60, pr: 61 }, state: "failed", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
+  times: { admitted: ago(6 * 3600_000), started: ago(6 * 3600_000), updated: ago(6 * 3600_000) }, note: null, agentId: "a6", title: "Board: keep the card moved after Approve", slot: false, result: { status: "fail", summary: null }, delivery: null, routed: { at: ago(6 * 3600_000) },
+}];
+const historyPage = (before: string | undefined) => {
+  if (!before) return { runs: endedRows.slice(0, 2), more: endedRows.length - 2, cursor: endedRows[1].run };
+  const at = endedRows.findIndex((r) => r.run === before);
+  if (at === -1) return { runs: endedRows.slice(0, 2), more: endedRows.length - 2, cursor: endedRows[1].run, restarted: true };
+  return { runs: endedRows.slice(at + 1, at + 3), more: Math.max(0, endedRows.length - at - 3), cursor: endedRows[at + 2]?.run ?? null };
+};
 // The run sheet's read of one run (the call a row's press makes).
 out["apm.run.get"] = {
   run: { run: "r1" },
@@ -489,6 +505,15 @@ export const fixtureFor = (method: string, input?: unknown): unknown => {
   if (method === "apm.docs.list" && scenario === "docs-nocheckout") return { status: "no-checkout" };
   if (method === "apm.docs.list" && scenario === "docs-empty") return { status: "ok", files: [] };
   if (method === "apm.docs.read") { const path = String((input as { path?: string } | undefined)?.path ?? ""); return { path, text: docText(path) }; }
+  // The on-demand Runs sections read one page at a time: attention from the live feed's waiting runs, history from
+  // the ended rows. The names stay strings (as `apm.merge-queue.get` above does): a --ref run bundles the base's
+  // contracts, which may not export these RPCs yet.
+  if (method === "apm.attention.page") {
+    const live = (apmEvents["apm.runs"] as { runs: { run: string; state: string }[] } | undefined)?.runs ?? [];
+    const waiting = live.filter((r) => r.state === "waiting");
+    return { runs: waiting, more: 0, cursor: waiting.at(-1)?.run ?? null };
+  }
+  if (method === "apm.runs.page") return historyPage((input as { before?: string } | undefined)?.before);
   if (!(method in out)) throw new Error(`No screenshot fixture for ${method}`);
   if (scenario === "loading" && board(method)) return new Promise(() => {});
   if (scenario === "error" && board(method)) throw new Error("GitHub returned 502");

@@ -46,7 +46,7 @@ const liveStations: StationState[] = [
   st("verify", "Running", "ok", "1 of 2"),
   st("merge", "Needs approval", "warn"),
 ];
-const live: LineData = { crates: liveCrates, stations: liveStations, engine: running, shipped: 14, repo: [],
+const live: LineData = { crates: liveCrates, stations: liveStations, engine: running, shipped: 14, shipItems: [], repo: [],
   supervisor: { agentId: "agent-sup", provider: "claude", mode: "autopilot", since: null, status: "running" } };
 
 // The same day as events: the line at each one is rebuilt from the run records (here, by hand).
@@ -157,7 +157,7 @@ export function agentsFixture(state: AgentsState): { data: LineData | null; load
         stations: [st("plan", "Paused", "warn", "0 of 2"), st("implement", "Quota wait", "warn", "2 of 3"), st("verify", "Quota wait", "warn", "0 of 2"), st("review", "Backing off 3m", "warn", "1 of 2"), st("merge", "Needs approval", "warn")] },
       loading: false, error: null,
     };
-    case "empty": return { data: { crates: [], stations: STATIONS.map((s) => st(s, "Idle", "muted")), engine: { ...running, facts: ["tick 8 s", "no holds", "live updates on"] }, shipped: 14, repo: [], supervisor: null }, loading: false, error: null };
+    case "empty": return { data: { crates: [], stations: STATIONS.map((s) => st(s, "Idle", "muted")), engine: { ...running, facts: ["tick 8 s", "no holds", "live updates on"] }, shipped: 14, shipItems: [], repo: [], supervisor: null }, loading: false, error: null };
     case "loading": return { data: null, loading: true, error: null };
     case "error": return { data: null, loading: false, error: "engine panel exited 1" };
     default: return { data: live, loading: false, error: null };

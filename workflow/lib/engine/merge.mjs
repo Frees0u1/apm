@@ -208,17 +208,18 @@ export async function mergerOf(engine) {
   return g;
 }
 
-// The facts of a merged PR from gh: { merged, sha, base, files } (merged false while it is open or closed unmerged).
+// The facts of a merged PR from gh: { merged, sha, base, files, mergedAt } (merged false while it is open or closed
+// unmerged; mergedAt is GitHub's merge time, null when the read does not carry it).
 // `gh pr view --json files` stops at 100 files; a larger PR's files come from the paginated REST list.
 export function ghMergedFacts(gh) {
   return (pr) => {
-    const p = gh.json("pr", "view", String(pr), "--json", "state,title,mergeCommit,baseRefName,files,changedFiles");
+    const p = gh.json("pr", "view", String(pr), "--json", "state,title,mergeCommit,baseRefName,files,changedFiles,mergedAt");
     let files = (p.files || []).map((f) => f.path);
     if (p.state === "MERGED" && p.changedFiles > files.length) {
       const pages = gh.json("api", `repos/{owner}/{repo}/pulls/${pr}/files?per_page=100`, "--paginate", "--slurp") || [];
       files = pages.flat().map((f) => f.filename);
     }
-    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, title: p.title ?? null, base: p.baseRefName ?? null, files };
+    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, title: p.title ?? null, base: p.baseRefName ?? null, files, mergedAt: p.mergedAt ?? null };
   };
 }
 const factsOf = async (engine, gh, pr) => (engine.mergedFacts ? engine.mergedFacts(pr) : ghMergedFacts(gh)(pr));
@@ -413,12 +414,14 @@ export async function retireBinding(engine, issue, pr, why) {
   return { archived, retired: Boolean(b) };
 }
 
-// One `merged` event { repo, pr, issue, base, sha, files } and its signal, once per PR and merged commit: the only hook
-// for anything that follows a merge (a deploy); nothing in the kit consumes it.
+// One `merged` event { repo, pr, issue, base, sha, files, mergedAt } and its signal, once per PR and merged commit:
+// the only hook for anything that follows a merge (a deploy); nothing in the kit consumes it. `mergedAt` is GitHub's
+// merge time when the facts carry it, else null; the line fold uses it for the Ship item and keeps the event time for
+// legacy readers.
 export function recordMerged(engine, { pr, issue, facts }) {
   const now = engine.now();
   if (engine.state.events.read({ kind: "merged" }).some((e) => e.pr === pr && e.sha === facts.sha)) return false;
-  engine.state.events.append({ kind: "merged", repo: engine.repo ?? null, pr, issue, title: facts.title ?? null, base: facts.base, sha: facts.sha, files: facts.files || [] }, now);
+  engine.state.events.append({ kind: "merged", repo: engine.repo ?? null, pr, issue, title: facts.title ?? null, base: facts.base, sha: facts.sha, files: facts.files || [], mergedAt: facts.mergedAt ?? null }, now);
   enqueue(engine.state, { key: `merged:pr-${pr}`, kind: "merged", text: `PR #${pr}${issue ? ` (#${issue})` : ""} merged into ${facts.base} at ${short(facts.sha)}`, ref: { issue, pr } }, now);
   return true;
 }
@@ -497,14 +500,14 @@ async function finish(engine, gh, rec) {
         return { pr: rec.pr, state: "checking" };
       }
       editMerge(engine.state, rec.pr, () => null);
-      engine.state.events.append({ kind: "merge.unknown", pr: rec.pr, head: rec.head }, now);
+      engine.state.events.append({ kind: "merge.unknown", pr: rec.pr, issue: rec.issue ?? null, head: rec.head }, now);
       return { pr: rec.pr, state: "not-merged" };
     }
     editMerge(engine.state, rec.pr, (r) => ({ ...(r ?? rec), state: "merged", facts }));
   }
   const { leftovers, memory, archived, cleaned } = await cleanUp(engine, gh, rec, facts);
   recordMerged(engine, { pr: rec.pr, issue: rec.issue ?? null, facts });
-  engine.state.events.append({ kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, sha: facts.sha, leftovers, memory, archived, cleaned: Boolean(cleaned) }, now);
+  engine.state.events.append({ kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, head: rec.head ?? null, sha: facts.sha, leftovers, memory, archived, cleaned: Boolean(cleaned) }, now);
   if (leftovers.length) enqueue(engine.dir, { key: `merge:pr-${rec.pr}:leftovers`, kind: "engine", text: `PR #${rec.pr} merged; cleanup left: ${leftovers.join("; ")}`, ref: { issue: rec.issue ?? null, pr: rec.pr } }, now);
   editMerge(engine.state, rec.pr, () => null);
   return { pr: rec.pr, issue: rec.issue ?? null, state: "merged", sha: facts.sha, leftovers, archived };
@@ -516,7 +519,7 @@ async function failed(engine, gh, rec, error) {
   const now = engine.now();
   const raw = String(error?.stderr || error?.message || error).trim();
   const kind = mergeFailure(error);
-  engine.state.events.append({ kind: "merge.failed", pr: rec.pr, head: rec.head, failure: kind, error: firstLine(raw) }, now);
+  engine.state.events.append({ kind: "merge.failed", pr: rec.pr, issue: rec.issue ?? null, head: rec.head, failure: kind, error: firstLine(raw) }, now);
   if (kind === "moved") {
     editMerge(engine.state, rec.pr, () => null);
     return { pr: rec.pr, state: "moved", error: firstLine(raw) };
@@ -537,7 +540,7 @@ async function failed(engine, gh, rec, error) {
     }
     editMerge(engine.state, rec.pr, (r) => ({ ...r, ...rec, state: "refused", error: raw, at: new Date(now).toISOString() }));
     postEvent(engine.state, rec.issue, {
-      key: `sync-main:${rec.head}`, kind: "sync-main", head: rec.head, source: "engine", pr: rec.pr,
+      key: `sync-main:${rec.head}`, kind: "sync-main", head: rec.head, source: "engine", pr: rec.pr, reason: "merge-refused",
       text: syncMainText(`The engine could not merge PR #${rec.pr} at head ${short(rec.head)}. GitHub said:\n\n${raw}`, rec.base),
     }, now);
     return { pr: rec.pr, issue: rec.issue, state: "refused", routed: "sync-main", error: firstLine(raw) };
