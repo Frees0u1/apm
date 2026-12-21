@@ -187,6 +187,29 @@ A detector reads a snapshot and emits delivery samples. [`scripts/eva/sample.mjs
 
 `serializeSample` writes canonical JSON with sorted keys. `parseSample` and `serializeSample` give a stable round trip.
 
+## Local link samples
+
+[`scripts/eva/doc-links.mjs`](../../scripts/eva/doc-links.mjs) checks relative Markdown file links in `docs/` and `workflow/spec/` at one fixed git revision. It emits one delivery sample for each link whose local target does not exist at that revision. The detector is offline. It makes no network call and writes nothing to the working tree, the index or refs.
+
+**Input and scope.** The detector resolves `revision` once to a full commit SHA with `git rev-parse --verify <rev>^{commit}`. It lists `.md` files under `docs/` and `workflow/spec/` with `git ls-tree` and reads each blob with `git cat-file`. It checks whether a target exists against the full tree listing at that SHA. A file target exists when its path is in the listing. A directory target exists when at least one path in the listing starts with `<dir>/`. The detector never reads the working tree, so local edits do not change the result.
+
+**Ignored links.** The parser reads inline links, inline images and reference definitions with their line numbers. It skips fenced code blocks (`` ``` `` and `~~~`), indented code blocks and inline code spans. It classifies external URLs (any URI scheme or `//host`), fragment-only links (`#x`) and root-absolute links (`/…`) without checking them. The result counts each skipped kind.
+
+**Path rules.** The detector removes `?query` and `#fragment`, percent-decodes the file part and normalizes it against the source directory with POSIX rules. Fragment anchors are out of scope. The detector rejects a target that resolves outside the repository, uses a backslash or Windows drive prefix, fails percent-decoding, or fails `SAFE_PATH` and the canonical-path rule. It counts each rejected target as `outOfTree`, never passes it to `git` and never emits a sample for it.
+
+**Sample fields.** Each sample passes `validateSample` with:
+
+- `class`: `"missing-local-target"`, `source`: `"doc-links"`, `domain`: `"docs"`, `size`: `"unknown"`.
+- `detector`: `{ id: "doc-links", version }`.
+- `target`: `{ path: <source file>, line: <link line>, symbol: "link:<hash of normalized target>" }`.
+- `evidence`: one check ID that hashes the commit SHA, source path and normalized target.
+- `observation`: `{ at, revision: <full SHA> }`.
+- `input`: `{ kind: "git.tree", v: 1 }`.
+
+The collector result also lists `{ source, line, target }` for each sample so the finding is reproducible.
+
+**Stale and incomplete runs.** The detector resolves `revision` again at the end of the scan. If `revision` does not resolve at the start, or if a ref moved during the scan, the detector drops all samples and returns `complete: false` with `reason: "stale-revision"`. Under `runCollectors`, each Markdown file costs one `take()`. The detector checks each blob size with `git cat-file -s` against `maxFileBytes` before it reads the blob. It checks `ctx.signal` between files. A budget cap or an abort produces an incomplete result (`complete: false`, collector status `partial` or `cancelled`), distinct from a clean result (`complete: true` with zero samples).
+
 ## Quality metrics
 
 `apm-flow stats --quality` measures the inner loop from GitHub alone ([`workflow/lib/quality.mjs`](../lib/quality.mjs)), reading merged PRs in the window (`--since`, up to `--limit`) and regression issues. Without `--quality`, `stats` makes no GitHub calls.
