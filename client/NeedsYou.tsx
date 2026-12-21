@@ -3,47 +3,34 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { answered } from "./answered";
 import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useKept } from "./kept";
-import { Animated, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { actorText, ago, decideRpc, holdMeta, holdTitle, inboxItems, permissionRespond, refText, type Inbox, type InboxItem } from "../shared/contracts";
 import { useAct } from "./act";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, INPUT_FONT_COMPACT, InlineError, MONO, Skeleton, useUi } from "./kit";
-import { reduced, springTo, useAnimatedValue } from "./motion";
-import { bubbleColors, recAttribution, recKey, recOptionLabel, type Rec } from "./recommendation";
+import { displayOptionLabel, groupDecisionOptions, recAttribution, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
 const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota", "quota-handoff": "Quota wait", "rule-gap": "Rule gap", "host-fault": "Paseo connection" };
 
-// The recommendation of a decision card: a callout apart from the question and the option effects, with the recommended
-// option as a chip. It springs in when a recommendation appears or changes (never on an unchanged refresh); Reduce Motion keeps only the fade.
-function RecommendationBubble({ rec, options }: { rec: Rec; options: readonly { id: string; label: string }[] }) {
-  const { c, reduceMotion } = useUi();
-  const col = useMemo(() => bubbleColors(c), [c]);
-  const progress = useAnimatedValue(0);
-  const id = recKey(rec);
-  useEffect(() => {
-    progress.setValue(0);
-    springTo(progress, 1, "glide");
-    return () => progress.stopAnimation();
-  }, [id, progress]);
-  const dy = reduced("translate", reduceMotion) ? 0 : 6;
+// The recommendation mark of one decision option: the attribution and the reason, shown one time under the marked
+// option. It renders nothing for any other option, and never for the close option.
+function RecommendedMark({ rec, marked }: { rec: Rec; marked: boolean }) {
+  const { c } = useUi();
+  if (!marked) return null;
   return (
-    <Animated.View accessible accessibilityLabel={`${recAttribution(rec.by)} ${recOptionLabel(options, rec.option)}${rec.why ? `: ${rec.why}` : ""}`}
-      style={{ opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) }],
-        marginVertical: space[1], padding: space[3], gap: space[2], borderRadius: radius.panel, borderWidth: 1, borderLeftWidth: 3, borderColor: col.border, backgroundColor: col.bg }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
-        <Icon name="Sparkles" size={14} color={col.icon} />
-        <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: col.muted }}>{recAttribution(rec.by)}</Text>
-        <View style={{ flexShrink: 1, paddingHorizontal: space[2], paddingVertical: optical, borderRadius: radius.panel, backgroundColor: col.chipBg }}>
-          <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: col.chipText }}>{recOptionLabel(options, rec.option)}</Text>
-        </View>
+    <View accessible accessibilityLabel={`${recAttribution(rec.by)}${rec.why ? `: ${rec.why}` : ""}`}
+      style={{ flexDirection: "row", gap: space[1], alignItems: "flex-start" }}>
+      <Icon name="Sparkles" size={14} color={c.accent} />
+      <View style={{ flex: 1, gap: optical }}>
+        <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{recAttribution(rec.by)}</Text>
+        {rec.why ? <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{rec.why}</Text> : null}
       </View>
-      {rec.why ? <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: col.text }}>{rec.why}</Text> : null}
-    </Animated.View>
+    </View>
   );
 }
 
@@ -62,6 +49,7 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
   const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
+  const [confirmClose, setConfirmClose] = useState<string | null>(null);
   // What the user typed for an answer, and what a refused answer said, outlive this component: the For you tab unmounts
   // on a tab switch while the answer is still on its way (client/kept.ts, client/answered.ts).
   const [noteFor, setNoteFor] = useKept<{ key: string; option: string } | null>("needs:noteFor", null);
@@ -229,11 +217,12 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
       const f = d.facts;
       const facts = d.kind !== "rule-gap" && d.kind !== "host-fault" && f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
       const rec = d.recommendation;
-      // One primary button (the supervisor's recommendation when it made one) plus an "Other actions" menu.
-      // Giving the work up is never the one-click answer: it sits under Other actions and asks to confirm.
-      const primary = (rec && rec.option !== "drop" && d.options.find((o) => o.id === rec.option)) || d.options[0];
-      const rest = d.options.filter((o) => o !== primary);
-      const orderedOptions = primary ? [primary, ...rest] : d.options;
+      // Comparable choices stay open with their effect, pros and cons beside their own control. Workflow controls
+      // (Reply, Park, Give up, Use my session) sit apart under Show actions. Close issue as not planned stands
+      // alone there with its own confirmation and is never the primary choice.
+      const { choices, workflow, closeOption, primary } = groupDecisionOptions(d.options, rec?.option ?? null);
+      // The recommendation marks one rendered option and shows its reason one time under it, never on the close option.
+      const marked = rec && rec.option !== closeOption?.id && [...choices, ...workflow].some((o) => o.id === rec.option) ? rec : null;
       const menuOpen = openMenu === key;
       const detailsOpen = Boolean(openDetails[key]);
       // An option that needs a note opens a note field first; Send stays off until the note has text.
@@ -245,6 +234,21 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
         }
         void send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`);
       };
+      type DecisionOption = (typeof d.options)[number];
+      // One choice and its control: the identifier plus label (an A to F or number id reads as `C. label`),
+      // the effect, and the pros and cons when the record has them. An old record shows its effect only.
+      const optionLabel = (o: DecisionOption) =>
+        `${displayOptionLabel(o.id, o.label)}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}`;
+      // On compact widths the control sits below the option body instead of squeezing beside it.
+      const optionRow = compact ? "column" as const : "row" as const;
+      const optionBody = (o: DecisionOption) => (
+        <View style={{ flex: 1, gap: optical }}>
+          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>
+          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{o.effect}</Text>
+          {o.pros?.length ? o.pros.map((pro) => <Meta key={pro} text={`Pro: ${pro}`} />) : null}
+          {o.cons?.length ? o.cons.map((con) => <Meta key={con} text={`Con: ${con}`} />) : null}
+        </View>
+      );
       const role = d.context?.role ?? null;
       const refLabel = [d.ref?.pr || d.ref?.issue ? refText(d.ref, role ?? undefined) : null, d.title ?? null].filter(Boolean).join(" ");
       const handback = d.kind === "ask" && role === "handback";
@@ -264,18 +268,24 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
         <Row key={key} first={i === 0} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
           title={strong(who)}
           meta={tagged([d.maintainerOnly ? "maintainer only" : null, ago(d.at, now)].filter(Boolean).join(" · "))}>
-          <View style={{ paddingLeft: space[7] - space[1], gap: optical }}>
+          <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
             <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{question}</Text>
             {d.refused ? <InlineError text={`Last answer refused: ${d.refused}`} /> : null}
             {f?.failure?.denials?.length ? <Meta text={`broker denied: ${f.failure.denials.map((x) => `${x.shape} (${x.rule})`).join(", ")}`} /> : null}
-            {rec ? <RecommendationBubble rec={rec} options={d.options} /> : null}
-            {orderedOptions.map((o) => <Meta key={o.id} text={`${o.label}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}: ${o.effect}`} />)}
+            {choices.map((o) => (
+              <View key={o.id} style={{ gap: optical }}>
+                <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
+                  {optionBody(o)}
+                  <Btn kind={primary?.id === o.id ? "accent" : "secondary"} label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
+                    onPress={() => answer(o)} />
+                </View>
+                {marked ? <RecommendedMark rec={marked} marked={marked.option === o.id} /> : null}
+              </View>
+            ))}
           </View>
           {failure(repo, key)}
           {actions(<>
-            {primary ?<Btn kind="accent" label={primary.label} a11y={`Answer ${d.id}: ${primary.label}`} disabled={!!busy}
-              onPress={() => answer(primary)} /> : null}
-            {rest.length ? <Btn kind="secondary" label={menuOpen ? "Close" : "Other actions"} a11y={`Other actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
+            {workflow.length || closeOption ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
             <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
             {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
           </>)}
@@ -286,15 +296,41 @@ export function NeedsYou(p: { sources: NeedsSource[]; openAgent?: (agentId: stri
               {failureLine ? <Meta text={failureLine} /> : null}
             </View>
           ) : null}
-          {menuOpen ? actions(<>
-            {rest.map((o) => o.id === "drop" && confirmDrop !== d.id
-              ? <Btn key={o.id} kind="quiet" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />
-              : o.id === "drop"
-                ? <Btn key={o.id} kind="danger" label={`${o.label}: close and release everything`} a11y={`Confirm ${d.id}: ${o.label}`} disabled={!!busy}
-                  onPress={() => void send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
-                : <Btn key={o.id} kind="secondary" label={o.label} a11y={`Answer ${d.id}: ${o.label}`} disabled={!!busy}
-                  onPress={() => answer(o)} />)}
-          </>) : null}
+          {menuOpen ? (
+            <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
+              {workflow.length ? (
+                <View style={{ gap: space[1] }}>
+                  <Meta text="Workflow" />
+                  {workflow.map((o) => (
+                    <View key={o.id} style={{ gap: optical }}>
+                      <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
+                        {optionBody(o)}
+                        {o.id === "drop" && confirmDrop !== d.id
+                          ? <Btn kind="quiet" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />
+                          : o.id === "drop"
+                            ? <Btn kind="danger" label={`${optionLabel(o)}: close and release everything`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
+                              onPress={() => void send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
+                            : <Btn kind="secondary" label={optionLabel(o)} a11y={`Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`} disabled={!!busy}
+                              onPress={() => answer(o)} />}
+                      </View>
+                      {marked ? <RecommendedMark rec={marked} marked={marked.option === o.id} /> : null}
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+              {closeOption ? (
+                <View style={{ gap: optical }}>
+                  <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
+                    {optionBody(closeOption)}
+                    {confirmClose !== d.id
+                      ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => setConfirmClose(d.id)} />
+                      : <Btn kind="danger" label={`Confirm: ${optionLabel(closeOption)}`} a11y={`Confirm ${d.id}: ${optionLabel(closeOption)}`} disabled={!!busy}
+                        onPress={() => void send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`)} />}
+                  </View>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
           {noting ? (
             <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
               <TextInput key={`${key}:${noting.id}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={agentId ? "Agent ID" : `${noting.label}: your answer`} textAlignVertical="top"
