@@ -291,6 +291,11 @@ const supervisorSchema = z.object({
   needsAuthorization: z.boolean().optional(),
   waiting: z.string().nullable().optional(),
   quiet: z.object({ until: z.string().nullable(), reason: z.string() }).optional(), // the provider is out of quota or paused: no brief until `until`
+  stale: z.object({
+    pending: z.number(),
+    oldestAt: z.string(),
+    lastDeliveredAt: z.string().nullable(),
+  }).nullable().optional(), // briefs wait too long with no delivery: the board shows a warning banner
   previousAgentId: z.string().nullable().optional(),
   provider: z.string().nullable().optional(),
   providerReason: z.string().optional(),

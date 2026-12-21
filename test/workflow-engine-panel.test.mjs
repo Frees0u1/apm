@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { providerSchema, providerTiles } from "../shared/panel.ts";
+import { panelSchema, providerSchema, providerTiles } from "../shared/panel.ts";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { kitDefaults } from "../shared/config-schema.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
@@ -939,4 +939,52 @@ test("panel: supervisorDeadLetters reads the ledger and the log from the supplie
   state.doc("supervisor").update(() => ({ ledger: { a: { id: "a", dead: { at }, acked: null } } }));
   assert.equal(panelState({ config, dir, store, state, now: T0 }).supervisorDeadLetters, 1);
   assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 0, "the disk state holds nothing");
+});
+
+test("panel: supervisor.stale marks queued briefs older than 30 minutes with no recent delivery (#1311)", (t) => {
+  const { dir, store, config } = setup(t);
+  const old = T0 - 45 * 60_000;
+  const delivered = new Date(T0 - 60 * 60_000).toISOString();
+  writeJson(path.join(dir, "supervisor-session.json"), {
+    id: "s1", host: "mira", since: new Date(T0).toISOString(), seen: new Date(T0).toISOString(),
+    briefQueue: [
+      { id: "b1", agentId: "a1", createdAt: old, attempts: 1, lastError: "boom" },
+      { id: "b2", agentId: "a1", createdAt: old + 60_000, attempts: 0 },
+    ],
+    lastDeliveredAt: delivered,
+  });
+  const expected = { pending: 2, oldestAt: new Date(old).toISOString(), lastDeliveredAt: delivered };
+  for (const read of [panelState, livePanelState]) {
+    assert.deepEqual(read({ config, dir, store, now: T0 }).supervisor?.stale, expected);
+  }
+  const parsed = panelSchema.parse(panelState({ config, dir, store, now: T0 }));
+  assert.deepEqual(parsed.supervisor?.stale, expected);
+});
+
+test("panel: supervisor.stale stays absent in idle mode, in a quiet period, with an empty or fresh queue, and clears after a delivery (#1311)", (t) => {
+  const { dir, store, config, engine } = setup(t);
+  const old = T0 - 45 * 60_000;
+  const writeSession = (session) => writeJson(path.join(dir, "supervisor-session.json"), {
+    id: "s1", host: "mira", since: new Date(T0).toISOString(), seen: new Date(T0).toISOString(), ...session,
+  });
+  const staleOf = () => panelState({ config, dir, store, now: T0 }).supervisor?.stale ?? null;
+  writeSession({ briefQueue: [{ id: "b1", agentId: "a1", createdAt: old, attempts: 1 }], lastDeliveredAt: null });
+  assert.ok(staleOf(), "a stale queue marks stale by default");
+  assert.ok(livePanelState({ config, dir, store, now: T0 }).supervisor?.stale, "the live panel marks it too");
+  writeJson(path.join(dir, "supervisor-mode.json"), { mode: "idle", by: "test", at: new Date(T0).toISOString() });
+  assert.equal(staleOf(), null, "idle mode marks nothing");
+  fs.rmSync(path.join(dir, "supervisor-mode.json"));
+  engine.state.doc("supervisor").update(() => ({ quiet: { until: new Date(T0 + 3600_000).toISOString(), reason: "exhausted" } }));
+  assert.equal(staleOf(), null, "a quiet period marks nothing");
+  engine.state.doc("supervisor").update(() => ({}));
+  writeSession({ briefQueue: [] });
+  assert.equal(staleOf(), null, "an empty queue marks nothing");
+  writeSession({ briefQueue: [{ id: "b1", agentId: "a1", createdAt: T0 - 10 * 60_000, attempts: 0 }] });
+  assert.equal(staleOf(), null, "a fresh queue marks nothing");
+  writeSession({ briefQueue: [{ id: "b1", agentId: "a1", createdAt: T0 - 30 * 60_000, attempts: 0 }] });
+  assert.equal(staleOf(), null, "a brief exactly 30 minutes old marks nothing");
+  writeSession({ briefQueue: [{ id: "b1", agentId: "a1", createdAt: "nope", attempts: 0 }] });
+  assert.equal(staleOf(), null, "a queue with no valid time marks nothing");
+  writeSession({ briefQueue: [{ id: "b1", agentId: "a1", createdAt: old, attempts: 0 }], lastDeliveredAt: new Date(T0).toISOString() });
+  assert.equal(staleOf(), null, "a recent delivery clears the marker");
 });

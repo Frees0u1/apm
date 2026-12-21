@@ -68,6 +68,7 @@ function statsFixture() {
   };
 }
 
+// supervisor-stale shows the stale supervisor banner on the APM view (two briefs wait, the oldest 45 minutes).
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
 // login (the gh login read never answers, the board reads do), login-slow (it answers after LOGIN_DELAY_MS), quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
 // prs-slow (only the PR list answers after LOGIN_DELAY_MS), prs-error (the PR list and the login fail; the local PR preview answers in every scenario),
@@ -411,6 +412,17 @@ const apmEvents = {
   },
   "apm.work.handback": { ok: true, message: "recorded; the engine does this at its next tick" },
 } as Record<string, unknown>;
+// The stale-supervisor banner: two briefs wait with the oldest 45 minutes old, and health.error names the brief error.
+if (scenario === "supervisor-stale") {
+  const status = apmEvents["apm.engine.status"] as { panel: { supervisor: Record<string, unknown>; health: Record<string, unknown> } | null };
+  if (status.panel) {
+    const supervisor = { ...(status.panel.supervisor as Record<string, unknown>) };
+    delete supervisor.quiet;
+    supervisor.stale = { pending: 2, oldestAt: ago(45 * minute), lastDeliveredAt: null };
+    status.panel.supervisor = supervisor;
+    status.panel.health = { ...(status.panel.health as Record<string, unknown>), error: "supervisor brief b1: connection reset (try 2 of 5)" };
+  }
+}
 // The run sheet's read of one run (the call a row's press makes).
 out["apm.run.get"] = {
   run: { run: "r1" },
