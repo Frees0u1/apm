@@ -269,6 +269,31 @@ test("paseo: muse CLI usage fills a muse entry only when Paseo has no measured m
   assert.equal(muse(await paseoBackend(api, { cliUsage, now: () => t }).usage()).windows.length, 2);
 });
 
+test("paseo: the muse CLI TTL survives a new backend (a tick in a new process) through the persisted cliUsage state", async () => {
+  const api = fakeApi();
+  api.providers.listUsage = async () => ({ providers: [] });
+  let t = Date.parse("2026-12-22T01:00:00Z");
+  let runs = 0;
+  const cliUsage = async () => { runs++; return MUSE_USAGE; };
+  const first = await paseoBackend(api, { cliUsage, now: () => t }).usage({});
+  assert.equal(runs, 1);
+  const persisted = JSON.parse(JSON.stringify(first.cliUsage));
+  t += 30_000;
+  const second = await paseoBackend(api, { cliUsage, now: () => t }).usage({ cliUsage: persisted });
+  assert.equal(runs, 1, "the next tick in a new process reuses the entry");
+  assert.equal(second.providers.find((p) => p.providerId === "muse").windows.length, 2);
+  t += 5 * 60_000;
+  await paseoBackend(api, { cliUsage, now: () => t }).usage({ cliUsage: JSON.parse(JSON.stringify(second.cliUsage)) });
+  assert.equal(runs, 2, "a new run after 5 minutes");
+  // A persisted failure is kept for the TTL too.
+  let failRuns = 0;
+  const fail = async () => { failRuns++; throw new Error("boom"); };
+  const failed = await paseoBackend(api, { cliUsage: fail, now: () => t, log: () => {} }).usage({});
+  t += 30_000;
+  await paseoBackend(api, { cliUsage: fail, now: () => t, log: () => {} }).usage({ cliUsage: JSON.parse(JSON.stringify(failed.cliUsage)) });
+  assert.equal(failRuns, 1);
+});
+
 test("paseo: a muse CLI failure is unknown usage, never a zero window, and the failure is cached too", async () => {
   const api = fakeApi();
   api.providers.listUsage = async () => ({ providers: [] });

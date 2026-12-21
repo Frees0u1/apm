@@ -27,6 +27,12 @@ test("quota: muse CLI windows pause over the threshold and clear once the window
   assert.equal(quotaCheck(config, usage(20, 100, "2026-12-22T05:00:00Z"), "muse", 90, now).over, true, "a full weekly window pauses");
 });
 
+test("quota: normalizeUsage keeps the CLI usage state for the next tick and drops an empty one", () => {
+  const cliUsage = { muse: { at: 1, entry: null } };
+  assert.deepEqual(normalizeUsage({ providers: [], cliUsage }, 5).cliUsage, cliUsage);
+  assert.equal("cliUsage" in normalizeUsage({ providers: [], cliUsage: {} }, 5), false);
+});
+
 test("quota rejection recognizes structured and explicit provider limits, but not transient throttles", () => {
   const now = Date.parse("2026-12-06T10:00:00Z");
   assert.equal(quotaRejection("agy:gemini", "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.", now, now).pool, "agy:gemini");

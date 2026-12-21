@@ -261,11 +261,12 @@ export const RECONNECT_BACKOFF_MS = [500, 1000, 2000];
 // Without it no CLI is started (tests, one-off commands).
 export function paseoBackend(initialApi, { client: initialClient = null, reconnect = null, log = () => {}, now = () => Date.now(), cliUsage = null } = {}) {
   let api = initialApi;
-  // The newest CLI usage read per provider, a success or a failure, for CLI_USAGE_TTL_MS.
+  // The newest CLI usage read per provider, a success or a failure, for CLI_USAGE_TTL_MS: { at (ms), entry }. Each tick
+  // may run in a new process, so the caller keeps it (usage.json `cliUsage`) and passes it back as opts.cliUsage.
   const cliCache = new Map();
-  const cliEntry = async (adapter) => {
-    const hit = cliCache.get(adapter.id);
-    if (hit && now() - hit.at < CLI_USAGE_TTL_MS) return hit.entry;
+  const cliEntry = async (adapter, prior) => {
+    const hit = [cliCache.get(adapter.id), prior].filter((h) => Number.isFinite(h?.at)).sort((a, b) => b.at - a.at)[0];
+    if (hit && now() - hit.at < CLI_USAGE_TTL_MS && now() >= hit.at) { cliCache.set(adapter.id, hit); return hit.entry; }
     let entry = null;
     try {
       entry = usageFromMuseCli(await cliUsage(adapter.usageProbe.command, adapter.usageProbe.args), adapter.paseoId, now());
@@ -276,21 +277,23 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     return entry;
   };
   // Paseo's measured windows win; the CLI entry fills a provider Paseo reports no measured window for.
-  const withCliUsage = async (result, wanted = null) => {
+  const withCliUsage = async (result, wanted = null, prior = {}) => {
     if (!cliUsage) return result;
     const providers = result?.providers ?? [];
     const added = [];
+    const state = {};
     for (const id of PROVIDER_IDS) {
       const adapter = providerFor(id);
       if (!adapter?.usageProbe || (wanted && !wanted.has(adapter.paseoId))) continue;
       const own = providers.find((p) => p.providerId === adapter.paseoId);
       if (own?.windows?.some((w) => typeof w?.usedPct === "number" || typeof w?.remainingPct === "number")) continue;
-      const entry = await cliEntry(adapter);
+      const entry = await cliEntry(adapter, prior?.[adapter.id]);
+      state[adapter.id] = cliCache.get(adapter.id);
       if (entry) added.push(entry);
     }
-    if (!added.length) return result;
+    if (!Object.keys(state).length) return result;
     const ids = new Set(added.map((p) => p.providerId));
-    return { fetchedAt: null, ...result, providers: [...providers.filter((p) => !ids.has(p.providerId)), ...added] };
+    return { fetchedAt: null, ...result, providers: [...providers.filter((p) => !ids.has(p.providerId)), ...added], cliUsage: state };
   };
   let client = initialClient;
   const models = new Map();
@@ -730,7 +733,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     async usage(opts = {}) {
       const result = await paseoUsage(opts);
       // A daemon without the usage RPC (null) still gets the CLI windows of a provider that has a probe.
-      return withCliUsage(result, Array.isArray(opts?.providers) ? new Set(opts.providers) : null);
+      return withCliUsage(result, Array.isArray(opts?.providers) ? new Set(opts.providers) : null, opts?.cliUsage);
     },
   };
 

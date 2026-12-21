@@ -57,6 +57,8 @@ export function normalizeUsage(payload, now = Date.now()) {
     at: new Date(now).toISOString(),
     providers,
     ...(payload?.manualRefreshAt && Object.keys(payload.manualRefreshAt).length ? { manualRefreshAt: payload.manualRefreshAt } : {}),
+    // The CLI usage reads of the last ticks ({ at, entry } per provider), so a tick in a new process keeps the 5 minute TTL.
+    ...(payload?.cliUsage && Object.keys(payload.cliUsage).length ? { cliUsage: payload.cliUsage } : {}),
   };
 }
 
@@ -372,7 +374,7 @@ export async function refreshQuota(engine) {
   const backend = Object.values(engine.backends || {}).find((b) => typeof b.usage === "function");
   const prev = readUsage(engineState(engine));
   const wantedProviders = [...new Set(profileProviders(engine.config).map((t) => paseoProviderId(parseTarget(t).provider)))];
-  const report = backend ? await backend.usage({ providers: wantedProviders, lastManualRefreshAt: prev?.manualRefreshAt || {} }) : null;
+  const report = backend ? await backend.usage({ providers: wantedProviders, lastManualRefreshAt: prev?.manualRefreshAt || {}, cliUsage: prev?.cliUsage || {} }) : null;
   const usage = report ? normalizeUsage(report, now) : prev;
   if (report) {
     writeUsage(engineState(engine), usage);
