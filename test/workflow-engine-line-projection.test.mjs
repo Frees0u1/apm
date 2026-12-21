@@ -230,7 +230,7 @@ test("a recorded zero-reviewer plan marks the review station skipped from its ti
   }
 
   const at = (issue, m) => lineAt(projected, iso(min(m))).crates.find((c) => c.issue === issue);
-  assert.deepEqual(lineAt(projected, iso(min(20))).stations.map((s) => s.station), ["plan", "implement", "review", "verify", "merge"]);
+  assert.deepEqual(lineAt(projected, iso(min(20))).stations.map((s) => s.station), ["plan", "implement", "review", "verify", "approval", "merge"]);
   // The mark first shows at the recorded time, with the plan's reason.
   assert.ok(!("reviewSkip" in at(11, 14)), "an earlier frame is free of the later skip");
   assert.deepEqual(at(11, 16).reviewSkip, { pr: 40, at: min(15), reason: "implementer self-review is enough" });

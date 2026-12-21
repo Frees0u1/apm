@@ -9,7 +9,7 @@ import { AGENT_PROVIDERS, AGENT_ROLES } from "./agents.ts";
 // It starts with a digit: `Date.parse` alone accepts `-1` and `--since-merge 1`.
 export const isoTimeSchema = z.string().regex(/^\d/, "not an ISO time").refine((s) => !Number.isNaN(Date.parse(s)), "not an ISO time");
 
-export const STATIONS = ["plan", "implement", "review", "verify", "merge"] as const;
+export const STATIONS = ["plan", "implement", "review", "verify", "approval", "merge"] as const;
 export type Station = (typeof STATIONS)[number];
 const stationSchema = z.enum(STATIONS);
 
@@ -41,6 +41,12 @@ export type Approval = z.infer<typeof approvalSchema>;
 // and the time it was recorded (epoch ms). Absent when the review is pending, unknown, or ran.
 export const reviewSkipSchema = z.object({ pr: z.number(), at: z.number(), reason: z.string() });
 export type ReviewSkip = z.infer<typeof reviewSkipSchema>;
+// A recorded merge hand-back for rework on the crate's PR: the PR and when the
+// engine sent it back (epoch ms). The fold sets it only from a recorded
+// merge-related `sync-main` hand-back for the active PR at or before the frame
+// time. Old payloads without `rework` still parse.
+export const reworkSchema = z.object({ pr: z.number(), at: z.number() });
+export type Rework = z.infer<typeof reworkSchema>;
 
 // A merge attempt in progress on the crate's PR: the PR, the head the engine tries to merge, and when the attempt
 // started (epoch ms). Absent when no attempt is active: approval, queueing, and branch sync alone leave it unset, and a
@@ -59,7 +65,7 @@ export type ShipItem = z.infer<typeof shipItemSchema>;
 export const crateSchema = z.object({
   issue: z.number(), title: z.string(), prs: z.array(z.number()), station: z.union([stationSchema, z.literal("shipped")]),
   agents: z.array(cardAgentSchema), since: z.number(), trail: z.array(stampSchema), waitsOnYou: z.boolean().optional(), paused: z.boolean().optional(),
-  approval: approvalSchema.optional(),
+  approval: approvalSchema.optional(), rework: reworkSchema.optional(),
   reviewSkip: reviewSkipSchema.optional(), merge: mergeStateSchema.optional(),
 });
 export type Crate = z.infer<typeof crateSchema>;
