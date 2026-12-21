@@ -72,15 +72,24 @@ export function createApplied() {
   };
   const overlay = <T extends Issue | Pr>(on: "issue" | "pr", items: T[], now: number): T[] => {
     if (!stacks.size) return items;
-    return items.map((x) => {
+    const moved: { out: T; id: number }[] = [];
+    const rest = items.map((x) => {
       let out = x;
+      let id = 0;
       for (const field of FIELDS[on]) {
         const s = stacks.get(`${on}:${field}:${itemKey(x)}`);
         const live = s && resolve(s.recs, read(field, x), now, (x as Pr).headSha);
-        if (live?.length) out = apply(field, out, live.at(-1)!);
+        if (!live?.length) continue;
+        out = apply(field, out, live.at(-1)!);
+        if (on === "issue" && field === "state") id = live.at(-1)!.id;
       }
-      return out;
+      if (id) moved.push({ out, id });
+      return id ? null : out;
     });
+    if (!moved.length) return rest as T[];
+    // An issue with a live optimistic state write goes to the tail, in move order, so its card lands at the end of the
+    // target column (the server list orders the columns, and a card at the head would jump to the top) until the server settles.
+    return [...(rest.filter((x) => x) as T[]), ...moved.sort((a, b) => a.id - b.id).map((m) => m.out)];
   };
   const settle = (on: "issue" | "pr", items: (Issue | Pr)[], now: number) => {
     const byKey = new Map(items.map((x) => [itemKey(x), x]));

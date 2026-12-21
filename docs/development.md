@@ -147,7 +147,9 @@ See [workflow/spec/context-experiment.md](../workflow/spec/context-experiment.md
 
 ### Measuring the handover preflight
 
-APM enables `handoverPreflight` and `promptLayoutExperiment` in its repository config. Use the normal engine after deploying the change. New issues receive two independent assignments: the existing handover flow or an advisory preflight, and the existing prompt layout or a layout with stable instructions first. The key `skillPreflight` (default off, needs `handoverPreflight`) adds the skill pre-check (`apm-flow skills check <pr>`) to the preflight arm; turning it on starts a new experiment version, so report with `--since` the switch time. Keep run records, merge events and Claude transcripts for the reporting period. Generate a report before the first cohort ages past `state.keepDays` (30 days by default).
+The 2x2 handover preflight and stable-prefix layout study concluded on 2026-12-22 (#1373): `handoverPreflight` passed the adoption criterion (`z = -2.59`) and is now rolled out to 100% of eligible implementer turns by default (`handoverPreflight: true`), while `promptLayoutExperiment` is retired as a no-op (original layout retained). See [the experiment report](reports/context-experiment-handover-and-layout.md). The key `skillPreflight` (default off, needs `handoverPreflight: true`) adds the skill pre-check (`apm-flow skills check <pr>`) to the preflight.
+
+To inspect historical study runs from local engine logs and Claude transcripts:
 
 ```sh
 node scripts/context-experiment.mjs handover

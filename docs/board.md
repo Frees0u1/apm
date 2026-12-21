@@ -242,7 +242,8 @@ The tab shows these states:
 - **Failed refresh**: the line that was read last stays on screen, and the banner shows over it.
 - **Empty**: the line shows **No work on the line**.
 - **Engine paused**: the belts stop.
-- **Many items**: when the lanes do not fit, the items that have no robot and do not wait for you fold into one queue lane.
+- **Many items (replay)**: when the lanes do not fit, the items that have no robot and do not wait for you fold into one queue lane.
+- **Live line**: no lane folds. The lanes scroll sideways. An item with no robot keeps its lane. Its head shows **Waiting for dispatch** and the reason: a hold, a pause, a deferral, the refusal of admission, a pause or quota wait of the engine at its station, or a wait for you. An item that waits in the queue or under a hold and has no run yet also gets a lane, at its station (Plan for a hold).
 
 The Log (wide screens) and the track show the events of the range. The range starts as Last day. The console under the line replays the history:
 
