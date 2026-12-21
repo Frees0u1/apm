@@ -97,7 +97,7 @@ node scripts/context-experiment.mjs init PROFILE FROM TO SINCE
 node scripts/context-experiment.mjs report
 ```
 
-The `handover` report compares experiment arms. It has data only when `handoverPreflight` or `promptLayoutExperiment` is on. Both keys default to off. Without them, use `apm-flow stats --quality` for verifier fail reasons and `apm-flow stats --flow` for turns by kind ([running-agents.md](running-agents.md#flow-metrics)).
+The advisory handover preflight (`handoverPreflight`) is enabled by default after the #1373 study, while `promptLayoutExperiment` is retired (see [the experiment report](reports/context-experiment-handover-and-layout.md)). The `handover` report inspects historical experiment-tagged runs. For ongoing monitoring, use `apm-flow stats --quality` for verifier fail reasons and `apm-flow stats --flow` for turns by kind ([running-agents.md](running-agents.md#flow-metrics)).
 
 For the options, see [development.md](development.md#measuring-claude-implementer-context-costs) and [workflow/spec/context-experiment.md](../workflow/spec/context-experiment.md).
 

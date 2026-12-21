@@ -48,7 +48,7 @@ The suite runs inside a provider's sandbox because `test/setup.mjs` (loaded befo
 
 ## 2. The command manifest
 
-Every `apm-flow` command declares the capabilities it needs and the roles that may call it (`MANIFEST`); a sub-command entry overrides its command's. `roles: []` means the maintainer only (profiles, grants, skills, schedules, identity setup, waiting on CI). Workers never post their own report: the engine publishes it. Read-only intake commands (`apm-flow request check` and `apm-flow request verify`) declare `read` and `gh-read` for all roles. The compiler and the broker read the manifest, so no allowlist names an `apm-flow` command by hand. `test/workflow-manifest.test.mjs` fails when a command of `bin/apm-flow.mjs` has no entry, or when a role's policy lacks a capability one of its commands needs.
+Every `apm-flow` command declares the capabilities it needs and the roles that may call it (`MANIFEST`); a sub-command entry overrides its command's. `roles: []` means the maintainer only (profiles, grants, skills, schedules, identity setup, waiting on CI). Workers never post their own report: the engine publishes it. Read-only intake commands (`apm-flow request check` and `apm-flow request verify`) declare `read` and `gh-read` for all roles. `apm-flow request file` declares `gh-write` with `roles: []`: only the maintainer may run it, and every agent role denies it. The compiler and the broker read the manifest, so no allowlist names an `apm-flow` command by hand. `test/workflow-manifest.test.mjs` fails when a command of `bin/apm-flow.mjs` has no entry, or when a role's policy lacks a capability one of its commands needs.
 
 ## 3. The compiler
 

@@ -35,15 +35,21 @@ export type Geometry = {
 const PHONE_MIN_LANE = 80;
 const PHONE_LANES = 3;
 
-export function lineGeometry(compact: boolean, width: number): Geometry {
+// A lane with no agent adds its dispatch state and reason under the number and title: two lines of status (it wraps in a
+// lane of 80 to 100 px) and two of reason.
+export const IDLE_HEAD = 50;
+
+// `idleHead`: a lane in view has no agent (Crate.idle), so every lane's head grows by IDLE_HEAD.
+export function lineGeometry(compact: boolean, width: number, idleHead = false): Geometry {
   // Sized so the whole line fits a 390 x 844 phone (or 1280 x 800) between the booth and the replay console.
+  const more = idleHead ? IDLE_HEAD : 0;
   if (compact) {
     const side = 60;
     const fit = Math.max(PHONE_LANES, Math.floor((width - side) / PHONE_MIN_LANE));
-    const d = { side, laneW: Math.floor((width - side) / fit), headH: 28, bandH: 68, binH: 50, crateW: 48, crateH: 29, robot: 18, track: 10 };
+    const d = { side, laneW: Math.floor((width - side) / fit), headH: 28 + more, bandH: 68, binH: 50, crateW: 48, crateH: 29, robot: 18, track: 10 };
     return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit };
   }
-  const d = { side: 152, laneW: 100, headH: 44, bandH: 96, binH: 56, crateW: 64, crateH: 36, robot: 26, track: 12 };
+  const d = { side: 152, laneW: 100, headH: 44 + more, bandH: 96, binH: 56, crateW: 64, crateH: 36, robot: 26, track: 12 };
   return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit: Math.max(1, Math.floor((width - d.side) / d.laneW)) };
 }
 
@@ -164,6 +170,14 @@ export function lanes(g: Geometry, crates: readonly Crate[], expanded: boolean):
   if (expanded || on.length <= g.fit) return { lanes: on, queue: [] };
   return { lanes: on.filter((c) => !quiet(c)), queue: on.filter(quiet) };
 }
+
+// The lanes of the live line: every item stays a lane (the strip scrolls sideways), so a lane with no agent shows its
+// dispatch state and reason in its head instead of folding into the queue.
+export const liveLanes = (g: Geometry, crates: readonly Crate[]) => lanes(g, crates, true);
+// Whether a lane in view has no agent and so needs the taller head.
+export const hasIdleHead = (crates: readonly Crate[]) => crates.some((c) => c.station !== "shipped" && !!c.idle);
+// The full text of a lane's idle head: status, then reason when there is one.
+export const idleText = (c: Crate): string | null => (c.idle ? [c.idle.status, c.idle.reason].filter(Boolean).join(": ") : null);
 
 // The queue's piles: how many folded crates wait at each station.
 export const queueCounts = (queue: readonly Crate[]) => STATIONS.map((s) => queue.filter((c) => c.station === s).length);
