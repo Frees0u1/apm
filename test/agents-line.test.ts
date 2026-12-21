@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, queueCounts, rangeQuery, replayEvents, skipAt, stampAt, trackStops, trackTicks, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -36,7 +36,8 @@ test("on a phone at least three lanes show in full and they share the width: no 
 test("a crate stands low in its station's row, so its robots stand above it in the same row; shipped, in the bin", () => {
   const g = lineGeometry(true, 390);
   assert.equal(crateTop(g, "plan"), 28 + 68 - 29 - 6);
-  assert.equal(crateTop(g, "verify"), 164 + 68 - 29 - 6);
+  assert.equal(crateTop(g, "review"), 164 + 68 - 29 - 6);
+  assert.equal(crateTop(g, "verify"), 232 + 68 - 29 - 6);
   assert.equal(crateTop(g, "shipped"), 368 + 3.5);
   // The robots stand directly above the crate (rider height 12 + 1.18 * robot) and stay inside their row, on a phone and wide.
   for (const compact of [true, false]) {
@@ -80,6 +81,18 @@ test("when the lanes do not fit, the quiet crates fold into the queue; opened, e
   assert.deepEqual(queueCounts(folded.queue), [1, 1, 0, 0, 0]);
   assert.deepEqual(lanes(g, crates, true).lanes.map((c) => c.issue), [4, 1, 3, 2]);
   assert.deepEqual(lanes(g, crates.slice(0, 3), false), { lanes: laneOrder(crates.slice(0, 3)), queue: [] });
+});
+
+test("the stations run plan, implement, review, verify, merge: review comes before verify", () => {
+  assert.deepEqual([...STATIONS], ["plan", "implement", "review", "verify", "merge"]);
+});
+
+test("a recorded zero-reviewer plan shows Skip at the review station; a review stamp wins over the skip", () => {
+  const skip = { pr: 241, at: 0, reason: "self-review is enough" };
+  assert.deepEqual(skipAt({ ...crate(219, "implement", 0), reviewSkip: skip }), skip);
+  assert.deepEqual(skipAt({ ...crate(219, "review", 0), reviewSkip: skip }), skip, "the pill shows while the crate waits at review");
+  assert.equal(skipAt({ ...crate(219, "verify", 0, [], [ok("review", 240)]), reviewSkip: skip }), null);
+  assert.equal(skipAt(crate(219, "verify", 0)), null, "a pending or unknown review shows no Skip");
 });
 
 test("a lane's stamps: the last one at each station and how often the crate passed it; the crate counts its own visit", () => {

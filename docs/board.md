@@ -219,7 +219,9 @@ On the **Needs you** hand-back card (an `ask` with `context.role` `handback`), t
 
 ### Agents tab
 
-The **Agents** tab, after **APM**, shows the production line of the repository that the title selects. It does not have a repository picker. Each work item is a crate on a lane. The crate moves down through the five stations (plan, implement, verify, review, merge). A robot on the crate is an agent that works on it. The tab always uses its own dark theme.
+The **Agents** tab, after **APM**, shows the production line of the repository that the title selects. It does not have a repository picker. Each work item is a crate on a lane. The crate moves down through the five stations (plan, implement, review, verify, merge). A robot on the crate is an agent that works on it. The tab always uses its own dark theme.
+
+When the plan names no reviewer, the lane shows **Skip** at the Review station. The mark shows in live and in replay, from the time the engine recorded the plan. The task brief opened from the line shows one **Review skipped** entry with the plan's full reason. A pending review and an unknown review show no Skip.
 
 The **Full screen** button, at the right end of the title row, hides the Board title and the tabs. The line then fills the Board window. The button then reads **Exit full screen**. Press it, or press Escape on the web, to bring the title and tabs back. Escape closes an open sheet first, and a second press leaves full screen. The range, the replay position, Play and live updates stay the same when you switch. Full screen also ends when you open another tab, Settings or the APM configuration page, or when the Board switches to another repository.
 

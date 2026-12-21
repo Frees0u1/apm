@@ -15,12 +15,12 @@ const { memoryState } = await load("../workflow/lib/engine/state/index.mjs");
 
 const keys = <T extends object>(k: Record<keyof T, true>) => Object.keys(k).sort();
 const LINE = keys<LineData>({ crates: true, stations: true, engine: true, shipped: true, repo: true, supervisor: true });
-const CRATE = keys<Crate>({ issue: true, title: true, prs: true, station: true, agents: true, since: true, trail: true, waitsOnYou: true, paused: true });
+const CRATE = keys<Crate>({ issue: true, title: true, prs: true, station: true, agents: true, since: true, trail: true, waitsOnYou: true, paused: true, reviewSkip: true });
 const STAMP = keys<Stamp>({ station: true, outcome: true, at: true, pr: true });
 const STATION = keys<StationState>({ station: true, word: true, tone: true, slots: true });
 const HEAD = keys<EngineHead>({ word: true, tone: true, facts: true, running: true });
 const AGENT = keys<CardAgent>({ id: true, run: true, name: true, role: true, provider: true, model: true, status: true, since: true, open: true });
-const OPTIONAL = ["waitsOnYou", "paused"];
+const OPTIONAL = ["waitsOnYou", "paused", "reviewSkip"];
 const min = (n: number) => Date.parse("2026-12-10T10:00:00Z") + n * 60_000;
 
 function walk(state: unknown, run: string, role: string, steps: [string, number, object?][]) {
@@ -59,6 +59,26 @@ test("lineAt keeps the shape of LineData, Crate, Stamp, StationState, EngineHead
   // The client's own functions read the engine's output: the fail stamp is a verify -> implement hand-back.
   assert.equal(stampAt(crate, "verify")?.stamp.outcome, "fail");
   assert.deepEqual(handBacks(crate), [{ from: "verify", to: "implement" }]);
+});
+
+test("after implement the crate waits at review, and a recorded skip needs the event's reason without a review lookup", () => {
+  const state = memoryState();
+  const done = (run: string, role: string, from: number, result: object) =>
+    walk(state, run, role, [["queued", from], ["starting", from], ["running", from + 1], ["ended", from + 2], ["reported", from + 3, { result }], ["recorded", from + 4]]);
+  done("p1", "planner", 0, { status: "planned" });
+  done("i1", "implementer", 10, { status: "awaiting-approval" });
+  const line: LineData = lineAt(state, new Date(min(16)).toISOString());
+  assert.equal(line.crates[0].station, "review");
+  assert.ok(!("reviewSkip" in line.crates[0]));
+  // A reason-less skip with no review record to read stays unknown.
+  state.events.append({ kind: "review.planned", pr: 30, issue: 7, head: "a".repeat(40), reviewers: 0 }, min(15));
+  assert.ok(!("reviewSkip" in lineAt(state, new Date(min(16)).toISOString()).crates[0]));
+  // The event's own reason is enough: no review record is read.
+  state.events.append({ kind: "review.planned", pr: 30, issue: 7, head: "a".repeat(40), reviewers: 0, reason: "self-review is enough" }, min(17));
+  assert.deepEqual(lineAt(state, new Date(min(18)).toISOString()).crates[0].reviewSkip, { pr: 30, at: min(17), reason: "self-review is enough" });
+  // The shared schema keeps the skip, so the board RPCs parse a skipping line.
+  const parsed = lineAtSchema.parse(JSON.parse(JSON.stringify(lineAt(state, new Date(min(18)).toISOString()))));
+  assert.deepEqual(parsed.crates[0].reviewSkip, { pr: 30, at: min(17), reason: "self-review is enough" });
 });
 
 test("the shared schemas parse the real lineAt and lineEvents output of the engine (#1030)", () => {

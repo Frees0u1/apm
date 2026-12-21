@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, handBacks, lanes, lineGeometry, nearestEvent, queueCounts, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, trackTicks, visitsNow,
+  bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, handBacks, lanes, lineGeometry, nearestEvent, queueCounts, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 import { Banner, Btn, IconButton, MONO, PickRow, Press, Sheet, Skeleton, TABULAR, UiContext, useUi, type C } from "./kit";
@@ -50,7 +50,7 @@ const useNativeDriver = Platform.OS !== "web";
 const NOOP = () => {};
 const SLAT = 10; // px between two slats of a belt
 const FULL_SIDE = 100; // the station column opened on a phone
-const SHORT_LABEL: Record<Station, string> = { plan: "Plan", implement: "Impl", verify: "Verify", review: "Review", merge: "Merge" };
+const SHORT_LABEL: Record<Station, string> = { plan: "Plan", implement: "Impl", review: "Review", verify: "Verify", merge: "Merge" };
 const LOG_W = 280; // the log beside the line on wide
 // A spring leg ends once it is within half a pixel, not at Animated's default rest (0.001 px), which would hold the
 // lane's exit back long after the crate looks still.
@@ -371,6 +371,11 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
       </View>
       {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} />)}
       {STATIONS.map((s) => {
+        // A recorded zero-reviewer plan marks the Review station skipped, also while the crate waits there.
+        if (s === "review") {
+          const skip = skipAt(c);
+          if (skip) return <SkipMark key={s} g={g} skip={skip} />;
+        }
         const at = s === c.station ? null : stampAt(c, s);
         return at ? <StampMark key={s} g={g} stamp={at.stamp} visits={at.visits} fresh={fresh.stamps.has(`${c.issue}/${at.index}`)} /> : null;
       })}
@@ -402,6 +407,19 @@ function StampMark({ g, stamp: t, visits, fresh }: { g: Geometry; stamp: Stamp; 
       {t.pr ? <Text style={{ fontSize: 9, lineHeight: 11, fontWeight: "700", color: F.muted, fontFamily: MONO, backgroundColor: F.floor, paddingHorizontal: 2 }}>{t.pr}</Text> : null}
       {visits > 1 ? <Text style={{ position: "absolute", left: g.laneW / 2 + size / 2 + 2, top: 4, fontSize: 9, fontWeight: "800", color: F.muted, fontFamily: MONO }}>×{visits}</Text> : null}
     </Animated.View>
+  );
+}
+
+// A recorded zero-reviewer plan for the crate's PR: the Review station was deliberately skipped. The pill sits where a
+// review stamp would, in live and in replay; the task brief carries the plan's full reason.
+function SkipMark({ g, skip }: { g: Geometry; skip: NonNullable<Crate["reviewSkip"]> }) {
+  return (
+    <View pointerEvents="none" accessibilityLabel={`Review skipped for PR ${skip.pr}, ${skip.reason}`}
+      style={{ position: "absolute", left: 0, width: g.laneW, top: stampTop(g, "review"), alignItems: "center" }}>
+      <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, borderWidth: 1, borderColor: F.muted, backgroundColor: F.floor }}>
+        <Text style={{ fontSize: g.compact ? 9 : 10, fontWeight: "800", color: F.muted, letterSpacing: 0.5 }}>SKIP</Text>
+      </View>
+    </View>
   );
 }
 
