@@ -1408,7 +1408,7 @@ async function main() {
         }
         return process.exit(r.errors.length ? 1 : 0);
       }
-      const dir = (["line", "rebuild-line"].includes(sub) ? statePath : stateDir)(primaryRoot(repoRoot()));
+      const dir = (["line", "rebuild-line", "merge-queue"].includes(sub) ? statePath : stateDir)(primaryRoot(repoRoot()));
       if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
         const root = repoRoot();

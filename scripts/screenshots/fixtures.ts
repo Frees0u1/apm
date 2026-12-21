@@ -72,6 +72,7 @@ function statsFixture() {
 // login (the gh login read never answers, the board reads do), login-slow (it answers after LOGIN_DELAY_MS), quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both),
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings),
+// repos also gives the second repository its own queue (the first answers late: isolation on a switch),
 // queue-held (the engine feeds never answer, the Merge queue still shows), queue-error (its first read fails; Retry recovers), queue-empty (no record: no section).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
 const top3 = scenario === "providers-top3" || scenario === "providers-top3-paused-pool";
@@ -457,6 +458,12 @@ let queueReads = 0;
 
 export const fixtureFor = (method: string, input?: unknown): unknown => {
   if (method === "apm.merge-queue.get" && scenario === "queue-error" && queueReads++ === 0) throw new Error("engine merge-queue exited 1");
+  // repos: each repository has its own queue, and the first one answers late, so a switch made before it answers must
+  // never show its rows under the second repository.
+  if (method === "apm.merge-queue.get" && scenario === "repos") {
+    if ((input as { repo?: string } | undefined)?.repo === REPO2) return { mergeQueue: { ...mergeQueue, prs: [entry(91, "next", "every gate passes; merges when its turn comes", { position: 1, enqueuedAt: ago(minute) })], holds: [], merged: [] } };
+    return new Promise((resolve) => setTimeout(() => resolve(out[method]), 1200));
+  }
   // Docs states: no checkout on this host, and a checkout with no tracked Markdown file.
   if (method === "apm.docs.list" && scenario === "docs-nocheckout") return { status: "no-checkout" };
   if (method === "apm.docs.list" && scenario === "docs-empty") return { status: "ok", files: [] };

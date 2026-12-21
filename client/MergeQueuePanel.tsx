@@ -4,7 +4,7 @@
 // cross-fades when the stage changes, and reduce motion keeps only the fades.
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Text, View } from "react-native";
 import { ago, MERGE_STAGE, mergeBadges, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, mergeQueueGet, shortSha, webhookStatus, type MergeBadge, type MergeEntry, type MergeQueue } from "../shared/contracts";
@@ -112,14 +112,23 @@ function Queue({ repo, queue, hook }: { repo: string; queue: MergeQueue; hook: s
   // The lists start over without motion when the repository changes; a PR the record adds or drops animates, a refresh with the same PRs does not.
   const q = usePresence(queued, (e) => String(e.pr), false, repo);
   const m = usePresence(merged, (x: Merged) => `${x.pr}-${x.sha ?? ""}`, false, repo);
+  // A PR that left the queue because it merged is only under Recently merged: its queued row goes at once, without an exit fade.
+  const mergedPrs = new Set(merged.map((x) => x.pr));
+  const merging = q.shown.filter((e) => e.leaving && mergedPrs.has(e.item.pr)).map((e) => e.key);
+  const mergingKeys = merging.join("\0");
+  const { gone } = q;
+  useEffect(() => {
+    if (mergingKeys) for (const key of mergingKeys.split("\0")) gone(key);
+  }, [mergingKeys, gone]);
+  const queuedRows = q.shown.filter((e) => !merging.includes(e.key));
   const header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
   return (
     <View style={{ gap: space[2] }}>
       <Title text="Merge queue" count={queued.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
-      {!q.shown.length && !m.shown.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : null}
-      {q.shown.length ? (
+      {!queuedRows.length && !m.shown.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : null}
+      {queuedRows.length ? (
         <Group>
-          {q.shown.map((e, i) => (
+          {queuedRows.map((e, i) => (
             <RunPresence key={e.key} leaving={e.leaving} fresh={e.fresh} onGone={() => q.gone(e.key)} onSettled={() => q.settled(e.key)}>
               <QueueRow repo={repo} e={e.item} first={i === 0} head={e.item.pr === head} now={now} paused={queue.paused ?? null} />
             </RunPresence>

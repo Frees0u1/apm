@@ -67,10 +67,14 @@ test("cli: stats reads legacy delivery and permission events without changing st
 
 test("cli: engine merge-queue reads the local record and merged events alone, changes nothing and calls no GitHub (#1301)", (t) => {
   const { dir, run } = scratch(t);
+  // A repository whose engine never ran has no state folder: the read creates none (not even logs/).
+  fs.rmSync(dir, { recursive: true, force: true });
   const none = run("engine", "merge-queue", "--json");
   assert.equal(none.status, 0, none.stderr);
   assert.equal(JSON.parse(none.stdout), null);
   assert.match(run("engine", "merge-queue").stdout, /no merge queue record/);
+  assert.equal(fs.existsSync(dir), false);
+  fs.mkdirSync(dir, { recursive: true });
   const now = Date.now();
   const entry = (pr, position) => ({ pr, position, stage: pr === 5 ? "merging" : "next", why: "w", head: `h${pr}`, enqueuedAt: new Date(now - 1000).toISOString() });
   fs.writeFileSync(path.join(dir, "merge-queue.json"), JSON.stringify({ v: 2, at: new Date(now).toISOString(), snapshotAt: null, paused: null, prs: [entry(5, 1), entry(6, 2), entry(7, 3)], holds: [], recent: [] }));
