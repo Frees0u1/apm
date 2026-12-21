@@ -209,6 +209,48 @@ test("scanLinks rejects out-of-tree, encoded escapes, backslashes and unsafe pat
   assert.deepEqual(res.targets, []);
 });
 
+test("scanLinks lists a private-looking missing target by hash only", () => {
+  const dir = initRepo();
+  const token = `ghp_${"a1B2c3D4e5".repeat(3)}`;
+  const sha = commitFiles(dir, {
+    "docs/a.md": ["[home](Users/alice/notes.md)", `[tok](${token}.md)`, "[plain](gone.md)"].join("\n"),
+  });
+  const res = scanLinks({ root: dir, revision: sha, repository: REPO_NAME, now: FIXED_NOW });
+  assert.equal(res.counts.missing, 3);
+  assert.equal(res.samples.length, 3);
+  assert.deepEqual(res.targets.map((t) => t.target).slice(0, 2).map((t) => t.startsWith("redacted:")), [true, true]);
+  assert.equal(res.targets[2].target, "docs/gone.md");
+  const text = JSON.stringify(res);
+  assert.equal(text.includes("alice"), false);
+  assert.equal(text.includes(token), false);
+});
+
+test("extractLinks skips fenced code inside list items and blockquotes", () => {
+  const md = [
+    "1. Run:",
+    "    ```",
+    "    [x](missing-1.md)",
+    "    ```",
+    "",
+    "> ```",
+    "> [y](missing-2.md)",
+    "> ```",
+    "",
+    "- item",
+    "",
+    "      [z](missing-3.md)",
+    "",
+    "[real](missing-4.md)",
+  ].join("\n");
+  const { links } = extractLinks(md);
+  assert.deepEqual(links.map((l) => l.raw), ["missing-4.md"]);
+});
+
+test("extractLinks scans a line that only looks like a reference definition for inline links", () => {
+  const { links } = extractLinks("[Step 1]: run [setup](missing.md)");
+  assert.deepEqual(links.map((l) => [l.raw, l.syntax]), [["missing.md", "inline"]]);
+});
+
 test("scanLinks detects missing and moved targets across revisions and ignores working-tree edits", () => {
   const dir = initRepo();
   const sha1 = commitFiles(

@@ -193,7 +193,7 @@ A detector reads a snapshot and emits delivery samples. [`scripts/eva/sample.mjs
 
 **Input and scope.** The detector resolves `revision` once to a full commit SHA with `git rev-parse --verify <rev>^{commit}`. It lists `.md` files under `docs/` and `workflow/spec/` with `git ls-tree` and reads each blob with `git cat-file`. It checks whether a target exists against the full tree listing at that SHA. A file target exists when its path is in the listing. A directory target exists when at least one path in the listing starts with `<dir>/`. The detector never reads the working tree, so local edits do not change the result.
 
-**Ignored links.** The parser reads inline links, inline images and reference definitions with their line numbers. It skips fenced code blocks (`` ``` `` and `~~~`), indented code blocks and inline code spans. It classifies external URLs (any URI scheme or `//host`), fragment-only links (`#x`) and root-absolute links (`/…`) without checking them. The result counts each skipped kind.
+**Ignored links.** The parser reads inline links, inline images and reference definitions with their line numbers. It skips fenced code blocks (`` ``` `` and `~~~`, also inside a list item or a blockquote), indented code blocks and inline code spans. A line that only looks like a reference definition is also scanned for inline links. It classifies external URLs (any URI scheme or `//host`), fragment-only links (`#x`) and root-absolute links (`/…`) without checking them. The result counts each skipped kind.
 
 **Path rules.** The detector removes `?query` and `#fragment`, percent-decodes the file part and normalizes it against the source directory with POSIX rules. Fragment anchors are out of scope. The detector rejects a target that resolves outside the repository, uses a backslash or Windows drive prefix, fails percent-decoding, or fails `SAFE_PATH` and the canonical-path rule. It counts each rejected target as `outOfTree`, never passes it to `git` and never emits a sample for it.
 
@@ -206,7 +206,7 @@ A detector reads a snapshot and emits delivery samples. [`scripts/eva/sample.mjs
 - `observation`: `{ at, revision: <full SHA> }`.
 - `input`: `{ kind: "git.tree", v: 1 }`.
 
-The collector result also lists `{ source, line, target }` for each sample so the finding is reproducible.
+The collector result also lists `{ source, line, target }` for each sample so the finding is reproducible. If the target text matches the privacy guard (`privateContent`), the list gives `redacted:<hash>` instead of the target.
 
 **Stale and incomplete runs.** The detector resolves `revision` again at the end of the scan. If `revision` does not resolve at the start, or if a ref moved during the scan, the detector drops all samples and returns `complete: false` with `reason: "stale-revision"`. Under `runCollectors`, each Markdown file costs one `take()`. The detector checks each blob size with `git cat-file -s` against `maxFileBytes` before it reads the blob. It checks `ctx.signal` between files. A budget cap or an abort produces an incomplete result (`complete: false`, collector status `partial` or `cancelled`), distinct from a clean result (`complete: true` with zero samples).
 

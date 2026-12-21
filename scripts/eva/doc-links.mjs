@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import path from "node:path";
+import { privateContent } from "../../server/github-privacy.mjs";
 import { createBudget, resolveLimits } from "./budget.mjs";
 import { SAMPLE_KIND, SAMPLE_VERSION, sampleId, validateSample } from "./sample.mjs";
 import { REPO, SAFE_PATH } from "./snapshot.mjs";
@@ -221,15 +222,17 @@ export function extractLinks(text) {
   let fence = null; // { char: "`" | "~", len: number }
   let inIndented = false;
   let prevBlank = true;
+  let listIndent = 0; // content column of the latest list item; fences and code inside an item sit deeper
 
   for (let idx = 0; idx < lines.length; idx++) {
-    const rawLine = lines[idx];
+    // A blockquote prefix ("> ") is not part of the content; strip it before every check.
+    const rawLine = lines[idx].replace(/^(?: {0,3}> ?)+/, "");
     const lineNo = idx + 1;
 
     if (fence) {
-      const closeRe = fence.char === "`" ? /^ {0,3}(`{3,})[ \t]*$/ : /^ {0,3}(~{3,})[ \t]*$/;
+      const closeRe = fence.char === "`" ? /^ *(`{3,})[ \t]*$/ : /^ *(~{3,})[ \t]*$/;
       const m = closeRe.exec(rawLine);
-      if (m && m[1].length >= fence.len) fence = null;
+      if (m && m[1].length >= fence.len && rawLine.search(/\S/) <= fence.maxIndent) fence = null;
       continue;
     }
 
@@ -240,18 +243,23 @@ export function extractLinks(text) {
       continue;
     }
 
-    // Fenced code block opening: 0-3 spaces + 3+ backticks (no backtick in info string) or 3+ tildes.
-    const fenceOpen = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(rawLine);
-    if (fenceOpen && !(fenceOpen[1][0] === "`" && fenceOpen[2].includes("`"))) {
-      fence = { char: fenceOpen[1][0], len: fenceOpen[1].length };
+    const indent = rawLine.search(/\S/);
+    if (prevBlank && indent < listIndent) listIndent = 0;
+
+    // Fenced code block opening: 0-3 spaces (more inside a list item) + 3+ backticks (no backtick in info string) or 3+ tildes.
+    const fenceOpen = /^( *)(`{3,}|~{3,})(.*)$/.exec(rawLine);
+    if (fenceOpen && fenceOpen[1].length <= listIndent + 3 && !(fenceOpen[2][0] === "`" && fenceOpen[3].includes("`"))) {
+      fence = { char: fenceOpen[2][0], len: fenceOpen[2].length, maxIndent: listIndent + 3 };
       code++;
       prevBlank = false;
       inIndented = false;
       continue;
     }
 
-    // Indented code block: 4+ spaces or a leading tab after a blank line (or start of file) or continuing an indented block.
-    if ((prevBlank || inIndented) && /^(?: {4}|\t)/.test(rawLine)) {
+    // Indented code block: 4+ spaces (4 past the list content column inside a list item) or a leading tab outside a list,
+    // after a blank line (or start of file) or continuing an indented block.
+    const codeIndent = new RegExp(listIndent ? `^ {${listIndent + 4}}` : "^(?: {4}|\\t)");
+    if ((prevBlank || inIndented) && codeIndent.test(rawLine)) {
       if (!inIndented) code++;
       inIndented = true;
       prevBlank = false;
@@ -261,14 +269,17 @@ export function extractLinks(text) {
     inIndented = false;
     prevBlank = false;
 
-    // Reference definition: 0-3 spaces, [label]: destination
+    const item = /^( *)([-*+]|\d{1,9}[.)])( {1,4})\S/.exec(rawLine);
+    if (item) listIndent = item[1].length + item[2].length + item[3].length;
+
+    // Reference definition: 0-3 spaces, [label]: destination. A line that only looks like one falls through to the inline scan.
     const refMatch = /^ {0,3}\[(?!\s*\])((?:\\.|[^\]])+)\]:(.*)$/.exec(rawLine);
     if (refMatch) {
       const parsed = parseDestination(refMatch[2], 0, false);
-      if (parsed && parsed.dest) {
-        links.push({ line: lineNo, raw: parsed.dest, kind: classifyDestination(parsed.dest), syntax: "reference" });
+      if (parsed) {
+        if (parsed.dest) links.push({ line: lineNo, raw: parsed.dest, kind: classifyDestination(parsed.dest), syntax: "reference" });
+        continue;
       }
-      continue;
     }
 
     // Inline links and images on this line (after stripping inline code spans).
@@ -481,7 +492,9 @@ export function scanLinks({ root = process.cwd(), revision = "HEAD", repository,
       if (!exists) {
         counts.missing++;
         samples.push(buildSample({ repository, sha, observedAt, sourcePath: filePath, line: link.line, targetPath: resolved.path }));
-        targets.push({ source: filePath, line: link.line, target: resolved.path });
+        // The target is document text: a private-looking name is listed by hash only, as in the sample symbol.
+        const target = privateContent(resolved.path).length ? `redacted:${sha256Hex(resolved.path).slice(0, 16)}` : resolved.path;
+        targets.push({ source: filePath, line: link.line, target });
       }
     }
   }
