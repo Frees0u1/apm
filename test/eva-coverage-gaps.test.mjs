@@ -45,10 +45,29 @@ test("measureComplexity counts decisions and gives a nested function its own cou
     out.map((x) => [x.symbol, x.cc]),
     [
       ["f", 3],
-      ["g", 2],
+      ["f:g", 2],
     ],
   );
   assert.equal(measureComplexity("switch (1) {}\nfunction h(x){ switch (x) { case 1: break; case 2: break; default: break; } }")[0].cc, 3);
+});
+
+test("a callback keeps its symbol when another callback is added before it", () => {
+  const body = "function outer(xs) {\n  return xs.map((x) => x).filter((x) => x);\n}\n";
+  const a = measureComplexity(body).map((x) => x.symbol);
+  assert.deepEqual(a, ["outer", "outer:map", "outer:filter"]);
+  const b = measureComplexity(`const z = [1].map(() => 1);\n${body}`).map((x) => x.symbol);
+  assert.deepEqual(b, ["map", "outer", "outer:map", "outer:filter"]);
+  assert.equal(new Set(a).size, a.length);
+});
+
+test("a repeated long name still gets a symbol that validates", () => {
+  const name = "f".repeat(100);
+  const text = `function ${name}() {}\nclass C { ${name}() {} }\nfunction g() { function ${name}() {} }\n`;
+  const syms = measureComplexity(text).map((x) => x.symbol);
+  assert.equal(new Set(syms).size, syms.length);
+  for (const s of syms) assert.match(s, /^[\w.$#:-]{1,100}$/);
+  const dup = measureComplexity(`function ${name}() {}\nvar ${name} = function () {};\n`).map((x) => x.symbol);
+  assert.equal(dup[1], `${"f".repeat(98)}#2`);
 });
 
 test("measureComplexity names methods and keeps symbols unique", () => {
@@ -79,8 +98,30 @@ test("a covered complex control and a simple uncovered function give no sample",
 });
 
 test("a complex function with no branch entry has no measurable gap", () => {
-  const r = run({ coverage: { revision: REV, lcov: "SF:scripts/a.mjs\nDA:1,1\nend_of_record" } });
+  const da = Array.from({ length: 13 }, (_, i) => `DA:${i + 1},1`).join("\n");
+  const r = run({ coverage: { revision: REV, lcov: `SF:scripts/a.mjs\n${da}\nend_of_record` } });
   assert.equal(r.samples.length, 0);
+  assert.equal(r.unknown.stale, 0);
+});
+
+test("a file that grew after the coverage run is stale, not a gap in the wrong function", () => {
+  const da = Array.from({ length: 13 }, (_, i) => `DA:${i + 1},1`).join("\n");
+  const body = lcov("scripts/a.mjs", { miss: [5] }).replace("end_of_record", `${da}\nend_of_record`);
+  const same = run({ coverage: { revision: REV, lcov: body } });
+  assert.equal(same.samples.length, 1);
+  const grew = run({ files: [{ path: "scripts/a.mjs", text: complexSource("// one\n// two\n") }], coverage: { revision: REV, lcov: body } });
+  assert.equal(grew.samples.length, 0);
+  assert.equal(grew.unknown.stale, 1);
+});
+
+test("an empty, blank or hex hit count is ignored, not read as an uncovered branch", () => {
+  for (const bad of ["BRDA:5,0,1,", "BRDA:5,0,1, ", "BRDA:5,0,1,0x0", "BRDA:5,0,1,1e0", "BRDA:0x5,0,1,1", "BRDA:5,0,1,-1"]) {
+    const p = parseLcov(`SF:scripts/a.mjs\n${bad}\nend_of_record`);
+    assert.equal(p.files.get("scripts/a.mjs").brda.size, 0, bad);
+    assert.equal(p.ignored, 1, bad);
+  }
+  const body = lcov("scripts/a.mjs").replace("end_of_record", "BRDA:5,0,2,\nend_of_record");
+  assert.equal(run({ coverage: { revision: REV, lcov: body } }).samples.length, 0);
 });
 
 test("missing coverage gives unknown and no sample", () => {
@@ -112,7 +153,7 @@ test("a line count that disagrees with the lcov is stale", () => {
 test("a very large lcov record does not overflow the stack and still gives the right result", () => {
   const n = 300_000;
   const text = `${complexSource()}${"\n".repeat(n)}`;
-  const da = Array.from({ length: n }, (_, i) => `DA:${i + 1},1`).join("\n");
+  const da = Array.from({ length: n + 13 }, (_, i) => `DA:${i + 1},1`).join("\n");
   const body = lcov("scripts/a.mjs", { miss: [5] }).replace("end_of_record", `${da}\nend_of_record`);
   const r = run({ files: [{ path: "scripts/a.mjs", text }], coverage: { revision: REV, lcov: body } });
   assert.equal(r.samples.length, 1);
@@ -240,6 +281,19 @@ test("the collector skips a symlink and a file outside the root", async () => {
   assert.equal(listed.complete, true);
   const r2 = JSON.parse(fs.readFileSync(path.join(store, "report.json"), "utf8")).collectors[0].result;
   assert.equal(r2.excluded["unsafe-path"], 1);
+});
+
+test("a root reached through a symlink still matches an lcov that names the real path", async () => {
+  const link = path.join(tmp, "checkout");
+  fs.symlinkSync(src, link);
+  const real = fs.realpathSync(src);
+  fs.writeFileSync(path.join(tmp, "real.lcov"), [lcov(path.join(real, "scripts/a.mjs"), { miss: [5] }), lcov(path.join(real, "scripts/b.mjs"), { miss: [6] })].join("\n"));
+  const out = await exec({ root: link, coverageFile: path.join(tmp, "real.lcov") });
+  assert.equal(out.complete, true);
+  const result = JSON.parse(fs.readFileSync(path.join(store, "report.json"), "utf8")).collectors[0].result;
+  assert.equal(result.samples.length, 2);
+  assert.equal(result.unknown.notInstrumented, 0);
+  assert.equal(result.excluded["lcov-path"], undefined);
 });
 
 test("a maxFileBytes limit makes the run incomplete, not a list that looks complete", async () => {

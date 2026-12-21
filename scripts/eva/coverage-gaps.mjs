@@ -31,7 +31,8 @@ export function pathExclusion(rel) {
 
 const generatedReason = (text) => (text.split("\n", 5).some((l) => GENERATED.test(l)) ? "generated" : null);
 
-const canonicalPath = (p) => typeof p === "string" && SAFE_PATH.test(p) && p.split("/").every((s) => s !== "" && s !== ".");
+const DIGITS = /^\d{1,15}$/;
+const canonicalPath =(p) => typeof p === "string" && SAFE_PATH.test(p) && p.split("/").every((s) => s !== "" && s !== ".");
 
 // Parses lcov text. `root` makes an absolute SF path relative. Returns { files: Map(path -> { da, brda }), ignored }.
 // A bad line or an unsafe SF path is counted and skipped; the parser does not throw.
@@ -39,7 +40,15 @@ export function parseLcov(text, root = null) {
   const files = new Map();
   let ignored = 0;
   let cur = null; // { da: Set<line>, brda: Map("line:block:branch" -> { line, hits }) } or "skip"
-  const rootAbs = root ? path.resolve(root) : null;
+  // `root` is one directory or a list (the path as given and its real path: Node writes the real path in SF).
+  const roots = [].concat(root ?? []).map((r) => path.resolve(r));
+  const relative = (abs) => {
+    for (const r of roots) {
+      const rel = path.relative(r, abs).split(path.sep).join("/");
+      if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) return rel;
+    }
+    return null;
+  };
   for (const raw of String(text ?? "").split("\n")) {
     const line = raw.trim();
     if (!line) continue;
@@ -47,11 +56,7 @@ export function parseLcov(text, root = null) {
     const tag = i < 0 ? line : line.slice(0, i);
     const val = i < 0 ? "" : line.slice(i + 1);
     if (tag === "SF") {
-      let rel = val;
-      if (path.isAbsolute(val)) {
-        const r = rootAbs ? path.relative(rootAbs, path.resolve(val)).split(path.sep).join("/") : null;
-        rel = r && !r.startsWith("..") ? r : null;
-      }
+      const rel = path.isAbsolute(val) ? relative(path.resolve(val)) : val;
       if (rel && canonicalPath(rel)) {
         if (!files.has(rel)) files.set(rel, { da: new Set(), brda: new Map() });
         cur = files.get(rel);
@@ -67,13 +72,14 @@ export function parseLcov(text, root = null) {
       }
       if (cur === "skip") continue;
       const f = val.split(",");
-      const ln = Number(f[0]);
+      // A number is plain decimal digits: Number("") and Number("0x0") are 0 and would read as an uncovered branch.
+      const ln = DIGITS.test(f[0]) ? Number(f[0]) : NaN;
       if (!Number.isSafeInteger(ln) || ln < 1) {
         ignored++;
       } else if (tag === "DA") cur.da.add(ln);
       else {
-        const hits = f[3] === "-" ? 0 : Number(f[3]);
-        if (f.length !== 4 || !Number.isSafeInteger(hits) || hits < 0) {
+        const hits = f[3] === "-" ? 0 : DIGITS.test(f[3] ?? "") ? Number(f[3]) : NaN;
+        if (f.length !== 4 || !Number.isSafeInteger(hits)) {
           ignored++;
           continue;
         }
@@ -92,7 +98,7 @@ const FUNCTIONS = new Set([K.FunctionDeclaration, K.FunctionExpression, K.ArrowF
 const LOGICAL = new Set([K.AmpersandAmpersandToken, K.BarBarToken, K.QuestionQuestionToken]);
 const BRANCHES = new Set([K.IfStatement, K.ConditionalExpression, K.CaseClause, K.ForStatement, K.ForInStatement, K.ForOfStatement, K.WhileStatement, K.DoStatement, K.CatchClause]);
 
-const clean = (s) => String(s).replace(/[^\w.$#:-]/g, "_").slice(0, 100) || "anonymous";
+const clean = (s) => String(s).replace(/[^\w.$#:-]/g, "_") || "anonymous";
 
 function functionName(node) {
   const nameOf = (n) => (n && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isPrivateIdentifier(n)) ? n.text : n ? "computed" : null);
@@ -102,6 +108,11 @@ function functionName(node) {
   const p = node.parent;
   if (p && ts.isVariableDeclaration(p)) return nameOf(p.name);
   if (p && (ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p))) return nameOf(p.name);
+  // A callback is named after the function it is passed to, so a new callback elsewhere does not renumber it.
+  if (p && ts.isCallExpression(p) && p.arguments.includes(node)) {
+    const c = p.expression;
+    return ts.isIdentifier(c) ? c.text : ts.isPropertyAccessExpression(c) ? c.name.text : "call";
+  }
   return "anonymous";
 }
 
@@ -111,7 +122,7 @@ function className(node) {
 }
 
 // Cyclomatic complexity of each function: 1 plus one for each decision point. A nested function has its own count.
-// Returns [{ symbol, start, end, cc }] with 1-based lines and unique symbols (a repeat gets a numeric suffix in source order, as in `name#2`).
+// Returns [{ symbol, start, end, cc }] with 1-based lines and unique symbols (a nested function is named `parent:name`; a repeat gets a numeric suffix in source order, as in `name#2`).
 export function measureComplexity(text, file = "file.js") {
   const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : file.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.JS;
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
@@ -119,7 +130,7 @@ export function measureComplexity(text, file = "file.js") {
   const visit = (node, fn) => {
     let own = fn;
     if (FUNCTIONS.has(node.kind)) {
-      own = { name: functionName(node), cc: 1, start: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, end: sf.getLineAndCharacterOfPosition(node.getEnd()).line + 1 };
+      own = { name: functionName(node), parent: fn, cc: 1, start: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, end: sf.getLineAndCharacterOfPosition(node.getEnd()).line + 1 };
       out.push(own);
     } else if (fn) {
       if (BRANCHES.has(node.kind)) fn.cc++;
@@ -128,12 +139,22 @@ export function measureComplexity(text, file = "file.js") {
     ts.forEachChild(node, (c) => visit(c, own));
   };
   visit(sf, null);
+  // A parent comes before its children in `out`, so its final symbol is known when a child needs it.
   const seen = new Map();
+  const used = new Set();
   return out.map((f) => {
-    const base = clean(f.name);
-    const n = (seen.get(base) ?? 0) + 1;
+    const base = clean(f.parent ? `${f.parent.symbol}:${f.name}` : f.name);
+    let n = seen.get(base) ?? 0;
+    let symbol;
+    do {
+      n++;
+      const suffix = n === 1 ? "" : `#${n}`;
+      symbol = base.slice(0, 100 - suffix.length) + suffix; // the suffix fits inside the 100-character limit
+    } while (used.has(symbol));
     seen.set(base, n);
-    return { symbol: n === 1 ? base : `${base}#${n}`, start: f.start, end: f.end, cc: f.cc };
+    used.add(symbol);
+    f.symbol = symbol;
+    return { symbol, start: f.start, end: f.end, cc: f.cc };
   });
 }
 
@@ -194,8 +215,12 @@ export function detectCoverageGaps({ repository, revision, files, coverage = nul
     }
     let maxLine = 0;
     for (const l of rec.da) if (l > maxLine) maxLine = l;
+    const maxDa = maxLine;
     for (const b of rec.brda.values()) if (b.line > maxLine) maxLine = b.line;
-    if (maxLine > lineCount(f.text)) {
+    // Node writes a DA record for each source line, so the last DA line is the last line of the file (or one more, for a final empty line).
+    // A file that grew or shrank after the coverage run has a different count, and its branch lines no longer match its functions.
+    const lines = lineCount(f.text);
+    if (maxLine > lines + 1 || (maxDa > 0 && maxDa !== lines && maxDa !== lines + 1)) {
       unknown.stale += complex.length;
       continue;
     }
@@ -303,7 +328,7 @@ export function coverageGapsCollector(options = {}) {
         const lcov = ctx.read(path.resolve(coverageFile));
         if (lcov !== null) coverage = { revision: coverageRevision, lcov };
       }
-      const result = detectCoverageGaps({ repository, revision, files: loaded, coverage, thresholds, now, root: rootAbs, excluded });
+      const result = detectCoverageGaps({ repository, revision, files: loaded, coverage, thresholds, now, root: [rootAbs, realRoot], excluded });
       // Each sample is one record of the shared budget. A refused record makes the run partial: the list does not look complete.
       const kept = [];
       for (const s of result.samples) {
