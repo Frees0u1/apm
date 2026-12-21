@@ -94,8 +94,8 @@ export const PROVIDERS = {
       command: ["agy", "-p", "Review the changes {base}...{head}, only these files: {files}. Focus: {focus}. Read only: no edits, commits or pushes. Start the report with the exact tool you invoked; if it is unavailable, say the review was not done.", "--model={model}", "--mode", "plan"],
     },
     skillsDir: { user: () => path.join(home(), ".gemini", "config", "skills"), project: ".agents/skills" },
-    // Antigravity CLI also discovers shared skills under ~/.agents/skills (checked read-only for designSkills).
-    extraSkillsDirs: () => [path.join(home(), ".agents", "skills")],
+    // Antigravity CLI also discovers skills under ~/.gemini/skills (user) and ~/.agents/skills (shared).
+    extraSkillsDirs: () => [path.join(home(), ".gemini", "skills"), path.join(home(), ".agents", "skills")],
   },
   codebuddy: {
     // CodeBuddy Code (codebuddy|cbc): edits are allowed, other tools follow the user's settings. Skipping all

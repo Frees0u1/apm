@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { skillCheck, skillHints, skillsOf } from "../workflow/lib/skill-check.mjs";
+import { skillCheck, skillDirs, skillHints, skillsOf } from "../workflow/lib/skill-check.mjs";
 
 const config = { docSkills: { en: "asd-ste100", "zh-CN": "zh-writer" }, designSkills: { primary: "oil-ui", secondary: [] }, intake: { language: "en" } };
 const check = (o) => skillCheck({ config, files: ["docs/workflow.md"], skills: [], installed: () => true, ...o });
@@ -61,6 +63,9 @@ test("skillsOf: no implementer run is no record, not missing; a truncated record
   assert.match(cut.reasons["asd-ste100"], /truncated/);
   const loaded = skillsOf({ config, files, runs: [{ run: "r1", provider: "claude", skills: { skills: [{ name: "asd-ste100" }], truncated: true } }] });
   assert.deepEqual(loaded.loaded, ["asd-ste100"]);
+  const unknown = skillsOf({ config, files, runs: [{ run: "r1", provider: "opencode", skills: null }] });
+  assert.deepEqual([unknown.loaded, unknown.missing], [[], []]);
+  assert.match(unknown.reasons["asd-ste100"], /no record/);
 });
 
 test("skillHints: a plugin skill (unknown install state) is named; a skill known to be missing is not", () => {
@@ -68,4 +73,12 @@ test("skillHints: a plugin skill (unknown install state) is named; a skill known
   const h = skillHints({ config: cfg, provider: "claude", design: true });
   assert.equal(h.design, "figma:figma-use");
   assert.deepEqual(h.docs, {});
+});
+
+test("skillDirs: expands leading tilde in configured skillsDir.user (#1353)", () => {
+  const home = process.env.HOME || os.homedir();
+  const cfg = { providers: { agy: { skillsDir: { user: "~/.gemini/config/skills", project: ".agents/skills" } } } };
+  const dirs = skillDirs(cfg, "agy:gemini", "/repo");
+  assert.ok(dirs.includes(path.join(home, ".gemini/config/skills")));
+  assert.ok(!dirs.some((d) => d.startsWith("~")));
 });

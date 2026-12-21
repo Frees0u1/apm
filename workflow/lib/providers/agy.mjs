@@ -130,6 +130,7 @@ export default {
   asyncQuestion: (request) => request.kind === "question" && request.name === "ask_question",
   // The command name that takes the kit's `--settings` rule file.
   settingsBinary: "agy",
+  observableSkills: true,
   checkRules,
   protectedPaths: () => [],
   compile,

@@ -14,8 +14,9 @@
 // - lastTurn: the final turn's assistant text from the timeline.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
-import { acceptsOutputSchema, BYPASS_MODES, paseoModeAlias, providerFor } from "../../providers/index.mjs";
+import { acceptsOutputSchema, BYPASS_MODES, hasObservableSkills, paseoModeAlias, providerFor } from "../../providers/index.mjs";
 import { toPaseo } from "../models.mjs";
 import { isTransportError } from "../../../../shared/transport.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
@@ -116,12 +117,32 @@ export function finalTurn(entries = []) {
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// Parse a Muse read_skill result tag: <read-skill-result name="<skill>" status="ok">.
+function museSkillName(content) {
+  if (typeof content !== "string") return null;
+  const tag = /<read-skill-result\b([^>]*)>/.exec(content);
+  if (!tag) return null;
+  const attrs = tag[1];
+  const status = /\bstatus=["']([^"']+)["']/.exec(attrs)?.[1];
+  if (status !== "ok") return null;
+  const name = /\bname=["']([^"']+)["']/.exec(attrs)?.[1]?.trim();
+  return name || null;
+}
+
 // The skills a run loaded, from timeline entries ({ item, timestamp }): a `Skill` tool call (Claude, CodeBuddy; the name is
-// in `detail.label` for Claude, else in the call's input, whose key differs by provider build) or a read of `<skillsDir>/<name>/SKILL.md` (agy). Entries
-// before `since` are ignored. One result per name, the first load. [{ name, via, at }].
+// in `detail.label` for Claude, else in the call's input, whose key differs by provider build), a Muse `read_skill` tool
+// call (`detail.filePath === "read_skill"` with `<read-skill-result name="..." status="ok">`), a read of
+// `<skillsDir>/<name>/SKILL.md` (agy), or a shell command naming that file (Codex). Entries before `since` are ignored.
+// One result per name, the first load. [{ name, via, at }].
 export function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
   const from = since ? Date.parse(since) : NaN;
-  const dirs = skillsDirs.filter(Boolean).map((d) => String(d).replace(/\\/g, "/").replace(/\/+$/, ""));
+  const home = (process.env.HOME || os.homedir() || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  const dirs = skillsDirs
+    .filter(Boolean)
+    .map((d) => {
+      const s = String(d).replace(/\\/g, "/").replace(/\/+$/, "");
+      return home && (s === "~" || s.startsWith("~/")) ? `${home}${s.slice(1)}` : s;
+    });
   const found = new Map();
   for (const e of entries) {
     const item = e?.item;
@@ -139,6 +160,12 @@ export function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
       const value = input.skill ?? input.name ?? input.command ?? label;
       if (typeof value === "string" && value.trim()) {
         name = value.trim().replace(/^\//, "");
+        via = "skill-tool";
+      }
+    } else if (item.detail?.type === "read" && item.detail.filePath === "read_skill") {
+      const value = museSkillName(item.detail.content);
+      if (value) {
+        name = value;
         via = "skill-tool";
       }
     } else if (item.detail?.type === "read" && typeof item.detail.filePath === "string") {
@@ -575,8 +602,10 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
       return finalTurn(page.entries ?? []);
     },
     // The skills the run loaded since `since`: reads the timeline backward page by page, until an entry older than `since`,
-    // the start, or SKILL_PAGES pages (then `truncated: true`). { skills, truncated }.
-    async skillsLoaded(handle, { since = null, skillsDirs = [] } = {}) {
+    // the start, or SKILL_PAGES pages (then `truncated: true`). Returns null when `provider` has an unsupported or
+    // unobservable skill-load format, else { skills, truncated }.
+    async skillsLoaded(handle, { since = null, skillsDirs = [], provider = null } = {}) {
+      if (provider != null && String(provider).trim() && !hasObservableSkills(provider)) return null;
       const timeline = api.agents.ref(handle.agentId).timeline;
       const from = since ? Date.parse(since) : NaN;
       const entries = [];
