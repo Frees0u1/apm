@@ -186,6 +186,17 @@ export function stampAt(c: Crate, s: Station): { stamp: Stamp; index: number; vi
 // How often the crate has been at its station, this time included (2 after a failed verify sent it back).
 export const visitsNow = (c: Crate) => c.trail.filter((t) => t.station === c.station).length + 1;
 
+// How a stamp looks. A review that found things is a warning (amber, exclamation), not a failure: its findings go back
+// to the implementer. A failed verify is a failure (red, cross). A passed station is green with a check.
+export function stampStyle(s: Pick<Stamp, "station" | "outcome">): { tone: "ok" | "warn" | "danger"; icon: "Check" | "TriangleAlert" | "X"; label: string } {
+  if (s.outcome === "done") return { tone: "ok", icon: "Check", label: "done" };
+  if (s.station === "review") return { tone: "warn", icon: "TriangleAlert", label: "findings" };
+  return { tone: "danger", icon: "X", label: "failed" };
+}
+
+// The hand-back loop's color follows the stamp that sent the crate back: amber after review findings, red otherwise.
+export const handBackTone = (from: Station): "warn" | "danger" => (from === "review" ? "warn" : "danger");
+
 // The hand-backs: a failed stamp followed by the crate at an earlier station. Each is drawn as a loop up the lane.
 export function handBacks(c: Crate): { from: Station; to: Station }[] {
   const out: { from: Station; to: Station }[] = [];
