@@ -186,3 +186,63 @@ test("liveLine: the supervisor comes from the status feed's panel, null without 
   assert.equal(noProvider("agent-s"), "codex");
   assert.equal(noProvider("other-agent"), "other");
 });
+
+// Lanes with no agent on the live line: crates for never-started work, the dispatch state and its reason.
+const ic = (issue: number, over: object = {}) => ({ issue, title: `t${issue}`, prs: [], station: "implement", agents: [], since: 0, trail: [], ...over }) as never;
+const line = (crates: unknown[]) => ({ crates, stations: [], engine: { word: "History", tone: "muted", facts: [], running: false }, shipped: 0, shipItems: [], repo: [], supervisor: null }) as unknown as LineData;
+const idleOf = (data: LineData, issue: number) => data.crates.find((c) => c.issue === issue)?.idle;
+
+test("liveLine: a crate with no agent says it waits for dispatch, with the first reason that matches", () => {
+  const crates = [ic(1), ic(2), ic(3), ic(4, { station: "plan" })];
+  // 1. A runtime hold on the issue, a pause, a closing hold and a deferral.
+  const held = liveLine(line(crates), snap({ runtime: [{ id: "h", kind: "hold", at: at(-5), by: "m", issue: 1, reason: "release freeze" }, { id: "d", kind: "defer", at: at(-5), by: "m", issue: 2 }] }), null, NOW);
+  assert.deepEqual(idleOf(held, 1), { status: "Waiting for dispatch", reason: "Held: release freeze", tone: "warn" });
+  assert.equal(idleOf(held, 2)?.reason, "Deferred");
+  const closing = liveLine(line([ic(1)]), snap({ runtime: [{ id: "h", kind: "hold", at: at(-5), by: "m", issue: 1, closing: true, reason: "x" }] }), null, NOW);
+  assert.equal(idleOf(closing, 1)?.reason, "Closing");
+  const paused = liveLine(line([ic(1)]), snap({ runtime: [{ id: "h", kind: "hold", at: at(-5), by: "m", issue: 1, paused: true }] }), null, NOW);
+  assert.equal(idleOf(paused, 1)?.reason, "Paused");
+  // An expired hold gives no reason.
+  const expired = liveLine(line([ic(1)]), snap({ runtime: [{ id: "h", kind: "hold", at: at(-5), by: "m", issue: 1, expired: true }] }), null, NOW);
+  assert.equal(idleOf(expired, 1)?.reason, null);
+  // 2. The refusal of admission on the queued job, else admitted; a hold wins over the job.
+  const queued = liveLine(line(crates), snap({ queued: [{ role: "implementer", issue: 1, reasons: ["capacity: 2 of 3"] }, { role: "implementer", issue: 2, reasons: [] }], runtime: [{ id: "h", kind: "hold", at: at(-5), by: "m", issue: 2, reason: "r" }] }), null, NOW);
+  assert.equal(idleOf(queued, 1)?.reason, "capacity: 2 of 3");
+  assert.equal(idleOf(queued, 2)?.reason, "Held: r");
+  const admitted = liveLine(line([ic(1)]), snap({ queued: [{ role: "implementer", issue: 1, reasons: [] }] }), null, NOW);
+  assert.deepEqual(idleOf(admitted, 1), { status: "Waiting for dispatch", reason: "Admitted, starts at the next tick", tone: "ok" });
+  // 3. The engine's pause at the crate's station, only there.
+  const engine = liveLine(line(crates), snap({ status: status({ pauses: [pause({ role: "planner" })] }) }), null, NOW);
+  assert.equal(idleOf(engine, 4)?.reason, "Paused");
+  assert.equal(idleOf(engine, 3)?.reason, null);
+  // 4. A wait on the maintainer; 5. nothing: muted, no reason.
+  const you = liveLine(line([ic(1, { waitsOnYou: true }), ic(2)]), snap(), null, NOW);
+  assert.deepEqual([idleOf(you, 1)?.reason, idleOf(you, 1)?.tone, idleOf(you, 2)?.reason, idleOf(you, 2)?.tone], ["Waits on you", "warn", null, "muted"]);
+});
+
+test("liveLine: a crate with an agent, or a shipped one, gets no idle state", () => {
+  const out = liveLine(line([ic(1, { agents: [{ id: "a" }] }), ic(2, { station: "shipped" })]), snap({ runtime: [{ id: "h", kind: "hold", at: at(-5), by: "m", issue: 1 }] }), null, NOW);
+  assert.equal(idleOf(out, 1), undefined);
+  assert.equal(idleOf(out, 2), undefined);
+});
+
+test("liveLine: queued and held work with no run yet becomes a crate, once per issue", () => {
+  const out = liveLine(line([ic(1)]), snap({
+    queued: [{ role: "planner", issue: 10, pr: null, at: at(-3), reasons: ["quota: claude unavailable"] }, { role: "verifier", issue: 11, pr: 50, reasons: [] }, { role: "planner", issue: 1, reasons: [] }, { role: "planner", issue: null, reasons: [] }],
+    runtime: [{ id: "h", kind: "hold", at: at(-8), by: "m", issue: 12, title: "Held work" }, { id: "h2", kind: "hold", at: at(-8), by: "m", issue: 10 }, { id: "h3", kind: "hold", at: at(-8), by: "m", pr: 9 }],
+    runs: [{ run: "r", role: "planner", state: "done", attempt: 1, ref: { issue: 10 }, title: "From a run" }],
+  }), null, NOW);
+  assert.deepEqual(out.crates.map((c) => c.issue), [1, 10, 11, 12]);
+  const by = (n: number) => out.crates.find((c) => c.issue === n)!;
+  assert.deepEqual([by(10).station, by(10).title, by(10).since, by(10).prs], ["plan", "From a run", Date.parse(at(-3)), []]);
+  assert.deepEqual([by(11).station, by(11).prs, by(11).since], ["verify", [50], NOW]);
+  assert.deepEqual([by(12).station, by(12).title, by(12).idle?.reason], ["plan", "Held work", "Held"]);
+  // A hold on an issue wins over its queued job's refusal.
+  assert.equal(by(10).idle?.reason, "Held");
+  assert.equal(out.crates.filter((c) => c.issue === 1).length, 1);
+});
+
+test("liveLine: before the status feed speaks, the history's crates stay as they are", () => {
+  const data = line([ic(1)]);
+  assert.equal(liveLine(data, snap({ status: null, queued: [{ role: "planner", issue: 9, reasons: [] }] }), null, NOW), data);
+});

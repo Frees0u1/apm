@@ -15,7 +15,7 @@
 //   9. Queued        queued jobs of the role that admission refused, or with no free slot
 //  10. Idle
 import { providerOf } from "../shared/agents.ts";
-import { STATIONS, type EngineHead, type LineData, type Station, type StationState, type Supervisor, type Tone } from "../shared/agents-line.ts";
+import { STATIONS, type Crate, type EngineHead, type LineData, type Station, type StationState, type Supervisor, type Tone } from "../shared/agents-line.ts";
 import type { RepoEngineSnapshot } from "../shared/cards.ts";
 import { ENGINE, ago, engineHeader, isQuotaPause, panelSupervisorMode, type EngineStatus, type MergeEntry, type RunRow, type RuntimeEntry } from "../shared/panel.ts";
 
@@ -122,7 +122,56 @@ export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | n
 // words stay, so a slow feed never blanks the plates.
 export function liveLine(data: LineData, snap: RepoEngineSnapshot, live: boolean | null, now: number): LineData {
   if (!snap.status) return data;
-  return { ...data, stations: plates(snap, now), engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
+  const stations = plates(snap, now);
+  return { ...data, crates: idleCrates(data.crates, snap, stations, now), stations, engine: booth(snap.status, snap.runtime, live, now), supervisor: supervisorNow(snap.status, data.supervisor) };
+}
+
+/* ---------- Lanes with no agent ---------- */
+
+// The station a queued job of a role starts at; a job with an unknown role starts at Plan.
+const STATION_OF: Record<string, Station> = { planner: "plan", implementer: "implement", reviewer: "review", verifier: "verify" };
+// The plate words that name a pause of the engine for a station: they are also the reason a crate there does not start.
+const PLATE_PAUSE = /^(Paused|Quota wait|Backing off)/;
+
+// The crates of the live line, with the work the history cannot know: an issue that waits in the queue or under a hold
+// before its first run has no crate yet, so one is added (Plan station, no stamps). Each crate with no agent that has not
+// shipped gets `idle`: the dispatch state and the reason, the first that matches of
+//   1. a runtime hold, pause, closing or deferral on the issue
+//   2. the refusal of admission on its queued job (no refusal: admitted, it starts at the next tick)
+//   3. a pause, quota wait or back-off of the engine at its station (the plate's word)
+//   4. a wait on the maintainer
+//   5. no reason
+// A crate with an agent is left as it is.
+export function idleCrates(crates: readonly Crate[], snap: RepoEngineSnapshot, stations: readonly StationState[], now: number): Crate[] {
+  const entries = (snap.runtime ?? []).filter((e) => (e.kind === "hold" || e.kind === "defer") && !e.expired && e.issue != null);
+  const jobs = (snap.queued ?? []).filter((j) => j.issue != null);
+  const seen = new Set(crates.map((c) => c.issue));
+  const titles = new Map<number, string>();
+  for (const r of snap.runs ?? []) if (r.ref?.issue != null && r.title) titles.set(r.ref.issue, r.title);
+  for (const e of entries) if (e.title) titles.set(e.issue!, e.title);
+  const added: Crate[] = [];
+  const add = (issue: number, station: Station, since: number, prs: number[]) => {
+    if (seen.has(issue)) return;
+    seen.add(issue);
+    added.push({ issue, title: titles.get(issue) ?? "", prs, station, agents: [], since, trail: [] });
+  };
+  for (const j of jobs) add(j.issue!, STATION_OF[j.role ?? ""] ?? "plan", Date.parse(j.at ?? "") || now, j.pr != null ? [j.pr] : []);
+  for (const e of entries) add(e.issue!, "plan", Date.parse(e.at) || now, []);
+  return [...crates, ...added].map((c) => {
+    if (c.agents.length || c.station === "shipped") return c;
+    const entry = entries.find((e) => e.issue === c.issue);
+    const job = jobs.find((j) => j.issue === c.issue);
+    const plate = stations.find((s) => s.station === c.station);
+    let reason: string | null = null;
+    let tone: Tone = "warn";
+    if (entry) reason = entry.kind === "defer" ? `Deferred${entry.reason ? `: ${entry.reason}` : ""}` : entry.closing ? "Closing" : entry.paused ? `Paused${entry.reason ? `: ${entry.reason}` : ""}` : `Held${entry.reason ? `: ${entry.reason}` : ""}`;
+    else if (job?.reasons.length) reason = job.reasons[0];
+    else if (job) { reason = "Admitted, starts at the next tick"; tone = "ok"; }
+    else if (plate && PLATE_PAUSE.test(plate.word)) reason = plate.word;
+    else if (c.waitsOnYou) reason = "Waits on you";
+    else tone = "muted";
+    return { ...c, idle: { status: "Waiting for dispatch", reason, tone } };
+  });
 }
 
 // The supervisor of the status feed: none without an agent id. It waits (`attention`) for the maintainer's authorization or

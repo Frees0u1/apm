@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, lanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
+  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, hasIdleHead, idleText, lanes, liveLanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -115,7 +115,8 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
     loop.start();
     return () => loop.stop();
   }, [running, reduceMotion, tread]);
-  const g = useMemo(() => (width ? lineGeometry(compact, width) : null), [compact, width]);
+  const idleHead = live && !!p.data && hasIdleHead(p.data.crates);
+  const g = useMemo(() => (width ? lineGeometry(compact, width, idleHead) : null), [compact, width, idleHead]);
   return (
     <View style={{ flex: 1, backgroundColor: F.floor }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[4], paddingTop: compact ? space[1] : space[3], paddingBottom: compact ? space[1] : space[2], minHeight: compact ? 36 : 44 }}>
@@ -130,7 +131,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
           <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} first={first} backward={!live && backward} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
+            {g ? <Floor g={g} live={live} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} first={first} backward={!live && backward} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
           </View>
           {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
@@ -225,11 +226,12 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
 // Memoized: a replay step changes only the time, not the frame, so Play at 60x does not render every lane each step.
 const Floor = memo(FloorView);
-function FloorView({ g, data, loading, tread, fresh, first, backward, onRobot, onCrate, onShip }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; first: boolean; backward: boolean; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
+function FloorView({ g, live, data, loading, tread, fresh, first, backward, onRobot, onCrate, onShip }: { g: Geometry; live: boolean; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; first: boolean; backward: boolean; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
   const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
-  const shown = useMemo(() => lanes(g, crates, expanded), [g, crates, expanded]);
-  const folds = useMemo(() => lanes(g, crates, false).queue.length, [g, crates]);
+  // Live, no lane folds: a lane with no agent states why it waits. Replay keeps the queue fold.
+  const shown = useMemo(() => (live ? liveLanes(g, crates) : lanes(g, crates, expanded)), [live, g, crates, expanded]);
+  const folds = useMemo(() => (live ? 0 : lanes(g, crates, false).queue.length), [live, g, crates]);
   const x = new Map(shown.lanes.map((c, i) => [c.issue, i * g.laneW]));
   // A crate that just shipped keeps the lane it had until it lands in the bin and the lane fades out. One that shipped
   // from the queue had no lane: it leaves the pile and only the Shipped count pops.
@@ -383,6 +385,12 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
           {g.compact ? <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 9, lineHeight: 12, color: F.muted }}>{c.title}</Text> : null}
         </View>
         {g.compact ? null : <Text numberOfLines={1} style={{ fontSize: 10, lineHeight: 13, color: F.muted }}>{c.title}</Text>}
+        {c.idle ? (
+          <View accessibilityLabel={idleText(c) ?? undefined} style={{ marginTop: 2 }}>
+            <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, fontWeight: "800", color: toneColor(c.idle.tone) }}>{c.idle.status}</Text>
+            {c.idle.reason ? <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, color: F.muted }}>{c.idle.reason}</Text> : null}
+          </View>
+        ) : null}
       </View>
       <View pointerEvents="none" style={{ position: "absolute", left: trackLeft, top: trackTop, width: g.track, height: trackH, borderRadius: 3, backgroundColor: F.belt, overflow: "hidden" }}>
         <Animated.View style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH + SLAT, transform: [{ translateY: slat }] }}>
