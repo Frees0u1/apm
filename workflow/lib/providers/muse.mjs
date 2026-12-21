@@ -58,6 +58,7 @@ export default {
   // reports `needs-user` instead (headless runs also pass `--disable-request-user-input`, so they never ask it).
   asyncQuestion: (request) => request.kind === "question" && /request_user_input/.test(request.name ?? ""),
   quota: { pooled: false, banner: QUOTA_BANNER, pool: quotaPool },
+  observableSkills: true,
   compile,
   // Where `apm-flow mcp list` reads this provider's MCP servers and how it checks their login (pure facts, no IO).
   // Muse Code 1.4.28: user servers live under `mcpServers` in `${XDG_CONFIG_HOME:-~/.config}/muse/settings.json`,

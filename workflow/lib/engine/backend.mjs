@@ -26,7 +26,9 @@
 //                               status: "initializing" | "running" | "idle" | "error" | "closed"
 //   status(handle)           -> one agent in list()'s shape, or null when the backend has no such agent
 //   lastTurn(handle)         -> { id?, text, at } | null, the final assistant turn (the first report source)
-//   skillsLoaded(handle, { since, skillsDirs }) -> { skills: [{ name, via, at }], truncated } (optional; the skills the run loaded since `since`)
+//   skillsLoaded(handle, { since, skillsDirs, provider? }) -> { skills: [{ name, via, at }], truncated } | null
+//                               (optional; the skills the run loaded since `since`, or null when the provider's skill-load
+//                               format is unsupported or unobservable)
 //   send(handle, text, opts?) -> continues the agent with a message (re-ask for a report, supervisor briefs)
 //   respondToPermission(handle, requestId, response)
 //                            -> answers a pending permission request ({ behavior: "allow" | "deny", message? })

@@ -35,6 +35,7 @@
 //   outputSchema  true: the Paseo create call takes an outputSchema for this provider
 //   localEnvPath  true: `identity session --provider` writes env.PATH into localProfile.worktreeFile
 //   keepsModelFrontmatter true: an installed agent .md keeps its `model:` key
+//   observableSkills true: Paseo timeline skill-load entries are understood by skillsIn() (false/omitted: skillsLoaded returns null)
 //   settingsBinary the command name that takes the kit's `--settings` rule file (agy)
 //   capabilities  what APM can do at the provider: "supported", "broker-only" (only the broker enforces it) or "none"
 import agy from "./agy.mjs";
@@ -62,6 +63,9 @@ export const apmProviderId = (paseoId) => ADAPTERS.find((a) => a.paseoId === pas
 
 // Whether Paseo's create call takes an outputSchema for a Paseo provider id.
 export const acceptsOutputSchema = (paseoId) => ADAPTERS.some((a) => a.paseoId === paseoId && a.outputSchema === true);
+
+// Whether the Paseo backend can observe skill loads for a provider target (`agy:gemini`, `muse`, `opencode`, ...).
+export const hasObservableSkills = (target) => providerFor(String(target ?? "").split(":")[0].toLowerCase())?.observableSkills === true;
 
 // The providers `apm-flow permissions init` applies to, and the compiled settings files in a run's worktree.
 export const PROFILE_PROVIDERS = ADAPTERS.filter((a) => a.localProfile.init).map((a) => a.id);

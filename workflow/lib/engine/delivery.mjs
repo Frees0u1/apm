@@ -175,7 +175,12 @@ const turnKey = (turn) => String(turn.id ?? turn.at ?? "");
 async function readSkills(engine, backend, r) {
   if (typeof backend.skillsLoaded !== "function") return null;
   try {
-    const res = await backend.skillsLoaded(r.backend, { since: r.delivery?.dispatchedAt ?? r.times?.started ?? null, skillsDirs: skillDirs(engine.config, r.provider, r.cwd ?? "") });
+    const res = await backend.skillsLoaded(r.backend, {
+      since: r.delivery?.dispatchedAt ?? r.times?.started ?? null,
+      skillsDirs: skillDirs(engine.config, r.provider, r.cwd ?? ""),
+      provider: r.provider ?? null,
+    });
+    if (!res) return null;
     return { skills: res.skills, ...(res.truncated ? { truncated: true } : {}) };
   } catch (e) {
     try {

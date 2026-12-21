@@ -17,6 +17,7 @@ export default {
   modes: { cli: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" }, flag: "--permission-mode", paseo: {}, bypass: ["bypassPermissions"] },
   localProfile,
   paseoModel,
+  observableSkills: true,
   capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported" },
   protectedPaths: () => [localProfile.worktreeFile],
   compile: compileToolRules,

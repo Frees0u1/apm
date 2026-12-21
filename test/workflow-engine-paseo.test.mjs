@@ -799,3 +799,71 @@ test("paseo skillsLoaded: pages backward until an entry older than since, and ma
   const endless = paseoBackend({ ...fakeApi(), ...mk(() => ({ entries: [{ item: { type: "assistant_message", text: "x" }, timestamp: "2026-12-06T10:30:00Z" }], hasOlder: true, startCursor: { seq: 1 } })) });
   assert.equal((await endless.skillsLoaded({ agentId: "a1" }, { since: "2026-12-06T10:00:00Z" })).truncated, true);
 });
+
+test("paseo skillsLoaded: replays real agy and muse Paseo timeline fixtures and ignores failed/canceled/older entries (#1353)", async () => {
+  // Real agy timeline fixture (read_file of SKILL.md under ~/.gemini/skills and ~/.gemini/config/skills).
+  const agyDirs = ["/Users/u/.gemini/config/skills", "/repo/.agents/skills", "/Users/u/.gemini/skills", "/Users/u/.agents/skills"];
+  const agyEntries = [
+    { turnId: "acp:t0", timestamp: "2026-12-21T12:40:00.000Z", item: { type: "tool_call", name: "read_file", status: "completed", detail: { type: "read", filePath: "/Users/u/.gemini/config/skills/too-old/SKILL.md" } } },
+    { turnId: "acp:t1", timestamp: "2026-12-21T12:45:57.071Z", item: { type: "tool_call", name: "read_file", status: "completed", detail: { type: "read", filePath: "/Users/u/.gemini/skills/apm-work-issue/SKILL.md" } } },
+    { turnId: "acp:t1", timestamp: "2026-12-21T12:45:57.076Z", item: { type: "tool_call", name: "read_file", status: "completed", detail: { type: "read", filePath: "/Users/u/.gemini/config/skills/asd-ste100/SKILL.md" } } },
+    { turnId: "acp:t1", timestamp: "2026-12-21T12:46:45.704Z", item: { type: "tool_call", name: "read_file", status: "completed", detail: { type: "read", filePath: "/Users/u/.gemini/config/skills/ponytail-review/SKILL.md" } } },
+    { turnId: "acp:t1", timestamp: "2026-12-21T12:46:50.000Z", item: { type: "tool_call", name: "read_file", status: "failed", detail: { type: "read", filePath: "/Users/u/.gemini/config/skills/failed-skill/SKILL.md" } } },
+    { turnId: "acp:t1", timestamp: "2026-12-21T12:46:51.000Z", item: { type: "tool_call", name: "read_file", status: "canceled", detail: { type: "read", filePath: "/Users/u/.gemini/config/skills/canceled-skill/SKILL.md" } } },
+  ];
+  const api = fakeApi({ agents: [{ id: "a-agy", labels: {}, status: "idle", pendingPermissions: [] }, { id: "a-muse", labels: {}, status: "idle", pendingPermissions: [] }] });
+  api.setTimeline("a-agy", agyEntries);
+  const agyGot = await paseoBackend(api).skillsLoaded({ agentId: "a-agy" }, { since: "2026-12-21T12:45:50.000Z", skillsDirs: agyDirs, provider: "agy:gemini" });
+  assert.deepEqual(agyGot, {
+    skills: [
+      { name: "apm-work-issue", via: "skill-file", at: "2026-12-21T12:45:57.071Z" },
+      { name: "asd-ste100", via: "skill-file", at: "2026-12-21T12:45:57.076Z" },
+      { name: "ponytail-review", via: "skill-file", at: "2026-12-21T12:46:45.704Z" },
+    ],
+    truncated: false,
+  });
+
+  // Real muse timeline fixture (read tool call with filePath: "read_skill" and <read-skill-result name="..." status="ok">).
+  const museEntry = (name, status, callStatus, at) => ({
+    turnId: "t1",
+    timestamp: at,
+    item: {
+      type: "tool_call",
+      name: "read",
+      status: callStatus,
+      metadata: { kind: "read", title: "read_skill" },
+      detail: {
+        type: "read",
+        filePath: "read_skill",
+        content: `<read-skill-result name="${name}" status="${status}">\n<metadata>\npath: /Users/u/.agents/skills/${name}/SKILL.md\n</metadata>\n</read-skill-result>`,
+      },
+    },
+  });
+  api.setTimeline("a-muse", [
+    museEntry("old-skill", "ok", "completed", "2026-12-21T11:00:00.000Z"),
+    museEntry("apm-work-issue", "ok", "completed", "2026-12-21T11:31:29.538Z"),
+    museEntry("asd-ste100", "ok", "completed", "2026-12-21T11:33:07.626Z"),
+    museEntry("missing-skill", "error", "completed", "2026-12-21T11:34:00.000Z"),
+    museEntry("failed-skill", "ok", "failed", "2026-12-21T11:35:00.000Z"),
+    museEntry("canceled-skill", "ok", "canceled", "2026-12-21T11:36:00.000Z"),
+    museEntry("asd-ste100", "ok", "completed", "2026-12-21T11:37:00.000Z"),
+  ]);
+  const museGot = await paseoBackend(api).skillsLoaded({ agentId: "a-muse" }, { since: "2026-12-21T11:30:00.000Z", provider: "muse" });
+  assert.deepEqual(museGot, {
+    skills: [
+      { name: "apm-work-issue", via: "skill-tool", at: "2026-12-21T11:31:29.538Z" },
+      { name: "asd-ste100", via: "skill-tool", at: "2026-12-21T11:33:07.626Z" },
+    ],
+    truncated: false,
+  });
+});
+
+test("paseo skillsLoaded: returns null for unsupported/unobservable providers and [] for supported providers with no loads (#1353)", async () => {
+  const api = fakeApi({ agents: [{ id: "a1", labels: {}, status: "idle", pendingPermissions: [] }] });
+  api.setTimeline("a1", []);
+  const b = paseoBackend(api);
+  assert.equal(await b.skillsLoaded({ agentId: "a1" }, { since: "2026-12-21T10:00:00Z", provider: "opencode" }), null);
+  assert.equal(await b.skillsLoaded({ agentId: "a1" }, { since: "2026-12-21T10:00:00Z", provider: "custom-cli" }), null);
+  assert.deepEqual(await b.skillsLoaded({ agentId: "a1" }, { since: "2026-12-21T10:00:00Z", provider: "agy:gemini" }), { skills: [], truncated: false });
+  assert.deepEqual(await b.skillsLoaded({ agentId: "a1" }, { since: "2026-12-21T10:00:00Z", provider: "muse" }), { skills: [], truncated: false });
+});

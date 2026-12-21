@@ -61,6 +61,9 @@ test("skillsOf: no implementer run is no record, not missing; a truncated record
   assert.match(cut.reasons["asd-ste100"], /truncated/);
   const loaded = skillsOf({ config, files, runs: [{ run: "r1", provider: "claude", skills: { skills: [{ name: "asd-ste100" }], truncated: true } }] });
   assert.deepEqual(loaded.loaded, ["asd-ste100"]);
+  const unknown = skillsOf({ config, files, runs: [{ run: "r1", provider: "opencode", skills: null }] });
+  assert.deepEqual([unknown.loaded, unknown.missing], [[], []]);
+  assert.match(unknown.reasons["asd-ste100"], /no record/);
 });
 
 test("skillHints: a plugin skill (unknown install state) is named; a skill known to be missing is not", () => {
