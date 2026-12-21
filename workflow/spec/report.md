@@ -187,6 +187,36 @@ A detector reads a snapshot and emits delivery samples. [`scripts/eva/sample.mjs
 
 `serializeSample` writes canonical JSON with sorted keys. `parseSample` and `serializeSample` give a stable round trip.
 
+## Coverage gaps
+
+[`scripts/eva/coverage-gaps.mjs`](../../scripts/eva/coverage-gaps.mjs) is an Eva detector. It finds complex functions that have at least one uncovered branch. It is offline. It only parses source text and reads an lcov file that already exists. It runs no test, no coverage tool and no repository script. It spawns no process and writes no file. It publishes nothing and does not change dispatch or supervisor authority.
+
+**Targets.** The detector reads the roots `bin/`, `scripts/`, `server/`, `shared/` and `workflow/lib/`. It reads only files that end in `.js`, `.mjs`, `.cjs`, `.ts` or `.tsx`. The caller can give a smaller set. Each path must be a canonical safe path. The collector does not follow a symbolic link. It refuses a file whose real path is outside the root.
+
+**Exclusions.** The detector excludes a path with a `node_modules`, `dist` or `build` segment, `test/fixtures/`, and `*.min.js`. It excludes a file when one of its first 5 lines contains `@generated` or `DO NOT EDIT`. `excluded` counts each skipped file by reason: `node_modules`, `dist`, `build`, `fixtures`, `minified`, `generated`, `symlink`, `extension` or `unsafe-path`. `lcov-path` counts the lcov lines that the detector ignored (see Evidence).
+
+**Complexity.** The detector parses each file with the TypeScript parser. It measures the cyclomatic complexity of each function. The count starts at 1. It adds 1 for each `if`, `?:`, `case` (not `default`), `for`, `for-in`, `for-of`, `while`, `do`, `catch`, `&&`, `||` and `??`. A nested function has its own count and adds nothing to its parent. The default threshold is complexity 10 or more. The caller can change it. The detector version `1.0-cc1` includes the version of the measure. A change of the measure changes the version.
+
+**Evidence.** The input is `{ revision, lcov }`. The `revision` is the revision at which the caller made the lcov. The detector reads the records `SF`, `DA`, `BRDA` and `end_of_record`. An `SF` path is made relative to the repository root. An absolute path outside the root, a `..` path and an unsafe path are ignored and counted. A bad `DA` or `BRDA` line is ignored and counted. A `-` hit count is 0 hits. A branch belongs to the innermost function that contains its line.
+
+**Gap rule.** The detector proposes a gap only when all of these are true:
+
+- The revision of the coverage equals the pinned revision of the source.
+- The complexity of the function is at or above the threshold.
+- At least one branch entry in the lines of the function has 0 or `-` hits.
+
+A complex function with only covered branches gives no sample. A complex function with no branch entry gives no sample: there is no measurable uncovered branch.
+
+**Unknown.** The detector never turns missing or old coverage into a gap. It counts each complex function it cannot judge in `unknown`:
+
+- `missing`: no coverage was given.
+- `stale`: the coverage revision differs from the source revision, or the lcov names a line after the end of the file.
+- `notInstrumented`: the lcov has no `SF` record for the file.
+
+**Sample.** Each gap is a delivery sample. `class` is `complex-uncovered-branch`. `detector` is `{ id: "coverage-gaps", version }`. `target` is `{ path, line, symbol }`. `symbol` is the function name, with the class name for a method. A repeated name gets `#2`, `#3` in source order. `evidence` is `cc-<n>`, `branches-<total>`, `uncovered-<n>` and `threshold-<n>`. `input` is `{ kind: "eva.coverage", v: 1 }`. `domain`, `size` and `source` are `"unknown"`. The detector sorts the samples by `id`, so the same input gives the same output. The `id` holds no line number: a function that moves keeps its `id`.
+
+**Collector.** `coverageGapsCollector(options)` returns a collector for [Run budget](#run-budget). It reads every file through `ctx.read` and counts each sample with `ctx.take`, so the shared budget applies. A `maxFileBytes` or `maxRecords` limit makes the status `partial`. The run is then incomplete, and the harness writes no report that looks complete. The result is `{ samples, unknown, excluded }`.
+
 ## Quality metrics
 
 `apm-flow stats --quality` measures the inner loop from GitHub alone ([`workflow/lib/quality.mjs`](../lib/quality.mjs)), reading merged PRs in the window (`--since`, up to `--limit`) and regression issues. Without `--quality`, `stats` makes no GitHub calls.
