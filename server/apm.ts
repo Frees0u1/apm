@@ -337,6 +337,7 @@ export function createApm(deps: ApmDeps) {
   return {
     watch,
     watchSidebar,
+    changed,
     read,
     async config(repo: string): Promise<ConfigView> {
       const { checkout, json: sources } = await readOnly(repo, ["config", "--sources", "--json"]);

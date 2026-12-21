@@ -19,7 +19,8 @@ import { clearFormatCache, repoFormats as formatsOf } from "./server/formats";
 import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { createDiscussion } from "./server/discussion";
-import { repoSnapshot } from "./server/agents";
+import { boardStateFingerprint, repoAgents, repoSnapshot } from "./server/agents";
+import { createBoardHooks } from "./server/board-hooks";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
 import { createDocs } from "./server/docs";
@@ -132,7 +133,7 @@ export default function contribute(server: PluginServerContext) {
   let connection: ReturnType<typeof connectBoard> | null = null;
   const paseoApi = async () => (await (connection ??= connectBoard().catch((e) => { connection = null; throw e; }))).api;
   let webhookLive = (_repo: string) => false;
-  let lineTicked = (_repo: string) => {};
+  let onEngineTick = (_repo: string) => {};
   const engines = createEngineHost({
     repos: async () => (await readSettings()).repos,
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
@@ -143,7 +144,7 @@ export default function contribute(server: PluginServerContext) {
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     now: Date.now,
     log: (m) => console.warn(m),
-    onTick: (repo) => lineTicked(repo),
+    onTick: (repo) => onEngineTick(repo),
     pluginVersion,
     expectedVersion: readOnDiskVersion,
   });
@@ -154,6 +155,12 @@ export default function contribute(server: PluginServerContext) {
   type BoardChange = { version: number; live: boolean; repo: string | null; events: string[] };
   const watchers = new Set<(event: BoardChange) => void>();
   let version = 0;
+  const notifyBoard = (repo: string | null, events: string[]) => {
+    version++;
+    // Read live at fire time: the listener may have stopped inside the coalescing window, and a stuck live flag
+    // would slow the board to 10-minute polling with no deliveries coming.
+    for (const fn of watchers) fn({ version, live: webhook.status().listening, repo, events });
+  };
   // Opt-in push notifications (docs/board.md): each burst triggers one fresh read, compared with the last.
   const notifyOn = async () => webhook.status().listening && (await readSettings()).webhook.notify;
   const notices = createNotices({
@@ -166,12 +173,9 @@ export default function contribute(server: PluginServerContext) {
   const webhook = createWebhook({
     settings: readSettings,
     onChange: (repo, events, opts) => {
-      version++;
       void notices.onChange(repo).catch((e) => console.warn(`notices ${repo}: ${(e as Error).message}`));
       engines.nudge(repo, { refreshGithub: true, signal: opts?.signal });
-      // Read live at fire time: the listener may have stopped inside the coalescing window, and a stuck live flag
-      // would slow the board to 10-minute polling with no deliveries coming.
-      for (const fn of watchers) fn({ version, live: webhook.status().listening, repo, events });
+      notifyBoard(repo, events);
     },
     now: Date.now,
     log: (m) => console.warn(m),
@@ -203,7 +207,17 @@ export default function contribute(server: PluginServerContext) {
       (m) => console.warn(m),
     )),
   });
-  lineTicked = apm.lineTicked;
+  const hooks = createBoardHooks({
+    repos: async () => (await readSettings()).repos,
+    supervisorOf: (repo) => repoAgents(repo).supervisor,
+    fingerprint: boardStateFingerprint,
+    apmChanged: apm.changed,
+    lineTicked: apm.lineTicked,
+    notifyBoard,
+    nudge: (repo, opts) => engines.nudge(repo, opts),
+    brokerNow: (repo) => engines.brokerNow(repo),
+  });
+  onEngineTick = hooks.onTick;
   const watchPart = (part: Part) => ({ repo }: { repo: string }, { push, signal }: { push(e: unknown): Promise<void>; signal: AbortSignal }) => {
     void apm.watch(repo, part, push, signal).catch((e) => console.warn(`apm ${part} ${repo}: ${(e as Error).message}`));
   };
@@ -259,20 +273,18 @@ export default function contribute(server: PluginServerContext) {
   server.handle(overrideAdd, ({ repo, key, value, for: f, reason }) => apm.override(repo, key, value, f, reason));
   server.handle(grantRevoke, ({ repo, id }) => apm.revoke(repo, id));
   // Hook events are hints only (spike S1): an APM run's turn, close or permission request ticks its repository's engine
-  // early (without forcing a GitHub snapshot refresh when live webhooks are active).
-  const isRun = (agent: { metadata?: Record<string, unknown> }) => typeof agent.metadata?.["apm.run"] === "string";
-  const runRepo = (agent: { metadata?: Record<string, unknown> }) => (typeof agent.metadata?.["apm.repo"] === "string" ? agent.metadata["apm.repo"] : undefined);
+  // early (without forcing a GitHub snapshot refresh when live webhooks are active). A supervisor's turn or close also
+  // pushes fresh panel state immediately and nudges the engine (with a signal-rate-limited GitHub refresh on turn).
   const stopHook = server.addHook("agent.turn.after", async (payload, { paseo }) => {
-    if (isRun(payload.agent)) engines.nudge(runRepo(payload.agent));
+    await hooks.onTurnAfter(payload.agent);
     await intake.onTurn(paseo, payload);
   });
   const stopClose = server.addHook("agent.close.after", async ({ agent }) => {
-    if (isRun(agent)) engines.nudge(runRepo(agent));
+    await hooks.onCloseAfter(agent);
   });
   // A permission request is answered by the fast-path broker (local state only, ~50 ms), not by the next tick.
   const stopPermission = server.addHook("agent.permission.before", async ({ agent }) => {
-    const repo = runRepo(agent);
-    if (repo && (isRun(agent) || agent.metadata?.["apm.role"] === "supervisor")) engines.brokerNow(repo);
+    await hooks.onPermissionBefore(agent);
   });
   server.handle(submitRequest, ({ repo, cwd, text, requestId, images, provider }, { paseo }) => intake.submit(paseo, { repo, cwd, text, requestId, images, provider }));
   server.handle(confirmRequest, ({ requestId }, { paseo }) => intake.confirm(paseo, requestId));
