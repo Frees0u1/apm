@@ -289,6 +289,19 @@ export function readOnlyState(dir) {
   };
 }
 
+// The events as they lie, legacy logs included, with every field: nothing is folded or migrated. (The activity projection of
+// readOnlyState keeps only the line's fields, so it has no `sha` of a `merged` event.) Refuses a newer layout.
+export function readOnlyEvents(dir, filter = {}) {
+  assertStateVersion(dir, { maxVersion: STATE_VERSION });
+  return readEvents(dir, filter, { migrate: false });
+}
+
+// One small JSON document by name (SINGLE_FILES), read as it lies: null when absent. Writes nothing; refuses a newer layout.
+export function readOnlyDoc(dir, name) {
+  assertStateVersion(dir, { maxVersion: STATE_VERSION });
+  return readJson(path.join(dir, SINGLE_FILES[name]), null);
+}
+
 // Stats uses projection run facts and reads events as they would appear after migration.
 export function deliverySource(dir) {
   assertStateVersion(dir, { maxVersion: STATE_VERSION });

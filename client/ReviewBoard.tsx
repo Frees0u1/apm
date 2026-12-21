@@ -18,7 +18,7 @@ import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { PrAgents, usePrAgents } from "./Stats";
 import { age, approvalConfirmation, canRetryAct, neededPreview, reviewSections, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
-import { MergeQueuePanel } from "./MergeQueuePanel";
+import { MERGE_QUEUE_KEY, MergeQueuePanel } from "./MergeQueuePanel";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { progressDetail, progressParts } from "../shared/progress";
 import { stateFamily } from "./tint";
@@ -41,7 +41,8 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   q: ReturnType<typeof usePrs>; repo: string; preview: PreviewRead | undefined; loginFailed: boolean; retrying: boolean;
   openAgent?: (agentId: string) => void; onOpenProfile(repo: string): void;
 }) {
-  const pull = useUserRefresh(() => q.refetch());
+  const queryClient = useQueryClient();
+  const pull = useUserRefresh(() => Promise.all([q.refetch(), queryClient.invalidateQueries({ queryKey: MERGE_QUEUE_KEY })]));
   const { c, compact, reduceMotion } = useUi();
   const engines = useContext(RepoEnginesContext);
   // The full list drives every action. While a read failed or has not answered, the local preview stands in for it as
@@ -114,7 +115,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
           <NeedsYou sources={sources} openAgent={openAgent} canOpenReview={(repo, n) => !!prOf(repo, n)} onOpenReview={(repo, n) => { const pr = prOf(repo, n); if (pr) open(pr); }} />
         </View>
         {body}
-        {sources[0] ? <MergeQueuePanel repo={sources[0].repo} inbox={sources[0].inbox} error={sources[0].error} /> : null}
+        {sources[0] ? <MergeQueuePanel repo={sources[0].repo} /> : null}
         {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}

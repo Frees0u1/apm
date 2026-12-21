@@ -190,7 +190,7 @@ const FLAGS = {
   "engine status": { "--json": false },
   "engine rebuild-line": {},
   "engine runs": { "--all": false, "--range": false, "--state": true, "--json": false, "--rows": false, "--since": true, "--before": true, "--limit": true },
-  "engine asks": { "--json": false },
+  "engine asks": { "--json": false }, "engine merge-queue": { "--json": false },
   "engine signals": { "--all": false, "--json": false },
   "engine line": { "--at": true, "--events": false, "--brief": false, "--since": true, "--issue": true, "--since-merge": true, "--json": false },
   "engine ack": { "--by": true },
@@ -1408,7 +1408,7 @@ async function main() {
         }
         return process.exit(r.errors.length ? 1 : 0);
       }
-      const dir = (["line", "rebuild-line"].includes(sub) ? statePath : stateDir)(primaryRoot(repoRoot()));
+      const dir = (["line", "rebuild-line", "merge-queue"].includes(sub) ? statePath : stateDir)(primaryRoot(repoRoot()));
       if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
         const root = repoRoot();
