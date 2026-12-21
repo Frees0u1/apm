@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
 import { KIT_ROOT, docSkillFor, parseConfig } from "../workflow/lib/config.mjs";
-import { designSkillsCheck, docSkillsCheck } from "../workflow/lib/doctor.mjs";
+import { designSkillsCheck, docSkillsCheck, selfReviewSkillCheck } from "../workflow/lib/doctor.mjs";
 import { checkIssues, planSync } from "../workflow/lib/labels.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -138,18 +138,19 @@ test("config: designSkills recommends one primary and up to two secondary skills
   assert.match(errorsFor("designSkills: {primary: oil-ui, secondary: [a, b, c]}"), /at most two/);
   assert.match(errorsFor("designSkills: {secondary: [a]}"), /set designSkills.primary first/);
   assert.match(errorsFor("designSkills: {primary: 'rm -rf /'}"), /designSkills.primary/);
-  // Doctor: nothing configured, nothing to say; a missing skill warns; a plugin skill is not checked.
+  // Doctor: nothing configured, nothing to say; a missing skill fails with error; a plugin skill is not checked.
   assert.equal(designSkillsCheck("claude", [], () => true), null);
   const have = new Set(["oil-ui"]);
   const find = (n) => (n.includes(":") ? null : have.has(n));
   assert.equal(designSkillsCheck("claude", ["oil-ui"], find).ok, true);
   const miss = designSkillsCheck("claude", ["oil-ui", "oil-motion-effect", "figma:figma-use"], find);
   assert.equal(miss.ok, false);
-  assert.equal(miss.level, "warn");
+  assert.equal(miss.level, "error");
+  assert.equal(miss.id, "design.skills.claude");
   assert.match(miss.detail, /not installed for claude: oil-motion-effect; not checked: figma:figma-use/);
 });
 
-test("config: docSkills maps a language to a writing skill, never required", () => {
+test("config: docSkills maps a language to a writing skill, enforced by doctor", () => {
   assert.deepEqual(parseConfig(template).config.docSkills, {});
   assert.deepEqual(parseConfig(repoConfig).config.docSkills, { en: "asd-ste100" });
   const errorsFor = (yaml) => parseConfig(template.replace(/^docSkills:.*$/m, yaml)).errors.join();
@@ -164,7 +165,7 @@ test("config: docSkills maps a language to a writing skill, never required", () 
   assert.equal(docSkillFor(skills, "zh-CN"), "");
   assert.equal(docSkillFor(skills, "fr"), "");
   assert.equal(docSkillFor(skills, ""), "");
-  // Doctor: nothing configured, nothing to say; a missing skill warns by language; a plugin skill is not checked.
+  // Doctor: nothing configured, nothing to say; a missing skill fails with error; a plugin skill is not checked.
   assert.equal(docSkillsCheck("claude", [], () => true), null);
   assert.equal(docSkillsCheck("claude", [{ language: "en", skill: "" }], () => true), null);
   const have = new Set(["asd-ste100"]);
@@ -172,9 +173,26 @@ test("config: docSkills maps a language to a writing skill, never required", () 
   assert.equal(docSkillsCheck("claude", [{ language: "en", skill: "asd-ste100" }], find).ok, true);
   const miss = docSkillsCheck("claude", [{ language: "en", skill: "asd-ste100" }, { language: "zh-CN", skill: "my-zh-skill" }, { language: "fr", skill: "ns:fr-skill" }], find);
   assert.equal(miss.ok, false);
-  assert.equal(miss.level, "warn");
-  assert.equal(miss.id, "doc.skills");
+  assert.equal(miss.level, "error");
+  assert.equal(miss.id, "doc.skills.claude");
   assert.match(miss.detail, /not installed for claude: zh-CN: my-zh-skill; not checked: fr: ns:fr-skill/);
+});
+
+test("config: selfReview.enabled toggles ponytail-review and doctor enforces it", () => {
+  assert.deepEqual(parseConfig(template).config.selfReview, { enabled: false });
+  assert.deepEqual(parseConfig(repoConfig).config.selfReview, { enabled: true });
+  const errorsFor = (yaml) => parseConfig(template.replace(/^selfReview:\n {2}enabled:.*$/m, yaml)).errors.join();
+  assert.equal(errorsFor("selfReview: {enabled: true}"), "");
+  assert.equal(errorsFor("selfReview: {enabled: false}"), "");
+  assert.match(errorsFor("selfReview: {enabled: 'yes'}"), /selfReview\.enabled: use true or false/);
+  assert.match(errorsFor("selfReview: true"), /selfReview: a mapping/);
+  assert.equal(selfReviewSkillCheck("claude", false, () => false), null);
+  assert.equal(selfReviewSkillCheck("claude", true, () => true).ok, true);
+  const miss = selfReviewSkillCheck("claude", true, () => false);
+  assert.equal(miss.ok, false);
+  assert.equal(miss.level, "error");
+  assert.equal(miss.id, "self-review.skill.claude");
+  assert.match(miss.detail, /not installed for claude: ponytail-review/);
 });
 
 test("config: provider tiers, models and roles", () => {

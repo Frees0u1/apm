@@ -78,24 +78,22 @@ export function agySettingsCheck(text, source, rendered = [], commands = {}, con
   return check("agy.settings", true, `the kit's agy rules with ${AGY_SETTINGS_PATH}'s additions, roles: ${Object.keys(spec.roles).join(", ")}`);
 }
 
-// Recommended design skills (designSkills): never required, so a missing one is a warning the supervisor turns into a
-// question for the maintainer. names: the configured skills; find(name) -> true, false, or null when it cannot tell
-// (a plugin skill such as plugin:skill).
+// Configured design skills (designSkills): every configured skill must be installed for every participating provider.
+// names: the configured skills; find(name) -> true, false, or null when it cannot tell (a plugin skill such as plugin:skill).
 export function designSkillsCheck(provider, names, find) {
   if (!names.length) return null;
   const missing = names.filter((n) => find(n) === false);
   const unknown = names.filter((n) => find(n) === null);
   const note = unknown.length ? `; not checked: ${unknown.join(", ")}` : "";
   return check(
-    "design.skills",
+    `design.skills.${provider}`,
     !missing.length,
-    missing.length ? `recommended design skills not installed for ${provider}: ${missing.join(", ")}${note}` : `design skills installed for ${provider}: ${names.filter((n) => !unknown.includes(n)).join(", ") || "none checked"}${note}`,
-    `optional: install them for ${provider} (user or repository skills), or change designSkills in your local profile (apm-flow profile set); design work runs without them`,
-    "warn",
+    missing.length ? `configured design skills not installed for ${provider}: ${missing.join(", ")}${note}` : `design skills installed for ${provider}: ${names.filter((n) => !unknown.includes(n)).join(", ") || "none checked"}${note}`,
+    `install the missing design skill(s) for ${provider} (user or repository skills), or clear designSkills in your local profile (apm-flow profile set)`,
   );
 }
 
-// Recommended writing skills (docSkills, a language-to-skill map): never required, so a missing one is a warning.
+// Configured writing skills (docSkills, a language-to-skill map): every configured skill must be installed for every participating provider.
 // entries: [{language, skill}]; find(name) -> true, false, or null when it cannot tell (a plugin skill).
 export function docSkillsCheck(provider, entries, find) {
   const list = (entries || []).filter((e) => e && e.skill);
@@ -105,11 +103,25 @@ export function docSkillsCheck(provider, entries, find) {
   const unknown = list.filter((e) => find(e.skill) === null);
   const note = unknown.length ? `; not checked: ${unknown.map(label).join(", ")}` : "";
   return check(
-    "doc.skills",
+    `doc.skills.${provider}`,
     !missing.length,
-    missing.length ? `recommended writing skills not installed for ${provider}: ${missing.map(label).join(", ")}${note}` : `writing skills installed for ${provider}: ${list.filter((e) => !unknown.includes(e)).map(label).join(", ") || "none checked"}${note}`,
-    `optional: install them for ${provider} (user or repository skills), or change docSkills in your local profile (apm-flow profile set); writing runs without them`,
-    "warn",
+    missing.length ? `configured writing skills not installed for ${provider}: ${missing.map(label).join(", ")}${note}` : `writing skills installed for ${provider}: ${list.filter((e) => !unknown.includes(e)).map(label).join(", ") || "none checked"}${note}`,
+    `install the missing writing skill(s) for ${provider} (user or repository skills), or clear docSkills in your local profile (apm-flow profile set)`,
+  );
+}
+
+// Configured self-review skill (selfReview.enabled): when enabled, ponytail-review must be installed for every participating provider.
+export function selfReviewSkillCheck(provider, enabled, find) {
+  if (!enabled) return null;
+  const found = find("ponytail-review");
+  if (found === null) {
+    return check(`self-review.skill.${provider}`, true, `self-review skill not checked for ${provider}: ponytail-review`);
+  }
+  return check(
+    `self-review.skill.${provider}`,
+    found === true,
+    found === true ? `self-review skill installed for ${provider}: ponytail-review` : `configured self-review skill not installed for ${provider}: ponytail-review`,
+    `install ponytail-review for ${provider} (user or repository skills), or set selfReview.enabled: false in your local profile (apm-flow profile set)`,
   );
 }
 
@@ -343,12 +355,9 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
     }
   }
 
-  const dispatcher = parseTarget(config.dispatch.provider).provider;
-  // Design skills are looked up for the dispatch provider, the one that runs design agents.
-  const ds = config.designSkills;
-  const dirs = (() => {
+  const providerSkillDirs = (providerName) => {
     try {
-      const prov = resolveProvider(config, dispatcher);
+      const prov = resolveProvider(config, providerName);
       const sd = prov.skillsDir;
       const extra = typeof prov.extraSkillsDirs === "function" ? prov.extraSkillsDirs() : Array.isArray(prov.extraSkillsDirs) ? prov.extraSkillsDirs : [];
       return [
@@ -358,13 +367,24 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
     } catch {
       return [];
     }
-  })();
-  add(designSkillsCheck(dispatcher, [ds.primary, ...ds.secondary].filter(Boolean), (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
+  };
+  const finderFor = (providerName) => {
+    const pDirs = providerSkillDirs(providerName);
+    return (n) => (n.includes(":") || !pDirs.length ? null : pDirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))));
+  };
+  const ds = config.designSkills;
+  const designNames = [ds.primary, ...ds.secondary].filter(Boolean);
   const docEntries = Object.entries(config.docSkills || {}).map(([language, skill]) => ({ language, skill })).filter((e) => e.skill);
-  add(docSkillsCheck(dispatcher, docEntries, (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md"))))));
-  // The kit's own skills are installed by the skills.<provider> checks; only the configured design and writing skills are looked up here.
-  const configuredNames = [...new Set([ds.primary, ...ds.secondary, ...docEntries.map((e) => e.skill)].filter(Boolean))];
-  for (const name of allParticipatingProviders(config).filter((x) => COMPILED_PROVIDERS.includes(x) && providerFor(x)?.settingsFiles && !skillAllowOverridden(config, "implementer"))) {
+  const selfReviewEnabled = config.selfReview?.enabled === true;
+  for (const name of participating) {
+    const find = finderFor(name);
+    add(designSkillsCheck(name, designNames, find));
+    add(docSkillsCheck(name, docEntries, find));
+    add(selfReviewSkillCheck(name, selfReviewEnabled, find));
+  }
+  // The kit's own skills are installed by the skills.<provider> checks; only the configured design, writing and self-review skills are looked up here.
+  const configuredNames = [...new Set([...designNames, ...docEntries.map((e) => e.skill), ...(selfReviewEnabled ? ["ponytail-review"] : [])].filter(Boolean))];
+  for (const name of participating.filter((x) => COMPILED_PROVIDERS.includes(x) && providerFor(x)?.settingsFiles && !skillAllowOverridden(config, "implementer"))) {
     const compiledAllow = compile(config, "implementer", name, {}).settings?.permissions?.allow || [];
     const fileAllow = providerFor(name).settingsFiles(root, os.homedir()).flatMap((f) => {
       try {
@@ -374,7 +394,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
         return [];
       }
     });
-    add(skillPermissionCheck(name, configuredNames, (n) => (n.includes(":") || !dirs.length ? null : dirs.some((d) => p.exists(path.join(d, n, "SKILL.md")))), [...compiledAllow, ...fileAllow]));
+    add(skillPermissionCheck(name, configuredNames, finderFor(name), [...compiledAllow, ...fileAllow]));
   }
 
   // Check the actual dispatch targets, including their fallbacks. Review commands stay read-only.

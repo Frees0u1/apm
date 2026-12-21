@@ -75,6 +75,15 @@ test("skillHints: a plugin skill (unknown install state) is named; a skill known
   assert.deepEqual(h.docs, {});
 });
 
+test("skillCheck: selfReview.enabled requires ponytail-review when true and omits it when false", () => {
+  const on = check({ config: { ...config, selfReview: { enabled: true } }, files: ["src/a.mjs"], skills: [] });
+  assert.deepEqual([on.required, on.loaded, on.missing], [["ponytail-review"], [], ["ponytail-review"]]);
+  const loaded = check({ config: { ...config, selfReview: { enabled: true } }, files: ["src/a.mjs"], skills: ["ponytail-review"] });
+  assert.deepEqual([loaded.required, loaded.loaded, loaded.missing], [["ponytail-review"], ["ponytail-review"], []]);
+  const off = check({ config: { ...config, selfReview: { enabled: false } }, files: ["src/a.mjs"], skills: [] });
+  assert.deepEqual([off.required, off.loaded, off.missing], [[], [], []]);
+});
+
 test("skillDirs: expands leading tilde in configured skillsDir.user (#1353)", () => {
   const home = process.env.HOME || os.homedir();
   const cfg = { providers: { agy: { skillsDir: { user: "~/.gemini/config/skills", project: ".agents/skills" } } } };

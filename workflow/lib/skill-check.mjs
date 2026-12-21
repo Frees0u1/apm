@@ -29,6 +29,7 @@ export function skillCheck({ config = {}, files = [], skills = [], installed = (
     const language = languageOf(file, fallback);
     add(docSkillFor(config.docSkills, language), `${file} is a repository document (${language || "no language"})`);
   }
+  if (config.selfReview?.enabled === true) add("ponytail-review", "selfReview.enabled requires ponytail-review before handover");
   const have = new Set((skills ?? []).map((s) => (typeof s === "string" ? s : s?.name)).filter(Boolean));
   const required = [...need.keys()];
   const loaded = required.filter((s) => have.has(s));

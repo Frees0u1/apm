@@ -226,8 +226,19 @@
         "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]+)*$"
       },
       "x-apm-scope": "any",
-      "description": "language tag (en, zh-CN) to the writing skill for text in that language; a recommendation, never a requirement, and an empty value turns that language off",
+      "description": "language tag (en, zh-CN) to the writing skill for text in that language; an empty value turns that language off",
       "default": {}
+    },
+    "selfReview": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "x-apm-scope": "any",
+      "description": "when true, the implementer runs ponytail-review before handover and records a Self-review entry, and the verifier checks both the entry and the ponytail-review skill-load evidence"
     },
     "schedule": {
       "type": "object",
@@ -512,7 +523,6 @@
         },
         "nonBlocking": {
           "type": "object",
-          "description": "Non-blocking mode: release role capacity and maxOpenIssues slots when work waits on the maintainer past waitMinutes",
           "properties": {
             "enabled": {
               "type": "boolean",
@@ -521,12 +531,13 @@
             },
             "waitMinutes": {
               "type": "integer",
-              "description": "minutes a run or standby binding waits on user judgment before releasing its slot (1 to 300)",
               "minimum": 1,
               "maximum": 300,
+              "description": "minutes a run or standby binding waits on user judgment before releasing its slot (1 to 300)",
               "default": 15
             }
-          }
+          },
+          "description": "Non-blocking mode: release role capacity and maxOpenIssues slots when work waits on the maintainer past waitMinutes"
         }
       },
       "x-apm-scope": "policy"
@@ -906,8 +917,8 @@
         "cleanupArchivesPerTick": {
           "type": "integer",
           "minimum": 1,
-          "default": 3,
-          "description": "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick"
+          "description": "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick",
+          "default": 3
         },
         "slowTickSeconds": {
           "type": "integer",
