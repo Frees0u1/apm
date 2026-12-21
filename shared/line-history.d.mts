@@ -4,6 +4,9 @@ export type LineSource = {
   runs(): Record<string, unknown>[];
   range(): { from: string | null; to: string };
   snapshot?(): { issues?: { number: number; title?: string }[]; prs?: { number: number; title?: string }[] } | null;
+  // The retained review record of one PR ({ planned, why }), or null when it is missing or unreadable. The fold reads it
+  // only for a `review.planned` event without its own reason, to tell a recorded zero-reviewer plan from an unknown one.
+  reviewOf?(pr: number): { planned: number; why: string } | null;
 };
 export type LineProjection = { meta: { v: number; files: unknown[] }; runs: { path: string; row: Record<string, unknown> | null }[]; events: { path: string; rows: { digest: string; event: Record<string, unknown> }[] }[] };
 export const STATIONS: string[];

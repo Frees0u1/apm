@@ -85,7 +85,28 @@ export function createLineReader(deps: LineDeps) {
     } else {
       const parsed = parseProjection(text);
       if ("cache" in parsed) {
-        source = { ...projectionSource(parsed.cache), snapshot: () => deps.snapshot(repo) };
+        // The retained review record of one PR for a `review.planned` event without its own reason, cached for the life
+        // of this entry (a legacy zero-reviewer plan versus an unknown one). A missing or unreadable record is unknown.
+        const dir = deps.stateDir(repo);
+        const reviews = new Map<number, { planned: number; why: string } | null>();
+        const reviewOf = (pr: number) => {
+          if (!reviews.has(pr)) {
+            let rec: { planned: number; why: string } | null = null;
+            if (dir) {
+              try {
+                const raw = deps.read(`${dir}/reviews/pr-${pr}.json`);
+                const doc = raw ? JSON.parse(raw) as { v?: unknown; planned?: unknown; why?: unknown } : null;
+                rec = doc?.v === 1 && Number.isSafeInteger(doc.planned) && typeof doc.why === "string"
+                  ? { planned: doc.planned as number, why: doc.why as string } : null;
+              } catch {
+                rec = null;
+              }
+            }
+            reviews.set(pr, rec);
+          }
+          return reviews.get(pr) ?? null;
+        };
+        source = { ...projectionSource(parsed.cache), snapshot: () => deps.snapshot(repo), reviewOf };
       } else {
         deps.log(`line ${repo}: ${FILE} is ${parsed.why}; reading through the CLI`);
       }

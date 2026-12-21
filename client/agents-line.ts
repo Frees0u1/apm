@@ -1,5 +1,5 @@
 // The Agents tab as a production line (docs/design.md section 10), seen from above: five station rows, one per role
-// (plan, implement, verify, review, merge), crossed by one conveyor lane per work item. An item's crate runs down its
+// (plan, implement, review, verify, merge), crossed by one conveyor lane per work item. An item's crate runs down its
 // lane through the stations, the robot of each agent working on it stands on the crate, and every station the crate
 // passed keeps a stamp, so a lane read top to bottom is the item's lifecycle and its hand-offs between roles. Pure:
 // sizes, where a crate stands, the order of the lanes and the queue, the hand-backs, what is new between two frames and
@@ -10,7 +10,7 @@ import { STATIONS, type Crate, type LineData, type LineEvent, type ReplayEvent, 
 // The line's data types and their schemas live in shared/agents-line.ts (the board RPCs parse with them).
 export { STATIONS };
 export type { Crate, EngineHead, LineData, LineEvent, ReplayEvent, Stamp, Station, StationState, Tone } from "../shared/agents-line.ts";
-export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement: "Implement", verify: "Verify", review: "Review", merge: "Merge" };
+export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement: "Implement", review: "Review", verify: "Verify", merge: "Merge" };
 
 /* ---------- Geometry ---------- */
 
@@ -111,6 +111,14 @@ export function lanes(g: Geometry, crates: readonly Crate[], expanded: boolean):
 
 // The queue's piles: how many folded crates wait at each station.
 export const queueCounts = (queue: readonly Crate[]) => STATIONS.map((s) => queue.filter((c) => c.station === s).length);
+
+// A recorded zero-reviewer plan shows a Skip pill at the review station instead of a stamp: the plan skipped the
+// review of that PR, so no reviewer ran for it and no stamp names it. A review stamp for the same PR (a review that
+// ran) wins over the skip; a stamp of an earlier PR does not hide the later PR's skip.
+export const skipAt = (c: Crate): NonNullable<Crate["reviewSkip"]> | null => {
+  const skip = c.reviewSkip;
+  return skip && !c.trail.some((t) => t.station === "review" && t.pr === skip.pr) ? skip : null;
+};
 
 // What a station row shows in a lane: its last stamp there and how often the crate passed it, or null.
 export function stampAt(c: Crate, s: Station): { stamp: Stamp; index: number; visits: number } | null {

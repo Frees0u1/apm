@@ -49,6 +49,20 @@ test("reviewers: the plan's reviewers start once on the PR's first head, on prov
   assert.equal(readReview(filesState(dir), 30).h0, H0);
 });
 
+test("review.planned carries the plan's reason only for a valid zero-reviewer plan, so the line can show the skip", async (t) => {
+  const none = setup(t, PLAN); // zero reviewers with a recorded reason
+  await reviewStep(none.engine, none.snap(), []);
+  assert.deepEqual(filesState(none.dir).events.read({ kind: "review.planned" }).map((e) => ({ pr: e.pr, reviewers: e.reviewers, reason: e.reason ?? null })),
+    [{ pr: 30, reviewers: 0, reason: "a small change" }]);
+
+  const two = setup(t); // a plan that names reviewers records no skip reason
+  await reviewStep(two.engine, two.snap(), []);
+  const planned = filesState(two.dir).events.read({ kind: "review.planned" });
+  assert.equal(planned.length, 1);
+  assert.equal(planned[0].reviewers, 2);
+  assert.ok(!("reason" in planned[0]));
+});
+
 test("reviewer gate: the verifier waits for every reviewer, then for the implementer to address the findings", async (t) => {
   const { dir, engine, snap } = setup(t);
   const { jobs } = await reviewStep(engine, snap(), []);

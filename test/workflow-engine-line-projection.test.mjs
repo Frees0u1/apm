@@ -9,6 +9,7 @@ import { lineAt, lineBrief, lineEvents } from "../workflow/lib/engine/history.mj
 import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { updateActivity } from "../workflow/lib/engine/state/activity.mjs";
 import { filesState, readOnlyState } from "../workflow/lib/engine/state/files.mjs";
+import { writeJson } from "../workflow/lib/engine/store.mjs";
 
 const T0 = Date.parse("2026-12-10T10:00:00Z");
 const DAY = 1440;
@@ -180,6 +181,75 @@ test("a run admitted on the first kept day's first second stays, one a second ea
     assert.deepEqual(lineEvents(projected, { issue }), lineEvents(folded, { issue }));
   }
   assert.deepEqual(lineAt(projected, iso(min(0))), lineAt(folded, iso(min(0))));
+});
+
+// A zero-reviewer plan is a skip on the line and in the brief; a missing plan and a plan that names reviewers are
+// not. Issue 11 skips on a retained legacy record (no reason on the event); issue 12 on a new event reason with no
+// record at all; issue 13 has the `no plan` fallback; issue 14 names reviewers; issue 15 skips on PR 44 and then moves
+// to PR 45, which names a reviewer.
+test("a recorded zero-reviewer plan marks the review station skipped from its time, on both read paths", (t) => {
+  const dir = temp(t);
+  const state = filesState(dir);
+  const H = "a".repeat(40);
+  const impl = (issue, pr, from) => {
+    walk(state, finish(`p${issue}`, "planner", issue, null, 0, { status: "planned" }));
+    walk(state, finish(`i${issue}`, "implementer", issue, pr, from, { status: "awaiting-approval" }));
+  };
+  fs.mkdirSync(path.join(dir, "reviews"), { recursive: true });
+  const record = (pr, issue, planned, why) => writeJson(path.join(dir, "reviews", `pr-${pr}.json`),
+    { v: 1, pr, issue, h0: H, at: iso(min(15)), planned, why, sent: planned === 0, released: null, slots: [] });
+  impl(11, 40, 10);
+  state.events.append({ kind: "review.planned", pr: 40, issue: 11, head: H, reviewers: 0 }, min(15));
+  record(40, 11, 0, "implementer self-review is enough");
+  impl(12, 41, 10);
+  state.events.append({ kind: "review.planned", pr: 41, issue: 12, head: H, reviewers: 0, reason: "docs-only change" }, min(25));
+  impl(13, 42, 10);
+  state.events.append({ kind: "review.planned", pr: 42, issue: 13, head: H, reviewers: 0 }, min(15));
+  record(42, 13, 0, "no plan");
+  impl(14, 43, 10);
+  state.events.append({ kind: "review.planned", pr: 43, issue: 14, head: H, reviewers: 2 }, min(15));
+  record(43, 14, 2, "two areas");
+  walk(state, finish("p15", "planner", 15, null, 0, { status: "planned" }));
+  walk(state, finish("i15a", "implementer", 15, 44, 10, { status: "awaiting-approval" }));
+  walk(state, finish("i15b", "implementer", 15, 45, 30, { status: "awaiting-approval" }));
+  state.events.append({ kind: "review.planned", pr: 44, issue: 15, head: H, reviewers: 0, reason: "one-file change" }, min(12));
+  state.events.append({ kind: "review.planned", pr: 45, issue: 15, head: H, reviewers: 1 }, min(32));
+  record(45, 15, 1, "one area");
+  assert.equal(updateActivity(dir), "published");
+
+  const projected = readOnlyState(dir);
+  assert.equal(projected.projection, true);
+  const folded = readOnlyState(withoutProjection(t, dir));
+  assert.equal(folded.projection, false);
+  // Both paths agree, although the projection drops the event's reviewer count: the fold never reads it.
+  for (const issue of [11, 12, 13, 14, 15]) {
+    assert.deepEqual(lineBrief(projected, { issue }), lineBrief(folded, { issue }), `brief ${issue}`);
+  }
+  for (const m of [14, 16, 26, 40]) {
+    assert.deepEqual(lineAt(projected, iso(min(m))), lineAt(folded, iso(min(m))), `line at ${m}`);
+  }
+
+  const at = (issue, m) => lineAt(projected, iso(min(m))).crates.find((c) => c.issue === issue);
+  assert.deepEqual(lineAt(projected, iso(min(20))).stations.map((s) => s.station), ["plan", "implement", "review", "verify", "merge"]);
+  // The mark first shows at the recorded time, with the plan's reason.
+  assert.ok(!("reviewSkip" in at(11, 14)), "an earlier frame is free of the later skip");
+  assert.deepEqual(at(11, 16).reviewSkip, { pr: 40, at: min(15), reason: "implementer self-review is enough" });
+  assert.equal(at(11, 16).station, "review", "after implement the crate waits at review");
+  assert.deepEqual(at(12, 30).reviewSkip, { pr: 41, at: min(25), reason: "docs-only change" });
+  // A missing plan and a plan that names reviewers leave no mark and no brief entry.
+  for (const issue of [13, 14]) {
+    assert.ok(!("reviewSkip" in at(issue, 30)), `issue ${issue} stays unknown`);
+    assert.ok(!lineBrief(projected, { issue }).entries.some((e) => e.kind === "review.skip"), `brief ${issue}`);
+  }
+  // A skip on an earlier PR does not mark a later PR.
+  assert.deepEqual(at(15, 20).reviewSkip, { pr: 44, at: min(12), reason: "one-file change" });
+  assert.ok(!("reviewSkip" in at(15, 40)));
+
+  const brief = (issue) => lineBrief(projected, { issue }).entries.filter((e) => e.kind === "review.skip");
+  assert.deepEqual(brief(11), [{ at: iso(min(15)), sinceMs: 5 * 60_000, round: 1, issue: 11, kind: "review.skip", pr: 40, text: "Review skipped: implementer self-review is enough" }]);
+  assert.deepEqual(brief(12).map((e) => [e.pr, e.at, e.text]), [[41, iso(min(25)), "Review skipped: docs-only change"]]);
+  // One entry for the original PR, even after the item moves on.
+  assert.deepEqual(brief(15).map((e) => e.pr), [44]);
 });
 
 test("equal timestamps keep the source order", (t) => {
