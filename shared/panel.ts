@@ -4,6 +4,13 @@
 import { z } from "zod";
 import { DISPATCH_ROLES, nodeAt, notAKey, validateValue } from "./config-schema.mjs";
 import { poolName } from "./burn-rate.ts";
+import { formatNonBlockingWait, nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
+
+export {
+  formatNonBlockingWait, NON_BLOCKING_DEFAULT_MINUTES, NON_BLOCKING_MAX_MINUTES, NON_BLOCKING_MIN_MINUTES,
+  nonBlockingSchema, parseNonBlockingWait, userWaitSuspendedSchema,
+  type NonBlockingState, type UserWaitSuspended,
+} from "./non-blocking.ts";
 
 /* ---------- Shapes ---------- */
 
@@ -66,6 +73,8 @@ export const runRowSchema = z.object({
   queueReason: queueReasonSchema.nullable().optional(),
   // A run waiting for quota: the other providers of the profile it can be handed off to, with their quota now.
   handoff: z.array(z.object({ target: z.string(), available: z.boolean(), detail: z.string().nullable() })).nullable().optional(),
+  // Non-blocking mode: a run suspended while waiting on user judgment (slot released), or answered and queued to resume.
+  userWaitSuspended: userWaitSuspendedSchema.nullable().optional(),
 });
 export type RunRow = z.infer<typeof runRowSchema>;
 
@@ -312,6 +321,7 @@ export const panelSchema = z.object({
   supervisorDeadLetters: z.number().optional(), // events the supervisor never acked within the delivery window
   overseer: supervisorSchema.nullable().optional(), // legacy: a panel from an older engine
   supervisor: supervisorSchema.nullable().optional(),
+  nonBlocking: nonBlockingSchema.optional(),
   preflight: z.object({ at: z.string().nullable(), failed: z.array(z.object({ id: z.string(), level: z.string(), detail: z.string(), fix: z.string().nullable(), command: z.string().nullable().optional() })) }).nullable(),
   profile: z.object({ name: z.string().nullable(), overrides: z.number() }),
   runtime: z.array(runtimeEntrySchema),
@@ -352,7 +362,7 @@ export type HostState = z.infer<typeof hostSchema>;
 // apm.engine.status: the header, providers and capacity. error: the panel could not be read (the CLI failed).
 export const engineStatusSchema = z.object({
   repo: z.string(), at: z.string(), host: hostSchema.nullable(), error: z.string().nullable(),
-  panel: panelSchema.pick({ health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, narrative: true, outbox: true, watch: true, models: true }).nullable(),
+  panel: panelSchema.pick({ health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, nonBlocking: true, preflight: true, profile: true, providers: true, capacity: true, attention: true, queue: true, narrative: true, outbox: true, watch: true, models: true }).nullable(),
   pauses: z.array(runtimeEntrySchema),
   overrides: z.array(runtimeEntrySchema),
   openDecisions: z.number(), // only the decisions routed to the supervisor (notifySupervisor is not false)
@@ -647,7 +657,8 @@ export const actorText = (r: z.infer<typeof ref> | undefined, role: string, sep 
 export const RUN_FILTERS = ["active", "attention", "all"] as const;
 export type RunFilter = (typeof RUN_FILTERS)[number];
 const ACTIVE = ["queued", "starting", "running", "waiting", "suspended", "ended", "reported", "published"];
-export const needsAttention = (r: RunRow) => r.state === "waiting" || (["lost", "no_report", "failed"].includes(r.state) && !r.routed);
+export const needsAttention = (r: RunRow) =>
+  (r.state === "waiting" && !r.userWaitSuspended?.pendingResume) || (["lost", "no_report", "failed"].includes(r.state) && !r.routed);
 // The ring a run's avatar draws (docs/design.md 2.6): the breathing ring while it runs, the dashed ring when it needs you, none otherwise.
 export const runAvatarState = (r: RunRow): "running" | "attention" | "idle" => (r.state === "running" ? "running" : needsAttention(r) ? "attention" : "idle");
 export function filterRuns(runs: RunRow[], f: RunFilter): RunRow[] {
@@ -676,6 +687,11 @@ export const endedRuns = (runs: RunRow[], slots: RoleSlots[]): RunRow[] => {
   const holding = slotRuns(slots);
   return runs.filter((r) => !holding.has(r.run) && FINISHED_STATES.includes(r.state));
 };
+// Live runs temporarily suspended while waiting on user judgment (slot released) or answered and queued to resume.
+export const userWaitSuspendedRuns = (runs: RunRow[], slots: RoleSlots[]): RunRow[] => {
+  const holding = slotRuns(slots);
+  return runs.filter((r) => !holding.has(r.run) && !FINISHED_STATES.includes(r.state) && Boolean(r.userWaitSuspended));
+};
 // The cell caption: the issue for an implementer and the PR for the other roles (as `refText` does), else the role.
 export const runCaption = (r: RunRow): string => {
   const n = r.role === "implementer" ? r.ref?.issue ?? r.ref?.pr : r.ref?.pr ?? r.ref?.issue;
@@ -686,6 +702,8 @@ export function slotWhere(slots: RoleSlots[], r: RunRow): string {
   const s = slots.find((x) => x.role === r.role);
   const i = s ? s.filled.findIndex((f) => f.run === r.run) : -1;
   if (s && i >= 0) return `${s.role}, slot ${i + 1} of ${s.max}`;
+  if (r.userWaitSuspended?.pendingResume) return `${r.role}, answered — queued to resume when a slot opens`;
+  if (r.userWaitSuspended) return `${r.role}, suspended waiting on you (slot released)`;
   return FINISHED_STATES.includes(r.state) ? "ended, holds no slot" : `${r.role}, holds no slot`;
 }
 // For the cells of one role in order, where `leaving[i]` is true while a run's exit plays: a leaving cell keeps its place but
@@ -699,8 +717,9 @@ export function cellPlan(leaving: boolean[], max: number): { over: boolean; divi
     return { over, divider };
   });
 }
-// The line under the groups when nothing shows: Needs attention is empty only without an attention run, the others without a filled cell.
-export const runsEmpty = (filter: RunFilter, attention: number, filled: number): boolean => (filter === "attention" ? attention === 0 : filled === 0);
+// The line under the groups when nothing shows: Needs attention is empty only without an attention run, the others without a filled cell or suspended run.
+export const runsEmpty = (filter: RunFilter, attention: number, filled: number, suspended = 0): boolean =>
+  (filter === "attention" ? attention === 0 : filled === 0 && suspended === 0);
 // On-demand Runs sections (client/useRunsPaging.ts): a section read answers for one repository, filter and page
 // base. A late answer writes no row: the repository, the filter or the base moved on while the request ran. The
 // history base is the live feed's attention set: a run that leaves attention between pages would otherwise vanish
@@ -730,7 +749,12 @@ export function joinPage(kept: RunRow[], page: RunRow[], restarted: boolean | un
 // The state pill: word plus icon. family: a client/tint.ts state family name; outline: a status token
 // drawn as a 1px outline and text; neither: muted.
 export type Pill = { word: string; icon: string; family?: "working" | "blocked" | "ready"; outline?: "statusDanger" };
-export function runPill(state: string, _run?: Pick<RunRow, "queueReason"> | null): Pill {
+export function runPill(state: string, run?: Pick<RunRow, "queueReason" | "userWaitSuspended"> | null): Pill {
+  if (state === "waiting" && run?.userWaitSuspended) {
+    return run.userWaitSuspended.pendingResume
+      ? { word: "queued: resume", icon: "Clock", family: "ready" }
+      : { word: "suspended: waiting on you", icon: "Hand", family: "blocked" };
+  }
   switch (state) {
     case "queued": case "starting": return { word: state, icon: "Clock", family: "ready" };
     case "running": return { word: "running", icon: "Activity", family: "working" };
@@ -909,15 +933,19 @@ export function rowOfRecord(r: Record<string, unknown>): RunRow | null {
     result: result ? { status: result.status ?? null, summary: result.summary ?? null } : null,
     delivery: d ? { source: d.source ?? null, checked: d.checked ?? null, lastError: d.lastError ?? null, publishError: d.publishError ?? null, evidence: d.evidence ?? null } : null,
     denials: Array.isArray(r.denials) && r.denials.length ? r.denials : null,
+    userWaitSuspended: r.userWaitSuspended ?? null,
   });
   return parsed.success ? parsed.data : null;
 }
-export type RunDetail ={ run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; rule?: string; subject?: string; answer?: string; provider?: string | null; model?: string | null; why?: string }[] };
+export type RunDetail = { run: Record<string, unknown>; events: { at?: string; kind?: string; from?: string | null; to?: string; note?: string; by?: string; decision?: string; rule?: string; subject?: string; answer?: string; provider?: string | null; model?: string | null; why?: string; thresholdMinutes?: number; reason?: string }[] };
 export const eventText = (e: RunDetail["events"][number]) =>
   e.kind === "run.created" ? `created${e.provider ? ` on ${e.provider}${e.model ? ` (${e.model})` : ""}` : ""}${e.why ? ` · ${e.why}` : ""}`
   : e.kind === "run" ? `${e.from ? `${e.from} → ` : ""}${e.to}${e.note ? ` · ${e.note}` : ""}`
   : e.kind === "permission" ? `permission ${e.decision}: ${e.subject}${e.decision === "deny" && e.rule ? ` (${e.rule})` : ""}`
   : e.kind === "permission.answer" ? `${e.by} answered ${e.answer}: ${e.subject ?? ""}`
+  : e.kind === "non-blocking.suspend" ? `suspended waiting on you${e.thresholdMinutes ? ` after ${formatNonBlockingWait(e.thresholdMinutes)}` : ""} (slot released)`
+  : e.kind === "non-blocking.resume" ? `resumed after answer${e.answer ? ` (${e.answer})` : ""}`
+  : e.kind === "non-blocking.clear" ? `suspension cleared${e.reason ? ` (${e.reason})` : ""}`
   : e.kind === "run.cancel" ? `cancelled by ${e.by}` : e.kind === "run.retry" ? `retry queued by ${e.by}` : e.kind ?? "";
 // The row's action word: rules are marked done, deferrals undone, the rest released.
 export const runtimeAction = (e: RuntimeEntry) => (e.kind === "rule" ? "Done" : e.kind === "defer" ? "Undefer" : "Release");

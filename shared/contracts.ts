@@ -287,6 +287,12 @@ export const workHandback = defineRpc({ name: "apm.work.handback", input: repoIn
 export const supervisorStart = defineRpc({ name: "apm.supervisor.start", input: repoIn, output: ok });
 // The supervisor's mode switch (idle, copilot, autopilot): written to the runtime state, in force at once.
 export const supervisorMode = defineRpc({ name: "apm.supervisor.mode", input: repoIn.extend({ mode: z.enum(["idle", "copilot", "autopilot"]) }), output: ok });
+// Non-blocking mode switch and wait threshold (1m..5h): written to runtime state, in force at once.
+export const nonBlockingSet = defineRpc({
+  name: "apm.non-blocking.set",
+  input: repoIn.extend({ enabled: z.boolean().optional(), wait: z.union([z.number(), z.string()]).optional() }),
+  output: ok,
+});
 export const runtimeRelease = defineRpc({ name: "apm.runtime.release", input: repoIn.extend({ id: z.string() }), output: ok });
 export const runtimeExtend = defineRpc({ name: "apm.runtime.extend", input: repoIn.extend({ id: z.string(), for: z.string().min(1) }), output: ok });
 export const profileUse = defineRpc({ name: "apm.profile.use", input: repoIn.extend({ name: z.string().min(1), drain: z.boolean().optional() }), output: ok });

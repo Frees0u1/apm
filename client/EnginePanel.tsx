@@ -4,13 +4,14 @@ import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import {
-  canCancel, ENGINE, engineHeader, engineTickNow, panelSupervisorMode, providerPause, supervisorMode, supervisorStart,
+  canCancel, ENGINE, engineHeader, engineTickNow, formatNonBlockingWait, nonBlockingSet, panelSupervisorMode, providerPause, supervisorMode, supervisorStart,
   type EngineStatus, type RunRow,
 } from "../shared/contracts";
 import type { Act } from "./act";
 import { EngineControlSheet, useControlForm } from "./EngineControl";
 import { plural, rateLimitText, type Health, type StoppedRun } from "./engine-text";
-import { Btn, IconButton, MONO, Sheet, Skeleton, useUi } from "./kit";
+import { Btn, Chip, IconButton, MONO, Sheet, Skeleton, useUi } from "./kit";
+import { NonBlockingControl } from "./NonBlockingControl";
 import { Group, Row, Title } from "./panel-kit";
 import { SupervisorModeSwitch } from "./SupervisorMode";
 import { radius, space, type } from "./tokens";
@@ -62,12 +63,16 @@ function EngineBody(p: Props & { data: EngineStatus }) {
       supervisorId={sup?.agentId || sup?.previousAgentId || undefined} openAgent={p.openAgent}
       onControl={form.open} onTick={() => void p.a.act("tick", () => tick({ repo: p.repo }))} onStart={() => void p.a.act("start", () => start({ repo: p.repo }))} onSetup={() => setSetup(true)} />
   );
+  const nb = p.data.panel?.nonBlocking;
   return (
     <View style={{ gap: space[2] }}>
       <Title text="Engine" right={
-        <View accessibilityLabel={`Engine state: ${s.word}`} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
-          <Icon name={s.icon} size={14} color={c[s.color]} />
-          <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c[s.color] }}>{s.word}</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          {nb?.enabled ? <Chip label={`Non-blocking · ${formatNonBlockingWait(nb.waitMinutes)}`} dot={c.statusSuccess} /> : null}
+          <View accessibilityLabel={`Engine state: ${s.word}`} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+            <Icon name={s.icon} size={14} color={c[s.color]} />
+            <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c[s.color] }}>{s.word}</Text>
+          </View>
         </View>} />
       <EngineRows {...p} h={h} now={now} actions={actions} />
       <EngineControlSheet
@@ -90,6 +95,7 @@ function EngineBody(p: Props & { data: EngineStatus }) {
 function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engineHeader>; now: number; actions: ReactNode }) {
   const { c } = useUi();
   const setMode = useRpc(supervisorMode);
+  const setNonBlocking = useRpc(nonBlockingSet);
   const panel = p.data.panel;
   const reason = panel?.supervisor?.providerReason;
   const quiet = panel?.supervisor?.quiet;
@@ -101,6 +107,16 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
       {p.h.state !== "unset" ? (
         <Row icon="Bot" title="Supervisor">
           <SupervisorModeSwitch mode={panelSupervisorMode(panel)} disabled={!!p.a.busy} onSelect={(m) => void p.a.act(`supervisor:${m}`, () => setMode({ repo: p.repo, mode: m }))} />
+        </Row>
+      ) : null}
+      {p.h.state !== "unset" ? (
+        <Row icon="FastForward" title="Non-blocking">
+          <NonBlockingControl
+            state={panel?.nonBlocking}
+            disabled={!!p.a.busy}
+            onToggle={(enabled) => void p.a.act(`non-blocking:${enabled ? "on" : "off"}`, () => setNonBlocking({ repo: p.repo, enabled }))}
+            onSaveWait={(wait) => void p.a.act(`non-blocking:wait:${wait}`, () => setNonBlocking({ repo: p.repo, wait }))}
+          />
         </Row>
       ) : null}
       {(panel?.supervisorDeadLetters ?? 0) > 0 ? <Row icon="TriangleAlert" title={`${panel?.supervisorDeadLetters} dead ${panel?.supervisorDeadLetters === 1 ? "letter" : "letters"}`} /> : null}

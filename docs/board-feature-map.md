@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-103 views, 306 sites.
+104 views, 309 sites.
 
 ## Board
 
@@ -470,6 +470,16 @@ Component `SupervisorModeSwitch` in `client/SupervisorMode.tsx`.
 | Name | Kind |
 |---|---|
 | Supervisor mode › Switch mode | control |
+
+## Non-blocking mode
+
+Component `NonBlockingControl` in `client/NonBlockingControl.tsx`.
+
+| Name | Kind |
+|---|---|
+| Non-blocking mode › Toggle | control |
+| Non-blocking mode › Wait threshold | control |
+| Non-blocking mode › Apply wait | control |
 
 ## Task brief
 

@@ -140,6 +140,10 @@ export const GROUPS = [
     controls: [["Close", "Close engine control"], ["Resume engine", "Resume engine", 2], ["Resume without restarting", "Resume without restarting stopped runs"]],
   },
   { view: "Supervisor mode", file: "SupervisorMode.tsx", component: "SupervisorModeSwitch", controls: [["Switch mode", "Supervisor mode "]] },
+  {
+    view: "Non-blocking mode", file: "NonBlockingControl.tsx", component: "NonBlockingControl",
+    controls: [["Toggle", "Toggle Non-blocking mode"], ["Wait threshold", "Non-blocking wait threshold"], ["Apply wait", "Apply non-blocking wait threshold"]],
+  },
   { view: "Task brief", file: "TaskBrief.tsx", component: "TaskBrief", sheets: [["Task brief", "{t?.title ?? \"Run\"}"]] },
   { view: "Task brief", file: "TaskBrief.tsx", component: "HandOff", controls: [["Hand off", "Hand off "]] },
   {
