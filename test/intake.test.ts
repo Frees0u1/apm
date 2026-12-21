@@ -1083,3 +1083,215 @@ test("marker recovery still records an existing issue without a second POST even
   assert.equal(s.intake.rows()[0].status, "filed");
   assert.equal(s.intake.rows()[0].number, 404);
 });
+
+test("observed type: create response without type reads back and records discrepancy instead of falling back to requested type", async () => {
+  let getIssueCalls = 0;
+  const s: ReturnType<typeof setup> = setup({
+    script: (a) => { a.entries = [say("t1", answer({ type: "Bug" }))]; },
+    gh: (args, input) => {
+      if (args.includes("POST")) {
+        const b = JSON.parse(input!);
+        const created = { number: 501, state: "open", title: b.title, body: b.body, html_url: "https://github.com/acme/widgets/issues/501", labels: [{ name: "Triage" }], type: null };
+        s.issues.set(501, created);
+        return JSON.stringify(created);
+      }
+      if (args[0] === "api" && args[1] === "repos/acme/widgets/issues/501") {
+        getIssueCalls++;
+        return JSON.stringify(s.issues.get(501));
+      }
+      return undefined;
+    },
+  });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  await s.intake.confirm(s.paseo, ID);
+  assert.equal(getIssueCalls, 1, "reads the issue back when create response omits type");
+  const row = s.intake.rows()[0];
+  assert.equal(row.status, "filed");
+  assert.equal(row.number, 501);
+  assert.equal(row.issueType, null, "never falls back to requested type");
+  assert.deepEqual(row.typeDiscrepancy, { requested: "Bug", observed: null });
+  const filedCard = s.agents.get(row.agentId!)!.appended.find((e) => e.data.verb === "filed");
+  assert.equal(filedCard?.data.type, null, "timeline filed card reports observed type only");
+});
+
+test("observed type: read-back returning expected type clears discrepancy; read-back failure preserves issue number and records discrepancy", async () => {
+  const s1: ReturnType<typeof setup> = setup({
+    script: (a) => { a.entries = [say("t1", answer({ type: "Feature" }))]; },
+    gh: (args, input) => {
+      if (args.includes("POST")) {
+        const b = JSON.parse(input!);
+        s1.issues.set(502, { number: 502, state: "open", title: b.title, body: b.body, html_url: "https://github.com/acme/widgets/issues/502", labels: [{ name: "Triage" }], type: { name: "Feature" } });
+        // Create response omits type, but read-back returns Feature.
+        return JSON.stringify({ number: 502, state: "open", title: b.title, html_url: "https://github.com/acme/widgets/issues/502", labels: [{ name: "Triage" }] });
+      }
+      return undefined;
+    },
+  });
+  await s1.intake.submit(s1.paseo, { repo: "acme/widgets", text: "feature", requestId: ID });
+  await s1.drain();
+  await s1.intake.confirm(s1.paseo, ID);
+  assert.equal(s1.intake.rows()[0].issueType, "Feature");
+  assert.equal(s1.intake.rows()[0].typeDiscrepancy, null);
+
+  // Read-back failure must not discard meta.filed or POST again.
+  const s2: ReturnType<typeof setup> = setup({
+    script: (a) => { a.entries = [say("t1", answer({ type: "Feature" }))]; },
+    gh: (args, input) => {
+      if (args.includes("POST")) {
+        const b = JSON.parse(input!);
+        return JSON.stringify({ number: 503, state: "open", title: b.title, html_url: "https://github.com/acme/widgets/issues/503", labels: [{ name: "Triage" }] });
+      }
+      if (args[0] === "api" && args[1] === "repos/acme/widgets/issues/503") throw new Error("HTTP 503");
+      return undefined;
+    },
+  });
+  await s2.intake.submit(s2.paseo, { repo: "acme/widgets", text: "feature", requestId: ID });
+  await s2.drain();
+  await s2.intake.confirm(s2.paseo, ID);
+  assert.equal(posts(s2.calls).length, 1);
+  assert.equal(s2.intake.rows()[0].status, "filed");
+  assert.equal(s2.intake.rows()[0].number, 503);
+  assert.equal(s2.intake.rows()[0].issueType, null);
+  assert.deepEqual(s2.intake.rows()[0].typeDiscrepancy, { requested: "Feature", observed: null });
+});
+
+test("observed type: successful Feature intake records observed type with no discrepancy and no extra read-back", async () => {
+  let getIssueCalls = 0;
+  const s: ReturnType<typeof setup> = setup({
+    script: (a) => { a.entries = [say("t1", answer({ type: "Feature" }))]; },
+    gh: (args) => {
+      if (args[0] === "api" && /^repos\/acme\/widgets\/issues\/\d+$/.test(args[1] ?? "") && !args.includes("PATCH")) getIssueCalls++;
+      return undefined;
+    },
+  });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "add feature", requestId: ID });
+  await s.drain();
+  await s.intake.confirm(s.paseo, ID);
+  assert.equal(getIssueCalls, 0);
+  const row = s.intake.rows()[0];
+  assert.equal(row.issueType, "Feature");
+  assert.equal(row.typeDiscrepancy, null);
+});
+
+test("observed type: marker recovery on retry with missing type preserves issue number, never POSTs twice, and records discrepancy", async () => {
+  let failedOnce = false;
+  const s: ReturnType<typeof setup> = setup({
+    script: (a) => { a.entries = [say("t1", answer({ type: "Feature" }))]; },
+    gh: (args, input) => {
+      if (!args.includes("POST") || failedOnce) return undefined;
+      failedOnce = true;
+      const b = JSON.parse(input!);
+      s.issues.set(504, { number: 504, state: "open", title: b.title, body: b.body, html_url: "https://github.com/acme/widgets/issues/504", labels: [{ name: "Triage" }], type: null });
+      throw new Error("HTTP 502: Bad Gateway");
+    },
+  });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  await assert.rejects(s.intake.confirm(s.paseo, ID), /502/);
+  assert.equal(posts(s.calls).length, 1);
+
+  await s.intake.retry(s.paseo, ID);
+  await s.drain();
+  assert.equal(posts(s.calls).length, 1, "no second POST on marker recovery");
+  const row = s.intake.rows()[0];
+  assert.equal(row.status, "filed");
+  assert.equal(row.number, 504);
+  assert.equal(row.issueType, null);
+  assert.deepEqual(row.typeDiscrepancy, { requested: "Feature", observed: null });
+});
+
+test("observed type: apply() update mismatch records observed type and discrepancy, and setType() PATCHes only that issue to recover", async () => {
+  let patchCalls: { path: string; body: Record<string, unknown> }[] = [];
+  let forcePatchType: string | null = "Bug";
+  const s: ReturnType<typeof setup> = setup({
+    script: (a) => { a.entries = [say("t1", answer({ type: "Bug" }))]; },
+    gh: (args, input) => {
+      if (args.includes("PATCH")) {
+        const body = JSON.parse(input!) as Record<string, unknown>;
+        patchCalls.push({ path: args[args.indexOf("PATCH") + 1], body });
+        const num = Number(args[args.indexOf("PATCH") + 1].split("/").pop());
+        const existing = s.issues.get(num)!;
+        const nextType = forcePatchType ? { name: forcePatchType } : null;
+        const updated = { ...existing, ...(body.title ? { title: String(body.title) } : {}), type: nextType };
+        s.issues.set(num, updated);
+        return JSON.stringify(updated);
+      }
+      return undefined;
+    },
+  });
+  await s.intake.submit(s.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s.drain();
+  await s.intake.confirm(s.paseo, ID);
+  const filed = s.intake.rows()[0];
+  const agent = s.agents.get(filed.agentId!)!;
+
+  // Follow-up change asks for Feature, but GitHub returns Bug.
+  agent.entries.push(say("t2", answer({ type: "Feature", action: "update", title: "Updated title" })));
+  await s.intake.onTurn(s.paseo, { agent: { id: agent.id, metadata: agent.metadata }, turnId: "t2", outcome: { kind: "completed" } });
+  const afterApply = s.intake.rows()[0];
+  assert.equal(afterApply.issueType, "Bug");
+  assert.deepEqual(afterApply.typeDiscrepancy, { requested: "Feature", observed: "Bug" });
+  const updatedCard = agent.appended.find((e) => e.data.verb === "updated");
+  assert.equal(updatedCard?.data.type, "Bug", "timeline updated card reports observed type, not requested");
+
+  // Set type PATCHes only that issue, never POSTs, and clears the discrepancy once GitHub returns Feature.
+  patchCalls = [];
+  forcePatchType = "Feature";
+  const postsBefore = posts(s.calls).length;
+  const res = await s.intake.setType(s.paseo, ID);
+  assert.equal(posts(s.calls).length, postsBefore, "setType never POSTs");
+  assert.equal(patchCalls.length, 1);
+  assert.equal(patchCalls[0].path, `repos/acme/widgets/issues/${filed.number}`);
+  assert.deepEqual(patchCalls[0].body, { type: "Feature" });
+  assert.deepEqual(res, { number: filed.number, issueType: "Feature", typeDiscrepancy: null });
+  assert.equal(s.intake.rows()[0].issueType, "Feature");
+  assert.equal(s.intake.rows()[0].typeDiscrepancy, null);
+});
+
+test("observed type: empty issueTypes sees no discrepancy, and syncSubmitted clears a resolved discrepancy", async () => {
+  const noTypesWf = workflowSchema.parse({ ...workflow, issueTypes: [] });
+  const s1: ReturnType<typeof setup> = setup({
+    workflow: () => noTypesWf,
+    script: (a) => { a.entries = [say("t1", answer({ type: null }))]; },
+    gh: (args, input) => {
+      if (args.includes("POST")) {
+        const b = JSON.parse(input!);
+        return JSON.stringify({ number: 505, state: "open", title: b.title, html_url: "https://github.com/acme/widgets/issues/505", labels: [{ name: "Triage" }] });
+      }
+      return undefined;
+    },
+  });
+  await s1.intake.submit(s1.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s1.drain();
+  await s1.intake.confirm(s1.paseo, ID);
+  assert.equal(s1.intake.rows()[0].issueType, null);
+  assert.equal(s1.intake.rows()[0].typeDiscrepancy, null);
+
+  // When fixed manually on GitHub, refresh() / syncSubmitted() clears the discrepancy.
+  let gqlType: { name: string } | null = null;
+  const s2: ReturnType<typeof setup> = setup({
+    script: (a) => { a.entries = [say("t1", answer({ type: "Feature" }))]; },
+    gh: (args, input) => {
+      if (args.includes("POST")) {
+        const b = JSON.parse(input!);
+        const created = { number: 506, state: "open", title: b.title, body: b.body, html_url: "https://github.com/acme/widgets/issues/506", labels: [{ name: "Triage" }], type: null };
+        s2.issues.set(506, created);
+        return JSON.stringify(created);
+      }
+      if (args.includes("graphql")) {
+        return JSON.stringify({ data: { repository: { i506: { number: 506, title: "Title", state: "OPEN", issueType: gqlType, labels: { nodes: [{ name: "Triage" }] } } } } });
+      }
+      return undefined;
+    },
+  });
+  await s2.intake.submit(s2.paseo, { repo: "acme/widgets", text: "x", requestId: ID });
+  await s2.drain();
+  await s2.intake.confirm(s2.paseo, ID);
+  assert.deepEqual(s2.intake.rows()[0].typeDiscrepancy, { requested: "Feature", observed: null });
+
+  gqlType = { name: "Feature" };
+  await s2.intake.refresh(s2.paseo);
+  assert.equal(s2.intake.rows()[0].issueType, "Feature");
+  assert.equal(s2.intake.rows()[0].typeDiscrepancy, null);
+});

@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   aboutView, acceptDesign, agentStats, docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
-  reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
+  reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, grantRevoke, inbox, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, lineEvents, mergeQueueGet, runGet, runHandoff, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
@@ -294,6 +294,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(undoRequest, ({ requestId }, { paseo }) => intake.undo(paseo, requestId));
   server.handle(reopenRequest, ({ requestId }, { paseo }) => intake.reopen(paseo, requestId));
+  server.handle(setRequestType, ({ requestId }, { paseo }) => intake.setType(paseo, requestId));
   server.handle(requestProviders, ({ provider }, { paseo }) => intake.providers(paseo, provider));
   server.handle(repoFormats, async () => {
     const { repos } = await readSettings();
