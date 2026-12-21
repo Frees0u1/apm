@@ -12,7 +12,7 @@ import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
-import { arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
+import { arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, shouldEnterReplay, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
 
@@ -139,7 +139,7 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   // is kept so a late response from a previous selection cannot move the replay position or replace the message;
   // a cached response still fetching, or a failed read, does not enter.
   const [enterKey, setEnterKey] = useState<string | null>(null);
-  if (enterKey !== null && enterKey === rangeKey && events.data && !events.isFetching && !events.error) {
+  if (shouldEnterReplay(enterKey, rangeKey, !!events.data, events.isFetching, !!events.error)) {
     setEnterKey(null);
     if (list.length) go(list[0].at);
   }

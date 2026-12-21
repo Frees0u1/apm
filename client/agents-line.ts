@@ -74,6 +74,12 @@ export function rangeQuery(key: string, now = Date.now()): RangeQuery | null {
   return { issue: n };
 }
 
+// Whether a pending range pick may enter the replay at its first event: only on the picked key's fresh,
+// successful events. A cached response still fetching, a failed read, or another key's data never enters.
+export function shouldEnterReplay(enterKey: string | null, rangeKey: string, hasData: boolean, isFetching: boolean, hasError: boolean): boolean {
+  return enterKey !== null && enterKey === rangeKey && hasData && !isFetching && !hasError;
+}
+
 // A range key the sheet can commit without any RPC: a preset, or one issue's life. Pure, so the tab can
 // decide during render whether the query runs; the `since` time is still computed when the query runs.
 export function validRangeKey(key: string): boolean {

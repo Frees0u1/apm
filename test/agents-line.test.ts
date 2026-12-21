@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, skipAt, stampAt, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
+import { lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type Stamp } from "../client/agents-line.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
@@ -358,6 +358,15 @@ test("rangeQuery names the apm.line.events input of a range key and never a NaN"
   assert.deepEqual(rangeQuery("month", now), { since: new Date(now - 30 * 24 * 60 * 60_000).toISOString() });
   assert.deepEqual(rangeQuery("issue:212", now), { issue: 212 });
   for (const bad of ["today", "merge:228", "merge:", "issue:", "issue:abc", "issue:0", "issue:-3", "issue:1.5", "issue:1e3", "issue:9007199254740993", "since", ""]) assert.equal(rangeQuery(bad, now), null, bad);
+});
+
+test("a pending pick enters only on its key's fresh, successful events", () => {
+  assert.equal(shouldEnterReplay("week", "week", true, false, false), true);
+  assert.equal(shouldEnterReplay(null, "week", true, false, false), false, "nothing pending");
+  assert.equal(shouldEnterReplay("day", "week", true, false, false), false, "another key's data");
+  assert.equal(shouldEnterReplay("day", "day", true, true, false), false, "cached data still fetching");
+  assert.equal(shouldEnterReplay("day", "day", false, false, false), false, "no data yet");
+  assert.equal(shouldEnterReplay("day", "day", true, false, true), false, "a failed read never enters");
 });
 
 test("validRangeKey gates the query without reading the clock", () => {
