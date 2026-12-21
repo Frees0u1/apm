@@ -9,7 +9,7 @@ import { markerOf } from "../shared/intake.mjs";
 import { CLI_COMMANDS, lintText } from "../workflow/lib/lint.mjs";
 import { PROVIDER_IDS } from "../workflow/lib/providers/index.mjs";
 import { parseConfig } from "../workflow/lib/config.mjs";
-import { checkRequest, fileRequest, formatCheck, formatFile } from "../workflow/lib/request.mjs";
+import { checkRequest, fileRequest, formatCheck, formatFile, verifyRequest } from "../workflow/lib/request.mjs";
 import * as skills from "../workflow/lib/skills.mjs";
 
 const SKILL_DIR = path.join(skills.SKILLS_SRC, "apm-request");
@@ -32,7 +32,8 @@ const DRAFTS = drafts();
 const EXAMPLES_MD = fs.readFileSync(path.join(SKILL_DIR, "references", "examples.md"), "utf8");
 
 // A fake gh over an in-memory repository. failCreate stores the issue and then throws, as a timeout does.
-function fakeRepo({ failCreate = false, dropType = false } = {}) {
+function fakeRepo({ failCreate = false, dropType = false, failReadback = false } = {}) {
+  let readbackFailed = !failReadback;
   const issues = [];
   const calls = [];
   const gh = (args, input) => {
@@ -46,6 +47,10 @@ function fakeRepo({ failCreate = false, dropType = false } = {}) {
       return JSON.stringify({ number: n, html_url: `https://github.com/${REPO}/issues/${n}` });
     }
     if (args[1] === "graphql") {
+      if (!readbackFailed) {
+        readbackFailed = true;
+        throw new Error("gh api failed (exit unknown): timeout");
+      }
       const n = Number(args.find((x) => x.startsWith("number=")).slice(7));
       const i = issues.find((x) => x.number === n);
       return JSON.stringify({ data: { repository: { issue: { number: i.number, url: i.html_url, title: i.title, state: "OPEN", body: i.body, issueType: i.type ? { name: i.type } : null, labels: { nodes: i.labels.map((name) => ({ name })) }, milestone: null, parent: null, projectItems: { nodes: [] } } } } });
@@ -143,6 +148,24 @@ test("example uncertain-write: the retry with the printed request id finds the i
   assert.equal(repo.writes(), 1);
   assert.equal(repo.issues.length, 1);
   assert.match(formatFile(second), /found by marker/);
+});
+
+test("a failed readback prints a retry line with a request verify command, and that command reads the issue back", () => {
+  const repo = fakeRepo({ failReadback: true });
+  const draft = DRAFTS.feature;
+  const r = fileRequest(draft, { gh: repo.gh, config, repo: REPO, requestId: "example-readback" });
+  assert.equal(r.ok, false);
+  assert.equal(r.stage, "readback");
+  assert.equal(r.created, true);
+  assert.equal(repo.issues.length, 1);
+  const out = formatFile(r);
+  assert.match(out, /^#100: created \(request id example-readback\)/);
+  assert.match(out, /error: readback failed:/);
+  assert.match(out, /retry: apm-flow request verify 100 --type Feature --state Triage --priority Priority:P2$/m);
+  // The printed command is a read: run it through verifyRequest with the same values. It finds the issue and no difference.
+  const v = verifyRequest(100, { type: "Feature", state: "Triage", priority: "Priority:P2" }, { gh: repo.gh, config, repo: REPO });
+  assert.equal(v.ok, true);
+  assert.equal(repo.writes(), 1);
 });
 
 test("skill passes the skill linter", () => {
