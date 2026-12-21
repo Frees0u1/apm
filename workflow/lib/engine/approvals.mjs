@@ -124,15 +124,33 @@ export function recordApprovals(engine, snap, { now = engine.now() } = {}) {
     // approval event at approve time; skip its GitHub review here.
     const mine = approved.filter((a) => a.pr === pr.number && a.head === head);
     const approval = approvalOf(pr, config);
+    // One human rejection per head: the newest of a CHANGES_REQUESTED review
+    // on the head and a /reject command after the head was seen. The newest
+    // signal wins: a /reject after an approval records the rejection, while
+    // a plain comment after an approval records nothing (it is no pick).
+    const change = pr.complete === false ? null : rejectionOf(pr, config);
+    const reject = pr.complete === false ? null : rejectCommandOf(pr, config);
+    const pick = [change && { ...change, reason: "changes-requested", source: change.id ? `review:${change.id}` : `changes:${change.by}:${change.at}` }, reject && { ...reject, reason: "reject", source: `reject:${reject.by}:${reject.at}` }]
+      .filter(Boolean)
+      .sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+    if (pick && (!approval || pick.at > approval.at)) {
+      const wrote = recordApprovalOnce(
+        state,
+        { pr: pr.number, issue, head, by: pick.by, actor: "human", decision: "rejected", reason: pick.reason, source: pick.source, decidedAt: pick.at },
+        now,
+      );
+      if (wrote) out.push(wrote);
+      continue;
+    }
     if (approval) {
       const opts = signalOpts(config);
-      const command = (config.approveCommand || "/approve").toLowerCase();
+      const approveText = (config.approveCommand || "/approve").toLowerCase();
       const review = (pr.reviewItems || [])
         .filter((r) => r.approved && r.commit === head && String(r.login ?? "").toLowerCase() === String(approval.by ?? "").toLowerCase() && isSignalItem(r, opts))
         .sort(byAt)
         .at(-1);
       const said = (pr.comments || [])
-        .filter((c) => String(c.body || "").trim().toLowerCase() === command && String(c.login ?? "").toLowerCase() === String(approval.by ?? "").toLowerCase() && isSignalItem(c, opts))
+        .filter((c) => String(c.body || "").trim().toLowerCase() === approveText && String(c.login ?? "").toLowerCase() === String(approval.by ?? "").toLowerCase() && isSignalItem(c, opts))
         .sort(byAt)
         .at(-1);
       if (!review && !said) continue;
@@ -147,22 +165,6 @@ export function recordApprovals(engine, snap, { now = engine.now() } = {}) {
         );
         if (wrote) out.push(wrote);
       }
-    }
-    // One human rejection per head: the newest of a CHANGES_REQUESTED review
-    // on the head and a /reject command after the head was seen.
-    if (pr.complete === false) continue;
-    const change = rejectionOf(pr, config);
-    const command = rejectCommandOf(pr, config);
-    const pick = [change && { ...change, reason: "changes-requested", source: change.id ? `review:${change.id}` : `changes:${change.by}:${change.at}` }, command && { ...command, reason: "reject", source: `reject:${command.by}:${command.at}` }]
-      .filter(Boolean)
-      .sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
-    if (pick && !approval) {
-      const wrote = recordApprovalOnce(
-        state,
-        { pr: pr.number, issue, head, by: pick.by, actor: "human", decision: "rejected", reason: pick.reason, source: pick.source, decidedAt: pick.at },
-        now,
-      );
-      if (wrote) out.push(wrote);
     }
   }
   return out;

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { lineAt, lineEvents } from "../workflow/lib/engine/history.mjs";
+import { lineAt, lineBrief, lineEvents } from "../workflow/lib/engine/history.mjs";
 import { recordApprovals, rejectionOf, verifierLoopApproval } from "../workflow/lib/engine/approvals.mjs";
 import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { normalizePr } from "../workflow/lib/engine/snapshot.mjs";
@@ -117,6 +117,29 @@ test("a plain comment after approval, a non-maintainer, a bot and an agent item 
   assert.equal(recordApprovals(engineOf(s, min(10)), snapReject, { now: min(10) }).length, 0, "a non-maintainer /reject records nothing");
 });
 
+test("a /reject after an approval records the rejection; an approval after a rejection records the approval", () => {
+  const state = memoryState();
+  const engine = engineOf(state, min(10));
+  const snap = snapOf([
+    pr({
+      reviewItems: [review({ approved: true, at: iso(min(5)) })],
+      comments: [comment({ body: "/reject", at: iso(min(6)) })],
+    }),
+  ]);
+  assert.equal(recordApprovals(engine, snap, { now: min(10) }).length, 1);
+  assert.equal(state.events.read({ kind: "approval" })[0].decision, "rejected");
+  assert.equal(recordApprovals(engine, snap, { now: min(11) }).length, 0, "a later tick records no duplicate");
+
+  const state2 = memoryState();
+  const snap2 = snapOf([
+    pr({
+      reviewItems: [review({ changes: true, at: iso(min(5)) }), review({ approved: true, at: iso(min(6)) })],
+    }),
+  ]);
+  assert.equal(recordApprovals(engineOf(state2, min(10)), snap2, { now: min(10) }).length, 1);
+  assert.equal(state2.events.read({ kind: "approval" })[0].decision, "approved");
+});
+
 test("a partial snapshot records no rejection it cannot see in full", () => {
   const state = memoryState();
   const snap = snapOf([pr({ complete: false, reviewItems: [review({ changes: true })] })]);
@@ -209,6 +232,29 @@ test("lineAt: supervisor approval and human rejection read with their actors; a 
   const cleared = lineAt(state2, iso(min(60))).crates.find((c) => c.issue === 7);
   assert.equal(cleared.approval.state, "Awaiting approval");
   assert.equal(cleared.approval.head, HEAD2);
+});
+
+test("lineAt: a verifier pass with no head shows Awaiting approval, never a stale decision", () => {
+  const state = memoryState();
+  walk(state, { run: "p1", role: "planner", from: 0, result: { status: "planned" } });
+  walk(state, { run: "i1", role: "implementer", from: 10, result: { status: "awaiting-approval", head: HEAD } });
+  walk(state, { run: "v1", role: "verifier", from: 20, result: { status: "pass", head: HEAD } });
+  state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:1", decidedAt: iso(min(25)) }, min(26));
+  walk(state, { run: "i2", role: "implementer", from: 40, result: { status: "awaiting-approval", head: HEAD2 } });
+  walk(state, { run: "v2", role: "verifier", from: 50, result: { status: "pass" } });
+  const crate = lineAt(state, iso(min(60))).crates.find((c) => c.issue === 7);
+  assert.equal(crate.station, "merge");
+  assert.deepEqual(crate.approval, { state: "Awaiting approval", by: null, actor: null, pr: 30, head: null, at: crate.approval.at });
+});
+
+test("lineBrief lists approval entries with the actor and the outcome", () => {
+  const state = historyWithPass();
+  state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "supervisor", decision: "rejected", reason: "verifier-loop-rework", id: "verifier-loop:d-1:rework", decidedAt: iso(min(26)) }, min(27));
+  const brief = lineBrief(state, { issue: 7 });
+  const found = brief.entries.filter((e) => e.kind === "approval");
+  assert.equal(found.length, 1);
+  assert.equal(found[0].role, "supervisor");
+  assert.equal(found[0].outcome, "rejected");
 });
 
 test("lineEvents lists the dated approval events; a rework starts a new round that clears the decision", () => {

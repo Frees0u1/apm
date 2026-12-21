@@ -449,7 +449,7 @@ export function lineBrief(state, { issue } = {}) {
     else if (e.kind === "approval" && (e.issue === issue || issueOfPr.get(e.pr) === issue)) {
       const actor = e.role === "supervisor" ? "supervisor" : "human";
       const word = e.decision === "rejected" ? "rejected" : "approved";
-      push(at, { kind: "approval", pr: e.pr ?? null, by: e.by ?? null, head: e.head ?? null, text: `${actor} ${word} PR ${e.pr}` });
+      push(at, { kind: "approval", pr: e.pr ?? null, by: e.by ?? null, head: e.head ?? null, role: actor, outcome: e.decision ?? null, text: `${actor} ${word} PR ${e.pr}` });
       if (e.decision === "approved") mark.push({ at, kind: e.kind });
     }
     else if (e.kind === "supervisor.escalate" && (e.ref?.issue === issue || (e.ref?.pr && issueOfPr.get(e.ref.pr) === issue))) push(at, { kind: "supervisor.escalate", pr: e.ref?.pr ?? null, text: `supervisor escalated ${e.eventKind ?? "an event"}${e.reason ? ` (${e.reason})` : ""}` });
@@ -605,11 +605,12 @@ export function lineAt(state, t) {
     const verifiers = mine
       .filter((f) => f.run.role === "verifier" && f.reported !== null && f.reported <= at && f.outcome === "done")
       .sort((a, b) => a.reported - b.reported);
-    const head = verifiers.at(-1)?.run?.result?.head
-      ?? full.filter((e) => e.kind === "approval" && ms(e.at) <= at && (e.issue === issue || issueOfPr.get(e.pr) === issue) && e.pr === pass.pr).sort((a, b) => ms(a.at) - ms(b.at)).at(-1)?.head
-      ?? null;
-    const decisions = full
-      .filter((e) => e.kind === "approval" && ms(e.at) <= at && (e.issue === issue || issueOfPr.get(e.pr) === issue) && e.pr === pass.pr && (head === null || e.head === head))
+    // The head is the newest verified head; when it is unknown, no decision
+    // matches. An old approval never carries into a round its head does not
+    // name, so the crate awaits approval instead of showing a stale outcome.
+    const head = verifiers.at(-1)?.run?.result?.head ?? null;
+    const decisions = head === null ? [] : full
+      .filter((e) => e.kind === "approval" && ms(e.at) <= at && (e.issue === issue || issueOfPr.get(e.pr) === issue) && e.pr === pass.pr && e.head === head)
       .sort((a, b) => ms(a.at) - ms(b.at));
     const last = decisions.at(-1);
     if (!last) return { state: "Awaiting approval", by: null, actor: null, pr: pass.pr, head, at: iso(pass.at) };
