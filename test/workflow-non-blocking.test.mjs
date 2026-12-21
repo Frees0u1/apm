@@ -156,7 +156,10 @@ test("nonBlockingStep suspends standby implementer binding with open decision ca
 test("answerPermission resumes immediately when a slot is free, or queues pendingResume when full without brokerRequests bypass", async () => {
   const dir = tmpDir();
   const state = filesState(dir);
-  const config = makeConfig({ dispatch: { capacity: { implementer: 1 }, nonBlocking: { enabled: true, waitMinutes: 15 } } });
+  const config = makeConfig({
+    dispatch: { capacity: { implementer: 1 }, nonBlocking: { enabled: true, waitMinutes: 15 } },
+    permissions: { rules: { implementer: [{ match: "command my-custom-tool*", decision: "allow" }] }, readable: [], policies: {} },
+  });
   const t0 = 1_700_000_000_000;
 
   // Run 1 waiting on permission and suspended
@@ -211,15 +214,61 @@ test("answerPermission resumes immediately when a slot is free, or queues pendin
   assert.equal(delivered.length, 0);
 
   // Run 2 finishes -> slot opens -> nonBlockingStep delivers pendingResume and clears userWaitSuspended
+  // Advance clock by >waitMinutes so a stale re-suspend bug in Pass 2a would trigger if not guarded
   transition(state, "run-2", "cancelled", {}, t0 + 23 * 60_000);
-  const stepFree = await nonBlockingStep({ ...engine, now: () => t0 + 24 * 60_000 });
+  const stepFree = await nonBlockingStep({ ...engine, now: () => t0 + 45 * 60_000 });
   assert.deepEqual(stepFree.resumedRuns, ["run-1"]);
+  assert.deepEqual(stepFree.suspendedRuns, []);
   assert.equal(delivered.length, 1);
   assert.equal(delivered[0].reqId, "req-1");
   assert.deepEqual(delivered[0].response, { behavior: "allow" });
   const rResumed = readRun(state, "run-1");
   assert.equal(rResumed.userWaitSuspended, null);
   assert.equal(rResumed.permissions["req-1"], "approve");
+  assert.equal(holdsSlot(rResumed), true);
+});
+
+test("brokerRequests queues pendingResume instead of delivering directly when a suspended run matches a new grant while capacity is full", async () => {
+  const dir = tmpDir();
+  const state = filesState(dir);
+  const config = makeConfig({
+    dispatch: { capacity: { implementer: 1 }, nonBlocking: { enabled: true, waitMinutes: 15 } },
+    permissions: { rules: { implementer: [{ match: "command my-custom-tool*", decision: "allow" }] }, readable: [], policies: {} },
+  });
+  const t0 = 1_700_000_000_000;
+
+  // Run 1 waiting on permission and suspended (pendingResume is null)
+  makePermissionWaitingRun(state, { run: "run-1", issue: 10, askAt: t0, reqId: "req-1", now: t0 });
+  await nonBlockingStep({ state, config, now: () => t0 + 20 * 60_000 });
+  assert.ok(readRun(state, "run-1").userWaitSuspended);
+
+  // Run 2 holds the only implementer slot
+  createRun(state, { ...newRun({ role: "implementer", phase: "implement", ref: { issue: 11, pr: null }, provider: "claude", model: "sonnet" }, t0 + 21 * 60_000), run: "run-2" }, t0 + 21 * 60_000);
+  transition(state, "run-2", "starting", {}, t0 + 21 * 60_000);
+  updateRun(state, "run-2", { backend: { kind: "paseo", agentId: "agent-2" } }, t0 + 21 * 60_000);
+  transition(state, "run-2", "running", {}, t0 + 21 * 60_000);
+
+  const delivered = [];
+  const backend = {
+    async respondToPermission(handle, reqId, response) {
+      delivered.push({ agentId: handle.agentId, reqId, response });
+    },
+  };
+  // A matching grant was added externally (e.g. from another run or CLI)
+  const store = {
+    grants: () => [{ id: "g-ext", role: "implementer", pattern: "command my-custom-tool*", by: "maintainer", at: new Date(t0 + 22 * 60_000).toISOString() }],
+    runtime: () => [],
+  };
+  const engine = { dir, state, config, store, backend, backends: { paseo: backend }, now: () => t0 + 22 * 60_000 };
+
+  const left = await brokerRequests(engine, readRun(state, "run-1"), {
+    requests: [{ id: "req-1", name: "Bash", input: { command: "my-custom-tool --run" } }],
+  }, backend);
+  assert.equal(left, 1);
+  assert.equal(delivered.length, 0);
+  const rQueued = readRun(state, "run-1");
+  assert.equal(rQueued.permissions["req-1"], "queued");
+  assert.equal(rQueued.userWaitSuspended?.pendingResume?.requestId, "req-1");
 });
 
 test("panelState and livePanelState expose nonBlocking state and per-run userWaitSuspended", async () => {

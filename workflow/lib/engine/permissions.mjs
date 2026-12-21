@@ -306,6 +306,28 @@ export async function brokerRequests(engine, r, agent, backend) {
       // Decided again every tick: a grant added since, or a newer broker, may settle it without the maintainer.
       const again = decideFor(engine, r, q, { worktree: r.cwd ?? null, repo: engine.config?.root ?? null });
       if (again.response) {
+        if (curRun.userWaitSuspended && !hasFreeRoleSlot(listRuns(engineState(engine)), r.role, engine.config)) {
+          updateRun(engineState(engine), r.run, (cur) => {
+            const { [q.id]: _a, ...asks } = cur.asks || {};
+            return {
+              permissions: { ...(cur.permissions || {}), [q.id]: "queued" },
+              asks,
+              userWaitSuspended: {
+                ...(cur.userWaitSuspended || {}),
+                pendingResume: {
+                  requestId: q.id,
+                  answer: again.decision === "deny" ? "deny" : "once",
+                  decision: again.decision,
+                  response: again.response,
+                  by: "broker",
+                  at: new Date(engine.now()).toISOString(),
+                },
+              },
+            };
+          }, engine.now());
+          left++;
+          continue;
+        }
         try {
           await backend.respondToPermission(r.backend, q.id, again.response);
           decided[q.id] = again.decision;

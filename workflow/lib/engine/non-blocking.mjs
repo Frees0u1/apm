@@ -170,10 +170,12 @@ export async function nonBlockingStep(engine) {
   if (!nb.enabled) return out;
 
   const thresholdMs = nb.waitMinutes * 60_000;
+  const resumedSet = new Set(out.resumedRuns);
+  runs = listRuns(st);
 
   // Pass 2a: suspend runs waiting on permission/question past thresholdMs.
   for (const r of runs) {
-    if (r.userWaitSuspended) continue;
+    if (r.userWaitSuspended || resumedSet.has(r.run)) continue;
     if (r.state !== "waiting" || !isPermissionWaiting(r)) continue;
     const sinceMs = runWaitStartMs(r, now);
     if (now - sinceMs < thresholdMs) continue;
