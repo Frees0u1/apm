@@ -33,6 +33,7 @@ import { confineWorktree } from "./confine.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
+import { nonBlockingStep } from "./non-blocking.mjs";
 export { publish, PUBLISH_SIGNAL_AFTER };
 import { answeredDecisions } from "./decisions.mjs";
 import { openRuleGapDecisions } from "./rule-gaps.mjs";
@@ -401,7 +402,7 @@ export async function tick(engine) {
   if (!got.ok) return { skipped: "lease", holder: got.holder, errors: [] };
   try {
     // The steps read the run records once, into the per-tick cache (state/common.mjs, runs.withCache).
-    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await engineState(engine).runs.withCache(() => tickOnce(engine));
+    return await quiescedTick(engineState(engine), engine.now(), () => brokerPass(engine)) ?? await engineState(engine).runs.withCache(() => tickOnce(engine), { now: engine.now });
   } finally {
     releaseLease(engineState(engine), got.lease);
   }
@@ -536,6 +537,9 @@ async function tickOnce(engine) {
   const answered = rateLimited ? [] : await step("asks", () => askStep(engine, snap), []);
   // A run waiting 2 hours for quota while another provider has quota: one card, and the maintainer's answer (quota-waits.mjs).
   result.quotaWaits = await step("quota-waits", () => quotaWaitStep(engine, snap), []);
+  // Non-blocking mode: clear/resume answered user-wait suspensions and suspend runs/bindings waiting past waitMinutes
+  // before fill() so freed slots are available for the next Ready issue.
+  result.nonBlocking = await step("non-blocking", () => nonBlockingStep(engine, snap), { suspendedRuns: [], suspendedBindings: [], resumedRuns: [], clearedRuns: [], clearedBindings: [] });
   // Maintainer signals: revise on feedback, resume a Blocked issue.
   const signalled = await step("maintainer-signals", () => maintainerJobs(engine, snap, listRuns(engineState(engine))), []);
   result.signalJobs = signalled.map((j) => ({ role: j.role, phase: j.phase ?? null, issue: j.issue ?? null, pr: j.pr ?? null }));

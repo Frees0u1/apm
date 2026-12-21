@@ -14,7 +14,7 @@ import { ACTIVE_STATES, OWNING_STATES, TERMINAL_STATES } from "../runs.mjs";
 import { SIGNAL_KINDS, validKey } from "../signals.mjs";
 import { fileKey } from "../store.mjs";
 
-export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "engine.lease", "drops", "works", "watch", "narrative", "supervisor-outbox", "usage", "usage-history", "quota-rejections", "preflight", "seen", "hand-blocked-seen", "stage-seen", "cleanup", "merge-lock", "merge-queue", "dispatch-order", "card-facts", "version", "repo-base", "decision-seq", "retention", "supervisor", "quiesce", "host-health", "engine-quota-pause"];
+export const SINGLE = ["stalls", "merges", "queue", "snapshot", "health", "engine.lease", "drops", "works", "watch", "narrative", "supervisor-outbox", "usage", "usage-history", "quota-rejections", "preflight", "seen", "hand-blocked-seen", "stage-seen", "cleanup", "merge-lock", "merge-queue", "dispatch-order", "card-facts", "version", "repo-base", "decision-seq", "retention", "supervisor", "quiesce", "host-health", "engine-quota-pause", "non-blocking"];
 // The real directories the engine keeps files in (checkouts are git worktrees, agent projects are Paseo project roots).
 export const PLACES = ["checkouts", "projects/agents"];
 export const KEYED = ["implementers", "reviews"];
@@ -31,10 +31,16 @@ const matchRun = (r, f) => (f.state ? r.state === f.state : true)
   && (f.issue ? r.ref?.issue === f.issue : true)
   && (f.pr ? r.ref?.pr === f.pr : true)
   && (f.active ? ACTIVE_STATES.includes(r.state) : true);
-// A run is in the files backend's runs/active.json index while it is live or not yet routed (that covers every run that
-// attentionRuns lists); every other run is found by the UTC day of `times.admitted`.
+// A run is in the files backend's runs/active.json index while it is live, not yet routed, carrying an active wait, or
+// pending historical quota reconciliation; every other run is found by the UTC day of `times.admitted`.
 export const RECENT_DAYS = 2;
-export const indexed = (r) => !TERMINAL_STATES.includes(r.state) || !r.routed;
+const pendingQuotaCheck = (r) =>
+  (["no_report", "failed"].includes(r.state) || (["reported", "published"].includes(r.state) && r.result?.status === "failed"))
+  && !r.quotaReconciledAt
+  && (r.quotaChecks ?? 0) < 2
+  && !r.goneAt
+  && Boolean(r.backend?.agentId);
+export const indexed = (r) => !TERMINAL_STATES.includes(r.state) || !r.routed || Boolean(r.wait) || pendingQuotaCheck(r);
 export const runDay = (r) => {
   const t = Date.parse(r?.times?.admitted ?? "");
   return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
@@ -114,12 +120,21 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     }
   };
   const guard = (space, key, fn) => lock(lockName(space, key), fn);
-  // The per-tick run cache (runs.withCache): while a scope is open, every run list reads one Map of all records, loaded at
-  // the first read; this state's own writes update it. A write by another process is not seen until the scope ends.
+  // The per-tick run cache (runs.withCache): while a scope is open, every run list reads one Map of the live/indexed
+  // records and the day folders in the 2-UTC-day recent window (never runs/archive/), loaded at the first read; this
+  // state's own writes update it. A write by another process is not seen until the scope ends.
   let cache = null;
   let scopes = 0;
+  let scopeNow = null;
+  const recentMs = () => (scopeNow ? scopeNow() : now()) - (RECENT_DAYS - 1) * 86_400_000;
+  const loadRecent = () => {
+    const ms = recentMs();
+    if (p.runsFrom) return p.runsFrom(ms, { archives: false });
+    const first = new Date(ms).toISOString().slice(0, 10);
+    return p.all("runs").filter((r) => indexed(r) || (runDay(r) ?? "") >= first);
+  };
   const cached = () => {
-    if (!cache) cache = new Map(p.all("runs").filter((r) => r?.run).map((r) => [r.run, r]));
+    if (!cache) cache = new Map(loadRecent().filter((r) => r?.run).map((r) => [r.run, r]));
     return [...cache.values()];
   };
   const wrote = (id, record) => {
@@ -127,8 +142,8 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     if (record) cache.set(id, clone(record));
     else cache.delete(id);
   };
-  const runsFrom = (since) => {
-    if (scopes) {
+  const runsFrom = (since, uncached = false) => {
+    if (scopes && !uncached) {
       const all = cached();
       if (since == null) return all;
       const first = new Date(toMs(since)).toISOString().slice(0, 10);
@@ -164,11 +179,15 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
       return next;
     }),
     // Runs fn (sync or async) with the per-tick run cache open; the cache goes when fn settles. A nested call joins the outer scope.
-    withCache: (fn) => {
+    withCache: (fn, { now: at = null } = {}) => {
+      if (!scopes && typeof at === "function") scopeNow = at;
       scopes += 1;
       const done = () => {
         scopes -= 1;
-        if (!scopes) cache = null;
+        if (!scopes) {
+          cache = null;
+          scopeNow = null;
+        }
       };
       let out;
       try {
@@ -183,8 +202,9 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
       }
       return out.finally(done);
     },
-    // filter.since (ms or ISO) narrows where to look: the index plus the day folders from its UTC day on; without it, every run.
-    list: ({ since = null, ...filter } = {}) => runsFrom(since).filter((r) => r.v === 2 && r.run && matchRun(r, filter)).sort(byAdmitted).map(clone),
+    // filter.since (ms or ISO) narrows where to look: the index plus the day folders from its UTC day on; without it,
+    // every run outside withCache (or the live and recent set inside withCache, unless uncached: true is passed).
+    list: ({ since = null, uncached = false, ...filter } = {}) => runsFrom(since, uncached).filter((r) => r.v === 2 && r.run && matchRun(r, filter)).sort(byAdmitted).map(clone),
     live: () => (scopes ? cached() : p.live ? p.live() : p.all("runs")).filter((r) => r.v === 2 && r.run && OWNING_STATES.includes(r.state)).sort(byAdmitted).map(clone),
     // The indexed records only (the index, no day folder is opened): live runs and runs that are not yet routed (every
     // run `attentionRuns` selects). Without a `live` primitive the backend lists every run and the index filter applies.

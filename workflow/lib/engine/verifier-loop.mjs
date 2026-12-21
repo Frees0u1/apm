@@ -90,7 +90,7 @@ export function verifierFailJob(engine, run, res, now = engine.now()) {
     text: `The verifier failed head ${res.head ? res.head.slice(0, 12) : "(unknown)"}: ${res.summary}. Fix every blocking item and nit in its report on the PR.`,
   };
   const tolerated = engine.config?.verifier?.failsTolerated ?? DEFAULT_FAILS_TOLERATED;
-  const fails = failStreak(listRuns(engineState(engine), { role: "verifier" }), pr, reworkedAt(engineState(engine), pr));
+  const fails = failStreak(listRuns(engineState(engine), { role: "verifier", uncached: true }), pr, reworkedAt(engineState(engine), pr));
   if (fails.length <= tolerated) return job;
   openCard(engine, run, fails, res, job, now);
   return null;
