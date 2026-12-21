@@ -39,7 +39,9 @@ const briefRun = (run: string, role: string, at: number, over: object) => ({
 const brief = {
   issue: 219, truncated: false, range, durations: { rounds: [], maintainerWait: { totalMs: 0, spans: [] } },
   entries: [briefRun("run-p219", "planner", NOW - 90 * 60_000, { provider: "claude", model: "opus", status: "planned", ended: iso(NOW - 80 * 60_000) }),
-    briefRun("run-i219", "implementer", NOW - 60 * 60_000, { sinceMs: 30 * 60_000, pr: 241 })],
+    briefRun("run-i219", "implementer", NOW - 60 * 60_000, { sinceMs: 30 * 60_000, pr: 241 }),
+    // The plan for PR 241 names no reviewer: the Review station is skipped, with the plan's reason.
+    { kind: "review.skip", at: iso(NOW - 13 * 60_000), sinceMs: 47 * 60_000, round: 1, issue: 219, pr: 241, text: "Review skipped: implementer self-review is enough" }],
 };
 const invoke = async (method: string, input: { at: string }) => {
   if (method === "apm.line.brief") return brief;

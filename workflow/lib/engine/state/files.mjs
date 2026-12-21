@@ -272,16 +272,33 @@ function pruneLogs(dir, ms) {
 // an unmigrated run record is read where it lies). Refuses a directory of a newer layout like every other reader.
 export function readOnlyState(dir) {
   assertStateVersion(dir, { maxVersion: STATE_VERSION });
+  // The retained review record of one PR ({ planned, why }), or null when it is missing or unreadable. The fold reads it
+  // only for a `review.planned` event without its own reason, so a lookup is cached for the life of this source.
+  const reviews = new Map();
+  const reviewOf = (pr) => {
+    if (!reviews.has(pr)) {
+      let rec = null;
+      try {
+        const raw = readJson(path.join(dir, KEYED_FILES.reviews.dir, KEYED_FILES.reviews.file(pr)), null);
+        rec = raw?.v === 1 && Number.isSafeInteger(raw.planned) && typeof raw.why === "string" ? { planned: raw.planned, why: raw.why } : null;
+      } catch {
+        rec = null; // an unreadable record is unknown, not a failure
+      }
+      reviews.set(pr, rec);
+    }
+    return reviews.get(pr);
+  };
   // A valid projection that both source inventories confirm serves the request; otherwise the source fold does. `projection`
   // says which one (tests read it). Neither path writes.
   const projected = activitySource(dir);
-  if (projected) return { ...projected, snapshot: () => readJson(path.join(dir, SINGLE_FILES.snapshot), null), projection: true };
+  if (projected) return { ...projected, snapshot: () => readJson(path.join(dir, SINGLE_FILES.snapshot), null), reviewOf, projection: true };
   const runs = runsStore(dir);
   return {
     projection: false,
     events: (filter = {}) => readEvents(dir, filter, { migrate: false }),
     runs: () => runs.peek().filter((r) => r.v === 2 && r.run),
     snapshot: () => readJson(path.join(dir, SINGLE_FILES.snapshot), null),
+    reviewOf,
     range: () => {
       const days = [...eventDayFiles(dir).map((n) => n.slice(0, 10)), ...runs.peek().map(runDay)].filter((d) => DAY.test(d ?? "")).sort();
       return { from: days[0] ?? null, to: new Date().toISOString().slice(0, 10) };

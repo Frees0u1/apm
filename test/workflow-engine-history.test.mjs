@@ -63,7 +63,7 @@ test("lineAt: a verifier fail followed by a new implementer run is a verify to i
 test("lineAt: the trail holds only the stamps at or before t; before the work it is empty", () => {
   const state = history();
   assert.deepEqual(stationsOf(lineAt(state, iso(min(17))), 7).trail.map((s) => s.station), ["plan", "implement"]);
-  assert.equal(stationsOf(lineAt(state, iso(min(17))), 7).station, "verify");
+  assert.equal(stationsOf(lineAt(state, iso(min(17))), 7).station, "review");
   assert.equal(stationsOf(lineAt(state, iso(min(-5))), 7), undefined);
 });
 

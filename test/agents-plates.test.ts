@@ -31,9 +31,9 @@ const pause = (over: object = {}) => ({ id: "p1", kind: "pause", at: at(-10), by
 
 test("plates: one per station, idle when nothing happens, slots from capacity", () => {
   const all = plates(snap(), NOW);
-  assert.deepEqual(all.map((p) => p.station), ["plan", "implement", "verify", "review", "merge"]);
+  assert.deepEqual(all.map((p) => p.station), ["plan", "implement", "review", "verify", "merge"]);
   assert.deepEqual(all.map((p) => p.word), ["Idle", "Idle", "Idle", "Idle", "Idle"]);
-  assert.deepEqual(all.map((p) => p.slots), ["1 of 2", "2 of 3", "0 of 2", "2 of 2", null]);
+  assert.deepEqual(all.map((p) => p.slots), ["1 of 2", "2 of 3", "2 of 2", "0 of 2", null]);
   assert.ok(all.every((p) => p.tone === "muted"));
 });
 
@@ -74,7 +74,7 @@ test("plates: a quota refusal on a queued job is a Quota wait", () => {
 
 test("plates: a no-new-work pause shows at Plan only", () => {
   const s = snap({ status: status({ pauses: [pause({ noNew: true })] }), runs: [run("verifier", "running")], inbox: queue(entry({ stage: "next" })) });
-  assert.deepEqual(plates(s, NOW).map((p) => p.word), ["Paused", "Idle", "Running", "Idle", "Next: PR 240"]);
+  assert.deepEqual(plates(s, NOW).map((p) => p.word), ["Paused", "Idle", "Idle", "Running", "Next: PR 240"]);
   // A hard or draining pause (no noNew) stops every station.
   assert.ok(plates(snap({ status: status({ pauses: [pause({ hard: true })] }) }), NOW).every((p) => p.word === "Paused"));
 });
@@ -104,7 +104,7 @@ test("plates: precedence", () => {
   assert.deepEqual(plates(s, NOW).map((p) => p.word), ["Paused", "Paused", "Paused", "Paused", "Paused"]);
   // A role pause stops only its station.
   const role = plates(snap({ status: status({ pauses: [pause({ role: "verifier" })] }) }), NOW).map((p) => p.word);
-  assert.deepEqual(role, ["Idle", "Idle", "Paused", "Idle", "Idle"]);
+  assert.deepEqual(role, ["Idle", "Idle", "Idle", "Paused", "Idle"]);
   // Expired, provider and quota pauses are no station pause.
   const none = status({ pauses: [pause({ expired: true }), pause({ provider: "claude" }), pause({ by: "engine", reason: "quota: claude 5h 92%" }), pause({ until: at(-5) })] });
   assert.equal(word(snap({ status: none }), "plan").word, "Idle");
