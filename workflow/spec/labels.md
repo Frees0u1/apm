@@ -86,6 +86,8 @@ gh api -X PATCH repos/{owner}/{repo}/issues/<n> -f type=Task
 
 The issue forms installed by `apm-flow init` preset the type for human-filed issues.
 
+`apm-flow labels check` shares one helper with the Backlog diagnostics (`typeProblem` in [`workflow/lib/protocol.mjs`](../lib/protocol.mjs)). A missing type reads `issue type missing`. A type outside `issueTypes` names that type. A read without type data reads `issue type unavailable`, not `missing`. `Backlog` uses the same three reasons with the same words, plus the remedy `set one of <types>`.
+
 ## Renames
 
 Add `aliases: [old-name]` to a label to rename an existing GitHub label in place during `apm-flow labels sync`, preserving it on all issues. `apm-flow labels check` reports unlisted GitHub labels as warnings, with a separate warning if an unlisted label uses a kit group's `Key:` prefix. `apm-flow labels sync --prune` deletes unlisted labels only when no issue uses them.

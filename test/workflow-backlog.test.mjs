@@ -186,3 +186,55 @@ test("pool: Ready in queue order from newest-first input, waiting issues last an
   assert.deepEqual(out.items.map((x) => x.slice(0, 2)), ["#6", "#7", "#9", "#8"]);
   assert.match(out.items[3], /^#8 t8 \(waiting on #7\)/);
 });
+
+test("backlog type diagnostics: untyped P1 is excluded with reason and remedy, pool names it", async () => {
+  const { typeProblem, backlogTypeExclusions, typeReasonText } = await import("../workflow/lib/protocol.mjs");
+  const { checkIssues } = await import("../workflow/lib/labels.mjs");
+  const { normalizeIssue } = await import("../workflow/lib/engine/snapshot.mjs");
+  const types = ["Bug", "Feature", "Task"];
+  const issues = [
+    issue(1, ["Backlog", "Priority:P1"], null),
+    issue(2, ["Backlog", "Priority:P3"], "Bug"),
+  ];
+  const o = (list, over = {}) => opts(list, { ...over, issueTypes: types, exclude: [] });
+  assert.deepEqual(backlogCandidates(issues, o(issues)).map((c) => c.issue.number), [2]);
+  const excluded = backlogTypeExclusions(issues, o(issues));
+  assert.equal(excluded.length, 1);
+  assert.equal(excluded[0].issue.number, 1);
+  assert.equal(excluded[0].priority, "Priority:P1");
+  assert.equal(excluded[0].reason, "missing");
+  assert.equal(excluded[0].remedy, "set one of Bug, Feature, Task");
+  assert.match(typeReasonText({ reason: "missing" }, types), /issue type missing/);
+  const gh = fakeGh(issues, []);
+  const out = pool({ ...config, issueTypes: types, dispatch: { ...config.dispatch, backlog: { ...config.dispatch.backlog, exclude: [] } } }, gh, { ok: true, note: "quota guard off, cap only" });
+  assert.deepEqual(out.items.map((x) => x.slice(0, 2)), ["#2"]);
+  assert.ok(out.notes.some((n) => n.includes("Backlog excluded: #1 (Priority:P1)") && n.includes("issue type missing") && n.includes("set one of Bug, Feature, Task")), JSON.stringify(out.notes));
+  assert.throws(() => promote({ ...config, issueTypes: types, dispatch: { ...config.dispatch, backlog: { ...config.dispatch.backlog, exclude: [] } } }, fakeGh(issues, []), 1), /issue type missing/);
+  assert.ok(checkIssues([{ number: 1, state: "open", labels: ["Backlog"], type: null, pr: false, comments: [] }], { labels: config.labels, issueTypes: types }).some((p) => p.includes("issue type missing")));
+  assert.ok(checkIssues([{ number: 2, state: "open", labels: ["Backlog"], type: "Weird", pr: false, comments: [] }], { labels: config.labels, issueTypes: types }).some((p) => p.includes('"Weird"') && p.includes("is not one of")));
+  assert.ok(checkIssues([{ number: 3, state: "open", labels: ["Backlog"], type: undefined, pr: false, comments: [] }], { labels: config.labels, issueTypes: types }).some((p) => p.includes("unavailable")));
+  assert.deepEqual(typeProblem({ type: undefined }, types), { reason: "unavailable", type: null });
+  assert.deepEqual(typeProblem({ type: null }, types), { reason: "missing", type: null });
+  assert.deepEqual(typeProblem({ type: "Weird" }, types), { reason: "unsupported", type: "Weird" });
+  assert.deepEqual(typeProblem({ type: { name: "Bug" } }, types), null);
+  assert.equal(normalizeIssue({ number: 1, title: "t", labels: { nodes: [] }, author: null, createdAt: "2026-01-01", updatedAt: "2026-01-01" }, { withType: false }).type, undefined);
+});
+
+test("backlog type diagnostics: excluded line stays when budget or capacity stops Backlog, and clears after the fix", async () => {
+  const { backlogTypeExclusions } = await import("../workflow/lib/protocol.mjs");
+  const types = ["Bug", "Feature", "Task"];
+  const base = { ...config, issueTypes: types, dispatch: { ...config.dispatch, backlog: { ...config.dispatch.backlog, exclude: [] } } };
+  const issues = [issue(1, ["Backlog", "Priority:P1"], null), issue(2, ["Backlog", "Priority:P3"], "Bug")];
+  const noBudget = pool(base, fakeGh(issues, []), { ok: false, note: "quota 5h 80%, at or above 70%" });
+  assert.deepEqual(noBudget.items.map((x) => x.slice(0, 2)), []);
+  assert.ok(noBudget.notes.some((n) => n.includes("#1") && n.includes("issue type missing")));
+  const noRoom = pool({ ...base, dispatch: { ...base.dispatch, capacity: { ...base.dispatch.capacity, implementer: 1 } } }, fakeGh([issue(9, ["Ready"]), ...issues], []), { ok: true, note: "x" });
+  assert.ok(noRoom.notes.some((n) => n.includes("#1") && n.includes("issue type missing")));
+  const fixed = [issue(1, ["Backlog", "Priority:P1"], "Bug"), issue(2, ["Backlog", "Priority:P3"], "Bug")];
+  assert.deepEqual(backlogTypeExclusions(fixed, opts(fixed, { issueTypes: types, exclude: [] })), []);
+  const out = pool(base, fakeGh(fixed, []), { ok: true, note: "x" });
+  assert.deepEqual(out.items.map((x) => x.slice(0, 2)), ["#1", "#2"]);
+  assert.ok(!out.notes.some((n) => n.startsWith("Backlog excluded")));
+  const emptyTypes = pool({ ...base, issueTypes: [] }, fakeGh(issues, []), { ok: true, note: "x" });
+  assert.ok(!emptyTypes.notes.some((n) => n.startsWith("Backlog excluded")));
+});
