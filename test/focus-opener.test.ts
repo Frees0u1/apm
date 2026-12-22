@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { cssEscaper, noteOpener, resolveOpener, type Focusable, type FocusDoc } from "../client/focus-opener.ts";
+import { cssEscaper, noteOpener, refocusIfLost, resolveOpener, type Focusable, type FocusDoc } from "../client/focus-opener.ts";
 
 const el = (label: string | null, isConnected?: boolean): Focusable => ({ focus() {}, isConnected, getAttribute: (n) => (n === "aria-label" ? label : null) });
 const docWith = (active: Focusable | null, found: Record<string, Focusable> = {}): FocusDoc => ({
@@ -17,6 +17,16 @@ test("noteOpener: remembers the focused element and its accessible name, nothing
   assert.equal(noteOpener(docWith(null)), null);
   assert.equal(noteOpener(undefined), null);
   assert.equal(noteOpener(docWith(el(null)))!.label, null);
+});
+
+test("refocusIfLost: focus on the page body goes to the named control; focus on a control stays (#1409)", () => {
+  const change = el("Change checkout", true);
+  const body: Focusable = { ...el(null), tagName: "BODY" };
+  assert.equal(refocusIfLost("Change checkout", docWith(body, { "Change checkout": change }), esc), change);
+  assert.equal(refocusIfLost("Change checkout", docWith(null, { "Change checkout": change }), esc), change);
+  assert.equal(refocusIfLost("Change checkout", docWith({ ...el("Other"), tagName: "BUTTON" }, { "Change checkout": change }), esc), null);
+  assert.equal(refocusIfLost("Change checkout", docWith(body), esc), null);
+  assert.equal(refocusIfLost("Change checkout", undefined, esc), null);
 });
 
 test("resolveOpener: an opener still on the page is focused as it is", () => {
