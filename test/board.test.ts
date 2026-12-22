@@ -711,6 +711,10 @@ test("Move sheet work actions: rows follow workControls and manual, and call the
   // Compact controls are at least 32 high and hitSlop stays under half the 8px gap.
   assert.match(card, /height: compact \? 32 : 24/);
   assert.ok(!/hitSlop=\{compact \? (?:[3-9]|\d\d)/.test(card), "compact hitSlop is 2");
+  // Wide: the two footer controls' hitSlops add up to at most the 8px gap.
+  assert.deepEqual([...card.matchAll(/hitSlop=\{compact \? \d+ : (\d+)\}/g)].map((m) => Number(m[1])), [4, 4]);
+  // A pending take-over or hand-back disables both toggle rows.
+  assert.ok(sheet.includes('(a.kind === "manual" || a.kind === "hand-back") && togglingManual.includes(keyOf(picking))'));
 });
 
 test("already-running Start now dialog: copy, bounded agent readiness polling, early end, and cancellation", async () => {

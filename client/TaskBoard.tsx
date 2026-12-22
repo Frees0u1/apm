@@ -211,7 +211,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
           {/* Then the work actions the card used to carry. The engine comes from this component: the sheet's portal host has no RepoEnginesContext. */}
           {picking ? sheetActions.map((a) => (
             <PickRow key={a.kind} label={a.label} current={false} a11y={`${a.label} #${picking.number}`}
-              disabled={((a.kind === "pause" || a.kind === "resume") && pausing.includes(keyOf(picking))) || (a.kind === "manual" && togglingManual.includes(keyOf(picking)))}
+              disabled={((a.kind === "pause" || a.kind === "resume") && pausing.includes(keyOf(picking))) || ((a.kind === "manual" || a.kind === "hand-back") && togglingManual.includes(keyOf(picking)))}
               onPress={() => {
                 setPicking(null);
                 if (a.kind === "pause") workWrite(picking, "Pause");
@@ -358,7 +358,7 @@ function IssueCard(p: {
         return;
     }
   };
-  // 32 high on compact; the gaps between footer controls are at least 8, so hitSlop 2 keeps every hit area apart.
+  // 32 high on compact. The gap between footer controls is at least 8, so Move and the primary action use hitSlop 4 (2 on compact) and their hit areas never overlap.
   const quiet = { height: compact ? 32 : 24, paddingHorizontal: space[2], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] } as const;
   return (
     <Draggable id={keyOf(issue)} onStart={p.onDragStart} onEnd={p.onDragEnd}>
@@ -377,7 +377,7 @@ function IssueCard(p: {
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
             {p.moving ? <Meta>Moving…</Meta> : (
               <Press accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
-                hitSlop={compact ? 2 : 6}
+                hitSlop={compact ? 2 : 4}
                 style={{ ...quiet, gap: optical }}>
                 <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Move</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
