@@ -123,7 +123,7 @@ export function epicsOf(issues) {
       return { number: item.number, title: item.title, state: names(item).find((n) => STATES.includes(n)) ?? "open", breakdown: kids.length ? { done: kids.filter((k) => k.ticked).length, total: kids.length } : null };
     });
     return { number: epic.number, title: epic.title, done: items.filter((i) => i.state === "closed").length, total: items.length, items };
-  }).filter((e) => e.total > 0);
+  });
 }
 
 // The supervisor's summary: what needs whom. queue: the merge queue record (engine/merge-queue.mjs); with it, a PR is under

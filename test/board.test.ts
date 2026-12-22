@@ -632,8 +632,10 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
       { number: 14, title: "Gone", state: "closed", breakdown: null },
     ],
   });
-  assert.equal(epicOf("No checklist.", open), null);
-  assert.equal(epicOf(null, open), null);
+  // A hand-filed epic has no checklist: it is still an epic (no button), with no items.
+  assert.deepEqual(epicOf("No checklist.", open), { done: 0, total: 0, items: [] });
+  assert.deepEqual(epicOf(null, open), { done: 0, total: 0, items: [] });
+  assert.equal(issuePrimaryAction({ ...issue("Backlog"), epic: epicOf("No checklist.", open) }, K, engine()), null);
 
   // Paused work: Resume is the primary action, ahead of Blocked's Answer and Ready; the hold entry's words show on the card.
   const pausedHold: RuntimeEntry = { id: "h2", kind: "hold", at: "2026-12-06T11:00:00Z", by: "alice", reason: "release freeze", issue: 191, paused: true };

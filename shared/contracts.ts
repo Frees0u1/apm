@@ -387,7 +387,7 @@ export const issueSchema = z.object({
   // An open Epic (the Epic label): its items and how many are closed, each item with its state and its own children's progress.
   epic: z.object({
     done: z.number().int().min(0),
-    total: z.number().int().min(1),
+    total: z.number().int().min(0), // 0: a hand-filed epic whose body has no tracker checklist
     items: z.array(z.object({
       number: z.number(),
       title: z.string(),
@@ -406,14 +406,16 @@ export function breakdownOf(body: string | null | undefined): Issue["breakdown"]
 }
 
 // An epic's items from its tracker checklist. open: the open issues by number; an item not in it counts as closed
-// (the tracker sweep ticks a deleted item the same way). done: the closed items; null when the body lists none.
+// (the tracker sweep ticks a deleted item the same way). done: the closed items.
 const epicLines = (body: string | null | undefined) => [...String(body ?? "").matchAll(/^\s*[-*] \[[ xX]\] #(\d+)\b\s*(.*?)\s*<!-- apm:child \S+ -->/gm)];
 // Mode label of a tracker above split items: the engine starts no workers on it (workflow/lib/protocol.mjs EPIC_LABEL).
 export const EPIC_LABEL = "Epic";
+export const epicItemNumbers = (body: string | null | undefined): number[] => epicLines(body).map((m) => Number(m[1]));
+// Call it for an issue with the Epic label only: the label makes the epic, so a body with no checklist gives no items.
 export function epicOf(
   body: string | null | undefined,
   open: ReadonlyMap<number, { title: string; state: string | null; breakdown: Issue["breakdown"] }>,
-): Issue["epic"] {
+): NonNullable<Issue["epic"]> {
   const items = epicLines(body).map((m) => {
     const n = Number(m[1]);
     const o = open.get(n);
@@ -421,7 +423,7 @@ export function epicOf(
       ? { number: n, title: o.title, state: o.state ?? "open", breakdown: o.breakdown }
       : { number: n, title: m[2], state: "closed", breakdown: null };
   });
-  return items.length ? { done: items.filter((i) => i.state === "closed").length, total: items.length, items } : null;
+  return { done: items.filter((i) => i.state === "closed").length, total: items.length, items };
 }
 
 // review: waits on me (a code review, or a design review on a draft); revise: the verifier failed its head, so it

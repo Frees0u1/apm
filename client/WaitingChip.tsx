@@ -55,9 +55,9 @@ export function EpicLine({ epic }: { epic: NonNullable<Issue["epic"]> }) {
   const text = { fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, color: c.foregroundMuted } as const;
   return (
     <View style={{ gap: space[1] }}>
-      <View accessible accessibilityLabel={`Epic: ${epic.done} of ${epic.total} items closed`} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      <View accessible accessibilityLabel={epic.total ? `Epic: ${epic.done} of ${epic.total} items closed` : "Epic"} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Chip label="Epic" />
-        <Text style={text}>{epic.done}/{epic.total}</Text>
+        {epic.total ? <Text style={text}>{epic.done}/{epic.total}</Text> : null}
       </View>
       {epic.items.map((it) => (
         <View key={it.number} accessible accessibilityLabel={`Item #${it.number} ${it.title}: ${it.state}${it.breakdown ? `, ${it.breakdown.done} of ${it.breakdown.total} children closed` : ""}`} style={{ flexDirection: "row", gap: space[2] }}>

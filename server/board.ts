@@ -1,5 +1,5 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices.ts";
-import { blockedLabel, breakdownOf, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
+import { blockedLabel, breakdownOf, epicItemNumbers, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
@@ -137,10 +137,20 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
     const hit = blockerOf(comments, marker);
     i.blocker = hit && { body: hit.body, author: hit.author?.login ?? "ghost", createdAt: hit.createdAt, url: hit.url };
   }));
-  // A split item is Blocked, so its breakdown is already read above: only the epic bodies are new reads.
+  // Only epics add reads: their bodies, then the bodies of their open items that are not Blocked (a Blocked item's
+  // breakdown is read above). The list read has no bodies.
   if (epicIssues.length) {
-    const open = new Map(issues.map((i) => [i.number, { title: i.title, state: i.state, breakdown: i.breakdown }]));
-    await Promise.all(epicIssues.map(async (i) => { i.epic = epicOf((await issueView(details, repo, i.number)).body, open); }));
+    const epicBodies = new Map(await Promise.all(epicIssues.map(async (i) => [i.number, (await issueView(details, repo, i.number)).body] as const)));
+    const byNum = new Map(issues.map((i) => [i.number, i]));
+    const split = new Map<number, Issue["breakdown"]>();
+    const listed = new Set([...epicBodies.values()].flatMap(epicItemNumbers));
+    await Promise.all([...listed].map(async (n) => {
+      const item = byNum.get(n);
+      if (!item) return;
+      split.set(n, item.state === blocked ? item.breakdown : breakdownOf((await issueView(details, repo, n)).body));
+    }));
+    const open = new Map(issues.map((i) => [i.number, { title: i.title, state: i.state, breakdown: split.get(i.number) ?? null }]));
+    for (const i of epicIssues) i.epic = epicOf(epicBodies.get(i.number), open);
   }
   return issues;
 }
