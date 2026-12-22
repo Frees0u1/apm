@@ -88,7 +88,7 @@ In Autopilot mode, look for a blocker on the production line each time an event 
 1. **Diagnose** from the live APM and GitHub state. Do not guess.
 2. **Fix fast, inside your limits.** Do only a deterministic and safe fix, for example update a `BEHIND` approved PR branch, answer a same-session `retry`, or resume `Paused work`. Use only the commands of sections 3 and 4. If the fix needs maintainer judgment, recommend an option and notify the maintainer.
 3. **File a long-term issue** for a systemic or repeated failure, in English. If an open issue has the same failure, add your example as a comment instead. Sections: `## Symptom` (what the maintainer sees, with at least one example: run id, issue or PR number, decision card id, exact message), `## Occurrences` (each example with its time), `## Cause` (or `unknown`), `## Workaround`, and `## Suggested fix` (nice to have: write it only if you are sure, and never block the issue on it). Put no private information in it.
-4. Give the issue number in your next report.
+4. After you file or comment on a defect issue, run `apm-flow supervisor defect <issue> --title "<title>"` as its own shell call (a repeat counts once). Give the issue number in your next report.
 
 ## 5. Maintainer instructions
 

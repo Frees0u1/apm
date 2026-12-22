@@ -52,7 +52,7 @@ export const MANIFEST = {
   hold: e(["state"], SUPERVISOR, { list: read, ls: read }),
   // The supervisor may pause one piece of work; only a maintainer resumes or closes it (engine/work.mjs).
   work: e(["state"], SUPERVISOR, { resume: admin, close: admin, handback: admin }),
-  supervisor: e(["state"], SUPERVISOR, { start: e(["state", "gh-read"], SUPERVISOR), mode: admin, approve: admin, allow: admin, answer: admin, checkpoint: read, status: read, watch: read, say: e(["state"], SUPERVISOR), ack: e(["state"], SUPERVISOR) }),
+  supervisor: e(["state"], SUPERVISOR, { start: e(["state", "gh-read"], SUPERVISOR), mode: admin, approve: admin, allow: admin, answer: admin, checkpoint: read, status: read, watch: read, say: e(["state"], SUPERVISOR), ack: e(["state"], SUPERVISOR), defect: e(["state"], SUPERVISOR), summary: read }),
   start: e(["state"], SUPERVISOR),
   // The maintainer's instruction to the bound implementer, through the engine's inbox. The command itself refuses any
   // caller that is not the supervisor session or a maintainer's own gh login (workflow/lib/engine/relay.mjs).
@@ -74,8 +74,9 @@ export const MANIFEST = {
   audit: e(["gh-write"], SUPERVISOR),
   // Workers never post their own report: the engine collects and publishes it. `report` alone is the scheduled notice.
   report: e(["state", "gh-read"], NONE, { parse: read, template: read }),
-  // `notify log` reads the notification log of the repository: for the maintainer, so no agent policy changes.
-  notify: e(["read"], NONE),
+  // `notify log` reads the notification log of the repository: for the maintainer, so no agent policy changes. `notify emit`
+  // writes to it for the board, which runs as the maintainer; no agent runs it.
+  notify: e(["read"], NONE, { emit: e(["state"], NONE) }),
   quota: e(["read"], ALL, { set: admin }),
   corrections: e(["read", "gh-read"], ALL),
   artifacts: e(["read", "gh-read"], ALL),
@@ -84,7 +85,6 @@ export const MANIFEST = {
   "agy-settings": e(["state"], NONE),
   state: read,
   stats: read,
-  feedback: e(["gh-write"], NONE),
   lint: read,
 };
 
