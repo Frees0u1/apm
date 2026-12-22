@@ -327,8 +327,12 @@ export function CountBadge({ count }: { count: number }) {
 // placement and reduce motion land at once. Each tab is a `tab` with its selected state; keyboard focus shows the Press ring.
 export function Tabs<T extends string>(p: { options: { value: T; label: string; count?: number }[]; value: T | null; onChange(value: T): void; a11y: string }) {
   const { c, compact, reduceMotion } = useUi();
-  const [spans, setSpans] = useState<Record<string, { x: number; w: number }>>({});
-  const span = p.value === null ? undefined : spans[p.value];
+  // Tab widths as laid out. A tab's x is the sum of the widths before it: on web a scrolled row reports a shifted layout x.
+  const [widths, setWidths] = useState<Record<string, number>>({});
+  const at = p.value === null ? -1 : p.options.findIndex((o) => o.value === p.value);
+  const span = at < 0 || p.options.slice(0, at + 1).some((o) => widths[o.value] === undefined)
+    ? undefined
+    : { x: p.options.slice(0, at).reduce((sum, o) => sum + widths[o.value], 0), w: widths[p.options[at].value] };
   const x = useAnimatedValue(0);
   const w = useAnimatedValue(0);
   const shown = useAnimatedValue(0);
@@ -383,8 +387,8 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
           <Press key={o.value} {...webTab} accessibilityRole="tab" accessibilityLabel={o.count ? `${o.label}, ${o.count}` : o.label} aria-selected={on} accessibilityState={{ selected: on }}
             onPress={() => p.onChange(o.value)} hitSlop={{ top: 4, bottom: 4 }}
             onLayout={(e) => {
-              const { x: lx, width } = e.nativeEvent.layout;
-              setSpans((cur) => (cur[o.value]?.x === lx && cur[o.value]?.w === width ? cur : { ...cur, [o.value]: { x: lx, w: width } }));
+              const { width } = e.nativeEvent.layout;
+              setWidths((cur) => (cur[o.value] === width ? cur : { ...cur, [o.value]: width }));
             }}
             style={{ height: compact ? 40 : 36, paddingHorizontal: compact ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
             <Text style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: on ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
