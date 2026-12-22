@@ -172,7 +172,15 @@ The engine stores the period in `supervisor.json` as `quiet: { since, until, rea
 |---|---|
 | `idle` | The broker handles no request. |
 | `copilot` | The policy keeps only the capabilities `read` and `gh-read`. Two commands keep the full policy: `apm-flow decide recommend` and `apm-flow supervisor say`, with no shell metacharacters. Other requests, such as `apm-flow rules add`, stay pending for the maintainer. |
-| `autopilot` | The full policy applies. For the authorized agent, `apm-flow supervisor approve`, `apm-flow supervisor allow` and `apm-flow supervisor answer` are approved under the rule `autopilot-authorized`. |
+| `autopilot` | The full policy applies. For the authorized agent, `apm-flow supervisor approve`, `apm-flow supervisor allow` and `apm-flow supervisor answer` are approved under the rule `autopilot-authorized`, when the command is one plain shell call. Two rules refuse the other cases (below). |
+
+The autopilot refusal rules apply to any request whose command line runs `supervisor approve`, `allow` or `answer` as one of its commands. The broker's own command split finds the commands, and the prefixes `npx apm-flow` and `node bin/apm-flow.mjs` count. A quoted mention, such as a `grep` pattern or a `--why` text, is no command and keeps its usual decision.
+
+- `autopilot-unauthorized`: the agent is not the bound `authorizedAgentId`. The message names the agent id, the bound id (or `none`) and the fix: the maintainer clicks **Create new supervisor** or **Autopilot** on the board, or runs `apm-flow supervisor mode autopilot --authorize`.
+- `autopilot-shell-meta`: the agent is the bound agent, but the line has a shell metacharacter (`;`, `&`, `|`, a backtick, `$`, `<`, `>`, `(`, `)` or a line break), for example `cd x && apm-flow supervisor approve …` or a pipe to `tail`. The limit guards against command chaining. It reads the whole line, so the `--reason` text must not hold these characters either. The message says so and gives the form that passes: one shell call, such as `apm-flow supervisor approve <pr> --head <sha> [--reason <text>]` or `apm-flow supervisor answer <run> <request> allow --reason <text>`, with no `cd`, `&&`, `;`, `|`, redirect or `$(…)`.
+- `autopilot-form`: the agent is the bound agent and the line has no metacharacter, but it does not start with `apm-flow` (for example `npx apm-flow …` or `node bin/apm-flow.mjs …`). Only the bare `apm-flow` form passes. The message says so.
+
+Both refusals add a `permission` event with the rule name. The brief to an agent that is not bound in `autopilot` has no approval duties. It says the session has no autopilot rights, allows `apm-flow decide recommend` and a notification, and names the fix above. A brief sent while `authorizePending` is set keeps the full text, because the new agent gets its rights at once.
 
 The broker queues a `permission` signal for each request it leaves pending. A maintainer's claiming session is the maintainer's chat and the broker does not handle it.
 
