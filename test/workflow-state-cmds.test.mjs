@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import * as runs from "../workflow/lib/engine/runs.mjs";
+import { blockedWorker } from "../workflow/lib/identity.mjs";
 import { audit, issueState, labelsCheck, prLabel } from "../workflow/lib/ops.mjs";
 
 // A fake gh holding one item's labels; setState behaves like the real one (add first, then drop the other states).
@@ -52,6 +53,23 @@ test("issueState and prLabel refuse Blocked for worker sessions without mutating
   assert.throws(() => prLabel(pr, 87, "Blocked", { labels: [] }, { worker: true }), /needs-user/);
   assert.equal(pr.json().labels.map((l) => l.name).join(), "Working");
   assert.equal(prLabel(pr, 87, "PendingReview", { labels: [] }, { worker: true }), "PendingReview");
+});
+
+test("Blocked is refused for an engine run only; a person's agent session may set it (#1571)", () => {
+  const runList = [{ backend: { agentId: "run-agent" } }];
+  const person = { CLAUDECODE: "1" };
+  const engine = { CLAUDECODE: "1", PASEO_AGENT_ID: "run-agent" };
+  const issue = fake(["Working", "Size:M"]);
+  assert.equal(issueState(issue, 70, "Blocked", { worker: blockedWorker(person, () => runList) }), "Size:M, Blocked");
+  const pr = fake(["Working"]);
+  assert.equal(prLabel(pr, 87, "Blocked", { labels: [] }, { worker: blockedWorker({ ...person, PASEO_AGENT_ID: "other" }, () => runList) }), "Blocked");
+
+  const issue2 = fake(["Working", "Size:M"]);
+  assert.throws(() => issueState(issue2, 70, "Blocked", { worker: blockedWorker(engine, () => runList) }), /needs-user/);
+  assert.equal(issue2.json().labels.map((l) => l.name).join(), "Working,Size:M");
+  const pr2 = fake(["Working"]);
+  assert.throws(() => prLabel(pr2, 87, "Blocked", { labels: [] }, { worker: blockedWorker(engine, () => runList) }), /needs-user/);
+  assert.equal(pr2.json().labels.map((l) => l.name).join(), "Working");
 });
 
 test("labelsCheck and audit report an open PR still Blocked while its issue is not", () => {
