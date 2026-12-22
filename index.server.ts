@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { mkdir, open, realpath, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -24,7 +24,8 @@ import { createBoardHooks } from "./server/board-hooks";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
 import { createDocs } from "./server/docs";
-import { createStats, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
+import { createStats, locateEngineCli, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
+import { createApmWorker, installedVersionOf } from "./server/apm-worker";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, sidebarHandler, type Part } from "./server/apm";
 import { createLineReader, fsLineDeps } from "./server/line";
@@ -187,10 +188,22 @@ export default function contribute(server: PluginServerContext) {
     for (const fn of watchers) fn({ version, live: webhook.status().listening, repo: null, events: [] });
   }));
   // The APM status panel (docs/architecture-v2/06): reads and writes through the engine's apm-flow in the checkout.
+  // The poll reads (live panel, merge queue, run pages, config view) go through one warm `engine serve --stdio` worker
+  // per checkout; a failed worker falls back to one `runCli` run. Writes stay on `cli`.
+  const worker = createApmWorker({
+    spawn: (bin, args, opts) => spawn(bin, args, { ...opts, stdio: ["pipe", "pipe", "pipe"] }),
+    locate: () => locateEngineCli(),
+    versionAt: installedVersionOf,
+    fallback: async (checkout, args) => (await runCli(checkout, args)).stdout,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    log: (m) => console.warn(m),
+  });
   const apm = createApm({
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
     host: (repo) => engines.status().find((r) => r.repo === repo) ?? null,
     cli: async (checkout, args) => (await runCli(checkout, args)).stdout,
+    read: (checkout, op, args) => worker.read(checkout, op, args),
     checkRepo,
     login: ghWhoami,
     nudge: (repo, opts) => engines.nudge(repo, opts),
@@ -454,6 +467,7 @@ export default function contribute(server: PluginServerContext) {
     stopHook();
     stopClose();
     stopPermission();
+    worker.stop();
     // Waits for a running tick (a hot update's quiesce has kept a new one from starting), then closes the connection.
     const ended = engines.stop();
     void stopSettings();

@@ -79,7 +79,7 @@ The board adds one entry to the Paseo sidebar. Settings → **Sidebar** sets its
 
 "Today" starts at midnight on the device that shows the sidebar. The engine sends the raw issue-opened times of the last 26 h (`day.opened` in `apm-flow engine panel --live --json`), and the client counts from its own midnight. The live read sends no merged times, so the sidebar shows no PRs merged today.
 
-Cost: the entry stays mounted, so rich mode reads `engine panel --live --json` for every board repository every 10 s, also while the board is closed. The read is the one the open board shares (cached for 3 s). It opens no run history and makes no GitHub request. Lite never reads.
+Cost: the entry stays mounted, so rich mode reads the live panel for every board repository every 10 s, also while the board is closed. The read goes through one warm `apm-flow engine serve --stdio` worker for each checkout, so it starts no process. If the worker fails, one `engine panel --live --json` process answers. The read is the one the open board shares (cached for 3 s). It opens no run history and makes no GitHub request. Lite never reads.
 
 First content: the server keeps the last good panel read of each repository (a read without an error). A new subscription, on the open board or in the sidebar, gets it at once when it ended at most 10 minutes ago, and then gets the fresh read. An equal event is not pushed twice. A failed read is never kept, and a write to the repository drops the last read (also one that was still running), so an answered card does not come back. The rich sidebar pushes from the last reads only when every repository has a usable one; otherwise it waits for the fresh reads. After a plugin restart nothing is kept, so the first subscription waits as before.
 
@@ -87,7 +87,7 @@ First content: the server keeps the last good panel read of each repository (a r
 
 The **GitHub** group in Settings shows `Signed in as <login> via gh`. The board acts as the account `gh` has active, so one account needs no choice. Its state decides what else shows:
 
-- **Several accounts:** An **Account** row opens a list of the signed-in accounts (the active one is marked) with **Use the active gh account** first. That choice stores an empty account. The list comes from `gh auth status --hostname github.com --json hosts`. The board never asks for a token (no `--show-token`) and only the login and the active mark leave the server.
+- **Several accounts:** An **Account** row opens a list of the signed-in accounts (the active one is marked) with **Use the active gh account** first. That choice stores an empty account. The list comes from `gh auth status --hostname github.com --json hosts`. The board never asks for a token (no `--show-token`) and only the login and the active mark leave the server. With an account chosen, the board reads GitHub directly with that account's token and uses `gh` for writes and as the fallback.
 - **Saved account signed out:** The saved account shows as selected with `<login> is not signed in to gh` beside it. Choose another account, or run `gh auth login` for it.
 - **Signed out:** The `gh auth login` command with **Copy** and **Check again**.
 - **`gh` missing:** An install hint, a **Path to gh** field and **Check again**. The path is tried with **Check again** before you save.
