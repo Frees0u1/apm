@@ -3,6 +3,7 @@
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
 // recent relayed instructions (relays), capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
+import { ignore } from "../../../shared/ignore.mjs";
 import { activeSession, isEngineAgent, readSession } from "../supervisor-session.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { VERDICT_LABELS, issueFromBranch } from "../protocol.mjs";
@@ -642,6 +643,16 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
   c.profile = once(() => ({ name: store?.active() ?? null, overrides: c.live().filter((e) => e.kind === "override").length }));
   c.providers = once(() => providers(config, dir, c.runs(), c.live().filter((e) => e.kind === "pause"), now));
   c.liveRuns = once(() => c.runs().filter(isActive).length);
+  // An unexpired all-provider pause, from the pause entries alone: no entry list, no hold titles (the runtime part builds those).
+  c.paused = once(() => {
+    if (!store) return false;
+    try {
+      return store.runtime({ includeExpired: true }).some((e) => e.kind === "pause" && !e.provider && !(typeof e.until === "string" && Date.parse(e.until) <= now));
+    } catch (e) {
+      ignore("an unreadable runtime file: runtimeEntries reports it, and no pause shows", e);
+      return false;
+    }
+  });
   c.head = once(() => ({ v: 1, live: true, at: new Date(now).toISOString() }));
   c.nonBlocking = once(() => nonBlockingState(st, config));
   c.attention = once(() => attentionRuns(c.runs()).length);
@@ -714,7 +725,7 @@ export function liveSidebarPart(input) {
   return {
     ...c.head(),
     stale: c.stale(),
-    paused: c.runtime().entries.some((e) => e.kind === "pause" && !e.provider && !e.expired),
+    paused: c.paused(),
     supervisorMode: c.supMode(),
     supervisorOnline: c.supervisorOnline(),
     decisions: decisions.length,

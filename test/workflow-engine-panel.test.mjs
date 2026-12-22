@@ -854,6 +854,23 @@ test("live panel parts: the sidebar and inbox parts read no provider usage and t
   assert.equal(LIVE_PARTS.sidebar, liveSidebarPart);
 });
 
+test("live panel parts: the sidebar part reads the pause entries alone, and builds no runtime entry list or hold title", (t) => {
+  const { input } = partsFixture(t);
+  // A hold whose `issue` counts its reads: the runtime list reads it for the entry copy and for the hold title.
+  let holdReads = 0;
+  const hold = { id: "h1", kind: "hold", by: "alice", get issue() { holdReads++; return 5; } };
+  const pause = (over) => ({ id: "p1", kind: "pause", by: "alice", ...over });
+  const withEntries = (entries) => ({ ...input, store: { active: () => null, runtime: () => entries } });
+  assert.equal(liveSidebarPart(withEntries([hold, pause({})])).paused, true);
+  assert.equal(liveSidebarPart(withEntries([hold, pause({ provider: "claude" })])).paused, false, "one provider paused is not off");
+  assert.equal(liveSidebarPart(withEntries([hold, pause({ until: new Date(T0 - 1000).toISOString() })])).paused, false, "an expired pause is over");
+  assert.equal(liveSidebarPart({ ...input, store: null }).paused, false);
+  assert.equal(liveSidebarPart({ ...input, store: { runtime: () => { throw new Error("corrupt"); } } }).paused, false);
+  assert.equal(holdReads, 0, "no runtime entry list and no hold title");
+  liveRuntimePart(withEntries([hold]));
+  assert.ok(holdReads > 0, "the runtime part builds the list");
+});
+
 test("attention rows: only attention runs, admitted then run id order, with restart on an unknown cursor (#1303)", (t) => {
   const { dir, engine } = setup(t);
   startedRun(dir, "live1", T0 - 1000, "running");
