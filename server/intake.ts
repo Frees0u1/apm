@@ -8,6 +8,7 @@ import {
   patchLabels, reconcileTypeDiscrepancy, REQUEST_TTL_MS, stripMarkers, SUGGESTED_GROUPS, answerJsonSchema, typeDiscrepancyOf,
   type Answer, type IssueCard, type RequestImage, type RequestRow, type Settings, type TypeDiscrepancy, type Workflow,
 } from "../shared/contracts.ts";
+import { ignore } from "../shared/ignore.mjs";
 import { lightChoice, models, providers, type LightSpec } from "./drafting-agent.ts";
 import type { RepoFormats } from "./formats.ts";
 import { createIntakeGitHub, type FiledIssue, type SyncedIssue } from "./intake-github.ts";
@@ -337,7 +338,7 @@ export function createIntake(deps: IntakeDeps) {
     const failFile = async (e: unknown) => {
       meta.filing = false;
       meta.fileError = `GitHub: ${(e as Error).message.split("\n")[0]}`;
-      await save(h, meta).catch(() => {});
+      await save(h, meta).catch((err) => ignore("the row still shows the filing error from memory; the next save retries", err));
       setRow(meta, h.id);
       return tell({
         title: "Couldn't file your request", body: `${meta.fileError}. Your words are kept.`, key: `${meta.id}:${meta.attempt}:github`,
@@ -530,8 +531,8 @@ export function createIntake(deps: IntakeDeps) {
         const active = !meta.failed && !meta.fileError && !meta.filed && !meta.closed && !agent.archivedAt && !(unconfirmed && now - last > REQUEST_TTL_MS);
         if (!active && now - last > REQUEST_TTL_MS) {
           // Filed rows go after a day, and the agent with them.
-          if (!agent.archivedAt) await api.agents.ref(agent).archive().catch(() => {});
-          await deps.discard?.(meta.id).catch(() => {});
+          if (!agent.archivedAt) await api.agents.ref(agent).archive().catch((e) => ignore("archiving an expired row's agent; the next reconcile tries again", e));
+          await deps.discard?.(meta.id).catch((e) => ignore("discarding an expired row's images; the next reconcile tries again", e));
           continue;
         }
         // A cleared request stays out, also when this pass listed its agents before the clear saved.
@@ -673,7 +674,7 @@ export function createIntake(deps: IntakeDeps) {
           h = await start(api, meta);
         } catch (e) {
           // No agent holds this request, so nothing would ever remove its images; a resend brings them again.
-          await deps.discard?.(meta.id).catch(() => {});
+          await deps.discard?.(meta.id).catch((err) => ignore("discarding the images of a refused request; the start error is the one reported", err));
           return refused(e);
         }
         started();
@@ -735,7 +736,7 @@ export function createIntake(deps: IntakeDeps) {
         } catch (e) {
           meta.drafting = false;
           meta.reviseError = `Couldn't send feedback: ${(e as Error).message.split("\n")[0]}`;
-          await save(h, meta).catch(() => {});
+          await save(h, meta).catch((err) => ignore("the row still shows the feedback error from memory; the next save retries", err));
           setRow(meta, h.id);
           refused = meta.reviseError;
           return;
@@ -790,7 +791,7 @@ export function createIntake(deps: IntakeDeps) {
         const meta = got?.meta ?? null;
         if (meta?.cleared) return;
         if (row.retry === "github" && got && meta?.draft) return guarded(got.h, meta, () => file(got.h, meta, meta.draft!, meta.draftTurnId ?? null))();
-        if (got && !got.h.archivedAt) await got.h.archive().catch(() => {});
+        if (got && !got.h.archivedAt) await got.h.archive().catch((e) => ignore("archiving the old attempt's agent; the retry goes on with a new one", e));
         const next: RequestMeta = { id, repo: row.repo, text: row.text, startedAt: iso(), attempt: (meta?.attempt ?? 1) + 1, ...(meta?.provider ? { provider: meta.provider } : {}) };
         let h: PaseoAgentHandle;
         try {
@@ -799,7 +800,7 @@ export function createIntake(deps: IntakeDeps) {
           // No new agent stores this attempt: keep its reason on the previous one, so the reconcile shows it.
           if (got && meta) {
             meta.failed = (e as Error).message;
-            await save(got.h, meta).catch(() => {});
+            await save(got.h, meta).catch((err) => ignore("keeping the failure reason on the old attempt; the start error is the one reported", err));
           }
           return fail(null, next, (e as Error).message);
         }
@@ -899,7 +900,7 @@ export function createIntake(deps: IntakeDeps) {
         setSynced(row.repo, number, { title: issue.title, issueType: issue.type?.name ?? null, githubState: "open", state: workflow.intake.state });
         if (meta) {
           Object.assign(meta, { closed: false, state: workflow.intake.state });
-          await save(h, meta).catch(() => {});
+          await save(h, meta).catch((err) => ignore("the row follows the GitHub state from memory; the next reconcile saves it", err));
           setRow(meta, h.id, { archived: true });
         }
       });

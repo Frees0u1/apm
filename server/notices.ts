@@ -1,5 +1,6 @@
 // Opt-in push notifications from webhook bursts (docs/board.md "Live updates"). A burst only says "look again": every
 // notice comes from a fresh GitHub read compared with the previous one, never from the delivery's payload.
+import { ignore } from "../shared/ignore.mjs";
 
 type Notice = { title: string; body: string; key: string; open: { type: "screen"; screenId: string; params: Record<string, string> } };
 
@@ -31,7 +32,8 @@ export function latestVerifierVerdict(
     let report: { role?: unknown; status?: unknown; head?: unknown; run?: unknown };
     try {
       report = JSON.parse(raw);
-    } catch {
+    } catch (e) {
+      ignore("a report line that is not JSON is skipped", e);
       continue;
     }
     if (report?.role !== "verifier" || typeof report.status !== "string" || !VERIFIER_DONE.has(report.status)) continue;
@@ -109,7 +111,7 @@ export function createNotices(deps: NoticeDeps) {
     if (busy) {
       if (waiting.has(repo)) return busy;
       waiting.add(repo);
-      await busy.catch(() => {});
+      await busy.catch((e) => ignore("the earlier read reports its own failure; this one only waits for it to end", e));
       waiting.delete(repo);
     }
     const p = run(repo).finally(() => { if (running.get(repo) === p) running.delete(repo); });

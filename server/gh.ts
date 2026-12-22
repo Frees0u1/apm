@@ -50,7 +50,7 @@ export async function gh(args: string[], input?: string, settings?: Pick<Setting
 // signed in leave this function, so a token or any other field of gh's output never reaches the client. null: not gh's JSON shape.
 export function parseGhAccounts(text: string): GhAccountsResult["accounts"] | null {
   let data: unknown;
-  try { data = JSON.parse(text); } catch { return null; }
+  try { data = JSON.parse(text); } catch (e) { ignore("the doc says null means not gh's JSON shape", e); return null; }
   const hosts = (data as { hosts?: unknown } | null)?.hosts;
   if (!hosts || typeof hosts !== "object") return null;
   const entries = (hosts as Record<string, unknown>)["github.com"];
@@ -67,7 +67,7 @@ const timedOut = (text: string): boolean => {
   try {
     const entries = (JSON.parse(text) as { hosts?: Record<string, { state?: unknown }[]> }).hosts?.["github.com"];
     return Array.isArray(entries) && entries.some((e) => e?.state === "timeout");
-  } catch { return false; }
+  } catch (e) { ignore("text that is not gh's JSON reports no timeout", e); return false; }
 };
 const UNREACHABLE = "gh could not reach github.com";
 const projected = (text: string, accounts: GhAccountsResult["accounts"]): GhAccountsResult =>

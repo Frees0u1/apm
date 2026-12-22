@@ -216,7 +216,7 @@ export function createApm(deps: ApmDeps) {
       const key = JSON.stringify({ ...event, at: undefined });
       if (key === last || signal.aborted) return;
       last = key;
-      await Promise.resolve(push(event)).catch(() => {});
+      await Promise.resolve(push(event)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
     };
     const send = async (fresh = false) => {
       if (signal.aborted) return;
@@ -250,7 +250,7 @@ export function createApm(deps: ApmDeps) {
     if (signal.aborted) return;
     let last = deps.line.identityOf(repo);
     let timer: unknown = null;
-    const send = () => void Promise.resolve(push({ repo, at: new Date(deps.now()).toISOString() })).catch(() => {});
+    const send = () => void Promise.resolve(push({ repo, at: new Date(deps.now()).toISOString() })).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
     const check = () => {
       if (signal.aborted) return;
       const id = deps.line.identityOf(repo);
@@ -285,7 +285,7 @@ export function createApm(deps: ApmDeps) {
       const key = JSON.stringify(event);
       if (key === last || signal.aborted) return;
       last = key;
-      await Promise.resolve(push(event)).catch(() => {});
+      await Promise.resolve(push(event)).catch((e) => ignore("the subscriber is gone; the abort ends the watch", e));
     };
     const send = async (fresh = false) => {
       if (signal.aborted) return;
