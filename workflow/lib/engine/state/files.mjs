@@ -43,6 +43,7 @@ const SINGLE_FILES = {
   "host-health": "host-health.json",
   "engine-quota-pause": "engine-quota-pause.json",
   "non-blocking": "non-blocking.json",
+  notify: "notify.json",
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },
