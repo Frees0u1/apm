@@ -1,12 +1,12 @@
 # The Paseo board in detail
 
-The board is an optional visualization of the APM delivery pipeline running in [Paseo](https://paseo.sh). You can run APM from the terminal or on a schedule and review changes directly in GitHub. See [installation](../README.md#optional-visualization) and the [plugin overview](../OVERVIEW.md).
+The board shows the APM delivery pipeline. It comes with the APM plugin for [Paseo](https://paseo.sh), which also runs the engine: APM needs Paseo today, and a standalone version is planned. You can follow the work from the terminal and review changes directly in GitHub without opening the board. See [installation](../README.md#quick-start) and the [plugin overview](../OVERVIEW.md).
 
 The plugin shows one repository at a time, chosen in the title, with its engine status, issues grouped by state label, a **For you** view (**Needs you**, **To review**, **Agents revising** and the **Merge queue**) with a facts-only review sheet, commit-pinned approve and design accept, an agent **Stats** view, a **Docs** view that reads the repository's Markdown files, and **New request**—all using your own `gh` login.
 
 ## Screenshots
 
-The screenshots show the Tasks and For you views (For you in list view). The tabs are in this order: For you, Tasks, APM, Agents, Stats, Docs.
+The screenshots use fixture data from `npm run screenshots` ([Development](development.md)). The tabs are in this order: For you, Tasks, APM, Agents, Stats, Docs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/board-tasks-dark.png">
@@ -16,6 +16,27 @@ The screenshots show the Tasks and For you views (For you in list view). The tab
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/board-reviews-dark.png">
   <img alt="For you view with the Needs you list on top and pull requests grouped by what they wait for" src="assets/board-reviews-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/board-apm-dark.png">
+  <img alt="APM view with the engine panel, supervisor mode, Non-blocking mode and holds" src="assets/board-apm-light.png">
+</picture>
+
+![Agents tab with each work item on a lane through the stations, the engine status, the log and the replay timeline](assets/board-agents-live.png)
+
+![Agents tab in replay, stopped at a past event](assets/board-agents-replay.png)
+
+![Agents tab in Lite mode with the run slots of each role](assets/board-agents-lite.png)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/board-stats-dark.png">
+  <img alt="Stats view with delivery tiles, cost, tokens and the permission request flow" src="assets/board-stats-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/board-notifications-dark.png">
+  <img alt="Notifications page with the channel of each event and the notification history" src="assets/board-notifications-light.png">
 </picture>
 
 ## Feature map
