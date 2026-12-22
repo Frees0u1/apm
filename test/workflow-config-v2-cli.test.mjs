@@ -281,3 +281,38 @@ test("cli v2: profile use turns off the providers it drops; --drain and profile 
   assert.deepEqual([...runtimeGates(storeFor(root)).draining], ["codex"]);
   assert.match(ok(cli(root, "runtime")), /codex draining/);
 });
+
+test("cli v2: profile drop-provider removes a provider everywhere in one write, refuses the last one, and prints a restore command", () => {
+  const root = repo("dropprovider");
+  ok(cli(root, "profile", "new", "mixed", "--from", "repo:claude-only"));
+  ok(cli(root, "profile", "use", "mixed"));
+  ok(cli(root, "profile", "edit", "mixed", "--changes", JSON.stringify({ "dispatch.provider": "agy", "dispatch.providers": ["agy:gemini", "claude", "codex"], "dispatch.roles.implementer": ["agy:gemini", "claude"], "dispatch.roles.planner": "agy:gemini", "dispatch.roles.verifier": ["agy"], "review.providers": ["agy", "claude"] })));
+  const file = path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "dropprovider", "profiles", "mixed.yml");
+  const before = fs.readFileSync(file, "utf8");
+  const out = ok(cli(root, "profile", "drop-provider", "agy"));
+  const cfg = JSON.parse(ok(cli(root, "config", "--json"))).config;
+  assert.deepEqual(cfg.dispatch.providers, ["claude", "codex"]);
+  assert.equal(cfg.dispatch.provider, "claude");
+  assert.deepEqual(cfg.dispatch.roles.implementer, ["claude"]);
+  assert.equal(cfg.dispatch.roles.planner, undefined);
+  assert.equal(cfg.dispatch.roles.verifier, undefined);
+  assert.deepEqual(cfg.review.providers, ["claude"]);
+  assert.match(ok(cli(root, "config", "check")), /config ok/);
+  assert.match(ok(cli(root, "profile", "drop-provider", "agy")), /not used; nothing to do/);
+  // The printed command puts every key back: the profile file is as it was.
+  const restore = /restore: apm-flow profile edit mixed --changes '(.*)'/.exec(out)[1];
+  ok(cli(root, "profile", "edit", "mixed", "--changes", restore));
+  const effective = () => JSON.stringify(JSON.parse(ok(cli(root, "config", "--json"))).config.dispatch);
+  assert.deepEqual(JSON.parse(effective()).providers, ["agy:gemini", "claude", "codex"]);
+  assert.deepEqual(JSON.parse(effective()).roles.planner, ["agy:gemini"]);
+  assert.equal(JSON.parse(effective()).provider, "agy");
+  assert.deepEqual(JSON.parse(ok(cli(root, "config", "get", "review.providers", "--json"))), ["agy", "claude"]);
+  // The last allowed provider is refused and the file stays as it is.
+  ok(cli(root, "profile", "edit", "mixed", "--changes", JSON.stringify({ "dispatch.provider": "claude", "dispatch.providers": ["claude"], "dispatch.roles.implementer": null, "dispatch.roles.planner": null, "dispatch.roles.verifier": null, "review.providers": ["claude"] })));
+  const solo = fs.readFileSync(file, "utf8");
+  const refused = cli(root, "profile", "drop-provider", "claude");
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /only provider left/);
+  assert.equal(fs.readFileSync(file, "utf8"), solo);
+  assert.notEqual(before, solo);
+});

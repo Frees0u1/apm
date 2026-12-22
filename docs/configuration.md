@@ -126,6 +126,7 @@ apm-flow profile new claude-only --from repo:claude-only   # copy a template int
 apm-flow profile use claude-only            # switch in one step; providers it drops are turned off
 apm-flow profile use claude-only --drain    # ... or let them finish their remaining work (no new work)
 apm-flow profile drain codex --yes          # later: let one finish (without --yes it only explains)
+apm-flow profile drop-provider codex        # remove codex from the active profile everywhere, in one checked write
 apm-flow profile set claude-only dispatch.capacity.implementer 3
 apm-flow profile diff claude-only repo:frugal
 apm-flow override add dispatch.capacity.implementer 1 --for 2h --reason "one issue at a time"
@@ -144,6 +145,8 @@ apm-flow permissions ls                     # "always allow" grants, applied und
 ```
 
 Every write is validated before saving. A repository fact in a profile, or a role targeting a provider the profile does not allow, is refused with a reason. Writes happen atomically under a lock and are recorded in the state directory's event log.
+
+To remove a provider from a profile, use `apm-flow profile drop-provider <provider> [<profile>]`. Without a profile name, it uses the active profile. The command removes the provider from `dispatch.provider`, `dispatch.providers`, every `dispatch.roles.*` entry and `review.providers` in one checked write. A model suffix does not matter: `agy` also removes `agy:gemini`. If `dispatch.provider` names the provider, it becomes the first remaining provider in `dispatch.providers`. If no provider remains, the command refuses and writes nothing. The command keeps the `providers.<name>` and `quota.providers.<name>` blocks. It prints one `apm-flow profile edit` command that restores the old values. The command does not move issues that are pinned to the provider.
 
 A damaged `runtime.json` is never overwritten: writes stop with the reason, read-only commands continue without runtime entries and warn, and the engine starts nothing until you fix or move the file aside. See [workflow/spec/config.md](../workflow/spec/config.md#layers-profiles-and-the-runtime-layer-config-v2).
 
