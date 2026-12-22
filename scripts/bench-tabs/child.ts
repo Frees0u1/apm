@@ -1,6 +1,7 @@
 // One cold run of one tab, in a new process (run.mjs starts it). It opens the shell reads and the tab's reads together
 // (cold: no warm worker, no cache), then opens the tab's reads a second time in the same process (warm). It prints one
-// JSON object on stdout: { cold, warm }, each a map from read name to { ms } | { skipped } | { na } | { error }.
+// JSON object on stdout: { cold, warm, workers, log }. cold and warm map a read name to { ms } | { skipped } | { na } | { error };
+// workers is the number of live warm workers after the cold pass (-1: the root has no count) and log the first worker log lines.
 //   node --experimental-strip-types scripts/bench-tabs/child.ts '<{"root","cli","repo","checkout","tab"}>'
 import { performance } from "node:perf_hooks";
 import { Missing, openSession, type Target } from "./harness.ts";
@@ -43,8 +44,10 @@ try {
   const shell = SHELL.map((r) => r.name);
   const names = target.tab === "Shell" ? shell : [...new Set([...shell, ...tab])];
   const cold = await pass(session.readsOf, names);
+  // Read after the cold pass: a worker that served the reads is alive, one that failed is gone and its reads fell back.
+  const workers = session.workers();
   const warm = await pass(session.readsOf, target.tab === "Shell" ? shell : tab);
-  process.stdout.write(`${JSON.stringify({ cold, warm })}\n`);
+  process.stdout.write(`${JSON.stringify({ cold, warm, workers, log: session.log.slice(0, 3) })}\n`);
 } finally {
   session.stop();
 }

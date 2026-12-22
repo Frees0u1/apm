@@ -51,17 +51,25 @@ export const TABS = [
   { tab: "Docs", reads: [
     { name: "docsList", kind: "rpc", token: "docsList", file: "client/Docs.tsx" },
   ] },
+  // The reads of the settings pages: the APM config page (Screen.tsx panel "apm-config") and About (a button of the Settings
+  // screen). The Settings screen itself starts only requestProviders, which is not timed (see NOT_TIMED).
   { tab: "Settings", reads: [
     { name: "configGet", kind: "rpc", token: "configGet", file: "client/ApmSettings.tsx", startedBy: "client/Screen.tsx" },
     { name: "repoWorkflows", kind: "rpc", token: "repoWorkflows", file: "client/About.tsx", startedBy: "client/SettingsView.tsx" },
   ] },
 ];
 
+// The reads that go through the warm worker (server/apm.ts `deps.read`). After a cold pass that ran one of them, a live
+// worker must exist; if it does not, the reads fell back to one CLI run each and the run says so.
+export const WORKER_READS = new Set(["engineStatus", "inbox", "runsFeed", "runtimeFeed", "sidebarSummary", "mergeQueueGet", "attentionPage", "runsPage", "configGet"]);
+
 // Reads that a tab starts and the script does not time, each with its reason. They are listed so the list stays whole.
 export const NOT_TIMED = [
   { name: "lineChanged", file: "client/AgentsTab.tsx", why: "a subscription that sends nothing at open (server/apm.ts watchLine)" },
   { name: "boardChanges", file: "client/Screen.tsx", why: "a webhook event feed with no data read" },
   { name: "webhookStatus", file: "client/MergeQueuePanel.tsx", why: "an in-process status of the webhook listener, no read" },
+  { name: "requestsFeed", file: "client/Requests.tsx", why: "always open (RequestsProvider); the handler needs a Paseo connection to list the requests, which the script does not start" },
+  { name: "requestProviders", file: "client/SettingsView.tsx", why: "the one read of the Settings screen; it lists the agent providers through a Paseo connection, which the script does not start" },
 ];
 
 /** The reads of one tab; the shell is the tab "Shell". */

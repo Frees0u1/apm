@@ -88,10 +88,14 @@ npm run bench:tabs -- --ref origin/main
 
 The tab time is the time until the slowest read of the tab has its first value. A subscription has its first value at its first pushed event. An RPC has its value when it resolves. The `Shell` row is the reads that stay open on every tab: the engine subscriptions of `RepoEnginesProvider`, the sidebar and `whoami`.
 
+The `Settings` row times the reads of the settings pages: the APM config page (`configGet`) and About (`repoWorkflows`). The Settings screen itself starts only `requestProviders`. The always-open `requestsFeed` is also not timed. Both need a Paseo connection, which the script does not start. `NOT_TIMED` in `reads.mjs` lists them with the reason.
+
+Each read starts as the board starts it. The checkout is found on every read, the plugin warm-up reads (`warmListReads`) start when the session opens, and `repoWorkflows` clears the workflow cache first.
+
 - **Cold**: a new process. The warm worker and all caches are empty. Every run starts a new process, and the table shows the median.
 - **Warm**: the second open of the same tab in the same process. The worker and the caches are filled.
 
-A read that needs GitHub and fails because of the network or the sign-in is `skipped`, and the command still exits 0. A read that fails for another reason makes the command exit 1. A `*` in the table marks a tab with a skipped, `n/a` or failed read. The lines under the table give the reason. The tab time then covers the other reads of the tab.
+A read that needs GitHub and fails because of the network or the sign-in is `skipped`, and the command still exits 0. A read that fails for another reason makes the command exit 1. A `*` in the table marks a tab with a skipped, `n/a` or failed read, a failed run, or a warning. The lines under the table give the reason. The tab time then covers the other reads of the tab. A run that crashes or times out is left out of the median and named in a warning. A tab is failed only when no run gave a result. If a worker read leaves no live warm worker, the reads went through the one-run CLI fallback. A warning then says so, because warm is not a warm worker. An interrupted run (Ctrl-C) ends its child processes and removes the `--ref` worktree.
 
 `scripts/bench-tabs/reads.mjs` is the one list of the reads that each tab starts. Each entry names the client file that holds the read. `test/bench-tabs.test.mjs` checks the entries against the client. When a tab starts a different read, change `reads.mjs` and `harness.ts` in the same change. `harness.ts` copies the wiring of `index.server.ts`, so also change it when that wiring changes. Timings are noisy when other work runs on the machine, so compare runs of one session.
 

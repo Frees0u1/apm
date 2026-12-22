@@ -54,13 +54,20 @@ test("renderTable: one pair of columns without a base, before, after and change 
   assert.match(renderTable(["Docs"], { Docs: a }, {}).split("\n")[2], /\| Docs \| n\/a \| 120 ms \| – \| n\/a \| 10 ms \| – \|/);
 });
 
-test("renderNotes: every skipped, n/a and failed read has a line", () => {
-  const s = { skipped: [{ name: "a", why: "offline" }], na: [{ name: "b", why: "missing" }], errors: [{ name: "c", why: "boom" }] };
+test("renderNotes: every skipped, n/a and failed read and every warning has a line", () => {
+  const s = { skipped: [{ name: "a", why: "offline" }], na: [{ name: "b", why: "missing" }], errors: [{ name: "c", why: "boom" }], warnings: ["run 2 failed: timeout"] };
   assert.equal(renderNotes(["Docs"], [["tree", { Docs: s }]]), [
     "- tree Docs › a: skipped (offline)",
     "- tree Docs › b: n/a (missing)",
     "- tree Docs › c: failed (boom)",
+    "- tree Docs: run 2 failed: timeout",
   ].join("\n"));
+});
+
+test("summarize: warnings pass through and mark the cell, so a dropped run is never silent", () => {
+  const s = summarize([{ cold: { x: { ms: 5 } }, warm: { x: { ms: 2 } } }], ["x"], ["run 2 failed: timeout"]);
+  assert.deepEqual(s.warnings, ["run 2 failed: timeout"]);
+  assert.match(renderTable(["Docs"], { Docs: s }, null), /\| Docs \| 5 ms\* \| 2 ms\* \|/);
 });
 
 const all = [{ tab: "Shell", reads: SHELL }, ...TABS];

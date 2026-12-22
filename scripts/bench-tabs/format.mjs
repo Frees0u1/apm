@@ -14,7 +14,7 @@ export function median(xs) {
  * `{ ms } | { skipped } | { na } | { error }`. `names` are the reads that count for the tab (the shell's reads are not
  * among them). The tab time of a run is its slowest read; the result is the median over the runs.
  */
-export function summarize(runs, names) {
+export function summarize(runs, names, warnings = []) {
   const phase = (key) => {
     const perRun = runs.map((r) => names.flatMap((n) => (r[key]?.[n] && "ms" in r[key][n] ? [r[key][n].ms] : [])));
     const tab = median(perRun.filter((x) => x.length).map((x) => Math.max(...x)));
@@ -30,11 +30,11 @@ export function summarize(runs, names) {
     const x = r.cold?.[n];
     return x && field in x ? [[n, x[field]]] : [];
   }))).entries()].map(([name, why]) => ({ name, why }));
-  return { cold: cold.tab, warm: warm.tab, slowest, reads: cold.reads, skipped: notes("skipped"), na: notes("na"), errors: notes("error") };
+  return { cold: cold.tab, warm: warm.tab, slowest, reads: cold.reads, skipped: notes("skipped"), na: notes("na"), errors: notes("error"), warnings };
 }
 
 const ms = (x) => (x === null || x === undefined ? "–" : `${Math.round(x)} ms`);
-const flag = (s) => (s.skipped.length || s.na.length || s.errors.length ? "*" : "");
+const flag = (s) => (s.skipped.length || s.na.length || s.errors.length || s.warnings?.length ? "*" : "");
 const cell = (s, key) => (s ? `${ms(s[key])}${flag(s)}` : "n/a");
 const delta = (a, b) => {
   if (a === null || b === null || a === undefined || b === undefined) return "–";
@@ -60,7 +60,7 @@ export function renderTable(tabs, tree, base) {
   return [...head, ...rows].join("\n");
 }
 
-/** The lines under the table: each skipped, n/a or failed read, so a `*` in the table has its reason. */
+/** The lines under the table: each skipped, n/a or failed read and each warning, so a `*` in the table has its reason. */
 export function renderNotes(tabs, sides) {
   const out = [];
   for (const [label, side] of sides) {
@@ -70,6 +70,7 @@ export function renderNotes(tabs, sides) {
       for (const x of s.skipped) out.push(`- ${label} ${t} › ${x.name}: skipped (${x.why})`);
       for (const x of s.na) out.push(`- ${label} ${t} › ${x.name}: n/a (${x.why})`);
       for (const x of s.errors) out.push(`- ${label} ${t} › ${x.name}: failed (${x.why})`);
+      for (const w of s.warnings ?? []) out.push(`- ${label} ${t}: ${w}`);
     }
   }
   return out.join("\n");

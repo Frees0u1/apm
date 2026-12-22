@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { ignore } from "../../shared/ignore.mjs";
 import { renderNotes, renderTable, summarize } from "./format.mjs";
-import { readsOfTab, TAB_NAMES } from "./reads.mjs";
+import { readsOfTab, TAB_NAMES, WORKER_READS } from "./reads.mjs";
 import { remoteRepo } from "../../server/logic.ts";
 import { primaryOf, readRepoRegistry } from "../../server/stats.ts";
 
@@ -56,43 +56,77 @@ const versionOf = (dir) => {
 
 // Every tab, `runs` times, each run a new process. With two sides, run i of the tree and run i of the ref follow each
 // other, so a change in the load of the machine hits both sides alike. Returns one summary map per side.
+//
+// One failed run (a crash or the timeout) is dropped from the median and reported as a warning. A side is failed for a tab
+// only when no run gave a result, and n/a when the root lacks a module the harness needs.
+const children = new Set();
+async function childRun(side, target, tab) {
+  const payload = JSON.stringify({ root: side.root, cli: path.join(side.root, "bin/apm-flow.mjs"), repo: target.repo, checkout: target.checkout, tab });
+  const p = exec(process.execPath, ["--experimental-strip-types", "--no-warnings", path.join(root, "scripts/bench-tabs/child.ts"), payload], { cwd: root, timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 });
+  children.add(p.child);
+  try {
+    return JSON.parse((await p).stdout.trim().split("\n").at(-1));
+  } finally {
+    children.delete(p.child);
+  }
+}
+
 async function measure(sides, target) {
   const outs = sides.map(() => ({}));
   for (const tab of tabs) {
+    const names = readsOfTab(tab).map((r) => r.name);
+    const usesWorker = names.some((n) => WORKER_READS.has(n));
     const runs = sides.map(() => []);
-    const fatals = sides.map(() => null);
+    const failed = sides.map(() => []);
+    const na = sides.map(() => null);
     for (let i = 0; i < args.runs; i++) {
       for (const [s, side] of sides.entries()) {
-        if (fatals[s]) continue;
+        if (na[s]) continue;
         process.stderr.write(`${side.label} ${tab} run ${i + 1}/${args.runs}\n`);
-        const payload = JSON.stringify({ root: side.root, cli: path.join(side.root, "bin/apm-flow.mjs"), repo: target.repo, checkout: target.checkout, tab });
         try {
-          const { stdout } = await exec(process.execPath, ["--experimental-strip-types", "--no-warnings", path.join(root, "scripts/bench-tabs/child.ts"), payload], { cwd: root, timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 });
-          const parsed = JSON.parse(stdout.trim().split("\n").at(-1));
-          if (parsed.fatal) fatals[s] = parsed.fatal;
+          const parsed = await childRun(side, target, tab);
+          if (parsed.fatal?.na) na[s] = parsed.fatal.message;
+          else if (parsed.fatal) failed[s].push(`run ${i + 1} failed: ${parsed.fatal.message}`);
           else runs[s].push(parsed);
         } catch (e) {
-          fatals[s] = { na: false, message: String(e.stderr || e.message).trim().split("\n").at(-1) };
+          failed[s].push(`run ${i + 1} failed: ${String(e.stderr || e.message).trim().split("\n").at(-1)}`);
         }
       }
     }
-    const names = readsOfTab(tab).map((r) => r.name);
     for (const s of sides.keys()) {
-      const fatal = fatals[s];
-      if (fatal) {
-        const why = fatal.message;
-        outs[s][tab] = { cold: null, warm: null, slowest: null, reads: [], skipped: [], na: fatal.na ? names.map((name) => ({ name, why })) : [], errors: fatal.na ? [] : names.map((name) => ({ name, why })) };
-      } else outs[s][tab] = summarize(runs[s], names);
+      const why = na[s] ?? failed[s].at(-1);
+      if (na[s] || !runs[s].length) {
+        outs[s][tab] = { cold: null, warm: null, slowest: null, reads: [], skipped: [], na: na[s] ? names.map((name) => ({ name, why })) : [], errors: na[s] ? [] : names.map((name) => ({ name, why })), warnings: [] };
+        continue;
+      }
+      const warnings = [...failed[s]];
+      // A worker read that left no live worker went through the one-run CLI fallback: warm is then not a warm worker.
+      const noWorker = runs[s].filter((r) => r.workers === 0);
+      if (usesWorker && noWorker.length) warnings.push(`no warm worker served the reads in ${noWorker.length} of ${runs[s].length} runs${noWorker[0].log?.[0] ? ` (${noWorker[0].log[0]})` : ""}`);
+      outs[s][tab] = summarize(runs[s], names, warnings);
     }
   }
   return outs;
 }
 
+// Ends the child processes and removes the --ref worktree. It runs at the end, and on SIGINT and SIGTERM, which skip `finally`.
+let refDir = null;
+function cleanup() {
+  for (const c of children) c.kill();
+  if (!refDir) return;
+  const dir = refDir;
+  refDir = null;
+  try { execFileSync("git", ["worktree", "remove", "--force", dir], { cwd: root, stdio: "ignore" }); } catch (e) { ignore("the folder is removed below and the worktree record is pruned", e); }
+  fs.rmSync(dir, { recursive: true, force: true });
+  try { execFileSync("git", ["worktree", "prune"], { cwd: root, stdio: "ignore" }); } catch (e) { ignore("a record that stays is pruned by the next git gc", e); }
+}
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { cleanup(); process.exit(130); });
+
 const target = await resolveTarget();
 const out = path.resolve(root, args.out ?? ".apm/tmp/bench-tabs");
 fs.mkdirSync(out, { recursive: true });
 
-let tree, base = null, refSha = null, refDir = null;
+let tree, base = null, refSha = null;
 try {
   const sides = [{ label: "tree", root }];
   if (args.ref) {
@@ -105,11 +139,7 @@ try {
   }
   [tree, base = null] = await measure(sides, target);
 } finally {
-  if (refDir) {
-    try { execFileSync("git", ["worktree", "remove", "--force", refDir], { cwd: root, stdio: "ignore" }); } catch (e) { ignore("the folder is removed below and the worktree record is pruned", e); }
-    fs.rmSync(refDir, { recursive: true, force: true });
-    try { execFileSync("git", ["worktree", "prune"], { cwd: root, stdio: "ignore" }); } catch (e) { ignore("a record that stays is pruned by the next git gc", e); }
-  }
+  cleanup();
 }
 
 // The worktree is gone by now: read the ref's package.json from git.
@@ -128,7 +158,7 @@ const meta = {
 const table = renderTable(tabs, tree, base);
 const notes = renderNotes(tabs, [["tree", tree], ...(base ? [["ref", base]] : [])]);
 const md = [
-  `Tab open time, median of ${args.runs} runs (cold: new process; warm: second open in the same process). "–" means no read of the tab finished; * marks a tab with a skipped, n/a or failed read.`,
+  `Tab open time, median of ${args.runs} runs (cold: new process; warm: second open in the same process). "–" means no read of the tab finished; * marks a tab with a skipped, n/a or failed read, a failed run or another warning.`,
   `Repository ${meta.repo}; machine ${meta.machine}; Node ${meta.node}; tree ${meta.tree.commit.slice(0, 8)} (apm-flow ${meta.tree.version ?? "unknown"})${meta.ref ? `; ref ${meta.ref.commit.slice(0, 8)} (apm-flow ${meta.ref.version ?? "unknown"})` : ""}.`,
   "",
   table,
