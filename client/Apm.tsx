@@ -6,6 +6,7 @@ import { ScrollView, useToast, type ToastApi } from "@getpaseo/plugin/client/ui"
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { RefreshControl, View } from "react-native";
+import { ignore } from "../shared/ignore.mjs";
 import {
   engineStatus, inbox, runsFeed, runtimeFeed, supervisorStart, whoami,
   type EngineStatus, type Inbox, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
@@ -54,7 +55,7 @@ export function useMe(): string | null {
   const [me, setMe] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    fetch({}).then((r) => live && setMe(r.user)).catch(() => {});
+    fetch({}).then((r) => live && setMe(r.user)).catch((e) => ignore("the signed-in name is only a label; the view works without it", e));
     return () => { live = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- run once on mount; the rpc function is new every render
   return me;

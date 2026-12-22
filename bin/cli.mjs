@@ -539,21 +539,14 @@ async function main() {
         const { store, primary, root } = v2ctx();
         const json = flag("--json");
         if (sub === "schema") return emit(cmd, () => v2.configSchema());
-        if (sub === "check") {
-          const loadErrors = [];
-          try {
-            loadConfig(root);
-          } catch (e) {
-            loadErrors.push(e.message);
-          }
-          return emit(cmd, () => v2.configCheck(store, { json, primary, loadErrors }));
-        }
+        if (sub === "check") return emit(cmd, () => v2.configCheck(store, { json, primary, load: () => loadConfig(root) }));
         return emit(cmd, () => (sub === "get" ? v2.configGet : v2.configExplain)(store, argv[2], { json, primary }));
       }
       if (sub && !sub.startsWith("-")) fail(await usage(cmd));
-      if (flag("--sources")) {
+      const view = flag("--view");
+      if (view || flag("--sources")) {
         const { store, primary } = v2ctx();
-        return emit(cmd, () => v2.configSources(store, { json: flag("--json"), primary }));
+        return emit(cmd, () => (view ? v2.configView(store, { primary }) : v2.configSources(store, { json: flag("--json"), primary })));
       }
       const config = loadRepoConfig();
       const { root, files, ...effective } = config;
@@ -1165,7 +1158,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | serve --stdio | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
       // Reads load only the config and state helpers; a sub-command that does more loads the rest in its own branch.
       const [{ repoRoot, primaryRoot, loadConfig, configStore }, { stateDir, statePath }] = await Promise.all([lib("config"), lib("state")]);
       if (sub === "non-blocking") {
@@ -1229,6 +1222,11 @@ async function main() {
           for (const e of r.errors) console.error(`error in ${e.step}: ${e.error}`);
         }
         return process.exit(r.errors.length ? 1 : 0);
+      }
+      if (sub === "serve") {
+        if (!flag("--stdio")) fail("engine serve --stdio");
+        const [{ serve }, { VERSION }] = await Promise.all([lib("engine/serve"), lib("skills")]);
+        return serve({ input: process.stdin, output: process.stdout, root: repoRoot(), deps: { version: VERSION } });
       }
       const dir = (["line", "rebuild-line", "merge-queue"].includes(sub) ? statePath : stateDir)(primaryRoot(repoRoot()));
       const { ENGINE_READS, engineRead } = await lib("engine/reads");

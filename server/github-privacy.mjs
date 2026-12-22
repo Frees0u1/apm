@@ -1,4 +1,5 @@
 import os from "node:os";
+import { ignore } from "../shared/ignore.mjs";
 
 // Categories only. The rejected values must not appear in diagnostics.
 export function privateContent(text, { home = os.homedir(), hostname = os.hostname() } = {}) {
@@ -20,7 +21,7 @@ export function assertPublicText(text, options) {
   // GitHub's JSON input may escape slashes or encode characters as Unicode. Check
   // decoded string values too so a normal JSON serializer cannot evade the guard.
   let root = null;
-  try { root = JSON.parse(text); } catch { root = null; }
+  try { root = JSON.parse(text); } catch { ignore("text that is not JSON is checked as plain text only", "parse error; its message can quote the checked text"); root = null; }
   if (root !== null) {
     const todo = [root];
     while (todo.length) {
