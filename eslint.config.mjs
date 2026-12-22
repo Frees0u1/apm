@@ -35,7 +35,6 @@ const apm = {
 export const MAX_LINES = 1000;
 export const MAX_LINES_PINS = {
   "bin/cli.mjs": 1865,
-  "workflow/lib/mcp.mjs": 1159,
 };
 
 const TS = "**/*.{ts,tsx,mts}";

@@ -1,5 +1,7 @@
 # 6. Status panel: design exploration
 
+> **Historical: superseded by [architecture-v3](../architecture-v3/README.md).** This page is a v2 design record. The current text is in [workflow/spec/](../../workflow/spec/).
+
 Status: **implemented** (W7, 2026-12-06; what the board does is in [docs/design.md section 9](../design.md#9-the-apm-panel-architecture-v2)). This replaces the v1 Overseer sheet with an **APM status panel** that has two tabs, **Status** and **Settings**. It is the board side of [3. Lifecycle architecture](03-lifecycle-architecture.md) and [4. Config and runtime state](04-config-and-runtime-state.md). Figma: see the link in [README](README.md#status-panel-figma).
 
 It keeps the board's existing visual system ([docs/design.md](../design.md) section 1): Paseo's 11 theme tokens, the host type scale (12/13/14/16/20, weights 500 and 600), the 4-point grid, radii 4/6/8/12/16, wide ≥ 600 and compact < 600, no shadows, no alpha tints, and status never told by color alone. No new visual direction is introduced.

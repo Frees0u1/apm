@@ -1,5 +1,7 @@
 # 9. Quota-wall queueing, automatic session resume, and strict agent-creation governance
 
+> **Historical: superseded by [architecture-v3](../architecture-v3/README.md).** This page is a v2 design record. The current text is in [workflow/spec/](../../workflow/spec/).
+
 Status: **technical proposal and implementation plan, for maintainer review** (2026-12-08). Tracks issue [#248](https://github.com/Frees0u1/apm/issues/248) (including the P0 conversation-preservation addendum from [#189](https://github.com/Frees0u1/apm/issues/189), related to [#229](https://github.com/Frees0u1/apm/issues/229)), and specifies the maintainer's repository-wide security mandate: **tighten all newly created agents' permissions and require explicit maintainer approval for every new agent creation outside initial new-task dispatch**.
 
 ---

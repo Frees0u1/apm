@@ -8,7 +8,8 @@ import { parseTarget, roleProviders } from "../providers.mjs";
 import { apmProviderId, BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { allDecisions, dismissDecisions, markApplied, markStep, readDecision, reopenDecision, requestDecision } from "./decisions.mjs";
 import { approveReplacement, bindAgent, dropStale, eventFromJob, listBindings, planTurn, postEvent, readBinding, sourceOf } from "./implementers.mjs";
-import { defaultGit, findIssueWorktree, inside, listWorktrees, sameFolder } from "./worktrees.mjs";
+import { isInside } from "../paths.mjs";
+import { defaultGit, findIssueWorktree, listWorktrees, sameFolder } from "./worktrees.mjs";
 import { hasHandle, listRuns } from "./runs.mjs";
 import { engineState } from "./state/index.mjs";
 
@@ -84,7 +85,7 @@ export async function checkExternal(engine, agentId, issue) {
   } catch (e) {
     ignore("git cannot list the worktrees: only the repository root counts", e);
   }
-  if (!cwd || !(inside(cwd, engine.config.root) || trees.some((t) => !t.prunable && inside(cwd, t.path)))) return { reason: `agent ${agentId} works outside this repository (${cwd ?? "no folder"})` };
+  if (!cwd || !(isInside(cwd, engine.config.root, { real: true }) || trees.some((t) => !t.prunable && isInside(cwd, t.path, { real: true })))) return { reason: `agent ${agentId} works outside this repository (${cwd ?? "no folder"})` };
   const allowed = roleProviders(engine.config, "implementer").map((t) => parseTarget(t).provider);
   // Paseo names some providers differently from APM (antigravity is agy): the check and the pin use the APM id.
   const provider = view.provider ? apmProviderId(view.provider) : null;
