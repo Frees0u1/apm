@@ -5,7 +5,7 @@ import { Text, View } from "react-native";
 import { configGet, notifyLog, type NotifyLogEntry } from "../shared/contracts";
 import { age } from "./format";
 import { Banner, Btn, msg, Press, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
-import { channelOf, hasModeRule, NOTIFY_ROWS } from "./notifications";
+import { channelOf, hasModeRule, historyPane, NOTIFY_ROWS } from "./notifications";
 import { optical, radius, space, type } from "./tokens";
 
 const CONFIG_KEY = (repo: string) => ["apm", "config", repo];
@@ -19,6 +19,7 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
   const readLog = useRpc(notifyLog);
   const config = useQuery({ queryKey: CONFIG_KEY(repo), queryFn: () => readConfig({ repo }) });
   const log = useQuery({ queryKey: LOG_KEY(repo), queryFn: () => readLog({ repo }), gcTime: 0 });
+  const pane = historyPane({ isLoading: log.isLoading, error: log.error, entries: log.data?.entries.length });
   const pad = compact ? space[3] : space[6];
   const view = config.data;
   const muted = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
@@ -41,9 +42,9 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
               ))}
           </SettingGroup>
           <SettingGroup title="History">
-            {log.isLoading ? <View style={{ padding: space[3] }}><Skeleton h={52} /></View>
-              : log.error ? <View style={{ padding: space[3] }}><Banner text={`Couldn't read the notification log: ${msg(log.error)}`} onRetry={() => void log.refetch()} /></View>
-              : !log.data?.entries.length ? <View style={{ padding: space[4] }}><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No notifications yet.</Text></View>
+            {pane === "loading" ? <View style={{ padding: space[3] }}><Skeleton h={52} /></View>
+              : pane === "error" ? <View style={{ padding: space[3] }}><Banner text={`Couldn't read the notification log: ${msg(log.error)}`} onRetry={() => void log.refetch()} /></View>
+              : pane === "empty" || !log.data ? <View style={{ padding: space[4] }}><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No notifications yet.</Text></View>
               : log.data.entries.map((e, i) => <LogRow key={`${e.at}:${e.event}:${i}`} entry={e} repo={repo} onShowIssue={onShowIssue} />)}
           </SettingGroup>
         </View>
