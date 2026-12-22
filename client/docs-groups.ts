@@ -10,6 +10,11 @@ export function docsCurrent(paths: readonly string[], open: string | null, compa
   return compact ? null : (groupDocs(paths)[0]?.files[0]?.path ?? null);
 }
 
+// The kept file is stale when the list is known (`ok`) and no longer tracks it: Screen then drops it from its slot.
+export function docsStale(ok: boolean, paths: readonly string[], open: string | null): boolean {
+  return ok && open !== null && !paths.includes(open);
+}
+
 export function groupDocs(paths: readonly string[]): DocsGroup[] {
   const byDir = new Map<string, DocsGroup["files"]>();
   for (const path of [...paths].sort()) {

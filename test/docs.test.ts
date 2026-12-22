@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import { docsCurrent, groupDocs } from "../client/docs-groups.ts";
+import { docsCurrent, docsStale, groupDocs } from "../client/docs-groups.ts";
 import { createDocs, DOCS_MAX_BYTES, type DocsDeps, type DocsFile } from "../server/docs.ts";
 
 const CHECKOUT = "/work/widgets";
@@ -184,4 +184,12 @@ test("the open file is kept while it is tracked; an untracked one gives the list
   assert.equal(docsCurrent(paths, null, true), null);
   assert.equal(docsCurrent(paths, null, false), "README.md");
   assert.equal(docsCurrent([], null, false), null);
+});
+
+test("the kept file is stale only when the list is known and no longer tracks it", () => {
+  const paths = ["README.md"];
+  assert.equal(docsStale(true, paths, "gone.md"), true);
+  assert.equal(docsStale(true, paths, "README.md"), false);
+  assert.equal(docsStale(true, paths, null), false);
+  assert.equal(docsStale(false, [], "gone.md"), false);
 });

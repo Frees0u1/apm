@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { docsList, docsRead } from "../shared/contracts";
-import { docsCurrent, groupDocs } from "./docs-groups";
+import { docsCurrent, docsStale, groupDocs } from "./docs-groups";
 import { Banner, Btn, Empty, MONO, msg, Press, Skeleton, useUi } from "./kit";
 import { radius, space, type } from "./tokens";
 
@@ -30,7 +30,7 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
   // Every pick sets `restore`: a late scroll event of the list that has just left the screen must not overwrite the saved offset.
   const pick = (path: string | null) => { restore.current = true; onOpen(path); };
   // A file that is no longer tracked leaves the slot in Screen, so it does not open again when it returns to the list.
-  const stale = data?.status === "ok" && open !== null && !paths.includes(open);
+  const stale = docsStale(data?.status === "ok", paths, open);
   useEffect(() => { if (stale) onOpen(null); }, [stale, onOpen]);
   const doc = useQuery({ queryKey: [...DOCS_KEY, "read", repo, current], queryFn: () => read({ repo, path: current! }), enabled: current !== null });
 
