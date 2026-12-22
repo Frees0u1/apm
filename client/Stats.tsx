@@ -3,13 +3,14 @@
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
-import { RefreshControl, Text, View, type TextStyle } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Platform, RefreshControl, Text, View, type TextStyle } from "react-native";
 import {
   agentStats, apmSettings, checkCheckouts, checkoutPatch, checkoutSourceText, longerWindow, statsCheckouts, tokenTotal, WINDOW_TEXT,
   type AgentStats, type DeliveryStats, type PermissionFlow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
 import { useUserRefresh } from "./refresh";
+import { cssEscaper, refocusIfLost, type FocusDoc } from "./focus-opener";
 import { useFocusReturn } from "./useFocusReturn";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format";
@@ -65,6 +66,13 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === repo ? prev : undefined),
   });
   const data = q.data;
+  // A save from the empty state unmounts that Choose checkout button once figures arrive: focus then goes to Change checkout on the row (web only).
+  const wasEmpty = useRef(false);
+  const isEmpty = data?.status === "no-checkout";
+  useEffect(() => {
+    if (wasEmpty.current && !isEmpty && Platform.OS === "web") refocusIfLost("Change checkout", (globalThis as { document?: FocusDoc }).document, cssEscaper(globalThis))?.focus();
+    wasEmpty.current = isEmpty;
+  }, [isEmpty]);
   // The last figures read for this repository: they stay under the error banner when a later read fails (8.7).
   const [last, setLast] = useState<{ key: string; data: AgentStats } | null>(null);
   const lastKey = `${repo} ${p.window}`;
@@ -382,6 +390,9 @@ export function PrAgents({ data }: { data: Result | undefined }) {
 
 /* ---------- The checkout in use (8.6) ---------- */
 
+// react-native-web ignores ellipsizeMode, so on web the cut at the start comes from right-to-left flow; the left-to-right marks around the path keep its slashes in order.
+const HEAD_CUT = { direction: "rtl", textAlign: "left" } as const;
+
 // One line: which checkout the figures come from (the source sentence is in the accessible label only), with Change to set, change or clear the path. The path is
 // checked first (`checkCheckouts`), then saved alone: only `statsCheckouts` is patched, so an open Settings form is untouched.
 function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: boolean; onEditing(on: boolean): void }) {
@@ -419,12 +430,13 @@ function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: bool
       setBusy(false);
     }
   };
+  const headCut = Platform.OS === "web" && !!found?.path;
   return (
     <View style={{ gap: space[2] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
         <View accessible accessibilityLabel={`Checkout of ${repo}: ${found?.path ?? "none"}. ${checkoutSourceText(found)}`} style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Checkout</Text>
-          <Text selectable numberOfLines={1} ellipsizeMode="head" style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: type.meta.fontSize, color: found?.path ? c.foreground : c.foregroundMuted }}>{found?.path ?? (q.isLoading ? "Looking for a checkout…" : "No checkout")}</Text>
+          <Text selectable numberOfLines={1} ellipsizeMode="head" style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: type.meta.fontSize, color: found?.path ? c.foreground : c.foregroundMuted, ...(headCut ? HEAD_CUT : null) }}>{headCut ? `\u200E${found.path}\u200E` : found?.path ?? (q.isLoading ? "Looking for a checkout…" : "No checkout")}</Text>
         </View>
         {editing ? null : <Btn kind="quiet" label="Change" a11y="Change checkout" onPress={open} />}
       </View>
