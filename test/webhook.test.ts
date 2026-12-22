@@ -9,7 +9,7 @@ import { Readable } from "node:stream";
 import test from "node:test";
 import { settingsSchema } from "../shared/contracts.ts";
 import {
-  createWebhook, DELIVERY_MAX, DELIVERY_TTL_MS, HEADERS_TIMEOUT_MS, isSignal, MAX_BODY, MAX_IN_FLIGHT, REQUEST_TIMEOUT_MS,
+  CHECK_INTERVAL_MS, createWebhook, DELIVERY_MAX, DELIVERY_TTL_MS, HEADERS_TIMEOUT_MS, isSignal, MAX_BODY, MAX_IN_FLIGHT, REQUEST_TIMEOUT_MS,
   signatureOk, type Listener, type ServerOptions,
 } from "../server/webhook.ts";
 
@@ -103,11 +103,16 @@ async function setup(patch: Record<string, unknown> = {}, repos = ["Acme/Web"]) 
   });
   await hook.apply();
   const address = `127.0.0.1:${settings.webhook.port}`;
-  const post = (body: string, event: string, secret: string | null = "s3cret", path = "/apm/webhook", delivery?: string) =>
-    net.request(address, {
+  // Each post is a distinct delivery: trailing spaces (still valid JSON) change the body and so the signature, because the
+  // listener drops a repeated signature. exact: true sends the body as given, to replay it; delivery sets X-GitHub-Delivery.
+  let nonce = 0;
+  const post = (text: string, event: string, secret: string | null = "s3cret", path = "/apm/webhook", { exact = false, delivery }: { exact?: boolean; delivery?: string } = {}) => {
+    const body = exact ? text : text + " ".repeat(++nonce);
+    return net.request(address, {
       method: "POST", path, body,
       headers: { "x-github-event": event, ...(delivery ? { "x-github-delivery": delivery } : {}), ...(secret === null ? {} : { "x-hub-signature-256": sign(secret, body) }) },
     });
+  };
   return { hook, changes, signals, post, net, address, clock, port: settings.webhook.port, set: (next: typeof settings) => { settings = next; } };
 }
 
@@ -415,7 +420,9 @@ test("a declared content-length above the limit is answered 413 before the body 
 test("the server factory gets request and header timeouts", async () => {
   const t = await setup();
   try {
-    assert.deepEqual(t.net.serverOpts, [{ requestTimeout: REQUEST_TIMEOUT_MS, headersTimeout: HEADERS_TIMEOUT_MS }]);
+    // The check interval matters: node closes a slow request only on that timer (30 s by default).
+    assert.deepEqual(t.net.serverOpts, [{ requestTimeout: REQUEST_TIMEOUT_MS, headersTimeout: HEADERS_TIMEOUT_MS, connectionsCheckingInterval: CHECK_INTERVAL_MS }]);
+    assert.ok(CHECK_INTERVAL_MS <= 1000);
   } finally { await t.hook.stop(); }
 });
 
@@ -435,46 +442,64 @@ test("requests over the in-flight cap get 503; deliveries are accepted again onc
   } finally { await t.hook.stop(); }
 });
 
-test("a signed delivery sent again with the same delivery id inside the window is answered 202 and changes nothing", async () => {
+test("requests that fail while being read (a client abort, a timeout) free their in-flight slots", async () => {
+  const t = await setup();
+  try {
+    const held = Array.from({ length: MAX_IN_FLIGHT }, () => heldBody());
+    const pending = held.map((h) => t.net.request(t.address, { method: "POST", stream: h.stream, headers: { "x-github-event": "issues" } }));
+    const body = JSON.stringify({ repository: { full_name: "Acme/Web" } });
+    assert.equal((await t.post(body, "issues")).status, 503);
+    for (const h of held) h.stream.destroy(new Error("aborted")); // readBody throws on every one
+    assert.deepEqual((await Promise.all(pending)).map((r) => r.status), held.map(() => 500));
+    const res = await t.post(body, "issues");
+    assert.equal(res.status, 202);
+    assert.equal(res.body, "OK");
+  } finally { await t.hook.stop(); }
+});
+
+test("a signed delivery replayed inside the window is answered 202 and changes nothing, whatever X-GitHub-Delivery says", async () => {
   const t = await setup();
   try {
     const body = JSON.stringify({ repository: { full_name: "Acme/Web" }, issue: { number: 4 } });
-    assert.equal((await t.post(body, "issues", "s3cret", "/apm/webhook", "d-1")).status, 202);
+    const exact = (delivery?: string) => t.post(body, "issues", "s3cret", "/apm/webhook", { exact: true, delivery });
+    assert.equal((await exact("d-1")).body, "OK");
     await t.clock.advance(750);
     assert.deepEqual(t.changes, ["Acme/Web:issues"]);
     const recent = t.hook.status().recent;
     await t.clock.advance(1000);
-    const again = await t.post(body, "issues", "s3cret", "/apm/webhook", "d-1");
-    assert.equal(again.status, 202);
-    assert.equal(again.body, "Duplicate delivery");
+    for (const again of [await exact("d-1"), await exact("d-other"), await exact()]) {
+      assert.equal(again.status, 202);
+      assert.equal(again.body, "Duplicate delivery");
+    }
     await t.clock.advance(750);
     assert.deepEqual(t.changes, ["Acme/Web:issues"]);
     assert.deepEqual(t.hook.status().recent, recent);
     assert.equal(t.hook.status().lastDelivery, 1000);
-    // Another id, and a delivery with no id, are processed; the same id after the window is processed again.
-    assert.equal((await t.post(body, "issues", "s3cret", "/apm/webhook", "d-2")).body, "OK");
+    // A different body is a different delivery; the same body after the window is processed again.
     assert.equal((await t.post(body, "issues")).body, "OK");
     await t.clock.advance(DELIVERY_TTL_MS);
-    assert.equal((await t.post(body, "issues", "s3cret", "/apm/webhook", "d-1")).body, "OK");
+    assert.equal((await exact("d-1")).body, "OK");
   } finally { await t.hook.stop(); }
 });
 
-test("the ids of unsigned or wrongly signed requests are not recorded", async () => {
+test("the signatures of unsigned or wrongly signed requests are not recorded", async () => {
   const t = await setup();
   try {
     const body = JSON.stringify({ repository: { full_name: "Acme/Web" } });
-    assert.equal((await t.post(body, "issues", null, "/apm/webhook", "d-9")).status, 401);
-    assert.equal((await t.post(body, "issues", "wrong", "/apm/webhook", "d-9")).status, 401);
-    assert.equal((await t.post(body, "issues", "s3cret", "/apm/webhook", "d-9")).body, "OK");
+    const body401 = (secret: string | null) => t.post(body, "issues", secret, "/apm/webhook", { exact: true, delivery: "d-9" });
+    assert.equal((await body401(null)).status, 401);
+    assert.equal((await body401("wrong")).status, 401);
+    assert.equal((await body401("s3cret")).body, "OK");
   } finally { await t.hook.stop(); }
 });
 
-test("the delivery id cache keeps at most DELIVERY_MAX ids, oldest first out", async () => {
+test("the replay cache keeps at most DELIVERY_MAX signatures, oldest first out", async () => {
   const t = await setup();
   try {
-    const body = JSON.stringify({ repository: { full_name: "Acme/Web" } });
-    for (let i = 0; i <= DELIVERY_MAX; i++) await t.post(body, "issues", "s3cret", "/apm/webhook", `d-${i}`);
-    assert.equal((await t.post(body, "issues", "s3cret", "/apm/webhook", "d-0")).body, "OK"); // evicted
-    assert.equal((await t.post(body, "issues", "s3cret", "/apm/webhook", `d-${DELIVERY_MAX}`)).body, "Duplicate delivery");
+    const body = (i: number) => JSON.stringify({ repository: { full_name: "Acme/Web" }, n: i });
+    const exact = (i: number) => t.post(body(i), "issues", "s3cret", "/apm/webhook", { exact: true });
+    for (let i = 0; i <= DELIVERY_MAX; i++) await exact(i);
+    assert.equal((await exact(0)).body, "OK"); // evicted
+    assert.equal((await exact(DELIVERY_MAX)).body, "Duplicate delivery");
   } finally { await t.hook.stop(); }
 });

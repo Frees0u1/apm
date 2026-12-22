@@ -10,10 +10,13 @@ import { ignore } from "../shared/ignore.mjs";
 export const WATCHED_EVENTS = new Set<string>(WEBHOOK_EVENTS);
 export const MAX_BODY = 2 * 1024 * 1024;
 // Limits that keep a slow, large or repeated request cheap: the whole request and its headers must arrive in time, at
-// most MAX_IN_FLIGHT requests are read at once, and a signed delivery id seen inside DELIVERY_TTL_MS is answered 202
-// and dropped (at most DELIVERY_MAX ids are kept, oldest first out).
+// most MAX_IN_FLIGHT requests are read at once, and a signed delivery whose signature was seen inside DELIVERY_TTL_MS
+// is answered 202 and dropped (at most DELIVERY_MAX signatures are kept, oldest first out). The signature covers the
+// body, so a replayed body is caught whatever X-GitHub-Delivery says; the header itself is not signed.
 export const REQUEST_TIMEOUT_MS = 10_000;
 export const HEADERS_TIMEOUT_MS = 5_000;
+// Node checks the two timeouts only on this timer (30 s by default), so a slow request would hold its slot far longer.
+export const CHECK_INTERVAL_MS = 1_000;
 export const MAX_IN_FLIGHT = 16;
 export const DELIVERY_TTL_MS = 10 * 60_000;
 export const DELIVERY_MAX = 1000;
@@ -61,7 +64,7 @@ export type WebhookDeps = {
 };
 
 // The timeouts the listener sets on its HTTP server (node:http's own options).
-export type ServerOptions = { requestTimeout: number; headersTimeout: number };
+export type ServerOptions = { requestTimeout: number; headersTimeout: number; connectionsCheckingInterval: number };
 
 // The part of node:http's Server the listener uses.
 export type Listener = {
@@ -153,11 +156,11 @@ export function createWebhook(deps: WebhookDeps) {
   // Bumped whenever the listener closes: a request that was mid-flight on an older listener must not queue a change.
   let epoch = 0;
 
-  // Requests being read now, and recent signed delivery ids (insertion order, oldest first) with when each arrived.
+  // Requests being read now, and the signatures of recent signed deliveries (insertion order, oldest first) with when each arrived.
   let inFlight = 0;
   const deliveries = new Map<string, number>();
 
-  // True when a signed delivery id was already seen inside the window; otherwise records it.
+  // True when this signature was already seen inside the window; otherwise records it.
   function repeated(id: string): boolean {
     const at = deps.now();
     for (const [key, seen] of deliveries) {
@@ -203,9 +206,9 @@ export function createWebhook(deps: WebhookDeps) {
       lastRejected = deps.now();
       return reply(res, 401, "Bad signature");
     }
-    // Only a signed delivery records its id, so an unsigned request cannot block a real one. A delivery without the header is processed.
-    const id = req.headers["x-github-delivery"];
-    if (typeof id === "string" && id && repeated(id)) return reply(res, 202, "Duplicate delivery");
+    // The key is the verified signature, which covers the body: a replay with another or no X-GitHub-Delivery is caught too.
+    // Only a signed delivery records its key, so an unsigned request cannot block a real one.
+    if (repeated(sig as string)) return reply(res, 202, "Duplicate delivery");
     lastDelivery = deps.now();
     const rawEvent = req.headers["x-github-event"];
     const event = typeof rawEvent === "string" ? rawEvent : "";
@@ -294,7 +297,8 @@ export function createWebhook(deps: WebhookDeps) {
       await closeNow();
       error = null;
       if (!config.enabled) return;
-      const next = createServer({ requestTimeout: REQUEST_TIMEOUT_MS, headersTimeout: HEADERS_TIMEOUT_MS }, (req, res) => {
+      const opts = { requestTimeout: REQUEST_TIMEOUT_MS, headersTimeout: HEADERS_TIMEOUT_MS, connectionsCheckingInterval: CHECK_INTERVAL_MS };
+      const next = createServer(opts, (req, res) => {
         void handle(config, req, res).catch((e) => {
           deps.log(`webhook: ${(e as Error).message}`);
           if (!res.headersSent) reply(res, 500);
