@@ -165,16 +165,82 @@ test("apm worker: an error reply rejects with its message; a line that is not JS
   h.worker.stop();
 });
 
-test("apm worker: an idle worker is ended; the next read spawns a new one", async () => {
+test("apm worker: no idle timer is armed after a served read, and the worker stays up", async () => {
   const h = harness();
   await h.worker.read("/c", "panel-live");
-  assert.ok([...h.timers.values()].some((t) => t.ms === 5 * 60_000));
-  h.fire(5 * 60_000);
-  assert.equal(h.children[0].killed, 1);
-  assert.equal(h.worker.workerCount(), 0);
+  assert.equal(h.timers.size, 0);
+  for (const ms of new Set([...h.timers.values()].map((t) => t.ms))) h.fire(ms);
+  assert.equal(h.children[0].killed, 0);
+  assert.equal(h.worker.workerCount(), 1);
   await h.worker.read("/c", "panel-live");
+  assert.equal(h.children.length, 1);
+  h.worker.stop();
+});
+
+test("apm worker: warm starts a worker with hello before any read, and the first read reuses it", async () => {
+  const h = harness();
+  await h.worker.warm(["/a", "/b"]);
+  assert.equal(h.children.length, 2);
+  assert.deepEqual(h.children.map((c) => c.written.map((r) => r.op)), [["hello"], ["hello"]]);
+  await h.worker.read("/a", "panel-live");
+  assert.equal(h.children.length, 2);
+  assert.deepEqual(h.children[0].written.map((r) => r.op), ["hello", "panel-live"]);
+  h.worker.stop();
+});
+
+test("apm worker: warm at once followed by a read spawns one worker", async () => {
+  const h = harness();
+  const warming = h.worker.warm(["/c"]);
+  await h.worker.read("/c", "panel-live");
+  await warming;
+  assert.equal(h.children.length, 1);
+  h.worker.stop();
+});
+
+test("apm worker: warm with a shorter list ends the worker of the checkout it leaves out", async () => {
+  const h = harness();
+  await h.worker.warm(["/a", "/b"]);
+  await h.worker.warm(["/a"]);
+  assert.deepEqual(h.children.map((c) => c.killed), [0, 1]);
+  assert.equal(h.worker.workerCount(), 1);
   assert.equal(h.children.length, 2);
   h.worker.stop();
+});
+
+test("apm worker: an older warm that finishes after a newer one leaves no worker for a removed checkout", async () => {
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>((r) => { release = r; });
+  const h = harness();
+  const locate = h.deps.locate;
+  let calls = 0;
+  // The first locate (warm A) waits; later ones answer at once.
+  h.deps.locate = async () => { if (++calls === 1) await gate; return locate(); };
+  const worker = createApmWorker(h.deps);
+  const a = worker.warm(["/a", "/b"]);
+  await worker.warm(["/a"]);
+  release?.();
+  await a;
+  assert.equal(worker.workerCount(), 1);
+  assert.equal(h.children.filter((c) => c.killed === 0).length, 1);
+  worker.stop();
+});
+
+test("apm worker: warm after stop() spawns nothing", async () => {
+  const h = harness();
+  h.worker.stop();
+  await h.worker.warm(["/c"]);
+  assert.equal(h.children.length, 0);
+});
+
+test("apm worker: a warm whose start fails rejects nothing and logs", async () => {
+  const logs: string[] = [];
+  const none = harness({ locate: async () => null, log: (m) => logs.push(m) });
+  await none.worker.warm(["/c"]);
+  assert.equal(none.children.length, 0);
+  assert.equal(logs.length, 1);
+  const thrown = harness({ spawn: () => { throw new Error("spawn boom"); } });
+  await thrown.worker.warm(["/c"]);
+  assert.equal(thrown.worker.workerCount(), 0);
 });
 
 test("apm worker: stop() ends every worker, and a later read uses the one-shot fallback with no spawn", async () => {
