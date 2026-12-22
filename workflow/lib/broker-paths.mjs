@@ -9,10 +9,13 @@ import { ownTaskDirs, ownTaskIn } from "./task-dir.mjs";
 import { isInside } from "./paths.mjs";
 import { dotGlob } from "./shell-loop.mjs";
 
-// sort writes with -o / --output.
-const SORT_WRITE = /^sort\b.*\s-o\S*|^file\b.*\s(?:-[A-Za-z]*f\b|--files-from)/;
-// Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre (runs a program).
-const READ_UNSAFE = /\s(--output\b|--files0-from\b|--files-from\b|--no-index\b|--pre\b|--pre-glob\b|--ext-diff\b|--textconv\b)/;
+// sort writes with -o / --output, runs a program with --compress-program and writes temporary files with -T. Short flags
+// may be bundled (`-no x`, `-nT/tmp`) and long ones abbreviated (`--o`, `--compress`, `--te`).
+const SORT_WRITE = /^sort\b.*\s(?:-[A-Za-z]*[oT]|--(?:o|co|te))|^file\b.*\s(?:-[A-Za-z]*f\b|--files-from)/;
+// Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre and --hostname-bin
+// (run a program), and git grep's -O / --open-files-in-pager (runs a program; `-O` is anchored to git grep because
+// `ls -O` is a plain read).
+const READ_UNSAFE = /\s(--output\b|--files0-from\b|--files-from\b|--no-index\b|--pre\b|--pre-glob\b|--hostname-bin\b|--ext-diff\b|--textconv\b)|^git grep\b.*\s(?:-[A-Za-z]*O|--op)/;
 
 // Whether a word (quotes removed) holds something the shell expands: a backtick, or a `$` before a name, a digit, a
 // special parameter, `{` or `(`. A `$` before anything else stays literal (`grep "^$"`, `sed 's/x$//'`).

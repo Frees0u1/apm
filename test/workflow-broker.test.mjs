@@ -216,6 +216,19 @@ test("broker: read means the worktree, the repository and the APM state, nothing
   for (const cmd of ["git diff --no-index --output=x a b", "git diff --no-index --ext-diff a b", "git diff --no-index --textconv a b", "git diff --no-index a", "git diff --no-index a b c", "git diff --no-index -- a b", "git grep --no-index x"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
+  // A program a read option runs, or a file it writes: git grep -O, sips editing flags, sort -T / --compress-program, rg --hostname-bin.
+  for (const cmd of [
+    "git grep -Ovim foo", "git grep -O foo", "git grep -nOvim foo", "git grep --open-files-in-pager=vim foo",
+    "sips -g pixelWidth -s format png --out .apm/tmp/b.png .apm/tmp/a.png", "sips -g pixelWidth .apm/tmp/a.png --out .apm/tmp/b.png", "sips -g pixelWidth -s format jpeg .apm/tmp/a.png", "sips -g -s format png .apm/tmp/a.png",
+    "sort --compress-program=sh a.md", "sort --compress=sh a.md", "sort -T /tmp a.md", "sort -nT/tmp a.md", "sort -no out a.md", "sort --temporary-directory=/tmp a.md",
+    "rg --hostname-bin=sh x",
+  ]) {
+    assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
+  }
+  // The plain forms of those commands stay reads.
+  for (const cmd of ["git grep -n foo", "sort -n a.md", "sort -t, -k2 a.md", "sips -g pixelWidth -g pixelHeight .apm/tmp/a.png", "ls -O"]) {
+    assert.equal(askc("verifier", bash(cmd)).decision, "approve", cmd);
+  }
   // gh output templates can print GH_TOKEN; --web opens a browser.
   for (const cmd of ["gh pr view 5 --jq env", "gh pr view 5 -q '$ENV.GH_TOKEN'", "gh api repos/o/r/pulls/5 --jq env"]) assert.equal(askc("verifier", bash(cmd)).rule, "invariant:gh-env-template", cmd);
   for (const cmd of ["gh issue view 5 --web", "gh pr view 5 -w"]) {
