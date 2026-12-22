@@ -49,10 +49,12 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
   // The list and the file have their own ScrollViews, so the offset of one never carries into the other; the file's is keyed by path and opens at its top.
   if (compact) {
     return current ? (
-      <Pad key={current}>
-        <View style={{ alignItems: "flex-start" }}><Btn kind="quiet" icon="ChevronLeft" label="Files" a11y="Back to the file list" onPress={() => pick(null)} /></View>
-        {reader}
-      </Pad>
+      <View style={{ flex: 1 }}>
+        <View style={{ alignItems: "flex-start", paddingHorizontal: space[3], paddingVertical: space[1], borderBottomWidth: 1, borderColor: c.border }}>
+          <Btn kind="quiet" icon="ChevronLeft" label="Files" a11y="Back to the file list" onPress={() => pick(null)} />
+        </View>
+        <Pad key={current}>{reader}</Pad>
+      </View>
     ) : (
       <Pad key="list" scroller={listRef}
         onScroll={(y) => { if (!restore.current) listY.current = y; }}
