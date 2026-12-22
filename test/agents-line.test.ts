@@ -6,7 +6,7 @@ import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, li
 import { contrast, parse } from "../client/tint.ts";
 import { shipBrief } from "../client/task-brief.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
-import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
+import { AGENT_COLORS, visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
 const agent = (id: string, status: AgentStatus = "running"): CardAgent =>
   ({ id, name: id, role: "implementer", provider: "claude", model: null, status, since: null, open: "self" });
@@ -615,6 +615,15 @@ test("the factory text reads at 4.5:1 on every surface it is drawn on", () => {
   }
   for (const s of ["crate", "sticker"] as const) {
     assert.ok(ratio(FACTORY.crateInk, FACTORY[s]) >= 4.5, `crateInk on ${s}: ${ratio(FACTORY.crateInk, FACTORY[s]).toFixed(2)}`);
+  }
+  // The merged crate's label, and the "You" tag and kit accent text on the hazard fill.
+  assert.ok(ratio(FACTORY.crateInk, FACTORY.merge) >= 4.5, "crateInk on merge");
+  assert.ok(ratio(FACTORY.floor, FACTORY.hazard) >= 4.5, "floor on hazard");
+});
+
+test("the robot icon reads at 3:1 on every robot fill", () => {
+  for (const [provider, roles] of Object.entries(AGENT_COLORS)) for (const [role, fill] of Object.entries(roles)) {
+    assert.ok(ratio(FACTORY.robotInk, fill) >= 3, `robotInk on ${provider} ${role}: ${ratio(FACTORY.robotInk, fill).toFixed(2)}`);
   }
 });
 
