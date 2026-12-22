@@ -282,11 +282,11 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void
             <View style={{ paddingTop: optical }}><Icon name={icon.name} size={16} color={icon.color} /></View>
             {titleBlock}
           </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical, paddingLeft: space[6] }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[1] + optical, rowGap: space[1], paddingLeft: space[6] }}>
             <AgentRow item={pr} refText={ref} />
             <ChecksChip pr={pr} hidePending={waiting?.kind === "ci"} />
             <VerdictChip pr={pr} />
-            <View style={{ marginLeft: "auto" }}>{action}</View>
+            <View style={{ marginLeft: "auto", flexShrink: 0 }}>{action}</View>
           </View>
         </View>
       ) : (

@@ -127,7 +127,7 @@ function Queue({ repo, queue, hook }: { repo: string; queue: MergeQueue; hook: s
   }, [droppedKeys, gone]);
   const header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
   return (
-    <View style={{ gap: space[2] }}>
+    <View style={{ gap: space[2], marginTop: space[3] }}>
       <Title text="Merge queue" count={queued.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
       {!queuedRows.length && !m.shown.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : null}
       {queuedRows.length ? (
@@ -180,7 +180,7 @@ export function MergeQueuePanel({ repo }: { repo: string }) {
   const q = useMergeQueue(repo);
   if (!q.data && q.error) {
     return (
-      <View style={{ gap: space[2] }}>
+      <View style={{ gap: space[2], marginTop: space[3] }}>
         <Title text="Merge queue" />
         <InlineError text={`Couldn't read the merge queue: ${msg(q.error)}`} />
         <Press accessibilityRole="button" accessibilityLabel="Retry Merge queue" onPress={() => void q.refetch()} hitSlop={10} hover={false} style={{ alignSelf: "flex-start" }}>
@@ -189,7 +189,7 @@ export function MergeQueuePanel({ repo }: { repo: string }) {
       </View>
     );
   }
-  if (!q.data) return <View style={{ gap: space[2] }}><Title text="Merge queue" /><Skeleton h={88} r={radius.panel} /></View>;
+  if (!q.data) return <View style={{ gap: space[2], marginTop: space[3] }}><Title text="Merge queue" /><Skeleton h={88} r={radius.panel} /></View>;
   const queue = q.data.mergeQueue;
   if (!queue) return null;
   // Live updates is on when the listener is up; with no delivery for this repository yet the engine keeps its normal snapshot.
