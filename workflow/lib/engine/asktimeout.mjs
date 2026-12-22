@@ -2,7 +2,7 @@
 // waited `permissions.askTimeout`, and a second one once it has waited `permissions.askTimeoutFatal`. The run keeps waiting: an ask never ends an agent.
 import { engineState, stateOf } from "./state/index.mjs";
 import { sendNotify } from "../notify.mjs";
-import { supervisorModeOf } from "../supervisor-mode.mjs";
+import { readMode, supervisorModeOf } from "../supervisor-mode.mjs";
 import { ACTIVE_STATES, listRuns, updateRun } from "./runs.mjs";
 
 
@@ -40,8 +40,10 @@ export async function askTimeouts(engine) {
       }
       if (soft && waitMs >= soft && !ask.notified) {
         updateRun(engineState(engine), r.run, (cur) => ({ asks: { ...(cur.asks || {}), [id]: { ...(cur.asks?.[id] || ask), notified: new Date(now).toISOString() } } }), now);
-        // In autopilot the supervisor settles routine requests first; it escalates a stuck one itself, so no soft push.
-        const pushed = supervisorModeOf(engine.config, engine.dir) !== "autopilot";
+        // In autopilot the supervisor settles routine requests first and escalates a stuck one itself, so no soft push.
+        // While it cannot act (quiet period, or no authorized agent) nobody escalates, so the soft push stays.
+        const supervisorActs = supervisorModeOf(engine.config, engine.dir) === "autopilot" && !engineState(engine).doc("supervisor").get(null)?.quiet && Boolean(readMode(engine.dir)?.authorizedAgentId);
+        const pushed = !supervisorActs;
         if (pushed) sendNotify(engine.config, `${engine.repo}: ${what} is waiting`, `${what} has waited ${Math.round(waitMs / 60000)}m for permission to run: ${ask.subject}`, { dir: engine.dir, now });
         engineState(engine).events.append({ kind: "permission.notify", run: r.run, request: id, subject: ask.subject, waitMs, ...(pushed ? {} : { pushed: false, reason: "autopilot" }) }, now);
         out.notified.push(item);

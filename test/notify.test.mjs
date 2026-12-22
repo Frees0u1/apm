@@ -30,6 +30,11 @@ test("sendNotify: the same push inside the window runs the command once, and aga
   assert.equal(sendNotify(config, "t", "other", { dir, now: T0 + 1, run }), true, "another message is another key");
   assert.equal(sendNotify(config, "t", "m", { dir, now: T0 + NOTIFY_WINDOW_MS, run }), true, "after the window");
   assert.deepEqual(calls.map((c) => c[2]), ["m", "other", "m"]);
+  // Equal text with another key (two stuck requests on one issue) is not a repeat.
+  assert.equal(sendNotify(config, "t", "same", { dir, key: "permission:a", now: T0, run }), true);
+  assert.equal(sendNotify(config, "t", "same", { dir, key: "permission:b", now: T0, run }), true);
+  assert.equal(sendNotify(config, "t", "same", { dir, key: "permission:a", now: T0 + 1, run }), false);
+  calls.length = 3;
   // Without a state directory every call pushes.
   assert.equal(sendNotify(config, "t", "m", { run }), true);
   assert.equal(sendNotify(config, "t", "m", { run }), true);

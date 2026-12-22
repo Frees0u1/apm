@@ -505,7 +505,8 @@ export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now
     result = evaluateLocked(engine, st, cur ?? {}, { panel, snap, mode, now, enqueueJob, notices, quietNow: quiet });
     return result.persisted;
   });
-  for (const [title, message] of notices) sendNotify(engine.config, title, message, { dir: engine.dir, now });
+  // The ledger key names the event, so two stuck requests on one issue never share a window key.
+  for (const [title, message, key] of notices) sendNotify(engine.config, title, message, { dir: engine.dir, now, ...(key ? { key } : {}) });
   return result.value;
 }
 
@@ -542,7 +543,7 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
       const ref = event.fact?.pr ? `PR #${event.fact.pr}` : event.fact?.issue ? `#${event.fact.issue}` : event.msg;
       const what = event.kind === "review" ? "PR review" : "permission request";
       const why = busyWait ? "has been waiting while the supervisor was busy" : "is still pending after supervisor retries";
-      notices.push([`${engine.repo}: supervisor could not finish ${what}`, `${ref} ${why}; check Paseo.`]);
+      notices.push([`${engine.repo}: supervisor could not finish ${what}`, `${ref} ${why}; check Paseo.`, event.key]);
       st.events.append({ kind: "supervisor.escalate", key: event.key, eventKind: event.kind, ref: event.fact ?? null, reason: busyWait ? "busy" : "retries" }, now);
       escalated.push(event.key);
     }
