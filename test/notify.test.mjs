@@ -197,4 +197,3 @@ test("emitNotify: the command gets only the expanded title and message", (t) => 
   send("permission.still-waiting", "m", { repo: "o/r", ref: { kind: "issue", number: 5 } });
   assert.deepEqual(calls, [["notify-test", "o/r: #5 implementer is still waiting", "#5 implementer has waited 5m for permission to run: m. It keeps waiting until you answer."]]);
 });
-
