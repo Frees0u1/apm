@@ -543,6 +543,8 @@ An incomplete run (a cancel, an exhausted budget, a collector that did not end `
 
 ## Reading a report
 
+`apm-flow report` (no subcommand) is the scheduled push summary, not an agent report. In `autopilot` it pushes only when an item awaits review, is Blocked or unanswered, or a decision card is `maintainerOnly`, or when the engine is stalled. See [supervisor.md](supervisor.md) section 4.
+
 `apm-flow report parse` reads stdin, or with `--pr <n>` / `--issue <n>` reads the newest trusted `<!-- apm:report -->` comment (`--issue` also checks the issue's agent PR on `<branchPrefix><n>`). `--since <iso>` (1-second slack), `--role`, and `--run <id>` filter to one run: reports naming another run are skipped, and a report naming this run beats a legacy report. A malformed block inside the window is invalid, not missing. Output is one line (`#12 implementer awaiting-approval -> verify`, plus ` · needs: …` when set) or `invalid report · <reasons>` with exit code `1`. `--json` outputs the parsed report and routed action. It writes no state.
 
 Lenient parsing fills a missing `v` (`1`) and a missing `next` from the Routing table (an explicit `next` must still match), and accepts a bare JSON envelope (as Codex outputs under `outputSchema`). The publisher always posts complete blocks.

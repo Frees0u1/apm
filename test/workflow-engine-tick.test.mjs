@@ -418,6 +418,42 @@ test("measured asking: waitMs on every resolution, a notification at askTimeout,
   void notified;
 });
 
+// One ask in autopilot; `prepare(dir)` sets up the supervisor state. Returns the events and the push keys after askTimeout.
+async function autopilotAsk(t, prepare) {
+  const { askTimeouts } = await import("../workflow/lib/engine/asktimeout.mjs");
+  const { setMode, bindAuthorizedAgent } = await import("../workflow/lib/supervisor-mode.mjs");
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+  // A command that cannot start: the push is best effort, and the notify state records which pushes were tried.
+  const eng = { ...engine, config: { ...config, notify: ["apm-test-no-such-notify", "{title}", "{message}"], permissions: { askTimeout: "5m", askTimeoutFatal: "60m" } } };
+  setMode(dir, "autopilot", { authorize: true });
+  const run = (await tick(eng)).started[0].run;
+  // Bound after the tick: the tick finds no supervisor agent in the memory backend and would clear the binding.
+  bindAuthorizedAgent(dir, "supervisor-1");
+  prepare(dir);
+  mem.ask(run, { id: "p1", provider: "claude", name: "Bash", kind: "tool", input: { command: "npm pack left-pad version" } });
+  await brokerPass(eng);
+  advance(6 * 60_000);
+  const soft = await askTimeouts(eng);
+  const pushes = () => Object.keys(stateOf(dir).doc("notify").get(null)?.sent ?? {});
+  return { dir, soft, pushes, fatal: async () => { advance(55 * 60_000); return askTimeouts(eng); } };
+}
+
+test("measured asking in autopilot: no soft push at askTimeout, the askTimeoutFatal reminder still pushes", async (t) => {
+  const { dir, soft, pushes, fatal } = await autopilotAsk(t, () => {});
+  assert.equal(soft.notified.length, 1, "the ask is still marked notified");
+  assert.deepEqual(readEvents(dir, { kind: "permission.notify" }).map((e) => [e.pushed, e.reason]), [[false, "autopilot"]]);
+  assert.deepEqual(pushes().filter((k) => k.includes("is waiting")), [], "no push was tried");
+  assert.equal((await fatal()).escalated.length, 1);
+  assert.equal(pushes().filter((k) => k.includes("is still waiting")).length, 1, "the fatal reminder pushed");
+});
+
+test("measured asking in autopilot: the soft push stays while the supervisor is quiet", async (t) => {
+  const { dir, soft, pushes } = await autopilotAsk(t, (d) => stateOf(d).doc("supervisor").set({ quiet: { since: Date.now(), until: null, reason: "quota" } }));
+  assert.equal(soft.notified.length, 1);
+  assert.deepEqual(readEvents(dir, { kind: "permission.notify" }).map((e) => e.pushed), [undefined]);
+  assert.equal(pushes().filter((k) => k.includes("is waiting")).length, 1, "the soft push went out");
+});
+
 test("idle report grace allows a late report without asking again", async (t) => {
   const { mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.reportGraceMs = 30_000;
