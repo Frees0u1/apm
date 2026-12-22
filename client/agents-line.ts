@@ -145,6 +145,9 @@ export const writeSpeed = (s: number) => { sessionSpeed = s; };
 export const bandTop = (g: Geometry, i: number) => g.headH + i * g.bandH;
 // Where a station's stamp sits in a lane: in the upper part of its row (the crate stands in the lower part).
 export const stampTop = (g: Geometry, s: Station) => bandTop(g, STATIONS.indexOf(s)) + Math.round(g.bandH * 0.22);
+// Where the Approval and Merge marks sit in their row: near its top, so the mark and the line under it end above the crate
+// that stands in the lower part of the same row (crateTop).
+export const markTop = (g: Geometry, s: Station) => bandTop(g, STATIONS.indexOf(s)) + (g.compact ? 3 : 10);
 // Where a crate's top stands in its lane: low in its station's row, so its robots stand above it; in the bin when shipped.
 export const crateTop = (g: Geometry, station: Station | "shipped") =>
   station === "shipped" ? bandTop(g, STATIONS.length) + (g.binH - g.crateH) / 2 : bandTop(g, STATIONS.indexOf(station)) + g.bandH - g.crateH - 6;

@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
+  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleText, lanes, liveLanes, lineGeometry, logRows, markTop, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -337,7 +337,7 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
         return (
           <View key={s} accessibilityLabel={loading ? STATION_LABEL[s] : `${STATION_LABEL[s]}, ${st?.word ?? "no state"}${st?.slots ? `, ${st.slots}` : ""}`} style={{ height: g.bandH, paddingHorizontal: short ? 4 : space[2], paddingVertical: short ? 4 : space[2], gap: short ? 2 : 3, borderTopWidth: 1, borderColor: F.edge }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: short ? 3 : 5 }}>
-              <Lamp color={s === "merge" && tone !== "muted" ? F.merge : toneColor(tone)} size={8} glow={tone !== "muted"} />
+              <Lamp color={s === "merge" && tone === "ok" ? F.merge : toneColor(tone)} size={8} glow={tone !== "muted"} />
               <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.compact ? (short ? 9 : 10) : type.caption.fontSize, fontWeight: "800", color: s === "merge" ? F.merge : F.text, letterSpacing: g.compact ? 0 : 1 }}>{(short ? SHORT_LABEL[s] : STATION_LABEL[s]).toUpperCase()}</Text>
             </View>
             {loading ? <View style={{ width: "80%" }}><Skeleton h={8} r={2} /></View>
@@ -498,14 +498,14 @@ function SkipMark({ g, skip }: { g: Geometry; skip: NonNullable<Crate["reviewSki
 // (rejected), with the approver under a decision. The accessible label keeps the full wording.
 function ApprovalMark({ g, mark }: { g: Geometry; mark: ApprovalMarkData }) {
   const color = mark.tone === "hazard" ? F.hazard : toneColor(mark.tone);
-  const size = g.compact ? 20 : 24;
+  const size = g.compact ? 18 : 24;
   return (
     <View pointerEvents="none" accessibilityLabel={mark.a11y}
-      style={{ position: "absolute", left: 0, width: g.laneW, top: stampTop(g, "approval"), alignItems: "center", gap: 2 }}>
+      style={{ position: "absolute", left: 0, width: g.laneW, top: markTop(g, "approval"), alignItems: "center", gap: g.compact ? 1 : 2 }}>
       <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: color, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
         <Icon name={mark.icon} size={12} color={color} />
       </View>
-      {mark.under ? <Text numberOfLines={1} style={{ maxWidth: g.laneW - 4, textAlign: "center", fontSize: 9, lineHeight: 11, fontWeight: "700", color: F.muted, backgroundColor: F.floor, paddingHorizontal: 2 }}>{mark.under}</Text> : null}
+      {mark.under ? <Text numberOfLines={1} style={{ maxWidth: g.laneW - 4, textAlign: "center", fontSize: 9, lineHeight: g.compact ? 10 : 11, fontWeight: "700", color: F.muted, backgroundColor: F.floor, paddingHorizontal: 2 }}>{mark.under}</Text> : null}
     </View>
   );
 }
@@ -527,7 +527,7 @@ function MergeMark({ g }: { g: Geometry }) {
   const { reduceMotion } = useUi();
   return (
     <View pointerEvents="none" accessibilityLabel="Merge in progress"
-      style={{ position: "absolute", left: 0, width: g.laneW, top: stampTop(g, "merge"), alignItems: "center" }}>
+      style={{ position: "absolute", left: 0, width: g.laneW, top: markTop(g, "merge"), alignItems: "center" }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, height: 20, borderRadius: 10, borderWidth: 1, borderColor: F.merge, backgroundColor: F.floor }}>
         {reduceMotion ? <Icon name="LoaderCircle" size={11} color={F.merge} /> : <ActivityIndicator size="small" color={F.merge} style={{ transform: [{ scale: 0.6 }], width: 11, height: 11 }} />}
         <Text numberOfLines={1} style={{ fontSize: g.compact ? 9 : 10, fontWeight: "800", color: F.merge }}>Merging</Text>
@@ -560,7 +560,7 @@ function CrateRider({ g, crate: c, y, freshRobots, onRobot, onCrate }: { g: Geom
   const { shown: crew, gone } = usePresence(c.agents, (a) => a.id, false);
   const riders = drawnCrew(crew, now);
   const label = [`#${c.issue} ${c.title}`, `at ${c.station}`, ...(c.prs.length ? [`PR ${c.prs.join(", ")}`] : []), ...c.agents.map((a) => `${agentWho(a, `#${c.issue}`)}, ${stateWord(a)}`),
-    ...(c.waitsOnYou ? ["waits on you"] : []), ...(c.paused ? ["waiting for quota"] : [])].join("; ");
+    ...(holdsForYou(c) ? ["waits on you"] : []), ...(c.paused ? ["waiting for quota"] : [])].join("; ");
   // The Approval mark at the station already shows the raised hand, so the crate carries the tag only without a mark.
   const hold = holdsForYou(c) && !approvalMark(c);
   const riderH = Math.round(12 + 1.18 * g.robot);
