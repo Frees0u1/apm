@@ -87,7 +87,8 @@ export function projectionSource(cache, today = () => new Date().toISOString().s
     ].filter((d) => DAY.test(d ?? "")).sort();
     return { from: days[0] ?? null, to: today() };
   };
-  return { events, runs, range };
+  // `immutable` tells the reads that the events and runs never change under this source, so they keep the fold of it.
+  return { events, runs, range, immutable: true };
 }
 
 // The projection's format (docs/design.md 10.12.2): the keys a compact row may hold, and the check both readers apply.
@@ -175,7 +176,17 @@ function factsOf(run, moves) {
     end: first(ENDED),
     reported: stamps ? first(REPORTED) ?? first(ENDED) : null,
     outcome: failed ? "fail" : "done",
-    stateAt: (t) => line.filter((x) => x.at <= t).at(-1)?.to ?? null,
+    // `line` is sorted by time: the state is the last move at or before `t`, found by a binary search.
+    stateAt: (t) => {
+      let lo = 0;
+      let hi = line.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (line[mid].at <= t) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo === 0 ? null : line[lo - 1].to ?? null;
+    },
   };
 }
 
@@ -195,6 +206,61 @@ function foldRuns(source, events) {
   for (const e of events) if (e.kind === "merged" && e.issue && e.pr) issueOfPr.set(e.pr, e.issue);
   for (const f of facts) f.issue ??= issueOfPr.get(f.pr) ?? null;
   return { facts, issueOfPr };
+}
+
+// The fold of a source and what it derives, built once for a source whose rows cannot change (`immutable`, the projection
+// source) and kept on it, so the board's reads of one projection share it (docs/design.md 10.12.2). Any other source folds
+// anew at each read. A reader never changes what the fold holds: it copies before it sorts.
+const FOLDS = new WeakMap();
+function foldOf(state) {
+  const source = sourceOf(state);
+  const keep = source.immutable === true;
+  const hit = keep ? FOLDS.get(source) : undefined;
+  if (hit) return hit;
+  const log = source.events({});
+  const fold = { source, log, ...foldRuns(source, log), index: null, list: null };
+  if (keep) FOLDS.set(source, fold);
+  return fold;
+}
+
+// The indexes `lineAt` reads, so that it makes no pass over the log or the run facts for each crate. Each list holds every
+// row of its key in log order (the time cutoff stays in `lineAt`).
+function indexOf(fold) {
+  if (fold.index) return fold.index;
+  const { log, facts, issueOfPr, source } = fold;
+  const push = (map, key, value) => {
+    const list = map.get(key);
+    if (list) list.push(value);
+    else map.set(key, [value]);
+  };
+  const withIssue = (e) => ({ ...e, issue: e.issue ?? issueOfPr.get(e.pr) ?? null });
+  const index = {
+    mergedBy: new Map(), donesBy: new Map(), closedBy: new Map(), approvalsBy: new Map(), reworkBy: new Map(),
+    mergeStartBy: new Map(), factsBy: new Map(), supervisorApproves: [], everShipped: new Set(), skips: null,
+  };
+  for (const e of log) {
+    if (e.kind === "merged") {
+      const x = withIssue(e);
+      push(index.mergedBy, x.issue, x);
+      if (x.issue) index.everShipped.add(x.issue);
+    } else if (e.kind === "merge.done") {
+      const x = withIssue(e);
+      push(index.donesBy, x.issue, x);
+      if (x.issue) index.everShipped.add(x.issue);
+    } else if (e.kind === "issue.closed") {
+      push(index.closedBy, e.issue, e);
+      const issue = e.issue ?? issueOfPr.get(e.pr);
+      if (issue) index.everShipped.add(issue);
+    } else if (e.kind === "approval") push(index.approvalsBy, e.pr, e);
+    else if (e.kind === "supervisor.approve") index.supervisorApproves.push(e);
+    else if (e.kind === "merge.start") push(index.mergeStartBy, e.pr, e);
+    else if (e.kind === "implementer.event" && e.event === "sync-main" && MERGE_REWORK.has(e.reason)) push(index.reworkBy, e.pr, e);
+  }
+  for (const f of facts) if (f.issue) push(index.factsBy, f.issue, f);
+  index.issues = [...index.factsBy.keys()].sort((a, b) => a - b);
+  index.skips = skipOf(log, source.reviewOf);
+  fold.index = index;
+  return index;
 }
 
 const holdEntry = (e) => (e.type === "runtime.add" && e.entry?.kind === "hold" ? e.entry : null);
@@ -283,14 +349,29 @@ function supervisorAt(log, at) {
 // `issue` keeps one item's events, `sinceMerge` starts after the merge of that PR. `truncated`: the range starts before
 // the first day the history keeps.
 export function lineEvents(state, { since = null, until = null, issue = null, sinceMerge = null } = {}) {
-  const source = sourceOf(state);
-  const log = source.events({});
-  const { facts, issueOfPr } = foldRuns(source, log);
+  const fold = foldOf(state);
+  const source = fold.source;
+  // The ordered events do not depend on the filter, so a kept fold keeps them too; the filters below only read them.
+  let list = (fold.list ??= allLineEvents(fold));
+  const range = source.range();
+  const mergeAt = sinceMerge === null ? null : list.find((e) => e.kind === "merge" && e.pr === sinceMerge)?.at ?? null;
+  if (sinceMerge !== null && mergeAt === null) throw fail(`--since-merge: no merge of PR ${sinceMerge} in the history`);
+  const from = since === null ? null : ms(since);
+  const to = until === null ? null : ms(until);
+  if ((from !== null && Number.isNaN(from)) || (to !== null && Number.isNaN(to))) throw fail("a time is not an ISO time");
+  list = list.filter((e) => (from === null || ms(e.at) >= from) && (to === null || ms(e.at) <= to) && (mergeAt === null || ms(e.at) > ms(mergeAt)) && (issue === null || e.issue === issue));
+  const first = range.from ? Date.parse(range.from) : null;
+  const lower = [from, mergeAt === null ? null : ms(mergeAt)].find((x) => x !== null) ?? null;
+  return { events: list, range, truncated: first !== null && lower !== null && lower < first };
+}
+
+// Every line event of the history, in time order, before any filter.
+function allLineEvents({ log, facts, issueOfPr }) {
   const supervisorApproves = log.filter((e) => e.kind === "supervisor.approve");
   const out = [];
   const add = (at, kind, f = {}) => out.push({ at: iso(at), kind, issue: f.issue ?? null, pr: f.pr ?? null, role: f.role ?? null, station: f.station ?? null, run: f.run ?? null, outcome: f.outcome ?? null, provider: f.provider ?? null, text: f.text });
   const seen = new Set();
-  const sorted = facts.sort((a, b) => a.start - b.start);
+  const sorted = [...facts].sort((a, b) => a.start - b.start);
   // The run before each run on its issue: the issue's newest run with a station that started earlier (of several at that
   // time, the first). One pass, a start time at a time, so a run never counts one that started with it.
   const newest = new Map();
@@ -347,17 +428,7 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
     }
   }
   // Time order; events at one time keep the order they were made in (start, bind, handover, verdict, end).
-  let list = out.map((e, i) => [e, i]).sort((a, b) => ms(a[0].at) - ms(b[0].at) || a[1] - b[1]).map((x) => x[0]);
-  const range = source.range();
-  const mergeAt = sinceMerge === null ? null : list.find((e) => e.kind === "merge" && e.pr === sinceMerge)?.at ?? null;
-  if (sinceMerge !== null && mergeAt === null) throw fail(`--since-merge: no merge of PR ${sinceMerge} in the history`);
-  const from = since === null ? null : ms(since);
-  const to = until === null ? null : ms(until);
-  if ((from !== null && Number.isNaN(from)) || (to !== null && Number.isNaN(to))) throw fail("a time is not an ISO time");
-  list = list.filter((e) => (from === null || ms(e.at) >= from) && (to === null || ms(e.at) <= to) && (mergeAt === null || ms(e.at) > ms(mergeAt)) && (issue === null || e.issue === issue));
-  const first = range.from ? Date.parse(range.from) : null;
-  const lower = [from, mergeAt === null ? null : ms(mergeAt)].find((x) => x !== null) ?? null;
-  return { events: list, range, truncated: first !== null && lower !== null && lower < first };
+  return out.map((e, i) => [e, i]).sort((a, b) => ms(a[0].at) - ms(b[0].at) || a[1] - b[1]).map((x) => x[0]);
 }
 
 // The brief of one item (spec: engine.md "Line history", the brief): the life of an issue as one ordered list, from the
@@ -402,9 +473,8 @@ function waitsOf(f, log) {
 
 export function lineBrief(state, { issue } = {}) {
   if (!Number.isSafeInteger(issue) || issue < 1) throw fail("--issue: not a positive integer");
-  const source = sourceOf(state);
-  const log = source.events({});
-  const { facts, issueOfPr } = foldRuns(source, log);
+  const fold = foldOf(state);
+  const { source, log, facts, issueOfPr } = fold;
   const skips = skipOf(log, source.reviewOf);
   const supervisorApproves = log.filter((e) => e.kind === "supervisor.approve");
   const issueOf = (e) => e.issue ?? issueOfPr.get(e.pr ?? e.ref?.pr) ?? null;
@@ -625,6 +695,7 @@ function shipItemsAt(log, at, issueOfPr, titles) {
   const byPr = new Map();
   const fromDone = new Map();
   for (const e of log) {
+    if (e.kind !== "merged" && e.kind !== "merge.done") continue;
     const time = ms(e.at);
     if (!Number.isFinite(time) || time > at || e.pr == null) continue;
     if (e.kind === "merged") {
@@ -654,11 +725,10 @@ function shipItemsAt(log, at, issueOfPr, titles) {
 export function lineAt(state, t) {
   const at = ms(t);
   if (!Number.isFinite(at)) throw fail("--at: not an ISO time");
-  const source = sourceOf(state);
-  const full = source.events({});
-  const { facts: all, issueOfPr } = foldRuns(source, full);
-  const skips = skipOf(full, source.reviewOf);
-  const merged = full.filter((e) => e.kind === "merged" && ms(e.at) <= at).map((e) => ({ ...e, issue: e.issue ?? issueOfPr.get(e.pr) ?? null }));
+  const fold = foldOf(state);
+  const { source, log: full, facts: all, issueOfPr } = fold;
+  const index = indexOf(fold);
+  const { skips, everShipped } = index;
   const snap = source.snapshot() ?? {};
   const titles = new Map([...(snap.issues ?? []), ...(snap.prs ?? [])].map((x) => [x.number, x.title]));
   const facts = all.filter((f) => f.start <= at);
@@ -667,15 +737,14 @@ export function lineAt(state, t) {
   // before `t`. An issue that is open now (the snapshot holds the open issues) ignores the events older than its newest
   // run at `t`: it was reopened, or the merged PR did not close it, and its work went on. An issue with neither event
   // that is not open now shipped at its last recorded activity. Without a snapshot nothing ships by that rule.
-  const closed = full.filter((e) => e.kind === "issue.closed" && ms(e.at) <= at);
-  const dones = full.filter((e) => e.kind === "merge.done" && ms(e.at) <= at).map((e) => ({ ...e, issue: e.issue ?? issueOfPr.get(e.pr) ?? null }));
-  const shipEvents = [...merged, ...dones, ...closed];
-  const everShipped = new Set(full.filter((e) => e.kind === "issue.closed" || e.kind === "merged" || e.kind === "merge.done").map((e) => e.issue ?? issueOfPr.get(e.pr)).filter(Boolean));
+  // The events of one issue come from the indexes, in the order `merged`, `merge.done`, `issue.closed`.
+  const upTo = (list) => (list ?? []).filter((e) => ms(e.at) <= at);
+  const shipOf = (issue) => ({ merged: upTo(index.mergedBy.get(issue)), dones: upTo(index.donesBy.get(issue)), closed: upTo(index.closedBy.get(issue)) });
   const openNow = Array.isArray(snap.issues) ? new Set(snap.issues.map((i) => i.number)) : null;
-  const lastActivity = (issue) => Math.max(...all.filter((f) => f.issue === issue).flatMap((f) => [f.start, f.end, f.reported]).filter((x) => Number.isFinite(x)));
-  const shipTime = (issue) => {
-    const newestRun = openNow?.has(issue) ? Math.max(-Infinity, ...facts.filter((f) => f.issue === issue).map((f) => f.start)) : -Infinity;
-    const own = shipEvents.filter((e) => e.issue === issue).map((e) => ms(e.at)).filter((x) => x >= newestRun);
+  const lastActivity = (issue) => Math.max(...(index.factsBy.get(issue) ?? []).flatMap((f) => [f.start, f.end, f.reported]).filter((x) => Number.isFinite(x)));
+  const shipTime = (issue, ship, issueFacts) => {
+    const newestRun = openNow?.has(issue) ? Math.max(-Infinity, ...issueFacts.map((f) => f.start)) : -Infinity;
+    const own = [...ship.merged, ...ship.dones, ...ship.closed].map((e) => ms(e.at)).filter((x) => x >= newestRun);
     if (own.length) return Math.max(...own);
     if (openNow && !openNow.has(issue) && !everShipped.has(issue)) {
       const last = lastActivity(issue);
@@ -700,24 +769,26 @@ export function lineAt(state, t) {
     // matches. An old approval never carries into a round its head does not
     // name, so the crate awaits approval instead of showing a stale outcome.
     const head = verifiers.at(-1)?.run?.result?.head ?? null;
-    const decisions = head === null ? [] : full
-      .filter((e) => e.kind === "approval" && ms(e.at) <= at && (e.issue === issue || issueOfPr.get(e.pr) === issue) && e.pr === pass.pr && e.head === head)
+    const decisions = head === null ? [] : (index.approvalsBy.get(pass.pr) ?? [])
+      .filter((e) => ms(e.at) <= at && (e.issue === issue || issueOfPr.get(e.pr) === issue) && e.head === head)
       .sort((a, b) => ms(a.at) - ms(b.at));
     const last = decisions.at(-1);
     if (!last) return { state: "Awaiting approval", by: null, actor: null, pr: pass.pr, head, at: iso(pass.at) };
-    const actor = approvalActor(last, full.filter((e) => e.kind === "supervisor.approve" && ms(e.at) <= at));
+    const actor = approvalActor(last, upTo(index.supervisorApproves));
     return { state: approvalState(actor, last.decision), by: last.by ?? null, actor, pr: last.pr ?? pass.pr, head: last.head ?? head, at: last.decidedAt ?? last.at };
   };
   const progress = mergeProgressAt(full, at, issueOfPr);
   const shipItems = shipItemsAt(full, at, issueOfPr, titles);
   const crates = [];
-  for (const issue of [...new Set(facts.map((f) => f.issue).filter(Boolean))].sort((a, b) => a - b)) {
-    const mine = facts.filter((f) => f.issue === issue && f.station).sort((a, b) => a.start - b.start);
+  for (const issue of index.issues) {
+    const issueFacts = index.factsBy.get(issue).filter((f) => f.start <= at);
+    const mine = issueFacts.filter((f) => f.station).sort((a, b) => a.start - b.start);
     if (!mine.length) continue;
+    const ship = shipOf(issue);
     const trail = mine.filter((f) => f.reported !== null && f.reported <= at).sort((a, b) => a.reported - b.reported)
       .map((f) => ({ station: f.station, outcome: f.outcome, at: f.reported, pr: f.pr }));
     const running = mine.filter(live);
-    const shippedAt = shipTime(issue);
+    const shippedAt = shipTime(issue, ship, issueFacts);
     let station;
     let since;
     // A live run keeps its lane, also on an issue that already shipped (a verifier started after the merge).
@@ -732,8 +803,8 @@ export function lineAt(state, t) {
       station = trail.length ? restStation(trail) : mine.at(-1).station;
       since = trail.length ? trail.at(-1).at : mine.at(-1).start;
     }
-    const prs = [...new Set([...mine.map((f) => f.pr), ...merged.filter((e) => e.issue === issue).map((e) => e.pr), ...dones.filter((e) => e.issue === issue).map((e) => e.pr)].filter(Boolean))].sort((a, b) => a - b);
-    const title = shipEvents.find((e) => e.issue === issue && e.title)?.title ?? titles.get(issue) ?? `#${issue}`;
+    const prs = [...new Set([...mine.map((f) => f.pr), ...ship.merged.map((e) => e.pr), ...ship.dones.map((e) => e.pr)].filter(Boolean))].sort((a, b) => a - b);
+    const title = [...ship.merged, ...ship.dones, ...ship.closed].find((e) => e.title)?.title ?? titles.get(issue) ?? `#${issue}`;
     const agents = running.map((f) => agentOf(f, at, title === `#${issue}` ? null : title));
     // The PR active in the frame is the newest run's PR at or before `t`; its recorded zero-reviewer plan, if any,
     // marks the review station skipped from the recorded time. A later PR without a skip clears an earlier PR's mark.
@@ -741,13 +812,13 @@ export function lineAt(state, t) {
     // The rework mark for the active PR: the newest merge-related `sync-main`
     // hand-back at or before `t`. A later implement run or a later merge
     // attempt clears it. Kept at the frame time like every other cutoff.
-    const reworkEvents = activePr === null ? [] : full
-      .filter((e) => e.kind === "implementer.event" && e.event === "sync-main" && MERGE_REWORK.has(e.reason) && ms(e.at) <= at && (e.issue === issue || issueOfPr.get(e.pr) === issue) && e.pr === activePr)
+    const reworkEvents = activePr === null ? [] : (index.reworkBy.get(activePr) ?? [])
+      .filter((e) => ms(e.at) <= at && (e.issue === issue || issueOfPr.get(e.pr) === issue))
       .sort((a, b) => ms(a.at) - ms(b.at));
     const lastRework = reworkEvents.at(-1);
     const reworkAt = lastRework ? ms(lastRework.at) : null;
     const clearedByImpl = reworkAt !== null && mine.some((f) => f.run.role === "implementer" && f.start > reworkAt && f.start <= at);
-    const clearedByMerge = reworkAt !== null && full.some((e) => e.kind === "merge.start" && e.pr === activePr && ms(e.at) > reworkAt && ms(e.at) <= at);
+    const clearedByMerge = reworkAt !== null && (index.mergeStartBy.get(activePr) ?? []).some((e) => ms(e.at) > reworkAt && ms(e.at) <= at);
     const rework = lastRework && !clearedByImpl && !clearedByMerge ? { pr: activePr, at: reworkAt } : undefined;
     let approval = (station === "approval" || station === "merge") ? crateApproval(issue, trail, mine) : undefined;
     // An approved decision on the current head moves the crate to Merge. A
