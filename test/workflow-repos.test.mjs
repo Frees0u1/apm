@@ -33,10 +33,10 @@ function runCli(cwd, env, ...args) {
   });
 }
 
-test("repos: registryPath honors APM_CONFIG_HOME, then an absolute XDG_CONFIG_HOME, and ignores relative values", () => {
+test("repos: registryPath honors APM_CONFIG_HOME, then an absolute XDG_CONFIG_HOME, and resolves a relative value against the current directory", () => {
   assert.equal(registryPath({ APM_CONFIG_HOME: "/tmp/apm-home", XDG_CONFIG_HOME: "/tmp/xdg-cfg" }), path.resolve("/tmp/apm-home", "repositories.json"));
   assert.equal(registryPath({ XDG_CONFIG_HOME: "/tmp/xdg-cfg", HOME: "/tmp/home" }), path.resolve("/tmp/xdg-cfg", "apm", "repositories.json"));
-  assert.equal(registryPath({ XDG_CONFIG_HOME: "relative/path", HOME: "/tmp/home" }), path.resolve("/tmp/home", ".config", "apm", "repositories.json"));
+  assert.equal(registryPath({ XDG_CONFIG_HOME: "relative/path", HOME: "/tmp/home" }), path.resolve("relative/path", "apm", "repositories.json"));
   assert.equal(registryPath({ HOME: "/tmp/home" }), path.resolve("/tmp/home", ".config", "apm", "repositories.json"));
 });
 

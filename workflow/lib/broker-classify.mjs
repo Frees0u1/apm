@@ -30,8 +30,9 @@ const CLASSIFIERS = [
   [/^git branch( (-a|-r|-v|-vv|--list|--show-current|--all|--remotes|--verbose|--contains \S+|--merged( \S+)?))*$/, "read"],
   [/^git tag( (-l|--list|-n\d*|--sort=\S+|\S+\*))*$/, "read"],
   [/^git worktree list\b/, "read"],
-  // Image size and format of a screenshot (`sips -g pixelWidth file.png`); the editing flags (-s, -c, -z, --out) are not here.
-  [/^sips( -g \S+)+( \S+)+$/, "read"],
+  // Image size and format of a screenshot (`sips -g pixelWidth file.png`); the editing flags (-s, -c, -z, --out) are not here:
+  // no key or file operand starts with `-`.
+  [/^sips( -g [^\s-]\S*)+( [^\s-]\S*)+$/, "read"],
   // Read forms only: `git remote add|remove|set-url` and a `git config` that sets a value stay unclassified.
   [/^git remote( -v| --verbose| show\b| get-url\b|$)/, "read"],
   [/^git config (--get|--get-all|--get-regexp|--list|-l)\b/, "read"],

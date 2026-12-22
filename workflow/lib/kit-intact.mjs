@@ -59,4 +59,17 @@ export function exitOnLoadFailure(e, { exit = process.exit, err = console.error 
   return exit(INSTALL_IN_PROGRESS_EXIT);
 }
 
+// A lazy load of one CLI module: a failed load exits 75 with the marker before the command acts, and the kit is
+// checked after every load, so a package replaced while the command runs never mixes old and new files.
+export async function loadChecked(load, { exit = process.exit, err = console.error, ...guard } = {}) {
+  let mod;
+  try {
+    mod = await load();
+  } catch (e) {
+    return exitOnLoadFailure(e, { exit, err });
+  }
+  assertKitIntact({ exit, err, ...guard });
+  return mod;
+}
+
 recorded = recordKitIdentity();
