@@ -367,13 +367,13 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
   const webProps = web ? ({ onKeyDown } as object) : {};
   // On compact the row scrolls sideways when the tabs are wider than the screen; the chosen tab is centered in view.
   const scroller = useRef<{ scrollTo(o: { x: number; animated: boolean }): void } | null>(null);
-  const [viewW, setViewW] = useState(0);
+  const viewW = useRef(0);
   const sx = span?.x;
   const sw = span?.w;
   useEffect(() => {
-    if (!compact || sx === undefined || sw === undefined || viewW === 0) return;
-    scroller.current?.scrollTo({ x: Math.max(0, sx + sw / 2 - viewW / 2), animated: !reduced("translate", reduceMotion) });
-  }, [sx, sw, viewW, compact, reduceMotion]);
+    if (!compact || sx === undefined || sw === undefined || viewW.current === 0) return;
+    scroller.current?.scrollTo({ x: Math.max(0, sx + sw / 2 - viewW.current / 2), animated: !reduced("translate", reduceMotion) });
+  }, [sx, sw, compact, reduceMotion]);
   const row = (
     <View accessibilityRole="tablist" accessibilityLabel={p.a11y} {...webProps} style={{ flexDirection: "row", alignItems: "stretch" }}>
       {p.options.map((o, i) => {
@@ -398,7 +398,7 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
   );
   if (!compact) return row;
   return (
-    <ScrollView ref={scroller as never} horizontal showsHorizontalScrollIndicator={false} onLayout={(e) => setViewW(e.nativeEvent.layout.width)}>
+    <ScrollView ref={scroller as never} horizontal showsHorizontalScrollIndicator={false} onLayout={(e) => { viewW.current = e.nativeEvent.layout.width; }}>
       {row}
     </ScrollView>
   );
