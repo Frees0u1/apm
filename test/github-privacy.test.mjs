@@ -69,6 +69,33 @@ test("checks -F body files, flags before the action, default actions and more pu
   assert.throws(() => checkGhWrite(["label", "edit", "x", "--name", privatePath]), /home path/);
   assert.throws(() => checkGhWrite(["release", "edit", "v1", "--notes", privatePath]), /home path/);
   assert.throws(() => checkGhWrite(["release", "edit", "v1", "--notes-file", "n.md"], { readFile }), /home path/);
+  // Review findings: a flag before the action may take a value, so the parse fails closed
+  assert.throws(() => checkGhWrite(["pr", "--body-file", "view", "comment", "5"], { readFile }), /home path/);
+  assert.throws(() => checkGhWrite(["gist", "--desc", "list", "create", "f"]), /gist/);
+  assert.throws(() => checkGhWrite(["release", "--notes", "view", "create", "v1"]), /upload/);
+  assert.throws(() => checkGhWrite(["label", "--description", privatePath, "create", "x"]), /home path/);
+  assert.doesNotThrow(() => checkGhWrite(["pr", "-Ro/r", "view", "5"]));
+  assert.throws(() => checkGhWrite(["pr", "--repo=o/r", "comment", "5", "--body", privatePath]), /home path/);
+  // combined short flags with F read the body file
+  assert.throws(() => checkGhWrite(["pr", "create", "-dF", "f.md"], { readFile }), /home path/);
+  assert.throws(() => checkGhWrite(["pr", "review", "5", "-aF", "f.md"], { readFile }), /home path/);
+  assert.throws(() => checkGhWrite(["pr", "merge", "5", "-dFf.md"], { readFile }), /home path/);
+  // aliases and extensions cannot hide a publish command
+  assert.throws(() => checkGhWrite(["alias", "set", "c", "pr comment"]), /alias/);
+  assert.throws(() => checkGhWrite(["alias", "import", "f"]), /alias/);
+  assert.throws(() => checkGhWrite(["extension", "install", "o/gh-x"]), /extension/);
+  // more publish commands
+  assert.throws(() => checkGhWrite(["repo", "create", "r", "--description", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["repo", "create", "r", "--push"]), /upload/);
+  assert.throws(() => checkGhWrite(["repo", "create", "r", "--source=."]), /upload/);
+  assert.throws(() => checkGhWrite(["variable", "set", "N", "--body", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["secret", "set", "N", "--body", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["project", "item-create", "1", "--title", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["project", "create", "--title", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["workflow", "run", "w.yml", "-f", `k=${privatePath}`]), /home path/);
+  assert.doesNotThrow(() => checkGhWrite(["project", "list"]));
+  assert.doesNotThrow(() => checkGhWrite(["workflow", "list"]));
+  assert.doesNotThrow(() => checkGhWrite(["variable", "list"]));
   // AC-5: gh api keeps -F as a field
   assert.doesNotThrow(() => checkGhWrite(["api", "repos/o/r/issues/1", "-X", "PATCH", "-F", "number=5"], { readFile }));
   assert.doesNotThrow(() => checkGhWrite(["repo", "view", "o/r"]));
