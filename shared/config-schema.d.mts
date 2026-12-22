@@ -69,7 +69,6 @@ export interface Grant {
   provider?: string;
 }
 
-export const LAYERS: string[];
 export const KNOWN_PROVIDERS: string[];
 export const DISPATCH_ROLES: string[];
 export const MODEL_ROLES: string[];

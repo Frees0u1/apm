@@ -32,7 +32,8 @@
     "eva:snapshot": "node scripts/eva/snapshot.mjs",
     "trace": "node --experimental-strip-types scripts/trace/run.mjs",
     "policy-diff": "node scripts/policy-diff.mjs",
-    "state-chart": "node scripts/state-chart.mjs"
+    "state-chart": "node scripts/state-chart.mjs",
+    "unused-exports": "node scripts/unused-exports.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
