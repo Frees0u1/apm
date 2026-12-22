@@ -47,11 +47,17 @@ const IMPLEMENTER = [
   "mkdir -p .apm/tmp/shots",
 ];
 
+// A read-only role files a new problem outside its scope inline: a duplicate search, a check, and a filing that waits on a card.
+const INTAKE = [
+  "gh issue list --search x",
+  "apm-flow request check --title t --body b --type Task --state Triage",
+];
+
 export const MANDATED = {
   implementer: [...COMMON, ...WRITER, ...IMPLEMENTER],
   setup: [...COMMON, ...WRITER],
-  verifier: [...COMMON, "apm-flow config get maintainers", "git show abc123", "git log --oneline abc123..def456", "git fetch origin", "git checkout --detach abc123", "gh pr diff 5", "git show origin/main:README.md", "apm-flow memory path", "apm-flow corrections 5", "apm-flow artifacts 5", "apm-flow skills check 5"],
-  reviewer: [...COMMON, "git fetch origin", "git checkout --detach abc123"],
+  verifier: [...COMMON, ...INTAKE, "apm-flow config get maintainers", "git show abc123", "git log --oneline abc123..def456", "git fetch origin", "git checkout --detach abc123", "gh pr diff 5", "git show origin/main:README.md", "apm-flow memory path", "apm-flow corrections 5", "apm-flow artifacts 5", "apm-flow skills check 5"],
+  reviewer: [...COMMON, ...INTAKE, "git fetch origin", "git checkout --detach abc123"],
   planner: COMMON,
 };
 
@@ -146,7 +152,8 @@ export function promptCommandDrift({ root, config, rolePrompt, explain, grants =
         }
         if (explain) {
           const e = explain({ config, grants, role, command, cwd, state });
-          if (e.decision !== "allow") gaps.push(`${role} prompt/skill command \`${command}\` would ${e.decision === "ask" ? "wait for you to run" : "be denied"} (${e.rule})`);
+          // A filing waits on the maintainer's card by design: the brief of every role may name it.
+          if (e.decision !== "allow" && e.rule !== "rule:intake-file") gaps.push(`${role} prompt/skill command \`${command}\` would ${e.decision === "ask" ? "wait for you to run" : "be denied"} (${e.rule})`);
         }
       }
     }
