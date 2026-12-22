@@ -1,10 +1,10 @@
 # Setup in detail
 
-The three quick-start commands are in [README.md](../README.md#quick-start). This guide explains what `apm-flow setup` does, what remains after it finishes, and how to keep your installation healthy. For settings, see [configuration.md](configuration.md) and [workflow/spec/config.md](../workflow/spec/config.md).
+The quick-start commands are in [README.md](../README.md#quick-start). This guide explains what `apm-flow setup` does, what remains after it finishes, and how to keep your installation healthy. For settings, see [configuration.md](configuration.md) and [workflow/spec/config.md](../workflow/spec/config.md).
 
 ## Prerequisites and installation
 
-You need [Node.js](https://nodejs.org) 22+ and [git](https://git-scm.com/downloads). `apm-flow setup` checks for everything else: [GitHub CLI](https://cli.github.com) 2.48+ signed in with `gh auth login`, and at least one agent CLI ([Claude Code](https://claude.com/claude-code), [CodeBuddy Code](https://codebuddy.ai), [Codex](https://github.com/openai/codex), Antigravity CLI (`agy`), [OpenCode](https://opencode.ai), or [Muse](https://dev.meta.ai)).
+You need [Node.js](https://nodejs.org) 22+, [git](https://git-scm.com/downloads) and [Paseo](https://paseo.sh). The engine and the board run as a Paseo plugin, so APM cannot run its delivery loop without Paseo today; a standalone version is planned. `apm-flow setup` checks for everything else: [GitHub CLI](https://cli.github.com) 2.48+ signed in with `gh auth login`, and at least one agent CLI ([Claude Code](https://claude.com/claude-code), [CodeBuddy Code](https://codebuddy.ai), [Codex](https://github.com/openai/codex), Antigravity CLI (`agy`), [OpenCode](https://opencode.ai), or [Muse](https://dev.meta.ai)).
 
 Run these three commands:
 
