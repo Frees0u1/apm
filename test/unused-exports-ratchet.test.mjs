@@ -60,6 +60,16 @@ test("a destructured await import() counts the names it destructures, any other 
   assert.deepEqual(found, ["lib/a.mjs:2 y"]);
 });
 
+test("export * from and require() count every export of the module", () => {
+  const found = scan({
+    "lib/a.mjs": "export const x = 1;\n",
+    "lib/b.mjs": 'export * from "./a.mjs";\n',
+    "lib/c.cjs": "export const p = 1;\n",
+    "lib/d.cjs": 'const c = require("./c.cjs");\nmodule.exports = c;\n',
+  });
+  assert.deepEqual(found, []);
+});
+
 test("extensionless TypeScript paths, index files and .js to .ts imports resolve", () => {
   const found = scan({
     "server/board.ts": "export const board = 1;\nexport type Row = { id: number };\n",
