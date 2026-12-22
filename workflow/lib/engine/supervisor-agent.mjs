@@ -191,7 +191,7 @@ export function pauseNotice(pause, liveRuns = 0) {
 }
 
 // The brief: engine off/draining notice (if any), rules in force, then each decision on its own paragraph.
-export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en" }) {
+export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", authorized = true }) {
   const notice = pauseNotice(pause, liveRuns);
   const isNew = new Set(fresh);
   return [
@@ -206,7 +206,9 @@ export function supervisorBrief({ repo, rules = [], decisions = [], pause = null
     ...(facts ? ["Tell the maintainer where things stand: `apm-flow supervisor say --now <what runs> --stuck <what is stuck and why> --needs <what they need to do, with the command or button>`, in plain words, no jargon."] : []),
     mode === "copilot"
       ? `The maintainer set the supervisor to copilot (the mode switch): it only advises. Never answer a decision, the engine refuses it, and take no other action on the maintainer's behalf. Write your advice on each decision card with \`apm-flow decide recommend <id> <option> --why <text>\`, in ${language} (report.language), so the maintainer reads it on the card, and tell the maintainer where else they are stuck and what to do.`
-      : "The supervisor is in autopilot (the mode switch): the maintainer is away. Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. Follow the unattended section of the apm-supervisor skill for permissions, qualified PR approvals and quota: stop at quota (the engine pauses itself), and tell the maintainer only what is important. A maintainer-only decision (a model change, or a worker's question, kind ask) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` (in " + language + ") and notify the maintainer.",
+      : !authorized
+        ? `The supervisor is in autopilot (the mode switch), but this session has no autopilot rights. Never run \`apm-flow supervisor approve\`, \`allow\` or \`answer\`: the broker refuses them. You may recommend on a decision card with \`apm-flow decide recommend <id> <option> --why <text>\` (in ${language}) and notify the maintainer. Tell the maintainer to give rights: click Create new supervisor or Autopilot on the APM board, or run \`apm-flow supervisor mode autopilot --authorize\`.`
+        : "The supervisor is in autopilot (the mode switch): the maintainer is away. Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. Follow the unattended section of the apm-supervisor skill for permissions, qualified PR approvals and quota: stop at quota (the engine pauses itself), and tell the maintainer only what is important. A maintainer-only decision (a model change, or a worker's question, kind ask) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` (in " + language + ") and notify the maintainer.",
   ].join("\n\n");
 }
 
@@ -246,6 +248,8 @@ export async function findSupervisor(engine, backend, now) {
   const fallback = (listed.length ? listed : await backend.list({ labels: supervisorLabels(engine.repo) })).find(usable);
   return fallback ? { handle: fallback.handle, view: fallback, isClaim: false } : null;
 }
+
+const AUTOPILOT_SHELL_META_MESSAGE = "APM denied this for the supervisor (rule autopilot-shell-meta). Run the gated command as its own shell call: `apm-flow supervisor approve <pr> --head <sha> [--reason <text>]` or `apm-flow supervisor answer <run> <request> allow|deny --reason <text>`, with no `cd`, `&&`, `;`, `|`, redirect or `$(...)`.";
 
 // An supervisor agent the engine runs (labelled apm.role=supervisor) has no run record, so reconcile never brokers its
 // permission requests. They are brokered here under the supervisor policy (`read`, `gh-read`, `gh-write`, `state`), so a
@@ -289,6 +293,17 @@ export async function brokerSupervisor(engine, found, backend) {
     const cmd = cmdOf(req);
     return !hasShellMeta(cmd) && /^apm-flow(?:\.mjs)?\s+supervisor\s+(?:approve|allow|answer)\b/.test(cmd);
   };
+  // A line that names a gated command anywhere (also after `cd x &&` or in a pipe): in autopilot it is refused with its own cause.
+  const namesGated = (req) => /\bapm-flow(?:\.mjs)?\s+supervisor\s+(?:approve|allow|answer)\b/.test(cmdOf(req));
+  const autopilotDeny = (q) => {
+    if (supMode !== "autopilot" || !namesGated(q)) return null;
+    const bound = readMode(engine.dir)?.authorizedAgentId ?? null;
+    const message = authorized
+      ? AUTOPILOT_SHELL_META_MESSAGE
+      : `APM denied this for the supervisor (rule autopilot-unauthorized). This session (agent ${agentId}) has no autopilot rights; the authorized agent is ${bound ?? "none"}. Do not run supervisor approve, allow or answer. Recommend with \`apm-flow decide recommend\` and notify the maintainer. The maintainer gives rights with Create new supervisor or Autopilot on the board, or with \`apm-flow supervisor mode autopilot --authorize\`.`;
+    const rule = authorized ? "autopilot-shell-meta" : "autopilot-unauthorized";
+    return { decision: "deny", rule, subject: cmdOf(q), response: { behavior: "deny", message } };
+  };
   for (const q of requests) {
     // A request left pending is decided again on every pass: a grant added since, or a newer rule, may settle it.
     const latestLock = readSession(engine.dir);
@@ -299,7 +314,7 @@ export async function brokerSupervisor(engine, found, backend) {
     const policy = supMode === "copilot" && isCopilotAllowed(q) ? basePolicy : effectivePolicy;
     const d = authorized && isAutopilotGated(q)
       ? { decision: "approve", rule: "autopilot-authorized", subject: cmdOf(q), response: { behavior: "allow" } }
-      : decide({ run: { role: "supervisor", provider: running }, policy, grants, request: q, ctx: { ...brokerContext(engine.config, { role: "supervisor", provider, cwd: null, state: engine.dir }), unattended: unattendedFor(engine, { role: "supervisor", run: null }) } });
+      : autopilotDeny(q) ?? decide({ run: { role: "supervisor", provider: running }, policy, grants, request: q, ctx: { ...brokerContext(engine.config, { role: "supervisor", provider, cwd: null, state: engine.dir }), unattended: unattendedFor(engine, { role: "supervisor", run: null }) } });
     const subject = d.decision === "deny" ? normalizeDenialShape(normalize(q, running), d) : d.subject;
     if (!again || d.response) engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject, ...(again ? { again: true } : {}) }, now);
     if (again && !d.response) {
@@ -749,7 +764,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       if (!await readyToSend(backend, found.handle, found.view)) return { waiting: agentId, ...(deliveryErrors.length ? { deliveryErrors } : {}) };
       const newEventLines = supEval ? formatEventLines(newEvents, supEval.state.ledger) : [];
       const evDigest = newEvents.length ? `:${newEvents.map((x) => x.key).sort().join(",")}` : "";
-      const text = supervisorBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns, facts, fresh, events: newEventLines, mode: supMode, language: engine.config.report?.language ?? "en" });
+      const text = supervisorBrief({ repo: engine.repo, rules, decisions: pending, pause, liveRuns, facts, fresh, events: newEventLines, mode: supMode, language: engine.config.report?.language ?? "en", authorized: supMode !== "autopilot" || authorizePending || isAuthorizedAgent(engine.dir, agentId) });
       const entry = {
         agentId, ids: newIds, events: newEvents.map((x) => x.key), watch: watchForNew,
         id: messageId(agentId, `brief:${new Date(now).toISOString()}:${quota?.turn ?? "initial"}:${newIds.join(",")}:${watchForNew?.digest ?? ""}${evDigest}`),
