@@ -1,5 +1,5 @@
 // Which agent drafts a New request: suggested over every provider of the host (never the profile), the light model with
-// low thinking. The listing of providers and models and the pure helpers live here; intake.ts holds the rest of the Paseo calls.
+// low thinking. The listing of providers and models and the pure helpers live here; intake-agent.ts holds the rest of the Paseo calls.
 import type { PaseoApi } from "@getpaseo/client";
 import { ignore } from "../shared/ignore.mjs";
 
