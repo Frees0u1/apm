@@ -20,6 +20,7 @@ import { age, approvalConfirmation, approvalTransitionStatus, canRetryAct, neede
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
 import { MERGE_QUEUE_KEY, MergeQueuePanel, useMergeQueue } from "./MergeQueuePanel";
 import { ProvidersPanel } from "./ProvidersPanel";
+import { refreshSupervisorDay, SUPERVISOR_DAY_KEY, SupervisorDay } from "./SupervisorDay";
 import { progressDetail, progressParts } from "../shared/progress";
 import { stateFamily } from "./tint";
 import { optical, radius, space, type } from "./tokens";
@@ -42,7 +43,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
   openAgent?: (agentId: string) => void; onOpenProfile(repo: string): void;
 }) {
   const queryClient = useQueryClient();
-  const pull = useUserRefresh(() => Promise.all([q.refetch(), queryClient.invalidateQueries({ queryKey: MERGE_QUEUE_KEY })]));
+  const pull = useUserRefresh(() => Promise.all([q.refetch(), queryClient.invalidateQueries({ queryKey: MERGE_QUEUE_KEY }), refreshSupervisorDay(() => queryClient.invalidateQueries({ queryKey: SUPERVISOR_DAY_KEY }))]));
   const { c, compact, reduceMotion } = useUi();
   const engines = useContext(RepoEnginesContext);
   // The full list drives every action. While a read failed or has not answered, the local preview stands in for it as
@@ -133,6 +134,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
         </View>
         {body}
         {sources[0] ? <MergeQueuePanel repo={sources[0].repo} /> : null}
+        {sources[0] ? <SupervisorDay repo={sources[0].repo} /> : null}
         {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
