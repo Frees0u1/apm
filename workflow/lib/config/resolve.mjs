@@ -2,12 +2,13 @@
 // -> runtime overrides. Mappings merge key by key; lists and values replace, unless the schema marks a list additive.
 // A profile is complete on its own: templates (.github/apm/profiles/) are only copied by `profile new --from`, never
 // merged. The v1 personal file (.github/apm.yml) is never read here; `apm-flow migrate` imports it once.
-import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
+import { ignore } from "../../../shared/ignore.mjs";
 import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
 import { coherence, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, STALE_KEYS, validateValue } from "../../../shared/config-schema.mjs";
+import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
 import { stateDirOf } from "./paths.mjs";
 import { readRepoBase } from "./repo-base.mjs";
 import { parseYamlFile, validateProfile } from "./store.mjs";
@@ -76,17 +77,8 @@ export function legacyPersonalFile(root, primary) {
   return null;
 }
 
-const git = (root, args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-
 // Whether root is a primary checkout (not a linked worktree). null when it is not a git checkout at all.
-export function isPrimaryCheckout(root) {
-  try {
-    const abs = (p) => fs.realpathSync(path.resolve(root, p));
-    return abs(git(root, ["rev-parse", "--git-dir"])) === abs(git(root, ["rev-parse", "--git-common-dir"]));
-  } catch {
-    return null;
-  }
-}
+export { isPrimaryCheckout };
 
 // The repository config layer: { raw, file, warning }. In the primary checkout (where the engine, the broker and the
 // agy settings run) it is the file at the default-branch commit the engine last fetched and recorded in the state
@@ -103,14 +95,19 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
   const label = `origin/${base.branch}@${base.sha.slice(0, 12)}:${EXAMPLE_PATH}`;
   let text;
   try {
-    // No replace refs: refs/replace/* is shared by every worktree, so an agent could swap the recorded commit's content.
-    git(root, ["--no-replace-objects", "cat-file", "-e", `${base.sha}^{commit}`]);
-    try {
-      text = git(root, ["--no-replace-objects", "show", `${base.sha}:${EXAMPLE_PATH}`]);
-    } catch (e) {
-      if (/exists on disk, but not in|does not exist in|path '.*' does not exist/.test(String(e.stderr))) return { raw: null };
-      throw e;
-    }
+    // The file at a commit never changes, so it is read once for each (checkout, commit); a failed read is not kept.
+    const read = immutable(`${root}\0${base.sha}`, () => {
+      // No replace refs: refs/replace/* is shared by every worktree, so an agent could swap the recorded commit's content.
+      git(root, ["--no-replace-objects", "cat-file", "-e", `${base.sha}^{commit}`]);
+      try {
+        return { text: git(root, ["--no-replace-objects", "show", `${base.sha}:${EXAMPLE_PATH}`]) };
+      } catch (e) {
+        if (/exists on disk, but not in|does not exist in|path '.*' does not exist/.test(String(e.stderr))) return { text: null };
+        throw e;
+      }
+    });
+    if (read.text === null) return { raw: null };
+    text = read.text;
   } catch (e) {
     return { ...fromTree(), warning: `recorded commit ${base.sha.slice(0, 12)} of ${base.branch} cannot be read (${String(e.stderr || e.message).split("\n")[0]}); the repository config comes from the working tree` };
   }
@@ -128,7 +125,46 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
 //   includeKit: start from the kit defaults (false: the files only, for loadConfig, which fills defaults itself).
 //   profile: resolve this local profile (or a template, repo:<name>) instead of the active one; null for none.
 //   runtime: apply runtime overrides (default true).
-export function resolveConfig(store, { includeKit = true, profile, runtime = true, fromBase = false } = {}) {
+//
+// The result is kept for the process and used again while every source is unchanged: the mtime, size and inode of the
+// repository file in the tree, of the active profile or template file and of runtime.json, the active profile's name, the
+// recorded base commit, and the earliest end of an applied runtime override (an override ends with no file change).
+// Each caller gets its own copy, so a caller that edits it never changes the next read.
+const resolved = new Map();
+
+function sourcesOf(store, active, { runtime }) {
+  let profileFile = "-";
+  if (active) {
+    try {
+      const f = active.startsWith("repo:") ? store.templateFile(active.slice(5)) : store.profileFile(active);
+      profileFile = f ? fileStamp(f) : "-";
+    } catch (e) {
+      ignore("a name that is no profile name has no file: the resolve reports it", e);
+    }
+  }
+  const base = readRepoBase(stateDirOf(store.slug, store.env));
+  return [fileStamp(path.join(store.root, EXAMPLE_PATH)), profileFile, runtime ? fileStamp(store.runtimeFile) : "-", base ? `${base.branch}@${base.sha}` : "-"].join("|");
+}
+
+export function resolveConfig(store, opts = {}) {
+  const { includeKit = true, profile, runtime = true, fromBase = false } = opts;
+  // An unsaved profile under validation (store.pending) is in no file, so it is never cached.
+  if (store.pending) return resolveFresh(store, opts);
+  const active = profile === undefined ? store.active() : profile;
+  const key = JSON.stringify([store.root, store.dir, store.slug, includeKit, runtime, fromBase, active]);
+  const stamp = sourcesOf(store, active, { runtime });
+  const now = store.now();
+  const hit = resolved.get(key);
+  if (hit && hit.stamp === stamp && now >= hit.at && now < hit.until) return structuredClone(hit.value);
+  const value = resolveFresh(store, opts);
+  const ends = value.layers.filter((l) => l.layer === "runtime" && typeof l.until === "string").map((l) => Date.parse(l.until)).filter((t) => !Number.isNaN(t));
+  resolved.set(key, { stamp, at: now, until: ends.length ? Math.min(...ends) : Infinity, value: structuredClone(value) });
+  return value;
+}
+
+export const clearResolvedConfig = () => resolved.clear();
+
+function resolveFresh(store, { includeKit = true, profile, runtime = true, fromBase = false } = {}) {
   const config = {};
   const sources = new Map();
   const layers = [];

@@ -2,18 +2,18 @@
 // Files: the engine's (engine/store.mjs: runs/, events/, signals/, decisions/, queue.json, snapshot.json,
 // engine.json, usage.json, merges.json), supervisor-session.json, preflight.json, report.json, logs/. Config and runtime
 // entries live in the config directory instead (workflow/spec/config.md).
-import { execFileSync } from "node:child_process";
 import { ignore } from "../../shared/ignore.mjs";
+import { originUrl } from "./git-facts.mjs";
 import { stateDirOf } from "../../server/apm-paths.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-// owner/name from the origin remote (https or ssh), without a network call.
+// owner/name from the origin remote (https or ssh), without a network call. The remote is asked once for each checkout
+// and again when its git config file changes (git-facts.mjs).
 export function repoSlug(root) {
   try {
-    const url = execFileSync("git", ["remote", "get-url", "origin"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    const m = /[/:]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url);
+    const m = /[/:]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(originUrl(root) ?? "");
     if (m) return `${m[1]}/${m[2]}`;
   } catch (e) {
     ignore("no origin remote: the repository is named after its folder", e);
