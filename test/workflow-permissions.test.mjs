@@ -95,6 +95,18 @@ test("local provider profiles are shared by worktrees and isolated from other cl
   assert.equal(render("verifier").status, 0);
 });
 
+test("permissionLocation moves only with an absolute XDG_CONFIG_HOME and ignores a relative one", () => {
+  const root = path.dirname(cli);
+  const tail = (file) => path.join("apm", "repositories", file.split(`${path.sep}repositories${path.sep}`)[1]);
+  const home = "/tmp/apm-perm-home";
+  const unset = permissionLocation(root, "codex", { HOME: home }).file;
+  assert.equal(unset, path.resolve(home, ".config", tail(unset)));
+  const absolute = permissionLocation(root, "codex", { HOME: home, XDG_CONFIG_HOME: "/tmp/apm-perm-xdg" }).file;
+  assert.equal(absolute, path.resolve("/tmp/apm-perm-xdg", tail(absolute)));
+  const relative = permissionLocation(root, "codex", { HOME: home, XDG_CONFIG_HOME: ".config" }).file;
+  assert.equal(relative, unset);
+});
+
 test("provider options preserve sandbox mode and explicit overrides", () => {
   const root = path.dirname(cli);
   const { file, gitDir } = permissionLocation(root, "codex");

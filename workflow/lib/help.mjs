@@ -1,4 +1,4 @@
-// The text of `apm-flow help`: one line group per command, kept apart from the command switch in bin/apm-flow.mjs.
+// The text of `apm-flow help`: one line group per command, kept apart from the command switch in bin/cli.mjs.
 import { CONFIG_PATH, EXAMPLE_PATH, SCHEDULE_JOBS } from "./config.mjs";
 import { SECTIONS } from "./memory.mjs";
 import * as skills from "./skills.mjs";
@@ -44,12 +44,13 @@ Setup
   override add <key> <value> [--for <dur>|--until <time>] --reason <text>
                                             change a run-policy value for a while (runtime layer)
   override ls [--json] | rm <id>            list or remove overrides
-  pause [--no-new | --now] [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
+  pause [--no-new | --now] [--auto-resume | --no-auto-resume] [--provider <p>] [--for <dur>|--until <time>] [--reason <text>]
                                             graceful off (drain: live runs finish and report, nothing new starts);
                                             --no-new stops picking new issues from Ready/Backlog while letting
                                             in-flight issues and PRs finish revise, verify and merge; --now is hard off
                                             (cancel and archive live runs, keeping worktrees and queue); --provider
-                                            pauses one provider (admit refuses it and falls back)
+                                            pauses one provider (admit refuses it and falls back); a quota pause
+                                            resumes by itself by default, and --no-auto-resume turns that off
   resume [--provider <p>] [--all] [--restart-stopped | --drop-stopped] [--drop <run,...>]
                                             lift the off state or provider pause; after a hard off, stopped runs are
                                             requeued as continuations unless --drop-stopped (or --drop) is passed
@@ -97,7 +98,7 @@ Setup
   permissions init <agy|claude|codex|codebuddy|muse> [--example]
                                             create an empty local permission profile, or one compiled from the
                                             implement policy (--example)
-  permissions path <agy|claude|codex|muse>   locate this repository's local permission profile
+  permissions path <agy|claude|codex|codebuddy|muse>   locate this repository's local permission profile
   permissions policy [<role>] [--provider <name>] [--cwd <dir>] [--json]
                                             a role's permission policy (read, review, implement, supervisor)
                                             compiled for a provider: its capabilities, mode and the settings or
@@ -112,7 +113,7 @@ Setup
   permissions grant --role <role|*> --pattern <glob> [--for <dur>|--until <time>] [--reason <text>]
                                             record a grant
   permissions revoke <id>                   remove a grant
-  permissions run <claude|codex|muse> -- <native arguments...>
+  permissions run <claude|codex|codebuddy|muse> -- <native arguments...>
                                             launch that provider with this repository's local profile
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
   labels sync [--prune] [--dry-run]         make GitHub labels match the config
@@ -147,6 +148,7 @@ Setup
                                             the provider's local settings file (env.PATH)
   identity run -- <command...>              run any agent CLI with the gh/git wrapper first on PATH and APM_IDENTITY=app
   identity path|token [--optional]          the GitHub App wrapper dir, or a token (identity: app)
+  identity facts [--slug <app>]             the GitHub App's public facts as JSON (default: this repository's App)
   identity check [--json] [--offline]       who agents write to GitHub as: the identity checks of doctor alone;
                                             exit 1 on a failure
   memory path|check                         the verifier memory file, and its size and sections
@@ -179,10 +181,18 @@ Work
                                             goes on without it) and the state, then records the request; the engine binds the
                                             agent, re-verifies a failed head, sets PendingReview and removes Manual. --check
                                             writes nothing; with --json it prints { ok, agent, missing, state, actions, suggestions }
-  supervisor mode [idle|copilot|autopilot] [--json]  show (no mode given; an agent session may) or switch the supervisor's mode, in force at once (no restart, no tick wait):
+  supervisor mode [idle|copilot|autopilot] [--authorize] [--json]  show (no mode given; an agent session may) or switch the supervisor's mode, in force at once (no restart, no tick wait):
                                             idle: no agent, no event, no cost; copilot: it recommends, on the decision card,
                                             in the report language, and acts on nothing; autopilot: it acts unattended,
                                             approves qualified PRs, pauses itself when quota runs out
+  supervisor approve <pr> --head <sha> [--reason <text>]
+                                            autopilot only: approve a qualified PR head through your gh account, after
+                                            live CI and verifier checks
+  supervisor allow --role <worker> [--for <dur>] [--reason <text>]
+                                            autopilot only: allow worktree-scoped worker permissions (at most 6 hours)
+  supervisor answer <run> <request> allow|deny|ask --reason <text>
+                                            autopilot only: answer one waiting worker permission request once; ask
+                                            leaves it pending and shows the reason on the board
   supervisor start [--force]                one command to start a supervisor session: claim (only supervisor-session.json changes;
                                             refused while another supervisor is online unless --force; the same Paseo
                                             session resumes its claim), then print the
@@ -219,14 +229,22 @@ Work
                                             deferrals, one run per target, capacity per role, dependencies, the
                                             plan gate for a new implementer, provider policy), in one place, and the provider, model, thinking and permission
                                             it would get; starts nothing. Exit 0 admitted, 3 refused
-  decide <id> <option> [--note <text>] [--by <login>]
+  decide <id> <option> [--note <text>] [--by <login>] [--on <signal>[:<n>]]
                                             answer an engine decision request (stalled: the supervisor or the
-                                            maintainer; implementer-handoff, quota-handoff: the maintainer only)
+                                            maintainer; implementer-handoff, quota-handoff: the maintainer only);
+                                            --on, for an option that can wait, waits for a signal: main-green,
+                                            issue-closed:<n>, pr-merged:<n>, pr-closed:<n> or pr-ci-finished:<n>
   decide recommend <id> <option> --why <text>
                                             store the supervisor's recommendation on an open decision (shown in the
                                             brief and on the board; it answers nothing)
   decide list [--all] [--json] [--range]    open decision requests (--all: answered ones too; --range with --all --json: { range, decisions })
   decide show <id> [--json]                 one decision, open or answered, with its options and answer
+  engine broker --paseo [--agent <id>] [--json]
+                                            answer pending permission requests from local state alone (no GitHub
+                                            call); the board's plugin runs it after each permission request
+  engine non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json]
+                                            show or set non-blocking mode and its wait (runtime override of
+                                            dispatch.nonBlocking)
   engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json]
                                             one engine pass: refresh the GitHub snapshot (one GraphQL query; skipped
                                             when --no-refresh is set or --snapshot-max-age <sec> finds a fresh cached
