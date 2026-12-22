@@ -25,9 +25,12 @@ export const FACTORY = {
 // `side`: the station column on the left; `laneW`: one item's lane; `headH`: the lane's head (number and title); `bandH`:
 // one station row; `binH`: the Shipped row at the bottom; `track`: the conveyor's width; `fit`: how many lanes show
 // side by side in `width`.
+// `stamp`: a stamp ring; `ring`: the Approval mark's ring with `ringGap` and `under` (the line under it); `riderH`: the
+// robots' height above a crate (12 + 1.18 robots). The marks and labels in a lane take their sizes from here (`laneBoxes`).
 export type Geometry = {
   compact: boolean; side: number; laneW: number; headH: number; bandH: number; binH: number; height: number;
   crateW: number; crateH: number; robot: number; track: number; fit: number;
+  stamp: number; ring: number; ringGap: number; under: number; riderH: number;
 };
 
 // On a phone the station column is narrow and the lanes share the rest: at least three lanes, each as wide as the room
@@ -39,6 +42,9 @@ const PHONE_LANES = 3;
 // lane of 80 to 100 px) and two of reason.
 export const IDLE_HEAD = 50;
 
+// The robots' height above a crate: antenna, head, neck and body.
+const riderHeight = (robot: number) => Math.round(12 + 1.18 * robot);
+
 // `idleHead`: a lane in view has no agent (Crate.idle), so every lane's head grows by IDLE_HEAD.
 export function lineGeometry(compact: boolean, width: number, idleHead = false): Geometry {
   // Sized so the whole line fits a 390 x 844 phone (or 1280 x 800) between the booth and the replay console.
@@ -46,10 +52,10 @@ export function lineGeometry(compact: boolean, width: number, idleHead = false):
   if (compact) {
     const side = 60;
     const fit = Math.max(PHONE_LANES, Math.floor((width - side) / PHONE_MIN_LANE));
-    const d = { side, laneW: Math.floor((width - side) / fit), headH: 28 + more, bandH: 68, binH: 50, crateW: 48, crateH: 29, robot: 18, track: 10 };
+    const d = { side, laneW: Math.floor((width - side) / fit), headH: 28 + more, bandH: 68, binH: 50, crateW: 48, crateH: 29, robot: 18, track: 10, stamp: 20, ring: 18, ringGap: 1, under: 10, riderH: riderHeight(18) };
     return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit };
   }
-  const d = { side: 152, laneW: 100, headH: 44 + more, bandH: 96, binH: 56, crateW: 64, crateH: 36, robot: 26, track: 12 };
+  const d = { side: 152, laneW: 100, headH: 44 + more, bandH: 96, binH: 56, crateW: 64, crateH: 36, robot: 26, track: 12, stamp: 24, ring: 24, ringGap: 2, under: 11, riderH: riderHeight(26) };
   return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit: Math.max(1, Math.floor((width - d.side) / d.laneW)) };
 }
 
@@ -143,14 +149,101 @@ export const writeSpeed = (s: number) => { sessionSpeed = s; };
 
 // The top of station row `i` (STATIONS.length is the Shipped row).
 export const bandTop = (g: Geometry, i: number) => g.headH + i * g.bandH;
-// Where a station's stamp sits in a lane: in the upper part of its row (the crate stands in the lower part).
-export const stampTop = (g: Geometry, s: Station) => bandTop(g, STATIONS.indexOf(s)) + Math.round(g.bandH * 0.22);
-// Where the Approval and Merge marks sit in their row: near its top, so the mark and the line under it end above the crate
-// that stands in the lower part of the same row (crateTop).
+// Where a station's stamp sits in a lane: in the upper part of its row (the crate stands in the lower part). On a phone it
+// starts near the top, so the flag zone under it (see `flagTops`) has room for the Approval mark and its line, with 1 px
+// between the stamp's PR label and the zone.
+export const stampTop = (g: Geometry, s: Station) => bandTop(g, STATIONS.indexOf(s)) + (g.compact ? 4 : 20);
+// Where the Approval mark sits when the crate is not at Approval: near the top of its row.
 export const markTop = (g: Geometry, s: Station) => bandTop(g, STATIONS.indexOf(s)) + (g.compact ? 3 : 10);
 // Where a crate's top stands in its lane: low in its station's row, so its robots stand above it; in the bin when shipped.
 export const crateTop = (g: Geometry, station: Station | "shipped") =>
   station === "shipped" ? bandTop(g, STATIONS.length) + (g.binH - g.crateH) / 2 : bandTop(g, STATIONS.indexOf(station)) + g.bandH - g.crateH - 6;
+
+/* ---------- Marks and labels in a lane ---------- */
+
+// The sizes of the marks and labels that are not in `Geometry`: the PR label under a stamp, a status card or text line, the
+// hold tag, the Skip pill and the crate's chips (`CHIP_IN` of a chip sits on the crate's edge, the rest stands outside it).
+export const STAMP_PR = 11;
+export const STAMP_GAP = 2;
+export const CARD_H = 20;
+export const TEXT_H = 12;
+export const HOLD_H = 20;
+export const SKIP_H = 18;
+// A chip holds one or two characters (`×2`, `+3`, `9+`); `chipText` caps a count at `9+`, so no chip is wider than CHIP.
+export const CHIP = 18;
+export const CHIP_IN = 3;
+export const chipText = (prefix: string, n: number) => (n > 9 ? "9+" : `${prefix}${n}`);
+// Where the crate's chips stand against its top: `+N` and `×N` on the right edge, the quota hourglass on the left edge at
+// the crate's middle, clear of the robots above.
+export const chipDy = (g: Geometry) => ({ more: -10, visits: g.crateH - 12, hourglass: Math.round((g.crateH - CHIP) / 2) });
+export const FLAG_GAP = 1;
+// The widest text each label can take (px), so the boxes of a lane hold the real text.
+export const LABEL_W = { stampPr: 32, visits: 16, skip: 36, hold: 48, card: 66, rework: 40 } as const;
+
+export const stampBlock = (g: Geometry) => g.stamp + STAMP_GAP + STAMP_PR;
+// The Approval mark: its ring, and under a decision the line with the approver.
+export const markBlock = (g: Geometry, under: boolean) => g.ring + (under ? g.ringGap + g.under : 0);
+
+// A crate stands in the lower part of its row with its robots above it, so the marks of its own station cannot sit in that
+// row. They stand in a flag zone at the foot of the row above, just over the robots, stacked from the bottom up
+// (`hs`: heights top to bottom). Each returns its top.
+function flagTops(g: Geometry, s: Station, hs: readonly number[]): number[] {
+  let y = bandTop(g, STATIONS.indexOf(s)) - FLAG_GAP - hs.reduce((a, h) => a + h, 0) - FLAG_GAP * (hs.length - 1);
+  return hs.map((h) => { const top = y; y += h + FLAG_GAP; return top; });
+}
+// `own`: the crate stands at that station.
+export const approvalTop = (g: Geometry, own: boolean, under: boolean) => (own ? flagTops(g, "approval", [markBlock(g, under)])[0] : markTop(g, "approval"));
+export const holdTop = (g: Geometry) => flagTops(g, "approval", [HOLD_H])[0];
+export const skipTop = (g: Geometry, own: boolean) => (own ? flagTops(g, "review", [SKIP_H])[0] : stampTop(g, "review"));
+// The Merging card is for a crate at Merge. The Rework text stands under the Merge stamp's place, or over the card when the crate is at Merge.
+export function mergeTops(g: Geometry, o: { own: boolean; card: boolean; rework: boolean }): { card: number | null; rework: number | null } {
+  if (!o.own) return { card: null, rework: o.rework ? stampTop(g, "merge") + stampBlock(g) + FLAG_GAP : null };
+  const tops = flagTops(g, "merge", [...(o.rework ? [TEXT_H] : []), ...(o.card ? [CARD_H] : [])]);
+  return { rework: o.rework ? tops[0] : null, card: o.card ? tops[tops.length - 1] : null };
+}
+
+export type LaneItem = "stamp" | "stamp-pr" | "stamp-visits" | "skip" | "approval" | "approval-under" | "hold" | "merging" | "rework" | "robots" | "crate" | "chip-more" | "chip-visits" | "hourglass";
+export type LaneBox = { item: LaneItem; x: number; y: number; w: number; h: number };
+// What a lane draws, as the view reads it from a crate.
+export type LaneDraw = {
+  station: Station | "shipped"; stamps: readonly { station: Station; visits: number }[]; skip: boolean; approval: { under: boolean } | null;
+  hold: boolean; merging: boolean; rework: boolean; robots: number; more: boolean; visits: number; paused: boolean;
+};
+// The rectangle of every mark and label in one lane (x from the lane's left, y from the top of the line), the same
+// numbers the view draws with. The tests check that no two of them overlap and that each stays inside the lane.
+export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
+  const out: LaneBox[] = [];
+  const mid = (w: number) => (g.laneW - w) / 2;
+  const own = (s: Station) => d.station === s;
+  for (const s of d.stamps) {
+    if (own(s.station)) continue;
+    const y = stampTop(g, s.station);
+    out.push({ item: "stamp", x: mid(g.stamp), y, w: g.stamp, h: g.stamp });
+    out.push({ item: "stamp-pr", x: mid(LABEL_W.stampPr), y: y + g.stamp + STAMP_GAP, w: LABEL_W.stampPr, h: STAMP_PR });
+    if (s.visits > 1) out.push({ item: "stamp-visits", x: g.laneW / 2 + g.stamp / 2 + 2, y: y + 4, w: LABEL_W.visits, h: STAMP_PR });
+  }
+  if (d.skip) out.push({ item: "skip", x: mid(LABEL_W.skip), y: skipTop(g, own("review")), w: LABEL_W.skip, h: SKIP_H });
+  if (d.approval) {
+    const top = approvalTop(g, own("approval"), d.approval.under);
+    out.push({ item: "approval", x: mid(g.ring), y: top, w: g.ring, h: g.ring });
+    if (d.approval.under) out.push({ item: "approval-under", x: 2, y: top + g.ring + g.ringGap, w: g.laneW - 4, h: g.under });
+  }
+  if (d.hold && own("approval")) out.push({ item: "hold", x: mid(LABEL_W.hold), y: holdTop(g), w: LABEL_W.hold, h: HOLD_H });
+  const m = mergeTops(g, { own: own("merge"), card: d.merging, rework: d.rework });
+  if (m.card !== null) out.push({ item: "merging", x: mid(LABEL_W.card), y: m.card, w: LABEL_W.card, h: CARD_H });
+  if (m.rework !== null) out.push({ item: "rework", x: mid(LABEL_W.rework), y: m.rework, w: LABEL_W.rework, h: TEXT_H });
+  if (d.station !== "shipped") {
+    const top = crateTop(g, d.station);
+    const left = (g.laneW - g.crateW) / 2;
+    if (d.robots) { const w = d.robots * g.robot + 6; out.push({ item: "robots", x: mid(w), y: top - g.riderH, w, h: g.riderH }); }
+    out.push({ item: "crate", x: left, y: top, w: g.crateW, h: g.crateH });
+    const dy = chipDy(g);
+    if (d.more) out.push({ item: "chip-more", x: left + g.crateW - CHIP_IN, y: top + dy.more, w: CHIP, h: CHIP });
+    if (d.visits > 1) out.push({ item: "chip-visits", x: left + g.crateW - CHIP_IN, y: top + dy.visits, w: CHIP, h: CHIP });
+    if (d.paused) out.push({ item: "hourglass", x: left - (CHIP - CHIP_IN), y: top + dy.hourglass, w: CHIP, h: CHIP });
+  }
+  return out;
+}
 
 /* ---------- Lanes ---------- */
 

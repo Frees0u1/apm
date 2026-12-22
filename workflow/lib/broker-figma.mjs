@@ -1,6 +1,6 @@
 // Figma MCP presigned bundle upload matcher for the permission broker (rule `figma-upload`).
 import path from "node:path";
-import { inside } from "./shell-loop.mjs";
+import { isInside } from "./paths.mjs";
 
 const FIGMA_FLAGS = /^(?:--fail-with-body|--retry-connrefused|-s|-S|-sS|-Ss|--silent|--show-error)$/;
 const FIGMA_CHECKSUM = /^openssl dgst -sha256 -binary (?:"([^"$`\\]+)"|'([^']+)'|([^\s"'$`\\|;&<>*?[\]{}~()!]+)) \| openssl base64 -A$/;
@@ -12,7 +12,7 @@ export function figmaUpload(tree, extras, ctx) {
   if (!ctx.worktree || tree.kind !== "simple" || tree.words[0] !== "curl" || tree.env.length || tree.redirects.length || tree.hasBrace || tree.subs.length !== 1) return false;
   if (extras.length !== 2 || extras.some((x) => x.env.length || x.redirects.length || x.hasSubstitution || x.hasBrace || x.subs.length)) return false;
   const tmp = path.join(ctx.worktree, ".apm", "tmp");
-  const tmpFile = (f) => !!f && !/[$`\\*?[\]{}~]/.test(f) && !f.split("/").includes("..") && inside(path.resolve(ctx.worktree, f), tmp) && path.resolve(ctx.worktree, f) !== tmp;
+  const tmpFile = (f) => !!f && !/[$`\\*?[\]{}~]/.test(f) && !f.split("/").includes("..") && isInside(path.resolve(ctx.worktree, f), tmp) && path.resolve(ctx.worktree, f) !== tmp;
   const literal = (i) => !!tree.single?.[i] || !/[$`\\*?[\]{}~]/.test(tree.words[i]);
   const w = tree.words;
   let url = 0, checksum = 0, file = null;

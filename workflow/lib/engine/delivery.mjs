@@ -13,6 +13,7 @@
 import { engineState } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { pausedWork } from "../config/runtime.mjs";
+import { isInside } from "../paths.mjs";
 import { retargetReviewer, reviewerHeadOf, reviewGate } from "./reviews.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -124,7 +125,7 @@ export function readOutbox(r) {
     const st = fs.lstatSync(file);
     if (!st.isFile()) return { path: file, text: null, why: st.isSymbolicLink() ? "a symlink, not a file" : "not a file" };
     const root = fs.realpathSync(r.cwd);
-    if (!fs.realpathSync(file).startsWith(root + path.sep)) return { path: file, text: null, why: "outside the worktree" };
+    if (!isInside(fs.realpathSync(file), root, { strict: true })) return { path: file, text: null, why: "outside the worktree" };
     if (st.size > OUTBOX_MAX_BYTES) return { path: file, text: null, why: `larger than ${OUTBOX_MAX_BYTES} bytes` };
     return { path: file, text: fs.readFileSync(file, "utf8") };
   } catch (e) {
