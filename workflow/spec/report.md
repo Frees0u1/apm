@@ -458,6 +458,45 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Collector and limits.** `failuresCollector({ snapshot, evidence, horizonMs, maturityDays, repository })` returns a collector for [Run budget](#run-budget). It charges `ctx.take()` for each snapshot record it reads and honors `ctx.signal`. A `maxRecords` limit marks the collector `partial`, so `runCollectors` writes `incomplete.json` and keeps the previous `report.json`. Output holds only IDs, numbers, SHAs and UTC timestamps, with no free text and no file paths. Ranked candidates stay in collector output and are not stored in sample history.
 
+## Repair proposals
+
+[`scripts/eva/proposals.mjs`](../../scripts/eva/proposals.mjs) selects local repair proposals from [ranked failures](#failure-ranking) and from repository samples. It exports `selectProposals(input)`, `proposalsCollector(options)`, `proposalKey`, `evidenceFingerprint`, `COLLECTOR_ID`, `PROPOSALS_VERSION`, `PROPOSALS_KIND` (`"eva.proposals"`), `SLOT_LIMIT` (2), `TEMPLATES` and `EXCLUSION_REASONS`. The module is pure and offline. It publishes nothing, makes no network call, imports no engine code and writes no file. It does not change supervisor authority, dispatch, the engine tick or `watch.json`.
+
+**Input.** `{ repository, failures, sources, openWork, decisions, slots }`.
+
+- `failures` is the result of `rankFailures`, or `null`.
+- `sources` is a list of `{ id, complete, status?, samples, unknown? }`. There is one entry for each detector result: `doc-links`, `eslint-suppressions` and `coverage-gaps`. Each sample must pass `validateSample`. A sample that does not pass, or that has another repository, is counted in `counts.invalid` and is never a candidate.
+- `openWork` is a local list of `{ key, origin: "human" | "generated", priority }`.
+- `decisions` is a local list of earlier rejections `{ key, fingerprint }`.
+
+**Key.** The key is a hash of `repository`, `detector.id`, `class`, `target.path` and `target.symbol`. For a sample it equals `sampleId`. For a failure candidate, the detector is `failures` and the target symbol is the failure class. The key holds no revision, no time and no line number. When several records have the same key, the first record in the fixed order is the candidate. Each other record is excluded as `duplicate`, and its evidence IDs join the candidate.
+
+**Fingerprint.** The fingerprint is a hash of the sorted, unique evidence IDs of the candidate. Evidence IDs that hash the revision are removed: `sha:` (failures), `check:` (doc-links) and `chk-` (ESLint suppressions). A new revision alone does not change the fingerprint. A rejection suppresses a candidate when the key and the fingerprint are the same. Changed evidence makes the candidate eligible again.
+
+**Qualification.** A failure candidate qualifies only when `recurring` is `true`. A repository sample qualifies on its own, because it is a reproducible check with a clean control. A candidate that fails a check gets the first reason in this list:
+
+1. `incomplete-scan`: the source has `complete` other than `true`, or a `status` other than `ok`. The source gives no proposal. Its `unknown` counts appear in `coverage.sources` and never become candidates.
+2. `duplicate`: the key is already a candidate.
+3. `unknown-evidence`: the failure has `cause: "unknown"`, or the candidate has no evidence ID.
+4. `no-template`: the class is not in `TEMPLATES`.
+5. `not-recurring`: a failure candidate with `recurring: false`.
+6. `open-work`: `openWork` has the key.
+7. `rejected-unchanged`: `decisions` has the key with the same fingerprint.
+8. `capacity`: the candidate qualifies, but no free slot is left.
+
+**Template table.** `TEMPLATES` gives `hypothesis`, `acceptance`, `risk` and `rollback` as fixed ID strings for each class. It holds no free text and no repository text. The classes are `missing-local-target`, `active-violation`, `obsolete-suppression`, `complex-uncovered-branch` and the failure classes that have an attributed cause: `regression`, `rework`, `verify-fail`, `review-findings`, `human-intervention`, `unrecovered-failure`, `repeated-failure`, `stall-delay`, `open-decision-wait`, `ci-unresolved`, `ci-repeated` and `ci-rerun`.
+
+**Budget.** `slots` is 2 by default. Open `P3` work takes slots first: human work, then generated work. Work with another priority takes no slot. The free slots go to the eligible candidates in a fixed order: failure candidates in ranking order, then samples by class and key. The other eligible candidates are excluded as `capacity`. With full capacity, no proposal is selected. `budget` is `{ slots, human, generated, free, selected }`.
+
+**Output.** `{ v, kind, repository, budget, proposals, exclusions, counts, coverage }`.
+
+- A proposal is `{ key, detector, class, target, revision, evidence, fingerprint, hypothesis, acceptance, risk, rollback }`.
+- An exclusion is `{ key, reason, class, detector }`. Each reason is in `EXCLUSION_REASONS`.
+- `counts` is `{ candidates, selected, excluded, byReason, invalid }`. It reconciles: `candidates` equals `selected` plus `excluded`, and `excluded` equals the sum of `byReason`.
+- The output holds only IDs, numbers, SHAs, safe relative paths from validated samples and UTC timestamps. Every list has a fixed sort, so the same input gives byte-identical output.
+
+**Collector.** `proposalsCollector(options)` takes the same input as `selectProposals` and returns a collector for [Run budget](#run-budget). It calls `ctx.take()` once for each input record (failure candidate, sample, open-work entry and decision) and honors `ctx.signal`. A `maxRecords` limit marks the collector `partial`, so the harness keeps the previous `report.json`. A later issue connects the collectors into one run.
+
 ## Quality metrics
 
 `apm-flow stats --quality` measures the inner loop from GitHub alone ([`workflow/lib/quality.mjs`](../lib/quality.mjs)), reading merged PRs in the window (`--since`, up to `--limit`) and regression issues. Without `--quality`, `stats` makes no GitHub calls.
