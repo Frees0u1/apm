@@ -816,7 +816,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       ...(attachments ? { attachments } : {}),
       outputSchema: null,
       provider: choice.paseo.provider, model: choice.paseo.model, thinking: choice.paseo.thinking, mode: choice.mode,
-      labels: supervisorLabels(engine.repo), metadata: { "apm.role": "supervisor" },
+      labels: supervisorLabels(engine.repo), metadata: { "apm.role": "supervisor", "apm.repo": engine.repo },
       idempotencyKey: `apm-supervisor:${engine.repo}:after:${previous}`,
       preConfine,
     });

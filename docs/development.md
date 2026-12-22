@@ -95,6 +95,17 @@ A complete run replaces `.apm/eva/report.json` in one atomic rename. An incomple
 
 `scripts/eva/sample.mjs` defines the record that an Eva detector emits after it reads a snapshot. It exports `validateSample`, `parseSample`, `serializeSample`, `sampleId` and `SAMPLE_VERSION`. It is a library for later scripts and has no command. [Delivery sample](../workflow/spec/report.md#delivery-sample) gives the format, the identity rule and the compatibility rules. `test/eva-sample.test.mjs` tests the module.
 
+### Coverage gaps
+
+`scripts/eva/coverage-gaps.mjs` finds complex functions that have an uncovered branch. It exports `detectCoverageGaps`, `parseLcov`, `measureComplexity` and `coverageGapsCollector`. It is a library and has no command. It runs no test and no coverage tool. You make the lcov file first.
+
+1. Run the tests with the Node coverage reporter. Write the result to a file under `.apm/tmp/`:
+   `node --experimental-strip-types --import ./test/setup.mjs --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=.apm/tmp/coverage.lcov test/<file>`
+2. Note the git SHA of the tree that you tested: `git rev-parse HEAD`.
+3. Pass the file and the SHA to the collector: `coverageGapsCollector({ repository, revision, root, coverageFile, coverageRevision })`. Give `revision` and `coverageRevision` the same SHA. Run the collector with `runCollectors`.
+
+If the two SHAs differ, or the file is missing, the detector reports the functions as `unknown` and proposes no gap. [Coverage gaps](../workflow/spec/report.md#coverage-gaps) gives the thresholds, the target roots, the exclusions and the evidence IDs. `test/eva-coverage-gaps.test.mjs` tests the module.
+
 ### Layout and CI
 
 Repository layout:

@@ -182,6 +182,57 @@ test("apm server: a subscription pushes its part now, after a write, and stops w
   await assert.rejects(apm.watch("evil/repo", "status", () => {}, new AbortController().signal), /not one of/);
 });
 
+test("apm server: changed(repo) immediately pushes updated state to all panel and sidebar subscriptions without waiting for PUSH_MS", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  const statusEvents: unknown[] = [];
+  const inboxEvents: unknown[] = [];
+  const runsEvents: unknown[] = [];
+  const runtimeEvents: unknown[] = [];
+  const sidebarEvents: unknown[] = [];
+  const ctl = new AbortController();
+  await apm.watch("acme/widgets", "status", (e) => void statusEvents.push(e), ctl.signal);
+  await apm.watch("acme/widgets", "inbox", (e) => void inboxEvents.push(e), ctl.signal);
+  await apm.watch("acme/widgets", "runs", (e) => void runsEvents.push(e), ctl.signal);
+  await apm.watch("acme/widgets", "runtime", (e) => void runtimeEvents.push(e), ctl.signal);
+  await apm.watchSidebar(["acme/widgets"], NOW - 3600_000, (e) => void sidebarEvents.push(e), ctl.signal);
+
+  assert.equal(statusEvents.length, 1);
+  assert.equal(inboxEvents.length, 1);
+  assert.equal(runsEvents.length, 1);
+  assert.equal(runtimeEvents.length, 1);
+  assert.equal(sidebarEvents.length, 1);
+
+  f.outputs["engine panel --live --json"] = panel({
+    live: true,
+    decisions: [{ id: "d-2", kind: "stalled", question: "Retry?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }], ref: { pr: 42 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null }],
+    runs: [run({ run: "r2", ref: { issue: 99, pr: null } })],
+    runtime: [{ id: "rt-1", kind: "pause", provider: "codebuddy", reason: "test", by: "alice", at: iso(0), until: null }],
+  });
+
+  // No timer is fired: changed(repo) pushes immediately.
+  apm.changed("acme/widgets");
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(statusEvents.length, 2);
+  assert.equal((statusEvents.at(-1) as EngineStatus).counts.waits, 1);
+  assert.equal(inboxEvents.length, 2);
+  assert.equal(runsEvents.length, 2);
+  assert.equal(runtimeEvents.length, 2);
+  assert.equal(sidebarEvents.length, 2);
+
+  // Case-insensitive repo matching: origin-remote casing still clears caches and notifies subscriptions.
+  f.outputs["engine panel --live --json"] = panel({ live: true, decisions: [] });
+  apm.changed("ACME/Widgets");
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(statusEvents.length, 3);
+  assert.equal((statusEvents.at(-1) as EngineStatus).counts.waits, 0);
+  assert.equal(inboxEvents.length, 3);
+  assert.equal(sidebarEvents.length, 3);
+  ctl.abort();
+});
+
 test("apm server: a panel whose output only differs in its read time is not parsed again; a changed one is (#656)", async () => {
   const f = fakes();
   const apm = createApm(f.deps);

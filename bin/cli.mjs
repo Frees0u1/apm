@@ -69,7 +69,7 @@ import { answerPermission, formatPermissionAnswer, parseAnswersOption, resolvePe
 import { readRun } from "../workflow/lib/engine/runs.mjs";import { heldReason, workCommand } from "../workflow/lib/engine/work.mjs";
 import { handbackCli } from "../workflow/lib/engine/handback-check.mjs";
 import { agentProject } from "../workflow/lib/engine/agent-projects.mjs";
-import { connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
+import { cliUsageRunner, connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
 import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
 import { formatModelSummary, lightModels } from "../workflow/lib/engine/models.mjs";
 import { backlogBudget, formatQuota, heldQuotaTargets, overQuotaTargets, readUsage } from "../workflow/lib/engine/quota.mjs";
@@ -219,7 +219,7 @@ const FLAGS = {
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
   corrections: { "--body-file": true, "--base": true },
   artifacts: { "--body-file": true, "--base": true, "--design": false },
-  "request check": { "--file": true, "--title": true, "--body": true, "--type": true, "--state": true, "--label": true, "--json": false },
+  "request check": { "--file": true, "--title": true, "--body": true, "--type": true, "--state": true, "--label": true, "--json": false }, "request file": { "--file": true, "--title": true, "--body": true, "--type": true, "--state": true, "--label": true, "--request-id": true, "--since": true, "--json": false },
   "request verify": { "--file": true, "--type": true, "--state": true, "--priority": true, "--parent": true, "--milestone": true, "--project": true, "--depends-on": true, "--json": false },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
@@ -1386,7 +1386,7 @@ async function main() {
         const paseo = flag("--paseo") ? await paseoOrFail() : null;
         let r;
         try {
-          r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, reconnect: paseo.reconnect, log: (m) => console.error(m) }) : null }));
+          r = await engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend: paseo ? paseoBackend(paseo.api, { client: paseo.client, reconnect: paseo.reconnect, log: (m) => console.error(m), cliUsage: cliUsageRunner() }) : null }));
         } finally {
           await paseo?.close();
         }
