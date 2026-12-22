@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-103 views, 307 sites.
+104 views, 310 sites.
 
 ## Board
 
@@ -497,6 +497,7 @@ Component `RunButtons` in `client/TaskBrief.tsx`.
 | Task brief › Retry | control |
 | Task brief › Open agent | control |
 | Task brief › Confirm cancel | control |
+| Task brief › Keep run | control |
 | Task brief › Cancel | control |
 
 ## Runs
@@ -675,9 +676,18 @@ Component `ReplayBar` in `client/AgentsLine.tsx`.
 | Replay bar › Range | control |
 | Replay bar › Play or pause | control |
 | Replay bar › Event | control |
+| Replay bar › Show log | control |
 | Replay bar › Next event | control |
 | Replay bar › Speed | control |
 | Replay bar › Back to now | control |
+
+## Log sheet
+
+Component `LogSheet` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Log sheet | view |
 
 ## Range sheet
 
@@ -1016,7 +1026,7 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 
 | Name | Kind |
 |---|---|
-| Stats checkout › Choose checkout | control |
+| Stats checkout › Change | control |
 | Stats checkout › Checkout path | control |
 | Stats checkout › Save | control |
 | Stats checkout › Use found | control |

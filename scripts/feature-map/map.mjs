@@ -144,7 +144,7 @@ export const GROUPS = [
   { view: "Task brief", file: "TaskBrief.tsx", component: "HandOff", controls: [["Hand off", "Hand off "]] },
   {
     view: "Task brief", file: "TaskBrief.tsx", component: "RunButtons",
-    controls: [["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Cancel", "Cancel "]],
+    controls: [["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Keep run", "Keep the run"], ["Cancel", "Cancel "]],
   },
   { view: "Runs", file: "RunsMore.tsx", component: "RunsMore", controls: [["Show more", "Show "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "RoleGroup", controls: [["Change capacity", "Change "]] },
@@ -168,8 +168,9 @@ export const GROUPS = [
   { view: "Ship belt", file: "ShipBelt.tsx", component: "ShipCrate", controls: [["Open shipped crate", "{`${label}. Open`}"]] },
   {
     view: "Replay bar", file: "AgentsLine.tsx", component: "ReplayBar",
-    controls: [["Range", "Range: "], ["Play or pause", "{p.playing ? \"Pause\" : \"Play\"}"], ["Event", "{label}"], ["Next event", "Next event"], ["Speed", "Speed "], ["Back to now", "Back to now"]],
+    controls: [["Range", "Range: "], ["Play or pause", "{p.playing ? \"Pause\" : \"Play\"}"], ["Event", "{label}"], ["Show log", "Show log: "], ["Next event", "Next event"], ["Speed", "Speed "], ["Back to now", "Back to now"]],
   },
+  { view: "Log sheet", file: "AgentsLine.tsx", component: "LogSheet", sheets: [["Log sheet", "Log"]], controls: [] },
   { view: "Range sheet", file: "AgentsLine.tsx", component: "RangeSheet", sheets: [["Range sheet", "Range"]], controls: [["Range choice", "{c.label}"], ["Task life issue number", "Task life issue number"], ["Show task life", "Show task life"]] },
   {
     view: "Already-running dialog", file: "AlreadyRunningDialog.tsx", component: "AlreadyRunningDialog", sheets: [["Already-running dialog", "Implementer already running"]],
@@ -276,7 +277,7 @@ export const GROUPS = [
   { view: "Docs file list", file: "Docs.tsx", component: "FileList", controls: [["Open file", "Open "]] },
   {
     view: "Stats checkout", file: "Stats.tsx", component: "CheckoutRow",
-    controls: [["Choose checkout", "Choose checkout"], ["Checkout path", "Checkout path of "], ["Save", "Save the checkout path"], ["Use found", "Clear the path and use the checkout found"], ["Cancel", "Cancel"]],
+    controls: [["Change", "Change checkout"], ["Checkout path", "Checkout path of "], ["Save", "Save the checkout path"], ["Use found", "Clear the path and use the checkout found"], ["Cancel", "Cancel"]],
   },
 ];
 

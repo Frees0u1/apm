@@ -25,6 +25,14 @@ export function rateLimitText(health: Health | undefined, now: number): { text: 
   return { text: `${rl.remaining}/${rl.limit}${who}${reset}`, limited: false };
 }
 
+export type FoldKey = "host" | "github" | "profile" | "provider";
+
+// The Engine rows that fold into the Details row on compact. Wide folds nothing; a rate-limited GitHub row stays visible.
+export function foldedRows(compact: boolean, present: Record<FoldKey, boolean>, githubLimited: boolean): FoldKey[] {
+  if (!compact) return [];
+  return (["host", "github", "profile", "provider"] as const).filter((k) => present[k] && !(k === "github" && githubLimited));
+}
+
 // What each off step tells the user before the form.
 export function pauseIntro(step: PauseStep, liveCount: number, runsLoading: boolean): string {
   if (step === "no-new") return "No new issues will be picked from Ready or Backlog. In-flight issues and open PRs continue through revise, verify and land.";

@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { docsList, docsRead } from "../shared/contracts";
-import { docsCurrent, docsStale, groupDocs } from "./docs-groups";
+import { docsCurrent, docsStale, groupDocs, readErrorText } from "./docs-groups";
 import { Banner, Btn, Empty, MONO, msg, Press, Skeleton, useUi } from "./kit";
 import { radius, space, type } from "./tokens";
 
@@ -82,7 +82,7 @@ function Pad({ children, scroller, onScroll, onSize }: { children: React.ReactNo
 }
 
 function FileList(p: { paths: string[]; current: string | null; onPick(path: string): void }) {
-  const { c } = useUi();
+  const { c, touch } = useUi();
   return (
     <View accessibilityLabel="Docs files" style={{ gap: space[4] }}>
       {groupDocs(p.paths).map((g) => (
@@ -92,7 +92,7 @@ function FileList(p: { paths: string[]; current: string | null; onPick(path: str
             const on = f.path === p.current;
             return (
               <Press key={f.path} accessibilityRole="button" accessibilityLabel={`Open ${f.path}`} accessibilityState={{ selected: on }} onPress={() => p.onPick(f.path)}
-                style={{ minHeight: 32, justifyContent: "center", paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: on ? c.surface2 : "transparent" }}>
+                style={{ minHeight: touch ? 44 : 32, justifyContent: "center", paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: on ? c.surface2 : "transparent" }}>
                 <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: on ? "600" : "400", color: c.foreground }}>{f.name}</Text>
               </Press>
             );
@@ -108,7 +108,7 @@ function Reader(p: { path: string; loading: boolean; error: string | null; text:
   return (
     <View style={{ gap: space[3] }}>
       <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{p.path}</Text>
-      {p.error ? <Banner text={`Couldn't read ${p.path}: ${p.error}`} onRetry={p.onRetry} />
+      {p.error ? <Banner text={readErrorText(p.path, p.error)} onRetry={p.onRetry} />
         : p.text === null || p.loading ? <View aria-busy accessibilityLabel={`Loading ${p.path}`} style={{ gap: space[2] }}><Skeleton h={24} r={radius.control} /><Skeleton h={96} r={radius.panel} /></View>
         : <Markdown>{p.text}</Markdown>}
     </View>
