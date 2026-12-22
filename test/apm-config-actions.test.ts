@@ -78,6 +78,11 @@ test("focusRowControl: focuses the control named by the row key; nothing without
   const doc: FocusDoc = { activeElement: null, querySelector: (s) => (s === '[aria-label="capacity.claude"]' ? el : null) };
   assert.equal(focusRowControl("capacity.claude", doc, (s) => s), el);
   assert.equal(focused, 1);
+  const stepper: Focusable = { focus() { focused++; } };
+  const stepDoc: FocusDoc = { activeElement: null, querySelector: (s) => (s === '[aria-label="Increase dispatch.capacity.planner"]' ? stepper : null) };
+  assert.equal(focusRowControl("dispatch.capacity.planner", stepDoc, (s) => s), stepper);
+  assert.equal(focused, 2);
+  focused = 1;
   assert.equal(focusRowControl("other", doc, (s) => s), null);
   assert.equal(focusRowControl("capacity.claude", undefined, (s) => s), null);
   assert.equal(focused, 1);

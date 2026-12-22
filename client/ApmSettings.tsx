@@ -121,7 +121,7 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
         </View>
       </View>
       <SaveDialog open={review} repo={repo} view={v} edits={edits} toast={toast} onClose={() => setReview(false)} onSaved={() => { clear(); void refresh(); }} />
-      <RowMenu row={menu?.row ?? null} anchor={menu?.anchor ?? null} repo={repo} view={v} toast={toast} onClose={() => setMenu(null)} onChanged={refresh}
+      <RowMenu row={menu?.row ?? null} anchor={menu?.anchor ?? null} repo={repo} view={v} toast={toast} onClose={() => setMenu(null)} onResetDone={(k) => setMenu((m) => (m?.row.key === k ? null : m))} onChanged={refresh}
         onOverride={(r) => { setMenu(null); setOverriding({ row: r }); }} onExplain={(k) => { setMenu(null); setExplaining(k); }}
         onEdit={(k) => { setMenu(null); setTimeout(() => focusRowControl(k, focusDoc(), cssEscaper(globalThis)), 0); }} />
       <OverrideDialog row={overriding?.row ?? null} initial={overriding?.initial} repo={repo} toast={toast} onClose={() => setOverriding(null)} onDone={() => { setOverriding(null); void refresh(); }} />
@@ -429,7 +429,7 @@ function CapacityRow({ row, edit, onEdit, onMenu, onOverride }: { row: ConfigRow
 }
 
 // The row menu: Change in profile, Override for a while, Reset to base, Explain. Wide opens from the ⋯ trigger; compact is a bottom sheet.
-function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; view: ConfigView; toast: ToastApi; onClose(): void; onChanged(): void; onOverride(r: ConfigRow): void; onExplain(k: string): void; onEdit(k: string): void }) {
+function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; view: ConfigView; toast: ToastApi; onClose(): void; onResetDone(key: string): void; onChanged(): void; onOverride(r: ConfigRow): void; onExplain(k: string): void; onEdit(k: string): void }) {
   const { c, compact } = useUi();
   const save = useRpc(profileSave);
   const release = useRpc(runtimeRelease);
@@ -445,7 +445,7 @@ function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; v
       });
       if (!ran) return;
       p.toast.show(`${r.key} reset`, { variant: "success" });
-      p.onClose();
+      p.onResetDone(r.key);
       p.onChanged();
     } catch (e) {
       p.toast.error(msg(e));
