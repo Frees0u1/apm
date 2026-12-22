@@ -265,10 +265,6 @@ test("keys: a dotted event id is addressed in brackets and reads back", () => {
   assert.deepEqual(splitKey('notifications.events["pr.ready"].channel'), ["notifications", "events", "pr.ready", "channel"]);
   assert.deepEqual(splitKey('notifications.events."pr.ready".channel'), ["notifications", "events", "pr.ready", "channel"]);
   assert.deepEqual(splitKey("dispatch.capacity.implementer"), ["dispatch", "capacity", "implementer"]);
-  assert.deepEqual(splitKey("a[0].b"), ["a[0]", "b"]);
-  assert.equal(joinKey(["review", "providers[1]"]), "review.providers[1]");
-  assert.deepEqual(splitKey(joinKey(["rules[0]", "match"])), ["rules[0]", "match"]);
-  assert.match(validateValue({ providers: ["claude", 3] }, SCHEMA.fields.review, ["review"]).errors.join("\n"), /review\.providers\[1\]: /);
   assert.equal(joinKey(["dispatch", "capacity", "implementer"]), "dispatch.capacity.implementer");
   for (const id of NOTIFY_EVENT_IDS) {
     const parts = ["notifications", "events", id, "channel"];
@@ -277,6 +273,13 @@ test("keys: a dotted event id is addressed in brackets and reads back", () => {
   assert.equal(isBelow('notifications.events["pr.ready"].channel', "notifications.events"), true);
   assert.equal(isBelow("notifications.events", "notifications.events"), false);
   assert.equal(isBelow("notifications.eventsx.a", "notifications.events"), false);
+});
+
+test("keys: a list index keeps its plain printed form", () => {
+  assert.deepEqual(splitKey("a[0].b"), ["a[0]", "b"]);
+  assert.equal(joinKey(["review", "providers[1]"]), "review.providers[1]");
+  assert.deepEqual(splitKey(joinKey(["rules[0]", "match"])), ["rules[0]", "match"]);
+  assert.match(validateValue({ providers: ["claude", 3] }, SCHEMA.fields.review, ["review"]).errors.join("\n"), /review\.providers\[1\]: /);
 });
 
 test("store: one notification event is set, changed and removed by its bracket key", () => {
