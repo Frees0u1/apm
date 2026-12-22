@@ -9,7 +9,7 @@ import { createRunsTracker, type FetchRunsSections, type PageResult, type Sectio
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, isCurrent, joinPage, livePanelSchema, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
-  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -618,11 +618,26 @@ test("merge queue panel: a queued row that left because its PR merged goes at on
 });
 
 test("merge queue: a row's accessible name holds title, position, stage, step, clears and badges", () => {
-  assert.equal(mergeRowLabel(entry({ title: "Fix it" }), "merging", "3/3 merging"), "Open PR #7 Fix it on GitHub, merging, 3/3 merging");
+  assert.equal(mergeRowLabel(entry({ title: "Fix it" }), "merging", "3/3 merging"), "Open PR #7 Fix it on GitHub, merging, 3/3 merging, Approved by maint");
   assert.equal(
     mergeRowLabel(entry({ title: null, position: 2, clears: "its turn comes", needsYou: true, duplicateOf: [3] }), "next", null),
-    "Open PR #7 on GitHub, position 2, next, clears when its turn comes, needs you, duplicate of PR #3",
+    "Open PR #7 on GitHub, position 2, next, clears when its turn comes, needs you, duplicate of PR #3, Approved by maint",
   );
+});
+
+test("merge queue (#1387): the approver is the login, or Supervisor for a delegated approval; stale and none show none", () => {
+  assert.deepEqual(mergeApprover(entry()), { name: "maint", a11y: "Approved by maint" });
+  assert.deepEqual(mergeApprover(entry({ approvedVia: "maintainer" })), { name: "maint", a11y: "Approved by maint" });
+  assert.deepEqual(mergeApprover(entry({ approvedVia: "supervisor" })), { name: "Supervisor", a11y: "Approved by Supervisor for maint" });
+  assert.equal(mergeApprover(entry({ approvedHead: "bbbbbbb2222", approvedVia: "supervisor" })), null);
+  assert.equal(mergeApprover(entry({ approvedHead: null, approvedBy: null })), null);
+  assert.equal(mergeApprover(entry({ approvedBy: null })), null);
+  assert.equal(mergeRowLabel(entry({ title: "Fix it", approvedVia: "supervisor" }), "next", null), "Open PR #7 Fix it on GitHub, next, Approved by Supervisor for maint");
+  assert.equal(mergeRowLabel(entry({ title: "Fix it", approvedHead: "bbbbbbb2222" }), "next", null), "Open PR #7 Fix it on GitHub, next, stale approval");
+  const base = { pr: 7, head: "a", approvedHead: "a", stage: "next", why: "ready", needsYou: false };
+  assert.equal(mergeEntrySchema.parse(base).approvedVia, undefined, "a record without approvedVia still parses");
+  assert.equal(mergeEntrySchema.parse({ ...base, approvedVia: "supervisor" }).approvedVia, "supervisor");
+  assert.equal(mergeEntrySchema.safeParse({ ...base, approvedVia: "bot" }).success, false);
 });
 
 test("merge queue: badges and facts replace the dotted meta", () => {
@@ -631,7 +646,8 @@ test("merge queue: badges and facts replace the dotted meta", () => {
     ["needs-you", "needs you"], ["outside", "outside APM"], ["stale", "stale approval"], ["duplicate", "duplicate of PR #3, PR #4"], ["partial", "partial: comments not read"],
   ]);
   assert.equal(mergeBadges(entry({ partial: true }))[0].tone, "muted");
-  assert.deepEqual(mergeFacts(entry(), NOW), ["head aaaaaaa", "approved by maint"]);
+  assert.deepEqual(mergeFacts(entry(), NOW), ["head aaaaaaa"], "a current approval is the approve icon, not a fact");
+  assert.deepEqual(mergeFacts(entry({ approvedBy: null }), NOW), ["head aaaaaaa", "approved"], "an old record without a login keeps the plain fact");
   assert.deepEqual(mergeFacts(entry({ approvedHead: null, approvedBy: null }), NOW), ["head aaaaaaa", "not approved"]);
   assert.deepEqual(mergeFacts(entry({ approvedHead: "bbbbbbb2222", enqueuedAt: iso(120_000), attempts: 2 }), NOW).slice(0, 3), ["head aaaaaaa", "approved bbbbbbb", `queued ${ago(iso(120_000), NOW)}`]);
   assert.match(mergeFacts(entry({ attempts: 2, until: iso(-60_000) }), NOW).at(-1) ?? "", /attempt 2 of 5 · until \d\d:\d\d/);
