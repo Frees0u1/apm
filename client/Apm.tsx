@@ -3,8 +3,9 @@
 // subscription the server pushes (server/apm.ts); every write is an RPC that answers with what the CLI said.
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { ScrollView, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { RefreshControl, View } from "react-native";
 import {
   engineStatus, inbox, runsFeed, runtimeFeed, supervisorStart, whoami,
   type EngineStatus, type Inbox, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
@@ -15,6 +16,7 @@ import { RecentActivity, Runtime } from "./ApmSide";
 import { EngineBanners } from "./EngineBanners";
 import { EnginePanel } from "./EnginePanel";
 import { Banner, msg, useUi } from "./kit";
+import { refreshApm, useUserRefresh } from "./refresh";
 import { runTitle } from "./run-ui";
 import { rowBrief } from "./task-brief";
 import { TaskBrief } from "./TaskBrief";
@@ -73,7 +75,8 @@ export function ApmView(p: { repo: string; onSettings(repo: string): void; openA
 /* ---------- Status tab (9.3) ---------- */
 
 function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: string) => void; onSettings(): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void }) {
-  const { compact } = useUi();
+  const { c, compact } = useUi();
+  const qc = useQueryClient();
   const status = useEngineStatus(p.repo);
   const feed = useFeed<{ runs: RunRow[]; runsMore: number; runsCursor: string | null; error: string | null }>(runsFeed as never, p.repo);
   const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, p.repo);
@@ -87,6 +90,8 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   useEffect(() => {
     if (p.openRun && p.openRun.nonce === openedNonce) p.onConsumeOpenRun?.();
   }, [p.openRun, openedNonce, p.onConsumeOpenRun]); // eslint-disable-line react-hooks/exhaustive-deps -- p itself changes every render; its used fields are listed
+  // A phone pull reads again what the view pulls (the feeds are live): the Runs sections and the Recent activity query.
+  const pull = useUserRefresh(() => { retry(); return refreshApm(qc); });
   const me = useMe();
   const lost = status.state.status === "error" && !status.data;
   const runsPanel = (
@@ -98,7 +103,8 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const side = <SidePanels repo={p.repo} status={status.data} runtime={runtime.data} a={a} />;
   const gap = compact ? space[4] : space[5];
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[6], paddingTop: space[2], paddingBottom: space[7] }}>
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: compact ? space[3] : space[6], paddingTop: space[2], paddingBottom: space[7] }}
+      refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
       <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap }}>
         {lost ? <Banner text={`Couldn't read the APM status: ${msg(status.state.status === "error" ? status.state.error : "")}`} /> : null}
         <EngineBanners data={status.data} a={a} repo={p.repo} onCreateSupervisor={() => startSupervisor({ repo: p.repo })} />
