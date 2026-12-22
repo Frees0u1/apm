@@ -11,10 +11,9 @@ import {
   inventoryMcpServers,
   parseClaudeMcpList,
   parseCodexMcpListJson,
-  parseJsonc,
-  parseToml,
   sanitizeUrl,
 } from "../workflow/lib/mcp.mjs";
+import { parseJsonc, parseToml } from "../workflow/lib/config-formats.mjs";
 import { registerRepo } from "../workflow/lib/repos.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

@@ -4,7 +4,7 @@
 
 # APM architecture v3: single writer, deterministic engine
 
-Status: **draft for maintainer review** (2026-12-09). Sources: [#271](https://github.com/Frees0u1/apm/issues/271) (single-writer architecture), [#272](https://github.com/Frees0u1/apm/issues/272) (suspended-run decisions), and this machine's run records from 2026-12-06 to 12-09. The full draft is in Chinese ([README.zh-CN.md](README.zh-CN.md)); the English text follows once the design is final.
+Status: **accepted and implemented** (drafted 2026-12-09). This is the current architecture. The normative text is in [workflow/spec/](../../workflow/spec/), for example [engine.md](../../workflow/spec/engine.md), [merge.md](../../workflow/spec/merge.md) and [states.md](../../workflow/spec/states.md). Sources: [#271](https://github.com/Frees0u1/apm/issues/271) (single-writer architecture), [#272](https://github.com/Frees0u1/apm/issues/272) (suspended-run decisions), and this machine's run records from 2026-12-06 to 12-09. The Chinese page ([README.zh-CN.md](README.zh-CN.md)) is the full design record. This English page is a summary.
 
 ## Why
 

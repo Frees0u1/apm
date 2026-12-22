@@ -4,6 +4,8 @@
 
 # APM 架构 v2：调研报告
 
+> **历史文档：已被 [architecture-v3](../architecture-v3/README.zh-CN.md) 取代。** 本目录是 v2 的设计记录，仍描述 lander 和 overseer 角色。v3 已移除这些角色，由 supervisor 取代 overseer。规范性文本见 [workflow/spec/](../../workflow/spec/)。
+
 状态：**方案，待维护者评审**（2026-12-06）。对应 Epic [#169](https://github.com/Frees0u1/apm/issues/169)。
 
 2026 年 12 月实际跑交付流程时，接连出现了一串故障：
