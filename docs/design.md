@@ -1606,6 +1606,12 @@ The task brief is one sheet that shows the whole life of one item. A press on a 
 
 States: loading shows a skeleton. A read error shows an inline error. `truncated` shows "Earlier history is cut off". An empty history shows "No history yet". A run with no issue (setup) has no item. For that run the sheet shows the events of the single run. A recorded zero-reviewer plan adds one entry: `Review skipped` with the plan's full reason. It adds no run time.
 
+The headline of the selected run has two lines. Line 1 gives who and when: `Started by you · 12m ago`. Line 2 is muted meta: run id, provider, model and attempt (`run 3983cb65 · claude · opus · attempt 2`). The run id comes first, so a long line cuts the attempt and not the id. When the run has no start time, line 1 has no time. Each line is one line long, so the headline never wraps to more than two lines on a phone. It uses no monospace font. The run id stays selectable.
+
+A run that waits for quota shows one line: `Waiting for <pool> quota · resets <time>`. The reset part is left out when the time is unknown. The Hand off buttons follow this line.
+
+Cancel asks once. The first press shows **Yes, cancel** and a quiet **Keep**. **Yes, cancel** cancels the run and archives its agent. **Keep** goes back to **Cancel run** and does not close the sheet.
+
 Reference screenshots: [wide](design/brief-wide.png) and [phone](design/brief-phone.png).
 
 ### 10.12 Activity projection (issue #1167)

@@ -144,7 +144,7 @@ export const GROUPS = [
   { view: "Task brief", file: "TaskBrief.tsx", component: "HandOff", controls: [["Hand off", "Hand off "]] },
   {
     view: "Task brief", file: "TaskBrief.tsx", component: "RunButtons",
-    controls: [["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Cancel", "Cancel "]],
+    controls: [["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Keep run", "Keep the run"], ["Cancel", "Cancel "]],
   },
   { view: "Runs", file: "RunsMore.tsx", component: "RunsMore", controls: [["Show more", "Show "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "RoleGroup", controls: [["Change capacity", "Change "]] },
