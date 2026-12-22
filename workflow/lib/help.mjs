@@ -126,13 +126,15 @@ Setup
   request check [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--upstream [--no-env]] [--json]
                                             validate an intake draft against the repository config (--upstream: the
                                             config of apm-flow's own repository); exits 1 on errors. Only Triage or
-                                            Backlog, priority and area labels pass
+                                            Backlog, priority and area labels pass. A draft with "items"
+                                            (key, title, body, type?, size?, dependsOn) is an epic draft
   request file [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--request-id <id>] [--since <ISO>] [--upstream [--no-env]] [--json]
                                             validate, create the intake issue once (a retry with the same
                                             --request-id finds it by its marker), read it back; exits 1 on any
                                             error or difference and prints the recovery actions. --upstream files on
                                             apm-flow's own repository (APM_FEEDBACK_REPO for forks) with the version
-                                            facts (not with --no-env); a readback difference is a note, exit 0
+                                            facts (not with --no-env); a readback difference is a note, exit 0. An epic
+                                            draft files the epic and each item, and reads each back
   request verify <n> [--file <path|->] [--type <t>] [--state <s>] [--priority <p>] [--parent <n>] [--milestone <m>] [--project <p>]... [--depends-on <n>]... [--json]
                                             read issue #<n> back from GitHub and report differences between requested
                                             and observed metadata; exits 1 on any difference
