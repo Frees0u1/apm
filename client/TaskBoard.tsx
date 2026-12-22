@@ -11,7 +11,7 @@ import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel } from "./motion";
 import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, msg, open, PickRow, Sheet, useLastValue, useUi, Press, Card, Empty } from "./kit";
 import { Meta, StateMark } from "./Marks";
-import { BreakdownLine, useIssueWaiting, WaitingChip } from "./WaitingChip";
+import { BreakdownLine, EpicLine, useIssueWaiting, WaitingChip } from "./WaitingChip";
 import { OpenApmContext, RepoEnginesContext } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { CloseWorkDialog } from "./WorkClose";
@@ -368,7 +368,7 @@ function IssueCard(p: {
           <View style={{ flex: 1 }}><TitleLink title={issue.title} url={issue.url} label={`Open issue ${refOf(issue, multi)}`} /></View>
         </View>
         <IssueTags issue={issue} />
-        {p.blocked && issue.breakdown ? <BreakdownLine breakdown={issue.breakdown} /> : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
+        {issue.epic ? <EpicLine epic={issue.epic} /> : p.blocked && issue.breakdown ? <BreakdownLine breakdown={issue.breakdown} /> : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number}</Meta>
           {stage ? <Chip label={stage} /> : null}
