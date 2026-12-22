@@ -505,7 +505,7 @@ export function lineBrief(state, { issue } = {}) {
     const ends = f.line.filter((x) => ENDED.includes(x.to));
     return (ends.filter((x) => x.at <= reportedAt).at(-1) ?? ends.at(-1))?.at ?? null;
   };
-  for (const f of mine) f.endAt = endOf(f);
+  const endAts = new Map(mine.map((f) => [f, endOf(f)]));
   const runWaits = new Map();
   const live = [];
   mine.forEach((f, i) => {
@@ -519,10 +519,11 @@ export function lineBrief(state, { issue } = {}) {
     const reportedAt = f.line.find((x) => REPORTED.includes(x.to))?.at ?? null;
     const endMove = [...log].reverse().find((e) => e.kind === "run" && e.run === r.run && ENDED.includes(e.to) && e.note);
     const note = endMove?.note ?? (ENDED.includes(r.state) && r.note && !String(r.note).startsWith("permission:") ? r.note : null);
-    live.push({ role: r.role, from: f.start, to: f.endAt ?? Infinity });
+    const endAt = endAts.get(f);
+    live.push({ role: r.role, from: f.start, to: endAt ?? Infinity });
     push(f.start, {
       kind: "run", run: r.run, role: r.role, station: f.station, provider: r.provider ?? null, model: r.model ?? null, attempt: r.attempt ?? 1, pr: f.pr,
-      queued: iso(f.start), started: isoOrNull(started), ended: isoOrNull(f.endAt), reported: isoOrNull(reportedAt),
+      queued: iso(f.start), started: isoOrNull(started), ended: isoOrNull(endAt), reported: isoOrNull(reportedAt),
       status: r.result?.status ?? null, findings: r.role === "reviewer" ? (Array.isArray(r.result?.findings) ? r.result.findings.length : 0) : null,
       head: r.result?.head ?? null, note,
       quotaWaits: w.quota.map((q) => ({ from: iso(q.from), to: isoOrNull(q.to), pool: q.pool, ms: RUN_STAMP_MS(q.from, q.to) })),
@@ -585,8 +586,9 @@ export function lineBrief(state, { issue } = {}) {
     const permission = w.permission.reduce((s, p) => s + (p.waitMs ?? 0), 0);
     const began = f.line.find((x) => x.to === "running")?.at ?? f.start;
     // Only the part of a quota wait inside started..ended comes off the role's time (a run waits for quota before it runs).
-    const inside = f.endAt === null ? 0 : w.quota.reduce((s, q) => s + Math.max(0, Math.min(q.to ?? f.endAt, f.endAt) - Math.max(q.from, began)), 0);
-    if (f.endAt !== null) row.roles[f.run.role] = (row.roles[f.run.role] ?? 0) + Math.max(0, f.endAt - began - inside);
+    const endAt = endAts.get(f);
+    const inside = endAt === null ? 0 : w.quota.reduce((s, q) => s + Math.max(0, Math.min(q.to ?? endAt, endAt) - Math.max(q.from, began)), 0);
+    if (endAt !== null) row.roles[f.run.role] = (row.roles[f.run.role] ?? 0) + Math.max(0, endAt - began - inside);
     row.quotaWait += quota;
     row.permissionWait += permission;
   }
@@ -594,7 +596,7 @@ export function lineBrief(state, { issue } = {}) {
   const closeAt = (from, extra) => [...mark.filter((m) => m.at > from).map((m) => m.at), ...mine.filter((f) => f.start > from).map((f) => f.start), ...extra].sort((a, b) => a - b)[0] ?? null;
   for (const f of mine) {
     const status = f.run.result?.status;
-    const when = f.line.find((x) => REPORTED.includes(x.to))?.at ?? f.endAt;
+    const when = f.line.find((x) => REPORTED.includes(x.to))?.at ?? endAts.get(f);
     if (when === null || when === undefined) continue;
     if (f.run.role === "verifier" && status === "pass") waitSpans.push({ why: "pass", from: when, to: closeAt(when, []) });
     else if (status === "needs-user") waitSpans.push({ why: "needs-user", from: when, to: mine.find((x) => x.start > when)?.start ?? null });

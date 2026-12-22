@@ -113,6 +113,12 @@ test("an unchanged projection is read and folded once for all line reads, a chan
   await line.lineEvents(REPO, { issue: 7 });
   await line.lineBrief(REPO, 7);
   assert.equal(reads.filter((f) => f === file).length, 1, "the file is parsed once");
+  // The fold is kept on the entry's source: two reads return the same line event objects, built by one fold. A source that
+  // folded at each read would build new ones.
+  const one = (await line.lineEvents(REPO, {}) as { events: object[] }).events;
+  const two = (await line.lineEvents(REPO, { issue: 7 }) as { events: object[] }).events;
+  assert.ok(one.length > 0 && two.length > 0);
+  assert.ok(two.every((e) => one.includes(e)), "the second read reuses the events of the first fold");
   assert.deepEqual(jsonOf(await line.lineEvents(REPO, { since: iso(min(5)) })), jsonOf(lineEvents(source, { since: iso(min(5)) })));
   walk(state, "v1", "verifier", 20, { status: "pass" });
   assert.equal(updateActivity(dir), "published");

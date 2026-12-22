@@ -49,21 +49,22 @@ function history(seed) {
       if (bare) for (let i = events.length - 1; events[i]?.run === run; i -= 1) events.splice(i, 1);
       runs.push({
         v: 2, run, role, phase: role, provider: pick(["claude", "codex", "agy:gemini"]), model: null, attempt: 1,
-        state: rand() < 0.1 ? "running" : "recorded", ref: { issue, pr: role === "planner" ? null : pr },
+        // A reviewer or verifier run sometimes names only its PR: its issue comes from the planner and implementer runs.
+        state: rand() < 0.1 ? "running" : "recorded", ref: { ...(["reviewer", "verifier"].includes(role) && rand() < 0.4 ? {} : { issue }), pr: role === "planner" ? null : pr },
         times: { admitted: iso(t), starting: iso(t + 1), started: iso(t + 2), ended: iso(t + 8), reported: iso(t + 30), recorded: iso(t + 31) },
         result, backend: rand() < 0.5 ? { agentId: `a${n}` } : undefined,
       });
       t += 35 + Math.floor(rand() * 20);
     }
     if (rand() < 0.6) {
-      events.push({ at: iso(t), kind: "approval", pr, issue, decision: pick(["approved", "approved", "rejected"]), role: pick(["human", "supervisor"]), by: "Frees0u1", head: rand() < 0.8 ? head : "other", id: `review:${issue}` });
+      events.push({ at: iso(t), kind: "approval", pr, ...(rand() < 0.4 ? {} : { issue }), decision: pick(["approved", "approved", "rejected"]), role: pick(["human", "supervisor"]), by: "Frees0u1", head: rand() < 0.8 ? head : "other", id: `review:${issue}` });
       if (rand() < 0.5) events.push({ at: iso(t - 1), kind: "supervisor.approve", pr, head, by: "frees0u1", id: `review:${issue}` });
     }
-    if (rand() < 0.5) events.push({ at: iso(t + 2), kind: "implementer.event", event: "sync-main", reason: pick(["merge-refused", "conflict", "other"]), pr, issue });
-    if (rand() < 0.5) events.push({ at: iso(t + 5), kind: "merge.start", pr, head, issue }, { at: iso(t + 6), kind: pick(["merge.failed", "merge.unknown", "merge.done"]), pr, head });
+    if (rand() < 0.5) events.push({ at: iso(t + 2), kind: "implementer.event", event: "sync-main", reason: pick(["merge-refused", "conflict", "other"]), pr, ...(rand() < 0.4 ? {} : { issue }) });
+    if (rand() < 0.5) events.push({ at: iso(t + 5), kind: "merge.start", pr, head, ...(rand() < 0.4 ? {} : { issue }) }, { at: iso(t + 6), kind: pick(["merge.failed", "merge.unknown", "merge.done"]), pr, head });
     const end = pick(["merged", "closed", "done", "open", "reopened"]);
     if (end === "merged" || end === "reopened") events.push({ at: iso(t + 10), kind: "merged", pr, ...(rand() < 0.7 ? { issue, title: `Issue ${issue}` } : {}), ...(rand() < 0.3 ? { mergedAt: iso(t + 9) } : {}) });
-    if (end === "closed" || end === "reopened") events.push({ at: iso(t + 12), kind: "issue.closed", issue });
+    if (end === "closed" || end === "reopened") events.push({ at: iso(t + 12), kind: "issue.closed", ...(rand() < 0.4 ? { pr } : { issue }) });
     if (end === "done") events.push({ at: iso(t + 11), kind: "merge.done", pr, ...(rand() < 0.5 ? { issue } : {}) });
     if (rand() < 0.3) events.push({ at: iso(t + 1), kind: "runtime.add", type: "runtime.add", entry: { kind: "hold", id: `hold${issue}`, issue, paused: rand() < 0.5, reason: "wait" } });
     if (rand() < 0.2) events.push({ at: iso(t + 20), type: "runtime.remove", kind: "hold", id: `hold${issue}` });
