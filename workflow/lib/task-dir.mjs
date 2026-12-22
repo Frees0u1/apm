@@ -5,7 +5,7 @@
 // the (possibly planted) directory itself. The temporary directory may be a symlink too (macOS /tmp), so each entry of
 // ctx.tmp is also named by its real path.
 import path from "node:path";
-import { inside } from "./shell-loop.mjs";
+import { isInside } from "./paths.mjs";
 
 const taskRoots = (ctx) => {
   if (!ctx.worktree || ctx.uid == null || !ctx.tmp?.length) return [];
@@ -19,7 +19,7 @@ const taskRoots = (ctx) => {
 export const ownTaskDirs = (ctx) => taskRoots(ctx).map((r) => r.dir);
 // Whether `file` (absolute, from the raw word `p`) is in the directory: read-only, no `..`, real path inside the anchored root.
 export const ownTaskIn = (file, p, ctx) => taskRoots(ctx).some(({ dir, root }) => {
-  if (!root || !inside(file, dir) || !ctx.realpath || p.split("/").includes("..")) return false;
+  if (!root || !isInside(file, dir) || !ctx.realpath || p.split("/").includes("..")) return false;
   const real = ctx.realpath(file);
-  return !!real && inside(real, root);
+  return !!real && isInside(real, root);
 });
