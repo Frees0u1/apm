@@ -80,19 +80,46 @@ test("extensionless TypeScript paths, index files and .js to .ts imports resolve
   assert.deepEqual(found, ["server/main.ts:5 main"]);
 });
 
-test("plugin entry files, the ESLint config and .d.mts declarations are never reported", () => {
+test("plugin entry files and the ESLint config are never reported", () => {
   const found = scan({
     "index.server.ts": "export const handlers = 1;\n",
     "eslint.config.mjs": "export default [];\n",
-    "shared/x.mjs": "export const x = 1;\n",
-    "shared/x.d.mts": "export const x: number;\nexport const y: number;\n",
-    "lib/a.mjs": 'import { x } from "../shared/x.mjs";\nconsole.log(x);\n',
   });
   assert.deepEqual(found, []);
 });
 
+test("a .d.mts value declaration is reported when the paired .mjs has no such export, a type or a matching one is not", () => {
+  const found = scan({
+    "shared/x.mjs": "export const x = 1;\n",
+    "shared/x.d.mts": "export const x: number;\nexport const y: number;\nexport interface Shape { a: number }\n",
+    "lib/a.mjs": 'import { x } from "../shared/x.mjs";\nconsole.log(x);\n',
+  });
+  assert.deepEqual(found, ["shared/x.d.mts:2 y"]);
+});
+
+test("a loader helper, a variable path and a destructured or member load count as uses", () => {
+  const found = scan({
+    "lib/a.mjs": "export const x = 1;\nexport const y = 2;\n",
+    "lib/b.mjs": "export const p = 1;\nexport const q = 2;\n",
+    "lib/c.mjs": "export const m = 1;\nexport const n = 2;\n",
+    "lib/d.mjs": "export const r = 1;\nexport const s = 2;\n",
+    "bin/cli.mjs": [
+      "const need = (spec) => load(() => import(spec));",
+      "const lib = (name) => need(`../lib/${name}.mjs`);",
+      'const { x } = await lib("a");',
+      'const q = (await lib("b")).q;',
+      'const path = "../lib/c.mjs";',
+      "const { m } = (await import(path));",
+      'const mod = await lib("d");',
+      "console.log(x, q, m, mod);",
+      "",
+    ].join("\n"),
+  });
+  assert.deepEqual(found, ["lib/a.mjs:2 y", "lib/b.mjs:1 p", "lib/c.mjs:2 n"]);
+});
+
 // Lower BASELINE when an unused export is removed or put to use; never raise it. Remove the export, or import it where it is needed.
-const BASELINE = 578;
+const BASELINE = 360;
 
 test(`tracked sources hold at most ${BASELINE} exports that no other file imports`, () => {
   const unused = findUnusedExports(root).map((e) => `${e.file}:${e.line} ${e.name}`);

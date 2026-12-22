@@ -12,6 +12,8 @@ const EXTENSIONS = [".mjs", ".js", ".cjs", ".ts", ".tsx", ".mts"];
 const ENTRY = /(^|\/)(index\.[^/]+\.tsx?|eslint\.config\.mjs)$/;
 const SKIP_KEYS = new Set(["parent", "loc", "range", "tokens", "comments"]);
 const ALL = Symbol("all");
+// A declaration that stands for a runtime value, so a `.d.mts` entry for it needs an export in the paired `.mjs`.
+const VALUE_DECLARATIONS = new Set(["VariableDeclaration", "TSDeclareFunction", "FunctionDeclaration", "ClassDeclaration"]);
 
 const isDeclaration = (file) => /\.d\.m?ts$/.test(file);
 
@@ -48,9 +50,9 @@ function exportsOf(ast) {
       const d = node.declaration;
       if (d) {
         if (d.type === "VariableDeclaration") {
-          for (const decl of d.declarations) for (const n of patternNames(decl.id)) found.push({ name: n.name, line: n.node.loc.start.line });
+          for (const decl of d.declarations) for (const n of patternNames(decl.id)) found.push({ name: n.name, line: n.node.loc.start.line, value: true });
         } else if (d.id) {
-          found.push({ name: d.id.name, line: d.id.loc.start.line });
+          found.push({ name: d.id.name, line: d.id.loc.start.line, value: VALUE_DECLARATIONS.has(d.type) });
         }
       }
       for (const s of node.specifiers) found.push({ name: specifierName(s.exported), line: s.loc.start.line });
@@ -69,6 +71,20 @@ function resolveModule(from, spec, known) {
   const swap = { ".js": [".ts", ".tsx"], ".mjs": [".mts"] }[path.posix.extname(base)];
   if (swap) candidates.push(...swap.map((e) => base.slice(0, -path.posix.extname(base).length) + e));
   return candidates.find((c) => known.has(c) && !isDeclaration(c)) ?? null;
+}
+
+// A one-parameter arrow function that loads the module its parameter names: { prefix, suffix } around the argument, or null.
+function loaderOf(fn, param) {
+  let found = null;
+  walk(fn.body, fn, (node) => {
+    if (found) return;
+    if (node.type === "ImportExpression" && node.source.type === "Identifier" && node.source.name === param) {
+      found = { prefix: "", suffix: "" };
+    } else if (node.type === "TemplateLiteral" && node.expressions.length === 1 && node.expressions[0].name === param && node.quasis[0].value.cooked.startsWith(".")) {
+      found = { prefix: node.quasis[0].value.cooked, suffix: node.quasis[1].value.cooked };
+    }
+  });
+  return found;
 }
 
 // The names the file uses from each module it imports: { file: Set<name | ALL> }.
@@ -93,17 +109,41 @@ function usesOf(file, ast, known, uses) {
       else for (const s of node.specifiers) use(node.source.value, specifierName(s.local));
     }
   }
-  // `const { a, b } = await import("./x.mjs")` uses only a and b (unless it has a rest element).
-  const destructured = new Set();
+  // A dynamic load names its module by a literal, by a top-level `const` string, or by a call of a loader helper
+  // (`const lib = (name) => import(`../lib/${name}.mjs`)`, `const load = (file) => import(file)`).
+  const parents = new Map();
+  const strings = new Map();
+  const loaders = new Map();
   walk(ast, null, (node, parent) => {
-    if (node.type === "VariableDeclarator" && node.id.type === "ObjectPattern" && !node.id.properties.some((p) => p.type === "RestElement")) {
-      const init = node.init?.type === "AwaitExpression" ? node.init.argument : node.init;
-      if (init?.type === "ImportExpression" && init.source.type === "Literal") {
-        destructured.add(init);
-        for (const p of node.id.properties) use(init.source.value, p.key.type === "Identifier" ? p.key.name : String(p.key.value));
-      }
-    } else if (node.type === "ImportExpression" && node.source.type === "Literal") {
-      if (!destructured.has(node)) use(node.source.value, ALL);
+    parents.set(node, parent);
+    if (node.type !== "VariableDeclarator" || node.id.type !== "Identifier" || !node.init) return;
+    if (node.init.type === "Literal" && typeof node.init.value === "string") strings.set(node.id.name, node.init.value);
+    else if (node.init.type === "ArrowFunctionExpression" && node.init.params.length === 1 && node.init.params[0].type === "Identifier") {
+      const loader = loaderOf(node.init, node.init.params[0].name);
+      if (loader) loaders.set(node.id.name, loader);
+    }
+  });
+  const literal = (n) => (n?.type === "Literal" && typeof n.value === "string" ? n.value : n?.type === "Identifier" ? strings.get(n.name) : undefined);
+  // What a load expression takes from its module: the names it destructures or reads, else every export.
+  const useLoaded = (spec, node) => {
+    let cur = node;
+    let p = parents.get(cur);
+    while (["AwaitExpression", "TSAsExpression", "TSNonNullExpression", "TSSatisfiesExpression", "ChainExpression"].includes(p?.type)) {
+      cur = p;
+      p = parents.get(cur);
+    }
+    if (p?.type === "VariableDeclarator" && p.init === cur && p.id.type === "ObjectPattern" && !p.id.properties.some((q) => q.type === "RestElement")) {
+      for (const q of p.id.properties) use(spec, q.key.type === "Identifier" ? q.key.name : String(q.key.value));
+    } else if (p?.type === "MemberExpression" && p.object === cur && !p.computed) use(spec, p.property.name);
+    else use(spec, ALL);
+  };
+  walk(ast, null, (node, parent) => {
+    if (node.type === "ImportExpression") {
+      const spec = literal(node.source);
+      if (spec !== undefined) useLoaded(spec, node);
+    } else if (node.type === "CallExpression" && node.callee.type === "Identifier" && loaders.has(node.callee.name)) {
+      const arg = literal(node.arguments[0]);
+      if (arg !== undefined) useLoaded(loaders.get(node.callee.name).prefix + arg + loaders.get(node.callee.name).suffix, node);
     } else if (node.type === "CallExpression" && node.callee.type === "Identifier" && node.callee.name === "require" && node.arguments[0]?.type === "Literal") {
       use(String(node.arguments[0].value), ALL);
     } else if (node.type === "Identifier" && namespaces.has(node.name)) {
@@ -122,14 +162,14 @@ function usesOf(file, ast, known, uses) {
 export function findUnusedExports(root, files = trackedSources(root)) {
   const known = new Set(files);
   const parsed = new Map();
+  const declarations = new Map();
   for (const file of files) {
-    if (isDeclaration(file)) continue;
     const { ast } = tseslint.parser.parseForESLint(fs.readFileSync(path.join(root, file), "utf8"), {
       jsx: file.endsWith(".tsx"),
       range: true,
       loc: true,
     });
-    parsed.set(file, ast);
+    (isDeclaration(file) ? declarations : parsed).set(file, ast);
   }
   const uses = new Map();
   for (const [file, ast] of parsed) usesOf(file, ast, known, uses);
@@ -139,6 +179,14 @@ export function findUnusedExports(root, files = trackedSources(root)) {
     const used = uses.get(file);
     if (used?.has(ALL)) continue;
     for (const e of exportsOf(ast)) if (!used?.has(e.name)) unused.push({ file, line: e.line, name: e.name });
+  }
+  // A `.d.mts` value declaration with no export of that name in the paired `.mjs` is stale. (An export of the `.mjs`
+  // that nothing imports is already listed above, under its own file.)
+  for (const [file, ast] of declarations) {
+    const pair = parsed.get(file.replace(/\.d\.mts$/, ".mjs"));
+    if (pair?.body.some((n) => n.type === "ExportAllDeclaration" && !n.exported)) continue;
+    const exported = new Set((pair ? exportsOf(pair) : []).map((e) => e.name));
+    for (const e of exportsOf(ast)) if (e.value !== false && !exported.has(e.name)) unused.push({ file, line: e.line, name: e.name });
   }
   return unused;
 }
