@@ -6,6 +6,7 @@
 // every file read (Grep, Glob, LS) against Read(path) rules only; a path rule on another tool never matches and warns at
 // every start. So the tables below name Edit and Read only for a path.
 import path from "node:path";
+import { GUARDED } from "../rules.mjs";
 import { configuredSkills, skillAllowOverridden } from "../skill-names.mjs";
 import { bash, checkCommands, hasOption, ruleLists } from "./common.mjs";
 
@@ -40,15 +41,35 @@ export const PASEO_STATE = [
   "local-credential", "cli-client-id", "daemon-keypair.json", "*.json*", "*.bak*", "*.log", "*.txt", "*.pid", "paseo.db*",
   "bin/**", "agents/**", "agent-requests/**", "creations/**", "paseo-attachments/**", "desktop-attachments/**", "models/**", "cache/**", "opencode-home/**",
 ];
+// Maps one Tier 0 GUARDED entry (workflow/lib/rules.mjs) to Claude/CodeBuddy path globs. Throws on any unmapped shape
+// so a new guarded path cannot silently miss the compiled deny list.
+export function guardedGlobs(entry) {
+  if (!Array.isArray(entry) || !entry.length || !entry.every((s) => typeof s === "string" && s.length > 0))
+    throw new Error(`unmapped GUARDED entry: ${JSON.stringify(entry)}`);
+  const isDir = entry.at(-1) === "*";
+  const base = isDir ? entry.slice(0, -1) : entry;
+  if (!base.length || base.some((s) => s === "." || s === ".." || /[/\\*?[\]]/.test(s)))
+    throw new Error(`unmapped GUARDED entry: ${JSON.stringify(entry)}`);
+  const [head] = base;
+  if (head === ".paseo") {
+    if (entry.length === 2 && isDir) return PASEO_STATE.map((p) => `~/.paseo/${p}`);
+    throw new Error(`unmapped GUARDED entry: ${JSON.stringify(entry)}`);
+  }
+  if (head === ".git") {
+    if (base.length < 2) throw new Error(`unmapped GUARDED entry: ${JSON.stringify(entry)}`);
+    return [`**/${base.join("/")}${isDir ? "/**" : ""}`];
+  }
+  if (head.startsWith(".")) return [`~/${base.join("/")}${isDir ? "/**" : ""}`];
+  throw new Error(`unmapped GUARDED entry: ${JSON.stringify(entry)}`);
+}
+
 // What no role may do (Tier 0, rules.mjs): the provider's own deny rules say it before the broker is asked. A deny wins
 // over every allow, so no grant or mode lifts them. protectedFiles: the providers' local settings files in a worktree.
-export const tier0ToolDeny = (protectedFiles) => [
+export const tier0ToolDeny = (protectedFiles, guarded = GUARDED) => [
   ...["main", "master"].flatMap((b) => bash(`git push origin ${b}`, `git push origin HEAD:${b}`, `git push origin +${b}`, `git push origin --delete ${b}`)),
   ...bash("git push --mirror", "git push --all"),
-  "Read(~/.config/apm/**)", "Edit(~/.config/apm/**)",
-  ...PASEO_STATE.flatMap((p) => [`Read(~/.paseo/${p})`, `Edit(~/.paseo/${p})`]),
+  ...guarded.flatMap(guardedGlobs).flatMap((g) => [`Read(${g})`, `Edit(${g})`]),
   ...protectedFiles.map((f) => `Edit(**/${f})`),
-  "Read(**/.git/hooks/**)", "Edit(**/.git/hooks/**)", "Edit(**/.git/config)",
   // Only the engine process merges (merge-engine-only).
   ...bash("gh pr merge", "apm-flow merge", "node bin/apm-flow.mjs merge"),
 ];
