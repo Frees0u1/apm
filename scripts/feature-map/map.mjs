@@ -22,12 +22,12 @@ export const GROUPS = [
   { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", "Connect repository"]] },
 
   // ── Tasks ────────────────────────────────────────────────────
-  { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `Move #${picking.number}` : \"Move\"}"]], controls: [["Move target", "{columnTitle(s)}"]] },
+  { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `#${picking.number}` : \"Move\"}"]], controls: [["Move target", "{columnTitle(s)}"], ["Move sheet action", "{`${a.label} #${picking.number}`}"]] },
   { view: "Block dialog", file: "TaskBoard.tsx", component: "BlockDialog", sheets: [["Block dialog", "{target ? `Block ${refOf(target, multi)}` : \"Block\"}"]], controls: [["Cancel", "Cancel"], ["Block", "{target ? `Block issue ${refOf(target, multi)}` : \"Block\"}"]] },
   { view: "Multiline field", file: "TaskBoard.tsx", component: "Multiline", controls: [["Text field", "{label}"]] },
   {
     view: "Task card", file: "TaskBoard.tsx", component: "IssueCard",
-    controls: [["Pause", "Pause #"], ["Close", "Close #"], ["Manual lifecycle", "{`${manualTitle} #${issue.number}`}"], ["Move", "Move #"], ["Primary action", "{primaryA11y}"]],
+    controls: [["Move", "Move #"], ["Primary action", "{primaryA11y}"]],
   },
   { view: "Blocked preview", file: "TaskBoard.tsx", component: "BlockedPreview", controls: [["Open blocked reason", "Blocked "]] },
   {
