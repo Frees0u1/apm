@@ -609,7 +609,7 @@ Keep sections in this order and omit empty sections. Format each item as `#n tit
 
 ### Private information in published reports
 
-Before posting a report, the publisher scans the complete formatted body for machine-specific home paths, local host or network identifiers, and recognizable credential formats. On any match, it refuses publication, logs a category-only diagnostic without the rejected value, and neither posts a verdict nor marks the run published. The GitHub command adapters apply the same check to write arguments, files, and known input streams, refusing uninspectable input while allowing repository-relative paths. These checks are a conservative guard, not proof that images, encoded data, or unknown formats are safe; the implementer must inspect artifacts before publishing.
+Before posting a report, the publisher scans the complete formatted body for machine-specific home paths, local host or network identifiers, and recognizable credential formats (GitHub, `sk-` and bearer tokens, private-key headers, and AWS, Slack, Google, npm and GitLab tokens). On any match, it refuses publication, logs a category-only diagnostic without the rejected value, and neither posts a verdict nor marks the run published. The GitHub command adapters apply the same check to write arguments, files, and known input streams, refusing uninspectable input while allowing repository-relative paths. These checks are a conservative guard, not proof that images, encoded data, or unknown formats are safe; the implementer must inspect artifacts before publishing.
 
 ### Verifying reviewer findings
 
