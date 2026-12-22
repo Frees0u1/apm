@@ -79,17 +79,10 @@ function claim(dir, ev, channel, { key, title, message, repo, ref, now, windowMs
 // (default: title and message), windowMs (wins over the config), now, run, repo (`owner/name` or null) and ref
 // (`{ kind: "issue" | "pr", number }` or null): the log records both, and the template reads them as variables.
 export const emitNotify = (config, eventId, vars, { dir = null, key, windowMs, now = Date.now(), run = execFileSync, repo = null, ref = null } = {}) => {
-  const ev = notifyEvent(eventId);
-  if (!ev) throw new Error(`unknown notify event: ${eventId}`);
-  const { title, message } = ev.template({ ...vars, repo, ref });
-  key ??= `${title}\n${message}`;
+  const { title, message, channel: planned } = route(config, eventId, vars, { dir, key, windowMs, now, repo, ref, needCommand: true });
   try {
-    let channel = resolveChannel(config, ev, { mode: dir ? supervisorModeOf(config, dir) : null, now });
-    if (channel === "off" || (channel === "push" && !config.notify?.length)) return false;
-    if (dir) {
-      channel = claim(dir, ev, channel, { key, title, message, repo, ref, now, windowMs: windowMs ?? windowOf(config, ev), rateLimit: config.notifications?.rateLimit });
-      if (!channel) return false;
-    }
+    const channel = planned();
+    if (channel === "off" || !channel) return false;
     if (channel === "inbox") return Boolean(dir);
     const [cmd, ...args] = expandCommand(config.notify, { title, message });
     run(cmd, args, { stdio: "ignore" });
@@ -99,6 +92,31 @@ export const emitNotify = (config, eventId, vars, { dir = null, key, windowMs, n
     return false;
   }
 };
+
+// The record step of a notification, without the delivery: resolves the channel, claims the key and writes the log under
+// `dir`. For a sender that delivers the push itself (the board, `apm-flow notify emit`). A `push` is recorded even when
+// `config.notify` is empty. Returns { channel, title, message }: `channel` is `off` (nothing recorded), `inbox`, `push`, or
+// null when the merge window collapsed the key (nothing recorded). Unlike emitNotify, an error reaches the caller.
+export const routeNotify = (config, eventId, vars, { dir, key, windowMs, now = Date.now(), repo = null, ref = null }) => {
+  const { title, message, channel } = route(config, eventId, vars, { dir, key, windowMs, now, repo, ref, needCommand: false });
+  return { channel: channel(), title, message };
+};
+
+// Shared by both senders. Throws on an unknown id (a programming error). Returns the text and `channel`, a function that
+// resolves the channel and records it: emitNotify runs it inside its try, routeNotify lets errors out.
+function route(config, eventId, vars, { dir, key, windowMs, now, repo, ref, needCommand }) {
+  const ev = notifyEvent(eventId);
+  if (!ev) throw new Error(`unknown notify event: ${eventId}`);
+  const { title, message } = ev.template({ ...vars, repo, ref });
+  key ??= `${title}\n${message}`;
+  const channel = () => {
+    let c = resolveChannel(config, ev, { mode: dir ? supervisorModeOf(config, dir) : null, now });
+    if (c === "off" || (needCommand && c === "push" && !config.notify?.length)) return needCommand ? null : "off";
+    if (dir) c = claim(dir, ev, c, { key, title, message, repo, ref, now, windowMs: windowMs ?? windowOf(config, ev), rateLimit: config.notifications?.rateLimit });
+    return c;
+  };
+  return { title, message, channel };
+}
 
 // The notification log, newest first. An entry from before `repo` and `ref` existed reads with both null.
 export const readNotifyLog = (dir) => (stateOf(dir).doc("notify").get(null)?.log ?? []).map((e) => ({ ...e, repo: e.repo ?? null, ref: e.ref ?? null })).reverse();

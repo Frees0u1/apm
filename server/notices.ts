@@ -2,7 +2,17 @@
 // notice comes from a fresh GitHub read compared with the previous one, never from the delivery's payload.
 import { ignore } from "../shared/ignore.mjs";
 
-type Notice = { title: string; body: string; key: string; open: { type: "screen"; screenId: string; params: Record<string, string> } };
+// `event`, `vars`, `ref` and `key` are what `apm-flow notify emit` records (the catalog event, workflow/spec/notify.md);
+// `title` and `body` are the Paseo notice, which carries the same text. `key` is the merge key.
+export type Notice = {
+  event: "pr.ready" | "pr.merged" | "issue.blocked";
+  vars: { subject: string; needed?: string };
+  ref: { kind: "issue" | "pr"; number: number };
+  title: string;
+  body: string;
+  key: string;
+};
+type Sent = Notice & { open: { type: "screen"; screenId: string; params: Record<string, string> } };
 
 // What one read of a repository keeps: open PRs (ready = open, not a draft, checks and verdict pass, waiting on the
 // maintainer) and issues in the blocked state with the first line of what they need.
@@ -48,11 +58,14 @@ export type NoticeDeps = {
   enabled(): Promise<boolean>;
   read(repo: string): Promise<Snapshot>;
   merged(repo: string, number: number): Promise<boolean>;
-  notify(n: Notice): Promise<unknown>;
+  // Records the notice in the notification log and returns its channel: "off", "inbox", "push", or null when the merge key
+  // collapsed it. The Paseo notice goes out only for "push". Rejects when the record cannot be made.
+  record(repo: string, n: Notice): Promise<string | null>;
+  notify(n: Sent): Promise<unknown>;
   log(m: string): void;
 };
 
-const open = (repo: string, number: number): Notice["open"] => ({ type: "screen", screenId: "apm", params: { repo, issue: String(number) } });
+const ref = (kind: "issue" | "pr", number: number): Notice["ref"] => ({ kind, number });
 
 // The notices a change between two reads calls for, and the PRs that left the list (the caller confirms those merged).
 export function diffNotices(repo: string, prev: Snapshot, next: Snapshot): { notices: Notice[]; gone: Snapshot["prs"] } {
@@ -67,13 +80,13 @@ export function diffNotices(repo: string, prev: Snapshot, next: Snapshot): { not
         : true;
     if (p.ready && !(was?.ready && was.headSha === p.headSha && sameVerdict)) {
       const suffix = p.verdictRun ? `:${p.verdictRun}` : p.verdictAt ? `:${p.verdictAt}` : "";
-      notices.push({ title: "Ready for approval", body: `#${p.number} ${p.title}`, key: `${repo}#${p.number}:ready:${p.headSha}${suffix}`, open: open(repo, p.number) });
+      notices.push({ event: "pr.ready", vars: { subject: p.title }, ref: ref("pr", p.number), title: "Ready for approval", body: `#${p.number} ${p.title}`, key: `${repo}#${p.number}:ready:${p.headSha}${suffix}` });
     }
   }
   const was = new Set(prev.blocked.map((b) => b.number));
   for (const b of next.blocked) {
     if (!was.has(b.number)) {
-      notices.push({ title: "Blocked", body: b.needed ? `#${b.number} ${b.needed}` : `#${b.number} ${b.title}`, key: `${repo}#${b.number}:blocked:${b.at}`, open: open(repo, b.number) });
+      notices.push({ event: "issue.blocked", vars: { subject: b.title, ...(b.needed ? { needed: b.needed } : {}) }, ref: ref("issue", b.number), title: "Blocked", body: b.needed ? `#${b.number} ${b.needed}` : `#${b.number} ${b.title}`, key: `${repo}#${b.number}:blocked:${b.at}` });
     }
   }
   const now = new Set(next.prs.map((p) => p.number));
@@ -82,6 +95,8 @@ export function diffNotices(repo: string, prev: Snapshot, next: Snapshot): { not
 
 export function createNotices(deps: NoticeDeps) {
   const last = new Map<string, Snapshot>();
+  // Each notice opens the screen with its own `notifications` value, so a second notice opens it again.
+  let nonce = Date.now();
   // Per repository: one read at a time, and one waiting call stands for every newer one.
   const running = new Map<string, Promise<void>>();
   const waiting = new Set<string>();
@@ -97,11 +112,16 @@ export function createNotices(deps: NoticeDeps) {
     const { notices, gone } = diffNotices(repo, prev, next);
     for (const p of gone) {
       try {
-        if (await deps.merged(repo, p.number)) notices.push({ title: "Merged", body: `#${p.number} ${p.title}`, key: `${repo}#${p.number}:merged:${p.headSha}`, open: open(repo, p.number) });
+        if (await deps.merged(repo, p.number)) notices.push({ event: "pr.merged", vars: { subject: p.title }, ref: ref("pr", p.number), title: "Merged", body: `#${p.number} ${p.title}`, key: `${repo}#${p.number}:merged:${p.headSha}` });
       } catch (e) { deps.log(`notices ${repo}#${p.number}: ${(e as Error).message}`); }
     }
     for (const n of notices) {
-      try { await deps.notify(n); } catch (e) { deps.log(`notification: ${(e as Error).message}`); }
+      try {
+        // A notice is best effort: when the record cannot be made (no checkout, a CLI without `notify emit`), it goes out as a push.
+        let channel: string | null = "push";
+        try { channel = await deps.record(repo, n); } catch (e) { deps.log(`notification record ${n.key}: ${(e as Error).message}`); }
+        if (channel === "push") await deps.notify({ ...n, open: { type: "screen", screenId: "apm", params: { repo, notifications: String(++nonce) } } });
+      } catch (e) { deps.log(`notification: ${(e as Error).message}`); }
     }
   }
 

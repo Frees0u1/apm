@@ -95,6 +95,7 @@ export const FLAGS = {
   ci: { "--timeout": true, "--head": true, "--json": false },
   report: { "--force": false, "--dry-run": false },
   "notify log": { "--json": false },
+  "notify emit": { "--vars": true, "--ref": true, "--key": true, "--json": false },
   "report parse": { "--pr": true, "--issue": true, "--json": false, "--role": true, "--since": true, "--run": true },
   "report template": { "--role": true, "--status": true, "--issue": true, "--pr": true, "--head": true },
   quota: { "--json": false },

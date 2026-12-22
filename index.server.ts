@@ -168,6 +168,14 @@ export default function contribute(server: PluginServerContext) {
     enabled: notifyOn,
     read: board.noticeSnapshot,
     merged: board.prMerged,
+    // The kit records the notice (log, per-event channel, merge key) in the repository checkout; the board delivers the push.
+    record: async (repo, n) => {
+      const checkout = await stats.checkout(await paseoApi(), repo);
+      if (!checkout) throw new Error(`no checkout for ${repo}`);
+      const args = ["notify", "emit", n.event, "--vars", JSON.stringify(n.vars), "--ref", `${n.ref.kind}:${n.ref.number}`, "--key", n.key, "--json"];
+      const channel = (JSON.parse((await runCli(checkout, args)).stdout) as { channel: string | null }).channel;
+      return channel;
+    },
     notify: (n) => server.notifications.send(n),
     log: (m) => console.warn(m),
   });
