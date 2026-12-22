@@ -293,6 +293,9 @@ Work
   engine handoff <run> [--to <provider>] [--json] [--by <login>]
                                             hand a run waiting for quota to another provider of the profile (default:
                                             the first with quota); an implementer's issue is re-pinned there
+  engine handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <login>]
+                                            list the issues pinned to a provider that cannot take work and why; with
+                                            --yes, re-pin them to another provider of the profile
   engine permission <run> <request> deny|once|always [--by <login>]
                                             answer a permission request the broker left to the maintainer; always
                                             writes a grant applied under every profile
