@@ -90,7 +90,7 @@ test("compile: claude and codebuddy get tool allowlists and deny rules from the 
     assert.deepEqual(v.problems, []);
     assert.equal(v.mode, "plan");
     const { allow, deny } = v.settings.permissions;
-    // A read prefix stays only when its command has no option the broker refuses (#1484).
+    // A read prefix stays only when its command has no option the broker refuses.
     assert.ok(allow.includes("Bash(git status:*)") && !allow.includes("Bash(gh pr diff:*)") && !allow.includes("Bash(gh pr checks:*)"));
     assert.ok(!allow.includes("Bash(npm test:*)") && !allow.includes("Bash(apm-flow ci:*)"), `${provider} verifier runs no tests and no ci`);
     assert.ok(!allow.some((r) => /^(Edit|Write)/.test(r)) && !allow.includes("Bash(git push:*)"));

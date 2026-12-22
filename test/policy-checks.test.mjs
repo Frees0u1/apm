@@ -66,7 +66,7 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
   // npm scripts the old built-in list allowed that package.json does not define, and PR label/create/edit commands moved
   // to broker-judged so Tier 0 blocked-engine-only can inspect labels: their prefix allow rules are gone on purpose.
   // The git and gh read prefixes that accept an option the broker refuses (--output, --upload-pack, --jq, --template, --web)
-  // are gone too (#1484): the broker judges those reads.
+  // are gone too: the broker judges those reads.
   const dropped = new Set([
     "npm run test", "npm run check", "npm run build", "gh pr create", "gh pr edit", "apm-flow pr-label",
     "git diff", "git log", "git show", "git diff-tree", "git ls-remote",
