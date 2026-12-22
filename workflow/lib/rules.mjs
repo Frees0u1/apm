@@ -437,7 +437,8 @@ const NAMED = {
   "gh-read": (u) => u.kind === "command" && u.cap === "gh-read",
   "gh-write": (u) => u.kind === "command" && u.cap === "gh-write",
   // `apm-flow request file`: the maintainer answers a card that shows the draft (the manifest marks it `ask`).
-  "intake-file": (u) => u.kind === "command" && u.c?.apm?.key === "request file",
+  // A line with a substitution is not classified (no `c.apm`), so its words name the command too: it is asked, not left to `needs:command/apm-flow`.
+  "intake-file": (u) => u.kind === "command" && (u.c?.apm?.key === "request file" || (cmdName(u.words[0]) === "apm-flow" && u.words[1] === "request" && u.words[2] === "file")),
   // A web search (a query, no URL: Claude `WebSearch`, agy `search_web`); a page fetch carries a URL and matches no rule.
   "web-search": (u) => u.kind === "fetch" && !u.url && !!u.query,
   // A skill load by exact name from the configured list (broker decide sets u.configured from ctx.skills).

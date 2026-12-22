@@ -30,8 +30,17 @@ function evaluate(text, cmd) {
     const pattern = JSON.parse(m[1]);
     if (pattern.length <= argv.length && pattern.every((w, i) => w === argv[i])) hits.push(m[2]);
   }
-  return hits.includes("forbidden") ? "forbidden" : hits.includes("allow") ? "allow" : null;
+  return hits.includes("forbidden") ? "forbidden" : hits.includes("prompt") ? "prompt" : hits.includes("allow") ? "allow" : null;
 }
+
+test("codex: every role's rules make `apm-flow request file` ask, and the grammar check accepts them", () => {
+  for (const role of POLICY_ROLES) {
+    const text = rulesOf(role);
+    assert.equal(evaluate(text, "apm-flow request file --file .apm/tmp/draft.json"), "prompt", role);
+    assert.equal(evaluate(text, "apm-flow request check --file .apm/tmp/draft.json"), null, role);
+    assert.deepEqual(validateRulesText(text), [], role);
+  }
+});
 
 // Forbidden commands no argv prefix can judge, and why. Every other forbidden command must resolve to forbidden. A new
 // entry here is a deliberate decision, never a silent drift.
@@ -64,7 +73,7 @@ const FORBIDDEN_NO_MATCH = {
 };
 
 test("codex: no role's rules forbid a command the workflow mandates, and none allows anything", () => {
-  for (const role of POLICY_ROLES) assert.ok(!/decision="(?!forbidden")/.test(rulesOf(role)), `${role}: only forbidden rules`);
+  for (const role of POLICY_ROLES) assert.ok(!/decision="(?!forbidden"|prompt")/.test(rulesOf(role)), `${role}: only forbidden and prompt rules`);
   for (const [role, commands] of Object.entries(MANDATED)) for (const cmd of commands) assert.equal(evaluate(rulesOf(role), cmd), null, `${role}: ${cmd} is left to the sandbox and the broker`);
 });
 
@@ -116,13 +125,13 @@ test("codex: the grammar check refuses each kind of bad rule", () => {
     "an unparsable pattern": ['prefix_rule(pattern=[git, status], decision="forbidden")', /not a literal list/],
     "an empty word": ['prefix_rule(pattern=["git", ""], decision="forbidden")', /empty word/],
     "a word with a space": ['prefix_rule(pattern=["git status"], decision="forbidden")', /empty word or a word with a space/],
-    "an unknown decision": ['prefix_rule(pattern=["git", "status"], decision="prompt")', /unknown decision/],
+    "an unknown decision": ['prefix_rule(pattern=["git", "status"], decision="maybe")', /unknown decision/],
     "an allow": ['prefix_rule(pattern=["git", "status"], decision="allow")', /an allow runs outside the sandbox/],
     "a one-word allow of a shell": ['prefix_rule(pattern=["bash"], decision="allow")', /unknown decision "allow"/],
     "a line that is no rule": ["allow git status", /not a prefix_rule/],
   };
   for (const [name, [text, re]] of Object.entries(bad)) assert.match(validateRulesText(`${text}\n`).join(";"), re, name);
-  assert.deepEqual(validateRulesText('# c\n\nprefix_rule(pattern=["git"], decision="forbidden")\nprefix_rule(pattern=["git", "push"], decision="forbidden")\n'), []);
+  assert.deepEqual(validateRulesText('# c\n\nprefix_rule(pattern=["git"], decision="forbidden")\nprefix_rule(pattern=["git", "push"], decision="forbidden")\nprefix_rule(pattern=["git", "log"], decision="prompt")\n'), []);
 });
 
 test("codex: the rules folder is a Tier 0 deny in the broker and in the Claude and CodeBuddy deny rules", () => {

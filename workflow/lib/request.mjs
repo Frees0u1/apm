@@ -319,6 +319,8 @@ export function draftFacts(words, { cwd, repo = null, kitRepoName = null }) {
   const first = (name) => values(name)[0];
   const target = opts.includes("--upstream") ? kitRepoName : repo;
   try {
+    // The engine does not run the shell: a word with an expansion would show the wrong draft.
+    if (opts.some((w) => /[$`]/.test(w))) throw new Error("the command uses a shell expansion, so the draft is what the shell makes of it when the command runs");
     let base = {};
     const file = first("--file");
     if (file !== undefined) {

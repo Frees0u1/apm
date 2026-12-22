@@ -39,6 +39,13 @@ test("intake ask: a maintainer's grant or a deny elsewhere on the line still dec
   assert.deepEqual([both.decision, both.held], ["pending", "intake-file"]);
 });
 
+test("intake ask: a line with a command substitution is held, not denied", () => {
+  for (const role of ROLES) {
+    const d = decideFor(role, 'apm-flow request file --file d.json --body "$(cat notes.md)"');
+    assert.deepEqual([d.decision, d.rule, d.held], ["pending", "rule:intake-file", "intake-file"], role);
+  }
+});
+
 test("intake ask: no compiled allow covers request file, none denies it, and the provider asks", () => {
   for (const provider of ["claude", "codebuddy"]) {
     for (const role of POLICY_ROLES) {
@@ -118,6 +125,7 @@ test("intake ask: a decline without a note, and the draft that cannot be read", 
     assert.match(facts("apm-flow request file --file ../outside.json").error, /outside|ENOENT/);
     fs.writeFileSync(path.join(work, "bad.json"), "[1]");
     assert.match(facts("apm-flow request file --file bad.json").error, /JSON object/);
+    assert.match(facts('apm-flow request file --title "$(cat t)"').error, /shell expansion/);
     assert.deepEqual(facts("apm-flow request file --upstream --title T --body B"), { repo: "kit/apm", title: "T", type: null, labels: [], body: "B" });
     assert.equal(facts("apm-flow request file --title T").repo, "acme/widgets");
   } finally {

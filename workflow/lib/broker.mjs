@@ -294,7 +294,9 @@ function unitDecision(u, rules, run, policy) {
   const figma = !!u.figma && r?.match === "figma-upload";
   // The memory edit is the other: its `sed -i` unit is marked only after every file word passed (memorySed).
   const memory = !!u.memory && r?.match === "memory-write";
-  if (u.unsafe && r?.decision !== "deny" && !figma && !memory) r = null;
+  // A filing that holds a substitution is still asked: a wait grants nothing, and the card shows the whole line.
+  const intake = r?.match === "intake-file";
+  if (u.unsafe && r?.decision !== "deny" && !figma && !memory && !intake) r = null;
   r = narrowed(r, u, figma, policy);
   if (!r) return { ...judge(u, run, policy), tier: 3 };
   return { decision: RULE_DECISION.get(r.decision) ?? "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier };
