@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { decide, readableEntry } from "../workflow/lib/broker.mjs";
 import { readableCheck } from "../workflow/lib/doctor.mjs";
+import { globOrNull } from "../workflow/lib/engine/permissions.mjs";
 import { explain, formatExplain } from "../workflow/lib/explain.mjs";
 import { rolePolicy } from "../workflow/lib/policy.mjs";
 import { invariant } from "../workflow/lib/rules.mjs";
@@ -300,4 +301,39 @@ test("readable: root real paths are looked up once per realpath function (AC-5)"
   catOf(path.join(wt, "src", "a.mjs"), ctx);
   assert.ok(first >= 1);
   assert.equal(seen.filter((p) => [wt, repoDir].includes(p)).length, 0);
+});
+
+// Review findings: a symlinked state directory, options that follow links, and glob words that name a link.
+const globOf = globOrNull;
+const stateReal = path.join(rr, "state-real");
+const stateLink = path.join(rr, "state-link");
+fs.mkdirSync(path.join(stateReal, "checkouts", "run"), { recursive: true });
+fs.symlinkSync(path.join(outside, "secret"), path.join(stateReal, "checkouts", "run", "cred"));
+fs.writeFileSync(path.join(stateReal, "ok.txt"), "ok");
+fs.symlinkSync(stateReal, stateLink);
+
+test("readable: a link under a symlinked state directory is checked by its real path (review 1)", () => {
+  const ctx = { ...runCtx(), state: stateLink };
+  assert.notEqual(catOf(path.join(stateReal, "checkouts", "run", "cred"), ctx), "approve");
+  assert.notEqual(catOf(path.join(stateLink, "checkouts", "run", "cred"), ctx), "approve");
+  assert.equal(catOf(path.join(stateReal, "ok.txt"), ctx), "approve");
+  assert.equal(catOf(path.join(stateLink, "ok.txt"), ctx), "approve");
+});
+
+test("readable: options that follow links inside a named directory are not plain reads (review 2)", () => {
+  const ctx = { ...runCtx(), cwd: wt };
+  for (const c of ["rg -L foo .", "rg --follow foo .", "grep -R foo .", "grep --dereference-recursive foo .", "diff -r . src"]) {
+    assert.notEqual(ask("implementer", bash(c), ctx).decision, "approve", c);
+  }
+  assert.equal(ask("implementer", bash("grep -rn a src"), ctx).decision, "approve");
+});
+
+test("readable: a glob word that matches a link is checked per match (review 3)", () => {
+  const ctx = { ...runCtx(), glob: globOf };
+  assert.notEqual(catOf(`${wt}/cre?`, ctx), "approve");
+  assert.notEqual(catOf(`${wt}/outdi?/secret`, ctx), "approve");
+  assert.notEqual(catOf(`${wt}/*`, ctx), "approve");
+  assert.equal(catOf(`${wt}/src/*.mjs`, ctx), "approve");
+  assert.equal(catOf(`${wt}/nothing-*`, ctx), "approve");
+  assert.equal(catOf(`${wt}/inn?r`, ctx), "approve");
 });

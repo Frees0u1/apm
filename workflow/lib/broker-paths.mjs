@@ -12,7 +12,10 @@ import { dotGlob } from "./shell-loop.mjs";
 // sort writes with -o / --output.
 const SORT_WRITE = /^sort\b.*\s-o\S*|^file\b.*\s(?:-[A-Za-z]*f\b|--files-from)/;
 // Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre (runs a program).
-const READ_UNSAFE = /\s(--output\b|--files0-from\b|--files-from\b|--no-index\b|--pre\b|--pre-glob\b|--ext-diff\b|--textconv\b)/;
+// Also the options that follow symlinks inside a named directory (rg -L/--follow, grep -R/-S/--dereference-recursive,
+// diff -r): the words name only the directory, so a planted link would reach a file the path check never sees.
+const FOLLOW_LINKS = /\s(?:--follow\b|--dereference-recursive\b)|^rg\b.*\s-[A-Za-z]*L|^grep\b.*\s-[A-Za-z]*[RS]|^diff\b(?!.*--no-dereference).*\s(?:-[A-Za-z]*r|--recursive\b)/;
+const READ_UNSAFE = new RegExp(`\\s(--output\\b|--files0-from\\b|--files-from\\b|--no-index\\b|--pre\\b|--pre-glob\\b|--ext-diff\\b|--textconv\\b)|${FOLLOW_LINKS.source}`);
 
 // Whether a word (quotes removed) holds something the shell expands: a backtick, or a `$` before a name, a digit, a
 // special parameter, `{` or `(`. A `$` before anything else stays literal (`grep "^$"`, `sed 's/x$//'`).
@@ -111,13 +114,24 @@ const realOrAncestor = (file, ctx) => {
 };
 // A file lexically in the worktree, repository or state directory is readable only when its real path is inside the
 // real path of a readable directory, so a symlink planted in PR content cannot reach a file outside them.
+// The state directory counts by its real path too (engine.dir may be a symlink).
 const realReadable = (file, dirs, ctx) => {
-  const lexical = [ctx.worktree, ctx.repo, ctx.state].filter((d) => d && isInside(file, d));
+  const lexical = [ctx.worktree, ctx.repo, ctx.state, ctx.state && realRoot(ctx.state, ctx)].filter((d) => d && isInside(file, d));
   if (!lexical.length) return true;
   // A directory that does not exist yet has no real path to compare: the lexical match stands.
   if (lexical.every((d) => realRoot(d, ctx) === null)) return true;
   const real = realOrAncestor(file, ctx);
   return real !== null && dirs.some((d) => { const r = realRoot(d, ctx); return r !== null && isInside(real, r); });
+};
+// A glob word: the shell expands it to the files that exist, so each match must pass the real-path check, not the
+// literal prefix. ctx.glob (the caller's disk check) returns the matches, or null for more than it will list; without
+// it the check falls back to the nearest existing ancestor of the word.
+const GLOB = /[*?[]/;
+const globReadable = (file, dirs, ctx) => {
+  if (!ctx.glob) return realReadable(file, dirs, ctx);
+  const matches = ctx.glob(file);
+  if (matches === null) return false;
+  return matches.length ? matches.every((m) => realReadable(m, dirs, ctx)) : realReadable(file, dirs, ctx);
 };
 const readable = (p, ctx, { readOnly = true } = {}) => {
   const dirs = readableDirs(ctx, readOnly);
@@ -127,7 +141,7 @@ const readable = (p, ctx, { readOnly = true } = {}) => {
   let file = full === null ? null : absoluteOf(full, ctx);
   if (!file) return false;
   if (ctx.realpath && full.split("/").includes("..")) file = physicalPath(full, ctx) ?? file;
-  if (dirs.some((d) => isInside(file, d)) && (!ctx.realpath || realReadable(file, dirs, ctx))) return true;
+  if (dirs.some((d) => isInside(file, d)) && (!ctx.realpath || (GLOB.test(file) ? globReadable(file, dirs, ctx) : realReadable(file, dirs, ctx)))) return true;
   return readOnly && inReadOnly(file, p, ctx);
 };
 // The readable entry ({ entry, source, dirs }) that makes `p` readable, or null (for `permissions explain`).
@@ -198,7 +212,7 @@ const inTree = (w, ctx) => {
   return isInside(file, ctx.worktree) && !inGitDir(file, ctx);
 };
 
-export { ARITH, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inScratch, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
+export { ARITH, FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inScratch, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
 // Whether a `NAME=value` in front of a command only sets data. A harmless editor (`GIT_EDITOR=true`) is data. NODE_PATH
 // is data when every `:`-separated entry is a readable directory (not a read-only one: node loads code from it). Any
 // other value may not expand, except `$PWD`, and a value that is a path (starts with `/` or `.`, has a `..` segment or a

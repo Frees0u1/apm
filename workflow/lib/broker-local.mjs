@@ -1,7 +1,7 @@
 // The broker's "local command" test (`isLocal`), the escape test (`escapes`) and the `cp` rule (`treeFiles`), plus what
 // they refuse and the provider-CLI-in-code scan. Pure, like broker.mjs.
 import path from "node:path";
-import { PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inTree, knownOutside, pathWords, readable, sedPrint } from "./broker-paths.mjs";
+import { FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inTree, knownOutside, pathWords, readable, sedPrint } from "./broker-paths.mjs";
 import { sedScripts } from "./broker-sed.mjs";
 import { fileUrlInTree, isUrlWord } from "./broker-vars.mjs";
 import { fileReads, fileWrites } from "./parse-cmd.mjs";
@@ -138,6 +138,8 @@ function isLocal(part, all, ctx) {
   // A plain read that names a path known to lie outside every readable directory (a symlink in the worktree to a file
   // outside it) is not local, though its word is inside the worktree.
   if (outsideRead(words, ctx)) return false;
+  // A read option that follows symlinks inside a named directory reaches files the path words never show.
+  if (ctx.realpath && PLAIN_READS.test(words[0]) && FOLLOW_LINKS.test(words.join(" "))) return false;
   return fileWrites(part).every((r) => tree(r.target)) && fileReads(part).every((r) => tree(r.target) || readable(r.target, ctx));
 }
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
