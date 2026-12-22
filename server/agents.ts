@@ -109,6 +109,12 @@ const runIdOf = (r: unknown): string | null => {
 
 type ParsedRecord = { mtimeMs: number; size: number; value: unknown };
 const parsedRecords = new Map<string, Map<string, ParsedRecord>>();
+// The parsed files of one cache key; the records are shared, so callers must not change them.
+function keptOf(key: string): Map<string, ParsedRecord> {
+  let kept = parsedRecords.get(key);
+  if (!kept) parsedRecords.set(key, (kept = new Map()));
+  return kept;
+}
 function recordOf(kept: Map<string, ParsedRecord>, file: string): unknown {
   // The status is read before the content: a change in between shows as a new parse on the next read.
   let stat: fs.Stats;
@@ -151,8 +157,7 @@ function boundedRecords(dir: string): unknown[] {
   }
   // A record is parsed again only when its file changed (modification time, size). The entries of one state directory
   // keep only the files of this read, so a removed record goes. The records are shared: callers must not change them.
-  const kept = parsedRecords.get(root) ?? new Map<string, ParsedRecord>();
-  parsedRecords.set(root, kept);
+  const kept = keptOf(root);
   for (const f of kept.keys()) if (!files.has(f)) kept.delete(f);
   return [...files].map((f) => recordOf(kept, f));
 }
@@ -203,11 +208,15 @@ export function engineRecordsOf(repo: string, base = stateBase()): EngineRecords
   if (!dir) return out;
   const records = <T>(sub: string): T[] => {
     try {
-      return fs.readdirSync(path.join(dir, sub)).filter((n) => n.endsWith(".json")).map((n) => json(path.join(dir, sub, n)) as T | null).filter((x): x is T => !!x);
+      const files = new Set(fs.readdirSync(path.join(dir, sub)).filter((n) => n.endsWith(".json")).map((n) => path.join(dir, sub, n)));
+      const kept = keptOf(path.join(dir, sub));
+      for (const f of kept.keys()) if (!files.has(f)) kept.delete(f);
+      return [...files].map((f) => recordOf(kept, f) as T | null).filter((x): x is T => !!x);
     } catch {
       return [];
     }
   };
+  const top = <T>(name: string): T | null => recordOf(keptOf(`${dir}\0top`), path.join(dir, name)) as T | null;
   for (const b of records<Binding & { issue?: unknown }>("implementers")) if (typeof b.issue === "number") out.bindings.set(b.issue, b);
   for (const r of records<Review & { pr?: unknown }>("reviews")) if (typeof r.pr === "number") out.reviews.set(r.pr, r);
   const allRuns = runRecords(dir).filter((r): r is RunLike & { wait?: RunWait["wait"] | null } => !!r && typeof r === "object" && typeof (r as { state?: unknown }).state === "string");
@@ -217,10 +226,10 @@ export function engineRecordsOf(repo: string, base = stateBase()): EngineRecords
     if (r.role !== "verifier" || !r.wait || typeof r.ref?.pr !== "number") continue;
     out.runWaits.set(r.ref.pr, [...(out.runWaits.get(r.ref.pr) ?? []), { role: r.role, wait: r.wait }]);
   }
-  out.stalls = ((json(path.join(dir, "stalls.json")) as { stalls?: Stall[] } | null)?.stalls ?? []);
-  const mq = json(path.join(dir, "merge-queue.json")) as { prs?: MergeQueueEntryLike[]; holds?: MergeQueueEntryLike[] } | null;
+  out.stalls = (top<{ stalls?: Stall[] }>("stalls.json")?.stalls ?? []);
+  const mq = top<{ prs?: MergeQueueEntryLike[]; holds?: MergeQueueEntryLike[] }>("merge-queue.json");
   if (mq && (Array.isArray(mq.prs) || Array.isArray(mq.holds))) out.mergeQueue = mq;
-  const q = json(path.join(dir, "queue.json")) as QueuedJobLike[] | { jobs?: QueuedJobLike[] } | null;
+  const q = top<QueuedJobLike[] | { jobs?: QueuedJobLike[] }>("queue.json");
   out.queued = Array.isArray(q) ? q : Array.isArray(q?.jobs) ? q.jobs : [];
   return out;
 }
@@ -248,7 +257,7 @@ export type CachedSnapshot = { v: number; repo: string; at: string; issues: Cach
 export function repoSnapshot(repo: string, maxAgeMs = 15 * 60_000, base = stateBase(), now = Date.now()): CachedSnapshot | null {
   const dir = stateDirOf(repo, base);
   if (!dir) return null;
-  const s = json(path.join(dir, "snapshot.json")) as CachedSnapshot | null;
+  const s = recordOf(keptOf(`${dir}\0snapshot`), path.join(dir, "snapshot.json")) as CachedSnapshot | null;
   if (!s || s.v !== 1 || !Array.isArray(s.issues) || !Array.isArray(s.prs)) return null;
   if (typeof s.repo !== "string" || s.repo.toLowerCase() !== repo.toLowerCase()) return null;
   const age = now - Date.parse(s.at);
