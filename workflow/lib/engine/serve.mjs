@@ -1,7 +1,9 @@
 // `apm-flow engine serve --stdio`: one long-lived, read-only NDJSON worker for the board's poll reads
 // (workflow/spec/engine.md, "engine serve"). Each stdin line is `{id, op, args}`; each stdout line is
-// `{id, ok:true, json}` or `{id, ok:false, error}`. Requests run one at a time, in order. Config and state paths are
-// read again for every request, so the worker never answers from a stale copy. Nothing here exits the process except
+// `{id, ok:true, json}` or `{id, ok:false, error}`. Requests run one at a time, in order. State is read again for every
+// request. The git answers (workflow/lib/git-facts.mjs) and the resolved config are reused while their sources are
+// unchanged (config files, runtime.json, the recorded base commit, override end times, the git config file), so a warm
+// read starts no git process and never answers from a stale copy. Nothing here exits the process except
 // the kit check, which runs before each request.
 import readline from "node:readline";
 import { configStore, loadConfig, primaryRoot } from "../config.mjs";
