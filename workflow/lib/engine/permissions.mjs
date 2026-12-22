@@ -10,7 +10,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { decide, isNativeQuestion, normalize, patternFor, reportQuestion } from "../broker.mjs";
 import { normalizeDenialShape, sanitizeDenialText } from "../denial-shape.mjs";
 import { parseCommand, simples } from "../parse-cmd.mjs";
-import { draftFacts, kitRepo, readPackage } from "../request.mjs";
+import { draftFacts, draftNoEdit, kitRepo, readPackage, writeIntakeDraft } from "../request.mjs";
 import { repoSlug } from "../state.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -195,16 +195,69 @@ export function denialMessage(by, ask, tail, { supervisor = false, reason = null
 
 // The draft a held `apm-flow request file` would file, for the card: read from the draft file the command names, in the
 // run's working directory. `root`: the repository the engine runs for (this repository unless --upstream).
-function intakeDraft(q, provider, { cwd = null, root = null } = {}) {
-  const command = normalize(q, provider).command ?? "";
-  const words = simples(parseCommand(command)).find((s) => s.words.includes("request") && s.words.includes("file"))?.words ?? command.split(/\s+/);
+// Also `file` (the draft file the line names) and `noEdit` (why the maintainer cannot edit it, or null).
+// The `request file` unit of a line, and whether a `cd`, `pushd` or `popd` comes before it: then `--file` names a file in
+// another directory than the one the engine reads.
+const NO_CWD_REASON = "the run has no working directory, so its draft cannot be edited";
+function intakeLine(command) {
+  const units = simples(parseCommand(command));
+  const at = units.findIndex((s) => s.words.includes("request") && s.words.includes("file"));
+  if (at < 0) return { words: command.split(/\s+/), moved: false };
+  return { words: units[at].words, moved: units.slice(0, at).some((s) => ["cd", "pushd", "popd"].includes(s.words[0])) };
+}
+const intakeWords = (command) => intakeLine(command).words;
+
+function intakeDraft(q, provider, where = {}) {
+  return intakeFacts(normalize(q, provider).command ?? "", where);
+}
+
+// `cwd`: the run's own working directory; `root`: the repository, a fallback to read from only, never to write in.
+function intakeFacts(command, { cwd = null, root = null }) {
+  const { words, moved } = intakeLine(command);
   let kitRepoName = null;
   try {
     kitRepoName = kitRepo(readPackage(PACKAGE_ROOT));
   } catch (e) {
     ignore("the kit's repository is unknown: an --upstream draft shows no repository", e);
   }
-  return draftFacts(words, { cwd: cwd ?? root, repo: root ? repoSlug(root) : null, kitRepoName });
+  const repo = root ? repoSlug(root) : null;
+  const at = words.indexOf("--file");
+  const file = at >= 0 && at + 1 < words.length ? words[at + 1] : null;
+  if (moved) {
+    const error = "the command changes directory before it files, so its --file is not the file the engine can read";
+    return { repo: words.includes("--upstream") ? kitRepoName : repo, error, file, noEdit: error };
+  }
+  const read = cwd ?? root;
+  return { ...draftFacts(words, { cwd: read, repo, kitRepoName }), file, noEdit: cwd ? draftNoEdit(words, { cwd }) : NO_CWD_REASON };
+}
+
+// How two draft facts are compared: the fields the card shows, in a fixed order.
+const canonDraft = (d) => JSON.stringify(["repo", "title", "type", "labels", "body", "error", "file", "noEdit"].map((k) => d?.[k] ?? null));
+
+// The answer of a held filing: an edit is written into the draft file first, and the card must still show what the
+// file holds now. Throws DRAFT_CHANGED (the card is stale) or INVALID_ANSWER, before anything is sent to the agent.
+// `where`: { cwd, root } of the run. `shown`: the draft the maintainer saw (the board sends it); the ask's own copy
+// stands in for it (the CLI), but the ask's copy moves on after a refusal, so only `shown` pins what the maintainer read.
+// `refresh(facts)` stores the draft the file holds now on the ask.
+function applyIntakeAnswer(ask, answer, draft, shown, where, refresh) {
+  const intake = ask?.held === "intake-file";
+  if (draft != null && (!intake || answer !== "once")) {
+    throw Object.assign(new Error("an edited draft goes only with once, on a held filing"), { code: "INVALID_ANSWER" });
+  }
+  if (!intake || answer === "deny") return;
+  const command = String(ask.subject ?? "");
+  const fresh = intakeFacts(command, where);
+  if (canonDraft(fresh) !== canonDraft(shown ?? ask.draft)) {
+    refresh(fresh);
+    throw Object.assign(new Error("the draft changed since the card was drawn; review it again"), { code: "DRAFT_CHANGED" });
+  }
+  if (draft != null) {
+    // Without the run's own working directory the draft would be read from the repository checkout: never write there.
+    if (fresh.noEdit) throw Object.assign(new Error(fresh.noEdit), { code: "NO_EDIT" });
+    writeIntakeDraft(intakeWords(command), { cwd: where.cwd }, draft);
+    // The card shows the file as it is now, so a retry after a failed delivery is not taken for a change by the agent.
+    refresh(intakeFacts(command, where));
+  }
 }
 
 // `where`: { cwd, root } of the run, to read the draft of a held `request file` (see intakeDraft).
@@ -263,6 +316,16 @@ export function parseAnswersOption(answer, raw) {
     return JSON.parse(raw);
   } catch (e) {
     throw Object.assign(new Error(`invalid --answers JSON: ${String(e?.message || e).split("\n")[0]}`), { code: "INVALID_ANSWER" });
+  }
+}
+
+// `--draft '<json>'` (the edited draft of a held filing) and `--shown '<json>'` (the draft the board showed), or null.
+export function parseDraftOption(raw, name = "--draft") {
+  if (raw == null) return null;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    throw Object.assign(new Error(`invalid ${name} JSON: ${String(e?.message || e).split("\n")[0]}`), { code: "INVALID_DRAFT" });
   }
 }
 
@@ -718,7 +781,10 @@ export function notePermission(engine, run, requestId, { by, note }) {
   return { run, request: requestId, note, issue };
 }
 
-export async function answerPermission(engine, run, requestId, answer, { by, backend, answers = null, reason = null, note = null, resolutionBy = "maintainer" }) {
+// `shown`: the draft facts the board showed for a held filing; the answer is refused with DRAFT_CHANGED when the file no longer holds them.
+// `draft`: the maintainer's edit of a held filing ({ title, type, labels, body }); written into the run's draft file
+// before the allow goes out (see applyIntakeAnswer).
+export async function answerPermission(engine, run, requestId, answer, { by, backend, answers = null, reason = null, note = null, draft = null, shown = null, resolutionBy = "maintainer" }) {
   if (!PERMISSION_ANSWERS.includes(answer) && answer !== "answer") throw new Error(`answer is one of ${PERMISSION_ANSWERS.join(", ")}, answer`);
   if (resolutionBy === "supervisor" && answer !== "deny" && answer !== "once") {
     throw Object.assign(new Error("the supervisor may only answer deny or once, never always or a question"), { code: "INVALID_ANSWER" });
@@ -776,6 +842,9 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
     if (answer === "answer") {
       throw Object.assign(new Error("ordinary permission requests only accept deny, once, or always"), { code: "INVALID_ANSWER" });
     }
+    applyIntakeAnswer(ask, answer, draft, shown, { cwd: r.cwd ?? null, root: engine.config?.root ?? null }, (fresh) => {
+      updateRun(engineState(engine), run, (cur) => (cur.permissions?.[requestId] === "pending" && cur.asks?.[requestId] ? { asks: { ...cur.asks, [requestId]: { ...cur.asks[requestId], draft: fresh } } } : {}), engine.now());
+    });
     // A script-like command has no pattern (patternFor returns null): "always" is answered once and no grant is written.
     const grant = answer === "always" && ask?.pattern !== null ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
     const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason, note }) } : { behavior: "allow" };
@@ -849,6 +918,13 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
     if (answer === "answer") {
       throw Object.assign(new Error("ordinary permission requests only accept deny, once, or always"), { code: "INVALID_ANSWER" });
     }
+    applyIntakeAnswer(ask, answer, draft, shown, { cwd: b.worktree ?? null, root: engine.config?.root ?? null }, (fresh) => {
+      editBinding(engineState(engine), b.issue, (cur, raw) => {
+        if (!raw || cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return null;
+        cur.asks = { ...cur.asks, [requestId]: { ...cur.asks[requestId], draft: fresh } };
+        return cur;
+      }, engine.now());
+    });
     let grant = null;
     if (answer === "always" && ask?.pattern !== null) {
       if (!engine.store) throw new Error("no config store to write the grant to");

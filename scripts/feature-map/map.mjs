@@ -83,6 +83,9 @@ export const GROUPS = [
       ["Question option", "{`${item.multiSelect ? \"Toggle\" : \"Select\"} ${opt.label} for ${item.question}`}"],
       ["Custom answer", "Custom answer for "],
       ["Send answer", "Send answer for "],
+      ["Show or hide body", "{st.full ? \"Show less of the body\" : \"Show all of the body\"}"],
+      ["File issue", "File ", 2], ["Edit issue", "Edit "], ["Edit field", "{label}"], ["Cancel edit", "Cancel the edit"],
+      ["Decline issue", "Decline ", 2], ["Cancel decline", "Cancel the decline"],
     ],
   },
 

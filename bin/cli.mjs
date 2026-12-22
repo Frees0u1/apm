@@ -1118,7 +1118,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | serve --stdio | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>] [--note <text>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | serve --stdio | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>] [--note <text>] [--draft '<json>' (once, a held issue filing: the edited title, type, labels, body)] [--shown '<json>' (a held issue filing: the draft the answer was read against)]";
       // Reads load only the config and state helpers; a sub-command that does more loads the rest in its own branch.
       const [{ repoRoot, primaryRoot, loadConfig, configStore }, { stateDir, statePath }] = await Promise.all([lib("config"), lib("state")]);
       if (sub === "non-blocking") {
@@ -1213,7 +1213,7 @@ async function main() {
       if (sub === "handoff" && (flagIndex("--issue") >= 0 || flagIndex("--from") >= 0)) return console.log(await (await lib("engine/cli")).runHandoffCli({ issue: option("--issue", null), from: option("--from", null), to: option("--to", null), yes: flag("--yes"), json: flag("--json"), runId: positional(2)[0], engine: { dir, config: loadConfig(repoRoot()), store: configStore(repoRoot()), now: () => Date.now() }, by: (await kit()).byLogin(repoRoot()), fail }));
       if (sub === "cancel" || sub === "permission" || sub === "handoff") {
         // Both act on the run's agent, over the engine's own Paseo connection.
-        const [{ byLogin }, { cancelRun, handOffRun }, { paseoBackend, connectEngine }, { answerSupervisorPermission }, { answerPermission, formatPermissionAnswer, parseAnswersOption, resolvePermissionTarget }, { readRun }] = await Promise.all([kit(), lib("engine/control"), lib("engine/backends/paseo"), lib("engine/supervisor-agent"), lib("engine/permissions"), lib("engine/runs")]);
+        const [{ byLogin }, { cancelRun, handOffRun }, { paseoBackend, connectEngine }, { answerSupervisorPermission }, { answerPermission, formatPermissionAnswer, parseAnswersOption, parseDraftOption, resolvePermissionTarget }, { readRun }] = await Promise.all([kit(), lib("engine/control"), lib("engine/backends/paseo"), lib("engine/supervisor-agent"), lib("engine/permissions"), lib("engine/runs")]);
         const root = repoRoot(), by = byLogin(root);
         const [id, request, answer] = positional(2);
         if (!id || (sub === "permission" && (!request || !answer))) fail(usageLine);
@@ -1255,10 +1255,10 @@ async function main() {
             return console.log(`run ${id} cancelled${next.note && next.note.includes("failed") ? ` (${next.note})` : ""}`);
           }
           if (!backend) fail(`run ${id} has no Paseo agent to answer`);
-          const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null) });
+          const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null), draft: parseDraftOption(option("--draft", null)), shown: parseDraftOption(option("--shown", null), "--shown") });
           return console.log(formatPermissionAnswer(res, `run ${id}`));
         } catch (e) {
-          if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER"].includes(e.code)) fail(e.message);
+          if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER", "DRAFT_CHANGED", "NO_EDIT", "INVALID_DRAFT"].includes(e.code)) fail(e.message);
           throw e;
         } finally {
           await paseo?.close();
