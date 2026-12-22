@@ -9,8 +9,8 @@ import { NOTIFY_EVENTS, notifyEvent } from "../shared/notify-events.mjs";
 
 const config = { notify: ["notify-test", "{title}", "{message}"] };
 
-test("catalog: seven frozen events with unique ids and valid fields", () => {
-  assert.equal(NOTIFY_EVENTS.length, 7);
+test("catalog: ten frozen events with unique ids and valid fields", () => {
+  assert.equal(NOTIFY_EVENTS.length, 10);
   assert.ok(Object.isFrozen(NOTIFY_EVENTS));
   assert.equal(new Set(NOTIFY_EVENTS.map((e) => e.id)).size, NOTIFY_EVENTS.length);
   for (const e of NOTIFY_EVENTS) {
@@ -26,7 +26,7 @@ test("catalog: seven frozen events with unique ids and valid fields", () => {
 });
 
 test("templates: each event renders a title and a message, and shows the ref when given", () => {
-  const vars = { summary: "S", subject: "git push", msg: "stuck item", what: "PR review", why: "waits", run: "run1", role: "implementer", waitMin: 5, repo: "o/r" };
+  const vars = { summary: "S", subject: "git push", needed: "Reply A", msg: "stuck item", what: "PR review", why: "waits", run: "run1", role: "implementer", waitMin: 5, repo: "o/r" };
   for (const e of NOTIFY_EVENTS) {
     const bare = e.template({ ...vars, ref: null });
     assert.ok(bare.title && bare.message, e.id);
@@ -42,6 +42,11 @@ test("templates: each event renders a title and a message, and shows the ref whe
   assert.deepEqual(t("permission.waiting", { ref: { kind: "pr", number: 3 } }), { title: "o/r: PR #3 implementer is waiting", message: "PR #3 implementer has waited 5m for permission to run: git push" });
   assert.deepEqual(t("supervisor.escalate", { ref: null }), { title: "o/r: supervisor could not finish PR review", message: "stuck item waits; check Paseo." });
   assert.deepEqual(t("report.needs-you", {}), { title: "APM needs you", message: "S" });
+  // The board notices, as server/notices.ts worded them before the catalog.
+  assert.deepEqual(t("pr.ready", { ref: { kind: "pr", number: 4 } }), { title: "Ready for approval", message: "PR #4 git push" });
+  assert.deepEqual(t("pr.merged", { ref: { kind: "pr", number: 4 } }), { title: "Merged", message: "PR #4 git push" });
+  assert.deepEqual(t("issue.blocked", { ref: { kind: "issue", number: 5 } }), { title: "Blocked", message: "#5 Reply A" });
+  assert.deepEqual(t("issue.blocked", { ref: { kind: "issue", number: 5 }, needed: undefined }), { title: "Blocked", message: "#5 git push" });
   // A stall push while a decision waits keeps the "needs you" title, as report() gave it before the templates.
   assert.deepEqual(t("engine.stalled", { needs: true }), { title: "APM needs you", message: "S" });
   assert.deepEqual(t("engine.stalled", { needs: false }), { title: "APM status", message: "S" });
@@ -78,5 +83,7 @@ test("single path: sendNotify is not exported and no file outside notify.mjs cal
   assert.deepEqual(hits, []);
   // Every catalog event has a sender: its id is named in a module other than the catalog.
   const lib = ["notify.mjs", "engine/asktimeout.mjs", "engine/supervisor.mjs", "engine/supervisor-agent.mjs"].map((f) => fs.readFileSync(path.join(KIT_ROOT, "lib", f), "utf8")).join("\n");
-  for (const e of NOTIFY_EVENTS) assert.ok(lib.includes(`"${e.id}"`), `${e.id} has a sender`);
+  // The board events are sent by server/notices.ts, through `notify emit`.
+  const board = fs.readFileSync(path.join(KIT_ROOT, "..", "server", "notices.ts"), "utf8");
+  for (const e of NOTIFY_EVENTS) assert.ok((e.category === "board" ? board : lib).includes(`"${e.id}"`), `${e.id} has a sender`);
 });
