@@ -107,6 +107,10 @@ To clean up, delete `.apm/eva/history/`, or delete the two files of one source (
 
 [Sample history](../workflow/spec/report.md#sample-history) gives the layout, the commit order, the checkpoint format, the reset rules and the retention. `test/eva-history.test.mjs` tests the module with fixtures in a temporary directory.
 
+### Local link samples
+
+`scripts/eva/doc-links.mjs` scans relative Markdown file links in `docs/` and `workflow/spec/` at one fixed git revision. It exports `scanLinks`, `docLinksCollector` and `extractLinks`. The detector runs offline under `runCollectors`. It emits a delivery sample for each missing local target. [Local link samples](../workflow/spec/report.md#local-link-samples) gives the parser, path, sample and budget rules. `test/eva-doc-links.test.mjs` tests the module.
+
 ### Coverage gaps
 
 `scripts/eva/coverage-gaps.mjs` finds complex functions that have an uncovered branch. It exports `detectCoverageGaps`, `parseLcov`, `measureComplexity` and `coverageGapsCollector`. It is a library and has no command. It runs no test and no coverage tool. You make the lcov file first.
