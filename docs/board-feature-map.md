@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-104 views, 309 sites.
+104 views, 310 sites.
 
 ## Board
 
@@ -497,6 +497,7 @@ Component `RunButtons` in `client/TaskBrief.tsx`.
 | Task brief › Retry | control |
 | Task brief › Open agent | control |
 | Task brief › Confirm cancel | control |
+| Task brief › Keep run | control |
 | Task brief › Cancel | control |
 
 ## Runs
