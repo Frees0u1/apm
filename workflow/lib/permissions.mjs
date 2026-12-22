@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { xdgConfigBase } from "../../server/apm-paths.mjs";
 import { gitCommonDir } from "./config.mjs";
 import { exampleProfile } from "./policy.mjs";
 import { isUnsandboxed } from "./providers.mjs";
@@ -16,9 +16,7 @@ export function permissionLocation(root, provider) {
   if (!PERMISSION_PROVIDERS.includes(provider)) throw new Error(`No local permission profile for ${provider}. Choose ${PERMISSION_PROVIDERS.join(", ")}.`);
   const gitDir = fs.realpathSync(gitCommonDir(root));
   const key = createHash("sha256").update(gitDir).digest("hex");
-  const configHome = process.env.XDG_CONFIG_HOME || "";
-  const base = path.isAbsolute(configHome) ? configHome : path.join(os.homedir(), ".config");
-  return { gitDir, file: path.resolve(base, "apm", "repositories", key, "permissions", `${provider}.json`) };
+  return { gitDir, file: path.resolve(xdgConfigBase(), "apm", "repositories", key, "permissions", `${provider}.json`) };
 }
 
 // example: the profile compiled from the implement policy (policy.mjs exampleProfile), not a hand-written file.

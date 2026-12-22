@@ -210,7 +210,7 @@ Configure role rules and timeouts in your local profile or in `.github/apm.examp
 
 ### Repository discovery (`apm-flow repos`)
 
-`apm-flow init` and `apm-flow setup` record the repository slug, canonical primary checkout path, and last-seen timestamp in `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json` (no secrets). Repo-scoped CLI commands refresh the entry on use, and linked worktrees normalize to their primary checkout path.
+`apm-flow init` and `apm-flow setup` record the repository slug, canonical primary checkout path, and last-seen timestamp in `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json` (no secrets). A relative `XDG_CONFIG_HOME` or `XDG_STATE_HOME` resolves against the current directory. APM does not ignore it. Repo-scoped CLI commands refresh the entry on use, and linked worktrees normalize to their primary checkout path.
 
 Run `apm-flow repos [list] [--json] [--scan <dir>]...` from any directory to list every APM repository on the machine. It combines the registry with an optional read-only scan of one or more root directories (repeat `--scan <dir>` for multiple roots) for checkouts containing `.github/apm.example.yml` or `.github/apm.yml`, deduplicated by slug (registry wins over scan). Missing, moved, non-git, or unconfigured checkouts are reported as skipped, and discovered repositories are never modified.
 
