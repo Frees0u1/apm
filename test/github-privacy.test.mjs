@@ -84,6 +84,9 @@ test("checks -F body files, flags before the action, default actions and more pu
   assert.throws(() => checkGhWrite(["alias", "set", "c", "pr comment"]), /alias/);
   assert.throws(() => checkGhWrite(["alias", "import", "f"]), /alias/);
   assert.throws(() => checkGhWrite(["extension", "install", "o/gh-x"]), /extension/);
+  assert.throws(() => checkGhWrite(["extension", "exec", "x"]), /extension/);
+  assert.throws(() => checkGhWrite(["repo", "--source=.", "create", "r"]), /upload/);
+  assert.throws(() => checkGhWrite(["repo", "--description=ok", "create", "r", "--push"]), /upload/);
   // more publish commands
   assert.throws(() => checkGhWrite(["repo", "create", "r", "--description", privatePath]), /home path/);
   assert.throws(() => checkGhWrite(["repo", "create", "r", "--push"]), /upload/);

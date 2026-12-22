@@ -31,7 +31,7 @@ export function checkGhWrite(args, { readFile = readTextFile, input } = {}) {
   if (cmd === "release" && (action === undefined || ["upload", "create"].includes(action))) throw refuse("upload requires local privacy review.");
   if (cmd === "alias" && (action === undefined || ["set", "import"].includes(action))) throw refuse("an alias can hide a publish command from the check.");
   if (cmd === "extension" && (action === undefined || ["install", "exec"].includes(action))) throw refuse("an extension cannot be privacy checked.");
-  if (cmd === "repo" && action === "create" && args.some(x => /^--(?:push|source)(?:=|$)/.test(x))) throw refuse("upload requires local privacy review.");
+  if (cmd === "repo" && (action === undefined || action === "create") && args.some(x => /^--(?:push|source)(?:=|$)/.test(x))) throw refuse("upload requires local privacy review.");
   const mutation = cmd === "api"
     ? args.some((x, i) => (x === "-X" || x === "--method") && args[i + 1] !== "GET") || args.some(x => /^-X(?!GET$).+|^--method=(?!GET$)|^-[fF]|^--(?:field|raw-field|input)(?:=|$)/.test(x))
     : cmd === "issue" || cmd === "pr" ? !READ_ACTIONS.includes(action)
