@@ -23,9 +23,9 @@ export function useControlForm() {
 export type ControlForm = ReturnType<typeof useControlForm>;
 
 const PAUSE_STEPS: Record<PauseStep, { title: string; placeholder: string; reasonLabel: string; key: string; flags: Partial<PauseArgs>; confirm: string; a11y: string; kind: "primary" | "accent" }> = {
-  "no-new": { title: "Finish in-flight (no new work)", placeholder: "Reason (optional, e.g. winding down for release)", reasonLabel: "Finish in-flight reason", key: "no-new", flags: { noNew: true }, confirm: "Finish in-flight", a11y: "Stop taking new work and finish in-flight", kind: "primary" },
-  drain: { title: "Drain (graceful off)", placeholder: "Reason (optional, e.g. before release)", reasonLabel: "Drain reason", key: "drain", flags: {}, confirm: "Drain", a11y: "Drain repository engine", kind: "primary" },
-  stop: { title: "Stop now (hard off)", placeholder: "Reason (optional, e.g. release freeze)", reasonLabel: "Stop now reason", key: "stop-now", flags: { now: true }, confirm: "Stop now", a11y: "Confirm stop now", kind: "accent" },
+  "no-new": { title: "No new work", placeholder: "Reason (optional)", reasonLabel: "No new work reason", key: "no-new", flags: { noNew: true }, confirm: "No new work", a11y: "Stop taking new work and finish in-flight", kind: "primary" },
+  drain: { title: "Drain", placeholder: "Reason (optional)", reasonLabel: "Drain reason", key: "drain", flags: {}, confirm: "Drain", a11y: "Drain repository engine", kind: "primary" },
+  stop: { title: "Stop now", placeholder: "Reason (optional)", reasonLabel: "Stop now reason", key: "stop-now", flags: { now: true }, confirm: "Stop now", a11y: "Confirm stop now", kind: "accent" },
 };
 const SHEET_TITLES: Record<Menu, string> = {
   closed: "Engine control", menu: "Engine control", "no-new": PAUSE_STEPS["no-new"].title, drain: PAUSE_STEPS.drain.title, stop: PAUSE_STEPS.stop.title, resume: "Resume engine",
@@ -123,7 +123,7 @@ function ResumeStep(p: Props & { onResume(dropAll: boolean): void }) {
   }
   return (
     <View style={{ gap: space[3] }}>
-      {note("Checked runs will be queued again as continuations on their existing branches. Uncheck any run to drop it.", c.foreground)}
+      {note("Restart these runs", c.foreground)}
       <Group>
         {p.stoppedRuns.map((r, i) => <StoppedRow key={r.run} run={r} first={i === 0} keep={!form.dropped[r.run]} onToggle={() => form.setDropped((cur) => ({ ...cur, [r.run]: !cur[r.run] }))} />)}
       </Group>

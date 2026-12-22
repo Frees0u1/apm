@@ -129,7 +129,7 @@ export const GROUPS = [
   { view: "Engine control", file: "EngineControl.tsx", component: "EngineControlSheet", sheets: [["Engine control sheet", "{SHEET_TITLES[step]}"]] },
   {
     view: "Engine control", file: "EngineControl.tsx", component: "MenuStep",
-    controls: [["Finish in-flight", "{PAUSE_STEPS[\"no-new\"].title}"], ["Drain", "{PAUSE_STEPS.drain.title}"], ["Stop now", "{PAUSE_STEPS.stop.title}"], ["Resume", "Resume"]],
+    controls: [["No new work","{PAUSE_STEPS[\"no-new\"].title}"], ["Drain", "{PAUSE_STEPS.drain.title}"], ["Stop now", "{PAUSE_STEPS.stop.title}"], ["Resume", "Resume"]],
   },
   {
     view: "Engine control", file: "EngineControl.tsx", component: "PausePanel",
@@ -150,7 +150,7 @@ export const GROUPS = [
   { view: "Runs", file: "RunSlots.tsx", component: "RoleGroup", controls: [["Change capacity", "Change "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "Cell", controls: [["Slot", "Run "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "EndedCell", controls: [["Ended run", "Ended run "]] },
-  { view: "Run card", file: "RunSlots.tsx", component: "Card", sheets: [["Run card", "{name}"]], controls: [["Open run", "Open run details for "], ["Open conversation", "Open the agent's conversation"], ["Card", "{name}"]] },
+  { view: "Run card", file: "RunSlots.tsx", component: "Card", sheets: [["Run card", "{name}"]], controls: [["Open run", "Open run details for "], ["Open conversation", "Open the agent's conversation"], ["Card", "{menuLabel}"]] },
   { view: "Runtime", file: "ApmSide.tsx", component: "Runtime", controls: [["Extend", "Extend "], ["Override action", "{`${runtimeAction(e)}: ${runtimeWhat(e)}`}"]] },
   { view: "Agent row", file: "Agents.tsx", component: "AgentRow", controls: [["Agent", "{label}", 2], ["Show all agents", "{`${list.length} agents on ${refText}, show all`}"]] },
   { view: "Agent profile", file: "Agents.tsx", component: "AgentProfile", sheets: [["Agent profile sheet", "Agent profile"]], controls: [["Open agent", "{agentLabel(a, p.refText, true)}"]] },
