@@ -24,7 +24,8 @@ const list = (v, d) => (v ?? d).split(",").filter(Boolean);
 const out = path.resolve(root, args.out ?? ".apm/tmp/shots");
 const views = list(args.views, "tasks,reviews");
 const themes = list(args.themes, "light,dark");
-const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { width: 390, height: 844, compact: true } };
+const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { width: 390, height: 844, compact: true },
+  "phone-320": { width: 320, height: 640, compact: true }, "phone-375": { width: 375, height: 812, compact: true } };
 const wanted = list(args.sizes, "wide,phone");
 // --height <px> renders taller than the default so a lower panel is in the picture; --open <text> clicks the first control whose
 // accessible name contains the text (a row that opens a sheet) and the files get a -open suffix; "a > b" presses a, then b.
