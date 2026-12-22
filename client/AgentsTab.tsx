@@ -1,4 +1,5 @@
-// The Agents tab (docs/design.md section 10): the production line of the repository chosen in the title, live or replayed.
+// The Agents tab (docs/design.md section 10) has two modes, Full flow and Lite (client/AgentsLite.tsx, the Runs panel alone).
+// Full flow is the production line of the repository chosen in the title, live or replayed.
 // Live, the line is `apm.line.at` at now and the track's events are `apm.line.events` for the range (Last day at first);
 // both are read again when the server pushes `apm.line.changed` for the repository (a tick ended and the activity projection
 // changed), so the line moves as runs start, end, hand on and merge. In replay the console sets a time `at`; the line is
@@ -6,13 +7,16 @@
 // The view mounts only while its tab is shown, so nothing is read or subscribed otherwise.
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { lineAt, lineChanged, lineEvents } from "../shared/contracts";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
+import { AgentsLite } from "./AgentsLite";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
-import { arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, pendingEnterKey, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, shouldEnterReplay, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
+import { Segmented } from "./kit";
+import { useKept } from "./kept";
+import { AGENTS_MODES, AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE, effectiveMode, type AgentsMode, arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, pendingEnterKey, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, shouldEnterReplay, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
 import { useWebhookStatus } from "./useWebhookStatus";
@@ -31,7 +35,22 @@ const rangeLabel = (key: string) => {
 
 // The repository comes from the Board title: this view has no picker of its own, and a switch remounts it (`key={repo}`).
 // `full` and `onFull` belong to the Board screen, which hides its toolbar in full screen; this view stays in the same place in the tree, so nothing here remounts.
-export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void }) {
+// The tab is a shell: it keeps the mode and mounts one body. Full flow holds every line hook (the queries, the push, the
+// frame scheduler); Lite reads the runs feeds only. The other body is not mounted, so it reads nothing (`modeReads`).
+export function AgentsTab({ repo, openAgent, full, onFull, openRun, onConsumeOpenRun, onSettings }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void; onSettings?(): void }) {
+  const [kept, setKept] = useKept<AgentsMode>(AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE);
+  const mode = effectiveMode(kept, openRun);
+  // Lite has no full screen; leaving it for Lite (or opening a run) puts the board toolbar back.
+  useEffect(() => { if (mode === "lite" && full) onFull(false); }, [mode, full, onFull]);
+  // The open-run request is consumed once its brief opens; the kept mode must be Lite by then, or the tab would fall back to Full flow and drop the brief.
+  useEffect(() => { if (openRun && kept !== "lite") setKept("lite"); }, [openRun, kept, setKept]);
+  const modeSwitch = <Segmented options={[...AGENTS_MODES]} value={mode} onChange={(m) => { setKept(m); if (m === "lite") onFull(false); }} a11y="Agents mode" />;
+  return mode === "lite"
+    ? <AgentsLite repo={repo} openAgent={openAgent} openRun={openRun} onConsumeOpenRun={onConsumeOpenRun} onSettings={onSettings} modeSwitch={modeSwitch} />
+    : <FullFlow repo={repo} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch} />;
+}
+
+function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; modeSwitch: ReactNode }) {
   const fetchLine = useRpc(lineAt);
   const fetchEvents = useRpc(lineEvents);
   const [rangeKey, setRangeKey] = useState("day");
@@ -198,7 +217,7 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
     if (at !== null) { setFrameError(null); sched.current?.want(at); }
   };
   return (
-    <AgentsLine data={shown} loading={!shown && (replaying ? !failed : line.isLoading)} error={failed ? message(failed) : null} onRetry={retry} fresh={fresh} replay={replay} openAgent={openAgent} full={full} onFull={onFull}
+    <AgentsLine data={shown} loading={!shown && (replaying ? !failed : line.isLoading)} error={failed ? message(failed) : null} onRetry={retry} fresh={fresh} replay={replay} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
       brief={{ repo, runs: snap.runs, runtime: snap.runtime, me, a, toast }} />
   );
 }

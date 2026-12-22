@@ -6,7 +6,7 @@
 // line's run history and its right end is now. One theme of its own (the factory floor), not the host's.
 // Display only: it takes the line as props; agents-line.ts computes every place, so this file only draws and animates.
 import { Icon, ScrollView, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Easing, PanResponder, Platform, Text, View } from "react-native";
 import { AGENT_COLORS, agentWho, ROLE_ICON, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
 import type { RunRow, RuntimeEntry } from "../shared/contracts";
@@ -56,7 +56,7 @@ const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
 // What the task brief a robot or a crate opens needs: the repository, the runs feed (the rows its actions act on), the
 // runtime, who the maintainer is, and the action runner.
 export type BriefEnv = { repo: string; runs: RunRow[] | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi };
-type LineProps = { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void };
+type LineProps = { data: LineData | null; loading: boolean; error: string | null; onRetry(): void; fresh: Arrivals; replay: ReplayProps; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
 
 export function AgentsLine(p: LineProps) {
   const ui = useUi();
@@ -130,6 +130,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[4], paddingTop: compact ? space[1] : space[3], paddingBottom: compact ? space[1] : space[2], minHeight: compact ? 36 : 44 }}>
         <Text accessibilityRole="header" style={{ fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: "700", color: F.text }}>Agents</Text>
         <View style={{ flex: 1 }} />
+        {p.modeSwitch ? <View style={{ width: compact ? 140 : 176 }}>{p.modeSwitch}</View> : null}
         {live ? <ModeTag lamp={F.ok} label="Live" />
           : <ModeTag lamp={F.hazard} label={`Replay · ${atEvent?.clock ?? "start"}`} onNow={onNow} />}
         {p.onFull ? <IconButton icon={p.full ? "Minimize2" : "Maximize2"} label={p.full ? "Exit full screen" : "Full screen"} onPress={() => p.onFull?.(!p.full)} /> : null}

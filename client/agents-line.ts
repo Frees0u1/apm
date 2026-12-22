@@ -631,3 +631,17 @@ export function trackStops(events: readonly ReplayEvent[], now: number, cap: num
   }
   return { x, broken: gaps.map((gap) => gap > cap) };
 }
+
+// The Agents tab shows one of two bodies (docs/design.md section 10): the full production line, or Lite, the Runs panel alone.
+// The choice is kept while the page lives (a tab switch does not reset it); a first visit shows the full line.
+export type AgentsMode = "full" | "lite";
+export const AGENTS_MODE_KEY = "agents.mode";
+export const DEFAULT_AGENTS_MODE: AgentsMode = "full";
+export const AGENTS_MODES: readonly { value: AgentsMode; label: string }[] = [{ value: "full", label: "Full flow" }, { value: "lite", label: "Lite" }];
+// What each mode reads, by the name of the read: the line queries and push, or the runs feeds and their pages. Only the mounted body opens its reads.
+export const modeReads = (mode: AgentsMode): readonly string[] =>
+  mode === "full"
+    ? ["apm.line.at", "apm.line.events", "apm.line.changed", "apm.engine.status", "apm.runs", "apm.runtime"]
+    : ["apm.engine.status", "apm.runs", "apm.runtime", "apm.runs.page", "apm.attention.page", "apm.run.get"];
+// An open-run request shows its brief, and the brief is Lite's: the shell shows Lite while one waits.
+export const effectiveMode = (mode: AgentsMode, openRun: unknown): AgentsMode => (openRun ? "lite" : mode);

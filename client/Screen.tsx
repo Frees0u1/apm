@@ -9,7 +9,8 @@ import { useFocusReturn } from "./useFocusReturn";
 import { useReduceMotion, useViewEnter } from "./motion";
 import { Banner, Btn, IconButton, LoadError, msg, Tabs, UiContext, useUi, type Ui } from "./kit";
 import { ApmConfigPage, DiscardEditsDialog } from "./ApmSettings";
-import { agentsFullOn, agentsFullPlace } from "./agents-line";
+import { AGENTS_MODE_KEY, agentsFullOn, agentsFullPlace, DEFAULT_AGENTS_MODE, type AgentsMode } from "./agents-line";
+import { keptWrite } from "./kept";
 import { useLegacyImport } from "./useLegacyImport";
 import { ApmView } from "./Apm";
 import { RepoTitle } from "./RepoTitle";
@@ -123,7 +124,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const openApm = (name?: string, runId?: string) => guard(() => {
     select(name);
     setApmRun((prev) => (runId ? { run: runId, nonce: (prev?.nonce ?? 0) + 1 } : null));
-    setView("apm");
+    // A run opens in Agents › Lite (the Runs panel and its task brief); without a run this is the APM tab.
+    setView(runId ? "agents" : "apm");
     closeSettings();
   });
   const enter = useViewEnter(panel ? "settings" : view, VIEW_ORDER, reduceMotion);
@@ -206,7 +208,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     // A board notice carries `notifications` (a nonce) and `repo`, no `issue`: it opens the notifications page of that repository.
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
     else if (params?.notifications && params.repo) openNotifications(params.repo);
-    else guard(() => { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.(); });
+    else guard(() => { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), running: () => { keptWrite<AgentsMode>(AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE, "lite"); setView("agents"); closeSettings(); }, stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.(); });
     // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
@@ -252,8 +254,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             : view === "tasks" ? <TabEnginesProvider repo={repo}><TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} /></TabEnginesProvider>
             : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
             : view === "docs" ? <DocsView key={repo} repo={repo} open={docsOpen?.repo === repo ? docsOpen.path : null} onOpen={(path) => setDocsOpen(path ? { repo, path } : null)} />
-            : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} />
-            : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
+            : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} onSettings={() => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); }} />
+            : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); }} openAgent={openAgent} />
             : <TabEnginesProvider repo={repo}><ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} /></TabEnginesProvider>}
           </Animated.View>
           </OpenNeedsContext.Provider>
