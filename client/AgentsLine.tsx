@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalMark, approvalTop, type ApprovalMark as ApprovalMarkData, bandTop, CARD_H, chipDy, CHIP, CHIP_IN, chipText, crateFloor, crateTop, HOLD_H, holdTop, mergeTops, SKIP_H, skipTop, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleText, lanes, liveLanes, lineGeometry, logRows, mergeFlagsH, mergeRuns, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
+  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, CARD_H, chipDy, CHIP, CHIP_IN, chipText, HOLD_H, laneTops, markBlock, pileTop, PILE_BACK, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleText, lanes, liveLanes, lineGeometry, logRows, mergeRuns, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -264,6 +264,8 @@ function FloorView({ g, live, data, loading, tread, fresh, first, backward, onRo
   const [seen, setSeen] = useState({ data, key, x });
   const leaving = crates.filter((c) => fresh.left.has(c.issue) && seen.x.has(c.issue));
   const leaveX = new Map(leaving.map((c) => [c.issue, seen.x.get(c.issue)!]));
+  // The lanes that wrap and drop their crate: the belt crate of the same issue enters after them.
+  const handoff = new Set(leaving.filter((c) => wrapsOnShip(fresh.left.has(c.issue), animates)).map((c) => c.issue));
   if (seen.data !== data || seen.key !== key) setSeen({ data, key, x: new Map([...x, ...leaveX]) });
   const extra = shown.queue.length || (expanded && folds) ? 1 : 0;
   const contentW = Math.max((shown.lanes.length + extra) * g.laneW, g.laneW);
@@ -284,7 +286,7 @@ function FloorView({ g, live, data, loading, tread, fresh, first, backward, onRo
             {expanded && folds ? <FoldLane g={g} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(false)} /> : null}
           </View>
         </ScrollView>
-        <ShipBelt g={g} ships={ships} tread={tread} freshShips={fresh.ships} first={first} backward={backward} onShip={onShip} />
+        <ShipBelt g={g} ships={ships} tread={tread} freshShips={fresh.ships} handoff={handoff} first={first} backward={backward} onShip={onShip} />
       </View>
       {!loading && data && !shown.lanes.length && !shown.queue.length ? (
         <Text style={{ position: "absolute", left: g.side, right: 0, top: bandTop(g, 0) + 32, textAlign: "center", fontSize: type.body.fontSize, color: F.muted }}>No work on the line</Text>
@@ -376,8 +378,15 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
   const isNew = fresh.crates.has(c.issue);
   const leaving = fresh.left.has(c.issue);
   const wraps = wrapsOnShip(leaving, animates);
-  // The crate and its robots are one group, centered in the row: the crate moves when robots join or leave.
-  const top = crateTop(g, c.station, c.agents.length > 0);
+  // A robot that left the crate stays on it until its fade-out ends; nothing leaves on the first render. Presence follows
+  // the crate's whole crew: a robot that only moved into the +N chip is not drawn, and does not fade.
+  const { shown: crew, gone } = usePresence(c.agents, (a) => a.id, false);
+  const riders = drawnCrew(crew, visibleAgents(c.agents).shown);
+  // The crate and its robots (the drawn ones, leaving included) are one group, centered in the row: the crate moves when
+  // the first robot joins or the last one is gone. The marks of its own station stand with them (`laneTops`).
+  const approval = approvalMark(c);
+  const marks = { approval: approval ? markBlock(g, !!approval.under) : null, hold: holdsForYou(c) && !approval, skip: !!skipAt(c), card: mergeRuns(c), rework: !!reworkLoop(c) };
+  const top = laneTops(g, c.station, riders.length > 0, marks, !!approval?.under).crate;
   const ax = useAnimatedValue(x ?? 0);
   const y = useAnimatedValue(isNew && !noMove ? top - 24 : top);
   const opacity = useAnimatedValue(isNew ? 0 : 1);
@@ -391,8 +400,6 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
     if (noMove) ax.setValue(x);
     else springTo(ax, x, "glide");
   }, [x, noMove, ax]);
-  // The marks of the crate's own station (the flag zone) follow the crate once it has settled, not while it glides, so a
-  // robot never passes over them on its way.
   const [arrived, setArrived] = useState(c.station);
   const rest = noMove ? c.station : arrived;
   const station = c.station;
@@ -404,10 +411,14 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
     if (noMove) { y.setValue(top); out(); return; }
     const drop = () => Animated.spring(y, { toValue: top, ...spring(Math.abs(top - from) > g.bandH ? "flow" : "glide"), ...REST, useNativeDriver })
       .start(({ finished }) => { if (finished) { setArrived(station); out(); } });
-    if (wraps) springTo(wrap, 1, "snap", drop);
+    // An interrupted wrap (a newer frame, an unmounted lane) never starts the drop.
+    if (wraps) Animated.spring(wrap, { toValue: 1, ...spring("snap"), ...REST, useNativeDriver }).start(({ finished }) => { if (finished) drop(); });
     else drop();
   }, [top, station, leaving, wraps, noMove, g.bandH, y, opacity, wrap]);
   useEffect(() => () => { ax.stopAnimation(); y.stopAnimation(); opacity.stopAnimation(); wrap.stopAnimation(); }, [ax, y, opacity, wrap]);
+  // The marks of the crate's own station follow the crate once it has settled, not while it glides, so a robot never passes
+  // over them on its way: they are drawn where the crate stood (`rest`).
+  const place = laneTops(g, rest, riders.length > 0, marks, !!approval?.under);
 
   const seamY = bandTop(g, STATIONS.length);
   const trackTop = g.headH + 4;
@@ -444,25 +455,23 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
       <View pointerEvents="none" style={{ position: "absolute", left: trackLeft - 2, top: trackTop + trackH - 1, width: g.track + 4, height: 4, borderRadius: 2, backgroundColor: F.roller }} />
       {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} tone={handBackTone(h.from)} />)}
       {reworkLoop(c) ? <HandBack key="rework" g={g} from="merge" to="implement" /> : null}
-      {reworkLoop(c) ? <ReworkMark key="rework-text" g={g} top={mergeTops(g, { own: rest === "merge", card: mergeRuns(c) && rest === "merge", rework: true }).rework ?? 0} /> : null}
+      {reworkLoop(c) ? <ReworkMark key="rework-text" g={g} top={place.rework ?? 0} /> : null}
       {STATIONS.map((s) => {
         // A recorded zero-reviewer plan marks the Review station skipped, also while the crate waits there.
         if (s === "review") {
           const skip = skipAt(c);
-          if (skip) return <SkipMark key={s} g={g} skip={skip} top={skipTop(g, rest === "review")} />;
+          if (skip) return <SkipMark key={s} g={g} skip={skip} top={place.skip} />;
         }
         // Approval leaves no stamp: the lane shows the explicit decision text instead.
         if (s === "approval") {
-          const a = approvalMark(c);
-          if (a) return <ApprovalMark key={s} g={g} mark={a} top={approvalTop(g, rest === "approval", !!a.under, mergeFlagsH({ own: rest === "merge", card: mergeRuns(c), rework: !!reworkLoop(c) }))} />;
-          return null;
+          return approval ? <ApprovalMark key={s} g={g} mark={approval} top={place.approval ?? 0} /> : null;
         }
         const at = s === c.station ? null : stampAt(c, s);
         return at ? <StampMark key={s} g={g} stamp={at.stamp} visits={at.visits} fresh={fresh.stamps.has(`${c.issue}/${at.index}`)} /> : null;
       })}
-      {holdsForYou(c) && rest === "approval" && !approvalMark(c) ? <HoldTag key="hold" g={g} /> : null}
-      {mergeRuns(c) && rest === "merge" ? <MergeMark key="merge-progress" g={g} top={mergeTops(g, { own: true, card: true, rework: !!reworkLoop(c) }).card ?? 0} /> : null}
-      <CrateRider g={g} crate={c} y={y} wrap={wrap} freshRobots={fresh.robots} onRobot={onRobot} onCrate={onCrate} />
+      {rest === "approval" && place.hold !== null ? <HoldTag key="hold" g={g} top={place.hold} /> : null}
+      {mergeRuns(c) && rest === "merge" && place.card !== null ? <MergeMark key="merge-progress" g={g} top={place.card} /> : null}
+      <CrateRider g={g} crate={c} y={y} wrap={wrap} riders={riders} gone={gone} floor={c.station === "shipped" ? 0 : bandTop(g, STATIONS.indexOf(c.station) + 1) - top - g.crateH} freshRobots={fresh.robots} onRobot={onRobot} onCrate={onCrate} />
     </Animated.View>
   );
 }
@@ -566,12 +575,9 @@ function HandBack({ g, from, to, tone = "danger" }: { g: Geometry; from: Station
 }
 
 // The crate at its station with its robots on it, on the lane's translateY.
-function CrateRider({ g, crate: c, y, wrap, freshRobots, onRobot, onCrate }: { g: Geometry; crate: Crate; y: Animated.Value; wrap: Animated.Value; freshRobots: ReadonlySet<string>; onRobot(a: CardAgent): void; onCrate(): void }) {
-  const { shown: now, hidden } = visibleAgents(c.agents);
-  // A robot that left the crate stays on it until its fade-out ends; nothing leaves on the first render. Presence follows
-  // the crate's whole crew: a robot that only moved into the +N chip is not drawn, and does not fade.
-  const { shown: crew, gone } = usePresence(c.agents, (a) => a.id, false);
-  const riders = drawnCrew(crew, now);
+// `riders`: the drawn crew, leaving robots included (the lane places the crate from them). `floor`: the room under the crate.
+function CrateRider({ g, crate: c, y, wrap, riders, gone, floor, freshRobots, onRobot, onCrate }: { g: Geometry; crate: Crate; y: Animated.Value; wrap: Animated.Value; riders: readonly { key: string; item: CardAgent; leaving: boolean }[]; gone(key: string): void; floor: number; freshRobots: ReadonlySet<string>; onRobot(a: CardAgent): void; onCrate(): void }) {
+  const { hidden } = visibleAgents(c.agents);
   const label = [`#${c.issue} ${c.title}`, `at ${c.station}`, ...(c.prs.length ? [`PR ${c.prs.join(", ")}`] : []), ...c.agents.map((a) => `${agentWho(a, `#${c.issue}`)}, ${stateWord(a)}`),
     ...(holdsForYou(c) ? ["waits on you"] : []), ...(c.paused ? ["waiting for quota"] : [])].join("; ");
   const riderH = g.riderH;
@@ -584,7 +590,7 @@ function CrateRider({ g, crate: c, y, wrap, freshRobots, onRobot, onCrate }: { g
         {riders.map((e, n) => <Rider key={e.key} agent={e.item} size={g.robot} paused={!!c.paused} fresh={freshRobots.has(`${c.issue}/${e.key}`)} leaving={e.leaving} onGone={() => gone(e.key)} overlap={n > 0} onOpen={() => onRobot(e.item)} label={`${agentWho(e.item, `#${c.issue}`)}, ${stateWord(e.item)}. Open`} />)}
       </View>
       <Press accessibilityRole="button" accessibilityLabel={`${label}. Open`} title={`#${c.issue} ${c.title}`} onPress={onCrate} hover={false}
-        style={g.compact ? crateReach(g.crateH, c.station === "shipped" ? 0 : crateFloor(g, c.station, c.agents.length > 0)) : undefined}>
+        style={g.compact ? crateReach(g.crateH, floor) : undefined}>
         <CrateBox g={g} label={`#${c.issue}`} sub={c.prs.length ? `${c.prs[c.prs.length - 1]}${c.prs.length > 1 ? ` +${c.prs.length - 1}` : ""}` : null} />
       </Press>
       {/* The wrap of a crate that ships: two straps across the crate, fading in before it drops into the ship belt. */}
@@ -621,7 +627,7 @@ function QueueLane({ g, queue, x, onPress }: { g: Geometry; queue: Crate[]; x: n
         </View>
       </View>
       {STATIONS.map((s, i) => (counts[i] ? (
-        <View key={s} style={{ position: "absolute", left: (g.laneW - g.crateW) / 2, top: crateTop(g, s, false) }}><Pile g={g} count={counts[i]} /></View>
+        <View key={s} style={{ position: "absolute", left: (g.laneW - g.crateW) / 2, top: pileTop(g, s) }}><Pile g={g} count={counts[i]} /></View>
       ) : null))}
     </Press>
   );
@@ -641,7 +647,7 @@ function FoldLane({ g, x, onPress }: { g: Geometry; x: number; onPress(): void }
 function Pile({ g, count }: { g: Geometry; count: number }) {
   return (
     <View style={{ width: g.crateW, height: g.crateH }}>
-      <View style={{ position: "absolute", left: 4, top: -6, width: g.crateW, height: g.crateH, borderRadius: 3, backgroundColor: F.crateEdge }} />
+      <View style={{ position: "absolute", left: 4, top: -PILE_BACK, width: g.crateW, height: g.crateH, borderRadius: 3, backgroundColor: F.crateEdge }} />
       <View style={{ position: "absolute", left: 2, top: -3, width: g.crateW, height: g.crateH, borderRadius: 3, backgroundColor: F.crateEdge, borderWidth: 1, borderColor: F.crate }} />
       <CrateBox g={g} label={`+${count}`} sub={null} />
     </View>
@@ -666,9 +672,9 @@ function CrateBox({ g, label, sub }: { g: Geometry; label: string; sub: string |
 
 // The tag for a crate held for the maintainer (an approval waits on you). It stands in the flag zone over the crate's
 // robots, in the lane's own place, so it never covers a robot or the crate.
-function HoldTag({ g }: { g: Geometry }) {
+function HoldTag({ g, top }: { g: Geometry; top: number }) {
   return (
-    <View pointerEvents="none" style={{ position: "absolute", left: 0, width: g.laneW, top: holdTop(g), alignItems: "center" }}>
+    <View pointerEvents="none" style={{ position: "absolute", left: 0, width: g.laneW, top, alignItems: "center" }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, height: HOLD_H, borderRadius: 3, backgroundColor: F.hazard }}>
         <Icon name="Hand" size={11} color={F.floor} />
         <Text style={{ fontSize: 11, fontWeight: "800", color: F.floor }}>You</Text>
