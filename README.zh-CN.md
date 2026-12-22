@@ -51,7 +51,7 @@ APM（Agent Program Manager）是开源的 AI 编码智能体编排工具，把 
 |---|---|
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-reviews-dark.png"><img alt="For you 标签页，列出等你处理的决策" src="docs/assets/board-reviews-light.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-tasks-dark.png"><img alt="Tasks 看板，按状态分列显示 Issue" src="docs/assets/board-tasks-light.png"></picture> |
 | **APM** | **Stats** |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-apm-dark.png"><img alt="APM 标签页，显示运行中的智能体、引擎和 Supervisor 模式" src="docs/assets/board-apm-light.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-stats-dark.png"><img alt="Stats 标签页，显示合入 PR 数、周期时间、成本和权限请求" src="docs/assets/board-stats-light.png"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-apm-dark.png"><img alt="APM 标签页，显示引擎、Supervisor 模式和非阻塞模式" src="docs/assets/board-apm-light.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-stats-dark.png"><img alt="Stats 标签页，显示合入 PR 数、周期时间、成本和权限请求" src="docs/assets/board-stats-light.png"></picture> |
 
 截图使用模拟数据。[^screenshots]
 

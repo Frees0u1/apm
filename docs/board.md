@@ -20,12 +20,14 @@ The screenshots use fixture data from `npm run screenshots` ([Development](devel
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/board-apm-dark.png">
-  <img alt="APM view with run slots per role, the engine panel, supervisor mode and Non-blocking mode" src="assets/board-apm-light.png">
+  <img alt="APM view with the engine panel, supervisor mode, Non-blocking mode and holds" src="assets/board-apm-light.png">
 </picture>
 
 ![Agents tab with each work item on a lane through the stations, the engine status, the log and the replay timeline](assets/board-agents-live.png)
 
 ![Agents tab in replay, stopped at a past event](assets/board-agents-replay.png)
+
+![Agents tab in Lite mode with the run slots of each role](assets/board-agents-lite.png)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/board-stats-dark.png">

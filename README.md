@@ -51,7 +51,7 @@ The board shows each repository's queue, agents, decisions and PRs. It also work
 |---|---|
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-reviews-dark.png"><img alt="For you tab with the decisions that wait for you" src="docs/assets/board-reviews-light.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-tasks-dark.png"><img alt="Tasks board with issues in columns by state" src="docs/assets/board-tasks-light.png"></picture> |
 | **APM** | **Stats** |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-apm-dark.png"><img alt="APM tab with the running agents, the engine and the supervisor mode" src="docs/assets/board-apm-light.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-stats-dark.png"><img alt="Stats tab with merged PRs, cycle time, cost and permission requests" src="docs/assets/board-stats-light.png"></picture> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-apm-dark.png"><img alt="APM tab with the engine, the supervisor mode and Non-blocking mode" src="docs/assets/board-apm-light.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-stats-dark.png"><img alt="Stats tab with merged PRs, cycle time, cost and permission requests" src="docs/assets/board-stats-light.png"></picture> |
 
 The screenshots show sample data.[^screenshots]
 
