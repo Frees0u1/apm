@@ -69,23 +69,24 @@ export function bindAuthorizedAgent(dir, agentId, { now = Date.now() } = {}) {
   return next;
 }
 
-// Moves the Autopilot binding from the agent the engine just archived to its replacement (a rotation, not a maintainer's
-// click). It acts only in autopilot, with no click pending, when the binding names exactly `fromId`: any other state keeps
-// the reauth path.
-export function transferAuthorizedAgent(dir, fromId, toId, { now = Date.now() } = {}) {
+// Moves the Autopilot binding from the bound agent to the replacement the engine created for it (a rotation, or the
+// continuation of an archived agent; not a maintainer's click). It acts only in autopilot, with no click pending, when
+// the binding names exactly `fromId`. `reason` is recorded on the event.
+export function transferAuthorizedAgent(dir, fromId, toId, { now = Date.now(), reason = "rotation" } = {}) {
   const cur = readMode(dir);
   if (!cur || cur.mode !== "autopilot" || cur.authorizePending || !fromId || !toId || cur.authorizedAgentId !== fromId) return null;
   const next = { ...cur, authorizedAgentId: toId, reauthNotified: false, authorizedAt: new Date(now).toISOString() };
   writeJson(path.join(dir, MODE_FILE), next);
   try {
-    stateOf(dir).events.append({ kind: "supervisor.authorized", agentId: toId, by: cur.by ?? null, reason: "rotation", from: fromId }, now);
+    stateOf(dir).events.append({ kind: "supervisor.authorized", agentId: toId, by: cur.by ?? null, reason, from: fromId }, now);
   } catch (e) {
     ignore("transferAuthorizedAgent outside an initialized engine state directory: no event appended", e);
   }
   return next;
 }
 
-// Clears the bound Autopilot agent when it is gone/archived so no replacement inherits its authority.
+// Clears the Autopilot binding and records that the maintainer was told. The engine calls it when autopilot has no bound
+// agent (a switch from idle without --authorize); an archived bound agent is continued, not cleared.
 export function clearAuthorizedAgent(dir, { notified = false, now = Date.now() } = {}) {
   const cur = readMode(dir);
   // A maintainer's click (authorizePending) must survive a tick that read the record before it.
