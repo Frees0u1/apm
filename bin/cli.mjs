@@ -1,82 +1,21 @@
 #!/usr/bin/env node
 // apm-flow: the APM workflow kit's CLI. `apm-flow help` lists the commands.
-import { assertKitIntact } from "../workflow/lib/kit-intact.mjs";
+import { assertKitIntact, loadChecked } from "../workflow/lib/kit-intact.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { ignore } from "../shared/ignore.mjs";
-import * as agy from "../workflow/lib/agysettings.mjs";
-import * as ci from "../workflow/lib/ci.mjs";
-import { activeProfile, CONFIG_PATH, configStore, NO_PROFILE, ensureIgnored, EXAMPLE_PATH, identitySettings, isTracked, KIT_ROOT, loadConfig, memoryFile, primaryRoot, repoCheckNames, repoRoot, SCHEDULE_JOBS } from "../workflow/lib/config.mjs";
-import * as v2 from "../workflow/lib/config/commands.mjs";
-import { refreshRepoBase } from "../workflow/lib/config/repo-base.mjs";
-import { pausedWork } from "../workflow/lib/config/runtime.mjs";
-import { actor } from "../workflow/lib/config/store.mjs";
-import YAML from "yaml";
-import { atLeast, defaultProbe, failures, formatDoctor, identityChecks, parseVersion, runDoctor, setupDependencies, skillsDrift } from "../workflow/lib/doctor.mjs";
-import * as policy from "../workflow/lib/policy.mjs";
-import * as feedback from "../workflow/lib/feedback.mjs";
-import * as sessionLock from "../workflow/lib/supervisor-session.mjs";
-import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
-import { makeGh } from "../workflow/lib/github.mjs";
-import { hooks } from "../workflow/lib/hooks.mjs";
-import * as ident from "../workflow/lib/identity.mjs";
-import { token, WRAPPER_DIR } from "../workflow/lib/identity.mjs";
-import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
-import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, permissionRunHint, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
-import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
-import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelListForRole } from "../workflow/lib/protocol.mjs";
-import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
-import * as envelope from "../workflow/lib/report.mjs";
-import * as corrections from "../workflow/lib/corrections.mjs";
-import * as artifacts from "../workflow/lib/artifacts.mjs";import { skillsReport } from "../workflow/lib/skill-check.mjs";
-import * as requestCli from "../workflow/lib/request.mjs";
-import { readPrInputs } from "../workflow/lib/prbody.mjs";
-import * as mcp from "../workflow/lib/mcp.mjs";
-import * as mcpAuth from "../workflow/lib/mcp-auth.mjs";
-import * as repos from "../workflow/lib/repos.mjs";
-import * as review from "../workflow/lib/review.mjs";
-import * as schedule from "../workflow/lib/schedule.mjs";
-import * as skills from "../workflow/lib/skills.mjs";
-import { formatProposal, proposeBaseline } from "../workflow/lib/stack.mjs";
-import * as stats from "../workflow/lib/stats.mjs";
-import { flowReport } from "../workflow/lib/flow-stats.mjs";
-import { deliveryFrom, formatDelivery } from "../workflow/lib/delivery-stats.mjs";
-import { formatQuality, qualityStats, readQualityInputs } from "../workflow/lib/quality.mjs";
-import { describeVerdict, sweepVerdicts, syncVerdict } from "../workflow/lib/verdict.mjs";
-import { repoSlug, stateDir, statePath } from "../workflow/lib/state.mjs";
-import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
-import { report } from "../workflow/lib/notify.mjs";
-import { admit, formatAdmit, gatherAdmitContext, runtimeGates } from "../workflow/lib/engine/admit.mjs";
-import { attentionRuns, cliEngine, exportState, filesState, stateOf, listWaits, dispatchStatus, formatDecisions, formatStatusSections, queuedList, recentPromotions, runNonBlockingCli } from "../workflow/lib/engine/cli.mjs"; import { ENGINE_READS, engineRead, showDecision } from "../workflow/lib/engine/reads.mjs";
-import { botGh } from "../workflow/lib/engine/publisher.mjs";
-import { sayCommand } from "../workflow/lib/engine/relay.mjs";
-import { describeMerge, mergeNow } from "../workflow/lib/engine/merge.mjs";
-import { formatMergeQueue, queueView, readMergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
-import * as engineDecisions from "../workflow/lib/engine/decisions.mjs";import { ACTIVE_STATES, listRuns as listEngineRuns, RUN_ROLES } from "../workflow/lib/engine/runs.mjs";
-import * as engineSignals from "../workflow/lib/engine/signals.mjs";
-import { freshSnapshot, readSnapshot, snapshotAge, snapshotGh } from "../workflow/lib/engine/snapshot.mjs";
-import { answerSupervisorPermission, supervisorChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
-import { formatAskStats } from "../workflow/lib/engine/asktimeout.mjs";
-import * as permExplain from "../workflow/lib/explain.mjs";
-import { pushPrAssets } from "../workflow/lib/prassets.mjs";
-import * as webhook from "../workflow/lib/webhook.mjs";
-import { brokerPass, engineAlerts, readHealth, readQueue, tick as engineTick } from "../workflow/lib/engine/tick.mjs"; import { listBindings } from "../workflow/lib/engine/implementers.mjs"; import { readReview } from "../workflow/lib/engine/reviews.mjs";
-import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
-import { livePanelState, panelState } from "../workflow/lib/engine/panel.mjs";
-import { answerPermission, formatPermissionAnswer, parseAnswersOption, resolvePermissionTarget } from "../workflow/lib/engine/permissions.mjs";
-import { readRun } from "../workflow/lib/engine/runs.mjs";import { heldReason, workCommand } from "../workflow/lib/engine/work.mjs";
-import { handbackCli } from "../workflow/lib/engine/handback-check.mjs";
-import { agentProject } from "../workflow/lib/engine/agent-projects.mjs";
-import { cliUsageRunner, connectEngine, paseoBackend } from "../workflow/lib/engine/backends/paseo.mjs";
-import { describeJob, queueStart, START_ROLES, startJob } from "../workflow/lib/engine/launcher.mjs";
-import { formatModelSummary, lightModels } from "../workflow/lib/engine/models.mjs";
-import { backlogBudget, formatQuota, heldQuotaTargets, overQuotaTargets, readUsage } from "../workflow/lib/engine/quota.mjs";
-import { recoveryProviderStatus } from "../workflow/lib/engine/recovery.mjs";
-import { preflight as runPreflight } from "../workflow/lib/preflight.mjs";
-import { HELP, usage } from "../workflow/lib/help.mjs";
-import { cleanupOrphans } from "../workflow/lib/orphans.mjs";
+import { COMMANDS } from "../workflow/lib/manifest.mjs";
+
+// Every other module loads on demand, so a command pays only for what it runs. `need` is the one door: a failed load
+// exits 75 with the install marker, and the kit is checked after each load, before the command acts.
+const need = (spec) => loadChecked(() => import(spec));
+const lib = (name) => need(`../workflow/lib/${name}.mjs`);
+const usage = async (cmd) => (await lib("help")).usage(cmd);
+// The config, repository, GitHub and state helpers most commands share, loaded once. ctx, v2ctx and byLogin stay
+// synchronous: the callbacks other modules call take them.
+let kitLoad;
+const kit = () => (kitLoad ??= lib("cli-kit").then((m) => m.loadKit({ option, fail })));
 
 const argv = process.argv.slice(2);
 // Flags and options are looked up only before `--`; everything after it is positional.
@@ -231,14 +170,14 @@ const FLAGS = {
 };
 
 // --help/-h prints the command's usage and exits 0; an unknown flag exits 2. Both before anything runs.
-function checkArgs(cmd, args) {
+async function checkArgs(cmd, args) {
   const allowed = FLAGS[`${cmd} ${args[0]}`] || FLAGS[cmd] || {};
   const bad = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--") break;
     if (a === "--help" || a === "-h") {
-      console.log(usage(cmd));
+      console.log(await usage(cmd));
       process.exit(0);
     }
     if (!/^--[a-z]|^-[a-zA-Z]$/.test(a)) continue; // "- rule" or "-5" is a value, not a flag
@@ -246,51 +185,21 @@ function checkArgs(cmd, args) {
     else if (allowed[a]) {
       // An option's value never looks like a flag: `--title --dry-run` must not eat --dry-run (it once filed for real).
       const v = args[i + 1];
-      if (v === undefined || v === "--" || /^--[a-z]|^-[a-zA-Z]$/.test(v)) fail(`apm-flow ${cmd}: ${a} needs a value${v === undefined || v === "--" ? "" : `, not the flag ${v}`}\n${usage(cmd)}`);
+      if (v === undefined || v === "--" || /^--[a-z]|^-[a-zA-Z]$/.test(v)) fail(`apm-flow ${cmd}: ${a} needs a value${v === undefined || v === "--" ? "" : `, not the flag ${v}`}\n${await usage(cmd)}`);
       i++;
     }
   }
-  if (bad.length) fail(`apm-flow ${cmd}: unknown flag ${bad.join(", ")} (put \`--\` before a value that starts with -)\n${usage(cmd)}`);
+  if (bad.length) fail(`apm-flow ${cmd}: unknown flag ${bad.join(", ")} (put \`--\` before a value that starts with -)\n${await usage(cmd)}`);
 }
 
-const loadRepoConfig = (root = repoRoot()) => {
-  const config = loadConfig(root);
-  repos.tryRegisterRepo(config.root);
-  return config;
-};
-const ctx = () => {
-  const config = loadRepoConfig();
-  return { config, gh: makeGh(config.root) };
-};
-// Config v2 commands (workflow/lib/config/commands.mjs): the store of this checkout, the login to record, output.
-const v2ctx = () => {
-  const root = repoRoot();
-  let primary = null;
-  try {
-    primary = primaryRoot(root);
-  } catch (e) {
-    ignore("no primary checkout found: primary stays null", e);
-  }
-  return { root, primary, store: configStore(root) };
-};
-const byLogin = (root) => {
-  const given = option("--by");
-  let maintainers = [];
-  try {
-    maintainers = loadConfig(root).maintainers;
-  } catch (e) {
-    ignore("config cannot be loaded: no maintainers are known for the actor", e);
-  }
-  return actor({ by: given, maintainers });
-};
 // The engine's own Paseo connection, or the command ends with why there is none.
-const paseoOrFail = () => connectEngine().then((p) => (assertKitIntact(), p), (e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`));
-function emit(cmd, run) {
+const paseoOrFail = async () => (await lib("engine/backends/paseo")).connectEngine().then((p) => (assertKitIntact(), p), (e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`));
+async function emit(cmd, run) {
   let r;
   try {
     r = run();
   } catch (e) {
-    if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
+    if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${await usage(cmd)}`);
     console.error(e.message);
     process.exit(1);
   }
@@ -304,6 +213,7 @@ const timing = () => ({ for: option("--for"), until: option("--until"), untilLab
 // first thing that needs a person, with the exact command, and ends with what is left (judgment for the apm-setup
 // skill, the bot identity). Each step runs the same apm-flow command a person would.
 async function setupCommand() {
+  const [{ repoRoot, repoSlug, EXAMPLE_PATH, CONFIG_PATH, loadConfig, setPersonal, repos }, { atLeast, parseVersion, setupDependencies, runDoctor, failures }, { discoverableProviders, parseTarget }, { TEMPLATE: MEMORY_TEMPLATE }] = await Promise.all([kit(), lib("doctor"), lib("providers"), lib("memory")]);
   const dryRun = flag("--dry-run");
   const pruneLabels = flag("--prune-labels");
   const wanted = option("--provider", null);
@@ -433,6 +343,8 @@ async function setupCommand() {
 // Guided bot-identity setup (apm-setup step 9). Writes only this repository's key directory, the maintainer's
 // active local profile and the provider's local session settings; everything on GitHub stays with the maintainer.
 async function identityCommand(sub) {
+  const [{ repoRoot, repoSlug, loadRepoConfig, setPersonal, ensureIgnored, isTracked, ignore }, ident] = await Promise.all([kit(), lib("identity")]);
+  const { WRAPPER_DIR } = ident;
   const root = repoRoot();
   const slug = repoSlug(root);
   const hasWorkflows = fs.existsSync(path.join(root, ".github", "workflows"));
@@ -575,20 +487,12 @@ async function identityCommand(sub) {
   fail("identity guide|prompt|keys|session|run|path|token");
 }
 
-// Sets keys ("a.b" for nested ones) in the maintainer's active local profile (shared by every worktree of the
-// repository), keeping comments and the rest.
-function setPersonal(root, values) {
-  const profile = activeProfile(root);
-  if (!profile) fail(NO_PROFILE);
-  const store = configStore(root);
-  for (const [k, v] of Object.entries(values)) store.editProfile(profile, k, v, { by: actor({ env: process.env }) });
-}
-
 const readStdin = () => fs.readFileSync(0, "utf8");
 
 // report parse and report template. Parsing only reads: the engine collects every worker's report, records it on the
 // run and publishes it (workflow/spec/engine.md, "Delivery"). Exit 0 valid, 1 invalid.
-function reportCommand(sub) {
+async function reportCommand(sub) {
+  const [{ ctx }, envelope] = await Promise.all([kit(), lib("report")]);
   const pr = option("--pr");
   const issue = option("--issue");
   const target = pr || issue;
@@ -626,22 +530,23 @@ function reportCommand(sub) {
 }
 
 async function main() {
-  if (CLI_COMMANDS.includes(argv[0]) && !["help", "version"].includes(argv[0])) checkArgs(argv[0], argv.slice(1));
+  if (COMMANDS.includes(argv[0]) && !["help", "version"].includes(argv[0])) await checkArgs(argv[0], argv.slice(1));
   const [cmd, sub, ...rest] = argv;
   switch (cmd) {
     case undefined:
     case "help":
     case "--help":
     case "-h":
-      return console.log(HELP);
+      return console.log((await lib("help")).HELP);
     case "version":
     case "--version":
-      return console.log(skills.VERSION);
+      return console.log((await lib("skills")).VERSION);
 
     case "setup":
       return setupCommand();
 
     case "init": {
+      const [{ repoRoot, EXAMPLE_PATH, CONFIG_PATH, KIT_ROOT, activeProfile, configStore, actor, isTracked, ensureIgnored, loadConfig, repos }, { TEMPLATE: MEMORY_TEMPLATE }, { formatProposal, proposeBaseline }, { default: YAML }] = await Promise.all([kit(), lib("memory"), lib("stack"), need("yaml")]);
       const root = repoRoot();
       const force = flag("--force");
       const example = path.join(root, EXAMPLE_PATH);
@@ -739,6 +644,7 @@ async function main() {
     }
 
     case "config": {
+      const [{ v2ctx, loadRepoConfig, loadConfig }, v2, { default: YAML }] = await Promise.all([kit(), lib("config/commands"), need("yaml")]);
       if (["get", "explain", "check", "schema"].includes(sub)) {
         const { store, primary, root } = v2ctx();
         const json = flag("--json");
@@ -754,7 +660,7 @@ async function main() {
         }
         return emit(cmd, () => (sub === "get" ? v2.configGet : v2.configExplain)(store, argv[2], { json, primary }));
       }
-      if (sub && !sub.startsWith("-")) fail(usage(cmd));
+      if (sub && !sub.startsWith("-")) fail(await usage(cmd));
       if (flag("--sources")) {
         const { store, primary } = v2ctx();
         return emit(cmd, () => v2.configSources(store, { json: flag("--json"), primary }));
@@ -768,6 +674,7 @@ async function main() {
     }
 
     case "repos": {
+      const repos = await lib("repos");
       const json = flag("--json");
       const scanDirs = options("--scan");
       const argsLeft = positional(1);
@@ -778,6 +685,7 @@ async function main() {
     }
 
     case "mcp": {
+      const [mcp, mcpAuth] = await Promise.all([lib("mcp"), lib("mcp-auth")]);
       const json = flag("--json");
       const providers = options("--provider");
       const repo = option("--repo", null);
@@ -797,6 +705,7 @@ async function main() {
     }
 
     case "permissions": {
+      const [{ repoRoot, loadConfig, configStore, primaryRoot, v2ctx, byLogin, stateDir }, v2, policy, agy, permExplain, { parseTarget }, { supervisorChoice }, { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, permissionRunHint, readPermissions, supportsLocalPermissions }] = await Promise.all([kit(), lib("config/commands"), lib("policy"), lib("agysettings"), lib("explain"), lib("providers"), lib("engine/supervisor-agent"), lib("permissions")]);
       if (sub === "policy") {
         // The compiled policy of one role, or every role, for a provider (default: the dispatch provider).
         const root = repoRoot();
@@ -851,7 +760,7 @@ async function main() {
       const [provider, separator, ...nativeArgs] = args;
       if (sub === "run" && permissionRunHint(provider)) fail(permissionRunHint(provider));
       if (!PERMISSION_PROVIDERS.includes(provider) || !["init", "path", "run"].includes(sub) ||
-          (sub === "run" ? separator !== "--" || !nativeArgs.length : args.length !== 1)) fail(usage(cmd));
+          (sub === "run" ? separator !== "--" || !nativeArgs.length : args.length !== 1)) fail(await usage(cmd));
       const root = repoRoot(sub === "run" ? permissionRunCwd(provider, nativeArgs) : undefined);
       if (sub === "init") return console.log(initPermissions(root, provider, { example }));
       if (sub === "path") return console.log(permissionLocation(root, provider).file);
@@ -865,12 +774,14 @@ async function main() {
     }
 
     case "profile": {
+      const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
       const { store, primary, root } = v2ctx();
       const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary };
       return emit(cmd, () => v2.profileCommand(store, sub, argv.slice(2), opts));
     }
 
     case "override": {
+      const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
       const { store, root } = v2ctx();
       const json = flag("--json");
       const opts = { ...timing(), reason: option("--reason"), by: byLogin(root) };
@@ -882,8 +793,9 @@ async function main() {
 
     case "pause":
     case "resume": {
+      const [{ v2ctx, byLogin, ctx, stateDir, ignore }, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns: listEngineRuns }, { overQuotaTargets, heldQuotaTargets, readUsage }, { connectEngine, paseoBackend }] = await Promise.all([kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), lib("engine/backends/paseo")]);
       const { store, root, primary } = v2ctx();
-      if (sub && !sub.startsWith("-")) fail(usage(cmd));
+      if (sub && !sub.startsWith("-")) fail(await usage(cmd));
       const provider = option("--provider");
       const by = byLogin(root);
       if (cmd === "resume") {
@@ -905,7 +817,7 @@ async function main() {
         try {
           res = v2.resume(store, { provider, all, by, refresh: () => refreshRepoBase(primary || root) });
         } catch (e) {
-          if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
+          if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${await usage(cmd)}`);
           console.error(e.message);
           process.exit(1);
         }
@@ -939,7 +851,7 @@ async function main() {
       try {
         res = v2.pause(store, { provider, ...timing(), reason: option("--reason"), by, now, noNew, autoResumeOnQuota, quotaTargets: scopedTargets, quotaArmed: scopedTargets.length > 0 });
       } catch (e) {
-        if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${usage(cmd)}`);
+        if (e.usage) fail(`apm-flow ${cmd}: ${e.message}\n${await usage(cmd)}`);
         console.error(e.message);
         process.exit(1);
       }
@@ -975,34 +887,38 @@ async function main() {
 
     case "defer":
     case "undefer": {
+      const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
       const { store, root } = v2ctx();
       const opts = { ...timing(), reason: option("--reason"), by: byLogin(root) };
       return emit(cmd, () => (cmd === "defer" ? v2.defer(store, argv[1], opts) : v2.undefer(store, argv[1], opts)));
     }
 
     case "rules": {
+      const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
       const { store, root } = v2ctx();
       const json = flag("--json");
       const opts = { ...timing(), scope: option("--scope"), reason: option("--reason"), by: byLogin(root) };
       if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json, kind: "rule" }));
       if (sub === "rm" || sub === "done") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { kind: "rule", by: opts.by }));
       if (sub === "add") return emit(cmd, () => v2.ruleAdd(store, positional(2).join(" "), opts));
-      return fail(usage(cmd));
+      return fail(await usage(cmd));
     }
 
     case "runtime": {
+      const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
       const { store, root } = v2ctx();
       if (sub === "prune") return emit(cmd, () => ({ out: `${store.pruneRuntime().length} expired entr(ies) and ${store.pruneGrants().length} expired grant(s) dropped` }));
       if (sub === "rm") return emit(cmd, () => v2.runtimeRemove(store, argv[2], { by: byLogin(root) }));
       if (sub === "allow") return emit(cmd, () => v2.unattendedAllow(store, { ...timing(), run: option("--run"), role: option("--role"), reason: option("--reason"), by: byLogin(root) }));
       if (sub === "extend") return emit(cmd, () => v2.runtimeExtend(store, argv[2], { ...timing(), by: byLogin(root) }));
-      if (sub && sub !== "ls" && sub !== "list" && !sub.startsWith("-")) fail(usage(cmd));
+      if (sub && sub !== "ls" && sub !== "list" && !sub.startsWith("-")) fail(await usage(cmd));
       const json = flag("--json");
       const all = flag("--all");
       return emit(cmd, () => v2.runtimeList(store, { json, all }));
     }
 
     case "migrate": {
+      const [{ v2ctx, byLogin, stateDir }, v2] = await Promise.all([kit(), lib("config/commands")]);
       const { store, root, primary } = v2ctx();
       const apply = flag("--apply");
       const force = flag("--force");
@@ -1013,6 +929,7 @@ async function main() {
     }
 
     case "model": {
+      const [{ loadRepoConfig, ctx }, { lightModels, formatModelSummary }, { roleProviders, resolveProvider }, { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelListForRole }] = await Promise.all([kit(), lib("engine/models"), lib("providers"), lib("protocol")]);
       if (flag("--light")) return console.log(JSON.stringify({ lights: lightModels() }, null, 2));
       // The model to start an agent with: by an issue's labels (an implementer, including revise runs), or by role
       // (verifier, reviewer, planner, setup). Printed as a model id; "" means the provider's or agent's own default.
@@ -1080,6 +997,7 @@ async function main() {
       return console.log(model || "(default)");
     }
     case "doctor": {
+      const [{ repoRoot, repos, ignore }, { failures, formatDoctor, runDoctor }, skills] = await Promise.all([kit(), lib("doctor"), lib("skills")]);
       try {
         repos.tryRegisterRepo(repoRoot());
       } catch (e) {
@@ -1091,13 +1009,15 @@ async function main() {
     }
 
     case "cleanup": {
-      if (!flag("--orphans")) fail(`apm-flow cleanup: say what to clean\n${usage("cleanup")}`);
+      const [{ loadRepoConfig, primaryRoot, stateDir }, { defaultProbe }, { cleanupOrphans }] = await Promise.all([kit(), lib("doctor"), lib("orphans")]);
+      if (!flag("--orphans")) fail(`apm-flow cleanup: say what to clean\n${await usage("cleanup")}`);
       const config = loadRepoConfig();
       const out = cleanupOrphans({ config, dir: stateDir(primaryRoot(config.root)), run: defaultProbe().run, force: flag("--force"), json: flag("--json") });
       console.log(out.text);
       return process.exit(out.code);
     }
     case "skills": {
+      const [{ repoRoot, loadRepoConfig, ctx, primaryRoot, stateDir, CONFIG_PATH }, { skillsReport }, { listRuns: listEngineRuns }, { providerNames }, skills] = await Promise.all([kit(), lib("skill-check"), lib("engine/runs"), lib("providers"), lib("skills")]);
       if (sub === "check") return console.log(skillsReport({ ...ctx(), pr: rest[0], json: flag("--json"), runsOf: (config) => listEngineRuns(stateDir(primaryRoot(config.root))) }));
       const provider = option("--provider");
       const scope = option("--scope", "user");
@@ -1120,6 +1040,7 @@ async function main() {
       return fail("skills install|update|uninstall|list --provider <name> [--scope user|project] | skills check <pr> [--json]");
     }
     case "labels": {
+      const [{ ctx }, { labelsCheck, labelsSync }] = await Promise.all([kit(), lib("ops")]);
       const { config, gh } = ctx();
       if (sub === "sync") {
         const r = labelsSync(config, gh, { prune: flag("--prune"), dryRun: flag("--dry-run") });
@@ -1137,6 +1058,7 @@ async function main() {
     }
 
     case "supervisor": {
+      const [{ repoRoot, primaryRoot, stateDir, configStore, ctx }, { runSupervisorCli }, { preflight: runPreflight }, { defaultProbe }, { paseoBackend }] = await Promise.all([kit(), lib("supervisor-cli"), lib("preflight"), lib("doctor"), lib("engine/backends/paseo")]);
       const root = repoRoot();
       const dir = stateDir(primaryRoot(root));
       return runSupervisorCli({ sub, rest, root, dir, paseoAgentId: process.env.PASEO_AGENT_ID || null, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print: console.log, errPrint: console.error, connectPaseo: paseoOrFail, paseoBackendOf: (paseo) => paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) });
@@ -1145,6 +1067,7 @@ async function main() {
       // The engine's merge for one PR, by hand (workflow/spec/merge.md): the same gate (the maintainer approved the
       // head, no Fail verdict on it, green checks) and the same merge and cleanup, with the bot identity.
       if (!/^\d+$/.test(sub || "")) fail("merge <pr> [--paseo] [--json]");
+      const [{ ctx, primaryRoot, stateDir, configStore }, { cliEngine }, { botGh }, { describeMerge, mergeNow }, { paseoBackend }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/publisher"), lib("engine/merge"), lib("engine/backends/paseo")]);
       const { config, gh } = ctx();
       const dir = stateDir(primaryRoot(config.root));
       const paseo = flag("--paseo") ? await paseoOrFail() : null;
@@ -1160,6 +1083,7 @@ async function main() {
       return process.exit(r.state === "merged" ? 0 : r.state === "not-ready" ? 3 : 1);
     }
     case "start": {
+      const [{ ctx, primaryRoot, stateDir }, { EFFORT_LEVELS }, { roleProviders }, { describeJob, queueStart, START_ROLES, startJob }, { readSnapshot }] = await Promise.all([kit(), lib("protocol"), lib("providers"), lib("engine/launcher"), lib("engine/snapshot")]);
       const { config } = ctx();
       const dir = stateDir(primaryRoot(config.root));
       const num = (name) => {
@@ -1199,6 +1123,7 @@ async function main() {
     }
     case "say": {
       // The maintainer's instruction to the implementer bound to an issue (workflow/lib/engine/relay.mjs).
+      const [{ ctx, primaryRoot, stateDir, repoRoot }, { sayCommand }, { filesState }, { botGh }, { readSnapshot }, sessionLock, ident] = await Promise.all([kit(), lib("engine/relay"), lib("engine/cli"), lib("engine/publisher"), lib("engine/snapshot"), lib("supervisor-session"), lib("identity")]);
       const { config } = ctx();
       const dir = stateDir(primaryRoot(config.root));
       const label = option("--by", null);
@@ -1210,6 +1135,7 @@ async function main() {
       return console.log(r.message);
     }
     case "status": {
+      const [{ ctx, stateDir, repoSlug, configStore }, { freshSnapshot, snapshotAge, snapshotGh }, { listRuns: listEngineRuns, ACTIVE_STATES }, { readQueue, readHealth, engineAlerts }, { queuedList, filesState, listWaits, attentionRuns, dispatchStatus, formatStatusSections, recentPromotions }, { formatSummary, needsUser, scan, summarize }, { readMergeQueue, queueView, formatMergeQueue }, { listBindings }, { readReview }, { pausedWork }, engineDecisions, { runtimeGates }] = await Promise.all([kit(), lib("engine/snapshot"), lib("engine/runs"), lib("engine/tick"), lib("engine/cli"), lib("status"), lib("engine/merge-queue"), lib("engine/implementers"), lib("engine/reviews"), lib("config/runtime"), lib("engine/decisions"), lib("engine/admit")]);
       const { config, gh: liveGh } = ctx();
       const fast = flag("--fast");
       const dir = stateDir(config.root);
@@ -1238,12 +1164,14 @@ async function main() {
       return process.exit(needsUser(sum) ? 1 : 0);
     }
     case "pool": {
+      const [{ ctx, configStore, stateDir, primaryRoot }, { pool }, { runtimeGates }, { backlogBudget, readUsage }] = await Promise.all([kit(), lib("ops"), lib("engine/admit"), lib("engine/quota")]);
       const { config, gh } = ctx();
       const gates = runtimeGates(configStore(config.root));
       const { items, notes } = pool(config, gh, backlogBudget(config, readUsage(stateDir(primaryRoot(config.root))), Date.now(), { pausedProviders: gates.paused.providers }));
       return [...items, ...notes].forEach((l) => console.log(l));
     }
     case "promote": {
+      const [{ ctx }, { promote }, { resolveProvider }] = await Promise.all([kit(), lib("ops"), lib("providers")]);
       const { config, gh } = ctx();
       if (!/^\d+$/.test(sub || "")) fail("promote <issue> [--provider <name>]");
       const prefix = config.agentPrefix ? `${resolveProvider(config, option("--provider", config.dispatch.provider)).prefix} ` : "";
@@ -1252,6 +1180,7 @@ async function main() {
     }
     case "hold": {
       // A runtime hold entry (workflow/spec/config.md): the engine's admission refuses work on that issue or PR.
+      const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
       const { store, root } = v2ctx();
       if (sub === "ls" || sub === "list") return emit(cmd, () => v2.runtimeList(store, { json: flag("--json"), kind: "hold" }));
       const by = byLogin(root);
@@ -1259,10 +1188,12 @@ async function main() {
       return emit(cmd, () => v2.hold(store, sub, { ...timing(), reason: option("--reason"), by }));
     }
     case "work": {
+      const [{ v2ctx, byLogin, ctx, stateDir, primaryRoot, repoRoot, configStore }, { handbackCli }, { workCommand }, { cliEngine }, { paseoBackend }, ident] = await Promise.all([kit(), lib("engine/handback-check"), lib("engine/work"), lib("engine/cli"), lib("engine/backends/paseo"), lib("identity")]);
       const { store, root } = v2ctx();
       return sub === "handback" ? process.exit(await handbackCli({ target: argv[2], flag, option, fail, ctx, dirOf: (config) => stateDir(primaryRoot(config.root)), env: process.env, login: () => ident.resolveGhLogin({ cwd: repoRoot() }), connectPaseo: paseoOrFail, print: console.log, errPrint: console.error, makeEngine: (paseo, config, gh, dir) => cliEngine(config, gh, dir, { store: configStore(config.root), refresh: false, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) }) })) : emit(cmd, () => workCommand(store, stateDir(primaryRoot(root)), { sub, issue: argv[2], by: byLogin(root), reason: option("--reason"), waitFor: option("--wait-for") }));
     }
     case "verdict": {
+      const [{ ctx }, { describeVerdict, sweepVerdicts, syncVerdict }] = await Promise.all([kit(), lib("verdict")]);
       const { gh, config } = ctx();
       if (sub === undefined) {
         // Every open PR that carries a verdict label (what the dispatcher does at the start of each run).
@@ -1276,6 +1207,7 @@ async function main() {
       return console.log(r ? describeVerdict(Number(sub), r) : `PR #${sub}: skipped (not open, or no verdict labels listed in labels)`);
     }
     case "admit": {
+      const [{ ctx, stateDir, primaryRoot, configStore }, { admit, formatAdmit, gatherAdmitContext }, { RUN_ROLES }, { EFFORT_LEVELS }, { recoveryProviderStatus }, { skillsDrift }] = await Promise.all([kit(), lib("engine/admit"), lib("engine/runs"), lib("protocol"), lib("engine/recovery"), lib("doctor")]);
       const { config, gh } = ctx();
       const num = (name) => {
         const v = option(name, null);
@@ -1298,6 +1230,7 @@ async function main() {
       return process.exit(d.ok ? 0 : 3);
     }
     case "decide": {
+      const [{ ctx, stateDir, primaryRoot, repoRoot, ignore }, { stateOf, formatDecisions }, { showDecision }, engineDecisions, ident] = await Promise.all([kit(), lib("engine/cli"), lib("engine/reads"), lib("engine/decisions"), lib("identity")]);
       const dir = stateDir(primaryRoot(repoRoot()));
       if (sub === "list") {
         const all = flag("--all");
@@ -1342,10 +1275,16 @@ async function main() {
     }
     case "engine": {
       const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
-      if (sub === "non-blocking") return console.log(runNonBlockingCli({ on: flag("--on"), off: flag("--off"), wait: option("--wait", null), by: option("--by", null), json: flag("--json"), loadCtx: ctx, stateDirOf: stateDir, primaryRootOf: primaryRoot, byLoginOf: byLogin, fail }));
+      // Reads load only the config and state helpers; a sub-command that does more loads the rest in its own branch.
+      const [{ repoRoot, primaryRoot, loadConfig, configStore }, { stateDir, statePath }] = await Promise.all([lib("config"), lib("state")]);
+      if (sub === "non-blocking") {
+        const [{ ctx, byLogin }, { runNonBlockingCli }] = await Promise.all([kit(), lib("engine/cli")]);
+        return console.log(runNonBlockingCli({ on: flag("--on"), off: flag("--off"), wait: option("--wait", null), by: option("--by", null), json: flag("--json"), loadCtx: ctx, stateDirOf: stateDir, primaryRootOf: primaryRoot, byLoginOf: byLogin, fail }));
+      }
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
         if (!flag("--paseo")) fail("engine broker --paseo [--agent <id>] [--json]");
+        const [{ ctx }, { cliEngine }, { paseoBackend }, { brokerPass }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick")]);
         const { config } = ctx();
         const dir = stateDir(primaryRoot(config.root));
         const paseo = await paseoOrFail();
@@ -1360,6 +1299,7 @@ async function main() {
         return process.exit(0);
       }
       if (sub === "tick") {
+        const [{ ctx }, { cliEngine }, { paseoBackend, cliUsageRunner }, { tick: engineTick }, { botGh }] = await Promise.all([kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick"), lib("engine/publisher")]);
         const rawMaxAge = option("--snapshot-max-age");
         let snapshotMaxAgeMs = 0;
         if (rawMaxAge !== null && rawMaxAge !== undefined) {
@@ -1400,13 +1340,16 @@ async function main() {
         return process.exit(r.errors.length ? 1 : 0);
       }
       const dir = (["line", "rebuild-line", "merge-queue"].includes(sub) ? statePath : stateDir)(primaryRoot(repoRoot()));
+      const { ENGINE_READS, engineRead } = await lib("engine/reads");
       if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
+        const { livePanelState, panelState } = await lib("engine/panel");
         const root = repoRoot();
         const input = { config: loadConfig(root), dir: stateDir(primaryRoot(root)), store: configStore(root) };
         return console.log(JSON.stringify(flag("--live") ? livePanelState(input) : panelState(input)));
       }
       if (sub === "retry") {
+        const [{ byLogin }, { retryRun }] = await Promise.all([kit(), lib("engine/control")]);
         const by = byLogin(repoRoot());
         const id = positional(2)[0];
         if (!id) fail(usageLine);
@@ -1420,6 +1363,7 @@ async function main() {
       }
       if (sub === "cancel" || sub === "permission" || sub === "handoff") {
         // Both act on the run's agent, over the engine's own Paseo connection.
+        const [{ byLogin }, { cancelRun, handOffRun }, { paseoBackend, connectEngine }, { answerSupervisorPermission }, { answerPermission, formatPermissionAnswer, parseAnswersOption, resolvePermissionTarget }, { readRun }] = await Promise.all([kit(), lib("engine/control"), lib("engine/backends/paseo"), lib("engine/supervisor-agent"), lib("engine/permissions"), lib("engine/runs")]);
         const root = repoRoot();
         const by = byLogin(root);
         const [id, request, answer] = positional(2);
@@ -1473,6 +1417,7 @@ async function main() {
       }
       if (sub === "project") {
         // The repository's Paseo project for the engine's role checkouts (`<repo>/agents`), made if missing; setup runs this.
+        const [{ agentProject }, { paseoBackend }, { repoSlug }] = await Promise.all([lib("engine/agent-projects"), lib("engine/backends/paseo"), lib("state")]);
         const paseo = await paseoOrFail();
         try {
           const project = agentProject(dir, repoSlug(repoRoot()));
@@ -1483,6 +1428,7 @@ async function main() {
         }
       }
       if (sub === "ack") {
+        const engineSignals = await lib("engine/signals");
         const by = option("--by", process.env.PASEO_AGENT_ID ? `supervisor:${process.env.PASEO_AGENT_ID.slice(0, 8)}` : os.userInfo().username);
         const keys = positional(2);
         if (!keys.length) fail(usageLine);
@@ -1496,6 +1442,7 @@ async function main() {
     case "pr-assets": {
       // Screenshots to the pr-assets branch (design 7.3): apm-flow pr-assets push <pr> <file...> [--agent <name>]
       if (sub !== "push") fail("pr-assets push <pr> <file...> [--agent <name>]");
+      const { pushPrAssets } = await lib("prassets");
       const [pr, ...files] = positional(2);
       try {
         const urls = pushPrAssets({ cwd: process.cwd(), pr: Number(pr), files, agent: option("--agent", process.env.APM_AGENT || "apm"), log: (m) => console.error(m) });
@@ -1506,8 +1453,9 @@ async function main() {
     }
     case "webhook": {
       // The maintainer's own gh identity: hooks need admin rights (see workflow/lib/webhook.mjs).
+      const [{ repoRoot }, webhook] = await Promise.all([lib("config"), lib("webhook")]);
       if (sub === "secret") return console.log(webhook.generateSecret());
-      if (sub !== "setup" && sub !== "status") fail(usage(cmd));
+      if (sub !== "setup" && sub !== "status") fail(await usage(cmd));
       const given = options("--repo");
       const wgh = webhook.makeWebhookGh(given.length ? process.cwd() : repoRoot());
       const repoList = given.length ? given : [wgh(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])];
@@ -1529,16 +1477,19 @@ async function main() {
       }
     }
     case "pr-label": {
+      const [{ ctx }, { prLabel }, ident] = await Promise.all([kit(), lib("ops"), lib("identity")]);
       const { gh, config } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("pr-label <pr> <state|none>");
       return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0], config, { worker: ident.hasAgentMarkers(process.env) && process.env.APM_ROLE !== "supervisor" })}`);
     }
     case "issue-state": {
+      const [{ ctx, repoRoot, configStore }, { issueState }, { heldReason }, ident] = await Promise.all([kit(), lib("ops"), lib("engine/work"), lib("identity")]);
       const { config, gh } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("issue-state <issue> <state>");
       return console.log(`#${sub}: ${issueState(gh, Number(sub), rest[0], { held: rest[0] === "Working" ? heldReason(configStore(repoRoot()), gh, config, Number(sub)) : null, worker: ident.hasAgentMarkers(process.env) && process.env.APM_ROLE !== "supervisor" })}`); // a hold or pause refuses the claim
     }
     case "ci": {
+      const [{ ctx }, ci] = await Promise.all([kit(), lib("ci")]);
       const timeout = Number(option("--timeout", "30"));
       const json = flag("--json");
       const head = option("--head", "");
@@ -1558,17 +1509,20 @@ async function main() {
       return process.exit(ci.ciExit(v.state));
     }
     case "audit": {
+      const [{ ctx, stateDir, primaryRoot }, { audit }] = await Promise.all([kit(), lib("ops")]);
       const { config, gh } = ctx();
       return audit(config, gh, { dryRun: flag("--dry-run"), fix: flag("--fix"), dir: stateDir(primaryRoot(config.root)) }).forEach((l) => console.log(l));
     }
     case "report": {
       if (["parse", "template"].includes(sub)) return reportCommand(sub);
-      if (sub && !sub.startsWith("-")) fail(usage(cmd));
+      if (sub && !sub.startsWith("-")) fail(await usage(cmd));
+      const [{ ctx }, { report }] = await Promise.all([kit(), lib("notify")]);
       const { config, gh } = ctx();
       const msg = report(config, gh, { force: flag("--force"), dryRun: flag("--dry-run") });
       return msg && console.log(msg);
     }
     case "quota": {
+      const [{ ctx, stateDir, primaryRoot, configStore, loadConfig, setPersonal }, { resolveProvider, roleProviders }, { formatQuota, readUsage }, { recoveryProviderStatus }] = await Promise.all([kit(), lib("providers"), lib("engine/quota"), lib("engine/recovery")]);
       const { config } = ctx();
       const json = flag("--json");
       if (sub === "set") {
@@ -1607,7 +1561,7 @@ async function main() {
         const out = { quota: next.quota, backlogQuotaPercent: next.dispatch.backlog.quotaPercent };
         return console.log(json ? JSON.stringify(out, null, 2) : `updated your local profile ${next.v2.profile.name}: quota.enabled=${next.quota.enabled}, pausePercent=${next.quota.pausePercent}%, backlog=${next.dispatch.backlog.quotaPercent}%${prov ? `, provider ${prov}=${JSON.stringify(next.quota.providers?.[prov] ?? {})}` : ""}`);
       }
-      if (sub && !sub.startsWith("-")) fail(usage(cmd));
+      if (sub && !sub.startsWith("-")) fail(await usage(cmd));
       // Read only: the engine caches Paseo's usage report and writes or clears quota pauses every tick.
       const dir = stateDir(primaryRoot(config.root));
       const usageReport = readUsage(dir);
@@ -1620,6 +1574,7 @@ async function main() {
     }
     case "corrections":
     case "artifacts": {
+      const [{ repoRoot, makeGh, repoCheckNames }, { readPrInputs }, artifacts, corrections] = await Promise.all([kit(), lib("prbody"), lib("artifacts"), lib("corrections")]);
       const root = repoRoot(), design = flag("--design");
       let problems;
       try {
@@ -1632,10 +1587,13 @@ async function main() {
       process.exitCode = problems.length ? 1 : 0;
       return;
     }
-    case "request":
+    case "request": {
+      const [{ repoRoot, repoSlug, makeGh }, requestCli] = await Promise.all([kit(), lib("request")]);
       return requestCli.runRequestCli({ sub, root: repoRoot(), flag, option, options, positional, fail, makeGh, repoSlug, log: console.log });
+    }
     case "review": {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
+      const [{ loadRepoConfig, loadConfig, primaryRoot }, review, agy] = await Promise.all([kit(), lib("review"), lib("agysettings")]);
       const config = loadRepoConfig();
       const base = option("--base", review.defaultBase(config.root));
       // A headless agy reviewer gets the repository's read-only rules for this checkout, filled in from
@@ -1653,6 +1611,7 @@ async function main() {
       // For agy runs the supervisor starts itself (a verifier, a planner): pass the printed file with --settings.
       const role = option("--role", "");
       if (!role) fail("agy-settings --role <role> [--cwd <dir>]");
+      const [{ loadConfig, primaryRoot }, agy] = await Promise.all([lib("config"), lib("agysettings")]);
       const cwd = path.resolve(option("--cwd", process.cwd()));
       // The rules, the paths and the commands all come from the primary checkout of <dir>'s repository, never from a
       // PR branch's own config, which could widen what its verifier may read.
@@ -1662,8 +1621,12 @@ async function main() {
         return fail(e.message);
       }
     }
-    case "state": return console.log(sub === "export" ? exportState(stateDir(primaryRoot(repoRoot())), configStore(repoRoot())) : stateDir(repoRoot()));
+    case "state": {
+      const [{ repoRoot, primaryRoot, configStore }, { stateDir }, { exportState }] = await Promise.all([lib("config"), lib("state"), lib("engine/cli")]);
+      return console.log(sub === "export" ? exportState(stateDir(primaryRoot(repoRoot())), configStore(repoRoot())) : stateDir(repoRoot()));
+    }
     case "stats": {
+      const [{ loadRepoConfig, primaryRoot, stateDir, statePath, makeGh }, stats, { flowReport }, { listRuns: listEngineRuns }, { deliveryFrom, formatDelivery }, { formatQuality, qualityStats, readQualityInputs }, { formatAskStats }] = await Promise.all([kit(), lib("stats"), lib("flow-stats"), lib("engine/runs"), lib("delivery-stats"), lib("quality"), lib("engine/asktimeout")]);
       const config = loadRepoConfig();
       const by = option("--by", "role");
       if (!stats.GROUP_BY.includes(by)) fail(`apm-flow stats: --by is one of ${stats.GROUP_BY.join(", ")}`);
@@ -1688,6 +1651,7 @@ async function main() {
     }
 
     case "schedule": {
+      const [{ ctx, repoSlug, stateDir, SCHEDULE_JOBS }, schedule, { providerNames }] = await Promise.all([kit(), lib("schedule"), lib("providers")]);
       const { config } = ctx();
       const slug = repoSlug(config.root);
       const kind = option("--format", schedule.platformKind());
@@ -1720,6 +1684,8 @@ async function main() {
     }
 
     case "identity": {
+      const [{ repoRoot, repoSlug, loadConfig, identitySettings }, ident, { defaultProbe, failures, formatDoctor, identityChecks }] = await Promise.all([kit(), lib("identity"), lib("doctor")]);
+      const { token, WRAPPER_DIR } = ident;
       if (sub === "path") return console.log(WRAPPER_DIR);
       if (sub === "token") {
         // Reads only the identity setting, never the whole config: a newer config schema must not stop a token.
@@ -1770,6 +1736,7 @@ async function main() {
 
     case "hooks": {
       if (!["install", "uninstall", "status"].includes(sub)) fail("hooks install|uninstall|status --provider <name>");
+      const [{ repoRoot, loadRepoConfig }, { hooks }] = await Promise.all([kit(), lib("hooks")]);
       const provider = option("--provider");
       const scope = option("--scope", "user");
       if (!provider || !["user", "project"].includes(scope)) fail("--provider <name> [--scope user|project]");
@@ -1778,6 +1745,7 @@ async function main() {
     }
 
     case "memory": {
+      const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, { addEntry, checkMemory, collectProposals }, envelope] = await Promise.all([kit(), lib("memory"), lib("report")]);
       const root = repoRoot();
       const rel = loadRepoConfig(root).verifierMemory;
       // In a linked worktree a git-ignored memory is the primary checkout's file.
@@ -1812,6 +1780,7 @@ async function main() {
 
     case "feedback": {
       // Options first: they may come before the kind, and what is left after the kind is the text.
+      const [feedback, skills] = await Promise.all([lib("feedback"), lib("skills")]);
       const title = option("--title");
       const bodyFile = option("--body-file");
       const noEnv = flag("--no-env");
@@ -1848,7 +1817,8 @@ async function main() {
     }
 
     case "lint": {
-      const problems = lintAll(skills.SKILLS_SRC, skills.AGENTS_SRC, CLI_COMMANDS);
+      const [{ lintAll }, skills] = await Promise.all([lib("lint"), lib("skills")]);
+      const problems = lintAll(skills.SKILLS_SRC, skills.AGENTS_SRC, COMMANDS);
       problems.forEach((p) => console.log(p));
       console.log(problems.length ? `${problems.length} problem(s)` : "skills and agents pass");
       return process.exit(problems.length ? 1 : 0);

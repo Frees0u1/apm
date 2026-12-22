@@ -1,7 +1,7 @@
 // The kit integrity guard: fake stat and readdir only, no real npm install.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertKitIntact, exitOnLoadFailure, INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER, kitProblem, recordKitIdentity, retiredSiblings } from "../workflow/lib/kit-intact.mjs";
+import { assertKitIntact, exitOnLoadFailure, INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER, kitProblem, loadChecked, recordKitIdentity, retiredSiblings } from "../workflow/lib/kit-intact.mjs";
 
 const root = "/g/lib/node_modules/apm";
 const fs = (names, ino = 7) => ({ readdir: () => names, stat: () => ({ ino }) });
@@ -45,7 +45,7 @@ test("engine broker and tick check the kit after the backend connects and before
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
   // Every Paseo connect goes through paseoOrFail, which checks the kit once the backend is up.
-  assert.match(src, /const paseoOrFail = \(\) => connectEngine\(\)\.then\(\(p\) => \(assertKitIntact\(\), p\)/);
+  assert.match(src, /const paseoOrFail = async \(\) => \(await lib\("engine\/backends\/paseo"\)\)\.connectEngine\(\)\.then\(\(p\) => \(assertKitIntact\(\), p\)/);
   const broker = src.slice(src.indexOf('if (sub === "broker")'), src.indexOf('if (sub === "tick")'));
   assert.ok(broker.indexOf("await paseoOrFail()") < broker.indexOf("brokerPass("));
   const tick = src.slice(src.indexOf('if (sub === "tick")'), src.indexOf('const dir = (sub === "line"'));
@@ -68,6 +68,40 @@ test("the entry loads the CLI after the guard, and a failed load exits 75 with t
   exitOnLoadFailure(new Error("Cannot find module 'x'\n at y"), { exit: (c) => exits.push(c), err: (m) => errs.push(m) });
   assert.deepEqual(exits, [INSTALL_IN_PROGRESS_EXIT]);
   assert.ok(errs[0].startsWith(INSTALL_IN_PROGRESS_MARKER) && errs[0].includes("Cannot find module 'x'") && !errs[0].includes("at y"));
+});
+
+test("bin/cli.mjs statically imports only the guard, Node built-ins and the command list", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
+  const specs = [...src.matchAll(/\bimport\b[^"';]*?from\s*["']([^"']+)["']/g)].map((m) => m[1]);
+  const allowed = (s) => s.startsWith("node:") || s === "../workflow/lib/kit-intact.mjs" || s === "../workflow/lib/manifest.mjs";
+  assert.ok(specs.length >= 6, "the scan sees the import lines");
+  assert.deepEqual(specs.filter((s) => !allowed(s)), [], "load every other module through need() or lib() in the command that uses it");
+});
+
+test("loadChecked returns the module, checks the kit after the load, and exits 75 when the load fails", async () => {
+  const start = recordKitIdentity({ root, ...fs(["apm"]) });
+  const exits = [];
+  const errs = [];
+  const sink = { exit: (c) => exits.push(c), err: (m) => errs.push(m) };
+  assert.deepEqual(await loadChecked(async () => ({ x: 1 }), { start, ...fs(["apm"]), ...sink }), { x: 1 });
+  assert.deepEqual(exits, []);
+  // The package folder was replaced while the module loaded: the command must not act.
+  await loadChecked(async () => ({}), { start, ...fs(["apm", ".apm-zzzzzzzz"]), ...sink });
+  assert.deepEqual(exits, [INSTALL_IN_PROGRESS_EXIT]);
+  assert.ok(errs[0].startsWith(INSTALL_IN_PROGRESS_MARKER));
+  exits.length = 0;
+  errs.length = 0;
+  await loadChecked(async () => { throw new Error("Cannot find module 'x'"); }, { start, ...fs(["apm"]), ...sink });
+  assert.deepEqual(exits, [INSTALL_IN_PROGRESS_EXIT]);
+  assert.ok(errs[0].startsWith(INSTALL_IN_PROGRESS_MARKER) && errs[0].includes("failed to load"));
+});
+
+test("bin/cli.mjs has one dynamic import, inside the guarded loader need()", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
+  assert.equal([...src.matchAll(/\bimport\(/g)].length, 1);
+  assert.match(src, /const need = \(spec\) => loadChecked\(\(\) => import\(spec\)\)/);
 });
 
 test("only npm's 8-character hash counts as a retired sibling", () => {
