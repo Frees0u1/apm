@@ -4,6 +4,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer as httpServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { WEBHOOK_EVENTS, type Settings } from "../shared/contracts.ts";
+import { ignore } from "../shared/ignore.mjs";
 
 // Events that can change a card, a column or a PR summary. Everything else is acknowledged and ignored.
 export const WATCHED_EVENTS = new Set<string>(WEBHOOK_EVENTS);
@@ -146,7 +147,8 @@ export function createWebhook(deps: WebhookDeps) {
     let pathname: string;
     try {
       pathname = new URL(req.url ?? "/", "http://x").pathname;
-    } catch {
+    } catch (e) {
+      ignore("the 400 reply is the answer to a bad URL", e);
       return reply(res, 400, "Bad URL");
     }
     if (pathname !== config.path) return reply(res, 404);
@@ -167,7 +169,8 @@ export function createWebhook(deps: WebhookDeps) {
     let payload: unknown;
     try {
       payload = JSON.parse(body.toString("utf8"));
-    } catch {
+    } catch (e) {
+      ignore("the 400 reply is the answer to a body that is not JSON", e);
       return reply(res, 400, "Not JSON");
     }
     const repo = String((payload as { repository?: { full_name?: unknown } }).repository?.full_name ?? "");

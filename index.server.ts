@@ -320,10 +320,10 @@ export default function contribute(server: PluginServerContext) {
     };
   });
   server.handle(requestsFeed, (_input, { push, signal, paseo }) => {
-    intake.subscribe(paseo, (requests) => void push({ requests }).catch(() => {}), signal);
+    intake.subscribe(paseo, (requests) => void push({ requests }).catch((e) => ignore("the subscriber is gone; the next push or the abort ends it", e)), signal);
   });
   server.handle(boardChanges, (_input, { push, signal }) => {
-    const send = (event: BoardChange) => void push(event).catch(() => {});
+    const send = (event: BoardChange) => void push(event).catch((e) => ignore("the subscriber is gone; the next push or the abort ends it", e));
     watchers.add(send);
     signal.addEventListener("abort", () => watchers.delete(send), { once: true });
     send({ version, live: webhook.status().listening, repo: null, events: [] });
@@ -427,7 +427,7 @@ export default function contribute(server: PluginServerContext) {
           // The byte limit holds while reading, so a file that grows after it was opened still stops at the limit.
           read: async (max) => { const buf = Buffer.alloc(max); let n = 0; for (;;) { const { bytesRead } = await h.read(buf, n, max - n, null); if (!bytesRead) break; n += bytesRead; if (n >= max) break; } return buf.subarray(0, n); },
         };
-      } catch (e) { await h.close().catch(() => {}); throw e; }
+      } catch (e) { await h.close().catch((closeErr) => ignore("closing after a failed start; the start error is the one thrown", closeErr)); throw e; }
     },
     idOf: async (p) => { const s = await stat(p, { bigint: true }); return `${s.dev}:${s.ino}`; },
     toplevel: async (cwd) => (await run("git", ["-C", cwd, "rev-parse", "--show-toplevel"])).stdout.trim() || null,

@@ -53,6 +53,12 @@ test("memory: verifier proposals are read from the Memory section only, known se
   assert.deepEqual(extractProposals("no memory here"), []);
 });
 
+test("memory: a Memory heading inside a fenced quote is not the verifier's section", () => {
+  const quote = "Quoted PR body:\n```md\n### Memory\n- pitfalls: quoted lesson\n```\n";
+  assert.deepEqual(extractProposals(quote), []);
+  assert.deepEqual(extractProposals(`${quote}\n### Memory\n- checks: real lesson`), [{ section: "checks", entry: "real lesson" }]);
+});
+
 test("memory: collectMemoryFile and verifierProposals accept only a parsed verifier report's Memory section before the block", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-mem-"));
   const rel = ".github/apm/verifier-memory.md";

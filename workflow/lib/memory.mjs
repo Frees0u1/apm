@@ -58,7 +58,13 @@ export function checkMemory(text) {
 // Lessons a verifier proposes in its report, under a "### Memory" heading as `- <section>: <entry>` lines.
 export function extractProposals(text) {
   const lines = String(text || "").split("\n");
-  const at = lines.findIndex((l) => /^#{2,4}\s+Memory\s*$/i.test(l.trim()));
+  // The last Memory heading outside a fenced block: a quote in a fence is not the verifier's own section.
+  let at = -1;
+  let fenced = false;
+  lines.forEach((l, i) => {
+    if (l.trim().startsWith("```")) fenced = !fenced;
+    else if (!fenced && /^#{2,4}\s+Memory\s*$/i.test(l.trim())) at = i;
+  });
   if (at < 0) return [];
   const out = [];
   for (const l of lines.slice(at + 1)) {

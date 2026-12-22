@@ -61,6 +61,12 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   assert.ok(apmRules("supervisor").deny.includes("work close"));
   assert.deepEqual(lookup("work", "close").roles, []);
   for (const r of RUN_ROLES) assert.ok(!apmRules(r).allow.includes("work"), r);
+  // `identity token` prints an installation token: no role runs it. The gh and git wrappers run it as their own subprocess.
+  assert.deepEqual(lookup("identity", "token").roles, []);
+  for (const r of [...RUN_ROLES, "supervisor"]) {
+    const { allow } = apmRules(r);
+    assert.ok(!allow.includes("identity token") && !allow.includes("identity"), r);
+  }
 });
 
 test("policies: the kit's five policies, a policy for every run role, and the capability lists agree with the schema", () => {
@@ -90,7 +96,8 @@ test("compile: claude and codebuddy get tool allowlists and deny rules from the 
     assert.deepEqual(v.problems, []);
     assert.equal(v.mode, "plan");
     const { allow, deny } = v.settings.permissions;
-    assert.ok(allow.includes("Bash(gh pr diff:*)") && allow.includes("Bash(gh pr checks:*)"));
+    // A read prefix stays only when its command has no option the broker refuses.
+    assert.ok(allow.includes("Bash(git status:*)") && !allow.includes("Bash(gh pr diff:*)") && !allow.includes("Bash(gh pr checks:*)"));
     assert.ok(!allow.includes("Bash(npm test:*)") && !allow.includes("Bash(apm-flow ci:*)"), `${provider} verifier runs no tests and no ci`);
     assert.ok(!allow.some((r) => /^(Edit|Write)/.test(r)) && !allow.includes("Bash(git push:*)"));
     for (const r of ["Edit", "Write", "Bash(git push:*)", "Bash(gh pr merge:*)"]) assert.ok(deny.includes(r), `${provider} verifier denies ${r}`);
