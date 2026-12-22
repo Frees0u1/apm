@@ -37,10 +37,13 @@ Each event in `NOTIFY_EVENTS` has a `template` function. The function takes the 
 
 | event | `vars` |
 |---|---|
-| `report.needs-you`, `report.status`, `engine.stalled` | `summary` |
+| `report.needs-you`, `report.status` | `summary` |
+| `engine.stalled` | `summary`, `needs` |
 | `permission.waiting`, `permission.still-waiting` | `run`, `role`, `waitMin`, `subject` |
 | `supervisor.escalate` | `what`, `why`, `msg` |
 | `supervisor.reauth-needed` | none |
+
+The title of `engine.stalled` is "APM needs you" when `needs` is true, and "APM status" in all other cases.
 
 When `ref` is set, the text shows `#<n>` for an issue or `PR #<n>` for a PR. The permission events show the run id when `ref` is null. The `supervisor.escalate` event shows `msg` when `ref` is null.
 

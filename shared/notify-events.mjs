@@ -15,7 +15,8 @@ const waiting = ({ waitMin, subject, ...rest }) => `${whatOf(rest)} has waited $
 export const NOTIFY_EVENTS = Object.freeze([
   event("report.needs-you", "report", "high", true, report("APM needs you")),
   event("report.status", "report", "info", false, report("APM status")),
-  event("engine.stalled", "engine", "high", true, report("APM status")),
+  // The stall push also carries the summary: its title follows whether a decision waits on the maintainer (`needs`).
+  event("engine.stalled", "engine", "high", true, (v) => report(v.needs ? "APM needs you" : "APM status")(v)),
   event("permission.waiting", "permission", "normal", true, (v) => ({ title: `${v.repo}: ${whatOf(v)} is waiting`, message: waiting(v) })),
   event("permission.still-waiting", "permission", "high", true, (v) => ({ title: `${v.repo}: ${whatOf(v)} is still waiting`, message: `${waiting(v)}. It keeps waiting until you answer.` })),
   event("supervisor.escalate", "supervisor", "high", true, ({ repo, what, ref, msg, why }) => ({ title: `${repo}: supervisor could not finish ${what}`, message: `${refText(ref) ?? msg} ${why}; check Paseo.` })),

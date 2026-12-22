@@ -125,7 +125,7 @@ export function report(config, gh, { force = false, dryRun = false, now = Date.n
   if (!dryRun) {
     const needs = needsUser(sum);
     const eventId = !sentSummary ? "engine.stalled" : needs ? "report.needs-you" : "report.status";
-    emitNotify(config, eventId, { summary: message.split("\n").slice(0, sum.decisions.length ? 4 : 3).join(" / ") }, { dir, now, windowMs: 0, repo: repoSlug(config.root) });
+    emitNotify(config, eventId, { summary: message.split("\n").slice(0, sum.decisions.length ? 4 : 3).join(" / "), needs }, { dir, now, windowMs: 0, repo: repoSlug(config.root) });
     writeJson(file, { key, at: now, stallAt: stalled ? now : last.stallAt || 0 });
   }
   return message;

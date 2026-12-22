@@ -42,6 +42,9 @@ test("templates: each event renders a title and a message, and shows the ref whe
   assert.deepEqual(t("permission.waiting", { ref: { kind: "pr", number: 3 } }), { title: "o/r: PR #3 implementer is waiting", message: "PR #3 implementer has waited 5m for permission to run: git push" });
   assert.deepEqual(t("supervisor.escalate", { ref: null }), { title: "o/r: supervisor could not finish PR review", message: "stuck item waits; check Paseo." });
   assert.deepEqual(t("report.needs-you", {}), { title: "APM needs you", message: "S" });
+  // A stall push while a decision waits keeps the "needs you" title, as report() gave it before the templates.
+  assert.deepEqual(t("engine.stalled", { needs: true }), { title: "APM needs you", message: "S" });
+  assert.deepEqual(t("engine.stalled", { needs: false }), { title: "APM status", message: "S" });
 });
 
 test("spec: the table in workflow/spec/notify.md equals the catalog", () => {
