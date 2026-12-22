@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { main, readSnapshot } from "../scripts/eva/snapshot.mjs";
+import { INTERVENTION_EVENT_KINDS, main, readSnapshot } from "../scripts/eva/snapshot.mjs";
 
 const SINCE = "2026-12-10T00:00:00Z";
 const UNTIL = "2026-12-12T00:00:00Z";
@@ -43,7 +43,13 @@ test("shape: version, window, cutoff, limits, unknown origin/domain/size", () =>
   assert.equal(s.kind, "eva.snapshot");
   assert.deepEqual(s.window, { since: "2026-12-10T00:00:00.000Z", until: "2026-12-12T00:00:00.000Z" });
   assert.equal(s.cutoff, s.window.until);
-  assert.deepEqual(s.inputs, { runs: { recordVersion: 2 }, events: { kind: "merged" } });
+  assert.deepEqual(s.inputs, {
+    runs: { recordVersion: 2 },
+    events: { kinds: ["merged", ...INTERVENTION_EVENT_KINDS] },
+    decisions: { recordVersion: 1 },
+  });
+  assert.deepEqual(s.events, []);
+  assert.deepEqual(s.decisions, []);
   assert.equal(s.runs.length, 1);
   assert.equal(s.merged.length, 1);
   assert.equal(s.merged[0].origin, "unknown");
@@ -185,7 +191,7 @@ test("read-only: legacy event and flat run files are left untouched, no module o
   // The legacy event files are read in place, so their merges are in the snapshot.
   assert.deepEqual(s.merged.map((m) => m.pr), [1, 2, 3]);
   const src = fs.readFileSync(new URL("../scripts/eva/snapshot.mjs", import.meta.url), "utf8");
-  assert.ok(!/engine|dispatch|stateOf|\bhttps?\b|node:(net|http|https)/.test(src.replace(/\/\/.*$/gm, "")));
+  assert.ok(!/workflow\/lib\/engine|\/engine\/|\bdispatch\b|\bstateOf\b|\bhttps?\b|node:(net|http|https)/.test(src.replace(/\/\/.*$/gm, "")));
 });
 
 test("a time outside the Date range is invalid or null, never a crash", () => {
@@ -210,4 +216,98 @@ test("CLI prints one snapshot on stdout from --state-dir", async () => {
   assert.equal(s.kind, "eva.snapshot");
   assert.equal(s.limits.maxRecords, 10);
   assert.equal(s.merged.length, 1);
+});
+
+test("events and decisions: allowlisted projection, actor classes, cutoff clamp and revision", () => {
+  const dir = tmp();
+  putEvents(
+    dir,
+    "2026-12-10",
+    JSON.stringify({ at: "2026-12-10T01:00:00Z", kind: "decision", id: "d-1", decisionKind: "stalled", key: "stall:issue-5", target: "issue-5", run: "r1" }),
+    JSON.stringify({ at: "2026-12-10T02:00:00Z", kind: "decision.answer", id: "d-1", option: "retry", by: "alice", note: "private note" }),
+    JSON.stringify({ at: "2026-12-10T03:00:00Z", kind: "permission", run: "r1", request: "p-1", decision: "approve", subject: "git status" }),
+    JSON.stringify({ at: "2026-12-10T03:05:00Z", kind: "permission", run: "r1", request: "p-2", decision: "pending", subject: "rm -rf /secret" }),
+    JSON.stringify({ at: "2026-12-10T03:10:00Z", kind: "permission.answer", run: "r1", request: "p-2", answer: "once", by: "alice", subject: "rm -rf /secret", answers: { q: "secret answer" }, resolution: "maintainer:once" }),
+    JSON.stringify({ at: "2026-12-10T04:00:00Z", kind: "stall", key: "implementer:5", issue: 5, pr: 7, reason: "merge failed: secret error" }),
+    JSON.stringify({ at: "2026-12-10T05:00:00Z", kind: "stall.cleared", key: "implementer:5", why: "retry by alice" }),
+    JSON.stringify({ at: "2026-12-10T06:00:00Z", kind: "run.retry", run: "r1", by: "alice", attempt: 2 }),
+  );
+  write(dir, "decisions/d-1.json", JSON.stringify({
+    id: "d-1", kind: "stalled", key: "stall:issue-5", target: "issue-5", ref: { issue: 5, pr: 7 }, status: "answered",
+    at: "2026-12-10T01:00:00Z", answer: { option: "retry", by: "alice", fromAgent: true, note: "supervisor note", at: "2026-12-10T02:00:00Z" },
+    question: "secret question",
+  }));
+  write(dir, "decisions/d-2.json", JSON.stringify({
+    id: "d-2", kind: "ask", key: "ask:r2", target: "issue-5", ref: { issue: 5, pr: null }, status: "answered",
+    at: "2026-12-10T02:00:00Z", answer: { option: "A", by: "alice", at: "2026-12-10T03:00:00Z" },
+  }));
+  write(dir, "decisions/d-3.json", JSON.stringify({
+    id: "d-3", kind: "stalled", key: "stall:engine", target: "issue-5", ref: { issue: 5, pr: null }, status: "answered",
+    at: "2026-12-10T02:30:00Z", answer: { option: "hold", by: "engine", at: "2026-12-10T02:40:00Z" },
+  }));
+  write(dir, "decisions/d-4.json", JSON.stringify({
+    id: "d-4", kind: "ask", key: "ask:unknown", target: "issue-5", ref: { issue: 5, pr: null }, status: "answered",
+    at: "2026-12-10T03:00:00Z", answer: { option: "A", by: null, at: "2026-12-10T03:10:00Z" },
+  }));
+  // Post-cutoff answer is clamped back to open so nothing after `until` leaks in.
+  write(dir, "decisions/d-5.json", JSON.stringify({
+    id: "d-5", kind: "ask", key: "ask:late-answer", target: "issue-5", ref: { issue: 5, pr: null }, status: "answered",
+    at: "2026-12-11T23:00:00Z", answer: { option: "A", by: "alice", at: "2026-12-12T01:00:00Z" },
+  }));
+
+  const s = snap(dir);
+  // Routine broker approve permission event is skipped; 7 intervention events remain.
+  assert.equal(s.events.length, 7);
+  assert.equal(s.decisions.length, 5);
+  assert.equal(s.coverage.decisions.files, 5);
+  assert.equal(s.coverage.decisions.records, 5);
+  assert.deepEqual(
+    s.decisions.map((d) => [d.id, d.status, d.answer?.actor ?? null]),
+    [
+      ["d-1", "answered", "agent"],
+      ["d-2", "answered", "person"],
+      ["d-3", "answered", "engine"],
+      ["d-4", "answered", "unknown"],
+      ["d-5", "open", null],
+    ],
+  );
+  // Revision changes when events or decisions change.
+  const rev1 = s.revision;
+  write(dir, "decisions/d-6.json", JSON.stringify({
+    id: "d-6", kind: "ask", key: "ask:new", target: "issue-5", ref: { issue: 5, pr: null }, status: "open", at: "2026-12-10T04:00:00Z",
+  }));
+  assert.notEqual(snap(dir).revision, rev1);
+});
+
+test("privacy: seeded note, by, subject, answers and error never appear in snapshot", () => {
+  const dir = tmp();
+  const seeds = {
+    note: "SEED-NOTE-PRIVATE-111",
+    by: "SEED-LOGIN-ALICE-222",
+    subject: "SEED-SUBJECT-CMD-333",
+    answers: "SEED-ANSWERS-TEXT-444",
+    error: "SEED-ERROR-STACK-555",
+  };
+  putEvents(
+    dir,
+    "2026-12-10",
+    JSON.stringify({ at: "2026-12-10T01:00:00Z", kind: "decision.answer", id: "d-1", option: "retry", by: seeds.by, note: seeds.note }),
+    JSON.stringify({ at: "2026-12-10T02:00:00Z", kind: "permission.answer", run: "r1", request: "p-1", answer: "answer", by: seeds.by, subject: seeds.subject, answers: { q1: seeds.answers }, resolution: "maintainer:answer" }),
+    JSON.stringify({ at: "2026-12-10T03:00:00Z", kind: "permission.timeout", run: "r1", request: "p-2", subject: seeds.subject, resolution: "waiting" }),
+    JSON.stringify({ at: "2026-12-10T04:00:00Z", kind: "stall", key: "implementer:5", issue: 5, reason: seeds.error, error: seeds.error }),
+    JSON.stringify({ at: "2026-12-10T05:00:00Z", kind: "stall.cleared", key: "implementer:5", why: `retry by ${seeds.by}`, error: seeds.error }),
+    JSON.stringify({ at: "2026-12-10T06:00:00Z", kind: "run.retry", run: "r1", by: seeds.by, error: seeds.error }),
+  );
+  write(dir, "decisions/d-1.json", JSON.stringify({
+    id: "d-1", kind: "ask", key: "ask:r1", target: "issue-5", ref: { issue: 5, pr: null }, status: "answered",
+    at: "2026-12-10T00:30:00Z",
+    question: seeds.note,
+    facts: { failure: { error: seeds.error, summary: seeds.note } },
+    answer: { option: "retry", by: seeds.by, note: seeds.note, at: "2026-12-10T01:00:00Z" },
+  }));
+
+  const text = JSON.stringify(snap(dir));
+  for (const [name, val] of Object.entries(seeds)) {
+    assert.ok(!text.includes(val), `leaked ${name}`);
+  }
 });

@@ -113,32 +113,32 @@ The current window starts at `--since` (default `30d`) and ends at the current t
 
 ## Delivery snapshot
 
-`npm run eva:snapshot` ([`scripts/eva/snapshot.mjs`](../../scripts/eva/snapshot.mjs)) reads the run records and the `merged` events of one fixed UTC window from the engine state directory. It writes one JSON document to stdout. Later Eva scripts read this document and not the engine state. The reader is offline and read-only. It makes no GitHub call. It does not migrate, lock or write the state directory. It imports no engine code.
+`npm run eva:snapshot` ([`scripts/eva/snapshot.mjs`](../../scripts/eva/snapshot.mjs)) reads run records, decision records and allowlisted events of one fixed UTC window from the engine state directory. It writes one JSON document to stdout. Later Eva scripts read this document and not the engine state. The reader is offline and read-only. It makes no GitHub call. It does not migrate, lock or write the state directory. It imports no engine code.
 
-**Format.** `{ v, kind, repo, revision, window, cutoff, limits, inputs, coverage, runs, merged }`.
+**Format.** `{ v, kind, repo, revision, window, cutoff, limits, inputs, coverage, runs, merged, events, decisions }`.
 
-- `v` is `1`. `kind` is `"eva.snapshot"`. `revision` is a hash of the window and the records. The same input gives the same revision.
+- `v` is `1`. `kind` is `"eva.snapshot"`. `revision` is a hash of the window, `runs`, `merged`, `events` and `decisions`. The same input gives the same revision.
 - `window` is `{ since, until }`. It is half open: `[since, until)`, in UTC. `cutoff` equals `until`. The command requires both. Nothing defaults to the current time.
-- `inputs` names the input versions: run records version `2` and `merged` events.
-- `runs` and `merged` are arrays. Runs are sorted by `(times.admitted, run)`. Merged events are sorted by `(at, pr, sha)`. The output is deterministic.
+- `inputs` names the input versions: run records version `2`, event kinds (`merged` plus the intervention and recovery event kinds) and decision records version `1`.
+- `runs`, `merged`, `events` and `decisions` are arrays. Runs are sorted by `(times.admitted, run)`. Merged events are sorted by `(at, pr, sha)`. Events are sorted by `(at, canonical JSON)`. Decisions are sorted by `(at, id)`. The output is deterministic.
 
 **Version rule.** A reader rejects an unknown major `v`. A new field in the same major version is compatible. A reader ignores a field it does not know.
 
-**Window.** A `merged` event is in the window when `since <= at < until`. A run is in the window when `times.admitted < until` and `times.admitted >= since - (until - since)`. The lookback of one window length lets the runs of a PR that merged in the window match it, as in the delivery metrics above. A record at or after `until` is dropped and counted in `afterCutoff`.
+**Window.** A `merged` event or an intervention event is in the window when `since <= at < until`. A run is in the window when `times.admitted < until` and `times.admitted >= since - (until - since)`. The lookback of one window length lets the runs of a PR that merged in the window match it, as in the delivery metrics above. A decision record is kept when `at < until` and either `at >= since - (until - since)`, its answer or close time is in `[since, until)`, or its status is `open`. An answer or close time at or after `until` is clamped so the decision stays `open` at the cutoff. A record with `at >= until` is dropped and counted in `afterCutoff`.
 
-**Input.** Events come from `events/<YYYY-MM-DD>.jsonl` for the UTC days of the window, and the legacy `events.1.jsonl` and `events.jsonl` files when they exist. The reader reads the legacy files in place and does not migrate them. Runs come from `runs/<YYYY-MM-DD>/*.json` and from the legacy flat `runs/*.json` and `runs/_migrating/*.json` files. Runs are deduplicated by `run`, and the record with the newer `times.updated` stays. Merged events are deduplicated by `(pr, sha)`.
+**Input.** Events come from `events/<YYYY-MM-DD>.jsonl` for the UTC days of the window, and the legacy `events.1.jsonl` and `events.jsonl` files when they exist. The reader reads the legacy files in place and does not migrate them. Runs come from `runs/<YYYY-MM-DD>/*.json` and from the legacy flat `runs/*.json` and `runs/_migrating/*.json` files. Decisions come from `decisions/*.json`. Runs are deduplicated by `run`, and the record with the newer `times.updated` stays. Merged events are deduplicated by `(pr, sha)`. Intervention events are deduplicated by their projected canonical JSON. Decisions are deduplicated by `id`.
 
 **Limits.** `limits` gives `maxBytes` (all files), `maxFileBytes` (one file) and `maxRecords` (all records). The reader checks the size of a file with a stat before it reads the file. It does not open a file that exceeds a limit. It stops taking records when `maxRecords` is reached.
 
-**Coverage.** `coverage.runs` and `coverage.events` each give `files`, `records`, `bytes` and these separate counters:
+**Coverage.** `coverage.runs`, `coverage.events` and `coverage.decisions` each give `files`, `records`, `bytes` and these separate counters:
 
 - `missing`: an absent directory or an unreadable file.
-- `invalid`: a line or record that does not parse or has no valid `run`, `pr` or time.
+- `invalid`: a line or record that does not parse or has no valid `run`, `pr`, `id` or time.
 - `truncated`: files and records not read because of a limit.
 - `afterCutoff`: records at or after the cutoff.
 - `nulled`: fields set to `null` because their value failed the pattern for the field.
 
-**Projection.** The reader keeps an allowlist of fields. A run keeps `run, role, phase, attempt, state, ref{issue,pr}, profile, provider, model, times{admitted,started,ended,reported,updated}, result{status, findings}`. `result.findings` is a count. A merged event keeps `pr, issue, sha, base, at` and the safe relative `files` (at most 200). It adds `origin`, `domain` and `size` with the value `"unknown"`. The reader drops `note`, `result.summary`, `needs`, the text of findings, `title`, `config`, `startedBy` and each absolute path, `~` path or `..` path.
+**Projection.** The reader keeps an allowlist of fields. A run keeps `run, role, phase, attempt, state, ref{issue,pr}, profile, provider, model, times{admitted,started,ended,reported,updated}, result{status, findings}`. `result.findings` is a count. A merged event keeps `pr, issue, sha, base, at` and the safe relative `files` (at most 200). It adds `origin`, `domain` and `size` with the value `"unknown"`. An event in `events` keeps `kind, at, id, key, run, issue, pr, target, decisionKind, option, resolutionClass, reasonClass` (plus allowlisted `ids` on `decision.dismissed`). Allowed event kinds are `decision`, `decision.answer`, `decision.reopened`, `decision.applied`, `decision.dismissed`, `permission` (only when `decision` is `"pending"` or `resolution` is `"broker"`), `permission.answer`, `permission.resolved`, `permission.timeout`, `stall`, `stall.cleared`, `stall.resolved` and `run.retry`. A decision keeps `id, kind, key, target, ref{issue,pr}, status, at, closedAt, answer{option, at, actor}`. `actor` is `"agent"` when `fromAgent` is `true`, `"engine"` when `by` is `"engine"`, `"person"` when `by` is another non-empty string, and `"unknown"` otherwise. The reader drops `by`, `note`, `error`, `subject`, `answers`, `question`, `result.summary`, `needs`, the text of findings, `title`, `config`, `startedBy` and each absolute path, `~` path or `..` path.
 
 ## Run budget
 
@@ -281,6 +281,34 @@ A complex function with only covered branches gives no sample. A complex functio
 **Sample.** Each gap is a delivery sample. `class` is `complex-uncovered-branch`. `detector` is `{ id: "coverage-gaps", version }`. `target` is `{ path, line, symbol }`. `symbol` is the function name, with the class name for a method. A function inside another function has the symbol `<parent symbol>:<name>`. A callback has the name of the function that receives it, for example `outer:map`. Other unnamed functions are `anonymous`. A repeated symbol gets `#2`, `#3` in source order, and the name is cut so that the symbol has at most 100 characters. The remaining order dependence is this: two functions with the same symbol under the same parent swap their suffixes when one is added before the other. `evidence` is `cc-<n>`, `branches-<total>`, `uncovered-<n>` and `threshold-<n>`. `input` is `{ kind: "eva.coverage", v: 1 }`. `domain`, `size` and `source` are `"unknown"`. The detector sorts the samples by `id`, so the same input gives the same output. The `id` holds no line number: a function that moves keeps its `id`.
 
 **Collector.** `coverageGapsCollector(options)` returns a collector for [Run budget](#run-budget). It reads every file through `ctx.read` and counts each sample with `ctx.take`, so the shared budget applies. A `maxFileBytes` or `maxRecords` limit makes the status `partial`. The run is then incomplete, and the harness writes no report that looks complete. The result is `{ samples, unknown, excluded }`.
+
+## Intervention and recovery
+
+[`scripts/eva/intervention.mjs`](../../scripts/eva/intervention.mjs) derives human-decision load and automatic-recovery measures from one delivery snapshot. It exports `measureIntervention`, `interventionCollector`, `DETECTOR_ID`, `DETECTOR_VERSION` and `DEFAULT_HORIZON_MS`. The module is pure and offline. It imports no engine code, makes no network call and writes nothing outside the Eva store. It ranks no proposals and does not change dispatch or supervisor authority.
+
+**Admitted issue.** An issue with at least one run whose `times.admitted` is in `[since, until)`. This count is the denominator for `decisions.personRequired.perAdmittedIssue`.
+
+**Distinct decision.** One entry for each `(issue, key)` pair for decision cards, and one entry for each `(run, request id)` pair for permission asks. Supersedes, reopens, retries and duplicate event lines collapse into one count. A `pr-N` target maps to its issue through `runs` or `merged`. A target that does not map to an issue is counted separately in `unattributed`.
+
+**Decision outcomes.** Decision cards and permission asks are reported as separate classes (`decisionCards` and `permissionAsks`) and in `totals`. Each attributed entry lands in one bucket:
+
+- `person`: a decision record with `answer.actor === "person"`, or a `permission.answer` with `resolutionClass === "maintainer"`. A `decision.answer` event without a decision record never counts as `person`.
+- `automatic`: a decision record with `answer.actor` equal to `"agent"` or `"engine"`, a `permission.answer` with `resolutionClass === "supervisor"`, or a broker resolution.
+- `dismissed`: a dismissed or superseded decision without an answer, or a permission resolved as `vanished`, `archived` or `covered`.
+- `open`: a decision or permission ask that stays unresolved at `cutoff`.
+- `unknownActor`: an answered decision with no record or `actor === "unknown"`, or a permission resolved in Paseo (`paseo`) or with an unknown resolution.
+
+**Failure and recovery attempt.** A failure is a `stall` episode (per stall `key`, refreshed lines deduplicated while active) or a failed or cancelled run that leads to `run.retry`. A recovery attempt is a `run.retry` or an automatic stall lift (`stall.resolved`, or `stall.cleared` with `reasonClass` equal to `"auto"`, `"quota"` or `"retry"`).
+
+**Observation horizon and recovery.** The default horizon is 24 hours (`DEFAULT_HORIZON_MS`), and the caller can pass `horizonMs`. Only failures that start in `[since, until - horizonMs)` are mature. Later failures go to `immature` and never to `unrecovered`. A mature stall recovers when `stall.cleared` or `stall.resolved` occurs within `horizonMs` and before `until`. A mature `run.retry` recovers when a later successful run of the same `(issue, role)` finishes within `horizonMs` and before `until`. Recovery duration is `recoveredAt - failureStartAt` in milliseconds.
+
+**Unknown outcomes.** A mature failure whose outcome cannot be determined stays in `unknown` and is excluded from the denominator of `recovered` and `unrecovered`. This covers a `run.retry` with no matching run record, a `run.retry` whose follow-up run has no terminal state, and a `stall` with no `key` and no `issue`.
+
+**Recurrence.** A recovered failure counts in `repeatedFailures` when another failure of the same `(issue, failureClass)` starts within `horizonMs` after `recoveredAt` and before `until`. `failureClass` is `stall:<key>` for a stall and `run:<role>` for a retried run. A stall that clears and reopens under its key counts as a repeat.
+
+**Denominators and quantiles.** Every rate is `{ count, denominator, rate }`. An empty denominator gives `rate: null`, never `0` or `NaN`. `durationMs` gives `{ count, median, p90 }`, with `null` when `count` is `0`.
+
+**Collector.** `interventionCollector({ snapshot, horizonMs })` returns a collector for [Run budget](#run-budget). It charges each processed snapshot record through `ctx.take()` and checks `ctx.signal`, so the shared budget applies.
 
 ## Quality metrics
 
