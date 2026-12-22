@@ -12,7 +12,8 @@ import { lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
 import { optionCommands, plainTiming, runs, withoutNodeProfiling, withoutWrappers } from "./rules.mjs";
-import { dotGlob, expandLoop, inDoubleQuotes, inside } from "./shell-loop.mjs";
+import { isInside } from "./paths.mjs";
+import { dotGlob, expandLoop, inDoubleQuotes } from "./shell-loop.mjs";
 
 // Commands by capability, matched on the whole command line (first words). `find` is not here: -delete and -exec make
 // it a write or an execution.
@@ -92,8 +93,8 @@ export function classify(req, ctx = {}) {
   if (req.kind === "edit") {
     if (!req.path) return null;
     const file = path.resolve(ctx.worktree || "/", req.path);
-    if (inside(file, ctx.worktree)) return { cap: "write" };
-    if (inside(file, ctx.repo)) return { cap: "primary" };
+    if (isInside(file, ctx.worktree)) return { cap: "write" };
+    if (isInside(file, ctx.repo)) return { cap: "primary" };
     return null;
   }
   if (req.kind !== "command") return null;
