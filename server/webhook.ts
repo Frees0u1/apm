@@ -8,7 +8,18 @@ import { ignore } from "../shared/ignore.mjs";
 
 // Events that can change a card, a column or a PR summary. Everything else is acknowledged and ignored.
 export const WATCHED_EVENTS = new Set<string>(WEBHOOK_EVENTS);
-const MAX_BODY = 2 * 1024 * 1024;
+export const MAX_BODY = 2 * 1024 * 1024;
+// Limits that keep a slow, large or repeated request cheap: the whole request and its headers must arrive in time, at
+// most MAX_IN_FLIGHT requests are read at once, and a signed delivery whose signature was seen inside DELIVERY_TTL_MS
+// is answered 202 and dropped (at most DELIVERY_MAX signatures are kept, oldest first out). The signature covers the
+// body, so a replayed body is caught whatever X-GitHub-Delivery says; the header itself is not signed.
+export const REQUEST_TIMEOUT_MS = 10_000;
+export const HEADERS_TIMEOUT_MS = 5_000;
+// Node checks the two timeouts only on this timer (30 s by default), so a slow request would hold its slot far longer.
+export const CHECK_INTERVAL_MS = 1_000;
+export const MAX_IN_FLIGHT = 16;
+export const DELIVERY_TTL_MS = 10 * 60_000;
+export const DELIVERY_MAX = 1000;
 // A push or PR update emits a burst of check and status deliveries within 1-2 s. Deliveries for one repository inside
 // this window become one change (one board refresh, one engine nudge); each delivery is still recorded in the status.
 export const COALESCE_MS = 750;
@@ -49,8 +60,11 @@ export type WebhookDeps = {
   setTimer?(fn: () => void, ms: number): unknown;
   clearTimer?(handle: unknown): void;
   // The HTTP server factory; tests pass a fake so no test opens a real port.
-  createServer?: (handler: (req: IncomingMessage, res: ServerResponse) => void) => Listener;
+  createServer?: (opts: ServerOptions, handler: (req: IncomingMessage, res: ServerResponse) => void) => Listener;
 };
+
+// The timeouts the listener sets on its HTTP server (node:http's own options).
+export type ServerOptions = { requestTimeout: number; headersTimeout: number; connectionsCheckingInterval: number };
 
 // The part of node:http's Server the listener uses.
 export type Listener = {
@@ -99,7 +113,7 @@ export function isSignal(event: string, payload: unknown): boolean {
 const same = (a: WebhookConfig, b: WebhookConfig) => a.enabled === b.enabled && a.host === b.host && a.port === b.port && a.path === b.path && a.secret === b.secret;
 
 export function createWebhook(deps: WebhookDeps) {
-  const createServer = deps.createServer ?? ((handler) => httpServer(handler));
+  const createServer = deps.createServer ?? ((opts, handler) => httpServer(opts, handler));
   let server: Listener | null = null;
   let running: WebhookConfig | null = null;
   let error: string | null = null;
@@ -142,6 +156,23 @@ export function createWebhook(deps: WebhookDeps) {
   // Bumped whenever the listener closes: a request that was mid-flight on an older listener must not queue a change.
   let epoch = 0;
 
+  // Requests being read now, and the signatures of recent signed deliveries (insertion order, oldest first) with when each arrived.
+  let inFlight = 0;
+  const deliveries = new Map<string, number>();
+
+  // True when this signature was already seen inside the window; otherwise records it.
+  function repeated(id: string): boolean {
+    const at = deps.now();
+    for (const [key, seen] of deliveries) {
+      if (at - seen < DELIVERY_TTL_MS) break; // insertion order is arrival order: the rest are newer
+      deliveries.delete(key);
+    }
+    if (deliveries.has(id)) return true;
+    deliveries.set(id, at);
+    while (deliveries.size > DELIVERY_MAX) deliveries.delete(deliveries.keys().next().value as string);
+    return false;
+  }
+
   async function handle(config: WebhookConfig, req: IncomingMessage, res: ServerResponse) {
     const born = epoch;
     let pathname: string;
@@ -153,14 +184,31 @@ export function createWebhook(deps: WebhookDeps) {
     }
     if (pathname !== config.path) return reply(res, 404);
     if (req.method !== "POST") return reply(res, 405);
-    const body = await readBody(req);
+    // A declared size above the limit is refused before the body is read; readBody still caps a wrong header.
+    const declared = Number(req.headers["content-length"]);
+    if (Number.isFinite(declared) && declared > MAX_BODY) return reply(res, 413, "Payload too large", { connection: "close" });
+    if (inFlight >= MAX_IN_FLIGHT) return reply(res, 503, "Busy", { connection: "close" });
+    inFlight++;
+    let body: Buffer | null;
+    try {
+      body = await readBody(req);
+    } finally {
+      inFlight--;
+    }
     if (!body) return reply(res, 413, "Payload too large", { connection: "close" });
+    await accept(config, req, res, body, born);
+  }
+
+  async function accept(config: WebhookConfig, req: IncomingMessage, res: ServerResponse, body: Buffer, born: number) {
     // The secret is the only credential: nothing is read from an unsigned delivery.
     const sig = req.headers["x-hub-signature-256"];
     if (!signatureOk(config.secret, body, typeof sig === "string" ? sig : undefined)) {
       lastRejected = deps.now();
       return reply(res, 401, "Bad signature");
     }
+    // The key is the verified signature, which covers the body: a replay with another or no X-GitHub-Delivery is caught too.
+    // Only a signed delivery records its key, so an unsigned request cannot block a real one.
+    if (repeated(sig as string)) return reply(res, 202, "Duplicate delivery");
     lastDelivery = deps.now();
     const rawEvent = req.headers["x-github-event"];
     const event = typeof rawEvent === "string" ? rawEvent : "";
@@ -249,7 +297,8 @@ export function createWebhook(deps: WebhookDeps) {
       await closeNow();
       error = null;
       if (!config.enabled) return;
-      const next = createServer((req, res) => {
+      const opts = { requestTimeout: REQUEST_TIMEOUT_MS, headersTimeout: HEADERS_TIMEOUT_MS, connectionsCheckingInterval: CHECK_INTERVAL_MS };
+      const next = createServer(opts, (req, res) => {
         void handle(config, req, res).catch((e) => {
           deps.log(`webhook: ${(e as Error).message}`);
           if (!res.headersSent) reply(res, 500);
