@@ -65,6 +65,7 @@ import * as webhook from "../workflow/lib/webhook.mjs";
 import { brokerPass, engineAlerts, readHealth, readQueue, tick as engineTick } from "../workflow/lib/engine/tick.mjs"; import { listBindings } from "../workflow/lib/engine/implementers.mjs"; import { readReview } from "../workflow/lib/engine/reviews.mjs";
 import { cancelRun, handOffRun, requeueStoppedRuns, retryRun, stopRunsForHardOff } from "../workflow/lib/engine/control.mjs";
 import { livePanelState, panelState } from "../workflow/lib/engine/panel.mjs";
+import { serve } from "../workflow/lib/engine/serve.mjs";
 import { answerPermission, formatPermissionAnswer, parseAnswersOption, resolvePermissionTarget } from "../workflow/lib/engine/permissions.mjs";
 import { readRun } from "../workflow/lib/engine/runs.mjs";import { heldReason, workCommand } from "../workflow/lib/engine/work.mjs";
 import { handbackCli } from "../workflow/lib/engine/handback-check.mjs";
@@ -127,7 +128,7 @@ const FLAGS = {
   doctor: { "--json": false, "--offline": false },
   cleanup: { "--orphans": false, "--force": false, "--json": false },
   "permissions init": { "--example": false },
-  config: { "--json": false, "--sources": false },
+  config: { "--json": false, "--sources": false, "--view": false },
   "config get": { "--json": false },
   "config explain": { "--json": false },
   "config check": { "--json": false },
@@ -193,7 +194,7 @@ const FLAGS = {
   "engine asks": { "--json": false }, "engine merge-queue": { "--json": false },
   "engine signals": { "--all": false, "--json": false },
   "engine line": { "--at": true, "--events": false, "--brief": false, "--since": true, "--issue": true, "--since-merge": true, "--json": false },
-  "engine ack": { "--by": true },
+  "engine ack": { "--by": true }, "engine serve": { "--stdio": false },
   "engine panel": { "--json": false, "--live": false }, "engine run": { "--json": false },
   "engine retry": { "--by": true },
   "engine cancel": { "--by": true },
@@ -743,21 +744,14 @@ async function main() {
         const { store, primary, root } = v2ctx();
         const json = flag("--json");
         if (sub === "schema") return emit(cmd, () => v2.configSchema());
-        if (sub === "check") {
-          const loadErrors = [];
-          try {
-            loadConfig(root);
-          } catch (e) {
-            loadErrors.push(e.message);
-          }
-          return emit(cmd, () => v2.configCheck(store, { json, primary, loadErrors }));
-        }
+        if (sub === "check") return emit(cmd, () => v2.configCheck(store, { json, primary, load: () => loadConfig(root) }));
         return emit(cmd, () => (sub === "get" ? v2.configGet : v2.configExplain)(store, argv[2], { json, primary }));
       }
       if (sub && !sub.startsWith("-")) fail(usage(cmd));
-      if (flag("--sources")) {
+      const view = flag("--view");
+      if (view || flag("--sources")) {
         const { store, primary } = v2ctx();
-        return emit(cmd, () => v2.configSources(store, { json: flag("--json"), primary }));
+        return emit(cmd, () => (view ? v2.configView(store, { primary }) : v2.configSources(store, { json: flag("--json"), primary })));
       }
       const config = loadRepoConfig();
       const { root, files, ...effective } = config;
@@ -1341,7 +1335,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | serve --stdio | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
       if (sub === "non-blocking") return console.log(runNonBlockingCli({ on: flag("--on"), off: flag("--off"), wait: option("--wait", null), by: option("--by", null), json: flag("--json"), loadCtx: ctx, stateDirOf: stateDir, primaryRootOf: primaryRoot, byLoginOf: byLogin, fail }));
       if (sub === "broker") {
         // The fast path: answer pending permission requests from local state, no GitHub call (design 7.3).
@@ -1398,6 +1392,10 @@ async function main() {
           for (const e of r.errors) console.error(`error in ${e.step}: ${e.error}`);
         }
         return process.exit(r.errors.length ? 1 : 0);
+      }
+      if (sub === "serve") {
+        if (!flag("--stdio")) fail("engine serve --stdio");
+        return serve({ input: process.stdin, output: process.stdout, root: repoRoot(), deps: { version: skills.VERSION } });
       }
       const dir = (["line", "rebuild-line", "merge-queue"].includes(sub) ? statePath : stateDir)(primaryRoot(repoRoot()));
       if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
