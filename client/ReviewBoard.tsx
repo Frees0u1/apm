@@ -447,7 +447,8 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
             <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />
           </View>
         )}
-        <View style={{ flexDirection: "row", flexWrap: "nowrap", justifyContent: "flex-end", alignItems: "center", gap: space[2] }}>
+        {boxOpen || confirming || canAct ? (
+        <View style={{ flexDirection: "row", flexWrap: "nowrap", justifyContent: "flex-end", alignItems: "center", gap: space[2], flexShrink: 1, minWidth: 0 }}>
           {boxOpen ? (
             <>
               <Btn kind="quiet" label="Cancel" a11y="Cancel revise" onPress={() => { setWriting(false); setText(""); }} />
@@ -461,7 +462,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
               onPress={() => { clearActErrors(qc, actKey); setWriting(true); }} />
           ) : null}
           {canAct && !boxOpen ? (
-            <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
+            <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending} shrink
               a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
               label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…", revise: "Sending…" }[last!.variables!.kind]
                 : confirming ? (confirm.warning ? confirm.confirmLabel
@@ -471,6 +472,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
               onPress={() => { if (confirmSha !== null) { mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); onClose(); } else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
           ) : null}
         </View>
+        ) : null}
       </View>
     </>
   );
