@@ -510,6 +510,14 @@ Paseo reports each provider account's usage windows; APM starts no provider CLI 
 - over it, the engine writes a provider `pause` runtime entry (`by: engine`, reason `quota: …`, until the latest reset of the windows over it), unless another pause of that provider stands: a maintainer's pause is never replaced or removed;
 - once every window is under it, the engine removes its own quota pause. Unknown usage never clears one.
 
+**Issues pinned to a provider that cannot take work.** An implementer issue is pinned to its provider ([Implementer binding](#implementer-binding), Pinned model). A provider cannot take work when it is not in the active profile, is paused, or is out of quota. Each cause has a way out that the maintainer can see, and the wait has a limit (rule numbers are those of the Quota bullet):
+
+- **Not in the active profile, with no `drain` entry.** The binding stalls on the next tick. The maintainer-only `implementer-handoff` decision opens at once.
+- **Paused or out of quota, but still in the profile.** The turn waits. After 2 hours, when another provider of the role has quota, the maintainer-only `quota-handoff` decision opens. A suspended run gets the run card (rule 3). A queued turn with no run gets the issue card (rule 4). No decision opens while no other provider of the role has quota.
+- **At any time.** `apm-flow engine handoff --issue <n>` or `--from <provider>`, with `[--to <provider>] [--yes]`. Without `--yes` the command lists the issues and changes nothing. With `--yes` it re-pins them. It lists no issue whose turn runs now.
+
+No way needs a profile edit. `apm-flow profile use` and `apm-flow profile drop-provider` only name the pinned issues and do not move them. The details are in the Pinned model bullet and in the Quota bullet (rules 1 to 4) of the [Implementer binding](#implementer-binding) section. `test/workflow-engine-pinned-provider-rule.test.mjs` runs the rule with one paused provider and one active provider.
+
 **Engine quota pause.** When every provider of the active profile has the engine's quota pause, the engine writes one dispatch-wide `pause` runtime entry (`by: engine`, `noNew: true`, reason `quota: every provider of the profile is quota-paused (…)`). Its `until` is the earliest end of those provider pauses. It has no `until` when one provider pause has none. The `engine-quota-pause` step does this right after the `quota` step (`syncEngineQuotaPause`). It reads only the runtime entries, so a failed usage fetch never leaves the pause in force. A provider with unknown usage or with the guard off never has an engine quota pause, so it keeps the engine unpaused.
 
 - **What stops.** No planner starts, no Backlog issue is promoted, no new work is admitted and no queued job starts. The `fill` step only enqueues jobs, as it does while GitHub is rate limited. The supervisor is quiet: `supervisorQuiet` returns the pause's `until` (null for no end).
