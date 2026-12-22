@@ -4,7 +4,7 @@ import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema, lineEventsSchema } from "./agents-line.ts";
-import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema,mergeQueueSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
+import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema,mergeQueueSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -197,6 +197,7 @@ export type SidebarSummary = z.infer<typeof sidebarSummarySchema>;
 export const sidebarSummary = defineSubscription({ name: "apm.sidebar", input: z.object({ dayStart: z.number() }), event: sidebarSummarySchema });
 export const configGet = defineRpc({ name: "apm.config.get", input: repoIn, output: configViewSchema });
 export const configExplain = defineRpc({ name: "apm.config.explain", input: repoIn.extend({ key: z.string().min(1) }), output: z.object({ key: z.string(), value: z.unknown().optional(), chain: z.array(sourceSchema).optional(), leaves: z.record(z.string(), z.array(sourceSchema)).optional() }) });
+export const notifyLog = defineRpc({ name: "apm.notify.log", input: repoIn, output: z.object({ entries: notifyLogSchema }) });
 export const runGet = defineRpc({ name: "apm.run.get", input: repoIn.extend({ run: z.string() }), output: z.object({ run: z.record(z.string(), z.unknown()), events: z.array(z.record(z.string(), z.unknown())) }) });
 // The next page of the Runs list's All filter: the first page with no `before` (50 non-pinned rows with `more` and
 // `cursor`), then older than `before` (the feed's runsCursor, then the last page's cursor). A `before` that names no

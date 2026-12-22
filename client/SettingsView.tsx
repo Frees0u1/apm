@@ -86,7 +86,7 @@ type Field = (typeof FIELDS)[number];
 
 // Settings (docs/design.md 9.1): the host's preferences, saved together. What belongs to one repository lives with it: the
 // checkout in Stats, the run configuration on the APM configuration page.
-export function SettingsView({ data, onRetry, repo, onStats }: { data: ConfigData; onRetry(): void; repo: string; onStats(): void }) {
+export function SettingsView({ data, onRetry, repo, onStats, onNotifications }: { data: ConfigData; onRetry(): void; repo: string; onStats(): void; onNotifications(): void }) {
   const { c, compact } = useUi();
   const pad = compact ? space[3] : space[6];
   // About and the Live updates flow (docs/design.md 2.4.2) replace the form while open; it stays mounted, so a draft survives. Back returns focus to the opener.
@@ -106,7 +106,7 @@ export function SettingsView({ data, onRetry, repo, onStats }: { data: ConfigDat
           <Btn kind="quiet" icon="Info" label="About" a11y="Open About" onPress={() => { remember(); setAbout(true); }} />
         </View>
       </View>
-      <View style={{ flex: 1 }}><BoardSettings data={data} onRetry={onRetry} pad={pad} showGitHub={showGitHub} onShownGitHub={() => setShowGitHub(false)} onLive={() => { remember(); setLive(true); }} /></View>
+      <View style={{ flex: 1 }}><BoardSettings data={data} onRetry={onRetry} pad={pad} repo={repo} onNotifications={onNotifications} showGitHub={showGitHub} onShownGitHub={() => setShowGitHub(false)} onLive={() => { remember(); setLive(true); }} /></View>
       </View>
     </View>
   );
@@ -114,7 +114,7 @@ export function SettingsView({ data, onRetry, repo, onStats }: { data: ConfigDat
 
 // Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
 // Save is off until something differs from what is saved; it shows Saving, then Saved, and the pane stays open.
-function BoardSettings({ data, onRetry, pad, onLive, showGitHub, onShownGitHub }: { data: ConfigData; onRetry(): void; pad: number; onLive(): void; showGitHub: boolean; onShownGitHub(): void }) {
+function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, showGitHub, onShownGitHub }: { data: ConfigData; onRetry(): void; pad: number; repo: string; onNotifications(): void; onLive(): void; showGitHub: boolean; onShownGitHub(): void }) {
   const { c } = useUi();
   // The GitHub groups' wrapper: its layout offset to scroll to and its element to focus (web), once Settings shows again.
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -213,6 +213,11 @@ function BoardSettings({ data, onRetry, pad, onLive, showGitHub, onShownGitHub }
             <SettingRow label="Notifications" inline note={data.settings.webhook.enabled ? null : <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>Needs live updates</Text>}>
               <Switch label="Notifications" value={notify} onValueChange={setNotify} />
             </SettingRow>
+            {repo ? (
+              <SettingRow label="Notification events" trailing={<Btn kind="secondary" label="Open" a11y={`Open the notifications of ${repo}`} onPress={onNotifications} />}>
+                <Text style={{ flexShrink: 1, fontSize: type.body.fontSize, color: c.foregroundMuted }}>{repo}</Text>
+              </SettingRow>
+            ) : null}
           </SettingGroup>
           <RequestSettings value={requests} onChange={setRequests} />
           <View ref={githubBox} tabIndex={-1} role="group" accessibilityLabel="GitHub settings"

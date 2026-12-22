@@ -8,7 +8,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
-  sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, grantRevoke, inbox, nonBlockingSet, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
+  sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, grantRevoke, inbox, nonBlockingSet, notifyLog, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, lineEvents, mergeQueueGet, runGet, runHandoff, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
@@ -263,7 +263,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(sidebarSummary, sidebarHandler(async () => (await readSettings()).repos, apm.watchSidebar));
   server.handle(configGet, ({ repo }) => apm.config(repo));
   server.handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
-  server.handle(runGet, ({ repo, run }) => apm.run(repo, run));
+  server.handle(notifyLog, ({ repo }) => apm.notifyLog(repo));
+  server.handle(runGet,({ repo, run }) => apm.run(repo, run));
   server.handle(runsPage, ({ repo, before }) => apm.runsPage(repo, before));
   server.handle(attentionPage, ({ repo, before, limit }) => apm.attentionPage(repo, before, limit));
   server.handle(mergeQueueGet, ({ repo }) => apm.mergeQueue(repo));
