@@ -156,3 +156,27 @@ test("repoSnapshot reads fresh snapshot.json and rejects stale ones", () => {
   assert.ok(repoSnapshot("acme/widgets", 15 * 60_000, base, now));
   assert.equal(repoSnapshot("acme/widgets", 60_000, base, now), null);
 });
+
+test("repoSnapshot keeps the parsed snapshot until the file changes or goes", () => {
+  const base = tmp();
+  const dir = path.join(base, "acme-widgets");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "snapshot.json");
+  const now = Date.parse("2026-12-08T00:10:00Z");
+  const put = (issues, sec) => {
+    fs.writeFileSync(file, JSON.stringify({ v: 1, repo: "acme/widgets", at: "2026-12-08T00:05:00Z", issues, prs: [] }));
+    fs.utimesSync(file, sec, sec);
+  };
+  put([], 1_700_000_000);
+  const first = repoSnapshot("acme/widgets", 15 * 60_000, base, now);
+  assert.ok(first);
+  assert.equal(repoSnapshot("acme/widgets", 15 * 60_000, base, now), first);
+  // The age check runs on every call, also for a cached document.
+  assert.equal(repoSnapshot("acme/widgets", 60_000, base, now), null);
+  put([{ number: 1 }], 1_700_000_100);
+  assert.equal(repoSnapshot("acme/widgets", 15 * 60_000, base, now).issues.length, 1);
+  fs.rmSync(file);
+  assert.equal(repoSnapshot("acme/widgets", 15 * 60_000, base, now), null);
+  put([], 1_700_000_100);
+  assert.deepEqual(repoSnapshot("acme/widgets", 15 * 60_000, base, now).issues, []);
+});

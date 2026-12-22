@@ -298,6 +298,44 @@ test("engineRecordsOf reads the implementer bindings, reviewer records and stall
 });
 
 
+test("engineRecordsOf keeps parsed bindings, reviews and top-level files until they change or go", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-records-warm-"));
+  try {
+    const dir = path.join(base, "acme-widgets");
+    fs.mkdirSync(path.join(dir, "implementers"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "reviews"));
+    const put = (rel: string, v: unknown, sec = 1_700_000_000) => {
+      const f = path.join(dir, rel);
+      fs.writeFileSync(f, JSON.stringify(v));
+      fs.utimesSync(f, sec, sec);
+    };
+    put("implementers/12.json", { v: 1, issue: 12, handovers: 1 });
+    put("reviews/pr-30.json", { v: 1, pr: 30, planned: 1, slots: [] });
+    put("stalls.json", { v: 1, stalls: [{ key: "k", issue: 12, reason: "r" }] });
+    put("merge-queue.json", { prs: [] });
+    put("queue.json", []);
+    const a = engineRecordsOf("acme/widgets", base);
+    const b = engineRecordsOf("acme/widgets", base);
+    assert.equal(b.bindings.get(12), a.bindings.get(12));
+    assert.equal(b.reviews.get(30), a.reviews.get(30));
+    assert.equal(b.stalls, a.stalls);
+    assert.equal(b.mergeQueue, a.mergeQueue);
+    // A changed file (new size and time) is read again.
+    put("reviews/pr-30.json", { v: 1, pr: 30, planned: 2, slots: [] }, 1_700_000_100);
+    put("implementers/12.json", { v: 1, issue: 12, handovers: 5 }, 1_700_000_100);
+    const c = engineRecordsOf("acme/widgets", base);
+    assert.equal((c.reviews.get(30) as { planned?: number }).planned, 2);
+    assert.equal((c.bindings.get(12) as { handovers?: number }).handovers, 5);
+    // A removed file is gone; a new file of the same name is read whatever its size and time.
+    fs.rmSync(path.join(dir, "reviews", "pr-30.json"));
+    assert.equal(engineRecordsOf("acme/widgets", base).reviews.size, 0);
+    put("reviews/pr-30.json", { v: 1, pr: 30, planned: 9, slots: [] }, 1_700_000_100);
+    assert.equal((engineRecordsOf("acme/widgets", base).reviews.get(30) as { planned?: number }).planned, 9);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("run records are parsed again only when their file changed; added, changed and removed records show in the next read", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-records-cache-"));
   try {
