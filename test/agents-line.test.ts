@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalMark, holdsForYou, markTop, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type ShipItem, type Stamp } from "../client/agents-line.ts";
+import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
 import { shipBrief } from "../client/task-brief.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
@@ -483,13 +483,51 @@ test("the raised hand shows only while the crate waits at Approval", () => {
   assert.equal(holdsForYou({ ...crate(219, "merge", 0, [], [], true), merge: { pr: 241, head: "h", since: 0 } }), false);
 });
 
-test("the Approval and Merge marks end above the crate that stands in the same row", () => {
+test("the marks and labels of one lane never overlap and stay inside the lane, phone and wide", () => {
+  const draws: LaneDraw[] = [];
+  const base: LaneDraw = { station: "plan", stamps: [], skip: false, approval: null, hold: false, merging: false, rework: false, robots: 0, more: false, visits: 1, paused: false };
+  for (const station of [...STATIONS, "shipped"] as const) {
+    // Every station before it keeps a stamp (the second visit shows ×2), and the busiest case of each mark stands at once.
+    const before = STATIONS.slice(0, Math.max(0, STATIONS.indexOf(station as Station))).filter((s) => s !== "approval").map((s) => ({ station: s, visits: 2 }));
+    // Three agents draw three robots; from four agents, two robots and a +N chip (`visibleAgents`).
+    for (const robots of [0, 1, 2, 3]) {
+      for (const more of robots === 3 ? [false] : [false, true]) {
+        for (const under of [false, true]) {
+          // A skipped review has no review stamp, and the hold tag shows only without an Approval mark.
+          draws.push({ ...base, station, stamps: before.filter((s) => s.station !== "review"), skip: true, approval: { under }, merging: true, rework: true, robots, more, visits: 2, paused: true });
+          draws.push({ ...base, station, stamps: before, hold: true, merging: true, rework: under, robots, more, visits: 2, paused: true });
+          draws.push({ ...base, station, stamps: STATIONS.filter((s) => s !== "approval").map((s) => ({ station: s, visits: 1 })), approval: { under }, rework: !more, robots, more, visits: 1, paused: false });
+        }
+      }
+    }
+  }
+  const overlap = (a: LaneBox, b: LaneBox) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  // A chip and the hourglass sit on the crate's edge by design.
+  const edge = new Set(["chip-more", "chip-visits", "hourglass"]);
+  const touch = new Set([...edge, "crate"]);
   for (const compact of [true, false]) {
-    const g = lineGeometry(compact, 390);
-    const ring = compact ? 18 : 24;
-    const under = compact ? 10 : 11;
-    const gap = compact ? 1 : 2;
-    for (const s of ["approval", "merge"] as const) assert.ok(markTop(g, s) + ring + gap + under <= crateTop(g, s), `${s} ${compact ? "phone" : "wide"}`);
+    for (const idle of [false, true]) {
+      // 380 and 460 give the narrowest phone lane (80 px).
+      for (const width of compact ? [390, 360, 380, 460] : [1280]) {
+        const g = lineGeometry(compact, width, idle);
+        const seam = bandTop(g, STATIONS.length);
+        const name = `${compact ? "phone" : "wide"}${idle ? " idle" : ""} ${width}`;
+        for (const d of draws) {
+          const boxes = laneBoxes(g, d);
+          const what = `${name} at ${d.station} robots ${d.robots}`;
+          for (const b of boxes) {
+            assert.ok(b.x >= 0 && b.x + b.w <= g.laneW, `${what}: ${b.item} inside the lane width`);
+            assert.ok(b.y >= g.headH && b.y + b.h <= seam, `${what}: ${b.item} inside the tracks`);
+          }
+          boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => {
+            if ((edge.has(a.item) && b.item === "crate") || (edge.has(b.item) && a.item === "crate")) return;
+            assert.ok(!overlap(a, b), `${what}: ${a.item} meets ${b.item}`);
+            // Stamps, marks and labels keep 1 px between them and from the robots (a chip, the hourglass and the crate touch by design).
+            if (!touch.has(a.item) && !touch.has(b.item)) assert.ok(!overlap({ ...a, x: a.x - 1, y: a.y - 1, w: a.w + 2, h: a.h + 2 }, b), `${what}: ${a.item} is less than 1 px from ${b.item}`);
+          }));
+        }
+      }
+    }
   }
 });
 
