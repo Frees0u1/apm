@@ -122,6 +122,10 @@ To clean up, delete `.apm/eva/history/`, or delete the two files of one source (
 
 If the two SHAs differ, or the file is missing, the detector reports the functions as `unknown` and proposes no gap. [Coverage gaps](../workflow/spec/report.md#coverage-gaps) gives the thresholds, the target roots, the exclusions and the evidence IDs. `test/eva-coverage-gaps.test.mjs` tests the module.
 
+### Review outcome samples
+
+`scripts/eva/review-outcomes.mjs` turns the reviewer and verifier runs of a delivery snapshot into samples. It exports `extractReviewOutcomes`, `reviewOutcomesCollector` and `commitReviewOutcomes`. It is a library and has no command. It reads only the snapshot, so no finding text or path reaches a sample. Each sample keeps the issue, the revision, the role, the outcome class and the evidence IDs. It tells reviewer findings, verifier failures and missing reports apart, and counts runs that it cannot classify. [Review outcome samples](../workflow/spec/report.md#review-outcome-samples) gives the classes, the dedupe rule and the counts. `test/eva-review-outcomes.test.mjs` tests the module.
+
 ### Intervention and recovery
 
 `scripts/eva/intervention.mjs` measures human-decision load and automatic recovery from one delivery snapshot. It exports `measureIntervention`, `interventionCollector`, `DETECTOR_ID`, `DETECTOR_VERSION` and `DEFAULT_HORIZON_MS`. It is a library and has no command. It runs offline under `runCollectors` with a shared budget, imports no engine code and writes nothing outside the Eva store. [Intervention and recovery](../workflow/spec/report.md#intervention-and-recovery) defines admitted issues, distinct decisions, outcome buckets, observation horizon, recovery duration and recurrence. `test/eva-intervention.test.mjs` tests the module.

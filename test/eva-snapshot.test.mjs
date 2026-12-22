@@ -177,6 +177,19 @@ test("no free text and no unsafe path leaves the snapshot", () => {
   assert.ok(s.coverage.runs.nulled >= 1);
 });
 
+test("result.head is kept when it is a SHA and nulled and counted otherwise", () => {
+  const dir = tmp();
+  const head = "a".repeat(40);
+  putRun(dir, run("good", "2026-12-10T01:00:00Z", { result: { status: "pass", findings: 0, head } }));
+  putRun(dir, run("bad", "2026-12-10T02:00:00Z", { result: { status: "pass", findings: 0, head: "/Users/alice/x" } }));
+  putRun(dir, run("none", "2026-12-10T03:00:00Z", { result: { status: "pass", findings: 0 } }));
+  const s = snap(dir);
+  assert.equal(s.v, 1);
+  assert.deepEqual(s.runs.map((r) => r.result.head), [head, null, null]);
+  assert.equal(s.coverage.runs.nulled, 1);
+  assert.ok(!JSON.stringify(s).includes("alice"));
+});
+
 test("read-only: legacy event and flat run files are left untouched, no module of the engine is imported", () => {
   const dir = tmp();
   write(dir, "events.jsonl", `${merged(1, "2026-12-10T01:00:00Z")}\n`);

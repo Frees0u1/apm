@@ -106,7 +106,7 @@ function projectRun(rec, cov) {
         reported: time(cov, t.reported),
         updated: time(cov, t.updated),
       },
-      result: { status: field(cov, rec.result?.status, ID), findings },
+      result: { status: field(cov, rec.result?.status, ID), findings, head: field(cov, rec.result?.head, SHA) },
     },
   };
 }
