@@ -3,26 +3,31 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Text, View } from "react-native";
+import { useRef } from "react";
+import { Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { docsList, docsRead } from "../shared/contracts";
-import { groupDocs } from "./docs-groups";
+import { docsCurrent, groupDocs } from "./docs-groups";
 import { Banner, Btn, Empty, MONO, msg, Press, Skeleton, useUi } from "./kit";
 import { radius, space, type } from "./tokens";
 
 const DOCS_KEY = ["apm", "docs"];
 
 // The repository comes from the Board title (docs/design.md 2.1): this view has no picker of its own.
-export function DocsView({ repo }: { repo: string }) {
+// The open file lives in Screen, so a tab switch keeps it.
+export function DocsView({ repo, open, onOpen }: { repo: string; open: string | null; onOpen(path: string | null): void }) {
   const { c, compact } = useUi();
   const list = useRpc(docsList);
   const read = useRpc(docsRead);
-  const [picked, setPicked] = useState<string | null>(null);
+  // The phone list's scroll offset, kept while the view stays mounted. `restore` is set when the list is left and cleared once the offset is back.
+  const listY = useRef(0);
+  const restore = useRef(false);
+  const listRef = useRef<NativeScrollView | null>(null);
   const files = useQuery({ queryKey: [...DOCS_KEY, "list", repo], queryFn: () => list({ repo }) });
   const data = files.data;
   const paths = data?.status === "ok" ? data.files : [];
   // A file that is no longer tracked (the list changed) is not read again. A wide screen opens the first file; a phone shows the list first.
-  const current = picked !== null && paths.includes(picked) ? picked : compact ? null : (groupDocs(paths)[0]?.files[0]?.path ?? null);
+  const current = docsCurrent(paths, open, compact);
+  const pick = (path: string | null) => { restore.current = path === null; onOpen(path); };
   const doc = useQuery({ queryKey: [...DOCS_KEY, "read", repo, current], queryFn: () => read({ repo, path: current! }), enabled: current !== null });
 
   if (files.error && !data) return <Pad><Banner text={`Couldn't list the docs: ${msg(files.error)}`} onRetry={() => void files.refetch()} /></Pad>;
@@ -32,33 +37,41 @@ export function DocsView({ repo }: { repo: string }) {
   }
   if (!paths.length) return <Pad><Empty title="No Markdown files" text={`${repo} has no tracked .md file in its checkout on this host.`} /></Pad>;
 
-  const listing = <FileList paths={paths} current={current} onPick={setPicked} />;
+  const listing = <FileList paths={paths} current={current} onPick={pick} />;
   const reader = current === null ? null : (
     <Reader path={current} loading={doc.isLoading} error={doc.error ? msg(doc.error) : null} text={doc.data?.path === current ? doc.data.text : null} onRetry={() => void doc.refetch()} />
   );
   // On a phone the list and the file take the screen in turn; Files returns to the list.
+  // The list and the file have their own ScrollViews, so the offset of one never carries into the other; the file's is keyed by path and opens at its top.
   if (compact) {
     return current ? (
-      <Pad>
-        <View style={{ alignItems: "flex-start" }}><Btn kind="quiet" icon="ChevronLeft" label="Files" a11y="Back to the file list" onPress={() => setPicked(null)} /></View>
+      <Pad key={current}>
+        <View style={{ alignItems: "flex-start" }}><Btn kind="quiet" icon="ChevronLeft" label="Files" a11y="Back to the file list" onPress={() => pick(null)} /></View>
         {reader}
       </Pad>
-    ) : <Pad>{listing}</Pad>;
+    ) : (
+      <Pad key="list" scroller={listRef}
+        onScroll={(y) => { if (!restore.current) listY.current = y; }}
+        onSize={() => { if (restore.current) { restore.current = false; listRef.current?.scrollTo({ y: listY.current, animated: false }); } }}>
+        {listing}
+      </Pad>
+    );
   }
   return (
     <View style={{ flex: 1, flexDirection: "row", borderTopWidth: 1, borderColor: c.border }}>
       <ScrollView style={{ width: 280, flexGrow: 0, flexShrink: 0, borderRightWidth: 1, borderColor: c.border }} contentContainerStyle={{ padding: space[3] }}>{listing}</ScrollView>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: space[6] }}>
+      <ScrollView key={current ?? "none"} style={{ flex: 1 }} contentContainerStyle={{ padding: space[6] }}>
         <View style={{ width: "100%", maxWidth: 760, alignSelf: "center" }}>{reader}</View>
       </ScrollView>
     </View>
   );
 }
 
-function Pad({ children }: { children: React.ReactNode }) {
+function Pad({ children, scroller, onScroll, onSize }: { children: React.ReactNode; scroller?: React.RefObject<NativeScrollView | null>; onScroll?(y: number): void; onSize?(): void }) {
   const { compact } = useUi();
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: compact ? space[3] : space[4], paddingHorizontal: compact ? space[3] : space[6], paddingBottom: space[6], gap: space[3] }}>
+    <ScrollView ref={scroller} onScroll={onScroll ? (e) => onScroll(e.nativeEvent.contentOffset.y) : undefined} scrollEventThrottle={16} onContentSizeChange={onSize}
+      style={{ flex: 1 }} contentContainerStyle={{ paddingTop: compact ? space[3] : space[4], paddingHorizontal: compact ? space[3] : space[6], paddingBottom: space[6], gap: space[3] }}>
       <View style={{ width: "100%", maxWidth: 960, alignSelf: "center", gap: space[3] }}>{children}</View>
     </ScrollView>
   );

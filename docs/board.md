@@ -281,7 +281,9 @@ The Stats view shows the checkout in use and how it was found: a path you set, t
 
 ### Docs
 
-The **Docs** tab, last in the tab bar, lets you read the repository's Markdown files in the board. It lists the `.md` files that Git tracks in the checkout, grouped by folder: the repository root, then `docs/`, then `workflow/spec/`, then each other folder. On a wide screen the list sits beside the file. The first file opens at once. On a phone the list fills the screen. Press a file to read it, and press **Files** to return to the list.
+The **Docs** tab, last in the tab bar, lets you read the repository's Markdown files in the board. It lists the `.md` files that Git tracks in the checkout, grouped by folder: the repository root, then `docs/`, then `workflow/spec/`, then each other folder. On a wide screen the list sits beside the file. The first file opens at once. On a phone the list fills the screen. Press a file to read it, and press **Files** to return to the list. The list keeps its scroll position, and each file opens at its top.
+
+The Docs tab keeps the open file when you switch to another tab and back. A switch to another repository clears it. A file that Git no longer tracks does not open again.
 
 The file shows with the same `Markdown` component as the other views, in the light and dark themes. The view is read only. Relative links and relative images stay inert.
 

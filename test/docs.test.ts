@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import { groupDocs } from "../client/docs-groups.ts";
+import { docsCurrent, groupDocs } from "../client/docs-groups.ts";
 import { createDocs, DOCS_MAX_BYTES, type DocsDeps, type DocsFile } from "../server/docs.ts";
 
 const CHECKOUT = "/work/widgets";
@@ -173,4 +173,15 @@ test("the file list groups by folder: root, docs, workflow/spec, then the others
   assert.deepEqual(groups.map((g) => g.title), ["Repository root", "docs/", "workflow/spec/", "a/b/", "z/"]);
   assert.deepEqual(groups[0]!.files.map((f) => f.name), ["CONTRIBUTING.md", "README.md"]);
   assert.deepEqual(groups[1]!.files, [{ path: "docs/board.md", name: "board.md" }, { path: "docs/design.md", name: "design.md" }]);
+});
+
+test("the open file is kept while it is tracked; an untracked one gives the list on a phone and the first file on a wide screen", () => {
+  const paths = ["docs/b.md", "README.md"];
+  assert.equal(docsCurrent(paths, "docs/b.md", true), "docs/b.md");
+  assert.equal(docsCurrent(paths, "docs/b.md", false), "docs/b.md");
+  assert.equal(docsCurrent(paths, "gone.md", true), null);
+  assert.equal(docsCurrent(paths, "gone.md", false), "README.md");
+  assert.equal(docsCurrent(paths, null, true), null);
+  assert.equal(docsCurrent(paths, null, false), "README.md");
+  assert.equal(docsCurrent([], null, false), null);
 });

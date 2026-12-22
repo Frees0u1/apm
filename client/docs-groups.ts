@@ -4,6 +4,12 @@ export type DocsGroup = { dir: string; title: string; files: { path: string; nam
 
 const FIRST = ["", "docs", "workflow/spec"];
 
+// The open file: a path that is still tracked is kept. An untracked path gives none on a phone (it shows the list), and the first file on a wide screen.
+export function docsCurrent(paths: readonly string[], open: string | null, compact: boolean): string | null {
+  if (open !== null && paths.includes(open)) return open;
+  return compact ? null : (groupDocs(paths)[0]?.files[0]?.path ?? null);
+}
+
 export function groupDocs(paths: readonly string[]): DocsGroup[] {
   const byDir = new Map<string, DocsGroup["files"]>();
   for (const path of [...paths].sort()) {
