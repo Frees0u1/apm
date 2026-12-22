@@ -41,6 +41,8 @@ const FACTORY_C: C = {
   accent: F.hazard, accentForeground: F.floor, statusSuccess: F.ok, statusWarning: F.warn, statusDanger: F.danger,
 };
 const toneColor = (t: Tone) => (t === "ok" ? F.ok : t === "warn" ? F.warn : t === "danger" ? F.danger : F.steel);
+// The color of a word in a tone: the muted tone is text, so it takes the muted text color (steel is for lamps and lines).
+const toneText = (t: Tone) => (t === "muted" ? F.muted : toneColor(t));
 const useNativeDriver = Platform.OS !== "web";
 const NOOP = () => {};
 const SLAT = 10; // px between two slats of a belt
@@ -226,7 +228,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
           <Lamp color={toneColor(tone)} size={10} glow={tone !== "muted"} />
           <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>ENGINE</Text>
-          <Text style={{ fontSize: type.body.fontSize, fontWeight: "700", color: toneColor(tone) }}>{word}</Text>
+          <Text style={{ fontSize: type.body.fontSize, fontWeight: "700", color: toneText(tone) }}>{word}</Text>
         </View>
         {facts ? <Text numberOfLines={compact ? 2 : 1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: F.muted, fontFamily: MONO }}>{facts}</Text> : null}
       </View>
@@ -345,7 +347,7 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
             </View>
             {loading ? <View style={{ width: "80%" }}><Skeleton h={8} r={2} /></View>
               : short ? null
-              : <Text numberOfLines={g.compact ? 1 : 2} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: "600", color: tone === "muted" ? F.muted : toneColor(tone) }}>{st?.word ?? "—"}</Text>}
+              : <Text numberOfLines={g.compact ? 1 : 2} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: "600", color: toneText(tone) }}>{st?.word ?? "—"}</Text>}
             {st?.slots && !loading ? <Text style={{ fontSize: 10, color: F.muted, fontFamily: MONO }}>{st.slots}</Text> : null}
             {g.compact ? null : <View style={{ position: "absolute", left: space[2], bottom: 6 }}><Icon name="ChevronsDown" size={11} color={F.roller} /></View>}
           </View>
@@ -441,7 +443,7 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
         {g.compact ? null : <Text numberOfLines={1} style={{ fontSize: 10, lineHeight: 13, color: F.muted }}>{c.title}</Text>}
         {c.idle ? (
           <View {...{ title: idleText(c) ?? undefined }} style={{ marginTop: 2 }}>
-            <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, fontWeight: "800", color: toneColor(c.idle.tone) }}>{c.idle.status}</Text>
+            <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, fontWeight: "800", color: toneText(c.idle.tone) }}>{c.idle.status}</Text>
             {c.idle.reason ? <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, color: F.muted }}>{c.idle.reason}</Text> : null}
           </View>
         ) : null}
@@ -726,7 +728,7 @@ function Robot({ agent: a, size: s, icon }: { agent: CardAgent; size: number; ic
       </View>
       <View style={{ width: s, height: headH }}>
         {[-3, s - 2].map((left) => <View key={left} style={{ position: "absolute", left, top: headH * 0.35, width: 5, height: 5, borderRadius: 2.5, backgroundColor: F.steel, borderWidth: 1, borderColor: F.belt }} />)}
-        <View style={{ width: s, height: headH, backgroundColor: fill, borderWidth: 1, borderColor: "rgba(0,0,0,0.35)", alignItems: "center", justifyContent: "center", ...providerRadius(a.provider, headH) }}>
+        <View style={{ width: s, height: headH, backgroundColor: fill, borderWidth: 1, borderColor: F.robotEdge, alignItems: "center", justifyContent: "center", ...providerRadius(a.provider, headH) }}>
           <View style={{ width: visorW, height: visorH, borderRadius: visorH * 0.35, backgroundColor: F.visor, alignItems: "center", overflow: "hidden" }}>
             <View style={{ width: visorH, height: visorH }}>{vendorIcon(a.provider, true)
               ? <View style={{ width: visorH, height: visorH, alignItems: "center", justifyContent: "center" }}><VendorMark vendor={a.provider} size={Math.round(visorH * 0.72)} dark /></View>
@@ -735,8 +737,8 @@ function Robot({ agent: a, size: s, icon }: { agent: CardAgent; size: number; ic
         </View>
       </View>
       <View style={{ width: Math.round(0.3 * s), height: 2, backgroundColor: F.steel }} />
-      <View style={{ width: Math.round(0.64 * s), height: bodyH, borderRadius: 3, backgroundColor: fill, borderWidth: 1, borderColor: "rgba(0,0,0,0.35)", alignItems: "center", justifyContent: "center" }}>
-        <Icon name={icon ?? ROLE_ICON[a.role]} size={Math.max(8,Math.round(0.32 * s))} color="#fff" />
+      <View style={{ width: Math.round(0.64 * s), height: bodyH, borderRadius: 3, backgroundColor: fill, borderWidth: 1, borderColor: F.robotEdge, alignItems: "center", justifyContent: "center" }}>
+        <Icon name={icon ?? ROLE_ICON[a.role]} size={Math.max(8,Math.round(0.32 * s))} color={F.robotInk} />
       </View>
     </View>
   );

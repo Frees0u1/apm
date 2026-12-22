@@ -1,4 +1,4 @@
-// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,replay --themes light,dark --sizes wide,phone --ref origin/main --motion reduce --frames press,view,sheet,move,count,settings --to Stats --from "For you"]
+// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,replay --themes light,dark --sizes wide,phone --ref origin/main --motion reduce --frames press,view,sheet,move,count,settings,agents --to Stats --from "For you"]
 // Renders client/ (the real ApmScreen on react-native-web, fixture data, no Paseo) in the installed Chrome and writes one
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
@@ -8,7 +8,8 @@
 // --frames press,view,sheet,move,count records one interaction as a numbered frame sequence instead of one picture per view:
 // <name>-<size>-<theme>-<NN>.png every ~40 ms, with frames.json (the time of each frame in ms from the start of the action). press holds
 // a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default For you), settings opens the gear pane, sheet opens and closes New request, move moves a card to another state
-// through the Move sheet, count answers a decision so the Reviews count changes. The sheet frames show the screenshot stand-in, not
+// through the Move sheet, count answers a decision so the Reviews count changes, agents replays the Agents tab to the failed verdict
+// of PR 230 and presses Next event (agents-<size>-NN.png: the line has one theme, so the name has none). The sheet frames show the screenshot stand-in, not
 // the Paseo host sheet.
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
@@ -52,7 +53,7 @@ const LABEL = { tasks: "Tasks", reviews: "For you", apm: "APM", stats: "Stats", 
 // review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
 // -revise: the Revise message box with a message typed.
 const FRAMES = list(args.frames, "");
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "count", "settings"];
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "count", "settings", "agents"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const badFrames = FRAMES.filter((n) => !FRAME_NAMES.includes(n));
 if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; use ${FRAME_NAMES.join(",")}.`); process.exit(1); }
@@ -93,7 +94,7 @@ const bundle = (entry, outfile) => build({
 const html = (name, script) => fs.writeFileSync(path.join(tmp, name), `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script src="${script}"></script>`);
 await bundle("harness.tsx", "app.js");
 html("index.html", "app.js");
-if (agentStates.length) {
+if (agentStates.length || FRAMES.includes("agents")) {
   await bundle("agents-harness.tsx", "agents.js");
   html("agents.html", "agents.js");
 }
@@ -104,13 +105,14 @@ const failures = [];
 // One interaction as numbered frames. Each step is [action, number of frames to take after it]; the clock starts at the first action.
 async function recordFrames(browser, name, size, theme) {
   const s = sizes[size];
+  const line = name === "agents"; // the Agents tab page: one theme of its own, so its files carry no theme
   const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
   page.on("pageerror", (e) => failures.push(e.stack || String(e)));
-  await page.goto(`file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}`);
+  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=replay${s.compact ? "&compact=1" : ""}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}`);
   await page.waitForTimeout(1200);
   const click = (n) => page.getByRole("button", { name: n }).first().click({ timeout: 3000 });
   const tab = (n) => page.getByText(n, { exact: true }).first().click({ timeout: 3000 });
-  const base = path.join(out, `${name}${name === "view" ? "-" + (args.to ?? "Stats").toLowerCase() : ""}-${size}-${theme}${reduce ? "-reduce" : ""}`);
+  const base = path.join(out, `${name}${name === "view" ? "-" + (args.to ?? "Stats").toLowerCase() : ""}-${size}${line ? "" : `-${theme}`}${reduce ? "-reduce" : ""}`);
   const times = [];
   let t0 = 0, i = 0;
   const shoot = async (count) => {
@@ -146,6 +148,11 @@ async function recordFrames(browser, name, size, theme) {
     await shoot(1); // the card footer
     await click(/^Move #\d+/); await page.waitForTimeout(700);
     await shoot(1); // the open sheet with its action rows
+  } else if (name === "agents") {
+    // Replay at the failed verdict of PR 230, then Next event: a crate moves to its next station and its stamp lands.
+    await page.getByRole("button", { name: /verifier failed PR 230/ }).first().click({ timeout: 3000 });
+    await page.waitForTimeout(1200);
+    await shoot(1); await click("Next event"); await shoot(30);
   } else if (name === "count" && s.compact) {
     throw new Error("count is wide only: the phone layout has no Answer button in the fixture inbox");
   } else if (name === "count") {
@@ -157,7 +164,7 @@ async function recordFrames(browser, name, size, theme) {
 }
 try {
   if (FRAMES.length) {
-    for (const name of FRAMES) for (const size of wanted) for (const theme of themes) await recordFrames(browser, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${e.message.split("\n")[0]}`); });
+    for (const name of FRAMES) for (const size of wanted) for (const theme of name === "agents" ? themes.slice(0, 1) : themes) await recordFrames(browser, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${e.message.split("\n")[0]}`); });
   } else for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
@@ -272,7 +279,7 @@ try {
     await page.close();
   }
   // One theme: the line draws its own, so --themes does not apply.
-  for (const state of agentStates) for (const size of wanted) {
+  for (const state of FRAMES.length ? [] : agentStates) for (const size of wanted) {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1 });
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
