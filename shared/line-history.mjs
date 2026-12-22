@@ -228,8 +228,27 @@ const APPROVAL_TEXT = {
   "supervisor:approved": "supervisor approved",
   "supervisor:rejected": "supervisor rejected",
 };
-function approvalLineEvent(e, issueOfPr) {
-  const actor = e.role === "supervisor" ? "supervisor" : "human";
+// The actor of an approval event (docs/design.md 10.3): `supervisor` when a `supervisor.approve` matches the approved
+// decision's PR and head, else the event's `role`. Where both records carry a review id, only the id decides (the
+// `supervisor.approve` writer stores `id: review:<reviewId>`). Else the same login and a `supervisor.approve` at or before
+// the approval event's observation time decide. `supervisorApproves` holds the supervisor.approve events the caller may read.
+const reviewIdOfEvent = (e) => (typeof e.id === "string" && e.id.startsWith("review:") ? e.id : e.reviewId ? `review:${e.reviewId}` : null);
+function approvalActor(e, supervisorApproves) {
+  if (e.decision === "approved" && e.role !== "supervisor") {
+    const id = reviewIdOfEvent(e);
+    const by = String(e.by ?? "").toLowerCase();
+    const matched = supervisorApproves.some((s) => {
+      if (s.pr !== e.pr || s.head !== e.head) return false;
+      const sid = reviewIdOfEvent(s);
+      if (id && sid) return id === sid;
+      return by !== "" && String(s.by ?? "").toLowerCase() === by && ms(s.at) <= ms(e.at);
+    });
+    if (matched) return "supervisor";
+  }
+  return e.role === "supervisor" ? "supervisor" : "human";
+}
+function approvalLineEvent(e, issueOfPr, supervisorApproves) {
+  const actor = approvalActor(e, supervisorApproves);
   const word = e.decision === "rejected" ? "rejected" : "approved";
   return {
     kind: "approval",
@@ -267,6 +286,7 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
   const source = sourceOf(state);
   const log = source.events({});
   const { facts, issueOfPr } = foldRuns(source, log);
+  const supervisorApproves = log.filter((e) => e.kind === "supervisor.approve");
   const out = [];
   const add = (at, kind, f = {}) => out.push({ at: iso(at), kind, issue: f.issue ?? null, pr: f.pr ?? null, role: f.role ?? null, station: f.station ?? null, run: f.run ?? null, outcome: f.outcome ?? null, provider: f.provider ?? null, text: f.text });
   const seen = new Set();
@@ -319,7 +339,7 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
       const s = supervisorEvent(e, issueOfPr);
       add(at, s.kind, s);
     } else if (e.kind === "approval") {
-      const s = approvalLineEvent(e, issueOfPr);
+      const s = approvalLineEvent(e, issueOfPr, supervisorApproves);
       out.push({ at: iso(at), kind: s.kind, issue: s.issue, pr: s.pr, role: e.role ?? null, station: null, run: null, outcome: s.outcome, provider: null, text: s.text, approval: s.approval });
     } else if (e.type === "runtime.remove" && e.kind === "hold") {
       const h = holds.get(e.id);
@@ -386,6 +406,7 @@ export function lineBrief(state, { issue } = {}) {
   const log = source.events({});
   const { facts, issueOfPr } = foldRuns(source, log);
   const skips = skipOf(log, source.reviewOf);
+  const supervisorApproves = log.filter((e) => e.kind === "supervisor.approve");
   const issueOf = (e) => e.issue ?? issueOfPr.get(e.pr ?? e.ref?.pr) ?? null;
   const mine = facts.filter((f) => f.issue === issue && f.run.role !== "setup").sort((a, b) => a.start - b.start);
   const fallback = mine.some((f) => !log.some((e) => e.kind === "run" && e.run === f.run.run));
@@ -458,7 +479,7 @@ export function lineBrief(state, { issue } = {}) {
     }
     else if (e.kind === "supervisor.approve" && issueOf(e) === issue) { push(at, { kind: "supervisor.approve", pr: e.pr, by: e.by ?? null, head: e.head ?? null, text: `supervisor approved PR ${e.pr}` }); mark.push({ at, kind: e.kind }); }
     else if (e.kind === "approval" && (e.issue === issue || issueOfPr.get(e.pr) === issue)) {
-      const actor = e.role === "supervisor" ? "supervisor" : "human";
+      const actor = approvalActor(e, supervisorApproves);
       const word = e.decision === "rejected" ? "rejected" : "approved";
       push(at, { kind: "approval", pr: e.pr ?? null, by: e.by ?? null, head: e.head ?? null, role: actor, outcome: e.decision ?? null, text: `${actor} ${word} PR ${e.pr}` });
       if (e.decision === "approved") mark.push({ at, kind: e.kind });
@@ -684,7 +705,7 @@ export function lineAt(state, t) {
       .sort((a, b) => ms(a.at) - ms(b.at));
     const last = decisions.at(-1);
     if (!last) return { state: "Awaiting approval", by: null, actor: null, pr: pass.pr, head, at: iso(pass.at) };
-    const actor = last.role === "supervisor" ? "supervisor" : "human";
+    const actor = approvalActor(last, full.filter((e) => e.kind === "supervisor.approve" && ms(e.at) <= at));
     return { state: approvalState(actor, last.decision), by: last.by ?? null, actor, pr: last.pr ?? pass.pr, head: last.head ?? head, at: last.decidedAt ?? last.at };
   };
   const progress = mergeProgressAt(full, at, issueOfPr);
