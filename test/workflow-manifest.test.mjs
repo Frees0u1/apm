@@ -61,6 +61,12 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   assert.ok(apmRules("supervisor").deny.includes("work close"));
   assert.deepEqual(lookup("work", "close").roles, []);
   for (const r of RUN_ROLES) assert.ok(!apmRules(r).allow.includes("work"), r);
+  // `identity token` prints an installation token: no role runs it. The gh and git wrappers run it as their own subprocess.
+  assert.deepEqual(lookup("identity", "token").roles, []);
+  for (const r of [...RUN_ROLES, "supervisor"]) {
+    const { allow } = apmRules(r);
+    assert.ok(!allow.includes("identity token") && !allow.includes("identity"), r);
+  }
 });
 
 test("policies: the kit's five policies, a policy for every run role, and the capability lists agree with the schema", () => {
