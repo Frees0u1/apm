@@ -350,3 +350,104 @@ test("stats server: permissions keep a flow when the CLI prints one, and parse w
   const c = await bad.stats.agentStats(bad.api, { repo: "acme/widgets", window: "all" });
   assert.equal(c.status === "ok" && c.permissions, null);
 });
+
+// A saved-read store in memory: `files` maps a key to what was saved.
+function memorySaved(files: Map<string, unknown> = new Map()) {
+  const saves: string[] = [];
+  return { files, saves, saved: { load: async (k: string) => files.get(k) ?? null, save: async (k: string, v: unknown) => { saves.push(k); files.set(k, JSON.parse(JSON.stringify(v))); } } };
+}
+const KEY = "/work/acme\u00007d";
+const savedFile = (over: object = {}) => ({
+  checkout: "/work/acme", window: "7d",
+  read: { checkout: "/work/acme", computedAt: "2026-12-20T00:00:00.000Z", since: "2026-12-13T00:00:00.000Z", runs: [run({ issue: 9, costUsd: 7 })], permissions: null, delivery: null, ...over },
+});
+
+test("stats server: a cold open serves the saved read (stale, saved time) before the CLI finishes, then the fresh read runs once and is saved", async () => {
+  const mem = memorySaved(new Map([[KEY, savedFile()]]));
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const { stats, api, calls } = fake({ saved: mem.saved, run: async (cwd, window) => { calls.run.push(`${cwd} ${window}`); await gate; return JSON.stringify({ since: null, runs: [run({ issue: 1, costUsd: 3 })] }); } });
+  const a = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(a.status === "ok" && a.stale, true);
+  assert.equal(a.status === "ok" && a.computedAt, "2026-12-20T00:00:00.000Z");
+  assert.equal(a.status === "ok" && a.totals.costUsd, 7);
+  // While the fresh read runs, a request that is not a refresh still gets the saved read, and starts no second read.
+  const b = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(b.status === "ok" && b.stale, true);
+  assert.equal(calls.run.length, 1);
+  // A refresh joins the running read and gets fresh figures.
+  const r = stats.agentStats(api, { repo: "acme/widgets", window: "7d", refresh: true });
+  await new Promise((res) => setImmediate(res));
+  release();
+  const fresh = await r;
+  assert.equal(fresh.status === "ok" && fresh.stale, undefined);
+  assert.equal(fresh.status === "ok" && fresh.totals.costUsd, 3);
+  assert.equal(calls.run.length, 1);
+  assert.deepEqual(mem.saves, [KEY]);
+  assert.equal((mem.files.get(KEY) as { read: { runs: unknown[] } }).read.runs.length, 1);
+  // The next plain request gets the fresh read from memory.
+  const c = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(c.status === "ok" && c.stale, undefined);
+  assert.equal(c.status === "ok" && c.totals.costUsd, 3);
+});
+
+test("stats server: the saved figures are those of the fresh read for the same output", async () => {
+  const mem = memorySaved();
+  const first = fake({ saved: mem.saved });
+  const a = await first.stats.agentStats(first.api, { repo: "acme/widgets", window: "7d" });
+  const second = fake({ saved: mem.saved, run: async () => { throw new Error("not read yet"); } });
+  const b = await second.stats.agentStats(second.api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(b.status === "ok" && b.stale, true);
+  assert.deepEqual(b.status === "ok" && { ...b, stale: undefined }, a.status === "ok" && { ...a, stale: undefined });
+});
+
+test("stats server: a saved read for another checkout or window, a damaged one and one with a bad shape are not served", async () => {
+  const bads: unknown[] = [
+    savedFile({ checkout: "/work/other" }),
+    { ...savedFile(), checkout: "/work/other" },
+    { ...savedFile(), window: "30d" },
+    "garbage", null, 5, { checkout: "/work/acme", window: "7d" },
+    savedFile({ runs: "no" }), savedFile({ computedAt: 1 }), savedFile({ since: 3 }),
+    savedFile({ permissions: { requests: "x" } }), savedFile({ delivery: { window: 1 } }),
+  ];
+  for (const bad of bads) {
+    const mem = memorySaved(new Map([[KEY, bad]]));
+    const { stats, api, calls } = fake({ saved: mem.saved });
+    const r = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+    assert.equal(r.status === "ok" && r.stale, undefined, JSON.stringify(bad));
+    assert.equal(calls.run.length, 1, "it waited for the fresh read");
+  }
+  const broken = fake({ saved: { load: async () => { throw new Error("EIO"); }, save: async () => { throw new Error("EROFS"); } } });
+  const r = await broken.stats.agentStats(broken.api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(r.status, "ok", "a store that fails is the same as none");
+});
+
+test("stats server: a refresh never gets the saved read", async () => {
+  const mem = memorySaved(new Map([[KEY, savedFile()]]));
+  const { stats, api, calls } = fake({ saved: mem.saved });
+  const r = await stats.agentStats(api, { repo: "acme/widgets", window: "7d", refresh: true });
+  assert.equal(r.status === "ok" && r.stale, undefined);
+  assert.equal(r.status === "ok" && r.totals.runs, 3);
+  assert.equal(calls.run.length, 1);
+});
+
+test("stats server: a failed fresh read keeps the saved file, and the next request tries again", async () => {
+  const mem = memorySaved(new Map([[KEY, savedFile()]]));
+  let fail = true;
+  const { stats, api, calls } = fake({ saved: mem.saved, run: async (cwd, window) => {
+    calls.run.push(`${cwd} ${window}`);
+    if (fail) throw new Error("apm-flow stats: boom");
+    return JSON.stringify({ since: null, runs: [] });
+  } });
+  const a = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(a.status === "ok" && a.stale, true);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(mem.saves, []);
+  assert.equal((mem.files.get(KEY) as { read: { computedAt: string } }).read.computedAt, "2026-12-20T00:00:00.000Z");
+  fail = false;
+  const b = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(b.status === "ok" && b.stale, true);
+  assert.equal(calls.run.length, 2);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(mem.saves, [KEY]);
+});

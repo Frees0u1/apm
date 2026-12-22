@@ -1210,6 +1210,8 @@ Only the machine that ran the agents has their transcripts, and the board's serv
 3. **Group.** The command returns `{since, by, groups, runs}`. The server keeps only what the view needs: the role groups, the issue groups (`group(runs, "issue")`, imported from `shared/stats-view.mjs`, a pure function), and, for the PR summary, the runs per PR and issue number. Issue titles come from one GraphQL request for the issues shown (cached for an hour); an issue that cannot be read shows its number only.
 4. **Cache.** Results are cached per repository and window for 2 minutes, and one read per key runs at a time (a second caller waits for it). Refresh bypasses the cache. A read is killed after 60 seconds (120 for `All`); the error then says "Try a shorter window". Measured on the machine that ran this repository's agents: `stats --since all --json` over 177 MB of transcripts (232 runs) took 0.6 s and printed 191 KB, so the limits are far from normal use.
 
+   **Saved read (issue #1584).** A new `apm-flow stats` process takes about 1.8 s on a cold board server. It reads the event log four times, parses the transcripts again, and pays fixed costs for config, `git` and imports. The server therefore saves each finished read to `board-stats/<hash of checkout and window>.json` in the state base. The server writes a temporary file and renames it. A request that is not a refresh and finds no fresh read in memory gets the saved read at once. The result has `stale: true` and the `computedAt` of the saved read. The fresh read starts in the background. While it runs, other requests that are not a refresh also get the saved read. When it finishes, it replaces the saved file and the memory cache. A refresh never gets the saved read. It waits for the fresh read, or joins one that is running. A failed fresh read keeps the saved file, and the next request tries again. The server serves a saved read only if it holds the same checkout and window, `runs` is an array, and `permissions` and `delivery` pass their schemas. Otherwise the request waits for the fresh read. The first open on a machine with no saved read stays slow. The client asks again every 2 s, with no spinner, while `stale` is set.
+
 New RPC in `shared/contracts.ts`:
 
 ```
@@ -1222,6 +1224,7 @@ agentStats({ repo, window: "24h" | "7d" | "30d" | "all", pr?: number, issues?: {
     unpriced: boolean,                                       // any row partly priced: show the * note
     permissions: PermissionStats | null,                     // the manual review figures; null for an older CLI and a PR's view
     delivery: DeliveryStats | null }                         // the delivery figures (window vs the window before, series, byAgent); null when the CLI printed none (an older one, --since all) and for a PR's view
+    stale?: true }                                           // the last saved read, shown while a fresh read runs (8.5 step 4); computedAt is its time
 | { status: "no-checkout" }
 | { status: "error", message: string }
 Row = { key: string, runs: number, activeMs: number, messages: number,

@@ -97,7 +97,7 @@ The `Settings` row times the reads of the settings pages: the APM config page (`
 
 Each read starts as the board starts it. The checkout is found on every read, the plugin warm-up reads (`warmListReads`) start when the session opens, and `repoWorkflows` clears the workflow cache first.
 
-- **Cold**: a new process. The warm worker and all caches are empty. Every run starts a new process, and the table shows the median.
+- **Cold**: a new process. The warm worker and all caches are empty. Every run starts a new process, and the table shows the median. For Stats, cold means a new process with the saved read of the board on disk (`board-stats/` in the state base), as after a board server restart. The first open on a machine with no saved read waits for the CLI, so run the benchmark twice and use the second table. A `--ref` from before the saved read has none, so it shows the time of the CLI read.
 - **Warm**: the second open of the same tab in the same process. The worker and the caches are filled.
 
 A read that needs GitHub and fails because of the network or the sign-in is `skipped`, and the command still exits 0. A read that fails for another reason makes the command exit 1. A `*` in the table marks a tab with a skipped, `n/a` or failed read, a failed run, or a warning. The lines under the table give the reason. The tab time then covers the other reads of the tab. A run that crashes or times out is left out of the median and named in a warning. A tab is failed only when no run gave a result. If a worker read leaves no live warm worker, the reads went through the one-run CLI fallback. A warning then says so, because warm is not a warm worker. An interrupted run (Ctrl-C) ends its child processes and removes the `--ref` worktree.
