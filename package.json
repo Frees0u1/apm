@@ -26,7 +26,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --import ./test/setup.mjs --test --test-timeout=120000 test/*.test.ts test/*.test.mjs",
     "lint:skills": "node bin/apm-flow.mjs lint",
-    "lint": "eslint .",
+    "lint": "eslint . && node scripts/check-links.mjs",
     "screenshots": "node scripts/screenshots/run.mjs",
     "eva:report": "node scripts/eva/report.mjs",
     "eva:snapshot": "node scripts/eva/snapshot.mjs",
