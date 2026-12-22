@@ -232,7 +232,7 @@ const APPROVAL_TEXT = {
 // decision's PR and head, else the event's `role`. Where both records carry a review id, only the id decides (the
 // `supervisor.approve` writer stores `id: review:<reviewId>`). Else the same login and a `supervisor.approve` at or before
 // the approval event's observation time decide. `supervisorApproves` holds the supervisor.approve events the caller may read.
-const reviewIdOfEvent = (e) => (typeof e.id === "string" && e.id.startsWith("review:") ? e.id : e.reviewId ? `review:${e.reviewId}` : null);
+const reviewIdOfEvent = (e) => (typeof e.id === "string" && e.id.startsWith("review:") ? e.id : null);
 function approvalActor(e, supervisorApproves) {
   if (e.decision === "approved" && e.role !== "supervisor") {
     const id = reviewIdOfEvent(e);
@@ -340,7 +340,7 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
       add(at, s.kind, s);
     } else if (e.kind === "approval") {
       const s = approvalLineEvent(e, issueOfPr, supervisorApproves);
-      out.push({ at: iso(at), kind: s.kind, issue: s.issue, pr: s.pr, role: e.role ?? null, station: null, run: null, outcome: s.outcome, provider: null, text: s.text, approval: s.approval });
+      out.push({ at: iso(at), kind: s.kind, issue: s.issue, pr: s.pr, role: s.approval.actor, station: null, run: null, outcome: s.outcome, provider: null, text: s.text, approval: s.approval });
     } else if (e.type === "runtime.remove" && e.kind === "hold") {
       const h = holds.get(e.id);
       add(at, "hold.cleared", { issue: h?.issue ?? null, pr: h?.pr ?? null, text: `${h ? (h.issue ? `#${h.issue}` : `PR ${h.pr}`) : "a hold"} released` });

@@ -381,6 +381,17 @@ test("lineAt: the review id alone decides when both carry one; the login needs a
   assert.equal(crateOf(later, min(29)).approval.actor, "human", "a supervisor.approve after the approval event does not match by login");
 });
 
+test("lineAt: reviewId without id is not read, as the projection drops it; the login rule decides", () => {
+  const state = historyWithPass();
+  state.events.append(delegated({ id: undefined }), min(24));
+  state.events.append(human({ id: "review:1" }), min(27));
+  assert.equal(crateOf(state, min(29)).approval.actor, "supervisor", "the login rule matches, as in the projection");
+  const gap = historyWithPass();
+  gap.events.append(human({ id: "review:99" }), min(27));
+  gap.events.append(delegated({ id: undefined }), min(28));
+  assert.equal(crateOf(gap, min(29)).approval.actor, "human", "a later supervisor.approve without id does not match by login");
+});
+
 test("lineAt: a supervisor.approve on an older head leaves the approval human", () => {
   const state = historyWithPass();
   state.events.append(delegated({ head: HEAD2, id: "review:1", reviewId: "1" }), min(24));
@@ -404,6 +415,7 @@ test("lineEvents and lineBrief give the matched approval the same actor as the c
   assert.equal(event.approval.actor, "supervisor");
   assert.equal(event.approval.state, "Supervisor approved");
   assert.equal(event.text, "supervisor approved PR 30");
+  assert.equal(event.role, "supervisor");
   assert.equal(lineBrief(state, { issue: 7 }).entries.find((e) => e.kind === "approval").role, "supervisor");
 });
 
