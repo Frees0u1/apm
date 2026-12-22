@@ -33,11 +33,12 @@ export const signedOut = (e: unknown) => msg(e).includes(GH_SIGNED_OUT);
 export const open = (url: string) => void openExternalUrl(url).catch(() => {});
 
 // A truncated list's "+n more" link to the full list on GitHub.
-export function MoreLink({ n, url }: { n: number; url: string }) {
+// `label` replaces the "+n more" text, for a clipped text that links to its full version.
+export function MoreLink({ n, url, label }: { n?: number; url: string; label?: string }) {
   const { c } = useUi();
   return (
     <Pressable accessibilityRole="link" onPress={() => open(url)} style={{ alignSelf: "flex-start" }}>
-      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>+{n} more</Text>
+      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{label ?? `+${n} more`}</Text>
     </Pressable>
   );
 }
