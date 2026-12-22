@@ -465,9 +465,7 @@ function ComposeBody(p: {
               <Icon name="ImagePlus" size={16} color={c.foregroundMuted} />
             </Press>
           ) : null}
-          <Text style={{ flex: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>
-            {p.repo ? "Drafted for your preview before anything is filed." : "Choose a repository to draft."}
-          </Text>
+          <View style={{ flex: 1 }} />
           <Press accessibilityRole="button" accessibilityLabel="Draft request" accessibilityState={{ disabled: !p.canSend }} disabled={!p.canSend} onPress={p.onSendNow}
             style={{
               height: compact ? 44 : 36, minWidth: compact ? 44 : 36, paddingHorizontal: space[3] + optical, borderRadius: compact ? radius.pill : radius.card, backgroundColor: c.accent,
@@ -562,14 +560,14 @@ function PreviewBody(p: {
       {regenerating ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
           {reduceMotion ? <Icon name="LoaderCircle" size={14} color={c.foregroundMuted} /> : <ActivityIndicator size="small" color={c.foregroundMuted} />}
-          <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Regenerating draft from your feedback…</Text>
+          <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Regenerating…</Text>
         </View>
       ) : null}
       <View style={{ gap: space[1] + optical }}>
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>Request changes</Text>
         <View style={{ borderRadius: radius.card, borderWidth: 1, borderColor: focused ? c.foregroundMuted : c.border, backgroundColor: c.surface0, padding: space[2] + optical, gap: space[2] }}>
           <TextInput key={`${r.id}:${fieldKey}`} multiline defaultValue="" onChangeText={setFeedback} accessibilityLabel="Feedback for the draft" textAlignVertical="top"
-            editable={!locked} placeholder="Describe what to change and regenerate the draft…" placeholderTextColor={c.foregroundMuted}
+            editable={!locked} placeholder="What to change" placeholderTextColor={c.foregroundMuted}
             onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
             onKeyPress={(e) => {
               const k = e.nativeEvent as unknown as { key: string; metaKey?: boolean; ctrlKey?: boolean };
@@ -614,7 +612,7 @@ function RequestToast(p: {
   if (t.kind === "drafting") {
     icon = reduceMotion ? <Icon name="LoaderCircle" size={16} color={c.foregroundMuted} /> : <ActivityIndicator size="small" color={c.foregroundMuted} />;
     title = "Drafting your request…";
-    sub = `in ${t.repo} · you'll preview before filing`;
+    sub = `in ${t.repo}`;
   } else if (t.kind === "preview") {
     const r = t.row;
     icon = <Icon name="FileText" size={16} color={c.accent} />;
