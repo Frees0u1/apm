@@ -1,7 +1,7 @@
 // The notifications page (docs/board.md): which channel each catalog event has now.
 import { NOTIFY_EVENTS } from "../shared/notify-events.mjs";
 
-export type NotifyChannel = "push" | "inbox" | "off";
+type NotifyChannel = "push" | "inbox" | "off";
 export const NOTIFY_ROWS = NOTIFY_EVENTS.map((e) => ({ id: e.id, category: e.category }));
 
 type EventConfig = { channel?: NotifyChannel; modes?: Record<string, unknown> };
