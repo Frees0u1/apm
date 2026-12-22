@@ -107,6 +107,31 @@ function isConfigStale(root, sha) {
   return false;
 }
 
+// Returns true when the checkout differs from `sha` anywhere (committed later, modified/deleted, or untracked).
+// Type-aware ESLint rules (`projectService` / `project`) resolve imports and tsconfig from the working tree.
+function isCheckoutStale(root, sha) {
+  try {
+    runGit(root, ["diff", "--quiet", sha]);
+  } catch (err) {
+    ignore("git diff detected working tree drift from pinned revision or failed", err);
+    return true;
+  }
+  try {
+    const untracked = runGit(root, ["ls-files", "--others", "--exclude-standard"]).trim();
+    if (untracked.length > 0) return true;
+  } catch (err) {
+    ignore("git ls-files failed checking untracked files", err);
+    return true;
+  }
+  return false;
+}
+
+function usesTypeAwareParser(config) {
+  const parserOptions = config?.languageOptions?.parserOptions;
+  if (!isObject(parserOptions)) return false;
+  return Boolean(parserOptions.projectService || parserOptions.project);
+}
+
 function readGitBlob(root, sha, filePath, maxFileBytes) {
   const spec = `${sha}:${filePath}`;
   let type;
@@ -288,6 +313,7 @@ export async function scanSuppressions({
 
   // Per-file cache within this scan so a file with multiple suppressed rules is read and linted once.
   const fileCache = new Map();
+  let checkoutStale = null;
 
   async function inspectFile(filePath) {
     if (fileCache.has(filePath)) return fileCache.get(filePath);
@@ -327,6 +353,15 @@ export async function scanSuppressions({
       const res = { ok: true, config: null, messages: [], fatal: false };
       fileCache.set(filePath, res);
       return res;
+    }
+
+    if (usesTypeAwareParser(config)) {
+      if (checkoutStale === null) checkoutStale = isCheckoutStale(absRoot, sha);
+      if (checkoutStale) {
+        const res = { ok: false, reason: "stale-revision" };
+        fileCache.set(filePath, res);
+        return res;
+      }
     }
 
     let lintResults;

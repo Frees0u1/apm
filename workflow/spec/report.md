@@ -297,7 +297,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Failed checks.** Any other outcome becomes a failed check `{ check, path, rule, reason }` and produces no sample. A failed check holds no error text, no absolute path and no private text. Reason codes:
 
-- `stale-revision`: the revision does not resolve, or `eslint.config.mjs` or `eslint/**` in the checkout differs from the pinned revision. The collector lints no entry.
+- `stale-revision`: the revision does not resolve, or `eslint.config.mjs` or `eslint/**` in the checkout differs from the pinned revision. A file with type-aware parsing (`parserOptions.projectService` or `parserOptions.project`) also fails with `stale-revision` when the checkout differs from the pinned revision or has untracked files. The collector lints no stale entry.
 - `rule-unavailable`: the rule is undefined, disabled or absent from the config for the file.
 - `file-missing`: the file is absent at the pinned revision.
 - `parse-error`: ESLint reports a fatal parse error for the file.

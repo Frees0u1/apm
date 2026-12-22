@@ -432,3 +432,79 @@ test("aborted signal stops between entries and counts unreached entries as trunc
   assert.deepEqual(r.failed, []);
   assert.equal(r.coverage.truncated, 2);
 });
+
+test("type-aware configs (projectService or project) require checkout to match the pinned SHA, else fail with stale-revision", async () => {
+  const TYPE_AWARE_CONFIG = `
+export default [
+  {
+    files: ["src/plain.mjs"],
+    rules: { "no-empty": "error" },
+  },
+  {
+    files: ["src/service.mjs"],
+    languageOptions: { parserOptions: { projectService: true } },
+    rules: { "no-empty": "error" },
+  },
+  {
+    files: ["src/project.mjs"],
+    languageOptions: { parserOptions: { project: "./tsconfig.json" } },
+    rules: { "no-empty": "error" },
+  },
+];
+`;
+  const { dir, sha } = makeFixture({
+    "eslint.config.mjs": TYPE_AWARE_CONFIG,
+    "eslint-suppressions.json": JSON.stringify({
+      "src/plain.mjs": { "no-empty": { count: 1 } },
+      "src/service.mjs": { "no-empty": { count: 1 } },
+      "src/project.mjs": { "no-empty": { count: 1 } },
+    }),
+    "src/plain.mjs": "if (globalThis.ok) {}\n",
+    "src/service.mjs": "if (globalThis.ok) {}\n",
+    "src/project.mjs": "if (globalThis.ok) {}\n",
+  });
+
+  // Clean checkout at sha: all three files scan cleanly.
+  const clean = await scanSuppressions({ root: dir, revision: sha, repository: REPO_NAME, now: NOW, privacyOptions: PRIVACY_OPTS });
+  assert.deepEqual(clean.counts, { active: 3, obsolete: 0, failed: 0 });
+
+  // Deleting a file in the checkout makes type-aware files fail with stale-revision (not parse-error),
+  // while the non-type-aware file still scans from the pinned revision.
+  fs.unlinkSync(path.join(dir, "src/service.mjs"));
+  const deleted = await scanSuppressions({ root: dir, revision: sha, repository: REPO_NAME, now: NOW, privacyOptions: PRIVACY_OPTS });
+  assert.deepEqual(deleted.counts, { active: 1, obsolete: 0, failed: 2 });
+  assert.equal(deleted.samples[0].target.path, "src/plain.mjs");
+  assert.deepEqual(
+    deleted.failed.map((f) => [f.path, f.reason]),
+    [
+      ["src/project.mjs", "stale-revision"],
+      ["src/service.mjs", "stale-revision"],
+    ],
+  );
+
+  // Restore deleted file, then add an untracked file: type-aware files still fail with stale-revision.
+  writeFiles(dir, { "src/service.mjs": "if (globalThis.ok) {}\n", "src/untracked.mjs": "export const u = 1;\n" });
+  const untracked = await scanSuppressions({ root: dir, revision: sha, repository: REPO_NAME, now: NOW, privacyOptions: PRIVACY_OPTS });
+  assert.deepEqual(untracked.counts, { active: 1, obsolete: 0, failed: 2 });
+  assert.deepEqual(
+    untracked.failed.map((f) => [f.path, f.reason]),
+    [
+      ["src/project.mjs", "stale-revision"],
+      ["src/service.mjs", "stale-revision"],
+    ],
+  );
+
+  // Remove untracked file and commit a change to a tracked source file after sha: type-aware files fail with stale-revision.
+  fs.unlinkSync(path.join(dir, "src/untracked.mjs"));
+  writeFiles(dir, { "src/plain.mjs": "export const moved = 1;\n" });
+  commitAll(dir, "advance head past pinned sha");
+  const movedHead = await scanSuppressions({ root: dir, revision: sha, repository: REPO_NAME, now: NOW, privacyOptions: PRIVACY_OPTS });
+  assert.deepEqual(movedHead.counts, { active: 1, obsolete: 0, failed: 2 });
+  assert.deepEqual(
+    movedHead.failed.map((f) => [f.path, f.reason]),
+    [
+      ["src/project.mjs", "stale-revision"],
+      ["src/service.mjs", "stale-revision"],
+    ],
+  );
+});
