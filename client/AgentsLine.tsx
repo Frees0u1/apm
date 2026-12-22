@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, hasIdleHead, idleText, lanes, liveLanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
+  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, idleText, lanes, liveLanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -399,7 +399,7 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
         <Animated.View style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH, backgroundColor: F.ok, opacity: 0.28, transformOrigin: "50% 0%", transform: [{ scaleY: lit }] }} />
       </View>
       <View pointerEvents="none" style={{ position: "absolute", left: trackLeft - 2, top: trackTop + trackH - 1, width: g.track + 4, height: 4, borderRadius: 2, backgroundColor: F.roller }} />
-      {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} />)}
+      {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} tone={handBackTone(h.from)} />)}
       {reworkLoop(c) ? <HandBack key="rework" g={g} from="merge" to="implement" /> : null}
       {reworkLoop(c) ? <ReworkMark key="rework-text" g={g} /> : null}
       {STATIONS.map((s) => {
@@ -435,13 +435,14 @@ function StampMark({ g, stamp: t, visits, fresh }: { g: Geometry; stamp: Stamp; 
     springTo(scale, 1, "pop");
     springTo(opacity, 1, "snap");
   }, [fresh, scale, opacity]);
-  const color = t.outcome === "done" ? F.ok : F.danger;
+  const style = stampStyle(t);
+  const color = toneColor(style.tone);
   const size = g.compact ? 20 : 24;
   return (
-    <Animated.View pointerEvents="none" accessibilityLabel={`${STATION_LABEL[t.station]} ${t.outcome === "done" ? "done" : "failed"}${t.pr ? `, PR ${t.pr}` : ""}`}
+    <Animated.View pointerEvents="none" accessibilityLabel={`${STATION_LABEL[t.station]} ${style.label}${t.pr ? `, PR ${t.pr}` : ""}`}
       style={{ position: "absolute", left: 0, width: g.laneW, top: stampTop(g, t.station), alignItems: "center", gap: 2, opacity, transform: [{ scale }] }}>
       <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: color, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
-        <Icon name={t.outcome === "done" ? "Check" : "X"} size={12} color={color} />
+        <Icon name={style.icon} size={12} color={color} />
       </View>
       {t.pr ? <Text style={{ fontSize: 9, lineHeight: 11, fontWeight: "700", color: F.muted, fontFamily: MONO, backgroundColor: F.floor, paddingHorizontal: 2 }}>{t.pr}</Text> : null}
       {visits > 1 ? <Text style={{ position: "absolute", left: g.laneW / 2 + size / 2 + 2, top: 4, fontSize: 9, fontWeight: "800", color: F.muted, fontFamily: MONO }}>×{visits}</Text> : null}
@@ -497,15 +498,17 @@ function MergeMark({ g }: { g: Geometry }) {
   );
 }
 
-// A hand-back: a red loop on the lane's left from the station that failed the item up to the station it went back to.
-function HandBack({ g, from, to }: { g: Geometry; from: Station; to: Station }) {
+// A hand-back: a loop on the lane's left from the station that sent the item back up to the station it went back to.
+// Red for a failure, amber for review findings.
+function HandBack({ g, from, to, tone = "danger" }: { g: Geometry; from: Station; to: Station; tone?: "warn" | "danger" }) {
+  const color = toneColor(tone);
   const top = bandTop(g, STATIONS.indexOf(to)) + g.bandH / 2;
   const bottom = stampTop(g, from) + (g.compact ? 11 : 12);
   const w = (g.laneW - g.crateW) / 2 - 2;
   return (
-    <View pointerEvents="none" style={{ position: "absolute", left: 2, top, width: w, height: bottom - top, borderLeftWidth: 2, borderTopWidth: 2, borderBottomWidth: 2, borderColor: F.danger, borderTopLeftRadius: 4, borderBottomLeftRadius: 4 }}>
+    <View pointerEvents="none" style={{ position: "absolute", left: 2, top, width: w, height: bottom - top, borderLeftWidth: 2, borderTopWidth: 2, borderBottomWidth: 2, borderColor: color, borderTopLeftRadius: 4, borderBottomLeftRadius: 4 }}>
       <View style={{ position: "absolute", left: -7, top: (bottom - top) / 2 - 7, width: 12, height: 12, borderRadius: 6, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
-        <Icon name="ChevronUp" size={10} color={F.danger} />
+        <Icon name="ChevronUp" size={10} color={color} />
       </View>
     </View>
   );
