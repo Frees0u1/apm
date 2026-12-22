@@ -56,7 +56,7 @@ At its next tick the engine binds the agent, so a later verifier fail or red CI 
 
 ## Quota from Paseo
 
-Paseo reports each provider account's usage windows. On every tick, the engine caches them in `usage.json`.
+Paseo reports each provider account's usage windows. On every tick, the engine caches them in `usage.json`. Paseo reports no Muse usage, so the engine reads the Muse session and weekly windows from `muse usage --json` instead. The engine runs that command at most once every 5 minutes.
 
 When the quota guard is enabled (`apm-flow quota set --enabled true`):
 
