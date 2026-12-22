@@ -162,6 +162,14 @@ function Lamp({ color, size, glow = false }: { color: string; size: number; glow
 }
 
 // Four rivets in the corners of a steel panel.
+// A phone press target is at least 44 px tall. `reach` grows a control's press area with padding and an equal negative margin, so
+// the drawing and the layout stay the same. react-native-web ignores `hitSlop` on Pressable, so `hitSlop` is not used on a phone.
+const TARGET = 44;
+const reach = (v: number, h = 0) => ({ paddingVertical: v, paddingHorizontal: h, marginVertical: -v, marginHorizontal: -h });
+const reachTo = (drawn: number) => Math.max(0, Math.ceil((TARGET - drawn) / 2));
+// The drawn height of a robot of head width `s` (antenna, head, neck, body).
+const robotH = (s: number) => 10 + Math.round(0.78 * s) + 2 + Math.round(0.4 * s);
+
 function Rivets() {
   return (
     <>
@@ -180,10 +188,12 @@ function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { s
   const label = `Supervisor, ${sup.mode} mode, ${stateWord(agent)}`;
   const body = <Robot agent={agent} size={22} icon="Eye" />;
   const id = sup.agentId;
-  if (openAgent && id) return <Press accessibilityRole="button" accessibilityLabel={`${label}. Open its conversation`} title={`Supervisor, ${sup.mode}`} onPress={() => openAgent(id)} hover={false} hitSlop={8}>{body}</Press>;
+  const { compact } = useUi();
+  const slop = compact ? { style: reach(reachTo(robotH(22)), 4) } : { hitSlop: 8 };
+  if (openAgent && id) return <Press accessibilityRole="button" accessibilityLabel={`${label}. Open its conversation`} title={`Supervisor, ${sup.mode}`} onPress={() => openAgent(id)} hover={false} {...slop}>{body}</Press>;
   return (
     <>
-      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open profile`} title={`Supervisor, ${sup.mode}`} onPress={() => setProfile(true)} hover={false} hitSlop={8}>{body}</Press>
+      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open profile`} title={`Supervisor, ${sup.mode}`} onPress={() => setProfile(true)} hover={false} {...slop}>{body}</Press>
       {profile ? <AgentProfile agent={agent} refText="the repository" roleLabel="Supervisor" onOpen={null} onClose={() => setProfile(false)} /> : null}
     </>
   );
@@ -211,7 +221,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
         <View style={{ flexDirection: "row", gap: space[1] + optical }}>
           {supervisor ? <SupervisorRobot sup={supervisor} openAgent={openAgent} profile={profile} onProfile={onProfile} /> : null}
           {repo.map((a) => (
-            <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => onRobot(a, null)} hover={false} hitSlop={8}>
+            <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => onRobot(a, null)} hover={false} {...(compact ? { style: reach(reachTo(robotH(22)), 4) } : { hitSlop: 8 })}>
               <Robot agent={a} size={22} />
             </Press>
           ))}
@@ -289,13 +299,17 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
   // until the next press.
   const [full, setFull] = useState(false);
   const short = g.compact && !full;
+  const headReach = reachTo(g.headH);
   const plates = (
     <View style={{ width: g.compact && full ? FULL_SIDE : g.side, backgroundColor: F.plate, borderRightWidth: 2, borderColor: F.edge, ...(g.compact ? { position: "absolute", left: 0, top: 0, bottom: 0 } : null) }}>
       {g.compact ? (
         // Only the head cell is the button, so each plate below keeps its own accessible label.
-        <Press accessibilityRole="button" accessibilityLabel={full ? "Stations, full names. Press to shorten" : "Stations. Press for full names"} onPress={() => setFull((f) => !f)} hover={false} dim={false} hitSlop={6}
-          style={{ height: g.headH, justifyContent: "flex-end", paddingHorizontal: short ? 4 : space[2], paddingBottom: 3 }}>
-          <Text numberOfLines={1} style={{ fontSize: 9, fontWeight: "800", color: F.muted, letterSpacing: 0.2 }}>{short ? "STN" : "STATION"}</Text>
+        <Press accessibilityRole="button" accessibilityLabel={full ? "Stations, full names. Press to shorten" : "Stations. Press for full names"} onPress={() => setFull((f) => !f)} hover={false} dim={false}
+          style={{ height: g.headH + 2 * headReach, marginVertical: -headReach, justifyContent: "flex-end", paddingHorizontal: short ? 4 : space[2], paddingTop: headReach, paddingBottom: 3 + headReach }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 2 }}>
+            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 9, fontWeight: "800", color: F.muted, letterSpacing: 0.2 }}>{short ? "STN" : "STATION"}</Text>
+            <Icon name={short ? "ChevronsRight" : "ChevronsLeft"} size={10} color={F.muted} />
+          </View>
         </Press>
       ) : (
         <View style={{ height: g.headH, justifyContent: "flex-end", paddingHorizontal: space[2], paddingBottom: 6 }}>
@@ -378,7 +392,9 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
   const urgent = c.waitsOnYou || c.agents.some((a) => a.status === "attention");
   return (
     <Animated.View pointerEvents={leaving ? "none" : "box-none"} style={{ position: "absolute", left: 0, top: 0, width: g.laneW, height: seamY, zIndex: leaving ? 2 : 1, opacity, transform: [{ translateX: ax }] }}>
-      <View style={{ height: g.headH, paddingHorizontal: 6, justifyContent: "center", borderRightWidth: 1, borderColor: F.edge }}>
+      {/* The head opens the same task brief as the crate. Its label holds the idle text, which the button hides from the reader. */}
+      <Press accessibilityRole="button" accessibilityLabel={[`#${c.issue} ${c.title}`, idleText(c), "Open task brief"].filter(Boolean).join(". ")} onPress={onCrate} hover={false} dim={false}
+        style={{ height: g.headH, paddingHorizontal: 6, justifyContent: "center", borderRightWidth: 1, borderColor: F.edge }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {urgent ? <Lamp color={F.hazard} size={6} glow /> : null}
           <Text style={{ fontSize: g.compact ? 11 : type.meta.fontSize, fontWeight: "800", color: F.text, fontFamily: MONO, fontVariant: TABULAR }}>#{c.issue}</Text>
@@ -386,12 +402,12 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
         </View>
         {g.compact ? null : <Text numberOfLines={1} style={{ fontSize: 10, lineHeight: 13, color: F.muted }}>{c.title}</Text>}
         {c.idle ? (
-          <View accessibilityLabel={idleText(c) ?? undefined} {...{ title: idleText(c) ?? undefined }} style={{ marginTop: 2 }}>
+          <View {...{ title: idleText(c) ?? undefined }} style={{ marginTop: 2 }}>
             <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, fontWeight: "800", color: toneColor(c.idle.tone) }}>{c.idle.status}</Text>
             {c.idle.reason ? <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, color: F.muted }}>{c.idle.reason}</Text> : null}
           </View>
         ) : null}
-      </View>
+      </Press>
       <View pointerEvents="none" style={{ position: "absolute", left: trackLeft, top: trackTop, width: g.track, height: trackH, borderRadius: 3, backgroundColor: F.belt, overflow: "hidden" }}>
         <Animated.View style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH + SLAT, transform: [{ translateY: slat }] }}>
           {Array.from({ length: Math.ceil(trackH / SLAT) + 1 }, (_, n) => <View key={n} style={{ height: 2, marginBottom: SLAT - 2, backgroundColor: F.tread }} />)}
@@ -524,11 +540,13 @@ function CrateRider({ g, crate: c, y, freshRobots, onRobot, onCrate }: { g: Geom
   const visits = c.station === "shipped" ? 1 : visitsNow(c);
   const body = (
     <View style={{ width: g.crateW, height: riderH + g.crateH }}>
-      <View style={{ height: riderH, flexDirection: "row", alignItems: "flex-end", justifyContent: "center" }}>
+      {/* The riders stand above the crate's press area, so a press on a robot never opens the crate. */}
+      <View style={{ height: riderH, flexDirection: "row", alignItems: "flex-end", justifyContent: "center", zIndex: 1 }}>
         {riders.map((e, n) => <Rider key={e.key} agent={e.item} size={g.robot} paused={!!c.paused} fresh={freshRobots.has(`${c.issue}/${e.key}`)} leaving={e.leaving} onGone={() => gone(e.key)} overlap={n > 0} onOpen={() => onRobot(e.item)} label={`${agentWho(e.item, `#${c.issue}`)}, ${stateWord(e.item)}. Open`} />)}
         {c.waitsOnYou && !now.length ? <HoldTag /> : null}
       </View>
-      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open`} title={`#${c.issue} ${c.title}`} onPress={onCrate} hover={false}>
+      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open`} title={`#${c.issue} ${c.title}`} onPress={onCrate} hover={false}
+        style={g.compact ? { paddingBottom: reachTo(g.crateH) * 2, marginBottom: -reachTo(g.crateH) * 2 } : undefined}>
         <CrateBox g={g} label={`#${c.issue}`} sub={c.prs.length ? `${c.prs[c.prs.length - 1]}${c.prs.length > 1 ? ` +${c.prs.length - 1}` : ""}` : null} />
       </Press>
       {hidden.length ? <Chip text={`+${hidden.length}`} style={{ position: "absolute", right: -6, top: riderH - 10 }} /> : null}
@@ -625,11 +643,13 @@ function Chip({ text, style }: { text: string; style: object }) {
 // A robot that just stepped onto the crate rises onto it (`glide`); one already there stands still; one that left fades
 // out on the exit curve and is then removed (reduce motion keeps only the fade).
 function Rider({ agent, size, paused, fresh, leaving, onGone, overlap, onOpen, label }: { agent: CardAgent; size: number; paused: boolean; fresh: boolean; leaving: boolean; onGone(): void; overlap: boolean; onOpen(): void; label: string }) {
-  const { reduceMotion } = useUi();
+  const { reduceMotion, compact } = useUi();
   const style = useRowMotion({ leaving, fresh, reduceMotion, onGone, onSettled: NOOP });
+  // On a phone the target grows up and down only, so two overlapping robots keep their own target.
+  const slop = compact ? { style: reach(reachTo(robotH(size))) } : { hitSlop: 4 };
   return (
     <Animated.View pointerEvents={leaving ? "none" : "auto"} style={[style, { marginLeft: overlap ? -6 : 0 }]}>
-      <Press accessibilityRole="button" accessibilityLabel={label} onPress={onOpen} hover={false} hitSlop={4}>
+      <Press accessibilityRole="button" accessibilityLabel={label} onPress={onOpen} hover={false} {...slop}>
         <View style={{ opacity: paused && agent.status !== "attention" ? 0.55 : 1 }}><Robot agent={agent} size={size} /></View>
       </Press>
     </Animated.View>
