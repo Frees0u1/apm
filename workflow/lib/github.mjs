@@ -24,13 +24,15 @@ export function formatGhError(args, err) {
 }
 
 export function makeGh(root, { env } = {}) {
+  // The privacy check reads files from `root`, where gh runs.
+  const readFile = (name) => {
+    const file = path.resolve(root, name);
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw new Error("unsupported file");
+    return fs.readFileSync(file);
+  };
   const gh = (...args) => {
-    checkGhWrite(args, { readFile: (name) => {
-      const file = path.resolve(root, name);
-      const stat = fs.statSync(file);
-      if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw new Error("unsupported file");
-      return fs.readFileSync(file);
-    } });
+    checkGhWrite(args, { readFile });
     try {
       return execFileSync("gh", args, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) }).trim();
     } catch (err) {
@@ -41,12 +43,12 @@ export function makeGh(root, { env } = {}) {
   // stdin: the agent gh wrapper runs the privacy guard as a separate process that sees argv only, so it can check
   // a file but not a stream. The same file gets the in-process check here.
   const ghInput = (args, input) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-gh-input-"));
+    const dir = fs.mkdtempSync(path.resolve(os.tmpdir(), "apm-gh-input-"));
     try {
       const file = path.join(dir, "payload.json");
       fs.writeFileSync(file, input, { mode: 0o600 });
       const fileArgs = args.map((a, i) => (a === "-" && args[i - 1] === "--input") ? file : a === "--input=-" ? `--input=${file}` : a);
-      checkGhWrite(fileArgs);
+      checkGhWrite(fileArgs, { readFile });
       try {
         return execFileSync("gh", fileArgs, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) }).trim();
       } catch (err) {
