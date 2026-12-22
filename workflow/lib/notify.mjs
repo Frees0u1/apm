@@ -6,6 +6,7 @@ import path from "node:path";
 import { openDecisions } from "./engine/decisions.mjs";
 import { readMergeQueue } from "./engine/merge-queue.mjs";
 import { filesState, stateOf } from "./engine/state/index.mjs";
+import { notifyEvent } from "./notify-events.mjs";
 import { engineStale, readHealth, readQueue } from "./engine/tick.mjs";
 import { listBindings } from "./engine/implementers.mjs";
 import { readReview } from "./engine/reviews.mjs";
@@ -31,7 +32,7 @@ function claimWindow(dir, key, now, windowMs) {
 
 // With `dir`, a push whose key (default: title and message) was sent inside `windowMs` is skipped. The process starts after
 // the lock is released. Without `dir`, every call pushes.
-export const sendNotify = (config, title, message, { dir = null, key = `${title}\n${message}`, windowMs = NOTIFY_WINDOW_MS, now = Date.now(), run = execFileSync } = {}) => {
+const sendPush = (config, title, message, { dir = null, key = `${title}\n${message}`, windowMs = NOTIFY_WINDOW_MS, now = Date.now(), run = execFileSync } = {}) => {
   if (!config.notify.length) return false;
   try {
     if (dir && !claimWindow(dir, key, now, windowMs)) return false;
@@ -42,6 +43,16 @@ export const sendNotify = (config, title, message, { dir = null, key = `${title}
     ignore("a notification is best effort: a failing notify command must not stop the caller", e);
     return false;
   }
+};
+
+const CHANNELS = { push: sendPush };
+
+// The only way to send a notification. `eventId` names an entry of the catalog (notify-events.mjs); an unknown id is a
+// programming error and throws. `opts` (dir, key, windowMs, now, run) goes to the channel unchanged.
+export const emitNotify = (config, eventId, { title, message }, opts = {}) => {
+  const ev = notifyEvent(eventId);
+  if (!ev) throw new Error(`unknown notify event: ${eventId}`);
+  return CHANNELS[ev.channel](config, title, message, opts);
 };
 
 export function report(config, gh, { force = false, dryRun = false, now = Date.now() } = {}) {
@@ -55,7 +66,8 @@ export function report(config, gh, { force = false, dryRun = false, now = Date.n
   const decisions = autopilot ? sum.decisions.filter((d) => d.maintainerOnly) : sum.decisions;
   const key = JSON.stringify([autopilot ? [] : sum.toAct, sum.awaitingReview.map((p) => p.number), sum.blocked.map((b) => b.number), sum.unanswered, decisions.map((d) => d.id)]);
   const lines = [];
-  if ((force || key !== last.key) && (force || now - last.at >= 10 * 60_000) && (force || needsUser(sum) || (!autopilot && sum.toAct.length))) lines.push(formatSummary(sum));
+  const sentSummary = (force || key !== last.key) && (force || now - last.at >= 10 * 60_000) && (force || needsUser(sum) || (!autopilot && sum.toAct.length));
+  if (sentSummary) lines.push(formatSummary(sum));
   // The engine host ticks every repository; a stale engine.json with ready work means it stopped.
   const health = readHealth(dir);
   const stalled = sum.readyQueue > 0 && engineStale(health, now);
@@ -63,7 +75,9 @@ export function report(config, gh, { force = false, dryRun = false, now = Date.n
   if (!lines.length) return null;
   const message = lines.join("\n");
   if (!dryRun) {
-    sendNotify(config, needsUser(sum) ? "APM needs you" : "APM status", message.split("\n").slice(0, sum.decisions.length ? 4 : 3).join(" / "));
+    const needs = needsUser(sum);
+    const eventId = !sentSummary ? "engine.stalled" : needs ? "report.needs-you" : "report.status";
+    emitNotify(config, eventId, { title: needs ? "APM needs you" : "APM status", message: message.split("\n").slice(0, sum.decisions.length ? 4 : 3).join(" / ") });
     writeJson(file, { key, at: now, stallAt: stalled ? now : last.stallAt || 0 });
   }
   return message;

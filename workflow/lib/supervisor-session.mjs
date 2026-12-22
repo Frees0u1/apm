@@ -52,12 +52,6 @@ export function activeSession(dir, now = Date.now()) {
   return lock?.id && now - Date.parse(lock.seen) < STALE_MS ? lock : null;
 }
 
-// The current claim as written, fresh or stale, or null: the id a holder's refresh must match.
-export function currentClaim(dir) {
-  const lock = readSession(dir);
-  return lock?.id ? lock : null;
-}
-
 // Read-modify-write of supervisor-session.json under the claim mutex. edit(current) returns the new content, or undefined to
 // leave it. Returns { ok, value } or { ok: false, busy: true }.
 export function editSession(dir, edit, now = Date.now()) {

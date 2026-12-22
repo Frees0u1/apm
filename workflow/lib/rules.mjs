@@ -471,8 +471,6 @@ export function matches(match, unit) {
   return false;
 }
 
-export const RULE_PREDICATES = [...Object.keys(NAMED), "mcp <server>/<glob>", "command <words> *"];
-
 // The first rule that matches: { decision, match } or null.
 export const firstRule = (rules, unit) => {
   for (const r of rules || []) if (r && matches(r.match, unit)) return { decision: r.decision, match: r.match, tier: r.tier, beyondPolicy: !!r.beyondPolicy };

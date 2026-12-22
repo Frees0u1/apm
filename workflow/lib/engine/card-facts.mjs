@@ -7,28 +7,6 @@ import { engineState } from "./state/index.mjs";
 import { CARD_FACTS_FILE, CARD_FACTS_VERSION, CARD_FACTS_WINDOW_MS } from "../../../shared/card-facts.mjs";
 
 export { CARD_FACTS_FILE, CARD_FACTS_VERSION, CARD_FACTS_WINDOW_MS };
-// The only fields a card-facts row keeps. pendingReviewJobs, runsLedger, runWaits,
-// placePr and designMayWait read no other run field.
-export const CARD_FACTS_FIELDS = [
-  "v",
-  "run",
-  "role",
-  "phase",
-  "ref",
-  "state",
-  "provider",
-  "attempt",
-  "times",
-  "backend",
-  "targetHead",
-  "result",
-  "wait",
-  "routed",
-  "reconciliation",
-  "suspension",
-  "userWaitSuspended",
-  "note",
-];
 
 const pickTimes = (times) => ({
   admitted: times?.admitted ?? null,

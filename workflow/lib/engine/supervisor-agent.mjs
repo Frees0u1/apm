@@ -26,7 +26,7 @@ import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { loadOf, pickProvider } from "./balancer.mjs";
 import { describeDecision, markBriefed, openDecisions } from "./decisions.mjs";
-import { sendNotify } from "../notify.mjs";
+import { emitNotify } from "../notify.mjs";
 import { bindAuthorizedAgent, clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf, transferAuthorizedAgent } from "../supervisor-mode.mjs";
 import { ackQuietPeriod, buildSupervisorPanel, commitSupervisorDelivery, evaluateSupervisor, formatEventLines, idleAckSupervisor, markBriefEventsDead } from "./supervisor.mjs";
 import { engineState } from "./state/index.mjs";
@@ -591,7 +591,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       if (!modeRec?.reauthNotified) {
         const cleared = clearAuthorizedAgent(engine.dir, { notified: true, now });
         if (cleared) {
-          sendNotify(engine.config, `${engine.repo}: Autopilot supervisor has no autopilot rights`, "The Autopilot supervisor has no agent you authorized. Open the APM board and click Create new supervisor.", { dir: engine.dir, now });
+          emitNotify(engine.config, "supervisor.reauth-needed", { title: `${engine.repo}: Autopilot supervisor has no autopilot rights`, message: "The Autopilot supervisor has no agent you authorized. Open the APM board and click Create new supervisor." }, { dir: engine.dir, now });
         }
       }
     } else if (!found && !rotatedFrom) {

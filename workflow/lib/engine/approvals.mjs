@@ -92,14 +92,6 @@ const hasApproval = (state, { pr, head, source }) =>
     .read({ kind: "approval" })
     .some((e) => e.pr === pr && e.head === head && e.id === source);
 
-// The existing approval events for one head, oldest first.
-export function approvalsFor(events, pr, head) {
-  return events
-    .filter((e) => e?.kind === "approval" && e.pr === pr && e.head === head)
-    .slice()
-    .sort((a, b) => String(a.at).localeCompare(String(b.at)));
-}
-
 // Record one approval event once. Returns the event or null when it exists.
 export function recordApprovalOnce(state, { pr, issue = null, head, by, actor, decision, reason, source, decidedAt }, now = Date.now()) {
   if (!pr || !head || !by || !source) return null;

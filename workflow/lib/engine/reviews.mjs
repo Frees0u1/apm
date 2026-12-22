@@ -37,7 +37,6 @@ const GONE = ["failed", "lost", "no_report", "cancelled"];
 const DONE_SLOT = ["returned", "skipped"];
 
 export const readReview = (state, pr) => (pr ? state.reviews.get(pr) : null);
-export const listReviews = (state) => state.reviews.list().filter((r) => r.v === 1 && r.pr);
 function writeReview(state, rec) {
   state.reviews.set(rec.pr, rec);
   return rec;

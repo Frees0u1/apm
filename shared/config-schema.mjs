@@ -9,7 +9,6 @@
 // Lists replace on merge unless the node is marked `additive` (then the layers' items are concatenated, deduplicated)
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
-export const LAYERS = ["kit", "repo", "profile", "runtime"];
 export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "muse"];
 export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
 export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
