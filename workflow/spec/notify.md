@@ -18,17 +18,38 @@ Every event has the default channel `push`. The `notifications` key of the confi
 
 ## 2. Emit rule
 
-`emitNotify(config, eventId, { title, message }, opts)` sends one notification.
+`emitNotify(config, eventId, vars, opts)` sends one notification.
 
 - An unknown `eventId` throws. The cause is a programming error.
+- The template of the event builds the title and the message from `vars` ([section 2.1](#21-templates)).
 - The channel comes from the rules in section 3.
 - A `push` with an empty `notify` command does nothing.
 - A failing `notify` command does not stop the caller.
-- `opts` is `dir`, `key`, `windowMs`, `now` and `run`.
+- `opts` is `dir`, `key`, `windowMs`, `now`, `run`, `repo` and `ref`. `repo` is `owner/name` or null. `ref` is `{ kind, number }` with `kind` `issue` or `pr`, or null.
 - With `dir`, a notification whose key went out inside the merge window is skipped. The key is the title and message, unless the caller gives `key`. The merge window is `opts.windowMs`, else `notifications.events.<id>.mergeWindow`, else `notifications.mergeWindow`, else `NOTIFY_WINDOW_MS` (30 minutes). The report passes `windowMs: 0`, because it has its own 10-minute throttle.
 - Without `dir`, every call pushes. No mode, rate limit or log applies. The autopilot rules are in [supervisor.md](supervisor.md).
 
 A test keeps the table in section 1 equal to `NOTIFY_EVENTS`.
+
+### 2.1 Templates
+
+Each event in `NOTIFY_EVENTS` has a `template` function. The function takes the `vars` of the call, plus `repo` and `ref` from `opts`. It returns `{ title, message }`. The key, the log and the `notify` command all use that result. The `notify` command still gets only `{title}` and `{message}`.
+
+| event | `vars` |
+|---|---|
+| `report.needs-you`, `report.status` | `summary` |
+| `engine.stalled` | `summary`, `needs` |
+| `permission.waiting`, `permission.still-waiting` | `run`, `role`, `waitMin`, `subject` |
+| `supervisor.escalate` | `what`, `why`, `msg` |
+| `supervisor.reauth-needed` | none |
+
+The title of `engine.stalled` is "APM needs you" when `needs` is true, and "APM status" in all other cases.
+
+When `ref` is set, the text shows `#<n>` for an issue or `PR #<n>` for a PR. The permission events show the run id when `ref` is null. The `supervisor.escalate` event shows `msg` when `ref` is null.
+
+### 2.2 Log command
+
+`apm-flow notify log [--json]` prints the log, newest first. Each line shows the time, channel, event, repository, issue or PR, and text. With `--json`, the command prints an array of the log entries. An entry from before `repo` and `ref` existed shows both as null.
 
 ## 3. Channels and rules
 
@@ -49,6 +70,6 @@ Quiet hours and the rate limit never drop a notification. The notification goes 
 
 The state document `notify` keeps each key with its own expiry (`until`) and the channel it took. A call with a short merge window never removes the keys of another call.
 
-The log is the `log` list of the state document `notify`. Each entry has `at`, `event`, `channel`, `title` and `message`. The log keeps the newest 200 entries. A notification that the merge window skips is not recorded.
+The log is the `log` list of the state document `notify`. Each entry has `at`, `event`, `channel`, `title`, `message`, `repo` and `ref`. `repo` is the repository the entry is about, or null. `ref` is the issue or PR the entry is about as `{ kind, number }`, or null. The report entries have a null `ref`, because one summary covers many items. The log keeps the newest 200 entries. A notification that the merge window skips is not recorded.
 
 With no `notifications` key, every event has the channel `push` and a merge window of 30 minutes.
