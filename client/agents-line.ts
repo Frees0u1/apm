@@ -645,3 +645,8 @@ export const modeReads = (mode: AgentsMode): readonly string[] =>
     : ["apm.engine.status", "apm.runs", "apm.runtime", "apm.runs.page", "apm.attention.page", "apm.run.get"];
 // An open-run request shows its brief, and the brief is Lite's: the shell shows Lite while one waits.
 export const effectiveMode = (mode: AgentsMode, openRun: unknown): AgentsMode => (openRun ? "lite" : mode);
+
+// Agents › Lite registers how it reads its Runs sections again; the toolbar Refresh calls it (the line query is not mounted in Lite).
+let liteRetry: (() => void) | null = null;
+export const setLiteRetry = (fn: (() => void) | null) => { liteRetry = fn; };
+export const retryLite = () => { liteRetry?.(); };

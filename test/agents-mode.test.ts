@@ -34,6 +34,27 @@ test("agents mode: an open-run request also keeps Lite, so consuming it does not
   assert.match(src("AgentsTab.tsx"), /if \(openRun && kept !== "lite"\) setKept\("lite"\)/);
 });
 
+test("agents mode: picking Full flow drops a pending open-run request, so the switch is never dead", () => {
+  assert.match(src("AgentsTab.tsx"), /if \(m === "full"\) onConsumeOpenRun\?\.\(\); setKept\(m\)/);
+});
+
+test("agents mode: a Lite request reaches a mounted tab and is applied once", () => {
+  const tab = src("AgentsTab.tsx");
+  assert.match(tab, /liteRequest/);
+  assert.match(tab, /keptWrite\("agents\.liteSeen"/);
+  const screen = src("Screen.tsx");
+  assert.match(screen, /running: \(\) => openRuns\(params\?\.repo\)/);
+  assert.match(screen, /setLiteRequest\(\(n\) => n \+ 1\)/);
+});
+
+test("agents mode: the toolbar Refresh reads the Runs sections in Lite, and the dialog and tasks open Lite without a run too", () => {
+  assert.match(src("Screen.tsx"), /=== "lite"\) return retryLite\(\)/);
+  assert.match(src("AgentsLite.tsx"), /setLiteRetry\(retry\)/);
+  const dialog = src("AlreadyRunningDialog.tsx");
+  assert.ok(!dialog.includes("OpenApmContext") && !dialog.includes("APM panel") && dialog.includes("OpenRunsContext"));
+  assert.match(src("TaskBoard.tsx"), /openRuns\(issue\.repo, run\?\.run\)/);
+});
+
 test("agents mode: the kept mode survives a remount", () => {
   assert.equal(keptRead("agents.mode.test", "full"), "full");
   keptWrite("agents.mode.test", "full", "lite");

@@ -7,6 +7,7 @@ import { RefreshControl, Text, View } from "react-native";
 import type { RunFilter, RunRow } from "../shared/contracts";
 import { useAct } from "./act";
 import { useEngineStatus, useMe, useRunsFeed, useRuntimeFeed } from "./Apm";
+import { setLiteRetry } from "./agents-line";
 import { useUi } from "./kit";
 import { useUserRefresh } from "./refresh";
 import { runTitle } from "./run-ui";
@@ -34,6 +35,7 @@ export function AgentsLite(p: Props) {
   useEffect(() => {
     if (p.openRun && p.openRun.nonce === openedNonce) p.onConsumeOpenRun?.();
   }, [p.openRun, openedNonce, p.onConsumeOpenRun]); // eslint-disable-line react-hooks/exhaustive-deps -- p itself changes every render; its used fields are listed
+  useEffect(() => { setLiteRetry(retry); return () => setLiteRetry(null); });
   // A phone pull reads again the Runs section on screen (the feeds are live).
   const pull = useUserRefresh(() => { retry(); return Promise.resolve(); });
   return (

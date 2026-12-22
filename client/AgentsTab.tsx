@@ -15,7 +15,7 @@ import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLite } from "./AgentsLite";
 import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
 import { Segmented } from "./kit";
-import { useKept } from "./kept";
+import { keptRead, keptWrite, useKept } from "./kept";
 import { AGENTS_MODES, AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE, effectiveMode, type AgentsMode, arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, pendingEnterKey, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, shouldEnterReplay, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
@@ -37,14 +37,22 @@ const rangeLabel = (key: string) => {
 // `full` and `onFull` belong to the Board screen, which hides its toolbar in full screen; this view stays in the same place in the tree, so nothing here remounts.
 // The tab is a shell: it keeps the mode and mounts one body. Full flow holds every line hook (the queries, the push, the
 // frame scheduler); Lite reads the runs feeds only. The other body is not mounted, so it reads nothing (`modeReads`).
-export function AgentsTab({ repo, openAgent, full, onFull, openRun, onConsumeOpenRun, onSettings }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void; onSettings?(): void }) {
+export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest, onConsumeOpenRun, onSettings }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; openRun?: { run: string; nonce: number } | null; liteRequest?: number; onConsumeOpenRun?(): void; onSettings?(): void }) {
   const [kept, setKept] = useKept<AgentsMode>(AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE);
   const mode = effectiveMode(kept, openRun);
   // Lite has no full screen; leaving it for Lite (or opening a run) puts the board toolbar back.
   useEffect(() => { if (mode === "lite" && full) onFull(false); }, [mode, full, onFull]);
   // The open-run request is consumed once its brief opens; the kept mode must be Lite by then, or the tab would fall back to Full flow and drop the brief.
   useEffect(() => { if (openRun && kept !== "lite") setKept("lite"); }, [openRun, kept, setKept]);
-  const modeSwitch = <Segmented options={[...AGENTS_MODES]} value={mode} onChange={(m) => { setKept(m); if (m === "lite") onFull(false); }} a11y="Agents mode" />;
+  // A request to show Lite (the sidebar Running tile, an open-run link without a run) reaches a tab that is already mounted.
+  // The last request applied is kept too, so a tab that mounts with a request applies it once, and a later remount does not.
+  useEffect(() => {
+    const n = liteRequest ?? 0;
+    if (n === keptRead("agents.liteSeen", 0)) return;
+    keptWrite("agents.liteSeen", 0, n);
+    setKept("lite");
+  }, [liteRequest, setKept]);
+  const modeSwitch = <Segmented options={[...AGENTS_MODES]} value={mode} onChange={(m) => { if (m === "full") onConsumeOpenRun?.(); setKept(m); if (m === "lite") onFull(false); }} a11y="Agents mode" />;
   return mode === "lite"
     ? <AgentsLite repo={repo} openAgent={openAgent} openRun={openRun} onConsumeOpenRun={onConsumeOpenRun} onSettings={onSettings} modeSwitch={modeSwitch} />
     : <FullFlow repo={repo} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch} />;
