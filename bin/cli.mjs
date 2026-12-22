@@ -27,7 +27,7 @@ import { CLI_COMMANDS, lintAll } from "../workflow/lib/lint.mjs";
 import { applyLocalPermissions, initPermissions, PERMISSION_PROVIDERS, permissionLocation, permissionRunCwd, permissionRunHint, readPermissions, supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 import { audit, issueState, labelsCheck, labelsSync, pool, prLabel, promote } from "../workflow/lib/ops.mjs";
 import { discoverableProviders, parseTarget, providerNames, resolveProvider, roleProviders } from "../workflow/lib/providers.mjs";import { describeSize, DISPATCH_ROLES, EFFORT_LEVELS, effortForRole, MODEL_ROLES, modelChoice, modelListForRole } from "../workflow/lib/protocol.mjs";
-import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
+import { addEntry, checkMemory, collectProposals, TEMPLATE as MEMORY_TEMPLATE, verifierProposals } from "../workflow/lib/memory.mjs";
 import * as envelope from "../workflow/lib/report.mjs";
 import * as corrections from "../workflow/lib/corrections.mjs";
 import * as artifacts from "../workflow/lib/artifacts.mjs";import { skillsReport } from "../workflow/lib/skill-check.mjs";
@@ -1684,7 +1684,7 @@ async function main() {
         const n = option("--pr") || option("--issue");
         if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
         const { config, gh } = ctx();
-        const { text: next, added } = collectProposals(text, envelope.latestReport(gh.issueItems(Number(n)), config));
+        const { text: next, added } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
         if (added.length) fs.writeFileSync(file, next);
         console.log(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
         return process.exit(checkMemory(next).length ? 1 : 0);
