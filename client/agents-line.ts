@@ -16,7 +16,7 @@ export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement:
 export const FACTORY = {
   floor: "#14161a", floorAlt: "#181b20", panel: "#1e2126", plate: "#2a2f36", edge: "#3a4049", text: "#eceef1", muted: "#9aa1ab",
   belt: "#0b0c0e", tread: "#2e333a", roller: "#4a5059", steel: "#6b727c",
-  hazard: "#f2b705", ok: "#3ddc84", warn: "#ffb020", danger: "#ff5a4f",
+  hazard: "#f2b705", ok: "#3ddc84", warn: "#ffb020", danger: "#ff5a4f", merge: "#b38cff", mergeEdge: "#7650c4",
   crate: "#b8854e", crateEdge: "#8c6238", crateInk: "#2a1d10", sticker: "#efe6d2", visor: "#0e1114",
 };
 
@@ -222,16 +222,25 @@ export function handBacks(c: Crate): { from: Station; to: Station }[] {
   return out;
 }
 
-// The approval text for a crate at Approval or Merge: one explicit text from
-// `Awaiting approval`, `Human approved`, `Human rejected`,
-// `Supervisor approved`, `Supervisor rejected`. The accessible label also names
-// the actor login when a decision exists.
-export function approvalText(c: Crate): { text: string; a11y: string } | null {
+// The approval mark for a crate at Approval or Merge: an icon, not a sentence. Awaiting approval is a raised hand,
+// approved a check, rejected a cross. A decision has a line under the icon: `Supervisor` when the supervisor decided,
+// else the approver's login. The accessible label keeps the full wording (`Supervisor approved by <login>`).
+export type ApprovalMark = { kind: "awaiting" | "approved" | "rejected"; icon: "Hand" | "Check" | "X"; tone: "hazard" | "ok" | "danger"; under: string | null; a11y: string };
+export function approvalMark(c: Crate): ApprovalMark | null {
   const a = c.approval;
   if (!a) return null;
-  if (!a.by) return { text: a.state, a11y: a.state };
-  return { text: a.state, a11y: `${a.state} by ${a.by}` };
+  const a11y = a.by ? `${a.state} by ${a.by}` : a.state;
+  const decided = /\bapproved$/i.test(a.state) ? "approved" : /\brejected$/i.test(a.state) ? "rejected" : null;
+  if (!decided) return { kind: "awaiting", icon: "Hand", tone: "hazard", under: null, a11y };
+  const under = a.actor === "supervisor" ? "Supervisor" : a.by;
+  return decided === "approved"
+    ? { kind: "approved", icon: "Check", tone: "ok", under, a11y }
+    : { kind: "rejected", icon: "X", tone: "danger", under, a11y };
 }
+
+// Whether the crate shows the raised hand: held for the maintainer only while it waits at Approval. The projection also
+// sets `waitsOnYou` at Merge (the engine merges, nobody holds the crate), and the lane order still reads that flag.
+export const holdsForYou = (c: Crate): boolean => !!c.waitsOnYou && c.station === "approval";
 
 // The rework loop for a crate with a recorded merge hand-back: drawn as a red
 // loop from Merge to Implement with the text `Rework`. A crate without
@@ -277,7 +286,7 @@ export const SHIP_BELT_GAP = 10;
 export const SHIP_OVERFLOW_W = 88;
 
 export function shipCrateSize(compact: boolean): { w: number; h: number } {
-  return compact ? { w: 78, h: 38 } : { w: 88, h: 42 };
+  return compact ? { w: 52, h: 28 } : { w: 62, h: 32 };
 }
 
 export function shipBeltWindow(items: readonly ShipItem[], limit = SHIP_BELT_LIMIT): { shown: ShipItem[]; overflow: number } {

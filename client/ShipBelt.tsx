@@ -124,29 +124,29 @@ function ShipCrate({
   const box = (
     <View
       style={{
-        width: size.w, height: size.h, borderRadius: 3, backgroundColor: F.crate,
-        borderWidth: 2, borderColor: F.crateEdge, alignItems: "center", justifyContent: "center", gap: 1,
+        width: size.w, height: size.h, borderRadius: 3, backgroundColor: F.merge,
+        borderWidth: 2, borderColor: F.mergeEdge, alignItems: "center", justifyContent: "center", gap: 1,
       }}
     >
       <View
         pointerEvents="none"
         style={{
           position: "absolute", left: 2, right: 2, top: 2, bottom: 2,
-          borderWidth: 1, borderColor: F.crateEdge, borderRadius: 1, opacity: 0.6,
+          borderWidth: 1, borderColor: F.mergeEdge, borderRadius: 1, opacity: 0.6,
         }}
       />
       <Text
         numberOfLines={1}
         style={{
-          fontSize: compact ? 11 : 12, lineHeight: compact ? 13 : 14, fontWeight: "900",
+          fontSize: compact ? 10 : 11, lineHeight: compact ? 12 : 13, fontWeight: "900",
           color: F.crateInk, fontFamily: MONO, fontVariant: TABULAR,
         }}
       >
         {ship.issue != null ? `#${ship.issue}` : `PR ${ship.pr}`}
       </Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 3, borderRadius: 2, backgroundColor: F.sticker }}>
-        <Icon name="GitPullRequest" size={8} color={F.crateInk} />
-        <Text numberOfLines={1} style={{ fontSize: 9, lineHeight: 11, fontWeight: "700", color: F.crateInk, fontFamily: MONO, fontVariant: TABULAR }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 2, borderRadius: 2, backgroundColor: F.sticker }}>
+        {compact ? null : <Icon name="GitPullRequest" size={8} color={F.crateInk} />}
+        <Text numberOfLines={1} style={{ fontSize: compact ? 8 : 9, lineHeight: compact ? 10 : 11, fontWeight: "700", color: F.crateInk, fontFamily: MONO, fontVariant: TABULAR }}>
           {ship.issue != null ? `PR ${ship.pr}` : "Merged"}
         </Text>
       </View>
@@ -154,11 +154,11 @@ function ShipCrate({
         pointerEvents="none"
         style={{
           position: "absolute", right: -5, top: -5, width: 16, height: 16, borderRadius: 8,
-          backgroundColor: F.ok, borderWidth: 1.5, borderColor: F.belt,
+          backgroundColor: F.belt, borderWidth: 1.5, borderColor: F.merge,
           alignItems: "center", justifyContent: "center", transform: [{ scale: sealScale }],
         }}
       >
-        <Icon name="Check" size={9} color={F.belt} />
+        <Icon name="Check" size={9} color={F.merge} />
       </Animated.View>
     </View>
   );

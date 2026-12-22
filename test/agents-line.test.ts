@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalText, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type ShipItem, type Stamp } from "../client/agents-line.ts";
+import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalMark, holdsForYou, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type ShipItem, type Stamp } from "../client/agents-line.ts";
 import { shipBrief } from "../client/task-brief.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
@@ -463,13 +463,31 @@ test("full screen is on only for the Agents view with no page open, and Escape l
   assert.equal(escapeLeavesFull({ full: false, sheetOpen: false, key: "Escape" }), false);
 });
 
-test("approval text shows one of the five states and names the actor login", () => {
+test("approval mark is an icon: raised hand, check or cross, with the approver under a decision", () => {
   const base = crate(219, "approval", 0);
   const at = new Date(0).toISOString();
-  assert.deepEqual(approvalText({ ...base, approval: { state: "Awaiting approval", by: null, actor: null, pr: 241, head: "h", at } }), { text: "Awaiting approval", a11y: "Awaiting approval" });
-  assert.deepEqual(approvalText({ ...base, approval: { state: "Human approved", by: "octocat", actor: "human", pr: 241, head: "h", at } }), { text: "Human approved", a11y: "Human approved by octocat" });
-  assert.deepEqual(approvalText({ ...base, approval: { state: "Supervisor rejected", by: "bot", actor: "supervisor", pr: 241, head: "h", at } }), { text: "Supervisor rejected", a11y: "Supervisor rejected by bot" });
-  assert.equal(approvalText(base), null);
+  const mark = (state: string, by: string | null, actor: string | null) => approvalMark({ ...base, approval: { state, by, actor, pr: 241, head: "h", at } });
+  assert.deepEqual(mark("Awaiting approval", null, null), { kind: "awaiting", icon: "Hand", tone: "hazard", under: null, a11y: "Awaiting approval" });
+  assert.deepEqual(mark("Human approved", "octocat", "human"), { kind: "approved", icon: "Check", tone: "ok", under: "octocat", a11y: "Human approved by octocat" });
+  assert.deepEqual(mark("Supervisor approved", "bot", "supervisor"), { kind: "approved", icon: "Check", tone: "ok", under: "Supervisor", a11y: "Supervisor approved by bot" });
+  assert.deepEqual(mark("Human rejected", "octocat", "human"), { kind: "rejected", icon: "X", tone: "danger", under: "octocat", a11y: "Human rejected by octocat" });
+  assert.deepEqual(mark("Supervisor rejected", "bot", "supervisor"), { kind: "rejected", icon: "X", tone: "danger", under: "Supervisor", a11y: "Supervisor rejected by bot" });
+  assert.equal(approvalMark(base), null);
+});
+
+test("the raised hand shows only while the crate waits at Approval", () => {
+  assert.equal(holdsForYou(crate(219, "approval", 0, [], [], true)), true);
+  assert.equal(holdsForYou(crate(219, "approval", 0)), false);
+  // At Merge the projection still sets waitsOnYou, with or without a merge attempt: no hand either way.
+  assert.equal(holdsForYou(crate(219, "merge", 0, [], [], true)), false);
+  assert.equal(holdsForYou({ ...crate(219, "merge", 0, [], [], true), merge: { pr: 241, head: "h", since: 0 } }), false);
+});
+
+test("the ship belt crates are clearly smaller than before and Merge has its own purple", () => {
+  assert.ok(shipCrateSize(true).w <= 56 && shipCrateSize(true).h <= 30);
+  assert.ok(shipCrateSize(false).w <= 66 && shipCrateSize(false).h <= 34);
+  const others = [FACTORY.ok, FACTORY.warn, FACTORY.danger, FACTORY.hazard];
+  assert.ok(!others.includes(FACTORY.merge));
 });
 
 test("rework draws a loop from merge to implement only with a recorded hand-back", () => {
