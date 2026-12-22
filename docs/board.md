@@ -238,7 +238,7 @@ Each station has a plate with one word, for example **Running**, **Quota wait** 
 
 The tab shows these states:
 
-- **Loading**: the first read is not finished.
+- **Loading**: the first read is not finished. The booth shows **Loading**.
 - **Error**: no line could be read. The banner gives the cause, and **Retry** reads again.
 - **Failed refresh**: the line that was read last stays on screen, and the banner shows over it.
 - **Empty**: the line shows **No work on the line**.

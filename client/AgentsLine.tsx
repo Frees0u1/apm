@@ -193,7 +193,7 @@ function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { s
 function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; profile: boolean; onProfile(open: boolean): void; openAgent?: (agentId: string) => void; onRobot(a: CardAgent, c: Crate | null): void; loading: boolean; error: boolean }) {
   const { compact } = useUi();
   const tone: Tone = error ? "danger" : head?.tone ?? "muted";
-  const word = error ? "No records" : loading ? "Starting" : head?.word ?? "Idle";
+  const word = error ? "No records" : loading ? "Loading" : head?.word ?? "Idle";
   const facts = head?.facts.join(" · ") ?? "";
   return (
     <View accessibilityLabel={`Engine, ${word}${facts ? `, ${facts}` : ""}`} style={{ marginHorizontal: space[4], marginBottom: space[2], paddingVertical: compact ? space[1] : space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
@@ -801,7 +801,6 @@ function RangeSheet(p: ReplayProps) {
   return (
     <Sheet title="Range" open={p.rangeOpen} onOpenChange={onOpenChange}>
       <View>
-        <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1, paddingHorizontal: space[4], paddingVertical: space[1] }}>RANGE</Text>
         {p.choices.map((c) => (
           <PickRow key={c.key} label={c.label} sub={c.sub} current={c.key === p.rangeKey} onPress={() => p.onPick(c.key)} />
         ))}

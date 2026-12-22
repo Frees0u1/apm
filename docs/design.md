@@ -1540,7 +1540,7 @@ The replay is the line's run history: the same line as it stood at an earlier ti
 | State | Treatment |
 | --- | --- |
 | Empty | The rows and plates stand with no lane; `No work on the line` across the plan row; the Shipped count stays |
-| Loading | The rows and plates with a blank bar for each word, no lanes, the booth `Starting` |
+| Loading | The rows and plates with a blank bar for each word, no lanes, the booth `Loading` |
 | Error | The booth's lamp red, `No records`; the kit `Banner` under it: "Couldn't read the engine's records" with the cause and **Retry**. The floor stands empty with `—` on its plates; the console stays |
 | Engine paused | The booth `Paused (quota)` in amber with the provider's usage and resume time; the belts stop; the paused robots dim with an hourglass |
 | Several robots on a crate | Two, then `+N` (10.3); setup robots in the booth |
