@@ -135,6 +135,9 @@ function isLocal(part, all, ctx) {
   const script = INTERPRETER.test(path.basename(words[0])) ? words.slice(1).findIndex((w) => !w.startsWith("-")) + 1 : 0;
   const skill = script > 0 && kitScript(words[script], ctx);
   if (!argsLocal(words, { literal, tree, sed, script, skill }, ctx)) return false;
+  // A plain read that names a path known to lie outside every readable directory (a symlink in the worktree to a file
+  // outside it) is not local, though its word is inside the worktree.
+  if (outsideRead(words, ctx)) return false;
   return fileWrites(part).every((r) => tree(r.target)) && fileReads(part).every((r) => tree(r.target) || readable(r.target, ctx));
 }
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
