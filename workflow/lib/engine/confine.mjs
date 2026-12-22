@@ -60,7 +60,9 @@ function writeSettings(cwd, rel, settings, deny, replacedBy) {
     path.join(cwd, rel),
     (cur) => {
       replaced = replacedBy?.(cur.permissions?.allow, cur.permissions?.deny) ?? null;
-      return { ...cur, permissions: { ...cur.permissions, allow: settings.permissions.allow, deny } };
+      // The ask rules every role shares are added to the file's own; none of the file's is dropped.
+      const ask = [...new Set([...(cur.permissions?.ask ?? []), ...(settings.permissions.ask ?? [])])];
+      return { ...cur, permissions: { ...cur.permissions, allow: settings.permissions.allow, deny, ...(ask.length ? { ask } : {}) } };
     },
     rel,
   );

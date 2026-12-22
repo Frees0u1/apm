@@ -312,8 +312,10 @@ const isAgentSpawn = (worst, units, req) =>
 
 // A wait that no standing allowance may settle (`held`): the line names a Tier 0 invariant, spawns an agent, or leaves the worktree.
 // The supervisor's `supervisor answer` refuses the same waits (supervisor-gates.mjs).
-function heldWait(worst, { invariantText, spawn, escaping }) {
+// A filed issue is held too: only the maintainer answers its card, which shows the draft.
+function heldWait(worst, { invariantText, spawn, escaping, intake }) {
   if (worst?.decision !== "pending") return null;
+  if (intake) return "intake-file";
   if (invariantText) return "invariant-text";
   if (spawn) return "agent-spawn";
   return escaping ? "escapes-worktree" : null;
@@ -331,8 +333,9 @@ function settle(env, out) {
   // A spawn the classifier could not name (a substitution) is still denied for a role whose rules deny spawning.
   if (spawn && pending && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) return out("deny", "rule:spawn-agent");
   const escaping = units.some((u, i) => u.escapes && ds[i].decision === "pending");
-  if (pending && ctx.unattended && !spawn && !escaping) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
-  const held = heldWait(worst, { invariantText, spawn, escaping });
+  const intake = ds.some((d) => d.decision === "pending" && d.rule === "rule:intake-file");
+  if (pending && ctx.unattended && !spawn && !escaping && !intake) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
+  const held = heldWait(worst, { invariantText, spawn, escaping, intake });
   if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier, ...(held ? { held } : {}) });
   return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }

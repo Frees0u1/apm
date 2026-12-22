@@ -9,6 +9,9 @@ import { engineState, stateOf } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, isNativeQuestion, normalize, patternFor, reportQuestion } from "../broker.mjs";
 import { normalizeDenialShape, sanitizeDenialText } from "../denial-shape.mjs";
+import { parseCommand, simples } from "../parse-cmd.mjs";
+import { draftFacts, kitRepo, readPackage } from "../request.mjs";
+import { repoSlug } from "../state.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,7 +19,7 @@ import path from "node:path";
 import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
 import { configuredSkills } from "../skill-names.mjs";
-import { globalNpmRoot, kitReadPaths, readableDirs } from "../skills.mjs";
+import { globalNpmRoot, kitReadPaths, PACKAGE_ROOT, readableDirs } from "../skills.mjs";
 import { npmScriptsContext } from "./npm-scripts.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
@@ -174,7 +177,13 @@ export function isQuestionAsk(ask) {
 // The text a maintainer Deny sends the agent. A request no rule matched (`needs:<capability>`) also names the capability
 // and the grant pattern, and tells the agent to report it instead of sending a similar request.
 // `supervisor` (a reason) names the Autopilot supervisor and its reason instead of the maintainer.
-export function denialMessage(by, ask, tail, { supervisor = false, reason = null } = {}) {
+// A declined filing (`apm-flow request file`) is not a failure: the message gives the maintainer's note and tells the
+// agent to go on with its work. `note`: what the maintainer wrote with the decline.
+export function denialMessage(by, ask, tail, { supervisor = false, reason = null, note = null } = {}) {
+  if (ask?.held === "intake-file") {
+    const who = supervisor ? `The Autopilot supervisor (${by})` : `The maintainer (${by})`;
+    return `${who} declined filing this issue.${note ? ` Note: ${note}` : ""} Continue your work and do not run \`apm-flow request file\` again for this draft.`;
+  }
   const base = supervisor ? `The Autopilot supervisor (${by}) denied this. Reason: ${reason}. ${tail}` : `The maintainer (${by}) denied this. ${tail}`;
   const m = /^needs:([\w./+-]{1,120})$/.exec(String(ask?.rule ?? ""));
   if (!m) return base;
@@ -184,13 +193,31 @@ export function denialMessage(by, ask, tail, { supervisor = false, reason = null
   return `${base} It needed the capability \`${m[1]}\`.${pattern} Name this capability in your report and do not send a similar request.`;
 }
 
-export function buildAskRecord(q, d, provider, now, existing = null) {
+// The draft a held `apm-flow request file` would file, for the card: read from the draft file the command names, in the
+// run's working directory. `root`: the repository the engine runs for (this repository unless --upstream).
+function intakeDraft(q, provider, { cwd = null, root = null } = {}) {
+  const command = normalize(q, provider).command ?? "";
+  const words = simples(parseCommand(command)).find((s) => s.words.includes("request") && s.words.includes("file"))?.words ?? command.split(/\s+/);
+  let kitRepoName = null;
+  try {
+    kitRepoName = kitRepo(readPackage(PACKAGE_ROOT));
+  } catch (e) {
+    ignore("the kit's repository is unknown: an --upstream draft shows no repository", e);
+  }
+  return draftFacts(words, { cwd: cwd ?? root, repo: root ? repoSlug(root) : null, kitRepoName });
+}
+
+// `where`: { cwd, root } of the run, to read the draft of a held `request file` (see intakeDraft).
+export function buildAskRecord(q, d, provider, now, existing = null, where = {}) {
   const at = existing?.at ?? new Date(now).toISOString();
+  const intake = d.held === "intake-file";
   const base = {
     subject: d.subject,
     rule: d.rule,
-    pattern: isNativeQuestion(q) ? null : patternFor(q, provider),
+    // A filing is answered once: "Always allow" writes no grant (no pattern).
+    pattern: isNativeQuestion(q) || intake ? null : patternFor(q, provider),
     at,
+    ...(intake ? { held: d.held, draft: intakeDraft(q, provider, where) } : {}),
     ...(existing?.deliveryError ? { deliveryError: existing.deliveryError } : {}),
   };
   if (isNativeQuestion(q)) {
@@ -399,7 +426,7 @@ export async function brokerRequests(engine, r, agent, backend) {
     } else {
       decided[q.id] = "pending";
       // What the maintainer is asked (the board's "Waits on you"), and the grant "Always allow" would write.
-      asked[q.id] = buildAskRecord(q, d, r.provider, engine.now());
+      asked[q.id] = buildAskRecord(q, d, r.provider, engine.now(), null, { cwd: r.cwd, root: engine.config?.root });
       left++;
     }
   }
@@ -526,7 +553,7 @@ export async function brokerBindingRequests(engine, b, agent, backend) {
       }
     } else {
       decided[q.id] = "pending";
-      asked[q.id] = buildAskRecord(q, d, r.provider, engine.now());
+      asked[q.id] = buildAskRecord(q, d, r.provider, engine.now(), null, { cwd: r.cwd, root: engine.config?.root });
       enqueue(engineState(engine), { key: permissionKey(r.run, q.id), kind: "permission", text: permissionSignalText(label(r), q, d), ref: r.ref }, engine.now());
       left++;
     }
@@ -691,7 +718,7 @@ export function notePermission(engine, run, requestId, { by, note }) {
   return { run, request: requestId, note, issue };
 }
 
-export async function answerPermission(engine, run, requestId, answer, { by, backend, answers = null, reason = null, resolutionBy = "maintainer" }) {
+export async function answerPermission(engine, run, requestId, answer, { by, backend, answers = null, reason = null, note = null, resolutionBy = "maintainer" }) {
   if (!PERMISSION_ANSWERS.includes(answer) && answer !== "answer") throw new Error(`answer is one of ${PERMISSION_ANSWERS.join(", ")}, answer`);
   if (resolutionBy === "supervisor" && answer !== "deny" && answer !== "once") {
     throw Object.assign(new Error("the supervisor may only answer deny or once, never always or a question"), { code: "INVALID_ANSWER" });
@@ -751,7 +778,7 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
     }
     // A script-like command has no pattern (patternFor returns null): "always" is answered once and no grant is written.
     const grant = answer === "always" && ask?.pattern !== null ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
-    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason }) } : { behavior: "allow" };
+    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason, note }) } : { behavior: "allow" };
     const decision = answer === "deny" ? "deny" : "approve";
     const suspended = Boolean(r.userWaitSuspended);
     if (suspended && !hasFreeRoleSlot(listRuns(engineState(engine)), r.role, engine.config)) {
@@ -828,7 +855,7 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
       const pattern = ask?.pattern || patternFor({ id: requestId }, b.provider ?? b.agent?.provider ?? null);
       grant = engine.store.addGrant({ role: "implementer", pattern, by, reason: `always allowed from bound issue #${b.issue}` });
     }
-    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason }) } : { behavior: "allow" };
+    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason, note }) } : { behavior: "allow" };
     await backend.respondToPermission(handle, requestId, response);
     editBinding(engineState(engine), b.issue, (cur, raw) => {
       if (!raw) return null;
