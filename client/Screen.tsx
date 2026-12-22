@@ -16,7 +16,7 @@ import { RepoTitle } from "./RepoTitle";
 import { scopePrs } from "./repo-scope";
 import { useRepoChoice } from "./useRepoChoice";
 import { SupervisorOutbox } from "./SupervisorOutbox";
-import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider } from "./RepoEngines";
+import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider, TabEnginesProvider } from "./RepoEngines";
 import { boardGate, loginHeld, loginState, type ConfigData } from "./login";
 import { LIST_GC_MS, LIVE_REFRESH_MS, REFRESH_MS, useUserRefresh } from "./refresh";
 import { AgentsTab } from "./AgentsTab";
@@ -225,7 +225,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         openAgent={openAgent}
         // A request filed for another repository keeps its toast but does not move the Board.
         onFiled={(row) => { if (row.number && row.repo.toLowerCase() === repo.toLowerCase()) showIssue(row.repo, row.number); }}>
-        <RepoEnginesProvider repos={repos}>
+        <RepoEnginesProvider repo={repo}>
         <OpenRequests signal={compose} />
         {full ? null : <Toolbar view={settingsOpen ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen}
           onView={(v) => guard(() => { setView(v); closeSettings(); })} onSettings={() => guard(() => setPanel(settingsOpen ? null : "settings"))} />}
@@ -241,12 +241,12 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             // The page of one repository: a switch remounts it, and the guard has asked about its edits before that.
             : panel === "apm-config" ? <ApmConfigPage key={repo} repo={repo} focus={configFocus} onBack={() => guard(closeSettings)} onDirty={reportDirty} />
             // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
-            : view === "tasks" ? <TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
+            : view === "tasks" ? <TabEnginesProvider repo={repo}><TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} /></TabEnginesProvider>
             : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
             : view === "docs" ? <DocsView key={repo} repo={repo} open={docsOpen?.repo === repo ? docsOpen.path : null} onOpen={(path) => setDocsOpen(path ? { repo, path } : null)} />
             : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} />
             : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
-            : <ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} />}
+            : <TabEnginesProvider repo={repo}><ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} /></TabEnginesProvider>}
           </Animated.View>
           </OpenNeedsContext.Provider>
           </FocusPrContext.Provider>
@@ -270,7 +270,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
 function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
   const { c, compact } = useUi();
   const engines = useContext(RepoEnginesContext);
-  // The For you count is the selected repository's; every other repository only shows as the title's dot (RepoTitle).
+  // The For you count is the selected repository's; the shell reads no other repository.
   const badge = reviewBadge([engines.get(p.repo.toLowerCase())?.inbox]);
   const qc = useQueryClient();
   const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : p.view === "agents" ? "line" : p.view === "docs" ? "docs" : "prs"];

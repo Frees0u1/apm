@@ -34,19 +34,28 @@ function useFeed<T>(sub: Parameters<typeof useSubscription>[0], repo: string) {
   return { data: data?.repo === repo ? data.value : null, state };
 }
 export const useEngineStatus = (repo: string) => useFeed<EngineStatus>(engineStatus as never, repo);
-export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
+// The shell's part: the status (Supervisor outbox) and the inbox (For you badge).
+export function useShellEngine(repo: string): Pick<RepoEngineSnapshot, "status" | "inbox" | "inboxError"> {
   const status = useEngineStatus(repo);
   const box = useFeed<Inbox>(inbox as never, repo);
-  const runs = useFeed<{ runs: RunRow[]; queued?: QueuedJob[]; error: string | null }>(runsFeed as never, repo);
-  const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo);
   return {
     status: status.data,
     inbox: box.data,
     inboxError: !box.data && box.state.status === "error" ? msg(box.state.error) : null,
+  };
+}
+// The part that For you, Tasks and Agents open: the live runs, the queued jobs and the runtime holds.
+export function useTabEngine(repo: string): Pick<RepoEngineSnapshot, "runs" | "queued" | "runtime" | "runtimeError"> {
+  const runs = useFeed<{ runs: RunRow[]; queued?: QueuedJob[]; error: string | null }>(runsFeed as never, repo);
+  const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, repo);
+  return {
     runs: runs.data?.runs ?? null, queued: runs.data?.queued ?? null,
     runtime: runtime.data?.entries ?? null,
     runtimeError: runtime.data?.error ?? null,
   };
+}
+export function useRepoEngineSnapshot(repo: string): RepoEngineSnapshot {
+  return { ...useShellEngine(repo), ...useTabEngine(repo) };
 }
 
 // The maintainer's gh login, so a run they started reads "started by you".

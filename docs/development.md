@@ -91,7 +91,7 @@ npm run bench:tabs -- --ref origin/main
 - `--tabs <a,b>` limits the run to the named tabs: `Shell`, `For you`, `Tasks`, `Agents`, `APM`, `Stats`, `Docs`, `APM config`, `About`.
 - `--out <dir>` sets the output directory. The default is `.apm/tmp/bench-tabs`. The command writes `tabs.md` (the Markdown table) and `tabs.json` (the same data with the machine, the Node version and the commits).
 
-The tab time is the time until the slowest read of the tab has its first value. A subscription has its first value at its first pushed event. An RPC has its value when it resolves. The `Shell` row is the reads that stay open on every tab: the engine subscriptions of `RepoEnginesProvider`, the sidebar and `whoami`.
+The tab time is the time until the slowest read of the tab has its first value. A subscription has its first value at its first pushed event. An RPC has its value when it resolves. The `Shell` row is the reads that stay open on every tab: the status and inbox subscriptions of `RepoEnginesProvider` (selected repository only), the sidebar and `whoami`. For you, Tasks and Agents add the runs and runtime subscriptions. `test/board-tab-reads.test.ts` checks the client source against this list.
 
 Two rows time the settings pages. The `APM config` row times `configGet`, the read of the APM config page. The `About` row times `repoWorkflows`. Its time includes one `gh api` read of `.github/apm.example.yml` on each open, because the handler clears the workflow cache first. The Settings screen itself starts only `requestProviders`. The always-open `requestsFeed` is also not timed. Both need a Paseo connection, which the script does not start. `NOT_TIMED` in `reads.mjs` lists them with the reason.
 
