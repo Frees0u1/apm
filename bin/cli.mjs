@@ -617,9 +617,9 @@ async function main() {
     }
 
     case "profile": {
-      const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
+      const [{ v2ctx, byLogin, primaryRoot, statePath }, v2, { pinnedTo }] = await Promise.all([kit(), lib("config/commands"), lib("engine/control")]);
       const { store, primary, root } = v2ctx();
-      const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary };
+      const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary, pinned: (dropped) => pinnedTo(statePath(primaryRoot(root)), dropped) };
       return emit(cmd, () => v2.profileCommand(store, sub, argv.slice(2), opts));
     }
 
@@ -1326,16 +1326,16 @@ async function main() {
       }
     }
     case "pr-label": {
-      const [{ ctx }, { prLabel }, ident] = await Promise.all([kit(), lib("ops"), lib("identity")]);
+      const [{ ctx, stateDir, primaryRoot }, { prLabel }, ident, { listRuns: listEngineRuns }] = await Promise.all([kit(), lib("ops"), lib("identity"), lib("engine/runs")]);
       const { gh, config } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("pr-label <pr> <state|none>");
-      return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0], config, { worker: ident.hasAgentMarkers(process.env) && process.env.APM_ROLE !== "supervisor" })}`);
+      return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0], config, { worker: ident.blockedWorker(process.env, () => listEngineRuns(stateDir(primaryRoot(config.root)))) })}`);
     }
     case "issue-state": {
-      const [{ ctx, repoRoot, configStore }, { issueState }, { heldReason }, ident] = await Promise.all([kit(), lib("ops"), lib("engine/work"), lib("identity")]);
+      const [{ ctx, repoRoot, configStore, stateDir, primaryRoot }, { issueState }, { heldReason }, ident, { listRuns: listEngineRuns }] = await Promise.all([kit(), lib("ops"), lib("engine/work"), lib("identity"), lib("engine/runs")]);
       const { config, gh } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("issue-state <issue> <state>");
-      return console.log(`#${sub}: ${issueState(gh, Number(sub), rest[0], { held: rest[0] === "Working" ? heldReason(configStore(repoRoot()), gh, config, Number(sub)) : null, worker: ident.hasAgentMarkers(process.env) && process.env.APM_ROLE !== "supervisor" })}`); // a hold or pause refuses the claim
+      return console.log(`#${sub}: ${issueState(gh, Number(sub), rest[0], { held: rest[0] === "Working" ? heldReason(configStore(repoRoot()), gh, config, Number(sub)) : null, worker: ident.blockedWorker(process.env, () => listEngineRuns(stateDir(primaryRoot(config.root)))) })}`); // a hold or pause refuses the claim
     }
     case "ci": {
       const [{ ctx }, ci] = await Promise.all([kit(), lib("ci")]);

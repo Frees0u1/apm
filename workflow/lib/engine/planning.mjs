@@ -12,7 +12,7 @@
 // a decision) is awaited instead of starting another planner.
 import { engineState } from "./state/index.mjs";
 import { conditionMet } from "../config/runtime.mjs";
-import { backlogCandidates, hasManualLabel, issueFromBranch, queueOrder, STATES, typeOf } from "../protocol.mjs";
+import { backlogCandidates, hasManualLabel, isEpic, issueFromBranch, queueOrder, STATES, typeOf } from "../protocol.mjs";
 import { isSplit, issueSize, planState, sizeLabel, sizesOf } from "../plan.mjs";
 import { capacityFor, dependenciesOf, runtimeGates } from "./admit.mjs";
 import { bindingWaits, listBindings } from "./implementers.mjs";
@@ -76,7 +76,7 @@ export function readyFromSnapshot(snap, config, runsList = [], { waiting = new S
     const st = planState(i, config);
     return st.ok && isSplit(st.plan, config);
   };
-  const pending = snap.issues.filter((i) => names(i).includes("Ready") && !hasManualLabel(i) && !linked.has(i.number) && !taken(i) && !tracker(i) && !waiting.has(i.number));
+  const pending = snap.issues.filter((i) => names(i).includes("Ready") && !hasManualLabel(i) && !isEpic(i) && !linked.has(i.number) && !taken(i) && !tracker(i) && !waiting.has(i.number));
   return queueOrder(pending, { open, dependsPattern: config.dependsPattern, catalog: config.labels || [] }).ready.map((r) => r.issue);
 }
 
@@ -112,7 +112,7 @@ export const readySkipped = (engine, snap, ready, queuedJobs = []) => {
   for (const i of snap.issues.filter((x) => names(x).includes("Ready") && !inReady.has(x.number))) {
     const st = planState(i, engine.config);
     const dep = dependenciesOf(i, engine.config.dependsPattern, i.number).find((n) => open.has(n));
-    const reason = hasManualLabel(i) ? "Manual" : linked.has(i.number) ? "a PR is open" : st.ok && isSplit(st.plan, engine.config) ? "split tracker" : dep ? `waiting on #${dep}` : null;
+    const reason = hasManualLabel(i) ? "Manual" : isEpic(i) ? "epic" : linked.has(i.number) ? "a PR is open" : st.ok && isSplit(st.plan, engine.config) ? "split tracker" : dep ? `waiting on #${dep}` : null;
     if (reason) out.push({ issue: i.number, reason });
   }
   return out;
@@ -140,7 +140,7 @@ export function planJobs(engine, snap, runsList = listRuns(engineState(engine)),
   const parked = waitingIssues(engine, runsList);
   let room = capacityFor(config, "planner") - (activeByRole(runsList).planner || 0) - waiting.size;
   if (room <= 0) return [];
-  const skip = (i) => hasManualLabel(i) || held.has(i.number) || deferred.has(i.number) || bound.has(i.number) || linked.has(i.number) || waiting.has(i.number) || parked.has(i.number) ||
+  const skip = (i) => hasManualLabel(i) || isEpic(i) || held.has(i.number) || deferred.has(i.number) || bound.has(i.number) || linked.has(i.number) || waiting.has(i.number) || parked.has(i.number) ||
     dependenciesOf(i, config.dependsPattern, i.number).some((n) => open.has(n));
 
   const order = queueOrder(snap.issues.filter((i) => names(i).includes("Ready") && !skip(i)), { open, dependsPattern: config.dependsPattern, catalog: config.labels || [] }).ready.map((r) => r.issue);
@@ -180,7 +180,7 @@ export async function sizeFromPlans(engine, snap) {
   if (!(engine.config.labels || []).some((l) => l.group === "size")) return [];
   const out = [];
   for (const i of snap.issues) {
-    if (issueSize(i, engine.config) || hasManualLabel(i) || !names(i).some((n) => STATES.includes(n))) continue;
+    if (issueSize(i, engine.config) || hasManualLabel(i) || isEpic(i) || !names(i).some((n) => STATES.includes(n))) continue;
     const st = planState(i, engine.config);
     const label = st.ok ? sizeLabel(st.plan.size, sizes) : null;
     if (!label) continue;

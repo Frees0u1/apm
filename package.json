@@ -30,7 +30,8 @@
     "screenshots": "node scripts/screenshots/run.mjs",
     "eva:report": "node scripts/eva/report.mjs",
     "eva:snapshot": "node scripts/eva/snapshot.mjs",
-    "trace": "node --experimental-strip-types scripts/trace/run.mjs",
+    "bench:tabs": "node --experimental-strip-types --no-warnings scripts/bench-tabs/run.mjs",
+    "trace":"node --experimental-strip-types scripts/trace/run.mjs",
     "policy-diff": "node scripts/policy-diff.mjs",
     "state-chart": "node scripts/state-chart.mjs",
     "unused-exports": "node scripts/unused-exports.mjs"

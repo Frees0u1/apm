@@ -14,14 +14,14 @@ Do not add spaces around the colon. These conventions apply to kit labels. Repos
 
 ## Groups
 
-Every label belongs to a `group`. The kit reads labels by group, not by name, except for the seven state names, the two verdict names, and `Manual`. The group determines how the kit uses the label and which rule `apm-flow labels check` enforces. Code: `KIT_GROUPS` in [`workflow/lib/config.mjs`](../lib/config.mjs); `planSync`, `checkIssues`, and `labelDrift` in [`workflow/lib/labels.mjs`](../lib/labels.mjs).
+Every label belongs to a `group`. The kit reads labels by group, not by name, except for the seven state names, the two verdict names, `Manual`, and `Epic`. The group determines how the kit uses the label and which rule `apm-flow labels check` enforces. Code: `KIT_GROUPS` in [`workflow/lib/config.mjs`](../lib/config.mjs); `planSync`, `checkIssues`, and `labelDrift` in [`workflow/lib/labels.mjs`](../lib/labels.mjs).
 
 | Group | Default values | Kit behavior | Rule |
 |---|---|---|---|
 | `state` | `Backlog`, `Triage`, `Ready`, `Working`, `PendingDesign`, `PendingReview`, `Blocked` | Controls the issue and PR lifecycle ([states.md](states.md)). `Backlog` marks work acceptable to schedule (trusted issues can be auto-promoted). `Triage` requires a maintainer decision first. | Exactly one on each open issue; none on closed issues; at most one on an open PR. |
 | `priority` | `Priority:P0` (broken or losing data), `Priority:P1` (clear pain), `Priority:P2` (nice to have), `Priority:P3` (low) | Orders the queue and Backlog selection by catalog order (first is highest; unlabeled issues sort last). | At most one. |
 | `size` | `Size:S` (about 1 hour), `Size:M` (1–3 hours), `Size:L` (split first) | Selects the model in `providers.<name>.models` by full label name or the suffix after `Key:` (`S`). List sizes smallest first: the last (largest) size is split by a planner instead of auto-implemented. Size does not rank the queue ([states.md](states.md#11-picking-from-backlog)). | At most one. |
-| `mode` | `Explore` (delivers a report), `Design` (requires a design draft on a draft PR; [design-review.md](design-review.md)), `Manual` (`#5319E7`, maintainer-managed lifecycle) | `Explore` and `Design` select the model alone (their entry in `models`, else `default`, ignoring size). `Manual` does not affect model selection, stops automatic dispatch, promotion, verification, and merge on the issue and its linked PR (unless `--force` is passed), and cancels active non-forced runs. | At most one of `Explore` or `Design`. `Manual` can accompany another mode label. |
+| `mode` | `Explore` (delivers a report), `Design` (requires a design draft on a draft PR; [design-review.md](design-review.md)), `Manual` (`#5319E7`, maintainer-managed lifecycle), `Epic` (`#3E4B9E`, a tracker above split items; [states.md](states.md#12-plans)) | `Explore` and `Design` select the model alone (their entry in `models`, else `default`, ignoring size). `Manual` does not affect model selection, stops automatic dispatch, promotion, verification, and merge on the issue and its linked PR (unless `--force` is passed), and cancels active non-forced runs. `Epic` starts no planner and no implementer, and the engine never promotes the issue from `Backlog`; the tracker sweep still closes it. | At most one of `Explore`, `Design` or `Epic`. `Manual` can accompany another mode label. |
 | `verdict` | `Verdict:Pass`, `Verdict:Fail` (exact names only) | Records the verifier verdict on a PR's current head. Synced and cleared by the workflow ([report.md](report.md#verdict-labels)). Remove both labels from the catalog to disable verdicts. | PRs only; at most one. |
 | `source` | None by default (for example, `Source:Ops`) | Used by automations to deduplicate their own issues. | Any number. Do not add to issues opened by people. |
 | `area` | None (repository-defined) | Ignored by the kit, except `dispatch.backlog.exclude`. | Any number. |
@@ -31,7 +31,7 @@ Every label belongs to a `group`. The kit reads labels by group, not by name, ex
 
 The kit reserves:
 
-- the seven state names, the two verdict names, and `Manual`;
+- the seven state names, the two verdict names, `Manual`, and `Epic`;
 - the six interpreted groups: `state`, `priority`, `size`, `mode`, `source`, and `verdict`;
 - `<!-- apm:… -->` comment markers.
 
