@@ -166,7 +166,7 @@ Run `apm-flow engine rebuild-line` to rebuild the projection from the persisted 
 
 The projection requires a supported local filesystem and Python 3 for OS locking. The engine still prunes source files if the locking helper fails or times out. The history and stats commands continue to read the source files.
 
-The engine runs the delivery loop without an LLM ([design](architecture-v2/03-lifecycle-architecture.md), [spec](../workflow/spec/engine.md)).
+The engine runs the delivery loop without an LLM ([design](architecture-v3/README.zh-CN.md), [spec](../workflow/spec/engine.md)).
 
 Codex planners, reviewers, and verifiers can start from a symlinked APM state directory. The engine registers each detached checkout in Paseo using its resolved path.
 
