@@ -15,6 +15,7 @@ export const MAX_EVIDENCE = 100;
 export const RECURRING_MIN_ISSUES = 3;
 
 const TIER_ORDER = { quality: 0, intervention: 1, delay: 2 };
+const CI_DELAY_CLASSES = new Set(["ci-unresolved", "ci-repeated", "ci-rerun"]);
 const MISSING_REPORT_STATES = new Set(["no_report", "lost"]);
 const REPORTED_STATES = new Set(["reported", "published", "recorded"]);
 
@@ -129,13 +130,17 @@ function createAccumulator() {
 function buildWatchSignals(snapshot, since, until, intervention) {
   const runs = Array.isArray(snapshot.runs) ? snapshot.runs : [];
   const merged = Array.isArray(snapshot.merged) ? snapshot.merged : [];
-  const events = Array.isArray(snapshot.events) ? snapshot.events : [];
   const ciEvents = Array.isArray(snapshot.ciEvents) ? snapshot.ciEvents : [];
 
-  const ciCount = ciEvents.filter((e) => {
+  const seenCi = new Set();
+  for (const e of ciEvents) {
     const t = parseInstant(e?.at);
-    return t != null && t >= since && t < until;
-  }).length;
+    const issue = posInt(e?.issue);
+    const head = typeof e?.head === "string" && SHA.test(e.head) ? e.head : null;
+    if (t == null || t < since || t >= until || !issue || !head) continue;
+    seenCi.add(`${issue}\0${posInt(e?.pr) ?? ""}\0${head}`);
+  }
+  const ciCount = seenCi.size;
   const mergedCount = merged.filter((m) => {
     const t = parseInstant(m?.at);
     return t != null && t >= since && t < until;
@@ -145,11 +150,7 @@ function buildWatchSignals(snapshot, since, until, intervention) {
     const t = [r.times?.ended, r.times?.updated, r.times?.admitted].map(parseInstant).find((x) => x != null);
     return t != null && t >= since && t < until;
   }).length;
-  const permCount = events.filter((e) => {
-    if (!e || (e.kind !== "permission" && e.kind !== "permission.answer" && e.kind !== "permission.resolved" && e.kind !== "permission.timeout")) return false;
-    const t = parseInstant(e.at);
-    return t != null && t >= since && t < until;
-  }).length;
+  const permCount = intervention.decisions.permissionAsks.total;
   const stallCount = (intervention.recovery.episodes ?? []).filter((ep) => ep.kind === "stall").length;
   const decisionCount = intervention.decisions.decisionCards.total;
 
@@ -254,7 +255,7 @@ export function rankFailures(
     if (MISSING_REPORT_STATES.has(r.state) && !hasHead) {
       acc.add("report-missing", "quality", issue, ev, { cause: "unknown" });
     } else if (r.role === "verifier" && REPORTED_STATES.has(r.state) && r.result?.status === "fail" && !hasHead) {
-      acc.add("verify-fail-no-head", "quality", issue, ev, { cause: "unknown" });
+      acc.add("verify-fail", "quality", issue, ev, { cause: "unknown" });
     }
   }
 
@@ -296,7 +297,7 @@ export function rankFailures(
     }
     if (ep.kind === "stall") {
       const startMs = parseInstant(ep.startAt);
-      const endMs = ep.recoveredAt != null ? parseInstant(ep.recoveredAt) : cutoff;
+      const endMs = parseInstant(ep.recoveredAt ?? ep.endedAt) ?? cutoff;
       acc.add("stall-delay", "delay", ep.issue, ev, {
         cause: ep.outcome === "unknown" ? "unknown" : "attributed",
         interval: startMs != null && endMs != null ? [startMs, endMs] : null,
@@ -333,14 +334,21 @@ export function rankFailures(
     }
   }
 
-  const exposedFor = (cls) => {
+  const admittedIssueIds = intervention.decisions.admittedIssueIds ?? [];
+  const interventionExposed = (issues) => {
+    if (intervention.decisions.admittedIssues === 0) return 0;
+    const union = new Set(admittedIssueIds);
+    for (const issue of issues) union.add(issue);
+    return union.size;
+  };
+
+  const exposedFor = (cls, issues) => {
     switch (cls) {
       case "regression":
         return regressionExposedIssues.size;
       case "rework":
         return quality.denominators.rework;
       case "verify-fail":
-      case "verify-fail-no-head":
       case "verify-failed":
         return verifierExposedIssues.size;
       case "review-findings":
@@ -355,7 +363,7 @@ export function rankFailures(
       case "unknown-failure-outcome":
       case "stall-delay":
       case "open-decision-wait":
-        return intervention.decisions.admittedIssues;
+        return interventionExposed(issues);
       case "ci-unresolved":
       case "ci-repeated":
       case "ci-rerun":
@@ -366,6 +374,7 @@ export function rankFailures(
   };
 
   // Merge wait intervals per (delay class, issue) and compute cross-class overlaps without summing twice.
+  // CI delay classes share the same underlying CI chain waits, so pairs within CI_DELAY_CLASSES are not cross-waits.
   const delayEntries = [...acc.byClass.values()].filter((e) => e.tier === "delay");
   const mergedByClass = new Map();
   for (const entry of delayEntries) {
@@ -384,6 +393,7 @@ export function rankFailures(
     const aMap = mergedByClass.get(a.class);
     for (let j = i + 1; j < delayEntries.length; j++) {
       const b = delayEntries[j];
+      if (CI_DELAY_CLASSES.has(a.class) && CI_DELAY_CLASSES.has(b.class)) continue;
       const bMap = mergedByClass.get(b.class);
       for (const [issue, aInt] of aMap.entries()) {
         const bInt = bMap.get(issue);
@@ -398,19 +408,28 @@ export function rankFailures(
     }
   }
 
-  // Total delay across all delay classes per issue: interval union prevents double-counting overlapping waits.
-  const allDelayByIssue = new Map();
-  let rawDelayMs = 0;
-  for (const byIssue of mergedByClass.values()) {
+  // Total delay across delay families (ci, stall-delay, open-decision-wait) per issue: interval union prevents double-counting.
+  const familyDelayByIssue = new Map();
+  for (const entry of delayEntries) {
+    const family = CI_DELAY_CLASSES.has(entry.class) ? "ci" : entry.class;
+    const byIssue = mergedByClass.get(entry.class);
     for (const [issue, list] of byIssue.entries()) {
-      rawDelayMs += intervalDuration(list);
-      if (!allDelayByIssue.has(issue)) allDelayByIssue.set(issue, []);
-      allDelayByIssue.get(issue).push(...list);
+      if (!familyDelayByIssue.has(issue)) familyDelayByIssue.set(issue, new Map());
+      const famMap = familyDelayByIssue.get(issue);
+      if (!famMap.has(family)) famMap.set(family, []);
+      famMap.get(family).push(...list);
     }
   }
+  let rawDelayMs = 0;
   let mergedDelayMs = 0;
-  for (const list of allDelayByIssue.values()) {
-    mergedDelayMs += intervalDuration(mergeIntervals(list));
+  for (const famMap of familyDelayByIssue.values()) {
+    const allForIssue = [];
+    for (const list of famMap.values()) {
+      const mergedFam = mergeIntervals(list);
+      rawDelayMs += intervalDuration(mergedFam);
+      allForIssue.push(...mergedFam);
+    }
+    mergedDelayMs += intervalDuration(mergeIntervals(allForIssue));
   }
 
   const allAffectedIssues = new Set();
@@ -421,7 +440,7 @@ export function rankFailures(
     const affected = entry.issues.size;
     if (affected === 0) continue;
     for (const issue of entry.issues) allAffectedIssues.add(issue);
-    const exposed = exposedFor(entry.class);
+    const exposed = exposedFor(entry.class, entry.issues);
     const allEv = [...entry.evidence].sort(cmpStr);
     if (allEv.length > MAX_EVIDENCE) evidenceTruncated += allEv.length - MAX_EVIDENCE;
     const overlaps = (overlapsByClass.get(entry.class) ?? []).sort(

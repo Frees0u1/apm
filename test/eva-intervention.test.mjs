@@ -318,13 +318,16 @@ test("exposes additive per-episode recovery details and per-entry decision outco
     failureClass: "run:implementer",
     outcome: "recovered",
     startAt: "2026-12-10T01:05:00.000Z",
+    endedAt: "2026-12-10T01:30:00.000Z",
     recoveredAt: "2026-12-10T01:30:00.000Z",
     run: "r1",
     repeated: true,
   });
   assert.equal(m.recovery.episodes[2].kind, "stall");
   assert.equal(m.recovery.episodes[2].run, null);
+  assert.equal(m.recovery.episodes[2].endedAt, "2026-12-10T03:30:00.000Z");
   assert.equal(m.recovery.episodes[2].failureClass, "stall:implementer:10");
+  assert.deepEqual(m.decisions.admittedIssueIds, [10]);
   assert.deepEqual(m.decisions.entries, [
     { kind: "decision", id: "d-1", issue: 10, outcome: "person", at: "2026-12-10T02:00:00.000Z", run: null },
   ]);

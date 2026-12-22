@@ -385,12 +385,13 @@ function measureRecovery(runs, events, since, until, horizonMs, runsById, resolv
       }
       const stallKey = ev.key ?? `issue:${issue}`;
       if (activeStalls.has(stallKey)) continue; // refreshed stall while still active
-      const ep = { kind: "stall", key: stallKey, issue, failureClass: `stall:${stallKey}`, startMs: ev.atMs, autoAttempt: false, manualAttempt: false, recoveredAt: null, closedWithoutRecovery: false, missingKey: false };
+      const ep = { kind: "stall", key: stallKey, issue, failureClass: `stall:${stallKey}`, startMs: ev.atMs, endedAt: null, autoAttempt: false, manualAttempt: false, recoveredAt: null, closedWithoutRecovery: false, missingKey: false };
       activeStalls.set(stallKey, ep);
       episodes.push(ep);
     } else if (ev.kind === "stall.cleared") {
       const ep = ev.key ? activeStalls.get(ev.key) : null;
       if (ep) {
+        ep.endedAt = ev.atMs;
         if (STALL_RECOVERY_CLASSES.has(ev.reasonClass)) {
           ep.recoveredAt = ev.atMs;
           if (STALL_AUTO_CLASSES.has(ev.reasonClass)) ep.autoAttempt = true;
@@ -412,6 +413,7 @@ function measureRecovery(runs, events, since, until, horizonMs, runsById, resolv
         }
       }
       if (ep) {
+        ep.endedAt = ev.atMs;
         ep.recoveredAt = ev.atMs;
         ep.autoAttempt = true;
         activeStalls.delete(ep.key);
@@ -605,6 +607,7 @@ function measureRecovery(runs, events, since, until, horizonMs, runsById, resolv
       failureClass: ep.failureClass ?? null,
       outcome: ep.outcome,
       startAt: new Date(ep.startMs).toISOString(),
+      endedAt: (ep.endedAt ?? ep.recoveredAt) != null ? new Date(ep.endedAt ?? ep.recoveredAt).toISOString() : null,
       recoveredAt: ep.recoveredAt != null ? new Date(ep.recoveredAt).toISOString() : null,
       run: ep.kind === "stall" ? null : (ep.key ?? null),
       repeated: ep.repeated,
@@ -694,6 +697,7 @@ export function measureIntervention(snapshot, { horizonMs = DEFAULT_HORIZON_MS, 
     input: { kind: snapshot.kind ?? "eva.snapshot", v: snapshot.v ?? 1, revision: snapshot.revision ?? null },
     decisions: {
       admittedIssues,
+      admittedIssueIds: [...admittedSet].sort((a, b) => a - b),
       personRequired: {
         count: personInAdmitted,
         denominator: admittedIssues,

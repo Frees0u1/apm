@@ -276,10 +276,10 @@ test("AC-4: unknown causes counted in coverage and overlapping delay intervals m
   const res = rankFailures(mkSnap({ runs, events, ciEvents, merged }), { horizonMs: 6 * HOUR });
 
   const reportMissing = res.candidates.find((c) => c.class === "report-missing");
-  const verifyNoHead = res.candidates.find((c) => c.class === "verify-fail-no-head");
+  const verifyFail = res.candidates.find((c) => c.class === "verify-fail");
   const unknownOutcome = res.candidates.find((c) => c.class === "unknown-failure-outcome");
   assert.equal(reportMissing?.cause, "unknown");
-  assert.equal(verifyNoHead?.cause, "unknown");
+  assert.equal(verifyFail?.cause, "unknown");
   assert.equal(unknownOutcome?.cause, "unknown");
   assert.equal(res.coverage.unknownCause, 3);
 
@@ -465,4 +465,95 @@ test("AC-9: failuresCollector charges ctx.take(), marks partial under maxRecords
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("review finding 1: one unresolved CI chain with attempts=2 and reruns=1 does not self-overlap", () => {
+  const start = at(SINCE, 10 * HOUR);
+  const runs = [
+    mkRun("imp-10", 10, at(SINCE, 1 * HOUR), { pr: 100 }),
+    mkRun("ci-10-1", 10, at(SINCE, 10 * HOUR + 1000), { phase: "ci-fix", pr: 100 }),
+    mkRun("ci-10-2", 10, at(SINCE, 12 * HOUR + 1000), { phase: "ci-fix", pr: 100 }),
+  ];
+  const ciEvents = [
+    { at: start, issue: 10, pr: 100, head: SHA1, failures: "f1" },
+    { at: at(SINCE, 12 * HOUR), issue: 10, pr: 100, head: SHA1, failures: "f2" },
+  ];
+  const res = rankFailures(mkSnap({ runs, ciEvents }), { horizonMs: 6 * HOUR });
+  const unres = res.candidates.find((c) => c.class === "ci-unresolved");
+  const rep = res.candidates.find((c) => c.class === "ci-repeated");
+  const rerun = res.candidates.find((c) => c.class === "ci-rerun");
+  assert.ok(unres && rep && rerun);
+  assert.deepEqual(unres.overlaps, []);
+  assert.deepEqual(rep.overlaps, []);
+  assert.deepEqual(rerun.overlaps, []);
+  assert.equal(res.delay.overlappingIssues, 0);
+  assert.equal(res.delay.overlapMs, 0);
+  assert.equal(res.delay.mergedMs, Date.parse(UNTIL) - Date.parse(start));
+});
+
+test("review finding 2: earlier-admitted issues with person decisions never produce rate > 1", () => {
+  const runs = [mkRun("imp-10", 10, at(SINCE, 1 * HOUR), { pr: 100 })];
+  const decisions = [
+    { id: "d-1", kind: "ask", key: "ask:1", target: "issue-1", ref: { issue: 1, pr: null }, status: "answered", at: at(SINCE, 2 * HOUR), closedAt: null, answer: { option: "A", at: at(SINCE, 3 * HOUR), actor: "person" } },
+    { id: "d-2", kind: "ask", key: "ask:2", target: "issue-2", ref: { issue: 2, pr: null }, status: "answered", at: at(SINCE, 4 * HOUR), closedAt: null, answer: { option: "A", at: at(SINCE, 5 * HOUR), actor: "person" } },
+  ];
+  const res = rankFailures(mkSnap({ runs, decisions }), { horizonMs: 6 * HOUR });
+  const hi = res.candidates.find((c) => c.class === "human-intervention");
+  assert.ok(hi);
+  assert.equal(hi.affected, 2);
+  assert.equal(hi.exposed, 3);
+  assert.deepEqual(hi.rate, { count: 2, denominator: 3, rate: 0.667 });
+});
+
+test("review finding 3: stall cleared with non-recovery reason ends at endedAt, not cutoff", () => {
+  const runs = [
+    mkRun("imp-10", 10, at(SINCE, 1 * HOUR), { pr: 100 }),
+    mkRun("ci-10", 10, at(SINCE, 10 * HOUR + 1000), { phase: "ci-fix", pr: 100 }),
+  ];
+  const events = [
+    { kind: "stall", at: at(SINCE, 2 * HOUR), key: "implementer:10", issue: 10 },
+    { kind: "stall.cleared", at: at(SINCE, 3 * HOUR), key: "implementer:10", issue: 10, reasonClass: "closed" },
+  ];
+  const ciEvents = [{ at: at(SINCE, 10 * HOUR), issue: 10, pr: 100, head: SHA1, failures: "f1" }];
+  const res = rankFailures(mkSnap({ runs, events, ciEvents }), { horizonMs: 6 * HOUR });
+  const stall = res.candidates.find((c) => c.class === "stall-delay");
+  const ci = res.candidates.find((c) => c.class === "ci-unresolved");
+  assert.ok(stall && ci);
+  assert.deepEqual(stall.overlaps, []);
+  assert.deepEqual(ci.overlaps, []);
+  assert.equal(res.delay.overlappingIssues, 0);
+  assert.equal(res.delay.overlapMs, 0);
+  assert.equal(res.delay.mergedMs, 1 * HOUR + (Date.parse(UNTIL) - Date.parse(at(SINCE, 10 * HOUR))));
+});
+
+test("review finding 4: watchSignals dedupes permission requests and ci-red events", () => {
+  const runs = [mkRun("imp-10", 10, at(SINCE, 1 * HOUR), { pr: 100 })];
+  const events = [
+    { kind: "permission", at: at(SINCE, 2 * HOUR), id: "p-1", run: "imp-10" },
+    { kind: "permission.answer", at: at(SINCE, 2 * HOUR + 1000), id: "p-1", run: "imp-10", resolutionClass: "maintainer" },
+    { kind: "permission.answer", at: at(SINCE, 2 * HOUR + 1000), id: "p-1", run: "imp-10", resolutionClass: "maintainer" },
+  ];
+  const ciEvents = [
+    { at: at(SINCE, 3 * HOUR), issue: 10, pr: 100, head: SHA1, failures: "f1" },
+    { at: at(SINCE, 3 * HOUR + 500), issue: 10, pr: 100, head: SHA1, failures: "f1" },
+  ];
+  const res = rankFailures(mkSnap({ runs, events, ciEvents }));
+  const byKind = new Map(res.watchSignals.map((w) => [w.kind, w]));
+  assert.equal(byKind.get("permission").count, 1);
+  assert.equal(byKind.get("ci-red").count, 1);
+});
+
+test("review finding 5: verifier fail with no head merges into verify-fail so 3 issues are recurring with cause unknown", () => {
+  const runs = [
+    mkRun("ver-1", 1, at(SINCE, 1 * HOUR), { role: "verifier", phase: "verify", pr: 10, state: "reported", result: { status: "fail", findings: null, head: SHA1 } }),
+    mkRun("ver-2", 2, at(SINCE, 2 * HOUR), { role: "verifier", phase: "verify", pr: 20, state: "reported", result: { status: "fail", findings: null, head: SHA2 } }),
+    mkRun("ver-3", 3, at(SINCE, 3 * HOUR), { role: "verifier", phase: "verify", pr: 30, state: "reported", result: { status: "fail", findings: null, head: null } }),
+  ];
+  const res = rankFailures(mkSnap({ runs }));
+  const vf = res.candidates.find((c) => c.class === "verify-fail");
+  assert.ok(vf);
+  assert.equal(vf.affected, 3);
+  assert.equal(vf.recurring, true);
+  assert.equal(vf.cause, "unknown");
+  assert.equal(res.candidates.some((c) => c.class === "verify-fail-no-head"), false);
 });

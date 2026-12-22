@@ -406,7 +406,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Recurrence.** A recovered failure enters the `repeatedFailures` denominator only when `recoveredAt + horizonMs <= until`. Recovered failures with `recoveredAt + horizonMs > until` go to `repeatedFailures.immature`. A recurrence-mature recovered failure counts in `repeatedFailures.count` when another failure of the same `(issue, failureClass)` starts within `horizonMs` after `recoveredAt` and before `until`. `failureClass` is `stall:<key>` for a stall and `run:<role>` for a run failure. A stall that clears and reopens under its key counts as a repeat.
 
-**Denominators and quantiles.** Every rate is `{ count, denominator, rate }`. An empty denominator gives `rate: null`, never `0` or `NaN`. `durationMs` gives `{ count, median, p90 }`, with `null` when `count` is `0`. `decisions.entries` lists each attributed or unattributed decision and permission entry with `{ kind, id, issue, outcome, at, run }`. `recovery.episodes` lists each failure episode with `{ kind, issue, failureClass, outcome, startAt, recoveredAt, run, repeated }`, where `run` holds run IDs only.
+**Denominators and quantiles.** Every rate is `{ count, denominator, rate }`. An empty denominator gives `rate: null`, never `0` or `NaN`. `durationMs` gives `{ count, median, p90 }`, with `null` when `count` is `0`. `decisions.admittedIssueIds` lists the admitted issue numbers in ascending order. `decisions.entries` lists each attributed or unattributed decision and permission entry with `{ kind, id, issue, outcome, at, run }`. `recovery.episodes` lists each failure episode with `{ kind, issue, failureClass, outcome, startAt, endedAt, recoveredAt, run, repeated }`, where `run` holds run IDs only and `endedAt` records the clear time of a `stall.cleared` or `stall.resolved` event.
 
 **Collector.** `interventionCollector({ snapshot, horizonMs })` returns a collector for [Run budget](#run-budget). It charges each processed snapshot record through `ctx.take()` and checks `ctx.signal`, so the shared budget applies.
 
@@ -444,7 +444,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Candidates and tiers.** Each candidate is `{ class, tier, affected, exposed, rate: { count, denominator, rate }, recurring, cause, evidence, overlaps }`.
 
-- `quality` tier: `regression`, `verify-fail`, `review-findings`, `rework`, `report-missing`, `verify-fail-no-head`, `verify-failed` and `review-failed`.
+- `quality` tier: `regression`, `verify-fail`, `review-findings`, `rework`, `report-missing`, `verify-failed` and `review-failed`.
 - `intervention` tier: `human-intervention`, `intervention-unknown-actor`, `unrecovered-failure`, `repeated-failure` and `unknown-failure-outcome`.
 - `delay` tier: `ci-unresolved`, `ci-repeated`, `ci-rerun`, `stall-delay` and `open-decision-wait`.
 
@@ -452,7 +452,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Ranking order.** Candidates sort by tier (`quality`, then `intervention`, then `delay`), then `recurring` (`true` first), then `affected` descending, then `rate.rate` descending (with `null` last) and finally `class` ascending. Two calls on the same snapshot produce byte-identical output.
 
-**Unknown causes and overlapping waits.** A candidate without an attributable cause (such as `report-missing`, `verify-fail-no-head` or `unknown-failure-outcome`) has `cause: "unknown"` and counts in `coverage.unknownCause`. For delay classes, overlapping wait intervals on the same issue appear in `overlaps` as `{ issue, withClass, overlapMs }`. Top-level `delay` reports `{ mergedMs, overlapMs, overlappingIssues }` using interval union per issue, so overlapping waits are never summed twice.
+**Unknown causes and overlapping waits.** A candidate without an attributable cause (such as `report-missing`, a `verify-fail` with no head or `unknown-failure-outcome`) has `cause: "unknown"` and counts in `coverage.unknownCause`. For delay classes, overlapping wait intervals on the same issue across distinct wait families (CI, stall, open decision) appear in `overlaps` as `{ issue, withClass, overlapMs }`. Top-level `delay` reports `{ mergedMs, overlapMs, overlappingIssues }` using interval union per issue, so overlapping waits are never summed twice.
 
 **Watch signals.** `watchSignals` lists every fact kind from [Supervisor section 3](supervisor.md#3-the-watch). Signals derivable from the snapshot (`ci-red`, `decision`, `merged`, `no-report`, `permission`, `stall`) have `{ kind, available: true, source, count }`. Unavailable signals (`conflict`, `design-wait`, `idle`, `quota-wait`, `slow-turn`, `upgraded`) have `{ kind, available: false, reason }`.
 
