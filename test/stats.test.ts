@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { longerWindow, prRuns, statsView, tokenTotal, type StatsRun, type StatsWindow } from "../shared/stats.ts";
-import { createStats, STATS_TTL, type StatsDeps } from "../server/stats.ts";
+import { createStats, STATS_TTL, SUPERVISOR_TTL, type StatsDeps } from "../server/stats.ts";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 
 const tok = (n: number) => ({ input: n, output: n, cacheRead: n * 10, cacheWrite: n, cacheWrite1h: 0 });
@@ -56,10 +56,12 @@ test("stats formats: the CLI's tokens, time and cost, with <$0.01 and the partly
   assert.deepEqual((["24h", "7d", "30d", "all"] as StatsWindow[]).map(longerWindow), ["7d", "30d", "all", null]);
 });
 
+const day = { since: "2026-12-22T00:00:00.000Z", swaps: 2, permissions: { approved: 5, escalated: 1 }, code: { approved: 3, escalated: 0 }, defects: [{ issue: 7, title: "Engine drops a run", at: "2026-12-22T03:00:00.000Z" }] };
+
 // A fake host: settings, git and the runner are plain functions; calls are counted.
 function fake(over: Partial<StatsDeps> = {}, workspaces: string[] = ["/work/acme-wt"]) {
   let clock = 1_000_000;
-  const calls = { run: [] as string[], list: 0, titles: [] as number[][] };
+  const calls = { run: [] as string[], supervisor: [] as string[], list: 0, titles: [] as number[][] };
   const out = JSON.stringify({ since: "2026-11-28T00:00:00.000Z", runs: [run({ issue: 1, costUsd: 3 }), run({ issue: 2, pr: 8, role: "verifier" }), run({ role: "supervisor" })] });
   const deps: StatsDeps = {
     settings: async () => ({ repos: ["acme/widgets"], statsCheckouts: {} }),
@@ -67,6 +69,7 @@ function fake(over: Partial<StatsDeps> = {}, workspaces: string[] = ["/work/acme
     primaryOf: async (dir) => (dir.startsWith("/work/acme") ? "/work/acme" : null),
     registry: async () => ({}),
     run: async (cwd, window) => { calls.run.push(`${cwd} ${window}`); return out; },
+    supervisor: async (cwd, since) => { calls.supervisor.push(`${cwd} ${since}`); return JSON.stringify(day); },
     titles: async (_repo, numbers) => { calls.titles.push(numbers); return Object.fromEntries(numbers.map((n) => [n, `Issue ${n}`])); },
     closingIssues: async () => [1],
     now: () => clock,
@@ -505,4 +508,36 @@ test("stats server: a PR's view never gets the saved read (review finding 3)", a
   assert.equal(r.status === "ok" && r.stale, undefined);
   assert.equal(calls.run.length, 1);
   assert.equal(r.status === "ok" && r.totals.runs, 2, "the fresh runs of PR 8 and its issue 1, not the saved one");
+});
+
+test("supervisor summary: asks for the local midnight, caches for a minute, and starts over on the next day", async () => {
+  const { stats, api, calls, tick } = fake();
+  const midnight = (ms: number) => new Date(new Date(ms).setHours(0, 0, 0, 0)).toISOString();
+  const first = await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.equal(first.status, "ok");
+  assert.deepEqual(first.status === "ok" && first.day, day);
+  assert.deepEqual(calls.supervisor, [`/work/acme ${midnight(1_000_000)}`]);
+  tick(SUPERVISOR_TTL - 1);
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.equal(calls.supervisor.length, 1, "inside the minute: from the cache");
+  await stats.supervisorSummary(api, { repo: "acme/widgets", refresh: true });
+  assert.equal(calls.supervisor.length, 2, "a refresh reads again");
+  tick(36 * 3_600_000);
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.equal(calls.supervisor.length, 3);
+  assert.equal(calls.supervisor[2], `/work/acme ${midnight(1_000_000 + SUPERVISOR_TTL - 1 + 36 * 3_600_000)}`, "a new day asks for its own midnight");
+});
+
+test("supervisor summary: no checkout, a failed run and a shape the schema refuses", async () => {
+  const none = fake({}, []);
+  assert.deepEqual(await none.stats.supervisorSummary(none.api, { repo: "acme/widgets" }), { status: "no-checkout" });
+  const failed = fake({ supervisor: async () => { throw new Error("apm-flow supervisor summary: boom"); } });
+  assert.deepEqual(await failed.stats.supervisorSummary(failed.api, { repo: "acme/widgets" }), { status: "error", message: "apm-flow supervisor summary: boom" });
+  const bad = fake({ supervisor: async () => JSON.stringify({ swaps: "two" }) });
+  const r = await bad.stats.supervisorSummary(bad.api, { repo: "acme/widgets" });
+  assert.equal(r.status, "error");
+  const text = fake({ supervisor: async () => "not json" });
+  const t = await text.stats.supervisorSummary(text.api, { repo: "acme/widgets" });
+  assert.deepEqual(t, { status: "error", message: "apm-flow supervisor summary printed no JSON." });
+  await assert.rejects(() => bad.stats.supervisorSummary(bad.api, { repo: "other/repo" }), /not one of the configured/);
 });
