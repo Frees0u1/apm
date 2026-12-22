@@ -253,6 +253,13 @@ export function reportText(text) {
   return last ? source.slice(0, last.index + last[0].length) : source;
 }
 
+// The text before the last apm-report block, or "" when there is none.
+export function reportDetails(text) {
+  const source = String(text || "").replace(/\r\n?/g, "\n");
+  const last = [...source.matchAll(new RegExp("```" + FENCE + "[ \\t]*\\n[\\s\\S]*?\\n?```", "g"))].at(-1);
+  return last ? source.slice(0, last.index) : "";
+}
+
 const ref = (r) => (r.issue ? `#${r.issue}` : r.pr ? `PR #${r.pr}` : "setup");
 // One line for the supervisor: `#12 implementer awaiting-approval -> verify`.
 export const formatLine = (r) => `${ref(r)} ${r.role} ${r.status} -> ${r.next}${r.needs ? ` · needs: ${r.needs.replace(/\s+/g, " ")}` : ""}`;
@@ -292,10 +299,6 @@ export const reportComment = (text) => `${REPORT_MARKER}\n${stripLocalLinks(Stri
 export const isReportComment = (body = "") => hasMarker(body, "report");
 // Reports count only from a maintainer's login, or with identity: app the App's bot login; anyone else could forge one.
 export const trustedReport = (item, config) => isReportComment(item.body) && isTrustedActor(item.login, item.bot, config);
-// The newest trusted report among comment items ({ body, login, bot, at }), or "".
-// Items may come from several threads (the issue and its PR); the newest by time wins.
-export const latestReport = (items, config) =>
-  items.filter((i) => trustedReport(i, config)).sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0)).at(-1)?.body ?? "";
 
 // The report text of one agent run among comment items ({ body, login, bot, at }), or "" when there is none.
 // Only trusted reports posted at or after `since` (ISO time; a second of slack) count, so an earlier run's report on the
