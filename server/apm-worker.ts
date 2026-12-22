@@ -97,6 +97,7 @@ export function createApmWorker(deps: ApmWorkerDeps) {
   // Unique for this client, so no reply can match a request of an earlier worker.
   let nextId = 0;
   let stopped = false;
+  let runtime = deps.execPath ?? process.execPath;
 
   const arm = (w: Worker) => {
     if (w.idle) deps.clearTimer(w.idle);
@@ -145,7 +146,7 @@ export function createApmWorker(deps: ApmWorkerDeps) {
 
   function start(checkout: string, cli: string): Worker {
     const env = { ...(deps.env ?? process.env), ELECTRON_RUN_AS_NODE: "1" };
-    const child = deps.spawn(deps.execPath ?? process.execPath, [cli, "engine", "serve", "--stdio"], { cwd: checkout, env });
+    const child = deps.spawn(runtime, [cli, "engine", "serve", "--stdio"], { cwd: checkout, env });
     const w: Worker = { child, cli, version: null, pending: new Map(), idle: null, dead: false, stderr: "", hello: null };
     workers.set(checkout, w);
     const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -167,7 +168,14 @@ export function createApmWorker(deps: ApmWorkerDeps) {
       arm(w);
     });
     child.stderr?.on("data", (d: Buffer | string) => { w.stderr = (w.stderr + String(d)).slice(-STDERR_KEEP); });
-    child.on("error", (e) => drop(w, new WorkerGone(`worker: ${e.message}`)));
+    child.on("error", (e) => {
+      // The runtime cannot start (as in runCli): the restart of this request, and every later worker, use `node` from PATH.
+      const code = (e as { code?: string }).code;
+      if ((code === "ENOENT" || code === "EACCES") && runtime !== "node") runtime = "node";
+      drop(w, new WorkerGone(`worker: ${e.message}`));
+    });
+    // A child that exited fails a later write or end() with EPIPE as an 'error' event, which no try/catch sees.
+    child.stdin.on("error", (e) => drop(w, new WorkerGone(`worker stdin: ${e.message}`)));
     child.on("close", (code, signal) => {
       // The install-in-progress exit is a plain restart, then the fallback (runCli moves to the bundled copy itself).
       const why = isLoadFailure({ code: code ?? undefined, stderr: w.stderr }) ? "the package is being reinstalled" : `exited (${code ?? signal})`;

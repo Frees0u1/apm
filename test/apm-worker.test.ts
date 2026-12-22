@@ -12,9 +12,10 @@ function harness(over: Partial<ApmWorkerDeps> = {}, version = "1.0.0") {
   const children: Fake[] = [];
   const timers = new Map<number, { fn: () => void; ms: number }>();
   let tid = 0;
-  const state = { cli: "/g/apm/bin/apm-flow.mjs", version, respond: true, fallbackCalls: [] as string[][], fallbackOut: '{"from":"fallback"}' };
+  const state = { cli: "/g/apm/bin/apm-flow.mjs", version, respond: true, bins: [] as string[], fallbackCalls: [] as string[][], fallbackOut: '{"from":"fallback"}' };
   const deps: ApmWorkerDeps = {
-    spawn: () => {
+    spawn: (bin) => {
+      state.bins.push(bin);
       const ev = new EventEmitter();
       const out = new PassThrough();
       const err = new PassThrough();
@@ -209,4 +210,41 @@ test("apm worker: the fallback arguments match each worker op", () => {
   assert.deepEqual(fallbackArgs("config-view"), ["config", "--view", "--json"]);
   assert.deepEqual(fallbackArgs("runs", { all: true, since: "24h", before: "f49", limit: 50 }), ["engine", "runs", "--rows", "--json", "--all", "--since", "24h", "--before", "f49", "--limit", "50"]);
   assert.deepEqual(fallbackArgs("runs", { attention: true, limit: 50 }), ["engine", "runs", "--rows", "--json", "--attention", "--limit", "50"]);
+});
+
+test("apm worker: an EPIPE error on a gone worker's stdin is handled, not thrown, and the request restarts (#1489)", async () => {
+  const h = harness();
+  await h.worker.read("/c", "panel-live");
+  // The child died, and its stdin fails on the next write before 'close' ran.
+  h.children[0].stdin.removeAllListeners("data");
+  h.children[0].stdin.on("data", () => h.children[0].stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" })));
+  const r = await h.worker.read("/c", "merge-queue");
+  assert.equal(h.children.length, 2);
+  assert.equal((r as { op: string }).op, "merge-queue");
+  assert.equal(h.children[0].killed, 1);
+  h.worker.stop();
+});
+
+test("apm worker: when the runtime cannot start (ENOENT), the restart and every later worker use node from PATH", async () => {
+  const h = harness({ execPath: "/gone/electron" });
+  h.state.respond = false;
+  const p = h.worker.read("/c", "panel-live");
+  await settle();
+  h.state.respond = true;
+  h.children[0].ev.emit("error", Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }));
+  const r = await p;
+  assert.equal((r as { op: string }).op, "panel-live");
+  assert.deepEqual(h.state.bins, ["/gone/electron", "node"]);
+  assert.equal(h.state.fallbackCalls.length, 0);
+  h.worker.stop();
+  const g = harness({ execPath: "/gone/electron" });
+  g.state.respond = false;
+  const q = g.worker.read("/c", "panel-live");
+  await settle();
+  g.state.respond = true;
+  g.children[0].ev.emit("error", Object.assign(new Error("spawn EACCES"), { code: "EACCES" }));
+  await q;
+  await g.worker.read("/other", "panel-live");
+  assert.deepEqual(g.state.bins, ["/gone/electron", "node", "node"]);
+  g.worker.stop();
 });
