@@ -538,9 +538,21 @@ test("supervisor: gated commands are approved for the bound agent in plain form 
     assert.match(chained.response.message, /own shell call/);
     assert.equal((await run("other", command)).rule, "autopilot-unauthorized");
   }
-  // A quoted mention is no gated command: it keeps the usual decision, not an autopilot refusal.
-  const mention = await run("bound", `git log --grep="apm-flow supervisor approve"`);
-  assert.doesNotMatch(mention.rule ?? "", /^autopilot-/);
+  // The other forms the manifest reads as the same command get the same refusals (review 1).
+  for (const command of ["node bin/apm-flow.mjs supervisor approve 12 --head abc123", "npx apm-flow supervisor answer r1 q1 allow --reason x"]) {
+    assert.equal((await run("other", command)).rule, "autopilot-unauthorized", command);
+    const form = await run("bound", command);
+    assert.equal(form.rule, "autopilot-form", command);
+    assert.match(form.response.message, /Start the line with `apm-flow`/);
+  }
+  // A reason with a metacharacter is refused for the bound agent, and the message says the reason counts (review 2).
+  const reason = await run("bound", `${answer} --reason "read-only (gh pr view)"`);
+  assert.equal(reason.rule, "autopilot-shell-meta");
+  assert.match(reason.response.message, /--reason text too/);
+  // A quoted mention is no gated command: it keeps the usual decision, not an autopilot refusal (review 3).
+  for (const command of [`git log --grep="apm-flow supervisor approve"`, `apm-flow decide recommend d1 A --why "ready (apm-flow supervisor approve 12 --head abc)"`]) {
+    for (const agent of ["bound", "other"]) assert.doesNotMatch((await run(agent, command)).rule ?? "", /^autopilot-/, `${agent}: ${command}`);
+  }
 });
 
 test("quotaRejection: parses resetsAtMs and ISO resets-at timestamp from 429 errors", async () => {

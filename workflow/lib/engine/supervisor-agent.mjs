@@ -17,6 +17,7 @@
 // replacement. The answer is applied by the engine's route step (tick.mjs).
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, isNativeQuestion, normalize } from "../broker.mjs";
+import { apmFlowCommand, prepare } from "../broker-classify.mjs";
 import { normalizeDenialShape } from "../denial-shape.mjs";
 import { brokerContext, buildAskRecord, denialMessage, buildQuestionResponse, isQuestionAsk, permissionSignalText, unattendedFor, validateQuestionAnswers } from "./permissions.mjs";
 import { activeSession, editSession, readSession } from "../supervisor-session.mjs";
@@ -249,7 +250,8 @@ export async function findSupervisor(engine, backend, now) {
   return fallback ? { handle: fallback.handle, view: fallback, isClaim: false } : null;
 }
 
-const AUTOPILOT_SHELL_META_MESSAGE = "APM denied this for the supervisor (rule autopilot-shell-meta). Run the gated command as its own shell call: `apm-flow supervisor approve <pr> --head <sha> [--reason <text>]` or `apm-flow supervisor answer <run> <request> allow|deny --reason <text>`, with no `cd`, `&&`, `;`, `|`, redirect or `$(...)`.";
+const AUTOPILOT_SHELL_META_MESSAGE = "APM denied this for the supervisor (rule autopilot-shell-meta). Run the gated command as its own shell call: `apm-flow supervisor approve <pr> --head <sha> [--reason <text>]` or `apm-flow supervisor answer <run> <request> allow|deny --reason <text>`, with no `cd`, `&&`, `;`, `|`, redirect or `$(...)`. The whole line, the --reason text too, must hold none of these characters: ; & | ` $ < > ( ) or a line break. Write the reason without them.";
+const AUTOPILOT_FORM_MESSAGE = "APM denied this for the supervisor (rule autopilot-form). Start the line with `apm-flow`, not `npx` or `node`: `apm-flow supervisor approve <pr> --head <sha> [--reason <text>]` or `apm-flow supervisor answer <run> <request> allow|deny --reason <text>`, as its own shell call.";
 
 // An supervisor agent the engine runs (labelled apm.role=supervisor) has no run record, so reconcile never brokers its
 // permission requests. They are brokered here under the supervisor policy (`read`, `gh-read`, `gh-write`, `state`), so a
@@ -293,16 +295,25 @@ export async function brokerSupervisor(engine, found, backend) {
     const cmd = cmdOf(req);
     return !hasShellMeta(cmd) && /^apm-flow(?:\.mjs)?\s+supervisor\s+(?:approve|allow|answer)\b/.test(cmd);
   };
-  // A line that names a gated command anywhere (also after `cd x &&` or in a pipe): in autopilot it is refused with its own cause.
-  // Only where a command can start (line start, or after `&&`, `;`, `|`, `(`, a backtick or a line break), so a quoted mention in a grep keeps its usual decision.
-  const namesGated = (req) => /(?:^|[;&|(`\n])\s*apm-flow(?:\.mjs)?\s+supervisor\s+(?:approve|allow|answer)\b/.test(cmdOf(req));
+  // A line that runs a gated command as one of its commands (also after `cd x &&`, in a pipe or a substitution, and as
+  // `npx apm-flow …` or `node bin/apm-flow.mjs …`): in autopilot it is refused with its own cause. The broker's own split
+  // finds the commands, so a quoted mention (a grep pattern, a `--why` text) is no command and keeps its usual decision.
+  const namesGated = (req) => {
+    const prep = prepare(cmdOf(req), {});
+    return Boolean(prep) && [...prep.parts, ...prep.extras].some((p) => {
+      const [cmd, sub] = apmFlowCommand(p.words.join(" ")) ?? [];
+      return cmd === "supervisor" && (sub === "approve" || sub === "allow" || sub === "answer");
+    });
+  };
   const autopilotDeny = (q) => {
     if (supMode !== "autopilot" || !namesGated(q)) return null;
     const bound = readMode(engine.dir)?.authorizedAgentId ?? null;
-    const message = authorized
-      ? AUTOPILOT_SHELL_META_MESSAGE
-      : `APM denied this for the supervisor (rule autopilot-unauthorized). This session (agent ${agentId}) has no autopilot rights; the authorized agent is ${bound ?? "none"}. Do not run supervisor approve, allow or answer. Recommend with \`apm-flow decide recommend\` and notify the maintainer. The maintainer gives rights with Create new supervisor or Autopilot on the board, or with \`apm-flow supervisor mode autopilot --authorize\`.`;
-    const rule = authorized ? "autopilot-shell-meta" : "autopilot-unauthorized";
+    if (!authorized) {
+      const message = `APM denied this for the supervisor (rule autopilot-unauthorized). This session (agent ${agentId}) has no autopilot rights; the authorized agent is ${bound ?? "none"}. Do not run supervisor approve, allow or answer. Recommend with \`apm-flow decide recommend\` and notify the maintainer. The maintainer gives rights with Create new supervisor or Autopilot on the board, or with \`apm-flow supervisor mode autopilot --authorize\`.`;
+      return { decision: "deny", rule: "autopilot-unauthorized", subject: cmdOf(q), response: { behavior: "deny", message } };
+    }
+    const rule = hasShellMeta(cmdOf(q)) ? "autopilot-shell-meta" : "autopilot-form";
+    const message = rule === "autopilot-shell-meta" ? AUTOPILOT_SHELL_META_MESSAGE : AUTOPILOT_FORM_MESSAGE;
     return { decision: "deny", rule, subject: cmdOf(q), response: { behavior: "deny", message } };
   };
   for (const q of requests) {
