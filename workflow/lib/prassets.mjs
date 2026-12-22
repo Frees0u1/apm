@@ -14,12 +14,45 @@ const git = (cwd, args) => spawnSync("git", args, { cwd, encoding: "utf8" });
 // "owner/name" of an origin URL (https or ssh), or null.
 export const slugOfUrl = (url) => /[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1] ?? null;
 
-export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log = () => {} }) {
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]);
+
+// True when the leading bytes of a file are those of the image type its extension names.
+export function imageKind(buffer, ext) {
+  const starts = (bytes, at = 0) => bytes.every((b, i) => buffer[at + i] === b);
+  const ascii = (s) => [...s].map((c) => c.charCodeAt(0));
+  switch (ext.toLowerCase()) {
+    case ".png": return starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    case ".jpg":
+    case ".jpeg": return starts([0xff, 0xd8, 0xff]);
+    case ".gif": return starts(ascii("GIF87a")) || starts(ascii("GIF89a"));
+    case ".webp": return starts(ascii("RIFF")) && starts(ascii("WEBP"), 8);
+    case ".svg": {
+      const head = buffer.subarray(0, 4096).toString("utf8").replace(/^\uFEFF/, "").trimStart();
+      return head.startsWith("<") && /<svg[\s>]/i.test(head);
+    }
+    default: return false;
+  }
+}
+
+const inside = (root, file) => file === root || file.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+
+// `root` is the worktree top level; it defaults to `git rev-parse --show-toplevel` in `cwd`.
+export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log = () => {}, root }) {
   if (!Number.isInteger(pr) || pr < 1) throw new Error("pr-assets push <pr> <file...>: <pr> is a PR number");
   if (!files.length) throw new Error("pr-assets push <pr> <file...>: name at least one file");
   const sources = files.map((f) => path.resolve(cwd, f));
+  // Errors name the category only, never the path.
+  if (!sources.every((f) => IMAGE_EXTENSIONS.has(path.extname(f).toLowerCase()))) throw new Error("pr-assets: an input is not an allowed image type (png, jpg, gif, webp, svg)");
+  const top = root ?? (() => {
+    const r = git(cwd, ["rev-parse", "--show-toplevel"]);
+    if (r.status !== 0) throw new Error("pr-assets: run this inside the worktree");
+    return r.stdout.trim();
+  })();
+  const realTop = fs.realpathSync(top);
   for (const f of sources) {
     if (!fs.statSync(f, { throwIfNoEntry: false })?.isFile()) throw new Error("pr-assets: an input is not a file");
+    if (!inside(realTop, fs.realpathSync(f))) throw new Error("pr-assets: an input is outside the worktree");
+    if (!imageKind(fs.readFileSync(f), path.extname(f))) throw new Error("pr-assets: an input is not an allowed image type (its content does not match its extension)");
     // Scan readable metadata as a last guard. This cannot inspect rendered pixels.
     assertPublicText(fs.readFileSync(f).toString("latin1"));
     assertPublicText(path.basename(f));

@@ -58,9 +58,47 @@ test("the agent command guard fails before publishing and hides the rejected tex
   assert.match(r.stderr, /publication refused/);
   assert.ok(!r.stderr.includes(secret));
 });
-test("screenshots with a plain-text private path in metadata are stopped before git", (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-privacy-"));
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const tmpDir = (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-privacy-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, "image.png"), Buffer.from("PNG metadata /Users/example/private/file"));
-  assert.throws(() => pushPrAssets({ cwd: dir, pr: 1, files: ["image.png"] }), /publication refused/);
+  return dir;
+};
+test("screenshots with a plain-text private path in metadata are stopped before git", (t) => {
+  const dir = tmpDir(t);
+  fs.writeFileSync(path.join(dir, "image.png"), Buffer.concat([PNG, Buffer.from("metadata /Users/example/private/file")]));
+  assert.throws(() => pushPrAssets({ cwd: dir, root: dir, pr: 1, files: ["image.png"] }), /publication refused/);
+});
+test("credential rule covers common key formats and not look-alikes", () => {
+  const dashes = "-----";
+  for (const input of [
+    `${dashes}BEGIN RSA ` + `PRIVATE KEY${dashes}`,
+    `${dashes}BEGIN ` + `PRIVATE KEY${dashes}`,
+    `${dashes}BEGIN OPENSSH ` + `PRIVATE KEY${dashes}`,
+    "AKIA" + "A".repeat(16),
+    "xoxb-" + "1".repeat(12),
+    "AIza" + "a".repeat(35),
+    "npm_" + "a".repeat(36),
+    "glpat-" + "a".repeat(20),
+  ]) assert.deepEqual(privateContent(input, options), ["credential"]);
+  for (const input of ["npm_config_cache", "akia" + "a".repeat(16), "xoxb-1", "the private key is secret", "npm_" + "a".repeat(10)]) assert.deepEqual(privateContent(input, options), []);
+});
+test("pr-assets accepts a screenshot inside the worktree and stops only at the missing origin", (t) => {
+  const dir = tmpDir(t);
+  fs.mkdirSync(path.join(dir, ".apm/tmp"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".apm/tmp/shot.png"), PNG);
+  assert.throws(() => pushPrAssets({ cwd: dir, root: dir, pr: 1, files: [".apm/tmp/shot.png"] }), /no `origin` remote/);
+});
+test("pr-assets refuses a key file, a wrong type and a file outside the worktree without echoing the path", (t) => {
+  const dir = tmpDir(t);
+  const outside = tmpDir(t);
+  const refuse = (files, message) => assert.throws(() => pushPrAssets({ cwd: dir, root: dir, pr: 1, files }), (e) => message.test(e.message) && !e.message.includes(dir) && !e.message.includes(outside));
+  fs.writeFileSync(path.join(dir, "key.pem"), "key");
+  fs.writeFileSync(path.join(dir, "key.png"), "-----BEGIN " + "PRIVATE KEY-----");
+  fs.writeFileSync(path.join(outside, "shot.png"), PNG);
+  fs.symlinkSync(path.join(outside, "shot.png"), path.join(dir, "link.png"));
+  refuse(["key.pem"], /not an allowed image type/);
+  refuse(["key.png"], /does not match its extension/);
+  refuse([path.join(outside, "shot.png")], /outside the worktree/);
+  refuse(["link.png"], /outside the worktree/);
 });

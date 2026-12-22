@@ -292,8 +292,9 @@ Work
                                             writes a grant applied under every profile
   engine ack <key>... [--by <who>]          ack queued signals
   pr-assets push <pr> <file...> [--agent <name>]
-                                            put screenshots on the pr-assets branch under pr-<pr>/ and print the
-                                            URLs that render inline in the PR description
+                                            put image files (png, jpg, gif, webp, svg) from inside the worktree on
+                                            the pr-assets branch under pr-<pr>/ and print the URLs that render
+                                            inline in the PR description
   webhook secret                            print a random 64-character secret for the board's webhook
   webhook setup --url <payload url> [--repo <owner/name>]... [--secret-stdin]
                                             create the repository webhook, or rewrite every one with that URL, with the listener's events and
