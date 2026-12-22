@@ -774,7 +774,7 @@ test("pr-assets push: files land on the pr-assets branch under pr-<n>/, the push
   pushPrAssets({ cwd: work, pr: 8, files: ["shots/b.png"], agent: "claude" });
   assert.deepEqual(sh(remote, "ls-tree", "-r", "--name-only", "pr-assets").trim().split("\n"), ["pr-7/a.png", "pr-8/b.png"]);
   assert.match(sh(remote, "log", "-1", "--format=%s", "pr-assets"), /^\[claude\] Screenshots for PR #8/);
-  assert.throws(() => pushPrAssets({ cwd: work, pr: 9, files: ["shots/missing.png"] }), /not a file/);
+  assert.throws(() => pushPrAssets({ cwd: work, pr: 9, files: ["shots/missing.png"] }), /not a readable file/);
 });
 
 test("scratch: excludeOutbox creates <worktree>/.apm/tmp and keeps it out of git", async (t) => {

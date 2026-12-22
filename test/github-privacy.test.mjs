@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pushPrAssets } from "../workflow/lib/prassets.mjs";
+import { imageKind, pushPrAssets } from "../workflow/lib/prassets.mjs";
 
 const options = { home: "/Users/example", hostname: "machine.example.local" };
 test("rejects private information without reproducing it in the error", () => {
@@ -101,4 +101,18 @@ test("pr-assets refuses a key file, a wrong type and a file outside the worktree
   refuse(["key.png"], /does not match its extension/);
   refuse([path.join(outside, "shot.png")], /outside the worktree/);
   refuse(["link.png"], /outside the worktree/);
+  refuse(["missing.png"], /not a readable file/);
+  fs.symlinkSync("loop.png", path.join(dir, "loop.png"));
+  refuse(["loop.png"], /not a readable file/);
+});
+test("the svg check wants an svg root element, not text or html that holds one", () => {
+  const svg = (s) => imageKind(Buffer.from(s), ".svg");
+  assert.ok(svg('<?xml version="1.0"?>\n<!-- logo -->\n<svg xmlns="http://www.w3.org/2000/svg"/>'));
+  assert.ok(svg("\uFEFF  <svg/>"));
+  assert.ok(!svg("<!-- <svg> -->\nsecret text"));
+  assert.ok(!svg("<html><body><svg></svg></body></html>"));
+  assert.ok(!svg("<\0<svg>"));
+});
+test("the credential rule also covers AWS temporary keys, Slack refresh tokens and PGP key blocks", () => {
+  for (const input of ["ASIA" + "A".repeat(16), "xoxe-" + "1".repeat(12), "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----"]) assert.deepEqual(privateContent(input, options), ["credential"]);
 });

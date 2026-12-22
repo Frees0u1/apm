@@ -27,8 +27,16 @@ export function imageKind(buffer, ext) {
     case ".gif": return starts(ascii("GIF87a")) || starts(ascii("GIF89a"));
     case ".webp": return starts(ascii("RIFF")) && starts(ascii("WEBP"), 8);
     case ".svg": {
-      const head = buffer.subarray(0, 4096).toString("utf8").replace(/^\uFEFF/, "").trimStart();
-      return head.startsWith("<") && /<svg[\s>]/i.test(head);
+      if (buffer.includes(0)) return false;
+      let head;
+      try { head = new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, 4096)); } catch { return false; }
+      // Skip only a BOM, white space, XML declarations, comments and a doctype; the next token must be <svg.
+      head = head.replace(/^\uFEFF/, "");
+      for (let prev = null; prev !== head;) {
+        prev = head;
+        head = head.replace(/^(?:\s+|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s+svg\b[^>]*>)/i, "");
+      }
+      return /^<svg[\s>/]/i.test(head);
     }
     default: return false;
   }
@@ -49,14 +57,23 @@ export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log 
     return r.stdout.trim();
   })();
   const realTop = fs.realpathSync(top);
-  for (const f of sources) {
-    if (!fs.statSync(f, { throwIfNoEntry: false })?.isFile()) throw new Error("pr-assets: an input is not a file");
-    if (!inside(realTop, fs.realpathSync(f))) throw new Error("pr-assets: an input is outside the worktree");
-    if (!imageKind(fs.readFileSync(f), path.extname(f))) throw new Error("pr-assets: an input is not an allowed image type (its content does not match its extension)");
+  // Each file is read once, through its real path. The checked bytes are the bytes that get pushed.
+  const contents = sources.map((f) => {
+    let real, data;
+    try {
+      real = fs.realpathSync(f);
+      if (!fs.statSync(real).isFile()) throw new Error("not a file");
+      if (!inside(realTop, real)) throw new Error("outside");
+      data = fs.readFileSync(real);
+    } catch (e) {
+      throw new Error(e.message === "outside" ? "pr-assets: an input is outside the worktree" : "pr-assets: an input is not a readable file");
+    }
+    if (!imageKind(data, path.extname(f))) throw new Error("pr-assets: an input is not an allowed image type (its content does not match its extension)");
     // Scan readable metadata as a last guard. This cannot inspect rendered pixels.
-    assertPublicText(fs.readFileSync(f).toString("latin1"));
+    assertPublicText(data.toString("latin1"));
     assertPublicText(path.basename(f));
-  }
+    return data;
+  });
   const origin = git(cwd, ["remote", "get-url", "origin"]);
   if (origin.status !== 0) throw new Error("this checkout has no `origin` remote");
   const url = origin.stdout.trim();
@@ -81,7 +98,7 @@ export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log 
         continue;
       }
       fs.mkdirSync(path.join(dir, `pr-${pr}`), { recursive: true });
-      sources.forEach((f, k) => fs.copyFileSync(f, path.join(dir, `pr-${pr}`, names[k])));
+      contents.forEach((data, k) => fs.writeFileSync(path.join(dir, `pr-${pr}`, names[k]), data));
       git(dir, ["add", "-A"]);
       const committed = git(dir, ["-c", "user.name=apm-flow", "-c", "user.email=apm-flow@users.noreply.github.com", "commit", "-qm", `[${agent}] Screenshots for PR #${pr}`]);
       if (committed.status !== 0 && !/nothing to commit/.test(committed.stdout + committed.stderr)) throw new Error(`commit failed: ${(committed.stderr || committed.stdout).trim()}`);
