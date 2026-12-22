@@ -430,7 +430,7 @@ describe("makeGh ghInput", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-fake-gh-"));
     const oldPath = process.env.PATH;
     try {
-      fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh\n"${process.execPath}" "${path.join(ROOT, "bin/apm-privacy-guard.mjs")}" "$@" || exit 1\necho '{"number":1}'\n`, { mode: 0o755 });
+      fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh\n"${process.execPath}" "${path.join(ROOT, "bin/apm-privacy-guard.mjs")}" "$@" || exit 1\necho "$@"\n`, { mode: 0o755 });
       process.env.PATH = `${dir}${path.delimiter}${oldPath}`;
       const { makeGh } = await import("../workflow/lib/github.mjs");
       return run(makeGh(ROOT).ghInput);
@@ -443,7 +443,10 @@ describe("makeGh ghInput", () => {
 
   it("passes a clean payload through the real guard process", async () => {
     await withGuardedGh((ghInput) => {
-      assert.equal(ghInput(create, JSON.stringify({ title: "t", body: "clean text" })), '{"number":1}');
+      const seen = ghInput(create, JSON.stringify({ title: "t", body: "clean text" })).split(" ");
+      const file = seen[seen.indexOf("--input") + 1];
+      assert.ok(path.isAbsolute(file), "gh gets a file path, not a stream");
+      assert.equal(fs.existsSync(path.dirname(file)), false, "the temporary directory is removed after gh returns");
     });
   });
 
