@@ -242,7 +242,7 @@ const providers = [
     { id: "five_hour", name: "Session", usedPercent: 22, resetsAt: ago(-180 * minute), pool: null, blocked: false, history: samples([22]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
 ];
-const inbox = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("prs-") ? {
+const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("prs-") ? {
   repo: REPO, permissions: [], error: null, decisions: [], noVerdict: [], toApprove: [], mergeQueue: null,
 } : {
   repo: REPO,
@@ -320,6 +320,10 @@ const inbox = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("prs
   toApprove: [{ pr: 51, title: "Board: keep the card moved after Approve", head: "abc5100" }, { pr: 67, title: "Docs: clarify reviewer access", head: "abc6700" }],
   mergeQueue,
 });
+// The scenario "decision-card": one decision card with all four actions (Show actions, Details, Start discussion, Open chat) and no other card.
+const inbox = scenario === "decision-card"
+  ? { ...inboxAll, permissions: [], decisions: inboxAll.decisions.filter((d) => d.id === "d-7"), noVerdict: [], toApprove: [] }
+  : inboxAll;
 // The scenario "failed": two failed requests (an agent failure and a GitHub failure); Clear removes one.
 const failedRow = (id: string, text: string, error: string, retry: "agent" | "github") => requestRowSchema.parse({
   id, repo: REPO, text, startedAt: ago(20 * minute), agentId: `agent-${id}`, status: "failed", archived: false, number: null, url: null, title: null, state: null,
