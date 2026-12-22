@@ -1,5 +1,5 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices.ts";
-import { blockedLabel, breakdownOf, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
+import { blockedLabel, breakdownOf, epicItemNumbers, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, type Issue, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
 import { BLOCKED_STATE, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
@@ -29,7 +29,7 @@ const toIssue = (repo: string, config: Workflow, i: RawIssue): Issue => {
   const state = stateOf(config.stateLabels, i.labels);
   const type = (typeof i.issueType === "string" ? i.issueType : i.issueType?.name) || null;
   return {
-    repo, number: i.number, title: i.title, url: i.url, state, updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, breakdown: null, agents: [],
+    repo, number: i.number, title: i.title, url: i.url, state, updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, breakdown: null, epic: null, agents: [],
     // The stage chip of a PendingDesign card says "Design" (client Screen.tsx): a mode label of that name would repeat it.
     chips: issueChips(i.labels.map((l) => l.name), type, config.labels, state?.toLowerCase() === "pendingdesign" ? "Design" : null),
     manual: i.labels.some((l) => l.name === MANUAL_LABEL),
@@ -114,14 +114,21 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
       const hit = blockerOf(comments, marker);
       i.blocker = hit && { body: hit.body, author: hit.author?.login ?? "ghost", createdAt: hit.createdAt, url: hit.url };
     }));
+    // An epic's items come from the bodies the snapshot already holds: no read.
+    const epics = issues.filter((i) => byNum.get(i.number)?.labels.some((l) => l.name === EPIC_LABEL));
+    if (epics.length) {
+      const open = new Map(issues.map((i) => [i.number, { title: i.title, state: i.state, breakdown: breakdownOf(byNum.get(i.number)?.body) }]));
+      for (const i of epics) i.epic = epicOf(byNum.get(i.number)?.body, open);
+    }
     return issues;
   }
   const raw = await ghIssues<RawIssue[]>(["issue", "list", "-R", repo, "--state", "open", "--limit", "200"]);
   const issues = inDispatchOrder(repo, config, raw).map((i) => toIssue(repo, config, i));
-  // Comments are fetched only for blocked issues, to show what is needed from the user.
+  // Comments are fetched only for blocked issues, to show what is needed from the user; bodies also for epics.
   const details = detailLoader(repo);
   const blockedIssues = issues.filter((i) => blocked && i.state === blocked);
-  for (const i of blockedIssues) details.want(i.number);
+  const epicIssues = issues.filter((i) => raw.find((r) => r.number === i.number)?.labels.some((l) => l.name === EPIC_LABEL));
+  for (const i of [...blockedIssues, ...epicIssues]) details.want(i.number);
   await Promise.all(blockedIssues.map(async (i) => {
     const { comments, body } = await issueView(details, repo, i.number);
     i.context = bodyExcerpt(body);
@@ -130,6 +137,21 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
     const hit = blockerOf(comments, marker);
     i.blocker = hit && { body: hit.body, author: hit.author?.login ?? "ghost", createdAt: hit.createdAt, url: hit.url };
   }));
+  // Only epics add reads: their bodies, then the bodies of their open items that are not Blocked (a Blocked item's
+  // breakdown is read above). The list read has no bodies.
+  if (epicIssues.length) {
+    const epicBodies = new Map(await Promise.all(epicIssues.map(async (i) => [i.number, (await issueView(details, repo, i.number)).body] as const)));
+    const byNum = new Map(issues.map((i) => [i.number, i]));
+    const split = new Map<number, Issue["breakdown"]>();
+    const listed = new Set([...epicBodies.values()].flatMap(epicItemNumbers));
+    await Promise.all([...listed].map(async (n) => {
+      const item = byNum.get(n);
+      if (!item) return;
+      split.set(n, item.state === blocked ? item.breakdown : breakdownOf((await issueView(details, repo, n)).body));
+    }));
+    const open = new Map(issues.map((i) => [i.number, { title: i.title, state: i.state, breakdown: split.get(i.number) ?? null }]));
+    for (const i of epicIssues) i.epic = epicOf(epicBodies.get(i.number), open);
+  }
   return issues;
 }
 
@@ -543,8 +565,8 @@ export async function noticeSnapshot(repo: string): Promise<Snapshot> {
         ...(v ? { verdictAt: v.at, verdictRun: v.run } : {}),
       };
     }),
-    // A split parent waits on its children: no notification.
-    blocked: issues.filter((i) => blocked && i.state === blocked && !i.breakdown).map((i) => ({
+    // A split parent waits on its children, and an epic only tracks them: no notification.
+    blocked: issues.filter((i) => blocked && i.state === blocked && !i.breakdown && !i.epic).map((i) => ({
       number: i.number, title: i.title, at: i.blocker?.createdAt ?? i.updatedAt,
       needed: neededLine(i.blocker?.body ?? null),
     })),

@@ -52,10 +52,12 @@ export const TABS = [
   { tab: "Docs", reads: [
     { name: "docsList", kind: "rpc", token: "docsList", file: "client/Docs.tsx" },
   ] },
-  // The reads of the settings pages: the APM config page (Screen.tsx panel "apm-config") and About (a button of the Settings
-  // screen). The Settings screen itself starts only requestProviders, which is not timed (see NOT_TIMED).
-  { tab: "Settings", reads: [
+  // The two settings pages, one row each: the APM config page (Screen.tsx panel "apm-config") and About (a button of the
+  // Settings screen). The Settings screen itself starts only requestProviders, which is not timed (see NOT_TIMED).
+  { tab: "APM config", reads: [
     { name: "configGet", kind: "rpc", token: "configGet", file: "client/ApmSettings.tsx", startedBy: "client/Screen.tsx" },
+  ] },
+  { tab: "About", reads: [
     { name: "repoWorkflows", kind: "rpc", token: "repoWorkflows", file: "client/About.tsx", startedBy: "client/SettingsView.tsx" },
   ] },
 ];

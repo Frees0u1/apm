@@ -1376,12 +1376,9 @@ async function main() {
       return msg && console.log(msg);
     }
     case "notify": {
-      if (sub !== "log") fail(await usage(cmd));
-      const [{ ctx, stateDir, primaryRoot }, { readNotifyLog }] = await Promise.all([kit(), lib("notify")]);
-      const entries = readNotifyLog(stateDir(primaryRoot(ctx().config.root)));
-      if (flag("--json")) return console.log(JSON.stringify(entries, null, 2));
-      const refOf = (e) => (e.ref ? `${e.ref.kind === "pr" ? "PR " : ""}#${e.ref.number}` : "-");
-      return entries.forEach((e) => console.log(`${new Date(e.at).toISOString()}  ${e.channel.padEnd(5)}  ${e.event}  ${e.repo ?? "-"}  ${refOf(e)}  ${e.title}: ${e.message}`));
+      if (!["emit", "log"].includes(sub)) fail(await usage(cmd));
+      const [k, { notifyCommand }] = await Promise.all([kit(), lib("notify-command")]);
+      return notifyCommand(sub, k, { option, flag, fail, positional }).forEach((line) => console.log(line));
     }
     case "quota": {
       const [{ ctx, stateDir, primaryRoot, configStore, loadConfig, setPersonal }, { resolveProvider, roleProviders }, { formatQuota, readUsage }, { recoveryProviderStatus }] = await Promise.all([kit(), lib("providers"), lib("engine/quota"), lib("engine/recovery")]);

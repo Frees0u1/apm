@@ -151,6 +151,11 @@ const out = {
       issue(45, "Review list shows stale approvals", "PendingReview"), issue(49, "Group agents by repository", "Working", { manual: true }),
       issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(48, "Rework the notification settings", "Blocked", { breakdown: { done: 1, total: 3 } }),
+      issue(40, "Board redesign", "Blocked", { epic: { done: 1, total: 3, items: [
+        { number: 36, title: "Group cards by repository", state: "closed", breakdown: null },
+        { number: 43, title: "Retry a failed webhook delivery", state: "Ready", breakdown: null },
+        { number: 48, title: "Rework the notification settings", state: "Blocked", breakdown: { done: 1, total: 3 } },
+      ] } }),
       issue(46, "Move opens the wrong sheet on phones", "Blocked", { blocker: { body: "Which sheet should open for a card that is already in Working?", author: "agent", createdAt: at, url: "" }, context: "On a phone the Move control opens…", unblockTo: "Ready" }),
     ],
     errors: [], states: DEFAULT_STATES, repoStates: { [REPO]: DEFAULT_STATES }, blocked: "Blocked", blockedLabels: ["Blocked"], supervisors: [],
