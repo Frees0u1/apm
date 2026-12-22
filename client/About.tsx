@@ -10,10 +10,10 @@ import { radius, space, type } from "./tokens";
 
 // About (docs/design.md 2.4.2): one step from Settings, read-only. What is in effect on this host, where each value comes
 // from, what is wrong and which flow repairs it. Settings keeps its form mounted behind this view, so Back returns to an
-// unsaved draft. A problem's button opens its repair: Settings (Back, where the GitHub group is), the Live updates flow or Stats.
-export function About({ onBack, onLive, onStats, pad, repo }: { onBack(): void; onLive(): void; onStats(): void; pad: number; repo: string }) {
-  const { c } = useUi();
-  const onRepair = (to: AboutRepair) => (to === "github" ? onBack() : to === "live" ? onLive() : onStats());
+// unsaved draft. A problem's button opens its repair: Settings (the GitHub group in view), the Live updates flow or Stats.
+export function About({ onBack, onFixGitHub, onLive, onStats, pad, repo }: { onBack(): void; onFixGitHub(): void; onLive(): void; onStats(): void; pad: number; repo: string }) {
+  const { c, compact } = useUi();
+  const onRepair = (to: AboutRepair) => (to === "github" ? onFixGitHub() : to === "live" ? onLive() : onStats());
   const toast = useToast();
   const fetch = useRpc(aboutView);
   const q = useQuery({ queryKey: ["apm", "about"], queryFn: () => fetch({}) });
@@ -27,7 +27,7 @@ export function About({ onBack, onLive, onStats, pad, repo }: { onBack(): void; 
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
             <Btn kind="quiet" icon="ChevronLeft" label="Settings" a11y="Back to Settings" onPress={onBack} />
             <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>About</Text>
-            <Btn kind="secondary" icon="Copy" label="Copy diagnostics" a11y="Copy diagnostics" disabled={!q.data} onPress={copy} />
+            <Btn kind="secondary" icon="Copy" label={compact ? "Copy" : "Copy diagnostics"} a11y="Copy diagnostics" disabled={!q.data} onPress={copy} />
           </View>
           {q.isLoading ? <Skeleton h={56} />
             : !q.data ? <LoadError what="About" error={q.error} onRetry={() => void q.refetch()} />
@@ -94,7 +94,7 @@ function RepositoryValues({ repo }: { repo: string }) {
   if (q.isLoading) return <Skeleton h={56} />;
   if (!q.data) return <LoadError what={`the repository values of ${repo}`} error={q.error} onRetry={() => void q.refetch()} />;
   return (
-    <SettingGroup title={`From the repository · ${repo} · change by PR`}>
+    <SettingGroup title={`${repo} · change by PR`}>
       {rows.length ? rows.map((r) => (
         <SettingRow key={r.key} label={r.key} mono wrapLabel badge={<SourceBadge source={r.source} />}>
           <Text selectable numberOfLines={3} style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{showValue(r.value)}</Text>
