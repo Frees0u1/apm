@@ -66,7 +66,7 @@ export function createIntakeReconcile(ctx: IntakeContext, agent: IntakeAgent, fi
           await deps.discard?.(meta.id).catch((e) => ignore("discarding an expired row's images; the next reconcile tries again", e));
           continue;
         }
-        // A cleared request stays out, also when this pass listed its agents before the clear saved.
+        // A cleared request stays out, also when this pass listed its agents before the clear was saved.
         if (meta.cleared || (cleared.get(meta.id) ?? 0) >= meta.attempt) continue;
         seen.add(meta.id);
         if (!inflight.has(meta.id)) setRow(meta, agent.id, { archived: !!agent.archivedAt, updatedAt: agent.updatedAt });
