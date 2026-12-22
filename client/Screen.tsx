@@ -88,6 +88,10 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const [picked, setPicked] = useState<Record<BoardView, string | undefined>>({ tasks: undefined, reviews: undefined, stats: undefined, apm: undefined, agents: undefined, docs: undefined });
   // The Stats view's window, kept across view switches (docs/design.md 8.2).
   const [statsWindow, setStatsWindow] = useState<StatsWindow>(DEFAULT_WINDOW);
+  // The Docs view's open file, kept across view switches and tied to its repository (docs/design.md 11.2).
+  const [docsOpen, setDocsOpen] = useState<{ repo: string; path: string } | null>(null);
+  // A repository switch clears it: the slot of another repository is dropped in the same render.
+  if (docsOpen && docsOpen.repo !== repo) setDocsOpen(null);
   // The optional run the APM panel opens (docs/design.md 9).
   const [apmRun, setApmRun] = useState<{ run: string; nonce: number } | null>(null);
   const [focusPr, setFocusPr] = useState<{ key: string; nonce: number } | null>(null);
@@ -236,7 +240,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
             : view === "tasks" ? <TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} />
             : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
-            : view === "docs" ? <DocsView key={repo} repo={repo} />
+            : view === "docs" ? <DocsView key={repo} repo={repo} open={docsOpen?.repo === repo ? docsOpen.path : null} onOpen={(path) => setDocsOpen(path ? { repo, path } : null)} />
             : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} />
             : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
             : <ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} />}
