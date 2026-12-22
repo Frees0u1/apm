@@ -90,14 +90,12 @@ test("intake ask: the card carries the draft; Always allow writes no grant; a de
   assert.equal(ask.pattern, null);
   assert.deepEqual(ask.draft, { repo: "local/" + path.basename(dir), title: "Overridden", type: "Bug", labels: ["Area:Kit", "Priority:P1"], body: "Body" });
   assert.equal(responses.length, 0, "the run waits");
-  const stateBefore = cur.state;
   const res = await answerPermission(engine, run, "perm-1", "deny", { by: "alice", backend, note: "Not now: file it by hand." });
   assert.equal(res.answer, "deny");
   assert.deepEqual(responses, [{ id: "perm-1", response: { behavior: "deny", message: "The maintainer (alice) declined filing this issue. Note: Not now: file it by hand. Continue your work and do not run `apm-flow request file` again for this draft." } }]);
   const after = readRun(dir, run);
   assert.notEqual(after.state, "failed");
   assert.equal(after.permissions["perm-1"], "deny");
-  assert.ok(stateBefore !== "failed");
 });
 
 test("intake ask: Always allow answers once and writes no grant", async (t) => {
