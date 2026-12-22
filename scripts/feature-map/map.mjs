@@ -17,7 +17,7 @@ export const GROUPS = [
   { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", "Refresh"], ["Settings", "Settings"], ["View tabs", "Views"]] },
   {
     view: "Repository title", file: "RepoTitle.tsx", component: "RepoTitle", sheets: [["Repository sheet", "Repository"]],
-    controls: [["Repository", "Repository: "], ["Repository choice", "{n ? `${r}, ${n} waiting for you` : r}"]],
+    controls: [["Repository", "Repository: "], ["Repository choice", "{r}"]],
   },
   { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", "Connect repository"]] },
 

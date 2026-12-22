@@ -1,25 +1,20 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import {
-  changedLiveUpdates, checkPayloadUrl, liveUpdatesDraft, liveUpdatesState, settingsSchema, webhookNewSecret, webhookSetupCommand, webhookStatus, withLiveUpdates,
+  changedLiveUpdates, checkPayloadUrl, liveUpdatesDraft, liveUpdatesState, settingsSchema, webhookNewSecret, webhookSetupCommand, withLiveUpdates,
   type LiveUpdatesDraft, type Settings,
 } from "../shared/contracts";
 import { age } from "./format";
 import type { ConfigData } from "./login";
 import { Btn, InlineError, MONO, msg, SettingGroup, SettingInput, SettingRow, Switch, useUi } from "./kit";
 import { optical, space, type } from "./tokens";
+import { useWebhookStatus, WEBHOOK_STATUS_KEY } from "./useWebhookStatus";
 
 const FIELDS = ["host", "port", "path", "secret", "publicUrl"] as const;
 type Errors = Partial<Record<(typeof FIELDS)[number], string>>;
-
-// The webhook status the Live updates row and flow read (the same query as Recent activity and the toolbar).
-export function useWebhookStatus() {
-  const read = useRpc(webhookStatus);
-  return useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 5_000 });
-}
 
 // The Live updates row of Settings: the state in words and its one action (docs/board.md "Live updates").
 export function LiveUpdatesRow({ webhook, onOpen }: { webhook: Settings["webhook"]; onOpen(): void }) {
@@ -71,7 +66,7 @@ export function LiveUpdatesFlow({ data, pad, onBack }: { data: ConfigData; pad: 
     // Show what was stored (host and path are trimmed on save), so the flow is clean again and Save reads Saved.
     onSuccess: async (_, next) => {
       const now = liveUpdatesDraft(next.webhook);
-      setBase(now); setDraft(now); setNonce((n) => n + 1); setErrors({}); await qc.invalidateQueries({ queryKey: ["apm", "webhook-status"] }); toast.show("Live updates saved", { variant: "success" }); },
+      setBase(now); setDraft(now); setNonce((n) => n + 1); setErrors({}); await qc.invalidateQueries({ queryKey: WEBHOOK_STATUS_KEY }); toast.show("Live updates saved", { variant: "success" }); },
     onError: (e) => setSaveError(msg(e)),
   });
   const submit = () => {

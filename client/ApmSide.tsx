@@ -1,10 +1,9 @@
 // Runtime (9.3.6) and recent webhook activity for the APM view.
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useEffect, useSyncExternalStore } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Text, View } from "react-native";
 import {
-  ago, boardChanges, holdRelease, holdWho, runtimeAction, runtimeExtend, runtimeRelease, runtimeWhat, splitHolds, untilText, webhookStatus,
+  ago, boardChanges, holdRelease, holdWho, runtimeAction, runtimeExtend, runtimeRelease, runtimeWhat, splitHolds, untilText,
   type RuntimeEntry,
 } from "../shared/contracts";
 import { answered } from "./answered";
@@ -13,6 +12,7 @@ import { Btn, InlineError, open, Skeleton, TABULAR, useUi } from "./kit";
 import { Group, Row, Title } from "./panel-kit";
 import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
+import { useWebhookStatus } from "./useWebhookStatus";
 
 // Runtime (9.3.6): pauses, holds, deferrals, rules and overrides, with reason, author and expiry. Expired entries stay
 // ten minutes, struck through, without actions.
@@ -70,8 +70,7 @@ export function Runtime({ repo, entries: serverEntries, error, a }: { repo: stri
 // The newest webhook deliveries for this repository (the ring behind apm.webhook.status). Hidden while the listener is off.
 export function RecentActivity({ repo }: { repo: string }) {
   const { c } = useUi();
-  const read = useRpc(webhookStatus);
-  const q = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => read({}), refetchInterval: 30_000 });
+  const q = useWebhookStatus();
   useSubscription(boardChanges, {}, (e) => { if (!e.repo || e.repo.toLowerCase() === repo.toLowerCase()) void q.refetch(); });
   const now = useNow(1000);
   if (!q.data?.listening) return null;
