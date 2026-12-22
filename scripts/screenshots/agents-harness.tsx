@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 // The Agents tab page (docs/design.md section 10): the real AgentsTab on a fake RPC and subscription that answer from
 // agents-fixtures.ts, outside ApmScreen. A separate entry from harness.tsx, so `--ref` (Before images of a commit without
-// the line) still builds. ?state=live|engine|warnings|backoff|crowded|many|empty|loading|error|stale|replay|busy &compact=1 &motion=reduce.
+// the line) still builds. ?state=live|engine|warnings|backoff|crowded|many|empty|loading|error|stale|replay|replay-log|busy &compact=1 &motion=reduce.
 // `replay`: run.mjs presses the tick of the failed verdict; the fake `apm.line.at` answers for the time asked (lineAtTime).
 // `busy`: 1,700 events, so the track merges its ticks.
 // `stale`: the first read works, the engine then pushes twice and the reads after it fail (the line stays under the banner).
@@ -30,7 +30,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const range = { from: "2026-12-01", to: "2026-12-11" };
 const lineEvents = (state === "busy" ? BUSY_EVENTS : EVENTS).map((e) => ({ at: iso(e.at), kind: "event", issue: null, pr: null, role: null, station: null, run: null, outcome: null, provider: null, text: e.what }));
 let reads = 0;
-const atTime = (at: string) => (state === "replay" || state === "busy" || state === "brief-replay" ? lineAtTime(fixture.data!, Date.parse(at)) : fixture.data!);
+const atTime = (at: string) => (state === "replay" || state === "busy" || state === "brief-replay" || state === "replay-log" ? lineAtTime(fixture.data!, Date.parse(at)) : fixture.data!);
 // The task brief of issue 219 (planner, then the implementer now running): the item's timeline the sheet draws.
 const briefRun = (run: string, role: string, at: number, over: object) => ({
   kind: "run", at: iso(at), sinceMs: null, round: 1, issue: 219, run, role, station: null, provider: "codex", model: "gpt-5", attempt: 1, pr: null,
