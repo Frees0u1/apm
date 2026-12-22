@@ -43,7 +43,8 @@ import { enqueue, permissionKey } from "./signals.mjs";
 
 export const supervisorLabels = (repo) => ({ "apm.repo": repo, "apm.role": "supervisor" });
 // A recorded agent (bound, claiming or engine-created) is gone only when archived: Paseo's `closed` means "not running" and a
-// message wakes it. The label fallback skips `closed` agents, so an old supervisor is not revived.
+// message wakes it. The label fallback skips `closed` agents, so an old supervisor is not revived. In autopilot there is
+// no label fallback: only the bound agent is briefed.
 const alive = (a) => a && !a.archived;
 const usable = (a) => alive(a) && a.status !== "closed";
 const busy = (a) => a.activeTurn || ["running", "initializing"].includes(a.status) || a.pendingPermissions > 0;
@@ -227,11 +228,14 @@ export async function findSupervisor(engine, backend, now) {
   const lock = readSession(engine.dir);
   const claim = activeSession(engine.dir, now);
   const rec = readMode(engine.dir);
-  const bound = rec?.mode === "autopilot" ? rec.authorizedAgentId : null;
+  const autopilot = rec?.mode === "autopilot";
+  const bound = autopilot ? rec.authorizedAgentId : null;
+  // In autopilot only the bound agent is briefed or brokered: no claim, no recorded agent, no label fallback.
+  if (autopilot && !bound) return null;
   const handles = [
     bound ? { handle: { kind: backend.kind, agentId: bound }, isClaim: false } : null,
-    claim?.paseoAgentId ? { handle: { kind: backend.kind, agentId: claim.paseoAgentId }, isClaim: true } : null,
-    lock?.agent?.kind === backend.kind ? { handle: lock.agent, isClaim: false } : null,
+    !autopilot && claim?.paseoAgentId ? { handle: { kind: backend.kind, agentId: claim.paseoAgentId }, isClaim: true } : null,
+    !autopilot && lock?.agent?.kind === backend.kind ? { handle: lock.agent, isClaim: false } : null,
   ].filter(Boolean).filter((x, i, all) => all.findIndex((y) => y.handle.agentId === x.handle.agentId) === i);
   const listed = [];
   for (const { handle: h, isClaim } of handles) {
@@ -246,6 +250,7 @@ export async function findSupervisor(engine, backend, now) {
       if (!exact) throw error;
     }
   }
+  if (autopilot) return null;
   const fallback = (listed.length ? listed : await backend.list({ labels: supervisorLabels(engine.repo) })).find(usable);
   return fallback ? { handle: fallback.handle, view: fallback, isClaim: false } : null;
 }
@@ -574,23 +579,41 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
   let rotatedFrom = supMode === "autopilot" && !authorizePending && !lock?.agent && lock?.previousAgent?.rotated && modeRec?.authorizedAgentId === lock.previousAgent.agentId
     ? lock.previousAgent.agentId
     : null;
-  // Autopilot rights follow the bound agent: look it up first. Another live agent, or none, means the rights are lost.
+  // Autopilot briefs only the bound agent (findSupervisor). A bound agent that is archived or missing, with no rotation
+  // under way, is continued: the engine forks its conversation into one successor that takes the rights (no click).
   let found = null;
+  let continuedFrom = null;
   if (supMode === "autopilot" && !authorizePending) {
     found = await findSupervisor(engine, backend, now);
-    if (found?.handle.agentId !== (modeRec?.authorizedAgentId ?? null) && !(modeRec?.reauthNotified && !modeRec.authorizedAgentId) && !(rotatedFrom && !found)) {
-      const cleared = clearAuthorizedAgent(engine.dir, { notified: true, now });
-      if (cleared && !modeRec?.reauthNotified) {
-        emitNotify(engine.config, "supervisor.reauth-needed", { title: `${engine.repo}: Autopilot supervisor has no autopilot rights`, message: "The Autopilot supervisor agent is archived or is not the one you authorized. Open the APM board and click Create new supervisor." }, { dir: engine.dir, now });
+    const bound = modeRec?.authorizedAgentId ?? null;
+    if (!bound) {
+      // Nothing is bound (a switch from idle without --authorize): tell the maintainer once; the engine creates no agent.
+      if (!modeRec?.reauthNotified) {
+        const cleared = clearAuthorizedAgent(engine.dir, { notified: true, now });
+        if (cleared) {
+          emitNotify(engine.config, "supervisor.reauth-needed", { title: `${engine.repo}: Autopilot supervisor has no autopilot rights`, message: "The Autopilot supervisor has no agent you authorized. Open the APM board and click Create new supervisor." }, { dir: engine.dir, now });
+        }
       }
+    } else if (!found && !rotatedFrom) {
+      continuedFrom = bound;
+    } else if (found && found.handle.agentId === bound && lock?.agent?.agentId !== bound && !(lock?.previousAgent?.rotated && lock.previousAgent.agentId === bound)) {
+      // The bound agent is a successor whose session write was refused or lost after the rights moved: record it, so its
+      // rotation, brief count, provider quota and quiet period apply.
+      if (!stored((cur) => ({ ...(cur || {}), agent: { kind: backend.kind, agentId: bound, provider: found.view.provider ?? null, at: new Date(now).toISOString(), briefs: 0 } }))) return { waiting: bound };
+      lock = readSession(engine.dir);
     }
   }
+  // The agent a replacement continues: the bound agent of a continuation, else the engine's recorded one (read late: a
+  // rotation rewrites the record above).
+  const priorAgentOf = () => (continuedFrom
+    ? (lock?.agent?.agentId === continuedFrom ? lock.agent : { kind: backend.kind, agentId: continuedFrom })
+    : (lock?.agent ?? lock?.previousAgent ?? null));
   if (!open.length && !watchDue && !supFresh.length && !authorizePending) return null;
   let watchMark = watchDue ? { digest: watch.digest, keys: watch.facts.map((f) => f.key), at: new Date(now).toISOString() } : null;
   if (supMode !== "autopilot" && !authorizePending) found = await findSupervisor(engine, backend, now);
-  // In Autopilot mode, never auto-create a replacement agent without explicit maintainer authorization: wait (the
-  // maintainer was told above).
-  if (supMode === "autopilot" && !found && !authorizePending && !rotatedFrom) return { waiting: null, needsReauth: true };
+  // In autopilot with nothing bound, never create an agent without the maintainer's click: wait (the maintainer was
+  // told above).
+  if (supMode === "autopilot" && !found && !authorizePending && !rotatedFrom && !continuedFrom) return { waiting: null, needsReauth: true };
   // A rotation recorded the agent as rotated but its archive failed: archive it now and start the replacement.
   const rotatedAway = !lock?.agent && lock?.previousAgent?.rotated ? lock.previousAgent : null;
   if (found && rotatedAway && found.handle.agentId === rotatedAway.agentId) {
@@ -643,9 +666,9 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     }
   }
   const available = supervisorAvailability(engine, now);
-  const pinned = pinnedChoice(engine.config, (lock?.agent ?? lock?.previousAgent)?.provider ?? null);
+  const pinned = pinnedChoice(engine.config, priorAgentOf()?.provider ?? null);
   // A new supervisor keeps its predecessor's provider while that is available; with none to keep, the balancer (when on) picks.
-  const previousProvider = (lock?.agent ?? lock?.previousAgent)?.provider ?? null;
+  const previousProvider = priorAgentOf()?.provider ?? null;
   const keepsPrevious = Boolean(previousProvider) && pinned.provider === previousProvider && available(previousProvider);
   const balance = !found && !keepsPrevious && engine.config.balancer?.enabled
     ? { usage: readUsage(engineState(engine)), load: loadOf(listRuns(engineState(engine))), now }
@@ -815,7 +838,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     // No supervisor agent: the engine starts one (no approval; docs/architecture-v3 section 10), once the lock that
     // records it is free, so a busy lock never leads to a second agent.
     if (!stored((cur) => ({ ...(cur || {}) }))) return { waiting: null };
-    const prior = lock?.agent ?? lock?.previousAgent ?? null;
+    const prior = priorAgentOf();
     const previous = prior?.agentId ?? "none";
     // A gone supervisor's conversation goes to its replacement where the backend can fork it. A rotated one's does not:
     // the rotation exists to start with an empty conversation.
@@ -852,7 +875,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     // Recorded before the session write, which a busy lock can refuse: the next tick only finds this agent by its label.
     // The rights of a rotated agent move first for the same reason, so that tick finds the replacement already bound.
     engineState(engine).events.append({ kind: "supervisor.created", agentId, provider: choice.provider, ...(choice.why ? { why: choice.why } : {}) }, now);
-    if (rotatedFrom && !authorizePending) transferAuthorizedAgent(engine.dir, rotatedFrom, agentId, { now });
+    if (!authorizePending && (rotatedFrom || continuedFrom)) transferAuthorizedAgent(engine.dir, rotatedFrom ?? continuedFrom, agentId, { now, reason: rotatedFrom ? "rotation" : "continuation" });
     if (!stored((cur) => ({ ...(clearBriefs(cur)), quota: null, previousAgent: null, lastDeliveredAt: new Date(now).toISOString(), agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString(), briefs: 1 } }))) return { waiting: null };
     if (authorizePending) bindAuthorizedAgent(engine.dir, agentId, { now });
     if (previous !== "none") {
