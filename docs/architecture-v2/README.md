@@ -4,6 +4,8 @@
 
 # APM architecture v2: research report
 
+> **Historical: superseded by [architecture-v3](../architecture-v3/README.md).** This folder is the v2 design record. It still describes the lander and overseer roles. Architecture v3 removed them, and the supervisor replaced the overseer. The normative text is in [workflow/spec/](../../workflow/spec/).
+
 Status: **proposal, for maintainer review** (2026-12-06). Tracks epic [#169](https://github.com/Frees0u1/apm/issues/169).
 
 Running the delivery loop in December 2026 produced a stream of failures: the overseer idled, work was orphaned after takeovers, verdicts never reached PRs, workers were refused the commands they needed, and run modes were switched by editing YAML. This folder confirms the problems with data, finds their common causes, and proposes one architecture upgrade that fixes them together.

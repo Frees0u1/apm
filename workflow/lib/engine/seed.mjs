@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
+import { isInside } from "../paths.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { excludeOutbox } from "./delivery.mjs";
 import { engineState } from "./state/index.mjs";
@@ -15,11 +16,6 @@ const isSafeRelPath = (p) => {
   const parts = p.split(/[\\/]/).filter(Boolean);
   if (!parts.length || parts.every((seg) => seg === ".")) return false;
   return !parts.some((seg) => seg === ".." || seg === ".git");
-};
-
-const isContained = (root, candidate) => {
-  const rel = path.relative(root, candidate);
-  return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
 };
 
 const sha256File = (filePath) => {
@@ -114,7 +110,7 @@ export function seedWorktree(primaryRoot, targetDir, seeds, opts = {}) {
     }
     const src = path.resolve(primary, entry.path);
     const dst = path.resolve(target, entry.path);
-    if (!isContained(primary, src) || !isContained(target, dst)) {
+    if (!isInside(src, primary, { strict: true }) || !isInside(dst, target, { strict: true })) {
       results.push({ path: entry.path, status: "fallback", reason: "invalid-path" });
       continue;
     }
@@ -145,7 +141,7 @@ export function seedWorktree(primaryRoot, targetDir, seeds, opts = {}) {
         }
         const primaryLf = path.resolve(primary, lf);
         const targetLf = path.resolve(target, lf);
-        if (!isContained(primary, primaryLf) || !isContained(target, targetLf)) {
+        if (!isInside(primaryLf, primary, { strict: true }) || !isInside(targetLf, target, { strict: true })) {
           stale = true;
           staleReason = "invalid-lockfile";
           break;

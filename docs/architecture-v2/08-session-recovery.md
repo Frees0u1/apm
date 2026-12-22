@@ -1,5 +1,7 @@
 # APM v2 会话复用、配额恢复与用量归因
 
+> **历史文档：已被 [architecture-v3](../architecture-v3/README.zh-CN.md) 取代。** 本页是 v2 的设计记录。当前规范性文本见 [workflow/spec/](../../workflow/spec/)。
+
 状态：实施中（PR #235）。基于 `cc9ad3e`。将 session ownership、可恢复故障、GitHub 状态和成本账作为一个完整需求交付。
 
 ## 背景与范围
