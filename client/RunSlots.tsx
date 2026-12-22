@@ -2,7 +2,7 @@
 // a press on a filled cell opens a card (a menu under the cell on wide, a sheet on compact) with the run's facts and two buttons.
 import { useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { attentionLabelCount, capacityOverride, cellPlan, endedRuns, needsAttention, refText, RUN_FILTERS, runCaption, runPill, runSlots, runsEmpty, slotRuns, slotWhere, startedByText, type EngineStatus, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
+import { ago, attentionLabelCount, capacityOverride, cellPlan, endedRuns, formatNonBlockingWait, needsAttention, refText, RUN_FILTERS, runCaption, runPill, runSlots, runsEmpty, slotRuns, slotWhere, startedByText, userWaitSuspendedRuns, type EngineStatus, type RoleSlots, type RunFilter, type RunRow } from "../shared/contracts";
 import { Group, Row, Title } from "./panel-kit";
 import { RunAvatar, RunPresence, StatePill, runAge } from "./run-ui";
 import { AnchoredMenu, Btn, InlineError, Press, Segmented, Sheet, Skeleton, TABULAR, useUi } from "./kit";
@@ -49,8 +49,9 @@ export function RunSlotsPanel(p: Props) {
     </View>
   );
   const ended = filter === "all" ? endedRuns(p.history.rows ?? [], slots) : [];
+  const suspended = userWaitSuspendedRuns(p.data, slots);
   const open = (run: RunRow, anchor: Shown["anchor"]) => setShown((s) => (s && s.run.run === run.run && !compact ? null : { run, anchor }));
-  const empty = runsEmpty(filter, attentionCount, holding.size);
+  const empty = runsEmpty(filter, attentionCount, holding.size, suspended.length);
   return (
     <View style={{ gap: space[2] }}>
       <Title text="Runs" right={compact ? null : pills} />
@@ -59,6 +60,9 @@ export function RunSlotsPanel(p: Props) {
         <RoleGroup key={s.role} s={s} override={capacityOverride(s.role, p.status!.overrides, now)} selected={shown?.run.run ?? null} filter={filter}
           onChange={p.onSettings} onOpen={open} />
       ))}
+      {filter !== "attention" && suspended.length > 0 ? (
+        <SuspendedRuns runs={suspended} now={now} onOpen={p.onOpen} />
+      ) : null}
       {empty ? <Muted text={nothing(filter)} /> : null}
       {filter === "attention" ? (
         p.attention.error && (p.attention.rows ?? []).length === 0 ? (
@@ -109,10 +113,44 @@ function StaleLine() {
 
 function AttentionText({ r, now }: { r: RunRow; now: number }) {
   const { c } = useUi();
+  const uws = r.userWaitSuspended;
+  const uwsNote = uws
+    ? (uws.pendingResume ? "answered · queued to resume" : `suspended >${formatNonBlockingWait(uws.thresholdMinutes)} (slot released)`)
+    : null;
   return (
     <View style={{ flex: 1, minWidth: 0, gap: space[1] }}>
       <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{r.title ?? runName(r)}</Text>
-      <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{[r.title ? runName(r) : null, r.role, runAge(r, now)].filter(Boolean).join(" · ")}</Text>
+      <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{[r.title ? runName(r) : null, r.role, uwsNote, runAge(r, now)].filter(Boolean).join(" · ")}</Text>
+    </View>
+  );
+}
+
+// Runs temporarily suspended while waiting on user judgment (slot released) or answered and queued to resume.
+function SuspendedRuns({ runs, now, onOpen }: { runs: RunRow[]; now: number; onOpen(r: RunRow): void }) {
+  const { c } = useUi();
+  return (
+    <View style={{ gap: space[2] }}>
+      <Text accessibilityRole="header" style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{`Suspended (waiting on you) · ${runs.length}`}</Text>
+      <Group>
+        {runs.map((r, i) => {
+          const uws = r.userWaitSuspended!;
+          const reason = uws.pendingResume
+            ? "answered · queued to resume when a slot opens"
+            : `waiting on you (${uws.reason}) >${formatNonBlockingWait(uws.thresholdMinutes)} · since ${ago(uws.since, now)} · slot released`;
+          return (
+            <Row key={r.run} first={i === 0} onPress={() => onOpen(r)} label={`Suspended run ${runWords(r)}, ${runPill(r.state, r).word}. Open details`}>
+              <View style={{ flexDirection: "row", gap: space[3], alignItems: "center" }}>
+                <RunAvatar r={r} />
+                <View style={{ flex: 1, minWidth: 0, gap: space[1] }}>
+                  <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground }}>{r.title ?? runName(r)}</Text>
+                  <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{[r.title ? runName(r) : null, r.role, reason].filter(Boolean).join(" · ")}</Text>
+                </View>
+                <StatePill state={r.state} run={r} />
+              </View>
+            </Row>
+          );
+        })}
+      </Group>
     </View>
   );
 }

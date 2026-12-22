@@ -77,7 +77,7 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
         <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
             <Btn kind="quiet" icon="ChevronLeft" label={focus === "profile" ? "For you" : "APM"} a11y={focus === "profile" ? "Back to For you" : "Back to the APM view"} onPress={onBack} />
-            <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{`APM configuration · ${repo}`}</Text>
+            <Text accessibilityRole="header" accessibilityLabel={`APM configuration · ${repo}`} numberOfLines={1} style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{compact ? repo : `APM configuration · ${repo}`}</Text>
           </View>
           {v.errors.map((e) => <Banner key={e} text={e} />)}
           <View onLayout={focus === "profile" ? (e) => {
@@ -111,7 +111,7 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
           <View style={{ flex: 1, minWidth: 0 }}>
             {changed.length ? (
               <>
-                <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{changed.length} change{changed.length === 1 ? "" : "s"} to {v.profile ?? "no profile"}</Text>
+                <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{v.profile ? `${changed.length} change${changed.length === 1 ? "" : "s"} to ${v.profile}` : "No active profile"}</Text>
                 {compact ? null : <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{changed.join(" · ")}</Text>}
               </>
             ) : null}
@@ -225,17 +225,17 @@ function Profiles({ view, toast, onChanged, edits, onDiscard }: { view: ConfigVi
         {templates.map((p) => <PickRow key={p.name} label={`Create from template ${p.name.replace(/^repo:/, "")}`} current={false} onPress={() => { setPicking(false); setCreating(p.name); }} />)}
         <PickRow label="Suggest the active profile as a template" current={false} disabled={!view.profile} onPress={() => { setPicking(false); void suggest(); }} />
       </Sheet>
-      <Sheet title={switching ? `Switch to ${switching}?` : "Switch profile"} open={!!switching} onOpenChange={(o) => { if (!o) setSwitching(null); }} contentContainerStyle={{ gap: space[3] }}>
-        <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Takes effect within 30 s. Providers {switching ?? "it"} drops stop{drain ? " taking new work" : ""}.</Text>
+      <Sheet title={switching ? `Switch to ${switching}?` : "Switch profile"} open={!!switching} onOpenChange={(o) => { if (!o) setSwitching(null); }} contentContainerStyle={{ gap: space[3] }} footer={
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
+          <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={() => setSwitching(null)} />
+          <Btn kind="accent" label={`Switch to ${switching ?? ""}`} a11y={`Switch to ${switching}`} disabled={busy} onPress={() => void doSwitch()} />
+        </View>
+      }>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[2] }}>
           <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>Let them finish current work</Text>
           <Switch label="Let dropped providers finish current work" value={drain} onValueChange={setDrain} />
         </View>
         {!preview ? <Skeleton h={56} /> : "error" in preview ? <InlineError text={`Couldn't compare: ${preview.error}`} /> : <DiffList diff={preview.diff} a={view.profile ?? "now"} b={switching ?? ""} />}
-        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
-          <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={() => setSwitching(null)} />
-          <Btn kind="accent" label={`Switch to ${switching ?? ""}`} a11y={`Switch to ${switching}`} disabled={busy} onPress={() => void doSwitch()} />
-        </View>
       </Sheet>
       <DiscardEditsDialog leaving={holding ? { n: edits } : null} action="Discard the changes and switch" onKeep={() => setHolding(null)}
         onDiscard={() => { const name = holding; setHolding(null); onDiscard(); if (name) ask(name); }} />
@@ -314,18 +314,21 @@ function NewProfile({ open, from, view, toast, onClose, onDone }: { open: boolea
     }
   };
   return (
-    <Sheet title="New profile" open={open} onOpenChange={(o) => { if (!o) { setSrc(null); onClose(); } }} contentContainerStyle={{ gap: space[3] }}>
+    <Sheet title="New profile" open={open} onOpenChange={(o) => { if (!o) { setSrc(null); onClose(); } }} contentContainerStyle={{ gap: space[3] }} footer={
+      <>
+        {error ? <InlineError text={error} /> : null}
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
+          <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={onClose} />
+          <Btn kind="accent" label="Create" a11y="Create the profile" disabled={busy || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name.trim())} onPress={() => void submit()} />
+        </View>
+      </>
+    }>
       <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Name</Text>
       <TextInput key={`${open}`} defaultValue="" onChangeText={setName} placeholder="claude-only" autoCapitalize="none" accessibilityLabel="Profile name" />
       <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Start from</Text>
       <View style={{ gap: 0 }}>
         <PickRow label="Empty" current={!base} onPress={() => setSrc(null)} />
         {view.profiles.map((p) => <PickRow key={p.name} label={p.kind === "template" ? `${p.name.replace(/^repo:/, "")} (template)` : p.name} current={base === p.name} onPress={() => setSrc(p.name)} />)}
-      </View>
-      {error ? <InlineError text={error} /> : null}
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
-        <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={onClose} />
-        <Btn kind="accent" label="Create" a11y="Create the profile" disabled={busy || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name.trim())} onPress={() => void submit()} />
       </View>
     </Sheet>
   );
@@ -460,7 +463,7 @@ function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; v
           <PickRow label="Override for a while…" current={false} onPress={() => p.onOverride(r)} />
           <PickRow label={r.source.layer === "runtime" ? "Remove the override" : "Reset to base"} current={false} disabled={!resettable || flight.busy(resetId)} onPress={() => void reset()} />
         </>
-      ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted, padding: space[2] }}>A repository fact: change it in .github/apm.example.yml by PR.</Text>}
+      ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted, padding: space[2] }}>Repository fact · .github/apm.example.yml</Text>}
       <PickRow label="Explain" current={false} onPress={() => p.onExplain(r.key)} />
     </>
   ) : null;
@@ -554,8 +557,20 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
   };
   const close = () => { setDone(null); setError(null); p.onClose(); };
   return (
-    <Sheet title={done ? `Saved to ${name}` : `Save ${keys.length} change${keys.length === 1 ? "" : "s"} to ${name}?`} open={p.open} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }}>
-      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>They take effect at the engine's next tick (within 30 s). Running agents keep their current settings.</Text>
+    <Sheet title={done ? `Saved to ${name}` : `Save ${keys.length} change${keys.length === 1 ? "" : "s"} to ${name}?`} open={p.open} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }} footer={
+      <>
+        {error ? <InlineError text={`Not saved: ${error}`} onRetry={() => void submit()} /> : null}
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
+          {done ? <Btn kind="accent" label="Done" icon="Check" a11y="Close" onPress={close} /> : (
+            <>
+              <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={close} />
+              <Btn kind="accent" label={busy ? "Saving" : `Save to ${name}`} a11y={`Save to ${name}`} disabled={bad || busy || !keys.length} onPress={() => void submit()} />
+            </>
+          )}
+        </View>
+      </>
+    }>
+      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Applies within 30 s</Text>
       <View style={{ borderRadius: radius.panel, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
         {rows.map((r, i) => (
           <View key={r.k} style={{ paddingHorizontal: space[3], paddingVertical: space[2], gap: space[1], borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
@@ -568,16 +583,7 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
           </View>
         ))}
       </View>
-      {p.view.file ? <Text selectable style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>Saved to {p.view.file} · recorded with your GitHub login in events.jsonl</Text> : null}
-      {error ? <InlineError text={`Not saved: ${error}`} onRetry={() => void submit()} /> : null}
-      <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
-        {done ? <Btn kind="accent" label="Done" icon="Check" a11y="Close" onPress={close} /> : (
-          <>
-            <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={close} />
-            <Btn kind="accent" label={busy ? "Saving" : `Save to ${name}`} a11y={`Save to ${name}`} disabled={bad || busy || !keys.length} onPress={() => void submit()} />
-          </>
-        )}
-      </View>
+      {p.view.file ? <Text selectable style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{p.view.file}</Text> : null}
     </Sheet>
   );
 }
@@ -618,13 +624,20 @@ function OverrideDialog(p: { row: ConfigRow | null; initial?: unknown; repo: str
     }
   };
   return (
-    <Sheet title="Override for a while" open={!!r} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }}>
+    <Sheet title="Override for a while" open={!!r} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }} footer={r ? (
+      <>
+        {error ? <InlineError text={`Not overridden: ${error}`} onRetry={() => void submit()} /> : null}
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
+          <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={close} />
+          <Btn kind="accent" label={label} a11y={label} disabled={busy || !!errors.length || !reason.trim() || !until} onPress={() => void submit()} />
+        </View>
+      </>
+    ) : undefined}>
       {r ? (
         <>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexWrap: "wrap" }}>
             <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{r.key}</Text>
             <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{showValue(r.value)}</Text>
-            <Icon name="ArrowRight" size={12} color={c.foregroundMuted} />
           </View>
           <TextInput key={`${r.key}:${start}`} defaultValue={start} onChangeText={setText} accessibilityLabel="New value" autoCapitalize="none" />
           {errors.length ? <InlineError text={errors.join("; ")} /> : null}
@@ -643,12 +656,7 @@ function OverrideDialog(p: { row: ConfigRow | null; initial?: unknown; repo: str
           {choice === "custom" ? <TextInput defaultValue={custom} onChangeText={setCustom} placeholder="45m, 3h, 1d or 2026-12-07T18:00" autoCapitalize="none" accessibilityLabel="Custom duration" /> : null}
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Reason</Text>
           <TextInput defaultValue="" onChangeText={setReason} placeholder="land one at a time" accessibilityLabel="Reason" />
-          <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>Writes a runtime entry, not the profile. When it expires, the profile value ({showValue(r.value)}) comes back.</Text>
-          {error ? <InlineError text={`Not overridden: ${error}`} onRetry={() => void submit()} /> : null}
-          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
-            <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={close} />
-            <Btn kind="accent" label={label} a11y={label} disabled={busy || !!errors.length || !reason.trim() || !until} onPress={() => void submit()} />
-          </View>
+          <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>Expires back to {showValue(r.value)}</Text>
         </>
       ) : null}
     </Sheet>

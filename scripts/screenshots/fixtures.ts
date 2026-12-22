@@ -381,6 +381,7 @@ const apmEvents = {
     repo: REPO, at: ago(0), host: { checkout: "/src/widgets", running: true, lastTick: Date.now() - 12_000, error: null }, error: null,
     panel: {
       health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
+      nonBlocking: { enabled: true, waitMinutes: 15, updatedAt: ago(10 * minute), updatedBy: "maintainer", source: "runtime" },
       supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", quiet: { until: new Date(Date.now() + 2 * 3600_000).toISOString(), reason: "exhausted" }, ...(scenario === "norights" ? { needsAuthorization: true } : {}) },
       preflight: { at: ago(minute), failed: [] }, profile: { name: noProfile ? null : activeProfile, overrides: 0 },
       providers: shownProviders,
@@ -414,7 +415,8 @@ const apmEvents = {
       times: { admitted: ago(2 * minute), updated: ago(4_000) }, note: null, agentId: "a2", title: "Board: show merge queue rows", slot: true, result: null, delivery: null, routed: null,
     }, {
       run: "r3", role: "implementer", phase: "implement", ref: { issue: 71, pr: null }, state: "waiting", attempt: 1, provider: "claude", model: "opus", startedBy: { kind: "engine" },
-      times: { admitted: ago(9 * minute), updated: ago(9_000) }, note: "waiting for claude quota", agentId: null, title: "Docs: clarify reviewer access", slot: false, result: null, delivery: null, denials: [{ shape: "git fetch", rule: "policy:read-only/no-git" }], routed: null,
+      times: { admitted: ago(25 * minute), updated: ago(9_000) }, note: "permission: git fetch", agentId: "a3", title: "Docs: clarify reviewer access", slot: false, result: null, delivery: null, denials: [{ shape: "git fetch", rule: "policy:read-only/no-git" }], routed: null,
+      userWaitSuspended: { at: ago(5 * minute), since: ago(20 * minute), reason: "permission", thresholdMinutes: 15, pendingResume: null },
     }],
   }),
   // One paused piece of work (the Blocked card 47): its card shows who paused it and why, with Resume.

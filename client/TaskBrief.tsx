@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import type { LineBrief } from "../shared/agents-line";
 import {
-  clock, eventText, lineBrief, needsAttention, runCancel, runGet, runHandoff, runRetry, startedByText,
+  ago, clock, eventText, formatNonBlockingWait, lineBrief, needsAttention, runCancel, runGet, runHandoff, runRetry, startedByText,
   type RunDetail, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import type { Act } from "./act";
@@ -124,6 +124,7 @@ function Selected(p: Body) {
   const act = briefActions(r, p.t.run, p.readOnly);
   return (
     <>
+      {r.userWaitSuspended ? <UserWaitSuspendedCallout r={r} now={p.now} /> : null}
       <DeliveryLine r={r} />
       <RunDiagnostics evidence={r.delivery?.evidence} denials={r.denials} />
       {act.handOff ? <HandOff {...p} r={r} /> : null}
@@ -191,6 +192,22 @@ function RunHeadline({ r, me, now }: { r: RunRow; me: string | null; now: number
         <Text selectable numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{h.meta}</Text>
       </View>
       <StatePill state={r.state} run={r} />
+    </View>
+  );
+}
+
+function UserWaitSuspendedCallout({ r, now }: { r: RunRow; now: number }) {
+  const { c } = useUi();
+  const uws = r.userWaitSuspended!;
+  const pending = uws.pendingResume;
+  const heading = pending ? "Answered — queued to resume" : "Temporarily suspended (waiting on you)";
+  const detail = pending
+    ? `Your answer (${pending.answer}) is recorded. This run resumes automatically as soon as a ${r.role} slot opens.`
+    : `Waiting on user judgment (${uws.reason}) for more than ${formatNonBlockingWait(uws.thresholdMinutes)} (since ${ago(uws.since, now)}). Its ${r.role} slot was released so other tasks can proceed.`;
+  return (
+    <View style={{ backgroundColor: c.surface1, borderRadius: radius.control, borderWidth: 1, borderColor: pending ? c.border : c.statusWarning, padding: space[3], gap: space[1] }}>
+      <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: pending ? c.foreground : c.statusWarning }}>{heading}</Text>
+      <Text selectable style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{detail}</Text>
     </View>
   );
 }
