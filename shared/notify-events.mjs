@@ -12,4 +12,6 @@ export const NOTIFY_EVENTS = Object.freeze([
   event("supervisor.reauth-needed", "supervisor", "high", true),
 ]);
 
+export const NOTIFY_EVENT_IDS = NOTIFY_EVENTS.map((e) => e.id);
+
 export const notifyEvent = (id) => NOTIFY_EVENTS.find((e) => e.id === id) ?? null;
