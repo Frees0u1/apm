@@ -1,0 +1,84 @@
+// APM configuration page: profile choice with edits, single-flight writes, timed Confirm revoke, focus on Change in profile.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createConfirm, createFlight, focusRowControl, profileChoice, REVOKE_CONFIRM_MS, type Timers } from "../client/apm-config-actions.ts";
+import type { FocusDoc, Focusable } from "../client/focus-opener.ts";
+
+test("profileChoice: unsaved edits ask first, no edits switch directly", () => {
+  assert.equal(profileChoice(2), "ask");
+  assert.equal(profileChoice(1), "ask");
+  assert.equal(profileChoice(0), "switch");
+});
+
+test("createFlight: a second press during a write sends no second write; the id frees after success and failure", async () => {
+  const flight = createFlight();
+  let calls = 0;
+  let release!: () => void;
+  const first = flight.run("rm:1", () => { calls++; return new Promise<void>((r) => { release = r; }); });
+  assert.equal(flight.busy("rm:1"), true);
+  assert.equal(await flight.run("rm:1", async () => { calls++; }), false);
+  assert.equal(calls, 1);
+  assert.equal(flight.busy("rm:2"), false);
+  release();
+  assert.equal(await first, true);
+  assert.equal(flight.busy("rm:1"), false);
+  await assert.rejects(flight.run("rm:1", async () => { throw new Error("boom"); }), /boom/);
+  assert.equal(flight.busy("rm:1"), false);
+  assert.equal(await flight.run("rm:1", async () => { calls++; }), true);
+  assert.equal(calls, 2);
+});
+
+test("createFlight: onChange fires when a write starts and when it ends", async () => {
+  const flight = createFlight();
+  const seen: boolean[] = [];
+  await flight.run("a", async () => {}, () => seen.push(flight.busy("a")));
+  assert.deepEqual(seen, [true, false]);
+});
+
+const fakeTimers = () => {
+  let next = 1;
+  const pending = new Map<number, { fn: () => void; ms: number }>();
+  const timers: Timers = { set: (fn, ms) => { pending.set(next, { fn, ms }); return next++; }, clear: (h) => { pending.delete(h as number); } };
+  return { timers, pending };
+};
+
+test("createConfirm: first press arms, same row confirms, another row re-arms there", () => {
+  const { timers, pending } = fakeTimers();
+  const seen: (string | null)[] = [];
+  const c = createConfirm(timers, (a) => seen.push(a));
+  assert.equal(c.press("g1"), "arm");
+  assert.equal(c.armed(), "g1");
+  assert.equal(c.press("g2"), "arm");
+  assert.equal(c.armed(), "g2");
+  assert.equal(pending.size, 1);
+  assert.equal(c.press("g2"), "confirm");
+  assert.equal(c.armed(), null);
+  assert.equal(pending.size, 0);
+  assert.deepEqual(seen, ["g1", "g2", null]);
+});
+
+test("createConfirm: the armed row falls back after the timeout; dispose clears the timer", () => {
+  const { timers, pending } = fakeTimers();
+  const c = createConfirm(timers, () => {});
+  c.press("g1");
+  const [t] = [...pending.values()];
+  assert.equal(t!.ms, REVOKE_CONFIRM_MS);
+  pending.clear();
+  t!.fn();
+  assert.equal(c.armed(), null);
+  c.press("g1");
+  assert.equal(pending.size, 1);
+  c.dispose();
+  assert.equal(pending.size, 0);
+});
+
+test("focusRowControl: focuses the control named by the row key; nothing without a document or a match", () => {
+  let focused = 0;
+  const el: Focusable = { focus() { focused++; } };
+  const doc: FocusDoc = { activeElement: null, querySelector: (s) => (s === '[aria-label="capacity.claude"]' ? el : null) };
+  assert.equal(focusRowControl("capacity.claude", doc, (s) => s), el);
+  assert.equal(focused, 1);
+  assert.equal(focusRowControl("other", doc, (s) => s), null);
+  assert.equal(focusRowControl("capacity.claude", undefined, (s) => s), null);
+  assert.equal(focused, 1);
+});
