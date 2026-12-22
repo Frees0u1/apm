@@ -5,13 +5,13 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { PaseoApi } from "@getpaseo/client";
 import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, type DeliveryStats, type PermissionStats, statsView, type AgentStats, type StatsRun, type StatsWindow } from "../shared/stats.ts";
 import type { Settings } from "../shared/contracts.ts";
+import { registryPath } from "./apm-paths.mjs";
 
 type Api = Pick<PaseoApi, "workspaces">;
 export type StatsDeps = {
@@ -328,11 +328,10 @@ export async function primaryOf(dir: string): Promise<string | null> {
   }
 }
 
-// The registry file `apm-flow repos` keeps: ${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json
+// The registry file `apm-flow repos` keeps (server/apm-paths.mjs registryPath)
 // ({ repos: [{ slug, path }] }). Anything unreadable is an empty registry; the file holds no secrets.
 export async function readRepoRegistry(env: Record<string, string | undefined> = process.env): Promise<Record<string, string>> {
-  const xdg = env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : join(env.HOME || homedir(), ".config");
-  const file = join(env.APM_CONFIG_HOME ? resolve(env.APM_CONFIG_HOME) : join(xdg, "apm"), "repositories.json");
+  const file = registryPath(env);
   try {
     const data = JSON.parse(await readFile(file, "utf8")) as { repos?: { slug?: unknown; path?: unknown }[] };
     return Object.fromEntries((data.repos ?? []).filter((r) => typeof r.slug === "string" && typeof r.path === "string").map((r) => [(r.slug as string).toLowerCase(), r.path as string]));

@@ -4,9 +4,9 @@
 // entries live in the config directory instead (workflow/spec/config.md).
 import { execFileSync } from "node:child_process";
 import { ignore } from "../../shared/ignore.mjs";
+import { stateDirOf } from "../../server/apm-paths.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 // owner/name from the origin remote (https or ssh), without a network call.
@@ -23,8 +23,7 @@ export function repoSlug(root) {
 
 // The directory's path, without creating it (for readers such as `apm-flow stats`).
 export function statePath(root) {
-  const base = process.env.XDG_STATE_HOME || path.join(process.env.HOME || os.homedir(), ".local", "state");
-  return path.join(base, "apm", repoSlug(root).replace("/", "-"));
+  return stateDirOf(repoSlug(root));
 }
 
 export function stateDir(root) {
