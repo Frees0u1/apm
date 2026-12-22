@@ -1450,8 +1450,17 @@ async function main() {
       return;
     }
     case "request": {
-      const [{ repoRoot, repoSlug, makeGh }, requestCli] = await Promise.all([kit(), lib("request")]);
-      return requestCli.runRequestCli({ sub, root: repoRoot(), flag, option, options, positional, fail, makeGh, repoSlug, log: console.log });
+      const [{ repoRoot, repoSlug, makeGh }, requestCli, skills] = await Promise.all([kit(), lib("request"), lib("skills")]);
+      // --upstream files on the kit's repository and needs no local one: outside a repository gh runs in the current directory.
+      const rootFor = (upstream) => {
+        if (!upstream) return repoRoot();
+        try {
+          return repoRoot();
+        } catch {
+          return process.cwd();
+        }
+      };
+      return requestCli.runRequestCli({ sub, rootFor, kit: { packageRoot: skills.PACKAGE_ROOT, version: skills.VERSION }, flag, option, options, positional, fail, makeGh, repoSlug, log: console.log });
     }
     case "review": {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
@@ -1638,44 +1647,6 @@ async function main() {
       const problems = checkMemory(out.text);
       console.log(`added to ${rel}${problems.length ? `\nnow over the limit, prune it: ${problems.join("; ")}` : ""}`);
       return process.exit(problems.length ? 1 : 0);
-    }
-
-    case "feedback": {
-      // Options first: they may come before the kind, and what is left after the kind is the text.
-      const [feedback, skills] = await Promise.all([lib("feedback"), lib("skills")]);
-      const title = option("--title");
-      const bodyFile = option("--body-file");
-      const noEnv = flag("--no-env");
-      const dryRun = flag("--dry-run");
-      const kind = argv[1];
-      const usageLine = "feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--no-env] [--dry-run] [--] [<text>...]";
-      if (!Object.hasOwn(feedback.KINDS, kind ?? "")) fail(`${usageLine}\nkind is one of ${Object.keys(feedback.KINDS).join(", ")}`);
-      let text = positional(2).join(" ");
-      if (bodyFile) {
-        let fromFile;
-        try {
-          fromFile = bodyFile === "-" ? readStdin() : fs.readFileSync(bodyFile, "utf8");
-        } catch (e) {
-          fail(`${usageLine}\ncannot read --body-file ${bodyFile}: ${e.code || e.message}`);
-        }
-        text = [text, fromFile].filter((t) => t.trim()).join("\n\n");
-      }
-      let issue, repo;
-      try {
-        issue = feedback.feedbackIssue({ kind, title, text, env: noEnv ? null : feedback.environment(skills.VERSION) });
-        repo = feedback.kitRepo(feedback.readPackage(skills.PACKAGE_ROOT));
-      } catch (e) {
-        fail(`${usageLine}\n${e.message}`);
-      }
-      if (dryRun) return console.log(`${feedback.formatPreview(repo, issue)}\n\n(dry run: nothing was filed)`);
-      try {
-        return console.log(`filed ${feedback.fileFeedback(repo, issue)}`);
-      } catch (e) {
-        // Never e.message: it holds the whole command line, body included.
-        const why = (e.stderr || "").toString().trim() || (e.signal ? `gh was stopped by ${e.signal}` : `gh exited with status ${e.status ?? "unknown"}`);
-        console.error(`could not file the issue on ${repo}: ${why}\nCheck \`gh auth status\`, or retry with --dry-run and file it by hand.`);
-        return process.exit(1);
-      }
     }
 
     case "lint": {

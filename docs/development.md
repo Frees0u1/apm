@@ -2,19 +2,24 @@
 
 ## Feedback
 
-File a bug report or feature request from any directory with no setup required:
+File a bug report or feature request on this kit's repository with `apm-flow request file --upstream`. The command needs no local checkout. It needs a `gh` login.
 
 ```sh
-apm-flow feedback bug --title "doctor hangs on labels" "What I ran, what I saw, what I expected."
-apm-flow feedback feature --title "Size:XL" --body-file notes.md
-apm-flow feedback feedback --title "Three review rounds feel slow" --dry-run "..."
+apm-flow request check --upstream --type Bug --title "doctor hangs on labels" --body "What I ran, what I saw, what I expected."
+apm-flow request file --upstream --type Bug --title "doctor hangs on labels" --body "What I ran, what I saw, what I expected."
+apm-flow request file --upstream --type Feature --title "Size:XL" --file notes.json
 ```
 
-The command opens a **public** issue on this kit's repository (never on the repository you run it in) using your `gh` login, labeled `Triage`, and typed `Bug` or `Feature` when the repository uses issue types.
+The command opens a **public** issue on the kit's repository, never on the repository you run it in, with your `gh` login. It reads the labels and the issue types from the kit's own `.github/apm.example.yml`. The local catalog does not decide them. The issue starts in `Triage` and has the type you pass.
 
-- It appends the `apm-flow`, Node, and OS versions unless you pass `--no-env`, and includes nothing else about your machine or repository.
-- Pass `--dry-run` to print the issue without filing it.
-- Forks can redirect feedback with `APM_FEEDBACK_REPO=owner/repo`.
+- The command adds the `apm-flow`, Node and OS versions in an `### Environment` section. Pass `--no-env` to leave the section out. The command adds no other fact about your machine or repository.
+- `request check --upstream` runs the same check and writes nothing. Use it to validate a draft before you file.
+- A second run with the same `--request-id` finds the issue by its marker and creates no second issue.
+- If the kit's repository refuses the issue type (HTTP 422), the command files the issue once more without the type.
+- GitHub drops the labels and the type of a filer without push access, and that filer cannot repair them. The readback prints each difference as a `note:` line with no `recover:` line. The command exits 0 when the issue exists. The kit's maintainer triages it.
+- Forks can redirect the command with `APM_FEEDBACK_REPO=owner/repo`.
+
+One label rule applies to every caller, with or without `--upstream`. The state is `Triage` or `Backlog`. The only other labels are priority and area. The command refuses a size, mode, verdict or extra state label before it writes.
 
 ## Develop
 
