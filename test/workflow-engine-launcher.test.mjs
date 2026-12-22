@@ -78,6 +78,7 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.match(rv, /"role": "reviewer"/);
   // A problem outside the PR is filed inline (a reviewer writes no file) and a decline is no failure.
   assert.match(rv, /apm-flow request file.*--title.*--body.*--type.*--state Triage.*Write no draft file/);
+  assert.match(rv, /single quotes/);
   assert.match(rv, /A decline is not a failure/);
   assert.throws(() => rolePrompt({ role: "setup" }, "r", config), /no report envelope for the setup role/);
 });
