@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
+import { isInside } from "../paths.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { checkoutDir, checkoutsDir, checkoutState } from "./checkouts.mjs";
@@ -110,12 +111,6 @@ export function safeToRemove(git, cwd, mergedHeads = () => [], { rev = "HEAD", w
   }
 }
 
-// Whether `p` is `root` or lies inside it.
-const inside = (p, root) => {
-  const rel = path.relative(root, p);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-};
-
 // The absolute path with symlinks resolved, also when the folder is gone (the nearest existing parent is resolved): git,
 // Paseo and the engine dir may spell one folder differently (macOS /var and /private/var).
 function real(p) {
@@ -148,7 +143,7 @@ function worktreePaths(git, root) {
 function issueRoots(engine, { mine, runsOf, found }) {
   const root = real(engine.config.root);
   const all = [...mine.map((t) => t.path), ...found.cwds, ...runsOf.map((r) => r.backend?.cwd), ...[...found.runs, ...runsOf.map((r) => r.run)].map((run) => checkoutDir(engine.dir, run))];
-  return [...new Set(all.filter((p) => typeof p === "string" && path.isAbsolute(p)).map(real).filter((p) => !inside(root, p)))];
+  return [...new Set(all.filter((p) => typeof p === "string" && path.isAbsolute(p)).map(real).filter((p) => !isInside(root, p)))];
 }
 
 // The root of `roots` that holds the project at `p`, or null: never the repository root, a folder that holds it, or
@@ -156,8 +151,8 @@ function issueRoots(engine, { mine, runsOf, found }) {
 function projectRoot(p, roots, repoRoot) {
   if (typeof p !== "string" || !path.isAbsolute(p)) return null;
   const at = real(p);
-  if (inside(real(repoRoot), at)) return null;
-  return roots.find((r) => inside(at, r)) ?? null;
+  if (isInside(real(repoRoot), at)) return null;
+  return roots.find((r) => isInside(at, r)) ?? null;
 }
 
 // Archives every workspace (of any backend that lists them) whose directory is inside `roots`, except one a run that
@@ -175,7 +170,7 @@ async function archiveWorkspacesIn(engine, roots, kept = [], budget = null, memo
     if (typeof backend?.listWorkspaces !== "function" || typeof backend.archiveWorkspace !== "function") continue;
     for (const w of await backend.listWorkspaces()) {
       if (memo.failed.includes(w.id)) continue;
-      if (!w.directory || held.has(w.id) || (path.isAbsolute(w.directory) && keptCwds.some((c) => inside(real(w.directory), c) || inside(c, real(w.directory)))) ||!path.isAbsolute(w.directory) || !roots.some((r) => inside(real(w.directory), r))) continue;
+      if (!w.directory || held.has(w.id) || (path.isAbsolute(w.directory) && keptCwds.some((c) => isInside(real(w.directory), c) || isInside(c, real(w.directory)))) ||!path.isAbsolute(w.directory) || !roots.some((r) => isInside(real(w.directory), r))) continue;
       if (budget) {
         if (budget.left <= 0) {
           budget.deferred += 1;
@@ -411,9 +406,9 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
           continue;
         }
         const pp = real(p.path);
-        const over = registered.filter((w) => inside(pp, w) || inside(w, pp));
+        const over = registered.filter((w) => isInside(pp, w) || isInside(w, pp));
         if (over.length) {
-          if (over.every((w) => inside(w, checkouts))) waiting = true;
+          if (over.every((w) => isInside(w, checkouts))) waiting = true;
           else keep(`project ${p.path}`, "its worktree is still registered in git");
           continue;
         }

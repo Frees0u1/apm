@@ -8,7 +8,7 @@ This repository contains two components that share one spec: the APM board (a Pa
 npm ci
 npm run typecheck
 npm test                       # board and kit tests
-npm run lint                   # ESLint over every source directory (eslint.config.mjs)
+npm run lint                   # ESLint over every source directory (eslint.config.mjs), then Markdown links and anchors (scripts/check-links.mjs; EXCLUDE list for historical files)
 node bin/apm-flow.mjs lint     # skills and agents (same as `npm run lint:skills`)
 npm run state-chart            # issue lifecycle chart: workflow/spec/states.md vs code
 ```

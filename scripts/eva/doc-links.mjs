@@ -336,7 +336,7 @@ export function extractLinks(text) {
 // Resolve a relative link destination against `sourcePath`.
 // Returns { ok: true, self: true } for empty file part (e.g. "?query"),
 // { ok: true, path, wantsDir } for a safe in-tree path, or { ok: false } for out-of-tree / unsafe.
-function resolveLocalTarget(sourcePath, raw) {
+export function resolveLocalTarget(sourcePath, raw) {
   const cut = raw.search(/[?#]/);
   const filePart = cut === -1 ? raw : raw.slice(0, cut);
   if (filePart === "") return { ok: true, self: true };
