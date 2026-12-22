@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { validateIntakeDraft, verifyIntakeIssue } from "../shared/intake.mjs";
-import { checkRequest, extractDependencies, formatCheck, formatVerify, verifyRequest } from "../workflow/lib/request.mjs";
+import { markerOf, validateIntakeDraft, verifyIntakeIssue } from "../shared/intake.mjs";
+import { checkRequest, extractDependencies, fileRequest, formatCheck, formatFile, formatVerify, verifyRequest } from "../workflow/lib/request.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = path.join(ROOT, "bin/apm-flow.mjs");
@@ -243,5 +243,183 @@ describe("apm-flow request check CLI", () => {
     const bad = JSON.parse(stdout);
     assert.equal(bad.ok, false);
     assert.ok(bad.errors.length >= 2);
+  });
+});
+
+// A fake gh over an in-memory repository: no real network. `failCreate` makes POST throw after the issue is stored,
+// as a timeout does when GitHub did write the issue.
+function fakeRepo({ failCreate = false, failMessage = "gh api failed (exit unknown): timeout", dropType = false, existing = [] } = {}) {
+  const issues = [...existing];
+  const calls = [];
+  const gh = (args, input) => {
+    calls.push({ args, input });
+    const a = args.join(" ");
+    if (a.startsWith("api user")) return "maintainer";
+    if (args[0] === "api" && args[1] === "-X" && args[2] === "POST") {
+      const p = JSON.parse(input);
+      const n = 100 + issues.length;
+      issues.push({ number: n, html_url: `https://github.com/acme/app/issues/${n}`, title: p.title, body: p.body, labels: p.labels, type: dropType ? null : (p.type ?? null) });
+      if (failCreate) throw new Error(failMessage);
+      return JSON.stringify({ number: n, html_url: `https://github.com/acme/app/issues/${n}` });
+    }
+    if (args[1] === "graphql") {
+      const n = Number(args.find((x) => x.startsWith("number=")).slice(7));
+      const i = issues.find((x) => x.number === n);
+      return JSON.stringify({ data: { repository: { issue: { number: i.number, url: i.html_url, title: i.title, state: "OPEN", body: i.body, issueType: i.type ? { name: i.type } : null, labels: { nodes: i.labels.map((name) => ({ name })) }, milestone: null, parent: null, projectItems: { nodes: [] } } } } });
+    }
+    if (args[0] === "api" && String(args[1]).includes("/issues?")) return JSON.stringify([issues]);
+    throw new Error(`unexpected gh call: ${a}`);
+  };
+  return { gh, issues, calls, posts: () => calls.filter((c) => c.input !== undefined).length };
+}
+const DRAFT = { title: "Fix retry", body: "Details", type: "Bug", labels: ["Priority:P2"] };
+
+describe("fileRequest", () => {
+  it("creates once with the marker on the last line, then reads back ok", () => {
+    const repo = fakeRepo();
+    const r = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "req-1" });
+    assert.equal(r.ok, true);
+    assert.equal(r.created, true);
+    const payload = JSON.parse(repo.calls.find((c) => c.input).input);
+    assert.deepEqual(payload.labels, ["Triage", "Priority:P2"]);
+    assert.equal(payload.type, "Bug");
+    assert.equal(markerOf(payload.body), "req-1");
+  });
+
+  it("an uncertain create then a retry finds the issue by its marker and makes no second POST", () => {
+    const repo = fakeRepo({ failCreate: true });
+    const first = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "req-2" });
+    assert.equal(first.ok, false);
+    assert.equal(first.uncertain, true);
+    assert.equal(first.requestId, "req-2");
+    const second = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "req-2" });
+    assert.equal(second.ok, true);
+    assert.equal(second.recovered, true);
+    assert.equal(repo.posts(), 1);
+    assert.equal(repo.issues.length, 1);
+  });
+
+  it("reports a missing native type as a discrepancy with a recovery action, not success", () => {
+    const repo = fakeRepo({ dropType: true });
+    const r = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "req-3" });
+    assert.equal(r.ok, false);
+    assert.equal(r.observed.type, null);
+    assert.deepEqual(r.differences.map((d) => d.field), ["type"]);
+    assert.deepEqual(r.recovery, ["gh api -X PATCH repos/acme/app/issues/100 -f type=Bug"]);
+    assert.match(formatFile(r), /recover: gh api -X PATCH/);
+  });
+
+  it("uses the configured intake state by default and only a permitted explicit state replaces it", () => {
+    const a = fakeRepo();
+    fileRequest(DRAFT, { gh: a.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "s-1" });
+    assert.equal(JSON.parse(a.calls.find((c) => c.input).input).labels[0], "Triage");
+    const b = fakeRepo();
+    const ok = fileRequest({ ...DRAFT, state: "Backlog" }, { gh: b.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "s-2" });
+    assert.equal(ok.ok, true);
+    assert.equal(JSON.parse(b.calls.find((c) => c.input).input).labels[0], "Backlog");
+    for (const bad of [{ state: "Ready" }, { labels: ["Ready"] }, { labels: ["Size:S"] }]) {
+      const c = fakeRepo();
+      const r = fileRequest({ ...DRAFT, ...bad }, { gh: c.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "s-3" });
+      assert.equal(r.ok, false);
+      assert.equal(r.stage, "validate");
+      assert.equal(c.calls.length, 0);
+    }
+  });
+
+  it("files without a native type when the repository has no issueTypes", () => {
+    const repo = fakeRepo();
+    const r = fileRequest({ title: "Plain", body: "x" }, { gh: repo.gh, config: NO_TYPES_CONFIG, repo: "acme/app", requestId: "n-1" });
+    assert.equal(r.ok, true);
+    assert.equal("type" in JSON.parse(repo.calls.find((c) => c.input).input), false);
+  });
+
+  it("recovers a custom priority label by its catalog name", () => {
+    const repo = fakeRepo();
+    const r = fileRequest({ title: "T", type: "Bug", labels: ["Urgent"] }, { gh: repo.gh, config: CUSTOM_PRIORITY_CONFIG, repo: "acme/app", requestId: "c-1" });
+    assert.equal(r.ok, true);
+    assert.equal(r.observed.priority, "Urgent");
+  });
+
+  it("a privacy refusal on the write is final, not uncertain", () => {
+    const gh = (args, input) => {
+      if (input !== undefined) throw new Error("GitHub publication refused: private content");
+      if (args[1] === "user") return "maintainer";
+      return "[[]]";
+    };
+    const r = fileRequest(DRAFT, { gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "p-1" });
+    assert.equal(r.ok, false);
+    assert.equal(r.stage, "privacy");
+    assert.equal(r.uncertain, undefined);
+  });
+
+  it("an existing marker in the draft body is replaced and a bad request id is refused", () => {
+    const repo = fakeRepo();
+    fileRequest({ ...DRAFT, body: "Hi\n<!-- apm:request evil -->" }, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "m-1" });
+    assert.equal(markerOf(JSON.parse(repo.calls.find((c) => c.input).input).body), "m-1");
+    const bad = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "a b" });
+    assert.equal(bad.ok, false);
+  });
+});
+
+describe("fileRequest review fixes", () => {
+  const filed = (id, labels, type = "Bug") => ({ number: 7, html_url: "https://github.com/acme/app/issues/7", title: "Fix retry", body: `Details\n\n<!-- apm:request ${id} -->`, labels, type });
+
+  it("an issue found by marker that moved past intake is reported as found, with no move-back advice", () => {
+    const repo = fakeRepo({ existing: [filed("r-1", ["Ready", "Priority:P2"])] });
+    const r = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "r-1" });
+    assert.equal(r.ok, true);
+    assert.equal(r.recovered, true);
+    assert.deepEqual(r.recovery, []);
+    assert.match(r.note, /already in state Ready/);
+    assert.equal(repo.posts(), 0);
+  });
+
+  it("a priority or state difference removes the observed label before it adds the wanted one", () => {
+    const repo = fakeRepo({ existing: [filed("r-2", ["Triage", "Priority:P1"])] });
+    const r = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "r-2" });
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.recovery, [
+      "gh api -X DELETE repos/acme/app/issues/7/labels/Priority%3AP1",
+      "gh api -X POST repos/acme/app/issues/7/labels -f 'labels[]=Priority:P2'",
+    ]);
+    const bk = fakeRepo({ existing: [filed("r-3", ["Backlog", "Priority:P2"])] });
+    const s = fileRequest(DRAFT, { gh: bk.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "r-3" });
+    assert.deepEqual(s.recovery, ["gh api -X DELETE repos/acme/app/issues/7/labels/Backlog", "gh api -X POST repos/acme/app/issues/7/labels -f 'labels[]=Triage'"]);
+  });
+
+  it("quotes a native type with a space in the recovery line and keeps the priority in the retry line", () => {
+    const config = { ...STANDARD_CONFIG, issueTypes: ["Bug", "User Story"] };
+    const repo = fakeRepo({ dropType: true });
+    const r = fileRequest({ ...DRAFT, type: "User Story" }, { gh: repo.gh, config, repo: "acme/app", requestId: "q-1" });
+    assert.deepEqual(r.recovery, ["gh api -X PATCH repos/acme/app/issues/100 -f 'type=User Story'"]);
+    const failing = (args, input) => {
+      if (args[1] === "graphql") throw new Error("boom");
+      return repo.gh(args, input);
+    };
+    const t = fileRequest({ ...DRAFT, type: "User Story" }, { gh: failing, config, repo: "acme/app", requestId: "q-2" });
+    assert.equal(t.stage, "readback");
+    assert.equal(t.retry, "apm-flow request verify 101 --type 'User Story' --state Triage --priority Priority:P2");
+  });
+
+  it("a definite 4xx refusal gives the GitHub message and no retry advice; a 5xx or a timeout stays uncertain", () => {
+    const refused = fakeRepo({ failCreate: true, failMessage: "gh api failed (exit 1): Validation Failed (HTTP 422)" });
+    const r = fileRequest(DRAFT, { gh: refused.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "e-1" });
+    assert.equal(r.uncertain, false);
+    assert.equal(r.retry, undefined);
+    assert.match(r.errors[0], /Validation Failed \(HTTP 422\)/);
+    for (const message of ["gh api failed (exit 1): HTTP 502", "gh api failed (exit 1): HTTP 429", "gh api failed (exit 1): HTTP 408"]) {
+      const repo = fakeRepo({ failCreate: true, failMessage: message });
+      const u = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "e-2" });
+      assert.equal(u.uncertain, true, message);
+      assert.match(u.retry, /--request-id e-2/);
+    }
+  });
+});
+
+describe("makeGh ghInput", () => {
+  it("refuses a private payload on stdin before gh runs", async () => {
+    const { makeGh } = await import("../workflow/lib/github.mjs");
+    const { ghInput } = makeGh(ROOT);
+    assert.throws(() => ghInput(["api", "-X", "POST", "repos/acme/app/issues", "--input", "-"], JSON.stringify({ body: "see /Users/someone/secret/file.txt" })), /publication refused/);
   });
 });

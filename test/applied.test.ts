@@ -135,9 +135,44 @@ test("a reply that unblocks and a Manual toggle use the same store", () => {
   a.state(ref, "Blocked", "Ready", T);
   a.issueManual({ repo: "o/r", number: 3 }, true, T);
   const out = a.overlayIssues(issues(mkIssue(1, { state: "Blocked" }), mkIssue(3)), T + 10);
-  assert.deepEqual([st(out, 1), out.issues[1].manual], ["Ready", true]);
+  assert.deepEqual(out.issues.map((i) => i.number), [3, 1]); // the moved card goes to the tail
+  assert.deepEqual([st(out, 1), out.issues.find((i) => i.number === 3)!.manual], ["Ready", true]);
   a.settleIssues(issues(mkIssue(1, { state: "Ready" }), mkIssue(3, { manual: true })), T + 20);
   assert.equal(st(a.overlayIssues(issues(mkIssue(1, { state: "Blocked" })), T + 30), 1), "Blocked");
+});
+
+const order = (l: { issues: Issue[] }) => l.issues.map((i) => i.number);
+const at = (n: number) => ({ repo: "o/r", number: n });
+
+test("an issue moved on the board goes to the tail, in move order; Manual alone keeps its place", () => {
+  const server = issues(mkIssue(1, { state: "A" }), mkIssue(2, { state: "A" }), mkIssue(3, { state: "A" }), mkIssue(4, { state: "B" }));
+  const a = createApplied();
+  a.state(at(3), "A", "B", T);
+  a.state(at(1), "A", "B", T + 1);
+  assert.deepEqual(order(a.overlayIssues(server, T + 10)), [2, 4, 3, 1]);
+  const m = createApplied();
+  m.issueManual(at(2), true, T);
+  assert.deepEqual(order(m.overlayIssues(server, T + 10)), [1, 2, 3, 4]);
+  m.state(at(2), "A", "B", T + 1); // state and Manual together: both shown, at the tail
+  const out = m.overlayIssues(server, T + 10);
+  assert.deepEqual([order(out), st(out, 2), out.issues[3].manual], [[1, 3, 4, 2], "B", true]);
+});
+
+test("a refused move puts the card back; chained moves and a settle restore server order", () => {
+  const server = issues(mkIssue(1, { state: "A" }), mkIssue(2, { state: "A" }));
+  const a = createApplied();
+  const first = a.state(at(1), "A", "B", T);
+  const second = a.state(at(1), "B", "C", T + 1);
+  const out = a.overlayIssues(server, T + 10);
+  assert.deepEqual([order(out), st(out, 1)], [[2, 1], "C"]);
+  a.drop(second);
+  assert.deepEqual([order(a.overlayIssues(server, T + 11)), st(a.overlayIssues(server, T + 11), 1)], [[2, 1], "B"]);
+  a.drop(first);
+  assert.deepEqual(order(a.overlayIssues(server, T + 12)), [1, 2]);
+  a.state(at(1), "A", "B", T + 13);
+  const settled = issues(mkIssue(2, { state: "A" }), mkIssue(1, { state: "B" }));
+  a.settleIssues(settled, T + 14);
+  assert.deepEqual(order(a.overlayIssues(settled, T + 15)), [2, 1]);
 });
 
 test("a PR action is shown at once, other cards untouched", () => {
