@@ -23,8 +23,11 @@ function toast(text: string, error = false) {
 export const useToast = () => ({ show: (text: string) => toast(text), error: (text: string) => toast(text, true) });
 export const Loading = () => <Text>Loading…</Text>;
 // A stand-in: the source text in the host's foreground color, not the host's rendered Markdown.
+// One Text per paragraph, so `--scroll-to` can reach a heading inside a long file.
 export const Markdown = ({ children }: { children?: string }) => (
-  <Text style={{ color: (window as unknown as { __shotColors?: { foreground: string } }).__shotColors?.foreground }}>{children}</Text>
+  <>{(children ?? "").split("\n\n").map((part, i) => (
+    <Text key={i} style={{ color: (window as unknown as { __shotColors?: { foreground: string } }).__shotColors?.foreground, marginBottom: 12 }}>{part}</Text>
+  ))}</>
 );
 export const StreamedText = ({ children, ...p }: { children?: string }) => <Text {...p}>{children}</Text>;
 export const ExternalLink = ({ children }: { children?: ReactNode }) => <Text>{children}</Text>;

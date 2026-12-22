@@ -10,7 +10,7 @@ import { Animated, Text, View } from "react-native";
 import { ago, MERGE_STAGE, mergeBadges, mergeApprover, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, mergeQueueGet, queuedRowsShown, shortSha, webhookStatus, type MergeBadge, type MergeEntry, type MergeQueue } from "../shared/contracts";
 import { Group, Row, Title } from "./panel-kit";
 import { RunPresence } from "./run-ui";
-import { InlineError, msg, open, Press, Skeleton, TABULAR, useUi } from "./kit";
+import { InlineError, msg, open, Skeleton, TABULAR, useUi } from "./kit";
 import { exitMs, usePresence, useAnimatedValue } from "./motion";
 import { edgeOn } from "./tint";
 import { radius, space, type } from "./tokens";
@@ -112,7 +112,7 @@ function QueueRow({ repo, e, first, head, now, paused }: { repo: string; e: Merg
 
 type Merged = ReturnType<typeof mergePanelRows>["merged"][number];
 function Queue({ repo, queue, hook }: { repo: string; queue: MergeQueue; hook: string | null }) {
-  const { c } = useUi();
+  const { c, compact } = useUi();
   const now = useNow(1000);
   const { queued, head, merged } = mergePanelRows(queue);
   // The lists start over without motion when the repository changes; a PR the record adds or drops animates, a refresh with the same PRs does not.
@@ -128,7 +128,14 @@ function Queue({ repo, queue, hook }: { repo: string; queue: MergeQueue; hook: s
   const header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
   return (
     <View style={{ gap: space[2], marginTop: space[3] }}>
-      <Title text="Merge queue" count={queued.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
+      {compact ? (
+        <>
+          <Title text="Merge queue" count={queued.length} />
+          <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>
+        </>
+      ) : (
+        <Title text="Merge queue" count={queued.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
+      )}
       {!queuedRows.length && !m.shown.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : null}
       {queuedRows.length ? (
         <Group>
@@ -174,7 +181,6 @@ export function useMergeQueue(repo: string | null | undefined) {
 }
 // Loading and a failed read show; only a successful read without a record leaves the section out.
 export function MergeQueuePanel({ repo }: { repo: string }) {
-  const { c } = useUi();
   const readHook = useRpc(webhookStatus);
   const hookQuery = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => readHook({}), refetchInterval: 30_000 });
   const q = useMergeQueue(repo);
@@ -182,10 +188,7 @@ export function MergeQueuePanel({ repo }: { repo: string }) {
     return (
       <View style={{ gap: space[2], marginTop: space[3] }}>
         <Title text="Merge queue" />
-        <InlineError text={`Couldn't read the merge queue: ${msg(q.error)}`} />
-        <Press accessibilityRole="button" accessibilityLabel="Retry Merge queue" onPress={() => void q.refetch()} hitSlop={10} hover={false} style={{ alignSelf: "flex-start" }}>
-          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, textDecorationLine: "underline" }}>Retry</Text>
-        </Press>
+        <InlineError text={`Couldn't read the merge queue: ${msg(q.error)}`} onRetry={() => void q.refetch()} retryLabel="Retry Merge queue" />
       </View>
     );
   }

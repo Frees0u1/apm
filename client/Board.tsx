@@ -99,7 +99,7 @@ export function Board<T extends { repo: string; number: number }>(p: {
     type Row = { key: string; head?: string; entry?: Entry<T>; note?: string; errors?: ReactNode[] };
     const rows: Row[] = [];
     for (const repo of repos) {
-      rows.push({ key: `h:${repo}`, head: repo });
+      if (repos.length > 1) rows.push({ key: `h:${repo}`, head: repo });
       const errs = errorsOf(repo);
       if (errs.length) rows.push({ key: `e:${repo}`, errors: errs });
       if (loading) { rows.push({ key: `s:${repo}`, note: "" }); continue; }
@@ -139,7 +139,7 @@ export function Board<T extends { repo: string; number: number }>(p: {
               : <Text style={{ fontSize: type.body.fontSize, color: muted, paddingVertical: space[1] }}>{r.note}</Text>;
             return <View style={{ paddingHorizontal: space[3], paddingBottom: space[2] }}>{body}</View>;
           }}
-          contentContainerStyle={{ paddingBottom: space[4] }}
+          contentContainerStyle={{ paddingTop: heads.length ? 0 : space[3], paddingBottom: space[4] }}
           refreshControl={<RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} />}
         />
         </CardScope>
