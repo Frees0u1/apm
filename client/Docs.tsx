@@ -3,7 +3,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Markdown, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { docsList, docsRead } from "../shared/contracts";
 import { docsCurrent, groupDocs } from "./docs-groups";
@@ -27,7 +27,11 @@ export function DocsView({ repo, open, onOpen }: { repo: string; open: string | 
   const paths = data?.status === "ok" ? data.files : [];
   // A file that is no longer tracked (the list changed) is not read again. A wide screen opens the first file; a phone shows the list first.
   const current = docsCurrent(paths, open, compact);
-  const pick = (path: string | null) => { restore.current = path === null; onOpen(path); };
+  // Every pick sets `restore`: a late scroll event of the list that has just left the screen must not overwrite the saved offset.
+  const pick = (path: string | null) => { restore.current = true; onOpen(path); };
+  // A file that is no longer tracked leaves the slot in Screen, so it does not open again when it returns to the list.
+  const stale = data?.status === "ok" && open !== null && !paths.includes(open);
+  useEffect(() => { if (stale) onOpen(null); }, [stale, onOpen]);
   const doc = useQuery({ queryKey: [...DOCS_KEY, "read", repo, current], queryFn: () => read({ repo, path: current! }), enabled: current !== null });
 
   if (files.error && !data) return <Pad><Banner text={`Couldn't list the docs: ${msg(files.error)}`} onRetry={() => void files.refetch()} /></Pad>;
