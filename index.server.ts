@@ -24,7 +24,7 @@ import { createBoardHooks } from "./server/board-hooks";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
 import { createDocs } from "./server/docs";
-import { createStats, locateEngineCli, primaryOf, readRepoRegistry, runBundled, runSupervisorSummary } from "./server/stats";
+import { createStats, fileSavedReads, locateEngineCli, primaryOf, readRepoRegistry, runBundled, runSupervisorSummary } from "./server/stats";
 import { createApmWorker, installedVersionOf } from "./server/apm-worker";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, sidebarHandler, type Part } from "./server/apm";
@@ -89,6 +89,7 @@ export default function contribute(server: PluginServerContext) {
       return (JSON.parse(out) as number[]).filter((n) => Number.isInteger(n));
     },
     now: Date.now,
+    saved: fileSavedReads(),
   });
   const lightModels = (() => {
     let cached: Map<string, { model: string; thinking: string | null }> | null = null;

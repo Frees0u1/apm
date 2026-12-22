@@ -80,6 +80,8 @@ export const agentStatsOk = z.object({
   permissions: permissionStatsSchema.nullable(),
   // null: the CLI printed none (an older one, or --since all), and always for a PR's view.
   delivery: deliveryStatsSchema.nullable(),
+  // true: the last saved read, shown while a fresh one is read (the board server has just started). computedAt is the saved read's time.
+  stale: z.boolean().optional(),
 });
 export type AgentStats = z.infer<typeof agentStatsOk>;
 

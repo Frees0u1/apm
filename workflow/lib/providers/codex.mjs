@@ -40,21 +40,24 @@ const localProfile = {
 const RULES_DIR = ".codex/rules/**";
 export const RULES_FILE = ".codex/rules/apm.rules";
 
-// Only `forbidden` is ever emitted: Codex runs a command that matches an `allow` rule without asking, outside its sandbox,
-// and an argv prefix cannot see the options (`--upload-pack`, `-x`, `--output`, `git push -f origin main:main`) or the
-// script (`npm test`) that make a command do more than its words say. Allowed commands run in the sandbox and the
-// broker judges what Codex asks.
-const DECISIONS = ["forbidden"];
+// Only `forbidden` and `prompt` are ever emitted: Codex runs a command that matches an `allow` rule without asking, outside
+// its sandbox, and an argv prefix cannot see the options (`--upload-pack`, `-x`, `--output`, `git push -f origin main:main`)
+// or the script (`npm test`) that make a command do more than its words say. Allowed commands run in the sandbox and the
+// broker judges what Codex asks. `prompt` is for the manifest's ask commands (`apm-flow request file`): Codex asks Paseo,
+// and the broker holds the request for the maintainer.
+const DECISIONS = ["forbidden", "prompt"];
 const RULE_LINE = /^prefix_rule\(pattern=(\[.*\]), decision="([^"]*)"\)$/;
 
 // The execpolicy text of a role: the `Bash(x:*)` deny rules of the shared tool rules (Tier 0, the missing-capability
 // denies and the manifest's denied `apm-flow` commands) as argv-prefix `forbidden` rules; a rule on a path or another tool
 // (Edit, Read) has no Codex form and stays with the sandbox and the broker.
 function rulesText(raw, vars) {
-  const prefixes = [...new Set(raw.deny.map((r) => /^Bash\((.+):\*\)$/.exec(r)?.[1]).filter(Boolean).map((c) => fill(c, vars)).filter(Boolean))];
+  const prefixes = (rules) => [...new Set((rules ?? []).map((r) => /^Bash\((.+):\*\)$/.exec(r)?.[1]).filter(Boolean).map((c) => fill(c, vars)).filter(Boolean))];
+  const line = (decision) => (c) => `prefix_rule(pattern=${JSON.stringify(c.split(/\s+/).filter(Boolean))}, decision="${decision}")`;
   return `${[
     "# Written by APM for this run's role; the engine rewrites it before every turn. Do not edit.",
-    ...prefixes.map((c) => `prefix_rule(pattern=${JSON.stringify(c.split(/\s+/).filter(Boolean))}, decision="forbidden")`),
+    ...prefixes(raw.deny).map(line("forbidden")),
+    ...prefixes(raw.ask).map(line("prompt")),
   ].join("\n")}\n`;
 }
 

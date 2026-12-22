@@ -139,6 +139,9 @@ export const askSchema = z.object({
   kind: z.enum(["permission", "question"]).optional(),
   question: askQuestionSchema.nullable().optional(),
   deliveryError: askDeliveryErrorSchema.nullable().optional(),
+  // A held wait (`intake-file`: an `apm-flow request file`) and the draft it would file; `error` when the draft cannot be read.
+  held: z.string().nullable().optional(),
+  draft: z.object({ repo: z.string().nullable(), title: z.string().nullable().optional(), type: z.string().nullable().optional(), labels: z.array(z.string()).optional(), body: z.string().nullable().optional(), error: z.string().optional() }).nullable().optional(),
   // The Autopilot supervisor could not decide and left the request to the maintainer (`supervisor answer … ask`).
   supervisor: z.object({ note: z.string(), by: z.string(), at: z.string() }).nullable().optional(),
 });

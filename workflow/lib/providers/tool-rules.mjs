@@ -92,6 +92,8 @@ export function compileToolRules({ role, caps, config, apm, tier0 }) {
       ...(skillAllowOverridden(config, role) ? [] : configuredSkills(config).map((n) => `Skill(${n})`)),
     ],
     deny: [...tier0, ...Object.entries(TOOL_DENY).filter(([c]) => !caps.includes(c)).flatMap(([, r]) => r), ...apm.deny.map(apmRule)],
+    // The commands the maintainer answers a card for (`apm-flow request file`): the provider asks, Paseo relays it to the broker. An ask rule outranks an allow rule.
+    ask: (apm.ask || []).map(apmRule),
   };
 }
 

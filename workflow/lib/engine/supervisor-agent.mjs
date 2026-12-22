@@ -357,7 +357,7 @@ export async function brokerSupervisor(engine, found, backend) {
     } else {
       decided[q.id] = "pending";
       left++;
-      asked[q.id] = buildAskRecord(q, d, running, now);
+      asked[q.id] = buildAskRecord(q, d, running, now, null, { root: engine.config?.root });
       enqueue(engineState(engine), { key: permissionKey("supervisor", q.id), kind: "permission", text: permissionSignalText("the supervisor", q, d), ref: null }, now);
     }
   }
@@ -391,7 +391,7 @@ export async function brokerSupervisor(engine, found, backend) {
 // The maintainer's answer to a request the supervisor left pending (`engine permission supervisor <request> deny|once|always`,
 // or the board): the response goes to the supervisor's agent, the request is marked settled in supervisor-session.json, and
 // "always" writes a grant for the supervisor role.
-export async function answerSupervisorPermission(engine, requestId, answer, { by, backend, answers = null }) {
+export async function answerSupervisorPermission(engine, requestId, answer, { by, backend, answers = null, note = null }) {
   if (!["deny", "once", "always", "answer"].includes(answer)) throw new Error("answer is one of deny, once, always, answer");
   const lock = readSession(engine.dir);
   const perms = lock?.permissions;
@@ -423,7 +423,7 @@ export async function answerSupervisorPermission(engine, requestId, answer, { by
   if (answer === "answer") {
     throw Object.assign(new Error("ordinary permission requests only accept deny, once, or always"), { code: "INVALID_ANSWER" });
   }
-  const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so instead of working around it.") } : { behavior: "allow" };
+  const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so instead of working around it.", { note }) } : { behavior: "allow" };
   await backend.respondToPermission({ kind: backend.kind, agentId: perms.agentId }, requestId, response);
   const grant = answer === "always" && ask?.pattern !== null && engine.store ? engine.store.addGrant({ role: "supervisor", pattern: ask?.pattern || requestId, by, reason: "always allowed from the supervisor's request" }) : null;
   editSession(engine.dir, (cur) => {

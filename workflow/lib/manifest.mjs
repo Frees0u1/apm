@@ -80,7 +80,7 @@ export const MANIFEST = {
   quota: e(["read"], ALL, { set: admin }),
   corrections: e(["read", "gh-read"], ALL),
   artifacts: e(["read", "gh-read"], ALL),
-  request: e(["read", "gh-read"], ALL, { check: e(["read", "gh-read"], ALL), file: e(["gh-write"], NONE), verify: e(["read", "gh-read"], ALL) }),
+  request: e(["read", "gh-read"], ALL, { check: e(["read", "gh-read"], ALL), file: { ...e(["gh-write"], NONE), ask: true }, verify: e(["read", "gh-read"], ALL) }),
   review: e(["read", "gh-read"], ALL, { plan: e(["read", "gh-read"], ["implementer"]) }),
   "agy-settings": e(["state"], NONE),
   state: read,
@@ -113,15 +113,23 @@ export function entries() {
 // The apm-flow commands a role may run, as allowlist prefixes: { allow: ["status", "profile", ...], deny: ["profile
 // use", ...] }. A command the role may run with sub-commands it may not gets a deny rule for each of those; a sub-command
 // it may run under a command it may not is allowed on its own.
+// A sub-command marked `ask` is for no role to run alone: the maintainer answers a permission card for it (`request
+// file`). It gets no deny, since a deny in every role's list also reaches the primary checkout and the maintainer's own
+// sessions, and no allow: a command with an ask sub-command gets an allow for each of its other sub-commands instead of
+// one for the whole command, which would cover the ask one too. `ask` lists it for the provider's own ask rule.
 export function apmRules(role) {
   const allow = [];
   const deny = [];
+  const ask = [];
   for (const [cmd, top] of Object.entries(MANIFEST)) {
     const subs = Object.entries(top.subs || {});
+    const asks = subs.filter(([, x]) => x.ask);
+    for (const [sub] of asks) ask.push(`${cmd} ${sub}`);
     if (top.roles.includes(role)) {
-      allow.push(cmd);
-      for (const [sub, x] of subs) if (!x.roles.includes(role)) deny.push(`${cmd} ${sub}`);
-    } else for (const [sub, x] of subs) if (x.roles.includes(role)) allow.push(`${cmd} ${sub}`);
+      if (asks.length) for (const [sub, x] of subs) { if (!x.ask && x.roles.includes(role)) allow.push(`${cmd} ${sub}`); }
+      else allow.push(cmd);
+      for (const [sub, x] of subs) if (!x.ask && !x.roles.includes(role)) deny.push(`${cmd} ${sub}`);
+    } else for (const [sub, x] of subs) if (!x.ask && x.roles.includes(role)) allow.push(`${cmd} ${sub}`);
   }
-  return { allow, deny };
+  return { allow, deny, ask };
 }
