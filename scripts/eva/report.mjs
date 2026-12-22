@@ -13,7 +13,7 @@ import { DETECTOR_ID as DOC_LINKS_ID, docLinksCollector } from "./doc-links.mjs"
 import { INPUT_KIND as ESLINT_INPUT_KIND, INPUT_VERSION as ESLINT_INPUT_VERSION, DETECTOR_ID as ESLINT_ID, createCollector as eslintCollector } from "./eslint-suppressions.mjs";
 import { failuresCollector } from "./failures.mjs";
 import { atomicWrite, guardWrite } from "./fsutil.mjs";
-import { DEFAULT_HISTORY_DIR, openHistory } from "./history.mjs";
+import { openHistory } from "./history.mjs";
 import { interventionCollector } from "./intervention.mjs";
 import { PROPOSALS_VERSION, COLLECTOR_ID as PROPOSALS_ID, proposalsCollector } from "./proposals.mjs";
 import { parseRegressionEvidence, qualityCollector } from "./quality.mjs";
@@ -110,7 +110,7 @@ function dependentProposals({ repository, openWork, decisions }) {
   };
 }
 
-// Runs the chain. Returns { complete, reason?, files, report?, summary? }. Writes only under `storeDir`, `historyDir`
+// Runs the chain. Returns { complete, reason?, files, report?, summary? }. Writes only under `storeDir` (its `history/`)
 // and the scratch directory of the harness.
 export async function generateReport({
   since,
@@ -120,7 +120,6 @@ export async function generateReport({
   root = process.cwd(),
   revision = "HEAD",
   storeDir = DEFAULT_STORE_DIR,
-  historyDir = null,
   scratchRoot = DEFAULT_SCRATCH_ROOT,
   lcov = null,
   evidence = null,
@@ -130,20 +129,19 @@ export async function generateReport({
   signal = null,
   io = {},
   historyIo = {},
-  now: nowOverride = null,
 } = {}) {
   if (typeof repository !== "string" || !REPO.test(repository)) throw new Error("repo must be owner/name");
   const untilMs = parseInstant(until);
   if (untilMs == null || parseInstant(since) == null) throw new Error("since and until are required ISO instants with a time zone");
   // The observation time of every sample is the end of the window, so the same window gives the same samples.
-  const now = nowOverride ?? (() => untilMs);
+  const now = () => untilMs;
   const store = path.resolve(storeDir);
   fs.mkdirSync(store, { recursive: true });
   const sha = resolveSha(root, revision);
   const budget = createBudget(resolveLimits(limits));
   const evidenceParsed = evidence ? parseRegressionEvidence(fs.readFileSync(path.resolve(evidence), "utf8")) : null;
 
-  const history = openHistory({ dir: historyDir ?? path.join(store, path.basename(DEFAULT_HISTORY_DIR)), now, io: historyIo });
+  const history = openHistory({ dir: path.join(store, "history"), now, io: historyIo });
   try {
     const writeIncomplete = (inc, reason) => {
       const doc = { ...inc, coverage: { ...inc.coverage, reason } };
