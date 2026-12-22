@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { settingsSchema } from "../shared/contracts.ts";
-import { createNotices, diffNotices, latestVerifierVerdict, type Snapshot } from "../server/notices.ts";
+import { createNotices, diffNotices, latestVerifierVerdict, type Notice, type Snapshot } from "../server/notices.ts";
 
 const pr = (number: number, headSha = "a", ready = false) => ({ number, title: `PR ${number}`, headSha, ready });
 const snap = (prs: Snapshot["prs"] = [], blocked: Snapshot["blocked"] = []): Snapshot => ({ prs, blocked });
@@ -48,24 +48,95 @@ test("blocked only for an issue newly blocked; the notice carries Needed and ope
   assert.equal(notices[0].title, "Blocked");
   assert.equal(notices[0].body, "#5 Reply A or B");
   assert.equal(notices[0].key, "o/r#5:blocked:t1");
-  assert.deepEqual(notices[0].open, { type: "screen", screenId: "apm", params: { repo: R, issue: "5" } });
+  assert.equal(notices[0].event, "issue.blocked");
+  assert.deepEqual(notices[0].ref, { kind: "issue", number: 5 });
+  assert.deepEqual(notices[0].vars, { subject: "T", needed: "Reply A or B" });
   assert.deepEqual(diffNotices(R, snap([], [b]), snap([], [b])).notices, []);
 });
 
-function harness(over: Partial<{ merged: (n: number) => Promise<boolean>; read: () => Promise<Snapshot>; enabled: boolean }> = {}) {
+type Over = Partial<{ merged: (n: number) => Promise<boolean>; read: () => Promise<Snapshot>; enabled: boolean; record: (n: Notice) => Promise<string | null> }>;
+
+function harness(over: Over = {}) {
   const sent: string[] = [];
+  const opened: Record<string, string>[] = [];
+  const recorded: Notice[] = [];
+  const bodies: string[] = [];
   const reads: number[] = [];
+  const logs: string[] = [];
   let state = snap();
   let enabled = over.enabled ?? true;
   const notices = createNotices({
     enabled: async () => enabled,
     read: over.read ? async () => { reads.push(1); return over.read!(); } : async () => { reads.push(1); return state; },
     merged: async (_r, n) => (over.merged ? over.merged(n) : true),
-    notify: async (n) => { sent.push(n.title + " " + n.key); },
-    log: () => {},
+    // The log holds the message "logged: <body>", so a test can tell it from the local body.
+    record: async (_r, n) => { recorded.push(n); return { channel: over.record ? await over.record(n) : "push", title: n.title, message: `logged: ${n.body}` }; },
+    notify: async (n) => { sent.push(n.title + " " + n.key); opened.push(n.open.params); bodies.push(n.body); },
+    log: (m) => { logs.push(m); },
   });
-  return { notices, sent, reads, set: (s: Snapshot) => { state = s; }, enable: (v: boolean) => { enabled = v; } };
+  return { notices, sent, opened, bodies, recorded, logs, reads, set: (s: Snapshot) => { state = s; }, enable: (v: boolean) => { enabled = v; } };
 }
+
+// One notice of each board event: PR 1 ready, PR 2 merged (it leaves the list), issue 3 blocked.
+async function eachEvent(h: ReturnType<typeof harness>) {
+  h.set(snap([pr(1), pr(2)]));
+  await h.notices.onChange(R);
+  h.set(snap([pr(1, "a", true)], [{ number: 3, title: "T", needed: "Reply A", at: "t" }]));
+  await h.notices.onChange(R);
+}
+
+test("channel push: each board event is recorded and sends one notice that opens the notifications page", async () => {
+  const h = harness();
+  await eachEvent(h);
+  assert.deepEqual(h.recorded.map((n) => n.event).sort(), ["issue.blocked", "pr.merged", "pr.ready"]);
+  assert.equal(h.sent.length, 3);
+  for (const p of h.opened) {
+    assert.deepEqual(Object.keys(p).sort(), ["notifications", "repo"]);
+    assert.equal(p.repo, R);
+  }
+  assert.equal(new Set(h.opened.map((p) => p.notifications)).size, 3);
+  // The push carries the text of the log entry, so the push and the history read the same.
+  assert.ok(h.bodies.every((b) => b.startsWith("logged: ")));
+});
+
+test("the local text equals the catalog template, for the push sent when the record fails", async () => {
+  const h = harness({ record: async () => { throw new Error("no checkout"); } });
+  await eachEvent(h);
+  const { notifyEvent } = await import("../shared/notify-events.mjs");
+  const want = h.recorded.map((n) => notifyEvent(n.event)!.template({ ...n.vars, ref: n.ref }).message).sort();
+  assert.deepEqual([...h.bodies].sort(), want);
+});
+
+test("channel inbox or off: the event is recorded by the kit (which writes nothing for off) and no notice is sent", async () => {
+  for (const channel of ["inbox", "off"]) {
+    const h = harness({ record: async () => channel });
+    await eachEvent(h);
+    assert.equal(h.recorded.length, 3, channel);
+    assert.deepEqual(h.sent, [], channel);
+  }
+});
+
+test("a key the kit collapsed (null channel) sends no second notice", async () => {
+  const seen = new Set<string>();
+  const h = harness({ record: async (n) => (seen.has(n.key) ? null : (seen.add(n.key), "push")) });
+  await eachEvent(h);
+  h.set(snap([pr(1, "a", true)], [{ number: 3, title: "T", needed: "Reply A", at: "t" }]));
+  await h.notices.onChange(R);
+  assert.equal(h.sent.length, 3);
+});
+
+test("the merge key goes to the kit: the per-head key of a PR, the time of a block", async () => {
+  const h = harness();
+  await eachEvent(h);
+  assert.deepEqual(h.recorded.map((n) => n.key).sort(), ["o/r#1:ready:a", "o/r#2:merged:a", "o/r#3:blocked:t"]);
+});
+
+test("when the record fails, the notice still goes out as a push and the error is logged", async () => {
+  const h = harness({ record: async () => { throw new Error("no checkout"); } });
+  await eachEvent(h);
+  assert.equal(h.sent.length, 3);
+  assert.equal(h.logs.filter((m) => m.includes("no checkout")).length, 3);
+});
 
 test("the first read sends nothing; a PR that left is Merged only when GitHub says so", async () => {
   const h = harness({ merged: async (n) => n === 1 });

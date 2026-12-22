@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatSummary, scan, summarize } from "../workflow/lib/status.mjs";
+import { formatSummary, needsUser, scan, summarize } from "../workflow/lib/status.mjs";
 
 const H1 = "bdb9585d00000000000000000000000000000001";
 const H2 = "10bd02ea00000000000000000000000000000002";
@@ -77,4 +77,30 @@ test("scan and summarize: the Ready queue shows rank and priority, waiting issue
   const text = formatSummary(sum);
   assert.match(text, /1\. #15 Priority:P0, then lowest issue number/);
   assert.match(text, /Waiting on dependencies {2}#20 \(waiting on #10\)/);
+});
+
+test("scan and summarize: an open epic lists its items with state and a split item's children; needsUser ignores it", () => {
+  const label = (n) => ({ name: n });
+  const line = (n, t, key, tick = " ") => `- [${tick}] #${n} ${t} <!-- apm:child ${key} -->`;
+  const issues = [
+    { number: 5, title: "Board redesign", labels: [label("Backlog"), label("Epic")], body: ["Tracker", line(6, "Done item", "a", "x"), line(7, "Ready item", "b"), line(8, "Split item", "c")].join("\n") },
+    { number: 7, title: "Ready item", labels: [label("Ready")], body: "" },
+    { number: 8, title: "Split item", labels: [label("Blocked")], body: [line(9, "kid one", "k1", "x"), line(10, "kid two", "k2")].join("\n") },
+  ];
+  const config = { maintainers: ["m"], branchPrefix: "agent/issue-", dependsPattern: "Depends on #(\\d+)", labels: [] };
+  const s = scan(config, { openIssues: () => issues, openPrs: () => [], issueItems: () => [] });
+  const sum = summarize(s);
+  assert.deepEqual(sum.epics, [{ number: 5, title: "Board redesign", done: 1, total: 3, items: [
+    { number: 6, title: "Done item", state: "closed", breakdown: null },
+    { number: 7, title: "Ready item", state: "Ready", breakdown: null },
+    { number: 8, title: "Split item", state: "Blocked", breakdown: { done: 1, total: 2 } },
+  ] }]);
+  const lines = formatSummary(sum).split("\n");
+  const at = lines.findIndex((l) => l.startsWith("Epics"));
+  assert.equal(lines[at], "Epics        #5 Board redesign 1/3 items");
+  assert.deepEqual(lines.slice(at + 1), ["  #6 Done item: closed", "  #7 Ready item: Ready", "  #8 Split item: Blocked, 1/2 children"]);
+  assert.ok(lines.findIndex((l) => l.startsWith("Ready ")) < at, "the Epics lines come last");
+  // The epic is no blocked or awaiting item: it never makes the summary need the user.
+  assert.equal(needsUser(sum), false);
+  assert.ok(JSON.parse(JSON.stringify(sum)).epics.length === 1);
 });

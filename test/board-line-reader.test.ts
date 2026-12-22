@@ -101,6 +101,32 @@ test("a changed projection file is read again, with no CLI call", async (t) => {
   assert.deepEqual(calls, []);
 });
 
+test("an unchanged projection is read and folded once for all line reads, a changed one again", async (t) => {
+  const { base, dir, state } = fixture(t);
+  const file = path.join(dir, "line", "activity.json");
+  const reads: string[] = [];
+  const real = fsLineDeps(async () => { throw new Error("no CLI call expected"); }, () => {}, base);
+  const line = createLineReader({ ...real, read: (f) => { reads.push(f); return real.read(f); } });
+  const source = readOnlyState(dir);
+  await line.lineAt(REPO, iso(min(40)));
+  await line.lineEvents(REPO, { since: iso(min(5)) });
+  await line.lineEvents(REPO, { issue: 7 });
+  await line.lineBrief(REPO, 7);
+  assert.equal(reads.filter((f) => f === file).length, 1, "the file is parsed once");
+  // The fold is kept on the entry's source: two reads return the same line event objects, built by one fold. A source that
+  // folded at each read would build new ones.
+  const one = (await line.lineEvents(REPO, {}) as { events: object[] }).events;
+  const two = (await line.lineEvents(REPO, { issue: 7 }) as { events: object[] }).events;
+  assert.ok(one.length > 0 && two.length > 0);
+  assert.ok(two.every((e) => one.includes(e)), "the second read reuses the events of the first fold");
+  assert.deepEqual(jsonOf(await line.lineEvents(REPO, { since: iso(min(5)) })), jsonOf(lineEvents(source, { since: iso(min(5)) })));
+  walk(state, "v1", "verifier", 20, { status: "pass" });
+  assert.equal(updateActivity(dir), "published");
+  const after = jsonOf(await line.lineEvents(REPO, {}));
+  assert.equal(reads.filter((f) => f === file).length, 2, "a changed projection is parsed again");
+  assert.ok(after.events.some((e: { run: string }) => e.run === "v1"));
+});
+
 test("a missing, invalid or newer projection takes one CLI call per read, and says why", async (t) => {
   const { base, dir } = fixture(t);
   const file = path.join(dir, "line", "activity.json");

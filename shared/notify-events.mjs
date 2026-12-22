@@ -21,6 +21,10 @@ export const NOTIFY_EVENTS = Object.freeze([
   event("permission.still-waiting", "permission", "high", true, (v) => ({ title: `${v.repo}: ${whatOf(v)} is still waiting`, message: `${waiting(v)}. It keeps waiting until you answer.` })),
   event("supervisor.escalate", "supervisor", "high", true, ({ repo, what, ref, msg, why }) => ({ title: `${repo}: supervisor could not finish ${what}`, message: `${refText(ref) ?? msg} ${why}; check Paseo.` })),
   event("supervisor.reauth-needed", "supervisor", "high", true, ({ repo }) => ({ title: `${repo}: Autopilot supervisor has no autopilot rights`, message: "The Autopilot supervisor has no agent you authorized. Open the APM board and click Create new supervisor." })),
+  // The board's notices (server/notices.ts). `subject` is the PR or issue title, `needed` the first line of what a blocked issue needs.
+  event("pr.ready", "board", "high", true, ({ ref, subject }) => ({ title: "Ready for approval", message: [refText(ref), subject].filter(Boolean).join(" ") })),
+  event("pr.merged", "board", "info", false, ({ ref, subject }) => ({ title: "Merged", message: [refText(ref), subject].filter(Boolean).join(" ") })),
+  event("issue.blocked", "board", "high", true, ({ ref, subject, needed }) => ({ title: "Blocked", message: [refText(ref), needed || subject].filter(Boolean).join(" ") })),
 ]);
 
 export const NOTIFY_EVENT_IDS = NOTIFY_EVENTS.map((e) => e.id);
