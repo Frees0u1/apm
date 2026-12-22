@@ -184,13 +184,13 @@ if (scenario === "repos") {
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const minute = 60_000;
 const entry = (pr: number, stage: string, why: string, over: object = {}) =>
-  ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `${pr}a1b2c3d4e5f`, approvedHead: `${pr}a1b2c3d4e5f`, approvedBy: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
+  ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `${pr}a1b2c3d4e5f`, approvedHead: `${pr}a1b2c3d4e5f`, approvedBy: "maintainer", approvedVia: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
 const mergeQueue = {
   v: 2, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
   prs: [
     entry(61, "merging", "merging now", { position: 1, enqueuedAt: ago(12 * minute), step: { n: 3, of: 3, doing: "merging" } }),
     entry(62, "next", "every gate passes; merges when its turn comes", { position: 2, enqueuedAt: ago(8 * minute), clears: "its turn comes (one merge per tick)" }),
-    entry(63, "backing-off", "the last merge attempt failed: base branch moved", { position: 3, enqueuedAt: ago(5 * minute), clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),
+    entry(63, "backing-off", "the last merge attempt failed: base branch moved", { approvedVia: "supervisor", position: 3, enqueuedAt: ago(5 * minute), clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),
     entry(72, "next", "every gate passes; merges when its turn comes", { position: 4, enqueuedAt: ago(2 * minute), approvedHead: "0f9e8d7c6b5a4", needsYou: true, duplicateOf: [60] }),
   ],
   holds: [
