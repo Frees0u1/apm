@@ -10,7 +10,7 @@ export interface BannerAct {
 }
 
 // Banners above the columns: the engine's error and every failed preflight check (prose fix + optional copyable command).
-export function EngineBanners({ data, a, repo, onCreateSupervisor }: { data: EngineStatus | null; a: BannerAct; repo?: string; onCreateSupervisor?: () => Promise<unknown> }) {
+export function EngineBanners({ data, a, repo, onCreateSupervisor, onBindClaim }: { data: EngineStatus | null; a: BannerAct; repo?: string; onCreateSupervisor?: () => Promise<unknown>; onBindClaim?: () => Promise<unknown> }) {
   const { c, compact } = useUi();
   const now = useNow(1000);
   if (!data) return null;
@@ -44,6 +44,15 @@ export function EngineBanners({ data, a, repo, onCreateSupervisor }: { data: Eng
             <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>Supervisor has no autopilot rights</Text>
           </View>
           <Btn kind="accent" label="Create new supervisor" a11y="Create a new supervisor with autopilot rights" onPress={() => void a.act("create-supervisor", onCreateSupervisor)} />
+        </View>
+      ) : null}
+      {data.panel?.supervisorMode === "autopilot" && data.panel.supervisor?.claim && !data.panel.supervisor.claim.bound && repo && onBindClaim ? (
+        <View accessibilityRole="alert" style={{ borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.card, paddingHorizontal: space[3], paddingVertical: space[2], gap: space[2], flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center" }}>
+          <View style={{ flexDirection: "row", gap: space[2], alignItems: "center", flex: compact ? undefined : 1 }}>
+            <Icon name="TriangleAlert" size={16} color={c.statusWarning} />
+            <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>A supervisor chat is claimed without autopilot rights</Text>
+          </View>
+          <Btn kind="accent" label="Bind this chat" a11y="Give autopilot rights to the chat that claimed the supervisor" onPress={() => void a.act("bind-claim", onBindClaim)} />
         </View>
       ) : null}
       {failed.map((f) => {

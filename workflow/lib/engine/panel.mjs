@@ -3,7 +3,7 @@
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
 // recent relayed instructions (relays), capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
-import { activeSession, readSession } from "../supervisor-session.mjs";
+import { activeSession, isEngineAgent, readSession } from "../supervisor-session.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { VERDICT_LABELS, issueFromBranch } from "../protocol.mjs";
 import { BLOCKED_STATE, DESIGN_STATE, placePrReview, REVIEW_STATE, WORKING_STATE } from "../../../shared/review-placement.mjs";
@@ -216,6 +216,14 @@ export function pendingPermissions(runs, lock, bindings = []) {
   return permissions;
 }
 
+// The chat that holds the fresh claim, and whether autopilot is bound to it: the board offers "Bind this chat" while not bound.
+const claimField = (dir, online) => {
+  const agentId = online?.paseoAgentId ?? null;
+  if (!agentId || isEngineAgent(online, agentId)) return {};
+  const rec = readMode(dir);
+  return { claim: { agentId, bound: rec?.mode === "autopilot" && rec.authorizedAgentId === agentId } };
+};
+
 // A supervisor with briefs that wait too long gets a stale marker for the board banner.
 export const SUPERVISOR_STALE_MS = 30 * 60_000;
 
@@ -386,6 +394,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       ...(quiet ? { quiet: { until: quiet.until ?? null, reason: quiet.reason } } : {}),
       ...(staleBrief ? { stale: staleBrief } : {}),
       ...(previousAgentId ? { previousAgentId } : {}),
+      ...claimField(dir, online),
       // Only for the agent the engine created (not a claiming session): its provider and why it was chosen.
       ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
     } : null,
@@ -603,6 +612,7 @@ export function livePanelState({ config, dir, state = filesState(dir), store = n
       ...(quiet ? { quiet: { until: quiet.until ?? null, reason: quiet.reason } } : {}),
       ...(staleBrief ? { stale: staleBrief } : {}),
       ...(previousAgentId ? { previousAgentId } : {}),
+      ...claimField(dir, online),
       ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
     } : null,
     preflight: panelPreflight,

@@ -79,6 +79,9 @@ export function supervisorQuiet(engine, lock, now = engine.now(), { agentGone = 
   // The engine's own quota pause (every provider of the profile is out of quota) holds the supervisor too.
   const enginePause = activeDispatchPause(engine.store);
   if (isEngineQuotaDispatchPause(enginePause)) return { until: typeof enginePause.until === "string" ? enginePause.until : null, reason: "paused" };
+  // A chat bound with --bind-claim runs on its own provider: the old engine agent's provider says nothing about it.
+  const mode = readMode(engine.dir);
+  if (mode?.mode === "autopilot" && mode.boundClaim && mode.authorizedAgentId !== lock?.agent?.agentId) return null;
   const targets = lock?.agent?.agentId && !agentGone
     ? [lock.agent.provider ?? supervisorChoice(engine.config).provider]
     : supervisorCandidates(engine.config);
@@ -596,7 +599,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       }
     } else if (!found && !rotatedFrom) {
       continuedFrom = bound;
-    } else if (found && found.handle.agentId === bound && lock?.agent?.agentId !== bound && !(lock?.previousAgent?.rotated && lock.previousAgent.agentId === bound)) {
+    } else if (found && !modeRec?.boundClaim && found.handle.agentId === bound && lock?.agent?.agentId !== bound && !(lock?.previousAgent?.rotated && lock.previousAgent.agentId === bound)) {
       // The bound agent is a successor whose session write was refused or lost after the rights moved: record it, so its
       // rotation, brief count, provider quota and quiet period apply.
       if (!stored((cur) => ({ ...(cur || {}), agent: { kind: backend.kind, agentId: bound, provider: found.view.provider ?? null, at: new Date(now).toISOString(), briefs: 0 } }))) return { waiting: bound };

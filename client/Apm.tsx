@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { RefreshControl, View } from "react-native";
 import { ignore } from "../shared/ignore.mjs";
 import {
-  engineStatus, inbox, runsFeed, runtimeFeed, supervisorStart, whoami,
+  engineStatus, inbox, runsFeed, runtimeFeed, supervisorBindClaim, supervisorStart, whoami,
   type EngineStatus, type Inbox, type QueuedJob, type RepoEngineSnapshot, type RunFilter, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import { useAct, type Act } from "./act";
@@ -83,6 +83,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
   const runtime = useFeed<{ entries: RuntimeEntry[]; error: string | null }>(runtimeFeed as never, p.repo);
   const a = useAct(p.toast);
   const startSupervisor = useRpc(supervisorStart);
+  const bindClaim = useRpc(supervisorBindClaim);
   const [sheet, setSheet] = useState<RunRow | null>(null);
   // The Runs filter APM opens on: Active, from the live feed alone. Attention and history read on demand.
   const [filter, setFilter] = useState<RunFilter>("active");
@@ -108,7 +109,7 @@ function StatusTab(p: { repo: string; toast: ToastApi; openAgent?: (agentId: str
       refreshControl={compact ? <RefreshControl refreshing={pull.refreshing} onRefresh={pull.start} tintColor={c.foregroundMuted} /> : undefined}>
       <View style={{ width: "100%", maxWidth: 1120, alignSelf: "center", gap }}>
         {lost ? <Banner text={`Couldn't read the APM status: ${msg(status.state.status === "error" ? status.state.error : "")}`} /> : null}
-        <EngineBanners data={status.data} a={a} repo={p.repo} onCreateSupervisor={() => startSupervisor({ repo: p.repo })} />
+        <EngineBanners data={status.data} a={a} repo={p.repo} onCreateSupervisor={() => startSupervisor({ repo: p.repo })} onBindClaim={() => bindClaim({ repo: p.repo })} />
         {compact ? <View style={{ gap }}>{engine}{runsPanel}{side}</View> : (
           <View style={{ flexDirection: "row", gap: space[5], alignItems: "flex-start" }}>
             <View style={{ flex: 1, gap, minWidth: 0 }}>{runsPanel}</View>

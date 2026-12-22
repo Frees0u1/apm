@@ -533,6 +533,8 @@ export function createApm(deps: ApmDeps) {
     // agent and binds a fresh maintainer-authorized Autopilot agent.
     setSupervisorMode: (repo: string, mode: "idle" | "copilot" | "autopilot") =>
       write(repo, ["supervisor", "mode", mode, ...(mode === "autopilot" ? ["--authorize"] : [])]),
+    // Gives autopilot rights to the chat that holds the fresh supervisor claim; the CLI reads that chat's id itself.
+    bindSupervisorClaim: (repo: string) => write(repo, ["supervisor", "mode", "autopilot", "--bind-claim"]),
     // Non-blocking mode switch and wait threshold (1m..5h): validated before spawning the CLI so invalid/out-of-range
     // inputs fail fast with the same message as the UI.
     async setNonBlocking(repo: string, { enabled, wait }: { enabled?: boolean; wait?: number | string }) {

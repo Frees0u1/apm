@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-105 views, 312 sites.
+105 views, 313 sites.
 
 ## Board
 
@@ -393,6 +393,7 @@ Component `EngineBanners` in `client/EngineBanners.tsx`.
 |---|---|
 | Engine banners › Copy the fix | control |
 | Engine banners › Create new supervisor | control |
+| Engine banners › Bind this chat | control |
 
 ## Engine control
 
