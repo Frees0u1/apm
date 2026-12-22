@@ -76,9 +76,9 @@ Then open the board in Paseo, select your repository and turn on the engine. Mov
 | Issue states, review and merge | [Workflow](docs/workflow.md) |
 | Models, quota and profiles | [Configuration](docs/configuration.md) |
 | Engine and supervisor | [Running the agents](docs/running-agents.md) · [Supervisor](docs/supervisor.md) |
-| Permissions and bot identity | [Headless permissions](docs/headless-permissions.md) · [Bot identity](docs/bot-identity.md) |
-| Board | [Board](docs/board.md) |
-| Development and releases | [Development](docs/development.md) · [Changelog](CHANGELOG.md) |
+| Permissions, bot identity and MCP | [Headless permissions](docs/headless-permissions.md) · [Bot identity](docs/bot-identity.md) · [MCP auth](docs/mcp-auth.md) |
+| Board and design review | [Board](docs/board.md) · [Feature map](docs/board-feature-map.md) · [Design review](docs/figma-design-review.md) |
+| Best practices, development and releases | [Best practices](docs/best-practices.md) · [Development](docs/development.md) · [Changelog](CHANGELOG.md) |
 
 See [Contributing](CONTRIBUTING.md), [Agent instructions](AGENTS.md) and [Security](SECURITY.md).
 

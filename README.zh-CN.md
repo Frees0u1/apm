@@ -78,9 +78,9 @@ paseo plugin install git:Frees0u1/apm --ref v0.7.2
 | Issue 状态、评审与合入 | [工作流](docs/workflow.md) |
 | 模型、额度与配置档 | [配置](docs/configuration.md) |
 | 引擎与 Supervisor | [运行智能体](docs/running-agents.md) · [Supervisor 指南](docs/supervisor.md) |
-| 权限与机器人身份 | [无头权限](docs/headless-permissions.md) · [Bot 身份](docs/bot-identity.md) |
-| 看板 | [看板](docs/board.md) |
-| 开发与版本发布 | [开发指南](docs/development.md) · [更新日志](CHANGELOG.md) |
+| 权限、机器人身份与 MCP | [无头权限](docs/headless-permissions.md) · [Bot 身份](docs/bot-identity.md) · [MCP 认证](docs/mcp-auth.md) |
+| 看板与设计评审 | [看板](docs/board.md) · [功能地图](docs/board-feature-map.md) · [设计评审](docs/figma-design-review.md) |
+| 最佳实践、开发与版本发布 | [最佳实践](docs/best-practices.md) · [开发指南](docs/development.md) · [更新日志](CHANGELOG.md) |
 
 见 [贡献指南](CONTRIBUTING.md)、[仓库规则](AGENTS.md) 和 [安全说明](SECURITY.md)。
 
