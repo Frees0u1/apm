@@ -328,6 +328,10 @@ test("the projection and the source fold return the same approval data", (t) => 
   emit("i1", "implementer", 10, { status: "awaiting-approval", head: HEAD });
   emit("v1", "verifier", 20, { status: "pass", head: HEAD });
   state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:1", decidedAt: iso(min(26)) }, min(27));
+  state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:99", decidedAt: iso(min(26)) }, min(27));
+  state.events.append({ kind: "supervisor.approve", pr: 30, head: HEAD, verifierRun: "v1", by: "alice", agentId: "a1", reviewId: "99", id: "review:99" }, min(28));
+  // An older record carries reviewId and no id; both readers must ignore the reviewId.
+  state.events.append({ kind: "supervisor.approve", pr: 30, head: HEAD, verifierRun: "v1", by: "alice", agentId: "a1", reviewId: "1" }, min(23));
   assert.equal(updateActivity(dir), "published");
   const projected = readOnlyState(dir);
   assert.equal(projected.projection, true);
@@ -340,6 +344,81 @@ test("the projection and the source fold return the same approval data", (t) => 
   })());
   assert.deepEqual(lineAt(projected, iso(min(30))), lineAt(folded, iso(min(30))));
   assert.deepEqual(lineEvents(projected, { issue: 7 }), lineEvents(folded, { issue: 7 }));
+});
+
+const crateOf = (state, t) => lineAt(state, iso(t)).crates.find((c) => c.issue === 7);
+const human = (over = {}) => ({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:1", decidedAt: iso(min(26)), ...over });
+const delegated = (over = {}) => ({ kind: "supervisor.approve", pr: 30, head: HEAD, verifierRun: "v1", by: "alice", agentId: "a1", reviewId: "99", id: "review:99", ...over });
+
+test("lineAt: Human approvals stay human with no supervisor.approve (board, GitHub review, copied automated text)", () => {
+  for (const over of [{ reason: "command", id: "command:alice:t" }, { reason: "review", id: "review:1" }, { reason: "review", id: "review:2", body: "automated review: verified head x" }]) {
+    const state = historyWithPass();
+    state.events.append(human(over), min(27));
+    assert.equal(crateOf(state, min(28)).approval.state, "Human approved");
+  }
+});
+
+test("lineAt: a human approval event that matches a supervisor.approve shows Supervisor approved (review id, then login)", () => {
+  const byId = historyWithPass();
+  byId.events.append(human({ id: "review:99" }), min(27));
+  byId.events.append(delegated(), min(28));
+  assert.deepEqual(crateOf(byId, min(29)).approval, { state: "Supervisor approved", by: "alice", actor: "supervisor", pr: 30, head: HEAD, at: iso(min(26)) });
+
+  const byLogin = historyWithPass();
+  byLogin.events.append(delegated({ reviewId: undefined, id: undefined, by: "Alice" }), min(24));
+  byLogin.events.append(human({ id: "command:alice:t", reason: "command" }), min(27));
+  assert.equal(crateOf(byLogin, min(29)).approval.actor, "supervisor");
+});
+
+test("lineAt: the review id alone decides when both carry one; the login needs an earlier supervisor.approve", () => {
+  const other = historyWithPass();
+  other.events.append(delegated(), min(24));
+  other.events.append(human({ id: "review:1" }), min(27));
+  assert.equal(crateOf(other, min(29)).approval.actor, "human", "the maintainer's own review id does not match");
+
+  const later = historyWithPass();
+  later.events.append(human({ id: "command:alice:t", reason: "command" }), min(27));
+  later.events.append(delegated({ reviewId: undefined, id: undefined }), min(28));
+  assert.equal(crateOf(later, min(27.5)).approval.actor, "human");
+  assert.equal(crateOf(later, min(29)).approval.actor, "human", "a supervisor.approve after the approval event does not match by login");
+});
+
+test("lineAt: reviewId without id is not read, as the projection drops it; the login rule decides", () => {
+  const state = historyWithPass();
+  state.events.append(delegated({ id: undefined }), min(24));
+  state.events.append(human({ id: "review:1" }), min(27));
+  assert.equal(crateOf(state, min(29)).approval.actor, "supervisor", "the login rule matches, as in the projection");
+  const gap = historyWithPass();
+  gap.events.append(human({ id: "review:99" }), min(27));
+  gap.events.append(delegated({ id: undefined }), min(28));
+  assert.equal(crateOf(gap, min(29)).approval.actor, "human", "a later supervisor.approve without id does not match by login");
+});
+
+test("lineAt: a supervisor.approve on an older head leaves the approval human", () => {
+  const state = historyWithPass();
+  state.events.append(delegated({ head: HEAD2, id: "review:1", reviewId: "1" }), min(24));
+  state.events.append(human(), min(27));
+  assert.equal(crateOf(state, min(29)).approval.actor, "human");
+});
+
+test("lineAt replay: a frame before the supervisor.approve reads Human approved, a later frame Supervisor approved", () => {
+  const state = historyWithPass();
+  state.events.append(human({ id: "review:99" }), min(27));
+  state.events.append(delegated(), min(30));
+  assert.equal(crateOf(state, min(28)).approval.state, "Human approved");
+  assert.equal(crateOf(state, min(31)).approval.state, "Supervisor approved");
+});
+
+test("lineEvents and lineBrief give the matched approval the same actor as the crate", () => {
+  const state = historyWithPass();
+  state.events.append(human({ id: "review:99" }), min(27));
+  state.events.append(delegated(), min(28));
+  const event = lineEvents(state, { issue: 7 }).events.find((e) => e.kind === "approval");
+  assert.equal(event.approval.actor, "supervisor");
+  assert.equal(event.approval.state, "Supervisor approved");
+  assert.equal(event.text, "supervisor approved PR 30");
+  assert.equal(event.role, "supervisor");
+  assert.equal(lineBrief(state, { issue: 7 }).entries.find((e) => e.kind === "approval").role, "supervisor");
 });
 
 test("a v1 projection is invalid under v2 and the source fold still reads", () => {
