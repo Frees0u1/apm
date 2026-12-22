@@ -1095,7 +1095,7 @@ The Tasks board is a grid: columns across, one **lane** for the selected reposit
   2. The lane total, 12/500 muted: `8 issues` / `3 PRs`.
   4. The **engine chip** (9.2).
 - **Cards** in a lane drop the repository name from their meta line (the lane names it); their accessible labels keep `owner/name#n` with several repositories.
-- **State colors** (issue #39): each cell takes its column's tone in every lane (the lane fill, its cards, the empty slot), and the column header keeps its dot. Lane headers and the engine chip keep the host's colors; on compact the section headers sit on the selected column's lane color.
+- **State colors** (issue #39): each cell takes its column's tone in every lane (the lane fill, its cards, the empty slot), and the column header keeps its dot. Lane headers and the engine chip keep the host's colors; on compact, when more than one repository is in scope, the section headers sit on the selected column's lane color.
 - **Cells.** A lane's cards for one column stack in its cell, 8 gap, as in a column today. A cell with no cards shows the dashed empty slot at 40 high (64 in a column today; lanes repeat it, so it is shorter). A state that is not in this repository's workflow shows `Not a state here` (12 muted) instead, and is not a drop target.
 - **Drag and drop** stays inside a lane: an issue can only move to a state of its own repository. The drop target is the cell (`surface2` fill, 1px `accent` outline, radius 12, the dashed accent slot at its top), not the whole column. Other lanes' cells never highlight. This also stops a drop into a column whose state the issue's repository does not have, which today fails on the server.
 - **Loading:** lane headers appear as soon as Settings are read (the repository list is known); cells show the skeleton blocks of 2.5; the chip is a placeholder of its size.
@@ -1104,7 +1104,7 @@ The Tasks board is a grid: columns across, one **lane** for the selected reposit
 ### 7.2 Compact
 
 - The column pill row stays, with the selected repository's counts.
-- The list of the selected column is one **section** for the selected repository. The section header (min 44 high, sticky at the top of the list, `surface0`): the repository name 13/600 (one line, ellipsized).
+- The list of the selected column is one **section** for the selected repository. With one repository in scope, the list has no section header. The first card sits 12 under the pill row. With more than one repository in scope, each repository gets a section header (min 44 high, sticky at the top of the list, `surface0`): the repository name 13/600 (one line, ellipsized).
 - An empty section shows `No issues in Working` (13 muted, Tasks only; the For you list has no lanes). A state the repository does not have shows `Not a state in acme/docs-site`.
 
 ### 7.3 The lane chip
@@ -1131,7 +1131,7 @@ The For you view is a list, not lanes (2.3): it has no lane headers and lists th
 
 ### 7.8 Not verified
 
-- The prototype is static HTML; sticky lane headers inside a two-way scroll on react-native-web and on native (nested `ScrollView`s; a `FlatList` per lane with `stickyHeaderIndices` on compact) were not built.
+- The prototype is static HTML; sticky lane headers inside a two-way scroll on react-native-web and on native (nested `ScrollView`s; a `FlatList` with `stickyHeaderIndices` on compact, used only when more than one repository is in scope) were not built.
 - Whether the host allows a second `defineSettings` per plugin (for `apm-view`): the SDK types allow it (`registerSettings` takes any definition), not tried in a running host; the session fallback covers a refusal.
 - The wide board's vertical scroll is inside the horizontal one, so with more columns than fit, its scrollbar shows only when scrolled to the right edge; on web the lane header follows the scroll through JS (`Animated.event` without the native driver) and may trail it by a frame. A web-only `position: sticky` would avoid both, if the host's views pass it through.
 - The lanes UI was type-checked, not rendered: the sticky column header (`stickyHeaderIndices` in a vertical `ScrollView` inside a horizontal one) and the lane header pinned with `translateX` from the horizontal scroll were not seen on react-native-web or native.
