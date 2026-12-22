@@ -65,7 +65,13 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
   const v = { ...vars, worktree: "wt", repo: "repo", state: "state", skills: "skills", gitdir: "gd", gitcommon: "gc", test: config.commands.test, setup: config.commands.setup };
   // npm scripts the old built-in list allowed that package.json does not define, and PR label/create/edit commands moved
   // to broker-judged so Tier 0 blocked-engine-only can inspect labels: their prefix allow rules are gone on purpose.
-  const dropped = new Set(["npm run test", "npm run check", "npm run build", "gh pr create", "gh pr edit", "apm-flow pr-label"]);
+  // The git and gh read prefixes that accept an option the broker refuses (--output, --upload-pack, --jq, --template, --web)
+  // are gone too (#1484): the broker judges those reads.
+  const dropped = new Set([
+    "npm run test", "npm run check", "npm run build", "gh pr create", "gh pr edit", "apm-flow pr-label",
+    "git diff", "git log", "git show", "git diff-tree", "git ls-remote",
+    "gh pr view", "gh pr diff", "gh pr checks", "gh pr list", "gh issue view", "gh issue list", "gh run view", "gh run list", "gh repo view",
+  ]);
   const droppedRule = (r) => [...dropped].some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:npm (test|run (test|typecheck|lint|check|build)`));
   // `apm-flow artifacts`, `apm-flow request`, `apm-flow skills check` and `apm-flow supervisor` are commands added since main's lists were recorded; so are the exact-name `Skill(<name>)` rules.
   const isCheckRule = (r) => /^Skill\([^*()]+\)$/.test(r) || /apm-flow (?:artifacts|request\b|skills check|supervisor\b)/.test(r) || Object.values(config.checks).some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(`));
