@@ -89,14 +89,14 @@ test("runDoctor includes the checks results, using the injected probe", () => {
   assert.equal(byId(none, "checks.ci")?.ok, false);
 });
 
-function orderRepo(prefix, yml = "") {
+function orderRepo(prefix, yml = "", profile = "") {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   spawnSync("git", ["init", "-q"], { cwd: repo });
   spawnSync("git", ["remote", "add", "origin", "https://github.com/octo/repo.git"], { cwd: repo });
   fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
   const base = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
   fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), base + yml);
-  useLocalProfile(repo, { text: "dispatch:\n  provider: claude\n" });
+  useLocalProfile(repo, { text: `dispatch:\n  provider: claude\n${profile}` });
   return repo;
 }
 const orderProbe = {
@@ -109,13 +109,14 @@ const orderProbe = {
 };
 
 test("runDoctor returns its checks in a fixed order (#1476)", () => {
-  const repo = orderRepo("apm-doctor-order-");
+  // Schedule jobs and the quota guard on, so scheduleChecks and quotaChecks emit results and their place is pinned.
+  const repo = orderRepo("apm-doctor-order-", "", "schedule:\n  jobs: [report]\nquota:\n  enabled: true\n");
   try {
     const r = runDoctor({ cwd: repo, offline: true, probe: orderProbe });
     const ids = r.map((x) => x.id);
     assert.deepEqual(ids.slice(0, 6), ["node", "cli.copies", "git", "gh", "config", "memory"]);
     const at = (id) => ids.indexOf(id);
-    for (const [a, b] of [["memory", "skills.claude"], ["skills.claude", "provider.claude"], ["provider.claude", "rules.gaps"], ["rules.gaps", "provider.capabilities"]]) {
+    for (const [a, b] of [["memory", "skills.claude"], ["skills.claude", "provider.claude"], ["provider.claude", "schedule.report"], ["schedule.report", "quota"], ["quota", "rules.gaps"], ["rules.gaps", "provider.capabilities"]]) {
       assert.ok(at(a) >= 0 && at(b) >= 0 && at(a) < at(b), `${a} comes before ${b}`);
     }
     assert.equal(new Set(ids).size, ids.length, "no check id twice");
