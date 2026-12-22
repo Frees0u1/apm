@@ -503,6 +503,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
     add(rulesGapsCheck(config, { grants: store.grants(), cwd: root, state: dir || stateDir(root) }));
     add(grantsCheck(store.grants()));
     add(readableCheck(config));
+    add(notifyCheck(config));
     add(providerConfineCheck(config, { runs: listRuns(dir || stateDir(root)).filter((r) => ACTIVE_STATES.includes(r.state)), entries: store.runtime() }));
   } catch (e) {
     add(check("rules.gaps", false, `could not evaluate the rules: ${String(e.message).split("\n")[0]}`, "apm-flow config check", "warn"));
@@ -757,6 +758,22 @@ export function readableCheck(config, home = process.env.HOME || os.homedir()) {
     if (why) problems.push(`${entry} (${why})`);
   }
   return check("permissions.readable", !problems.length, problems.length ? `permissions.readable entries the broker ignores: ${problems.join(", ")}` : `${entries.length} entr${entries.length === 1 ? "y" : "ies"}, none risky`, "narrow or remove the entry under permissions.readable in .github/apm.example.yml or your profile", "warn");
+}
+
+// notify.args: a `notify` command that puts {title} or {message} inside a script string (osascript -e, sh -c, bash -c)
+// lets the text of an issue run as code. An argument that is exactly a placeholder is safe: it reaches the program as data.
+const NOTIFY_SCRIPT_FLAG = { osascript: "-e", sh: "-c", bash: "-c" };
+export function notifyCheck(config) {
+  const command = Array.isArray(config?.notify) ? config.notify.map(String) : [];
+  const flag = NOTIFY_SCRIPT_FLAG[path.basename(command[0] || "")];
+  const unsafe = flag ? command.filter((arg, i) => i > 0 && command[i - 1] === flag && /\{(title|message)\}/.test(arg) && !/^\{(title|message)\}$/.test(arg)) : [];
+  return check(
+    "notify.args",
+    !unsafe.length,
+    unsafe.length ? `notify puts {title} or {message} inside a script string (${unsafe.map((a) => JSON.stringify(a)).join(", ")}); the text of an issue could run as code` : command.length ? "notify passes the placeholders as separate arguments" : "no notify command",
+    "pass {title} and {message} as separate arguments, as .github/apm.example.yml shows (osascript: on run argv, item 1 of argv)",
+    "warn",
+  );
 }
 
 // repo.checkout: the primary checkout sits on the default branch but behind it (no fetch: reads the local ref, so it
