@@ -523,7 +523,7 @@ An incomplete run (a cancel, an exhausted budget, a collector that did not end `
 
 **Resume.** A run that stops after it committed some sources and a rerun over the same window give the same `report.json` as a fresh run with an empty history. A repeat of a complete run adds no sample. The report holds no value that depends on the earlier state of the history, except `history.retained`, which counts the retained samples of each source.
 
-**Local inputs.** `--open-work` and `--decisions` are JSON arrays that have the shapes of [Repair proposals](#repair-proposals). `--evidence` is the regression evidence file of [Delivery quality](#delivery-quality). `--lcov` is the coverage file of [Coverage gaps](#coverage-gaps), and its revision is the scanned commit. A file over 8 MiB or a file that is not valid JSON is refused.
+**Local inputs.** `--open-work` and `--decisions` are JSON arrays that have the shapes of [Repair proposals](#repair-proposals). `--evidence` is the regression evidence file of [Delivery quality](#delivery-quality). `--lcov` is the coverage file of [Coverage gaps](#coverage-gaps), and its revision is the scanned commit. A file over 8 MiB, a file over `maxFileBytes` (the evidence file), a missing file or a file that is not valid JSON is refused. The error names the input and never the path. The budget limits of the run also apply to the git blobs that `eslint-suppressions` and `doc-links` read.
 
 ## Quality metrics
 

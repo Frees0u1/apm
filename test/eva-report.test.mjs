@@ -235,6 +235,24 @@ test("AC-4: an outer abort and each exhausted budget keep the previous pair and 
   }
 });
 
+test("an incomplete run commits nothing to the history, also when only the snapshot is truncated", async () => {
+  const r = await gen({ rest: { limits: { maxFileBytes: 200 } } });
+  assert.equal(r.complete, false);
+  assert.match(JSON.parse(read("incomplete.json")).coverage.reason, /^budget:/);
+  assert.equal(fs.existsSync(path.join(store(), "history", "samples")), false);
+  assert.equal(fs.existsSync(path.join(store(), "history", "checkpoints")), false);
+});
+
+test("the evidence file is read with a size bound and the errors name no path", async () => {
+  const repo = makeRepo();
+  const stateDir = makeState();
+  const missing = path.join(tmp, "no-such-evidence.jsonl");
+  await assert.rejects(gen({ repo, stateDir, rest: { evidence: missing } }), (e) => /evidence file is missing/.test(e.message) && !e.message.includes(tmp));
+  const big = path.join(tmp, "evidence.jsonl");
+  fs.writeFileSync(big, "x".repeat(500));
+  await assert.rejects(gen({ repo, stateDir, rest: { evidence: big, limits: { maxFileBytes: 100 } } }), (e) => /evidence file is not a regular file under 100 bytes/.test(e.message) && !e.message.includes(tmp));
+});
+
 test("AC-5: a run interrupted while it commits resumes to the same report as a fresh run, and a repeat adds no samples", async () => {
   const repo = makeRepo();
   const stateDir = makeState();

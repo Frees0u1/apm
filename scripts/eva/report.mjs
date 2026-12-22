@@ -54,7 +54,8 @@ const SAMPLE_SOURCES = [
 // The sources that repair proposals read (workflow/spec/report.md, "Repair proposals").
 const PROPOSAL_SOURCES = [ESLINT_ID, DOC_LINKS_ID, COVERAGE_ID];
 
-function readLocalJson(file, what) {
+// Reads a local input file as text. The size is checked first. The errors name the input, never the path.
+function readLocalText(file, what, maxBytes = MAX_INPUT_BYTES) {
   const abs = path.resolve(file);
   let st;
   try {
@@ -62,11 +63,20 @@ function readLocalJson(file, what) {
   } catch {
     throw new Error(`${what} file is missing`);
   }
-  if (!st.isFile() || st.size > MAX_INPUT_BYTES) throw new Error(`${what} file is not a regular file under ${MAX_INPUT_BYTES} bytes`);
+  if (!st.isFile() || st.size > maxBytes) throw new Error(`${what} file is not a regular file under ${maxBytes} bytes`);
   try {
-    return JSON.parse(fs.readFileSync(abs, "utf8"));
+    return fs.readFileSync(abs, "utf8");
   } catch {
-    throw new Error(`${what} file is not valid JSON`);
+    throw new Error(`${what} file cannot be read`);
+  }
+}
+
+function readLocalJson(file, what) {
+  try {
+    return JSON.parse(readLocalText(file, what));
+  } catch (e) {
+    if (e instanceof SyntaxError) throw new Error(`${what} file is not valid JSON`);
+    throw e;
   }
 }
 
@@ -139,7 +149,7 @@ export async function generateReport({
   fs.mkdirSync(store, { recursive: true });
   const sha = resolveSha(root, revision);
   const budget = createBudget(resolveLimits(limits));
-  const evidenceParsed = evidence ? parseRegressionEvidence(fs.readFileSync(path.resolve(evidence), "utf8")) : null;
+  const evidenceParsed = evidence ? parseRegressionEvidence(readLocalText(evidence, "evidence", Math.min(MAX_INPUT_BYTES, budget.limits.maxFileBytes))) : null;
 
   const history = openHistory({ dir: path.join(store, "history"), now, io: historyIo });
   try {
@@ -163,8 +173,8 @@ export async function generateReport({
     if (signal?.aborted) return stop({ ...base, kind: "eva.incomplete" }, "cancelled");
 
     const collectors = [
-      eslintCollector({ root, revision: sha, repository, now: untilMs }),
-      docLinksCollector({ root, revision: sha, repository, now }),
+      eslintCollector({ root, revision: sha, repository, now: untilMs, limits: budget.limits }),
+      docLinksCollector({ root, revision: sha, repository, now, budget, limits: budget.limits }),
       coverageGapsCollector({ repository, revision: sha, root, coverageFile: lcov, coverageRevision: sha, now }),
       reviewOutcomesCollector({ snapshot, repository }),
       ciRecoveryCollector({ snapshot }),
@@ -175,23 +185,8 @@ export async function generateReport({
     ];
     const run = await runCollectors({ snapshot, collectors, budget, storeDir: store, scratchRoot, signal, write: false });
 
-    // Only a complete run commits samples. An interrupted run leaves the history as it was; a rerun starts from there.
-    // Each source commits on its own (samples first, then the checkpoint), and the store drops a sample it already has.
-    const results = new Map((run.report?.collectors ?? []).map((c) => [c.id, c.result]));
-    const committed = {};
-    if (run.report) {
-      try {
-        for (const src of SAMPLE_SOURCES) {
-          const version = String(run.collectors.find((c) => c.id === src.id).version);
-          const { checkpoint } = history.checkpoint(src.id, { detector: { id: src.id, version }, sample: SAMPLE_VERSION.major, input: src.input });
-          committed[src.id] = history.commit(src.id, results.get(src.id).samples ?? [], checkpoint);
-        }
-      } catch (e) {
-        writeIncomplete({ ...base, kind: "eva.incomplete", coverage: { complete: false, collectors: run.collectors } }, "history:failed");
-        throw e;
-      }
-    }
-
+    // A run is complete only when every collector ended ok and the snapshot is not truncated. An incomplete run commits
+    // nothing to the history: it leaves the history as it was, and a rerun starts from there.
     const truncated = ["runs", "events", "decisions"].some((k) => (snapshot.coverage[k]?.truncated ?? 0) > 0);
     let reason = run.reason ?? null;
     if (!run.complete && !reason) reason = run.collectors.find((c) => c.status !== "ok")?.reason ?? "incomplete";
@@ -199,6 +194,20 @@ export async function generateReport({
     if (reason) {
       const inc = run.incomplete ?? { ...base, kind: "eva.incomplete", coverage: { complete: false, collectors: run.collectors } };
       return stop(inc, reason);
+    }
+
+    // Each source commits on its own (samples first, then the checkpoint), and the store drops a sample it already has.
+    const results = new Map(run.report.collectors.map((c) => [c.id, c.result]));
+    const committed = {};
+    try {
+      for (const src of SAMPLE_SOURCES) {
+        const version = String(run.collectors.find((c) => c.id === src.id).version);
+        const { checkpoint } = history.checkpoint(src.id, { detector: { id: src.id, version }, sample: SAMPLE_VERSION.major, input: src.input });
+        committed[src.id] = history.commit(src.id, results.get(src.id).samples ?? [], checkpoint);
+      }
+    } catch (e) {
+      writeIncomplete({ ...base, kind: "eva.incomplete", coverage: { complete: false, collectors: run.collectors } }, "history:failed");
+      throw e;
     }
 
     const bySource = {};
