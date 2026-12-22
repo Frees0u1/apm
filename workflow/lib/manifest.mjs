@@ -84,7 +84,6 @@ export const MANIFEST = {
   "agy-settings": e(["state"], NONE),
   state: read,
   stats: read,
-  feedback: e(["gh-write"], NONE),
   lint: read,
 };
 
