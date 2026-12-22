@@ -182,3 +182,23 @@ test("capacity migrate: a capacity key that is not a mapping is reported for han
   assert.match(read(store.profileFile("good")), /implementer: 2/);
   assert.match(read(store.profileFile("bad")), /maxImplementers: 4/, "the file that cannot be edited safely is left as it is");
 });
+
+test("capacity migrate: open PR branches whose example file still has the old key are listed, clean and cross-repository ones are not", () => {
+  const { store } = setup({ example: withOldKey(3) });
+  const files = { "agent/issue-1": withOldKey(2), "agent/issue-2": TEMPLATE, "agent/issue-4": withOldKey(2) };
+  const prs = [
+    { number: 1, headRefName: "agent/issue-1" },
+    { number: 2, headRefName: "agent/issue-2" },
+    { number: 3, headRefName: "agent/issue-3" },
+    { number: 4, headRefName: "fork/issue-4", isCrossRepository: true },
+  ];
+  const gh = {
+    openPrs: () => prs,
+    json: (_api, endpoint) => {
+      const text = files[decodeURIComponent(endpoint.split("ref=")[1])];
+      if (text === undefined) throw new Error("not found");
+      return { content: Buffer.from(text).toString("base64") };
+    },
+  };
+  assert.deepEqual(planCapacity(store, { gh }).branches, ["#1 (agent/issue-1)"]);
+});
