@@ -136,6 +136,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     if (scopes.prs) {
       void qc.invalidateQueries({ queryKey: ["apm", "prs"] });
       void qc.invalidateQueries({ queryKey: ["apm", "summary"] });
+      void qc.invalidateQueries({ queryKey: MERGE_QUEUE_KEY });
     }
   }), [qc]);
   useEffect(() => () => merger.cancel(), [merger]);

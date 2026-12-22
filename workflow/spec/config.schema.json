@@ -35,19 +35,19 @@
     "handoverPreflight": {
       "type": "boolean",
       "x-apm-scope": "repo",
-      "description": "Run the advisory handover preflight experiment",
-      "default": false
+      "description": "Add the advisory handover preflight to implementer implementation and reviewer-findings turns",
+      "default": true
     },
     "skillPreflight": {
       "type": "boolean",
       "x-apm-scope": "repo",
-      "description": "Add the skill pre-check to the preflight arm of the handover experiment",
+      "description": "Add the skill pre-check to the advisory handover preflight",
       "default": false
     },
     "promptLayoutExperiment": {
       "type": "boolean",
       "x-apm-scope": "repo",
-      "description": "Run the stable prompt prefix experiment",
+      "description": "Retired no-op from the concluded stable prompt prefix experiment (original layout is always used)",
       "default": false
     },
     "branchPrefix": {

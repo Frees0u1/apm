@@ -115,7 +115,7 @@ export function robotBrief(agent: CardAgent, issue: number | null, title: string
 
 // A crate: its item, with the run of its newest live robot selected, or none (the brief then selects the newest run).
 export function crateBrief(crate: { issue: number; title: string; agents: CardAgent[] }, runs: RunRow[] | null): BriefTarget {
-  const title = `#${crate.issue} ${crate.title}`;
+  const title = `#${crate.issue} ${crate.title}`.trim();
   const newest = [...crate.agents].sort((a, b) => Date.parse(b.since ?? "") - Date.parse(a.since ?? "") || 0)[0];
   const t = newest ? robotBrief(newest, crate.issue, title, runs) : { issue: crate.issue, title, run: null, row: null, sub: null };
   return { ...t, issue: crate.issue, title };

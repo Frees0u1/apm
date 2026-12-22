@@ -107,6 +107,17 @@ To clean up, delete `.apm/eva/history/`, or delete the two files of one source (
 
 [Sample history](../workflow/spec/report.md#sample-history) gives the layout, the commit order, the checkpoint format, the reset rules and the retention. `test/eva-history.test.mjs` tests the module with fixtures in a temporary directory.
 
+### Coverage gaps
+
+`scripts/eva/coverage-gaps.mjs` finds complex functions that have an uncovered branch. It exports `detectCoverageGaps`, `parseLcov`, `measureComplexity` and `coverageGapsCollector`. It is a library and has no command. It runs no test and no coverage tool. You make the lcov file first.
+
+1. Run the tests with the Node coverage reporter. Write the result to a file under `.apm/tmp/`:
+   `node --experimental-strip-types --import ./test/setup.mjs --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=.apm/tmp/coverage.lcov test/<file>`
+2. Note the git SHA of the tree that you tested: `git rev-parse HEAD`.
+3. Pass the file and the SHA to the collector: `coverageGapsCollector({ repository, revision, root, coverageFile, coverageRevision })`. Give `revision` and `coverageRevision` the same SHA. Run the collector with `runCollectors`.
+
+If the two SHAs differ, or the file is missing, the detector reports the functions as `unknown` and proposes no gap. [Coverage gaps](../workflow/spec/report.md#coverage-gaps) gives the thresholds, the target roots, the exclusions and the evidence IDs. `test/eva-coverage-gaps.test.mjs` tests the module.
+
 ### Layout and CI
 
 Repository layout:
@@ -159,7 +170,9 @@ See [workflow/spec/context-experiment.md](../workflow/spec/context-experiment.md
 
 ### Measuring the handover preflight
 
-APM enables `handoverPreflight` and `promptLayoutExperiment` in its repository config. Use the normal engine after deploying the change. New issues receive two independent assignments: the existing handover flow or an advisory preflight, and the existing prompt layout or a layout with stable instructions first. The key `skillPreflight` (default off, needs `handoverPreflight`) adds the skill pre-check (`apm-flow skills check <pr>`) to the preflight arm; turning it on starts a new experiment version, so report with `--since` the switch time. Keep run records, merge events and Claude transcripts for the reporting period. Generate a report before the first cohort ages past `state.keepDays` (30 days by default).
+The 2x2 handover preflight and stable-prefix layout study concluded on 2026-12-22 (#1373): `handoverPreflight` passed the adoption criterion (`z = -2.59`) and is now rolled out to 100% of eligible implementer turns by default (`handoverPreflight: true`), while `promptLayoutExperiment` is retired as a no-op (original layout retained). See [the experiment report](reports/context-experiment-handover-and-layout.md). The key `skillPreflight` (default off, needs `handoverPreflight: true`) adds the skill pre-check (`apm-flow skills check <pr>`) to the preflight.
+
+To inspect historical study runs from local engine logs and Claude transcripts:
 
 ```sh
 node scripts/context-experiment.mjs handover
