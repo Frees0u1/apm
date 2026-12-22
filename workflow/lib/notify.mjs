@@ -13,7 +13,7 @@ import { readReview } from "./engine/reviews.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { durationMs } from "./engine/asktimeout.mjs";
 import { expandCommand } from "./providers.mjs";
-import { readJson, stateDir, writeJson } from "./state.mjs";
+import { readJson, repoSlug, stateDir, writeJson } from "./state.mjs";
 import { supervisorModeOf } from "./supervisor-mode.mjs";
 import { formatSummary, needsUser, scan, summarize } from "./status.mjs";
 
@@ -54,7 +54,7 @@ const liveEntry = (e) => (typeof e === "number" ? { until: e + NOTIFY_WINDOW_MS,
 // limit into inbox, and appends the entry to the bounded log. A key recorded as inbox (quiet hours, rate limit) does not
 // block a later push of the same key: quiet hours and the rate limit delay a notification, they never drop it.
 // Returns the channel to act on, or null when collapsed.
-function claim(dir, ev, channel, { key, title, message, now, windowMs, rateLimit }) {
+function claim(dir, ev, channel, { key, title, message, repo, ref, now, windowMs, rateLimit }) {
   let result = null;
   stateOf(dir).doc("notify").update((cur) => {
     const sent = Object.fromEntries(Object.entries(cur?.sent ?? {}).map(([k, e]) => [k, liveEntry(e)]).filter(([, e]) => e.until > now));
@@ -65,7 +65,7 @@ function claim(dir, ev, channel, { key, title, message, now, windowMs, rateLimit
     const per = rateLimit ? durationMs(rateLimit.per) : null;
     if (final === "push" && per && log.filter((e) => e.channel === "push" && now - e.at < per).length >= rateLimit.max) final = "inbox";
     result = final;
-    return { v: 1, sent: { ...sent, [key]: { until: now + windowMs, channel: final } }, log: [...log, { at: now, event: ev.id, channel: final, title, message }].slice(-LOG_MAX) };
+    return { v: 1, sent: { ...sent, [key]: { until: now + windowMs, channel: final } }, log: [...log, { at: now, event: ev.id, channel: final, title, message, repo, ref }].slice(-LOG_MAX) };
   });
   return result;
 }
@@ -75,15 +75,19 @@ function claim(dir, ev, channel, { key, title, message, now, windowMs, rateLimit
 // records the notification, `push` records it and runs the `notify` command. Returns true when it was pushed or recorded.
 // With `dir`, an equal key (default: title and message) inside the merge window is skipped, and the supervisor mode, the
 // rate limit and the log apply. Without `dir`, every call pushes and nothing is recorded. The process starts after the
-// lock is released. `opts`: dir, key, windowMs (wins over the config), now, run.
-export const emitNotify = (config, eventId, { title, message }, { dir = null, key = `${title}\n${message}`, windowMs, now = Date.now(), run = execFileSync } = {}) => {
+// lock is released. `vars` feed the template of the event, which builds the title and the message. `opts`: dir, key
+// (default: title and message), windowMs (wins over the config), now, run, repo (`owner/name` or null) and ref
+// (`{ kind: "issue" | "pr", number }` or null): the log records both, and the template reads them as variables.
+export const emitNotify = (config, eventId, vars, { dir = null, key, windowMs, now = Date.now(), run = execFileSync, repo = null, ref = null } = {}) => {
   const ev = notifyEvent(eventId);
   if (!ev) throw new Error(`unknown notify event: ${eventId}`);
+  const { title, message } = ev.template({ ...vars, repo, ref });
+  key ??= `${title}\n${message}`;
   try {
     let channel = resolveChannel(config, ev, { mode: dir ? supervisorModeOf(config, dir) : null, now });
     if (channel === "off" || (channel === "push" && !config.notify?.length)) return false;
     if (dir) {
-      channel = claim(dir, ev, channel, { key, title, message, now, windowMs: windowMs ?? windowOf(config, ev), rateLimit: config.notifications?.rateLimit });
+      channel = claim(dir, ev, channel, { key, title, message, repo, ref, now, windowMs: windowMs ?? windowOf(config, ev), rateLimit: config.notifications?.rateLimit });
       if (!channel) return false;
     }
     if (channel === "inbox") return Boolean(dir);
@@ -95,6 +99,9 @@ export const emitNotify = (config, eventId, { title, message }, { dir = null, ke
     return false;
   }
 };
+
+// The notification log, newest first. An entry from before `repo` and `ref` existed reads with both null.
+export const readNotifyLog = (dir) => (stateOf(dir).doc("notify").get(null)?.log ?? []).map((e) => ({ ...e, repo: e.repo ?? null, ref: e.ref ?? null })).reverse();
 
 export function report(config, gh, { force = false, dryRun = false, now = Date.now() } = {}) {
   const dir = stateDir(config.root);
@@ -118,7 +125,7 @@ export function report(config, gh, { force = false, dryRun = false, now = Date.n
   if (!dryRun) {
     const needs = needsUser(sum);
     const eventId = !sentSummary ? "engine.stalled" : needs ? "report.needs-you" : "report.status";
-    emitNotify(config, eventId, { title: needs ? "APM needs you" : "APM status", message: message.split("\n").slice(0, sum.decisions.length ? 4 : 3).join(" / ") }, { dir, now, windowMs: 0 });
+    emitNotify(config, eventId, { summary: message.split("\n").slice(0, sum.decisions.length ? 4 : 3).join(" / ") }, { dir, now, windowMs: 0, repo: repoSlug(config.root) });
     writeJson(file, { key, at: now, stallAt: stalled ? now : last.stallAt || 0 });
   }
   return message;

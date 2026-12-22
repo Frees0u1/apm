@@ -237,7 +237,7 @@ notifications:
 - `mergeWindow` (default `30m`): equal notifications inside this time collapse into one. `events.<id>.mergeWindow` sets it for one event.
 - `rateLimit`: after `max` pushes in `per`, more pushes go to the inbox.
 
-The [notification spec](../workflow/spec/notify.md) gives the rule order and the log.
+The [notification spec](../workflow/spec/notify.md) gives the rule order and the log. To read the log, run `apm-flow notify log`. Add `--json` for an array.
 
 ### Repository discovery (`apm-flow repos`)
 
