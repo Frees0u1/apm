@@ -162,6 +162,44 @@ test("config cache: a new recorded base commit gives its repository config (AC-4
   assert.deepEqual(rd(), ["alice"]);
 });
 
+test("git facts: a temporary git failure is asked again, not kept as no origin (review 1)", (t) => {
+  const { repo } = scratch(t);
+  let fail = true;
+  const prev = setGitRunner((cwd, args) => {
+    if (fail && args[0] === "remote") throw Object.assign(new Error("spawn EAGAIN"), { stderr: "" });
+    return real(cwd, args);
+  });
+  t.after(() => setGitRunner(prev));
+  assert.equal(repoSlug(repo), `local/${path.basename(repo)}`);
+  fail = false;
+  assert.equal(repoSlug(repo), "acme/widgets");
+});
+
+test("config cache: a repository layer that fell back is not kept (review 2)", (t) => {
+  const { repo } = scratch(t);
+  clearResolvedConfig();
+  const s = store(t, repo);
+  const example = path.join(repo, ".github", "apm.example.yml");
+  fs.writeFileSync(example, "maintainers: [tree]\n");
+  sh(repo, "add", ".github");
+  sh(repo, "commit", "-q", "-m", "c");
+  fs.writeFileSync(example, "maintainers: [tree]\n");
+  const sha = real(repo, ["rev-parse", "HEAD"]);
+  writeRepoBase(stateDirOf(s.slug, s.env), { branch: "main", sha });
+  let fail = true;
+  const prev = setGitRunner((cwd, args) => {
+    if (fail && args.includes("cat-file")) throw Object.assign(new Error("spawn EAGAIN"), { stderr: "" });
+    return real(cwd, args);
+  });
+  t.after(() => setGitRunner(prev));
+  const r1 = resolveConfig(s, { includeKit: false });
+  assert.match(r1.warnings.join("\n"), /cannot be read/);
+  fail = false;
+  const r2 = resolveConfig(s, { includeKit: false });
+  assert.deepEqual(r2.warnings, []);
+  assert.deepEqual(r2.config.maintainers, ["tree"]);
+});
+
 test("config cache: a runtime override that ends is gone with no file change (AC-5)", (t) => {
   const { repo } = scratch(t);
   clearResolvedConfig();

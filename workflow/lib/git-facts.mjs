@@ -6,7 +6,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { ignore } from "../../shared/ignore.mjs";
 
 const defaultRunner = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 let runner = defaultRunner;
@@ -35,12 +34,6 @@ export const git = (cwd, args) => runner(cwd, args);
 
 export const repoRoot = (cwd) => once(`root\0${cwd}`, () => git(cwd, ["rev-parse", "--show-toplevel"]));
 export const gitCommonDir = (cwd) => once(`common\0${cwd}`, () => git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
-
-// The primary checkout (not a linked worktree) of the repository cwd belongs to.
-export function primaryRoot(cwd) {
-  const common = gitCommonDir(cwd);
-  return path.basename(common) === ".git" ? path.dirname(common) : repoRoot(cwd);
-}
 
 // Whether root is a primary checkout (not a linked worktree). null when it is not a git checkout at all (not cached).
 export function isPrimaryCheckout(root) {
@@ -77,7 +70,8 @@ export function originUrl(root) {
   try {
     url = git(root, ["remote", "get-url", "origin"]);
   } catch (e) {
-    ignore("no origin remote: the answer is null until the git config file changes", e);
+    // Only "no such remote" is an answer. Any other failure (a spawn error, a killed child) is asked again next time.
+    if (!/No such remote/i.test(String(e?.stderr))) throw e;
   }
   facts.set(key, { stamp, url });
   return url;

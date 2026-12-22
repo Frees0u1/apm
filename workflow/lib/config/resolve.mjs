@@ -90,8 +90,10 @@ export { isPrimaryCheckout };
 export function repoLayer(root, stateDir, { fromBase = false } = {}) {
   const file = path.join(root, EXAMPLE_PATH);
   const fromTree = () => (fs.existsSync(file) ? { raw: parseYamlFile(file, EXAMPLE_PATH), file } : { raw: null });
-  const base = fromBase || isPrimaryCheckout(root) === true ? readRepoBase(stateDir) : null;
-  if (!base) return fromTree();
+  const primary = fromBase ? true : isPrimaryCheckout(root);
+  const base = primary === true ? readRepoBase(stateDir) : null;
+  // transient: the layer fell back because a git question failed, so a later read may differ with no file change.
+  if (!base) return primary === null && readRepoBase(stateDir) ? { ...fromTree(), transient: true } : fromTree();
   const label = `origin/${base.branch}@${base.sha.slice(0, 12)}:${EXAMPLE_PATH}`;
   let text;
   try {
@@ -109,7 +111,7 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
     if (read.text === null) return { raw: null };
     text = read.text;
   } catch (e) {
-    return { ...fromTree(), warning: `recorded commit ${base.sha.slice(0, 12)} of ${base.branch} cannot be read (${String(e.stderr || e.message).split("\n")[0]}); the repository config comes from the working tree` };
+    return { ...fromTree(), transient: true, warning: `recorded commit ${base.sha.slice(0, 12)} of ${base.branch} cannot be read (${String(e.stderr || e.message).split("\n")[0]}); the repository config comes from the working tree` };
   }
   let raw;
   try {
@@ -156,7 +158,10 @@ export function resolveConfig(store, opts = {}) {
   const now = store.now();
   const hit = resolved.get(key);
   if (hit && hit.stamp === stamp && now >= hit.at && now < hit.until) return structuredClone(hit.value);
-  const value = resolveFresh(store, opts);
+  const note = {};
+  const value = resolveFresh(store, opts, note);
+  // A repository layer that fell back after a failed git question is not kept: the next read asks again.
+  if (note.transient) return value;
   const ends = value.layers.filter((l) => l.layer === "runtime" && typeof l.until === "string").map((l) => Date.parse(l.until)).filter((t) => !Number.isNaN(t));
   resolved.set(key, { stamp, at: now, until: ends.length ? Math.min(...ends) : Infinity, value: structuredClone(value) });
   return value;
@@ -164,7 +169,7 @@ export function resolveConfig(store, opts = {}) {
 
 export const clearResolvedConfig = () => resolved.clear();
 
-function resolveFresh(store, { includeKit = true, profile, runtime = true, fromBase = false } = {}) {
+function resolveFresh(store, { includeKit = true, profile, runtime = true, fromBase = false } = {}, note = {}) {
   const config = {};
   const sources = new Map();
   const layers = [];
@@ -177,6 +182,7 @@ function resolveFresh(store, { includeKit = true, profile, runtime = true, fromB
   if (includeKit) add(kitDefaults(), { layer: "kit" });
 
   const repo = repoLayer(store.root, stateDirOf(store.slug, store.env), { fromBase });
+  note.transient = repo.transient === true;
   if (repo.warning) warnings.push(repo.warning);
   if (repo.raw) add(repo.raw, { layer: "repo", file: repo.file });
 
