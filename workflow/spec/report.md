@@ -284,7 +284,7 @@ A complex function with only covered branches gives no sample. A complex functio
 
 ## Delivery quality
 
-[`scripts/eva/quality.mjs`](../../scripts/eva/quality.mjs) measures what happened to the work of a fixed cohort. It reads one [delivery snapshot](#delivery-snapshot) and an optional local file of regression evidence. It is offline. It makes no network call and no GitHub call. It imports no engine code and runs outside the engine tick. It publishes nothing and does not change dispatch or supervisor authority. It is a library and has no command. The result is `{ v: 1, kind: "eva.quality", snapshot, window, cutoff, maturityDays, cohort, outcomes, regressions, rates, denominators, groups, coverage, exclusions }`.
+[`scripts/eva/quality.mjs`](../../scripts/eva/quality.mjs) measures what happened to the work of a fixed cohort. It reads one [delivery snapshot](#delivery-snapshot) and an optional local file of regression evidence. It is offline. It makes no network call and no GitHub call. It imports no engine code and runs outside the engine tick. It publishes nothing and does not change dispatch or supervisor authority. It is a library and has no command. The result is `{ v: 1, kind: "eva.quality", snapshot, window, cutoff, maturityDays, cohort, outcomes, regressions, rates, denominators, groups, issues, coverage, exclusions }`. `issues` lists each cohort issue with `{ issue, outcome, prs, regression, merges }`, sorted by issue number.
 
 **Cohort.** The cohort is the set of issues whose first visible implementer run was admitted in `[since, until)`. The outcomes are as of the `cutoff`, which is `until`. The snapshot has runs from one window before `since` only. An issue whose first visible implementer run is not an `implement` run probably began before that reach. The measure leaves it out and counts it in `exclusions.lookbackEdge`. `exclusions.mergedWithoutIssue` and `exclusions.mergedOutsideCohort` count the merges in the window that no cohort issue owns.
 
@@ -406,7 +406,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Recurrence.** A recovered failure enters the `repeatedFailures` denominator only when `recoveredAt + horizonMs <= until`. Recovered failures with `recoveredAt + horizonMs > until` go to `repeatedFailures.immature`. A recurrence-mature recovered failure counts in `repeatedFailures.count` when another failure of the same `(issue, failureClass)` starts within `horizonMs` after `recoveredAt` and before `until`. `failureClass` is `stall:<key>` for a stall and `run:<role>` for a run failure. A stall that clears and reopens under its key counts as a repeat.
 
-**Denominators and quantiles.** Every rate is `{ count, denominator, rate }`. An empty denominator gives `rate: null`, never `0` or `NaN`. `durationMs` gives `{ count, median, p90 }`, with `null` when `count` is `0`.
+**Denominators and quantiles.** Every rate is `{ count, denominator, rate }`. An empty denominator gives `rate: null`, never `0` or `NaN`. `durationMs` gives `{ count, median, p90 }`, with `null` when `count` is `0`. `decisions.admittedIssueIds` lists the admitted issue numbers in ascending order. `decisions.entries` lists each attributed or unattributed decision and permission entry with `{ kind, id, issue, outcome, at, run }`. `recovery.episodes` lists each failure episode with `{ kind, issue, failureClass, outcome, startAt, endedAt, recoveredAt, run, repeated }`, where `run` holds run IDs only and `endedAt` records the clear time of a `stall.cleared` or `stall.resolved` event.
 
 **Collector.** `interventionCollector({ snapshot, horizonMs })` returns a collector for [Run budget](#run-budget). It charges each processed snapshot record through `ctx.take()` and checks `ctx.signal`, so the shared budget applies.
 
@@ -435,6 +435,28 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 **Metrics and non-CI work.** `summary` reports distinct `affectedIssues` and `affectedPrs`, chain counts by outcome, `events`, `repairs`, `repeatedChains`, `attempts` (`total`, `max`, `median`) and `elapsedMs` from first failure to success (`count`, `median`, `p90`). An empty denominator gives `null`, never `0` or `NaN`. `nonCiWork` counts `revise`, `review-fix`, `reviewer` and `verifier` runs separately and never as CI rework. `coverage` reports `eventsRead`, `runsRead`, `matched`, `ambiguous`, `ambiguousByReason`, `outOfWindow` and `unknown` (malformed or incomplete `ciEvents`, never counted as failures).
 
 **Collector and limits.** `ciRecoveryCollector({ snapshot })` returns a collector for [Run budget](#run-budget). It charges `ctx.take()` for each snapshot record it reads and honors `ctx.signal`. Budget truncation marks the collector `partial`, so the harness writes `incomplete.json` instead of `report.json`. Output holds only IDs, numbers, SHAs, hashes and UTC timestamps, with no free text and no file paths. Results stay in collector output and `report.json`, not in sample history, because a CI chain has no file target.
+
+## Failure ranking
+
+[`scripts/eva/failures.mjs`](../../scripts/eva/failures.mjs) ranks recurring delivery failures with traceable evidence from one [delivery snapshot](#delivery-snapshot). It exports `rankFailures(snapshot, options)`, `failuresCollector(options)`, `COLLECTOR_ID`, `FAILURES_VERSION`, `FAILURES_KIND`, `MAX_EVIDENCE` and `RECURRING_MIN_ISSUES`. The module is pure and offline. It makes no network call, imports no engine code and writes no file. It does not change supervisor authority, dispatch, the engine tick or `watch.json`.
+
+**Sources.** `rankFailures` reuses `measureQuality`, `measureIntervention`, `extractReviewOutcomes` and `traceCiRecovery` on the same snapshot. Every incident collapses to one `(issue, class)` key. Retries, duplicate events and repeated runs on the same issue and class add evidence IDs but never add a second affected issue. Top-level `affectedIssues` counts distinct issues across all classes, so one incident with multiple signals counts once.
+
+**Candidates and tiers.** Each candidate is `{ class, tier, affected, exposed, rate: { count, denominator, rate }, recurring, cause, evidence, overlaps }`.
+
+- `quality` tier: `regression`, `verify-fail`, `review-findings`, `rework`, `report-missing`, `verify-failed` and `review-failed`.
+- `intervention` tier: `human-intervention`, `intervention-unknown-actor`, `unrecovered-failure`, `repeated-failure` and `unknown-failure-outcome`.
+- `delay` tier: `ci-unresolved`, `ci-repeated`, `ci-rerun`, `stall-delay` and `open-decision-wait`.
+
+`exposed` is the number of issues that could show the class (evaluated regression issues, merged cohort issues, reviewed or verified issues, admitted issues or CI-exposed issues). A missing or zero denominator gives `rate.rate: null`, never `0` or `NaN`. `recurring` is `true` only when `affected >= 3` (`RECURRING_MIN_ISSUES`). Evidence IDs are deduplicated, sorted and capped at `100` (`MAX_EVIDENCE`).
+
+**Ranking order.** Candidates sort by tier (`quality`, then `intervention`, then `delay`), then `recurring` (`true` first), then `affected` descending, then `rate.rate` descending (with `null` last) and finally `class` ascending. Two calls on the same snapshot produce byte-identical output.
+
+**Unknown causes and overlapping waits.** A candidate without an attributable cause (such as `report-missing`, a `verify-fail` with no head or `unknown-failure-outcome`) has `cause: "unknown"` and counts in `coverage.unknownCause`. For delay classes, overlapping wait intervals on the same issue across distinct wait families (CI, stall, open decision) appear in `overlaps` as `{ issue, withClass, overlapMs }`. Top-level `delay` reports `{ mergedMs, overlapMs, overlappingIssues }` using interval union per issue, so overlapping waits are never summed twice.
+
+**Watch signals.** `watchSignals` lists every fact kind from [Supervisor section 3](supervisor.md#3-the-watch). Signals derivable from the snapshot (`ci-red`, `decision`, `merged`, `no-report`, `permission`, `stall`) have `{ kind, available: true, source, count }`. Unavailable signals (`conflict`, `design-wait`, `idle`, `quota-wait`, `slow-turn`, `upgraded`) have `{ kind, available: false, reason }`.
+
+**Collector and limits.** `failuresCollector({ snapshot, evidence, horizonMs, maturityDays, repository })` returns a collector for [Run budget](#run-budget). It charges `ctx.take()` for each snapshot record it reads and honors `ctx.signal`. A `maxRecords` limit marks the collector `partial`, so `runCollectors` writes `incomplete.json` and keeps the previous `report.json`. Output holds only IDs, numbers, SHAs and UTC timestamps, with no free text and no file paths. Ranked candidates stay in collector output and are not stored in sample history.
 
 ## Quality metrics
 

@@ -148,6 +148,12 @@ If the two SHAs differ, or the file is missing, the detector reports the functio
 
 Pass a snapshot from `readSnapshot` to `traceCiRecovery(snapshot)`, or run `ciRecoveryCollector({ snapshot })` under `runCollectors`. The tracer separates `initial-failure`, `rerun`, `repair`, `subsequent-success` and `unresolved` chains, marks unclear matches as `ambiguous` with a reason ID, and counts `revise`, `review-fix`, `reviewer` and `verifier` runs separately. [CI recovery](../workflow/spec/report.md#ci-recovery) gives the classes, matching rules and limits. `test/eva-ci-recovery.test.mjs` tests the module.
 
+### Failure ranking
+
+`scripts/eva/failures.mjs` ranks recurring delivery failures from one Eva snapshot. It exports `rankFailures`, `failuresCollector`, `COLLECTOR_ID` and `FAILURES_VERSION`. It is a library and has no command. It runs offline, imports no engine code and makes no network call.
+
+`rankFailures` reuses `measureQuality`, `measureIntervention`, `extractReviewOutcomes` and `traceCiRecovery` on the same snapshot. It ranks quality failures first, repeated human intervention second and delay third. It requires three distinct issues for a recurring candidate, marks unknown causes and overlapping waits, and compares available supervisor watch signals. [Failure ranking](../workflow/spec/report.md#failure-ranking) gives the candidate shape, ranking rules and budget limits. `test/eva-failures.test.mjs` tests the module.
+
 ### Layout and CI
 
 Repository layout:

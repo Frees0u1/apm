@@ -279,38 +279,42 @@ function measureDecisionCards(decisions, events, since, until, resolveIssue, adm
   }
 
   const counts = newBuckets();
+  const entries = [];
   let personInAdmitted = 0;
   let personOutsideAdmitted = 0;
 
   for (const { issue, list } of groups.values()) {
     list.sort((a, b) => a.atMs - b.atMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const first = list[0];
     counts.total++;
     if (issue == null) {
       counts.unattributed++;
+      entries.push({ kind: "decision", id: first.id, issue: null, outcome: "unattributed", at: new Date(first.atMs).toISOString(), run: null });
       continue;
     }
     // If any card in the group required a person's answer, count the group as person.
-    const anyPerson = list.some((d) => (d.status === "answered" || d.status === "applied") && d.answer?.actor === "person");
-    if (anyPerson) {
+    const personCard = list.find((d) => (d.status === "answered" || d.status === "applied") && d.answer?.actor === "person");
+    if (personCard) {
       counts.person++;
       if (admittedSet.has(issue)) personInAdmitted++;
       else personOutsideAdmitted++;
+      entries.push({ kind: "decision", id: personCard.id, issue, outcome: "person", at: new Date(first.atMs).toISOString(), run: null });
       continue;
     }
     const active = [...list].reverse().find((d) => d.status !== "superseded") ?? list[list.length - 1];
+    let outcome = "unknownActor";
     if (active.status === "answered" || active.status === "applied") {
       const actor = active.answer?.actor ?? "unknown";
-      if (actor === "agent" || actor === "engine") counts.automatic++;
-      else counts.unknownActor++;
+      outcome = actor === "agent" || actor === "engine" ? "automatic" : "unknownActor";
     } else if (active.status === "dismissed" || active.status === "superseded") {
-      counts.dismissed++;
+      outcome = "dismissed";
     } else if (active.status === "open") {
-      counts.open++;
-    } else {
-      counts.unknownActor++;
+      outcome = "open";
     }
+    counts[outcome]++;
+    entries.push({ kind: "decision", id: active.id, issue, outcome, at: new Date(first.atMs).toISOString(), run: null });
   }
-  return { counts, personInAdmitted, personOutsideAdmitted };
+  return { counts, personInAdmitted, personOutsideAdmitted, entries };
 }
 
 function measurePermissionAsks(events, resolveIssue, admittedSet) {
@@ -321,10 +325,11 @@ function measurePermissionAsks(events, resolveIssue, admittedSet) {
     const issue = resolveIssue({ issue: ev.issue, pr: ev.pr, target: ev.target, run: ev.run });
     let cur = byReq.get(reqKey);
     if (!cur) {
-      cur = { issue, outcome: "open", answered: false };
+      cur = { id: ev.id ?? null, run: ev.run ?? null, atMs: ev.atMs, issue, outcome: "open", answered: false };
       byReq.set(reqKey, cur);
-    } else if (cur.issue == null && issue != null) {
-      cur.issue = issue;
+    } else {
+      if (cur.issue == null && issue != null) cur.issue = issue;
+      if (ev.atMs < cur.atMs) cur.atMs = ev.atMs;
     }
 
     if (ev.kind === "permission.answer") {
@@ -345,12 +350,14 @@ function measurePermissionAsks(events, resolveIssue, admittedSet) {
   }
 
   const counts = newBuckets();
+  const entries = [];
   let personInAdmitted = 0;
   let personOutsideAdmitted = 0;
   for (const item of byReq.values()) {
     counts.total++;
     if (item.issue == null) {
       counts.unattributed++;
+      entries.push({ kind: "permission", id: item.id, issue: null, outcome: "unattributed", at: new Date(item.atMs).toISOString(), run: item.run });
       continue;
     }
     counts[item.outcome]++;
@@ -358,8 +365,9 @@ function measurePermissionAsks(events, resolveIssue, admittedSet) {
       if (admittedSet.has(item.issue)) personInAdmitted++;
       else personOutsideAdmitted++;
     }
+    entries.push({ kind: "permission", id: item.id, issue: item.issue, outcome: item.outcome, at: new Date(item.atMs).toISOString(), run: item.run });
   }
-  return { counts, personInAdmitted, personOutsideAdmitted };
+  return { counts, personInAdmitted, personOutsideAdmitted, entries };
 }
 
 function measureRecovery(runs, events, since, until, horizonMs, runsById, resolveIssue) {
@@ -377,12 +385,13 @@ function measureRecovery(runs, events, since, until, horizonMs, runsById, resolv
       }
       const stallKey = ev.key ?? `issue:${issue}`;
       if (activeStalls.has(stallKey)) continue; // refreshed stall while still active
-      const ep = { kind: "stall", key: stallKey, issue, failureClass: `stall:${stallKey}`, startMs: ev.atMs, autoAttempt: false, manualAttempt: false, recoveredAt: null, closedWithoutRecovery: false, missingKey: false };
+      const ep = { kind: "stall", key: stallKey, issue, failureClass: `stall:${stallKey}`, startMs: ev.atMs, endedAt: null, autoAttempt: false, manualAttempt: false, recoveredAt: null, closedWithoutRecovery: false, missingKey: false };
       activeStalls.set(stallKey, ep);
       episodes.push(ep);
     } else if (ev.kind === "stall.cleared") {
       const ep = ev.key ? activeStalls.get(ev.key) : null;
       if (ep) {
+        ep.endedAt = ev.atMs;
         if (STALL_RECOVERY_CLASSES.has(ev.reasonClass)) {
           ep.recoveredAt = ev.atMs;
           if (STALL_AUTO_CLASSES.has(ev.reasonClass)) ep.autoAttempt = true;
@@ -404,6 +413,7 @@ function measureRecovery(runs, events, since, until, horizonMs, runsById, resolv
         }
       }
       if (ep) {
+        ep.endedAt = ev.atMs;
         ep.recoveredAt = ev.atMs;
         ep.autoAttempt = true;
         activeStalls.delete(ep.key);
@@ -573,6 +583,7 @@ function measureRecovery(runs, events, since, until, horizonMs, runsById, resolv
   let recurrenceMature = 0;
   let recurrenceImmature = 0;
   for (const ep of episodes) {
+    ep.repeated = false;
     if (ep.outcome !== "recovered" || ep.issue == null || !ep.failureClass) continue;
     if (ep.recoveredAt + horizonMs > until) {
       recurrenceImmature++;
@@ -581,11 +592,32 @@ function measureRecovery(runs, events, since, until, horizonMs, runsById, resolv
     recurrenceMature++;
     const list = byClass.get(`${ep.issue}\0${ep.failureClass}`) ?? [];
     const recurred = list.some((other) => other !== ep && other.startMs > ep.recoveredAt && other.startMs <= ep.recoveredAt + horizonMs && other.startMs < until);
-    if (recurred) repeated++;
+    if (recurred) {
+      ep.repeated = true;
+      repeated++;
+    }
   }
 
   const knownMature = recovered + unrecovered;
   const totalFailures = episodes.length;
+  const episodeList = episodes
+    .map((ep) => ({
+      kind: ep.kind,
+      issue: ep.issue ?? null,
+      failureClass: ep.failureClass ?? null,
+      outcome: ep.outcome,
+      startAt: new Date(ep.startMs).toISOString(),
+      endedAt: (ep.endedAt ?? ep.recoveredAt) != null ? new Date(ep.endedAt ?? ep.recoveredAt).toISOString() : null,
+      recoveredAt: ep.recoveredAt != null ? new Date(ep.recoveredAt).toISOString() : null,
+      run: ep.kind === "stall" ? null : (ep.key ?? null),
+      repeated: ep.repeated,
+    }))
+    .sort((a, b) =>
+      (a.startAt < b.startAt ? -1 : a.startAt > b.startAt ? 1 : 0)
+      || (a.issue ?? 0) - (b.issue ?? 0)
+      || String(a.failureClass ?? "").localeCompare(String(b.failureClass ?? ""))
+      || String(a.run ?? "").localeCompare(String(b.run ?? "")));
+
   return {
     failures: totalFailures,
     mature,
@@ -598,6 +630,7 @@ function measureRecovery(runs, events, since, until, horizonMs, runsById, resolv
     unrecovered: { count: unrecovered, denominator: knownMature, rate: rate(unrecovered, knownMature) },
     durationMs: { count: durations.length, median: median(durations), p90: p90(durations) },
     repeatedFailures: { count: repeated, denominator: recurrenceMature, rate: rate(repeated, recurrenceMature), immature: recurrenceImmature },
+    episodes: episodeList,
   };
 }
 
@@ -651,12 +684,20 @@ export function measureIntervention(snapshot, { horizonMs = DEFAULT_HORIZON_MS, 
     unattributed: decisionCards.unattributed + permissionAsks.unattributed,
   };
 
+  const decisionEntries = [...cardRes.entries, ...permRes.entries].sort((a, b) =>
+    (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)
+    || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0)
+    || (a.issue ?? 0) - (b.issue ?? 0)
+    || String(a.id ?? "").localeCompare(String(b.id ?? ""))
+    || String(a.run ?? "").localeCompare(String(b.run ?? "")));
+
   return {
     detector: { id: DETECTOR_ID, version: DETECTOR_VERSION },
     window: { since: new Date(since).toISOString(), until: new Date(until).toISOString(), horizonMs },
     input: { kind: snapshot.kind ?? "eva.snapshot", v: snapshot.v ?? 1, revision: snapshot.revision ?? null },
     decisions: {
       admittedIssues,
+      admittedIssueIds: [...admittedSet].sort((a, b) => a - b),
       personRequired: {
         count: personInAdmitted,
         denominator: admittedIssues,
@@ -666,6 +707,7 @@ export function measureIntervention(snapshot, { horizonMs = DEFAULT_HORIZON_MS, 
       totals,
       decisionCards,
       permissionAsks,
+      entries: decisionEntries,
     },
     recovery: measureRecovery(runs, events, since, until, horizonMs, runsById, resolveIssue),
   };
