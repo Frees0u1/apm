@@ -60,9 +60,14 @@ test("config schema: scopes put repository facts and run policy in their layers"
 });
 
 test("config schema: coherence keeps roles and reviewers inside the allowed providers and parseOnly out of work", () => {
-  assert.deepEqual(coherence({ dispatch: { providers: ["codebuddy"], roles: { verifier: ["claude"] } }, review: { providers: ["codebuddy"] } }), ['dispatch.roles.verifier: "claude" is not in dispatch.providers (codebuddy)']);
+  const hint = "apm-flow profile drop-provider <provider> removes a provider everywhere";
+  assert.deepEqual(coherence({ dispatch: { providers: ["codebuddy"], roles: { verifier: ["claude"] } }, review: { providers: ["codebuddy"] } }), [`dispatch.roles.verifier: "claude" is not in dispatch.providers (codebuddy; ${hint})`]);
+  // A partial edit (roles and review providers still name the dropped provider) points at the one command that fixes it.
+  const partial = coherence({ dispatch: { providers: ["codebuddy"], roles: { verifier: ["claude"] } }, review: { providers: ["claude"] } });
+  assert.equal(partial.length, 2);
+  for (const e of partial) assert.match(e, /profile drop-provider/);
   assert.deepEqual(coherence({ dispatch: { providers: ["agy:gemini", "claude"], roles: { implementer: ["agy:gemini", "agy"] } } }), []);
-  assert.deepEqual(coherence({ dispatch: { providers: ["claude"] }, review: { providers: ["codex"] } }), ['review.providers: "codex" is not in dispatch.providers (claude)']);
+  assert.deepEqual(coherence({ dispatch: { providers: ["claude"] }, review: { providers: ["codex"] } }), [`review.providers: "codex" is not in dispatch.providers (claude; ${hint})`]);
   assert.ok(coherence({ dispatch: { provider: "old", providers: ["old"] }, providers: { old: { parseOnly: true } } })[0].includes("parseOnly"));
   // No dispatch.providers: roles may name any provider (today's behavior).
   assert.deepEqual(coherence({ dispatch: { provider: "claude", roles: { reviewer: ["codex"] } } }), []);

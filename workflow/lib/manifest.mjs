@@ -23,7 +23,7 @@ export const MANIFEST = {
   config: read,
   repos: read,
   mcp: read,
-  profile: e(["read"], ALL, { use: admin, drain: admin, new: admin, set: admin, unset: admin, edit: admin, save: admin }),
+  profile: e(["read"], ALL, { use: admin, drain: admin, "drop-provider": admin, new: admin, set: admin, unset: admin, edit: admin, save: admin }),
   override: e(["read"], ALL, { add: admin, rm: admin }),
   pause: e(["state"], SUPERVISOR),
   resume: admin,

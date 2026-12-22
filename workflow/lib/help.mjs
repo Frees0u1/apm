@@ -32,6 +32,10 @@ Setup
                                             pinned work on a dropped provider waits, unless --drain lets it finish
   profile drain <provider> [--yes]          let a provider outside the profile finish its remaining work (no new
                                             work); without --yes it only says what it would do
+  profile drop-provider <provider> [<profile>]
+                                            remove a provider from a profile everywhere (dispatch.provider,
+                                            dispatch.providers, dispatch.roles, review.providers) in one validated
+                                            write; prints the command that restores the old values
   profile new <name> [--from repo:<template>|<local>] [--force]
                                             create a local profile: empty, or a copy of a template or another profile
   profile set <name> <key> <value> | unset <name> <key>
