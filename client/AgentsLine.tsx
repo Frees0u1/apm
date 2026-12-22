@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalMark, approvalTop, type ApprovalMark as ApprovalMarkData, bandTop, CARD_H, CHIP, CHIP_IN, crateTop, HOLD_H, holdTop, mergeTops, SKIP_H, skipTop, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
+  approvalMark, approvalTop, type ApprovalMark as ApprovalMarkData, bandTop, CARD_H, chipDy, CHIP, CHIP_IN, chipText, crateTop, HOLD_H, holdTop, mergeTops, SKIP_H, skipTop, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -386,6 +386,11 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
     if (noMove) ax.setValue(x);
     else springTo(ax, x, "glide");
   }, [x, noMove, ax]);
+  // The marks of the crate's own station (the flag zone) follow the crate once it has settled, not while it glides, so a
+  // robot never passes over them on its way.
+  const [arrived, setArrived] = useState(c.station);
+  const rest = noMove ? c.station : arrived;
+  const station = c.station;
   useEffect(() => {
     const from = lastTop.current;
     lastTop.current = top;
@@ -393,8 +398,8 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
     if (from === top) { out(); return; }
     if (noMove) { y.setValue(top); out(); return; }
     Animated.spring(y, { toValue: top, ...spring(Math.abs(top - from) > g.bandH ? "flow" : "glide"), ...REST, useNativeDriver })
-      .start(({ finished }) => { if (finished) out(); });
-  }, [top, leaving, noMove, g.bandH, y, opacity]);
+      .start(({ finished }) => { if (finished) { setArrived(station); out(); } });
+  }, [top, station, leaving, noMove, g.bandH, y, opacity]);
   useEffect(() => () => { ax.stopAnimation(); y.stopAnimation(); opacity.stopAnimation(); }, [ax, y, opacity]);
 
   const seamY = bandTop(g, STATIONS.length);
@@ -432,24 +437,24 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
       <View pointerEvents="none" style={{ position: "absolute", left: trackLeft - 2, top: trackTop + trackH - 1, width: g.track + 4, height: 4, borderRadius: 2, backgroundColor: F.roller }} />
       {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} tone={handBackTone(h.from)} />)}
       {reworkLoop(c) ? <HandBack key="rework" g={g} from="merge" to="implement" /> : null}
-      {reworkLoop(c) ? <ReworkMark key="rework-text" g={g} top={mergeTops(g, { own: c.station === "merge", card: !!c.merge && c.station === "merge", rework: true }).rework ?? 0} /> : null}
+      {reworkLoop(c) ? <ReworkMark key="rework-text" g={g} top={mergeTops(g, { own: rest === "merge", card: !!c.merge && c.station === "merge" && rest === "merge", rework: true }).rework ?? 0} /> : null}
       {STATIONS.map((s) => {
         // A recorded zero-reviewer plan marks the Review station skipped, also while the crate waits there.
         if (s === "review") {
           const skip = skipAt(c);
-          if (skip) return <SkipMark key={s} g={g} skip={skip} top={skipTop(g, c.station === "review")} />;
+          if (skip) return <SkipMark key={s} g={g} skip={skip} top={skipTop(g, rest === "review")} />;
         }
         // Approval leaves no stamp: the lane shows the explicit decision text instead.
         if (s === "approval") {
           const a = approvalMark(c);
-          if (a) return <ApprovalMark key={s} g={g} mark={a} top={approvalTop(g, c.station === "approval", !!a.under)} />;
+          if (a) return <ApprovalMark key={s} g={g} mark={a} top={approvalTop(g, rest === "approval", !!a.under)} />;
           return null;
         }
         const at = s === c.station ? null : stampAt(c, s);
         return at ? <StampMark key={s} g={g} stamp={at.stamp} visits={at.visits} fresh={fresh.stamps.has(`${c.issue}/${at.index}`)} /> : null;
       })}
-      {holdsForYou(c) && !approvalMark(c) ? <HoldTag key="hold" g={g} /> : null}
-      {c.merge && c.station === "merge" ? <MergeMark key="merge-progress" g={g} top={mergeTops(g, { own: true, card: true, rework: !!reworkLoop(c) }).card ?? 0} /> : null}
+      {holdsForYou(c) && rest === "approval" && !approvalMark(c) ? <HoldTag key="hold" g={g} /> : null}
+      {c.merge && c.station === "merge" && rest === "merge" ? <MergeMark key="merge-progress" g={g} top={mergeTops(g, { own: true, card: true, rework: !!reworkLoop(c) }).card ?? 0} /> : null}
       <CrateRider g={g} crate={c} y={y} freshRobots={fresh.robots} onRobot={onRobot} onCrate={onCrate} />
     </Animated.View>
   );
@@ -563,6 +568,7 @@ function CrateRider({ g, crate: c, y, freshRobots, onRobot, onCrate }: { g: Geom
   const label = [`#${c.issue} ${c.title}`, `at ${c.station}`, ...(c.prs.length ? [`PR ${c.prs.join(", ")}`] : []), ...c.agents.map((a) => `${agentWho(a, `#${c.issue}`)}, ${stateWord(a)}`),
     ...(holdsForYou(c) ? ["waits on you"] : []), ...(c.paused ? ["waiting for quota"] : [])].join("; ");
   const riderH = g.riderH;
+  const dy = chipDy(g);
   const visits = c.station === "shipped" ? 1 : visitsNow(c);
   const body = (
     <View style={{ width: g.crateW, height: riderH + g.crateH }}>
@@ -574,9 +580,9 @@ function CrateRider({ g, crate: c, y, freshRobots, onRobot, onCrate }: { g: Geom
         style={g.compact ? crateReach(g.crateH) : undefined}>
         <CrateBox g={g} label={`#${c.issue}`} sub={c.prs.length ? `${c.prs[c.prs.length - 1]}${c.prs.length > 1 ? ` +${c.prs.length - 1}` : ""}` : null} />
       </Press>
-      {hidden.length ? <Chip text={`+${hidden.length}`} style={{ position: "absolute", left: g.crateW - CHIP_IN, top: riderH - 10 }} /> : null}
-      {visits > 1 ? <Chip text={`×${visits}`} style={{ position: "absolute", left: g.crateW - CHIP_IN, top: riderH + g.crateH - 12 }} /> : null}
-      {c.paused ? <View style={{ position: "absolute", left: CHIP_IN - CHIP, top: riderH - 10, width: CHIP, height: CHIP, borderRadius: CHIP / 2, backgroundColor: F.panel, borderWidth: 1, borderColor: F.warn, alignItems: "center", justifyContent: "center" }}>
+      {hidden.length ? <Chip text={chipText("+", hidden.length)} style={{ position: "absolute", left: g.crateW - CHIP_IN, top: riderH + dy.more }} /> : null}
+      {visits > 1 ? <Chip text={chipText("×", visits)} style={{ position: "absolute", left: g.crateW - CHIP_IN, top: riderH + dy.visits }} /> : null}
+      {c.paused ? <View style={{ position: "absolute", left: CHIP_IN - CHIP, top: riderH + dy.hourglass, width: CHIP, height: CHIP, borderRadius: CHIP / 2, backgroundColor: F.panel, borderWidth: 1, borderColor: F.warn, alignItems: "center", justifyContent: "center" }}>
         <Icon name="Hourglass" size={10} color={F.warn} />
       </View> : null}
     </View>
@@ -661,7 +667,7 @@ function HoldTag({ g }: { g: Geometry }) {
 
 function Chip({ text, style }: { text: string; style: object }) {
   return (
-    <View style={{ height: CHIP, minWidth: CHIP, paddingHorizontal: 3, borderRadius: 9, backgroundColor: F.plate, borderWidth: 1, borderColor: F.edge, alignItems: "center", justifyContent: "center", ...style }}>
+    <View style={{ height: CHIP, width: CHIP, paddingHorizontal: 0, borderRadius: 9, backgroundColor: F.plate, borderWidth: 1, borderColor: F.edge, alignItems: "center", justifyContent: "center", ...style }}>
       <Text style={{ fontSize: 10, fontWeight: "700", color: F.text, fontVariant: TABULAR }}>{text}</Text>
     </View>
   );
@@ -696,7 +702,7 @@ function Robot({ agent: a, size: s, icon }: { agent: CardAgent; size: number; ic
   return (
     <View style={{ width: s + 6, alignItems: "center" }}>
       <View style={{ alignItems: "center" }}>
-        {a.status === "attention" ? <View style={{ position: "absolute", top: -4, width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: F.warn, opacity: 0.6 }} /> : null}
+        {a.status === "attention" ? <View style={{ position: "absolute", top: 0, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: F.warn, opacity: 0.6 }} /> : null}
         <Lamp color={lamp} size={6} glow={a.status !== "idle"} />
         <View style={{ width: 2, height: 4, backgroundColor: F.steel }} />
       </View>

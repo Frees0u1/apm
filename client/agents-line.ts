@@ -150,8 +150,9 @@ export const writeSpeed = (s: number) => { sessionSpeed = s; };
 // The top of station row `i` (STATIONS.length is the Shipped row).
 export const bandTop = (g: Geometry, i: number) => g.headH + i * g.bandH;
 // Where a station's stamp sits in a lane: in the upper part of its row (the crate stands in the lower part). On a phone it
-// starts near the top, so the flag zone under it (see `flagTops`) has room for the Approval mark and its line.
-export const stampTop = (g: Geometry, s: Station) => bandTop(g, STATIONS.indexOf(s)) + (g.compact ? 5 : Math.round(g.bandH * 0.22));
+// starts near the top, so the flag zone under it (see `flagTops`) has room for the Approval mark and its line, with 1 px
+// between the stamp's PR label and the zone.
+export const stampTop = (g: Geometry, s: Station) => bandTop(g, STATIONS.indexOf(s)) + (g.compact ? 4 : 20);
 // Where the Approval mark sits when the crate is not at Approval: near the top of its row.
 export const markTop = (g: Geometry, s: Station) => bandTop(g, STATIONS.indexOf(s)) + (g.compact ? 3 : 10);
 // Where a crate's top stands in its lane: low in its station's row, so its robots stand above it; in the bin when shipped.
@@ -168,8 +169,13 @@ export const CARD_H = 20;
 export const TEXT_H = 12;
 export const HOLD_H = 20;
 export const SKIP_H = 18;
+// A chip holds one or two characters (`×2`, `+3`, `9+`); `chipText` caps a count at `9+`, so no chip is wider than CHIP.
 export const CHIP = 18;
-export const CHIP_IN = 2;
+export const CHIP_IN = 3;
+export const chipText = (prefix: string, n: number) => (n > 9 ? "9+" : `${prefix}${n}`);
+// Where the crate's chips stand against its top: `+N` and `×N` on the right edge, the quota hourglass on the left edge at
+// the crate's middle, clear of the robots above.
+export const chipDy = (g: Geometry) => ({ more: -10, visits: g.crateH - 12, hourglass: Math.round((g.crateH - CHIP) / 2) });
 export const FLAG_GAP = 1;
 // The widest text each label can take (px), so the boxes of a lane hold the real text.
 export const LABEL_W = { stampPr: 32, visits: 16, skip: 36, hold: 48, card: 66, rework: 40 } as const;
@@ -231,9 +237,10 @@ export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
     const left = (g.laneW - g.crateW) / 2;
     if (d.robots) { const w = d.robots * g.robot + 6; out.push({ item: "robots", x: mid(w), y: top - g.riderH, w, h: g.riderH }); }
     out.push({ item: "crate", x: left, y: top, w: g.crateW, h: g.crateH });
-    if (d.more) out.push({ item: "chip-more", x: left + g.crateW - CHIP_IN, y: top - 10, w: CHIP, h: CHIP });
-    if (d.visits > 1) out.push({ item: "chip-visits", x: left + g.crateW - CHIP_IN, y: top + g.crateH - 12, w: CHIP, h: CHIP });
-    if (d.paused) out.push({ item: "hourglass", x: left - (CHIP - CHIP_IN), y: top - 10, w: CHIP, h: CHIP });
+    const dy = chipDy(g);
+    if (d.more) out.push({ item: "chip-more", x: left + g.crateW - CHIP_IN, y: top + dy.more, w: CHIP, h: CHIP });
+    if (d.visits > 1) out.push({ item: "chip-visits", x: left + g.crateW - CHIP_IN, y: top + dy.visits, w: CHIP, h: CHIP });
+    if (d.paused) out.push({ item: "hourglass", x: left - (CHIP - CHIP_IN), y: top + dy.hourglass, w: CHIP, h: CHIP });
   }
   return out;
 }

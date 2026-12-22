@@ -489,8 +489,9 @@ test("the marks and labels of one lane never overlap and stay inside the lane, p
   for (const station of [...STATIONS, "shipped"] as const) {
     // Every station before it keeps a stamp (the second visit shows ×2), and the busiest case of each mark stands at once.
     const before = STATIONS.slice(0, Math.max(0, STATIONS.indexOf(station as Station))).filter((s) => s !== "approval").map((s) => ({ station: s, visits: 2 }));
-    for (const robots of [0, 1, 2]) {
-      for (const more of [false, true]) {
+    // Three agents draw three robots; from four agents, two robots and a +N chip (`visibleAgents`).
+    for (const robots of [0, 1, 2, 3]) {
+      for (const more of robots === 3 ? [false] : [false, true]) {
         for (const under of [false, true]) {
           // A skipped review has no review stamp, and the hold tag shows only without an Approval mark.
           draws.push({ ...base, station, stamps: before.filter((s) => s.station !== "review"), skip: true, approval: { under }, merging: true, rework: true, robots, more, visits: 2, paused: true });
@@ -503,9 +504,11 @@ test("the marks and labels of one lane never overlap and stay inside the lane, p
   const overlap = (a: LaneBox, b: LaneBox) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   // A chip and the hourglass sit on the crate's edge by design.
   const edge = new Set(["chip-more", "chip-visits", "hourglass"]);
+  const touch = new Set([...edge, "crate"]);
   for (const compact of [true, false]) {
     for (const idle of [false, true]) {
-      for (const width of compact ? [390, 360] : [1280]) {
+      // 380 and 460 give the narrowest phone lane (80 px).
+      for (const width of compact ? [390, 360, 380, 460] : [1280]) {
         const g = lineGeometry(compact, width, idle);
         const seam = bandTop(g, STATIONS.length);
         const name = `${compact ? "phone" : "wide"}${idle ? " idle" : ""} ${width}`;
@@ -519,6 +522,8 @@ test("the marks and labels of one lane never overlap and stay inside the lane, p
           boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => {
             if ((edge.has(a.item) && b.item === "crate") || (edge.has(b.item) && a.item === "crate")) return;
             assert.ok(!overlap(a, b), `${what}: ${a.item} meets ${b.item}`);
+            // Stamps, marks and labels keep 1 px between them and from the robots (a chip, the hourglass and the crate touch by design).
+            if (!touch.has(a.item) && !touch.has(b.item)) assert.ok(!overlap({ ...a, x: a.x - 1, y: a.y - 1, w: a.w + 2, h: a.h + 2 }, b), `${what}: ${a.item} is less than 1 px from ${b.item}`);
           }));
         }
       }
