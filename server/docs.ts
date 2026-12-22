@@ -77,7 +77,7 @@ export function createDocs(deps: DocsDeps) {
         if (bytes.length > DOCS_MAX_BYTES) throw refuse(path, `it is larger than ${DOCS_MAX_BYTES / 1_000_000} MB`);
         return { path, text: bytes.toString("utf8") };
       } finally {
-        await file.close().catch(() => {});
+        await file.close().catch((e) => ignore("a failed close after the read changes nothing for the reader", e));
       }
     } catch (e) {
       // A filesystem error names the host path, so only the repository-relative path is shown.

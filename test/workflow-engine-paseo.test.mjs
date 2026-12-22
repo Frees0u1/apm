@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { ignore } from "../shared/ignore.mjs";
 import { assertBackend } from "../workflow/lib/engine/backend.mjs";
 import { agentView, connectEngine, finalTurn, markAgentTitle, paseoBackend, pickMode, usageFromMuseCli } from "../workflow/lib/engine/backends/paseo.mjs";
 import { connectPaseo, paseoUrl, readCredential } from "../server/paseo-connect.mjs";
@@ -427,7 +428,7 @@ test("paseo: accept-edits becomes OpenCode's build mode", async () => {
     workspaces: { ref: () => ({ refresh: async () => null }) },
   };
   const b = paseoBackend(api);
-  for (const [provider, mode] of [["opencode", "accept-edits"], ["opencode", "plan"]]) await b.create({ provider, mode, prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" }).catch(() => {});
+  for (const [provider, mode] of [["opencode", "accept-edits"], ["opencode", "plan"]]) await b.create({ provider, mode, prompt: "x", title: "t", labels: {}, metadata: {}, cwd: "/w" }).catch((e) => ignore("the create may be refused; the test checks the recorded call, not the result", e));
   assert.deepEqual(created.map((c) => c.modeId), ["build", "plan"]);
 });
 

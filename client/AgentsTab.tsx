@@ -8,6 +8,7 @@ import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { lineAt, lineChanged, lineEvents, webhookStatus } from "../shared/contracts";
+import { ignore } from "../shared/ignore.mjs";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
@@ -120,7 +121,7 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   const [live, setLive] = useState<boolean | null>(null);
   useEffect(() => {
     let on = true;
-    webhook({}).then((w) => on && setLive(w.listening && w.repos.some((r) => r.repo.toLowerCase() === repo.toLowerCase()))).catch(() => {});
+    webhook({}).then((w) => on && setLive(w.listening && w.repos.some((r) => r.repo.toLowerCase() === repo.toLowerCase()))).catch((e) => ignore("the live marker stays off when the webhook status cannot be read", e));
     return () => { on = false; };
   }, [repo]); // eslint-disable-line react-hooks/exhaustive-deps -- read once on mount; the rpc function is new every render
   const { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime } = snap;
