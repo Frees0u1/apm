@@ -29,6 +29,8 @@ if [ -n "$FAIL" ]; then echo "$FAIL" >&2; exit 1; fi
 case "$1 $2" in
   "api user") echo "$LOGIN" ;;
   "pr comment") ;;
+  "api graphql") if [ -e "$D/graphql" ]; then cat "$D/graphql"; else echo "graphql refused" >&2; exit 1; fi ;;
+  "issue view") echo '{"body":"per-item body","comments":[]}' ;;
   "api -X") echo '{}' ;;
   *) case "$2" in
     repos/*/contents/*) echo "$CONTENTS" ;;
@@ -347,4 +349,62 @@ test("the PR preview is null, not an error, when a snapshot entry lacks a number
 test("a list answer reports the repositories it covers", async () => {
   const t = rig({ snapshot: true });
   assert.deepEqual((await listPrs()).repos, [t.repo]);
+});
+
+// Incomplete issues in the snapshot (the engine could not hold all their comments), blocked: each needs its comments read.
+function incompleteBlocked(t: ReturnType<typeof rig>, numbers: number[]) {
+  const state = path.join(t.dir, "state", "apm", t.repo.replace("/", "-"));
+  const at = new Date().toISOString();
+  fs.writeFileSync(path.join(state, "snapshot.json"), JSON.stringify({
+    v: 1, repo: t.repo, at, prs: [],
+    issues: numbers.map((number) => ({ number, title: `Issue ${number}`, body: "", labels: [{ name: "Blocked" }], updated_at: at, items: [], complete: false })),
+  }));
+}
+const node = (text: string) => ({ body: `body ${text}`, comments: { nodes: [{ body: `<!-- apm:blocked -->\nneeded ${text}`, author: { login: "bot" }, createdAt: "2026-01-01T00:00:00Z", url: "https://example.test/c" }] } });
+
+test("several incomplete blocked issues are read with one batched GraphQL request and no per-item view (AC-5)", async () => {
+  const t = rig({ snapshot: true });
+  incompleteBlocked(t, [11, 12, 13]);
+  t.put("graphql", JSON.stringify({ data: { repository: { i11: node("11"), i12: node("12"), i13: node("13") } } }));
+  const { items } = await listIssues();
+  assert.equal(t.calls(/^api graphql/).length, 1);
+  assert.equal(t.calls(/^issue view/).length, 0);
+  assert.deepEqual(items.map((i) => i.context), ["body 11", "body 12", "body 13"]);
+  assert.ok(items.every((i) => i.blocker?.body.includes("needed")));
+});
+
+test("a failed batch, or a number it lacks, falls back to the per-item view with the same result as before (AC-6)", async () => {
+  const t = rig({ snapshot: true });
+  incompleteBlocked(t, [11, 12]);
+  // No graphql answer: the request fails and every item reads its own view.
+  const { items } = await listIssues();
+  assert.equal(t.calls(/^api graphql/).length, 1);
+  assert.equal(t.calls(/^issue view/).length, 2);
+  assert.deepEqual(items.map((i) => i.context), ["per-item body", "per-item body"]);
+  // The batch has a node for 11 only: 12 uses its view.
+  clearWorkflowCache();
+  t.put("calls", "");
+  t.put("graphql", JSON.stringify({ data: { repository: { i11: node("11"), i12: null } } }));
+  const again = (await listIssues()).items;
+  assert.equal(t.calls(/^api graphql/).length, 1);
+  assert.equal(t.calls(/^issue view 12/).length, 1);
+  assert.equal(t.calls(/^issue view 11/).length, 0);
+  assert.deepEqual(again.map((i) => i.context), ["body 11", "per-item body"]);
+});
+
+test("incomplete design drafts in the PR list are read with one batched GraphQL request and no per-item view (AC-5)", async () => {
+  const t = rig({ snapshot: true });
+  const state = path.join(t.dir, "state", "apm", t.repo.replace("/", "-"));
+  const at = new Date().toISOString();
+  const pr = (number: number) => ({
+    number, title: `PR ${number}`, isDraft: true, headRefName: `agent/issue-${number}`, headRefOid: "abc", baseRefName: "main", author: { login: "boss" },
+    labels: [{ name: "PendingDesign" }], updated_at: at, comments: [], reviewItems: [], complete: false,
+  });
+  fs.writeFileSync(path.join(state, "snapshot.json"), JSON.stringify({ v: 1, repo: t.repo, at, issues: [], prs: [pr(21), pr(22)] }));
+  const prNode = (marker: string) => ({ body: "", comments: { nodes: [{ body: marker, author: { login: "bot" }, createdAt: "2026-01-02T00:00:00Z", url: "" }] }, commits: { nodes: [] } });
+  t.put("graphql", JSON.stringify({ data: { repository: { i21: prNode("<!-- apm:design-review -->"), i22: prNode("<!-- apm:design-review -->") } } }));
+  const { items } = await listPrs();
+  assert.equal(items.length, 2);
+  assert.equal(t.calls(/^api graphql/).length, 1);
+  assert.equal(t.calls(/^pr view/).length, 0);
 });

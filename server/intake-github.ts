@@ -1,5 +1,6 @@
-// GitHub issue reads, writes, marker lookup, and GraphQL status sync for New request (server/intake.ts).
+// GitHub issue reads, writes, marker lookup, and GraphQL status sync for New request (used by server/intake-context.ts).
 import { findSimilar, markerOf, type Workflow } from "../shared/contracts.ts";
+import { ignore } from "../shared/ignore.mjs";
 
 export type FiledIssue = { number: number; html_url: string; title: string; state?: string; labels?: { name: string }[]; type?: { name: string } | null };
 export type GhIssue = { number: number; state: string; title: string; body: string | null; html_url: string; labels: { name: string }[]; type?: { name: string } | null };
@@ -33,7 +34,8 @@ export function createIntakeGitHub(deps: IntakeGitHubDeps) {
     if (!out.trim()) return null;
     try {
       return JSON.parse(out) as FiledIssue;
-    } catch {
+    } catch (e) {
+      ignore("output that is not the issue JSON counts as no issue", e);
       return null;
     }
   };

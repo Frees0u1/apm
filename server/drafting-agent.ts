@@ -1,5 +1,5 @@
 // Which agent drafts a New request: suggested over every provider of the host (never the profile), the light model with
-// low thinking. The listing of providers and models and the pure helpers live here; intake.ts holds the rest of the Paseo calls.
+// low thinking. The listing of providers and models and the pure helpers live here; intake-agent.ts holds the rest of the Paseo calls.
 import type { PaseoApi } from "@getpaseo/client";
 import { ignore } from "../shared/ignore.mjs";
 
@@ -56,7 +56,8 @@ async function modeOf(api: Api, provider: string): Promise<string | null> {
     const tier = (t: string) => modes.find((m) => m.colorTier === t)?.id;
     // Without colorTier, Claude's and OpenCode's `plan` is their planning mode.
     return tier(PLANNING) ?? tier(SAFE) ?? modes.find((m) => !m.colorTier && m.id === "plan")?.id ?? null;
-  } catch {
+  } catch (e) {
+    ignore("a provider that cannot list modes has no safe mode", e);
     return null;
   }
 }
@@ -82,7 +83,8 @@ export async function providers(api: Api, chosen?: string) {
 export async function models(api: Api, provider: string) {
   try {
     return ((await api.providers.listModels(provider)).models ?? []).filter((m) => m.isSelectable !== false);
-  } catch {
+  } catch (e) {
+    ignore("a provider that cannot list models offers none", e);
     return [];
   }
 }
