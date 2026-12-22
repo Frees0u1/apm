@@ -213,7 +213,7 @@ try {
         await page.waitForTimeout(800);
         await page.getByText(view === "apm-config" ? LABEL.apm : LABEL.stats, { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
         await page.waitForTimeout(400);
-        const opener = view === "apm-config" ? page.getByLabel(/^Profile .*\. Open (Settings|the APM configuration)$/) : page.getByRole("button", { name: "Choose checkout", exact: true });
+        const opener = view === "apm-config" ? page.getByLabel(/^Profile .*\. Open (Settings|the APM configuration)$/) : page.getByRole("button", { name: /^(Change|Choose) checkout$/ });
         if (await opener.count()) await opener.first().click({ timeout: 3000 });
         else {
           await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});

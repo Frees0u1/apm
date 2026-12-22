@@ -1,5 +1,5 @@
 // Pure part of the focus return (useFocusReturn.ts): which element gets focus when a sub-page closes. No React, so node tests cover every branch.
-export type Focusable = { focus(): void; isConnected?: boolean; getAttribute?(name: string): string | null };
+export type Focusable = { focus(): void; isConnected?: boolean; tagName?: string; getAttribute?(name: string): string | null };
 export type Opener = { el: Focusable; label: string | null };
 export type FocusDoc = { activeElement: Focusable | null; querySelector(selector: string): Focusable | null };
 
@@ -20,4 +20,11 @@ export function resolveOpener(o: Opener | null, doc: FocusDoc | undefined, escap
   if (!o) return null;
   if (o.el.isConnected !== false) return o.el;
   return o.label && doc ? doc.querySelector(`[aria-label="${escape(o.label)}"]`) : null;
+}
+
+// When the focused element was unmounted, the page body holds focus. Then the control with this accessible name takes it; focus that is still on a control stays.
+export function refocusIfLost(label: string, doc: FocusDoc | undefined, escape: (s: string) => string): Focusable | null {
+  const active = doc?.activeElement;
+  if (!doc || (active && active.tagName !== "BODY")) return null;
+  return doc.querySelector(`[aria-label="${escape(label)}"]`);
 }

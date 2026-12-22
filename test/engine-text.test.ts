@@ -1,7 +1,7 @@
 // The words and choices of the engine panel and the engine-control sheet (client/engine-text.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { menuChoices, pauseIntro, plural, providerMeta, rateLimitText, resumeArgs, type AllPause, type Health, type StoppedRun } from "../client/engine-text.ts";
+import { foldedRows, menuChoices, pauseIntro, plural, providerMeta, rateLimitText, resumeArgs, type AllPause, type Health, type StoppedRun } from "../client/engine-text.ts";
 import type { ProviderBlock } from "../shared/contracts.ts";
 
 const NOW = Date.parse("2026-12-19T10:00:00Z");
@@ -12,6 +12,15 @@ test("plural adds an s except for one", () => {
   assert.equal(plural(1, "run"), "1 run");
   assert.equal(plural(0, "run"), "0 runs");
   assert.equal(plural(3, "run"), "3 runs");
+});
+
+test("compact folds host, GitHub, profile and provider; a rate-limited GitHub row stays out; wide folds nothing", () => {
+  const all = { host: true, github: true, profile: true, provider: true };
+  assert.deepEqual(foldedRows(true, all, false), ["host", "github", "profile", "provider"]);
+  assert.deepEqual(foldedRows(true, all, true), ["host", "profile", "provider"]);
+  assert.deepEqual(foldedRows(false, all, false), []);
+  assert.deepEqual(foldedRows(true, { host: false, github: false, profile: false, provider: false }, false), []);
+  assert.deepEqual(foldedRows(true, { host: false, github: true, profile: false, provider: false }, true), []);
 });
 
 test("the GitHub text is empty without a limit, a backoff wins over the quota", () => {
