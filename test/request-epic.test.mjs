@@ -1,0 +1,277 @@
+// `apm-flow request check|file` with an epic draft: validation, filing, resume and read-back, over a fake gh.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { markerOf, validateEpicDraft } from "../shared/intake.mjs";
+import { checkRequest, fileRequest, formatCheck, formatFile } from "../workflow/lib/request.mjs";
+import { fileChildren, filedChildren } from "../workflow/lib/children.mjs";
+
+const CONFIG = {
+  issueTypes: ["Bug", "Feature", "Task"],
+  intake: { state: "Triage", language: "en", guidance: "" },
+  dependsPattern: "Depends on #(\\d+)",
+  labels: [
+    { name: "Triage", group: "state" },
+    { name: "Backlog", group: "state" },
+    { name: "Priority:P1", group: "priority" },
+    { name: "Priority:P2", group: "priority" },
+    { name: "Size:S", group: "size" },
+    { name: "Size:M", group: "size" },
+    { name: "Size:L", group: "size" },
+    { name: "Epic", group: "mode" },
+    { name: "Area:Kit", group: "area" },
+  ],
+};
+const DRAFT = {
+  title: "Epic: tracker",
+  body: "Why.",
+  type: "Feature",
+  labels: ["Priority:P2", "Area:Kit"],
+  items: [
+    { key: "a", title: "First", body: "Do a.", size: "S" },
+    { key: "b", title: "Second", body: "Do b.", size: "Size:L", type: "Task", dependsOn: ["a", 7] },
+  ],
+};
+const ID = "ep-1";
+
+// A fake gh over an in-memory repository. `crash(call)` returns true once to make that write throw AFTER it took effect.
+function fakeRepo({ crash = () => false, dropRelations = false } = {}) {
+  const issues = [];
+  const calls = [];
+  const parents = new Map();
+  const store = (p) => {
+    const n = 100 + issues.length;
+    issues.push({ number: n, id: 9000 + n, html_url: `https://github.com/acme/app/issues/${n}`, title: p.title, body: p.body, labels: p.labels, type: p.type ?? null });
+    return issues.at(-1);
+  };
+  const byNum = (n) => issues.find((i) => i.number === Number(n));
+  let crashed = false;
+  const gh = (args, input) => {
+    const a = args.join(" ");
+    calls.push({ a, input });
+    const after = () => {
+      if (!crashed && crash(a)) {
+        crashed = true;
+        throw new Error("gh api failed (exit unknown): timeout");
+      }
+    };
+    if (a.startsWith("api user")) return "maintainer";
+    if (args[1] === "graphql") {
+      const i = byNum(args.find((x) => x.startsWith("number=")).slice(7));
+      return JSON.stringify({ data: { repository: { issue: { number: i.number, url: i.html_url, title: i.title, state: "OPEN", body: i.body, issueType: i.type ? { name: i.type } : null, labels: { nodes: i.labels.map((name) => ({ name })) }, milestone: null, parent: parents.has(i.number) ? { number: parents.get(i.number) } : null, projectItems: { nodes: [] } } } } });
+    }
+    if (args[0] === "api" && String(args[1]).includes("/issues?")) return JSON.stringify([issues.map((i) => ({ ...i, labels: i.labels.map((name) => ({ name })) }))]);
+    if (args[0] === "api" && args[1] === "-X" && args[2] === "POST" && args[3] === "repos/acme/app/issues") {
+      const f = (k) => args.flatMap((x, j) => (x === "-f" && args[j + 1].startsWith(`${k}=`) ? [args[j + 1].slice(k.length + 1)] : []));
+      const i = input !== undefined ? store(JSON.parse(input)) : store({ title: f("title")[0], body: f("body")[0], labels: f("labels[]") });
+      after();
+      return JSON.stringify({ number: i.number, id: i.id, html_url: i.html_url });
+    }
+    const sub = /^api -X POST repos\/acme\/app\/issues\/(\d+)\/sub_issues -F sub_issue_id=(\d+)$/.exec(a);
+    if (sub) {
+      if (dropRelations) throw new Error("HTTP 403: no sub-issues");
+      parents.set(issues.find((i) => i.id === Number(sub[2])).number, Number(sub[1]));
+      return "{}";
+    }
+    if (/\/dependencies\/blocked_by /.test(a)) return "{}";
+    const patch = /^api -X PATCH repos\/acme\/app\/issues\/(\d+) -f (type|body)=([\s\S]*)$/.exec(a);
+    if (patch) {
+      if (patch[2] === "body") after(); // a body patch that stops did not reach GitHub
+      byNum(patch[1])[patch[2]] = patch[3];
+      return "{}";
+    }
+    const get = /^api repos\/acme\/app\/issues\/(\d+)$/.exec(a);
+    if (get) return JSON.stringify({ id: byNum(get[1])?.id ?? 9000 + Number(get[1]) });
+    throw new Error(`unexpected gh call: ${a}`);
+  };
+  return { gh, issues, calls, creates: () => calls.filter((c) => c.a.startsWith("api -X POST repos/acme/app/issues ") || c.a === "api -X POST repos/acme/app/issues --input -").length };
+}
+const run = (repo, draft = DRAFT, extra = {}) => fileRequest(draft, { gh: repo.gh, config: CONFIG, repo: "acme/app", requestId: ID, ...extra });
+
+describe("request check: epic drafts", () => {
+  it("accepts a valid epic draft with the largest size and normalizes items", () => {
+    const r = checkRequest(DRAFT, CONFIG);
+    assert.equal(r.ok, true, r.errors?.join("; "));
+    assert.deepEqual(r.normalized.items.map((i) => [i.key, i.type, i.size, i.dependsOn]), [["a", "Feature", "Size:S", []], ["b", "Task", "Size:L", ["a", 7]]]);
+    assert.match(formatCheck(r), /epic with 2 items: a, b/);
+  });
+
+  const bad = (name, mutate, pattern, config = CONFIG) =>
+    it(`refuses ${name}`, () => {
+      const draft = structuredClone(DRAFT);
+      mutate(draft);
+      const r = validateEpicDraft(draft, config);
+      assert.equal(r.ok, false);
+      assert.ok(r.errors.some((e) => pattern.test(e)), r.errors.join("; "));
+    });
+  bad("a duplicate key", (d) => { d.items[1].key = "a"; d.items[1].dependsOn = []; }, /duplicate key "a"/);
+  bad("an invalid key", (d) => { d.items[0].key = "a b"; }, /key must use letters/);
+  bad("a dependsOn on a later key", (d) => { d.items[0].dependsOn = ["b"]; }, /dependsOn "b"/);
+  bad("a dependsOn on an unknown key", (d) => { d.items[0].dependsOn = ["zz"]; }, /dependsOn "zz"/);
+  bad("an unknown size", (d) => { d.items[0].size = "XL"; }, /unknown size "XL"/);
+  bad("an unknown type", (d) => { d.items[0].type = "Epic"; }, /unknown native type "Epic"/);
+  bad("a catalog without the Epic label", () => {}, /Epic label is not in the label catalog/, { ...CONFIG, labels: CONFIG.labels.filter((l) => l.name !== "Epic") });
+  bad("an empty item list", (d) => { d.items = []; }, /items must be a non-empty list/);
+
+  for (const [name, mutate] of [
+    ["epic: true", (it) => { it.epic = true; }],
+    ["the Epic label", (it) => { it.labels = ["Epic"]; }],
+    ["nested items", (it) => { it.items = [{ key: "x", title: "X", body: "" }]; }],
+  ]) {
+    it(`refuses an item with ${name} in check and in file, and creates nothing`, () => {
+      const draft = structuredClone(DRAFT);
+      mutate(draft.items[0]);
+      const c = checkRequest(draft, CONFIG);
+      assert.equal(c.ok, false);
+      assert.ok(c.errors.some((e) => /epics do not nest/.test(e)));
+      const repo = fakeRepo();
+      const r = run(repo, draft);
+      assert.equal(r.ok, false);
+      assert.equal(r.stage, "validate");
+      assert.equal(repo.calls.length, 0);
+    });
+  }
+});
+
+describe("request file: epic drafts", () => {
+  it("files the epic, then each item with every line and relation, and reads all back ok", () => {
+    const repo = fakeRepo();
+    const r = run(repo);
+    assert.equal(r.ok, true, formatFile(r));
+    const [epic, a, b] = repo.issues;
+    assert.deepEqual(epic.labels, ["Triage", "Priority:P2", "Area:Kit", "Epic"]);
+    assert.equal(epic.type, "Feature");
+    assert.equal(markerOf(epic.body), ID, "the request marker stays on the last line");
+    assert.deepEqual(filedChildren(epic.body), { a: 101, b: 102 });
+    assert.match(epic.body, /## Children\n\n- \[ \] #101 First <!-- apm:child a -->\n- \[ \] #102 Second <!-- apm:child b -->\n\n<!-- apm:request ep-1 -->$/);
+    assert.deepEqual(a.labels, ["Triage", "Size:S", "Priority:P2", "Area:Kit"]);
+    assert.deepEqual(b.labels, ["Triage", "Size:L", "Priority:P2", "Area:Kit"]);
+    assert.match(a.body, /^Do a\.\n\nPart of #100\.\n\n<!-- apm:request ep-1-a -->$/);
+    assert.match(b.body, /Part of #100\.\n\nDepends on #101\n\nDepends on #7\n\n<!-- apm:request ep-1-b -->$/);
+    assert.equal(markerOf(b.body), "ep-1-b");
+    assert.equal(a.type, "Feature");
+    assert.equal(b.type, "Task");
+    const text = repo.calls.map((c) => c.a);
+    assert.ok(text.includes("api -X POST repos/acme/app/issues/100/sub_issues -F sub_issue_id=9101"));
+    assert.ok(text.includes("api -X POST repos/acme/app/issues/102/dependencies/blocked_by -F issue_id=9101"));
+    assert.equal(r.items.length, 2);
+    assert.ok(r.items.every((i) => i.created && i.ok));
+  });
+
+  it("fills the repository only in the API path, never in an item body", () => {
+    const repo = fakeRepo();
+    const draft = structuredClone(DRAFT);
+    draft.items[0].body = "Path form: repos/{owner}/{repo}/issues";
+    const r = run(repo, draft);
+    assert.equal(r.ok, true, formatFile(r));
+    assert.match(repo.issues[1].body, /^Path form: repos\/\{owner\}\/\{repo\}\/issues/);
+  });
+
+  it("a rerun after a full run files nothing twice and writes nothing", () => {
+    const repo = fakeRepo();
+    run(repo);
+    const before = repo.calls.length;
+    const again = run(repo);
+    assert.equal(again.ok, true, formatFile(again));
+    assert.equal(again.created, false);
+    assert.equal(repo.issues.length, 3);
+    assert.equal(repo.calls.slice(before).some((c) => /-X (POST|PATCH)/.test(c.a)), false);
+  });
+
+  it("a stop before an item is created: the rerun files the missing items only", () => {
+    // The epic create reaches GitHub, then the first item create throws before it is stored.
+    const repo = fakeRepo({ crash: (a) => a.includes("title=First") });
+    const first = run(repo);
+    assert.equal(first.ok, false);
+    assert.equal(first.uncertain, true);
+    assert.match(first.retry, /--request-id ep-1/);
+    // The crash hook fires after the write, so the first item exists without a checklist line.
+    const again = run(repo);
+    assert.equal(again.ok, true, formatFile(again));
+    assert.equal(repo.issues.length, 3);
+    assert.deepEqual(filedChildren(repo.issues[0].body), { a: 101, b: 102 });
+  });
+
+  it("a stop between an item create and the epic body patch: the rerun finds the item by its marker", () => {
+    const repo = fakeRepo({ crash: (a) => a.startsWith("api -X PATCH repos/acme/app/issues/100 -f body=") });
+    const first = run(repo);
+    assert.equal(first.ok, false);
+    assert.equal(repo.issues.length, 2, "the first item exists, the checklist does not list it");
+    assert.deepEqual(filedChildren(repo.issues[0].body), {});
+    const again = run(repo);
+    assert.equal(again.ok, true, formatFile(again));
+    assert.equal(repo.issues.length, 3, "no second copy of the first item");
+    assert.deepEqual(filedChildren(repo.issues[0].body), { a: 101, b: 102 });
+    assert.equal(markerOf(repo.issues[0].body), ID);
+  });
+
+  it("the read-back reports an epic and an item difference with recovery commands, and is not ok", () => {
+    const repo = fakeRepo({ dropRelations: true });
+    const r = run(repo);
+    assert.equal(r.ok, false);
+    // Item a is not a sub-issue of the epic: a parent difference with a command.
+    const a = r.items.find((i) => i.key === "a");
+    assert.deepEqual(a.differences.map((d) => d.field), ["parent"]);
+    assert.match(a.recovery[0], /^gh api -X POST repos\/acme\/app\/issues\/100\/sub_issues -F sub_issue_id=\$\(gh api repos\/acme\/app\/issues\/101 --jq \.id\)$/);
+    assert.match(formatFile(r), /item a #101: created[\s\S]*- parent: requested #100, observed none[\s\S]*recover: gh api -X POST/);
+    // The epic lost its Epic label and an item its size label: label differences with add commands.
+    repo.issues[0].labels = repo.issues[0].labels.filter((l) => l !== "Epic");
+    repo.issues[2].labels = repo.issues[2].labels.filter((l) => l !== "Size:L");
+    repo.issues[2].type = null;
+    const again = run(repo);
+    assert.equal(again.ok, false);
+    assert.deepEqual(again.epic.differences.map((d) => d.field), ["label"]);
+    assert.equal(again.epic.recovery[0], "gh api -X POST repos/acme/app/issues/100/labels -f 'labels[]=Epic'");
+    const b = again.items.find((i) => i.key === "b");
+    assert.deepEqual(b.differences.map((d) => d.field), ["type", "parent", "label"]);
+    assert.ok(b.recovery.includes("gh api -X PATCH repos/acme/app/issues/102 -f type=Task"));
+    assert.ok(b.recovery.includes("gh api -X POST repos/acme/app/issues/102/labels -f 'labels[]=Size:L'"));
+  });
+});
+
+describe("children: the trailer and existing options", () => {
+  const calls = [];
+  const g = {
+    json: (...a) => {
+      calls.push(a.join(" "));
+      return a.includes("POST") ? { number: 50 + calls.length, id: 1 } : { id: 2 };
+    },
+    gh: (...a) => {
+      calls.push(a.join(" "));
+      return "";
+    },
+  };
+  it("keeps the trailer last and reuses an existing issue instead of creating one", () => {
+    const patches = [];
+    const gg = { ...g, gh: (...a) => { if (a.includes("PATCH") && a.some((x) => String(x).startsWith("body="))) patches.push(a.at(-1)); } };
+    const out = fileChildren(gg, CONFIG, { labels: ["Priority:P1"], body: "Intro\n\n<!-- apm:request x -->" }, 9, [{ key: "k", title: "K", body: "b", dependsOn: [] }], "Triage", { trailer: "<!-- apm:request x -->", existing: () => 77 });
+    assert.deepEqual(out.map((o) => o.issue), [77]);
+    assert.equal(patches.length, 1);
+    assert.equal(patches[0], "body=Intro\n\n## Children\n\n- [ ] #77 K <!-- apm:child k -->\n\n<!-- apm:request x -->");
+  });
+
+  it("without the options a child body and the parent body are as before", () => {
+    const made = [];
+    const gg = { json: (...a) => { made.push(a); return { number: 5, id: 1 }; }, gh: () => "" };
+    fileChildren(gg, CONFIG, { labels: ["Priority:P1"], body: "Parent" }, 9, [{ key: "k", title: "K", body: "b", dependsOn: [] }], "Ready");
+    assert.ok(made[0].includes("body=b\n\nPart of #9."));
+  });
+});
+
+describe("the epic example of the apm-request skill", () => {
+  const text = fs.readFileSync(new URL("../skills/apm-request/references/examples.md", import.meta.url), "utf8");
+  const section = text.split(/^## Case: /m).find((s) => s.startsWith("epic"));
+  const draft = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(section)[1]);
+  const fixture = JSON.parse(fs.readFileSync(new URL("./fixtures/request-examples/cases.json", import.meta.url), "utf8"));
+
+  it("files the epic and both items, reads them back with no difference, and a rerun files nothing", () => {
+    const repo = fakeRepo();
+    const r = fileRequest(draft, { gh: repo.gh, config: fixture.config, repo: "acme/app", requestId: "example-epic" });
+    assert.equal(r.ok, fixture.cases.epic.file.ok, formatFile(r));
+    assert.equal(repo.issues.length, 3);
+    assert.deepEqual(repo.issues[1].labels, ["Triage", "Size:M", "Priority:P2", "Area:Board"]);
+    assert.match(repo.issues[2].body, /Depends on #101/);
+    assert.equal(fileRequest(draft, { gh: repo.gh, config: fixture.config, repo: "acme/app", requestId: "example-epic" }).ok, true);
+    assert.equal(repo.issues.length, 3);
+  });
+});

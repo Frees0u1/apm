@@ -196,6 +196,71 @@ export function validateIntakeDraft(draft, config) {
   };
 }
 
+// An epic draft is an intake draft plus `items: [{ key, title, body, type?, size?, dependsOn? }]`. The epic gets the
+// Epic label (the same name as EPIC_LABEL in workflow/lib/protocol.mjs); each item is filed under it and inherits its
+// priority and area. Items do not nest: an item may not be an epic. `dependsOn` lists the keys of earlier items and
+// issue numbers. The default size list is the one in workflow/lib/plan.mjs.
+export const EPIC_ITEM_LABEL = "Epic";
+const ITEM_KEY = /^[A-Za-z0-9-]+$/;
+export function validateEpicDraft(draft, config) {
+  const head = validateIntakeDraft(draft, config);
+  const errors = [...head.errors];
+  const catalog = Array.isArray(config?.labels) ? config.labels : [];
+  const issueTypes = Array.isArray(config?.issueTypes) ? config.issueTypes : [];
+  const sizes = catalog.filter((l) => l.group === "size").map((l) => l.name);
+  const sizeNames = sizes.length ? sizes : ["Size:S", "Size:M", "Size:L"];
+  if (!catalog.some((l) => l.name.toLowerCase() === EPIC_ITEM_LABEL.toLowerCase())) errors.push(`the ${EPIC_ITEM_LABEL} label is not in the label catalog`);
+  if (draft?.epic === true || (Array.isArray(draft?.labels) && draft.labels.some((l) => String(l).toLowerCase() === EPIC_ITEM_LABEL.toLowerCase()))) {
+    errors.push(`the ${EPIC_ITEM_LABEL} label is set by the command: remove it from the draft`);
+  }
+  const raw = draft?.items;
+  const items = [];
+  if (!Array.isArray(raw) || raw.length === 0) {
+    errors.push("items must be a non-empty list");
+  } else {
+    const seen = [];
+    raw.forEach((it, i) => {
+      const at = `item ${i + 1}`;
+      if (!it || typeof it !== "object" || Array.isArray(it)) return void errors.push(`${at}: must be an object`);
+      const key = typeof it.key === "string" ? it.key : "";
+      if (!ITEM_KEY.test(key)) errors.push(`${at}: key must use letters, digits and hyphens only`);
+      else if (seen.includes(key)) errors.push(`${at}: duplicate key "${key}"`);
+      const name = key ? `${at} (${key})` : at;
+      if (it.epic === true || it.items !== undefined || (Array.isArray(it.labels) && it.labels.some((l) => String(l).toLowerCase() === EPIC_ITEM_LABEL.toLowerCase()))) {
+        errors.push(`${name}: an item cannot be an epic; epics do not nest`);
+      } else if (it.labels !== undefined) {
+        errors.push(`${name}: items take no labels; they inherit the priority and area of the epic`);
+      }
+      const title = typeof it.title === "string" ? stripMarkers(it.title).trim() : "";
+      if (!title) errors.push(`${name}: title is required`);
+      else if (title.length > 256) errors.push(`${name}: title must be at most 256 characters`);
+      const body = typeof it.body === "string" ? stripMarkers(it.body).trim() : "";
+      let type = head.normalized.type;
+      if (it.type != null && String(it.type).trim() !== "") {
+        const matched = issueTypes.find((t) => t.toLowerCase() === String(it.type).trim().toLowerCase());
+        if (!issueTypes.length) errors.push(`${name}: native type "${it.type}" is not allowed when issueTypes is empty`);
+        else if (!matched) errors.push(`${name}: unknown native type "${it.type}" (allowed: ${issueTypes.join(", ")})`);
+        else type = matched;
+      }
+      let size = null;
+      if (it.size != null && String(it.size).trim() !== "") {
+        const want = String(it.size).trim().toLowerCase();
+        size = sizeNames.find((s) => s.toLowerCase() === want || s.split(":").pop().toLowerCase() === want) ?? null;
+        if (!size) errors.push(`${name}: unknown size "${it.size}" (allowed: ${sizeNames.join(", ")})`);
+      }
+      const dependsOn = [];
+      for (const d of it.dependsOn === undefined ? [] : Array.isArray(it.dependsOn) ? it.dependsOn : [null]) {
+        if (typeof d === "number" && Number.isInteger(d) && d > 0) dependsOn.push(d);
+        else if (typeof d === "string" && seen.includes(d)) dependsOn.push(d);
+        else errors.push(`${name}: dependsOn "${d}" is not the key of an earlier item or an issue number`);
+      }
+      if (key) seen.push(key);
+      items.push({ key, title, body, type, size, dependsOn });
+    });
+  }
+  return { ok: errors.length === 0, errors, normalized: { ...head.normalized, items } };
+}
+
 // Compare requested intake metadata against observed GitHub issue metadata.
 // Strictly preserves observed values (null / empty when absent on GitHub; never substitutes requested values).
 export function verifyIntakeIssue(requested, observed, config) {

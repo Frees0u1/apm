@@ -3,7 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { INTAKE_STATES, REQUEST_ID, appendRequestMarker, markerOf, validateIntakeDraft, verifyIntakeIssue } from "../../shared/intake.mjs";
+import { EPIC_ITEM_LABEL, INTAKE_STATES, REQUEST_ID, appendRequestMarker, markerOf, requestMarker, validateEpicDraft, validateIntakeDraft, verifyIntakeIssue } from "../../shared/intake.mjs";
+import { fileChildren, filedChildren } from "./children.mjs";
 import { EXAMPLE_PATH, loadConfig, parseConfig } from "./config.mjs";
 
 const DEFAULT_DEPENDS_PATTERN = "Depends on #(\\d+)";
@@ -72,8 +73,11 @@ export function fetchObservedIssue(number, { gh, config, repo }) {
   };
 }
 
+// An epic draft has `items` (shared/intake.mjs validateEpicDraft).
+const isEpicDraft = (draft) => draft?.items !== undefined;
+
 export function checkRequest(draft, config) {
-  return validateIntakeDraft(draft, config);
+  return isEpicDraft(draft) ? validateEpicDraft(draft, config) : validateIntakeDraft(draft, config);
 }
 
 export function verifyRequest(number, requested, { gh, config, repo }) {
@@ -82,14 +86,14 @@ export function verifyRequest(number, requested, { gh, config, repo }) {
   return {
     number: observed.number,
     url: observed.url,
+    labels: observed.labels,
     ...result,
   };
 }
 
-// Find an issue this tool filed earlier: the last line of its body carries the request marker. Reads every
-// issue (open and closed, pull requests excluded). Scoped to the creator when the login is known, else to
-// `since` when given.
-export function findFiledByMarker(requestId, { gh, repo, since }) {
+// The issues this tool may have filed earlier (open and closed, pull requests excluded). Scoped to the creator when
+// the login is known, else to `since` when given.
+export function listFiledIssues({ gh, repo, since }) {
   let login = "";
   try {
     login = String(gh(["api", "user", "--jq", ".login"]) || "").trim();
@@ -99,8 +103,12 @@ export function findFiledByMarker(requestId, { gh, repo, since }) {
   const scope = login ? `&creator=${encodeURIComponent(login)}` : since ? `&since=${encodeURIComponent(since)}` : "";
   const raw = gh(["api", `repos/${repo}/issues?state=all&per_page=100${scope}`, "--paginate", "--slurp"]);
   const pages = typeof raw === "string" ? JSON.parse(raw || "[]") : raw;
-  const issues = (pages || []).flat().filter((i) => !i.pull_request);
-  const hit = issues.find((i) => markerOf(i.body) === requestId);
+  return (pages || []).flat().filter((i) => !i.pull_request);
+}
+
+// Find an issue this tool filed earlier: the last line of its body carries the request marker.
+export function findFiledByMarker(requestId, { gh, repo, since }) {
+  const hit = listFiledIssues({ gh, repo, since }).find((i) => markerOf(i.body) === requestId);
   return hit ? { number: hit.number, url: hit.html_url ?? null } : null;
 }
 
@@ -124,7 +132,11 @@ export function recoveryActionsFor(differences, { repo, number, requested }) {
     if (d.field === "type") actions.push(`gh api -X PATCH repos/${repo}/issues/${number} -f ${shq(`type=${requested.type}`)}`);
     else if (d.field === "state") actions.push(...swapLabel(repo, number, d.observed, requested.state));
     else if (d.field === "priority" && d.requested) actions.push(...swapLabel(repo, number, d.observed, d.requested));
-    else actions.push(`check ${d.field} of issue #${number} by hand`);
+    else if (d.field === "label") actions.push(`gh api -X POST repos/${repo}/issues/${number}/labels -f ${shq(`labels[]=${d.requested}`)}`);
+    else if (d.field === "parent") actions.push(`gh api -X POST repos/${repo}/issues/${d.requested}/sub_issues -F sub_issue_id=$(gh api repos/${repo}/issues/${number} --jq .id)`);
+    else if (d.field === "dependencies") {
+      for (const dep of d.requested.filter((x) => !d.observed.includes(x))) actions.push(`add the line 'Depends on #${dep}' to the body of issue #${number} by hand`);
+    } else actions.push(`check ${d.field} of issue #${number} by hand`);
   }
   return actions;
 }
@@ -139,7 +151,115 @@ const isDefiniteRefusal = (status) => status !== null && status >= 400 && status
 
 // File an intake issue once. Validates first, then looks for the marker (a retry after an uncertain create),
 // creates only when no issue has it, and reads the issue back. Never reports a requested value as observed.
+// One create call. Returns { made } or { failure }, the failure being the result the caller returns.
+function createIssue(payload, { gh, repo, id }) {
+  let raw;
+  try {
+    raw = gh(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-"], JSON.stringify(payload));
+  } catch (e) {
+    if (/publication refused/.test(e.message)) return { failure: { ok: false, stage: "privacy", errors: [e.message] } };
+    if (isDefiniteRefusal(httpStatusOf(e.message))) return { failure: { ok: false, stage: "create", uncertain: false, requestId: id, errors: [`GitHub refused the create: ${e.message}`] } };
+    return {
+      failure: {
+        ok: false,
+        stage: "create",
+        uncertain: true,
+        requestId: id,
+        errors: [`create may or may not have reached GitHub: ${e.message}`],
+        retry: `run the same command again with --request-id ${id}; it finds the issue by its marker and does not create a second one`,
+      },
+    };
+  }
+  const made = typeof raw === "string" ? JSON.parse(raw || "{}") : raw;
+  if (!Number.isInteger(made?.number)) {
+    return { failure: { ok: false, stage: "create", uncertain: true, requestId: id, errors: ["create gave no issue number"], retry: `run the same command again with --request-id ${id}` } };
+  }
+  return { made };
+}
+
+// An issue found by its marker may have moved on (the engine set Ready). Its state is no longer the intake state,
+// and that is no difference to repair: report it as found and never suggest moving it back.
+function readBackIssue(number, requested, { gh, config, repo, created, wantLabel }) {
+  let verify;
+  try {
+    verify = verifyRequest(number, requested, { gh, config, repo });
+  } catch (e) {
+    const retry = ["apm-flow request verify", number, ...(requested.type ? ["--type", shq(requested.type)] : []), "--state", shq(requested.state), ...(requested.priority ? ["--priority", shq(requested.priority)] : [])].join(" ");
+    return { number, ok: false, errors: [`readback failed: ${e.message}`], retry };
+  }
+  const moved = !created && verify.observed.state && !INTAKE_STATES.some((s) => s.toLowerCase() === verify.observed.state.toLowerCase());
+  const differences = moved ? verify.differences.filter((d) => d.field !== "state") : [...verify.differences];
+  if (wantLabel && !verify.labels.some((l) => l.toLowerCase() === wantLabel.toLowerCase())) {
+    differences.push({ field: "label", requested: wantLabel, observed: null, message: `label: requested "${wantLabel}", observed none` });
+  }
+  const recovery = recoveryActionsFor(differences, { repo, number, requested });
+  return { number, url: verify.url, ok: differences.length === 0, observed: verify.observed, differences, recovery, ...(moved ? { note: `the issue is already in state ${verify.observed.state}; the state was left as it is` } : {}) };
+}
+
+// File an epic and its items once. The epic carries the request marker on its last line and each item carries
+// `<id>-<key>`, so a rerun with the same id finds what an earlier run filed and files the rest.
+function fileEpic(draft, { gh, config, repo, requestId, since }) {
+  const checked = validateEpicDraft(draft, config);
+  if (!checked.ok) return { ok: false, stage: "validate", errors: checked.errors };
+  const id = requestId || randomUUID();
+  if (!REQUEST_ID.test(id)) return { ok: false, stage: "validate", errors: [`invalid request id "${id}" (letters, digits and hyphens only)`] };
+  const n = checked.normalized;
+  const issues = listFiledIssues({ gh, repo, since });
+  const hit = issues.find((i) => markerOf(i.body) === id);
+  let epic;
+  let created = false;
+  if (hit) {
+    epic = { number: hit.number, url: hit.html_url ?? null, body: hit.body ?? "", labels: (hit.labels ?? []).map((l) => l.name ?? l) };
+  } else {
+    const payload = { title: n.title, body: appendRequestMarker(n.body, id), labels: [...n.createLabels, EPIC_ITEM_LABEL], ...(n.type ? { type: n.type } : {}) };
+    const r = createIssue(payload, { gh, repo, id });
+    if (r.failure) return r.failure;
+    epic = { number: r.made.number, url: r.made.html_url ?? null, body: payload.body, labels: payload.labels };
+    created = true;
+  }
+  // The shape fileChildren reads: json(...args) and gh(...args) over the string runner, with the repository filled in.
+  const fill = (args) => args.map((a) => (String(a).startsWith("repos/{owner}/{repo}") ? `repos/${repo}${String(a).slice("repos/{owner}/{repo}".length)}` : a));
+  const g = { gh: (...args) => gh(fill(args)), json: (...args) => JSON.parse(gh(fill(args)) || "null") };
+  let filed;
+  try {
+    filed = fileChildren(g, config, { labels: epic.labels, body: epic.body }, epic.number, n.items, n.state, {
+      trailer: requestMarker(id),
+      existing: (key) => issues.find((i) => markerOf(i.body) === `${id}-${key}`)?.number ?? null,
+      itemTrailer: (key) => requestMarker(`${id}-${key}`),
+    });
+  } catch (e) {
+    return {
+      ok: false,
+      stage: "create",
+      uncertain: true,
+      requestId: id,
+      number: epic.number,
+      url: epic.url,
+      created,
+      errors: [`filing the items stopped: ${e.message}`],
+      retry: `run the same command again with --request-id ${id}; it finds the epic and the items filed so far by their markers and files only the rest`,
+    };
+  }
+  const nums = { ...filedChildren(epic.body), ...Object.fromEntries(filed.map((f) => [f.key, f.issue])) };
+  const priorityNames = (config.labels ?? []).filter((l) => l.group === "priority").map((l) => l.name);
+  const priority = n.labels.find((l) => priorityNames.includes(l));
+  const epicRead = readBackIssue(epic.number, { type: n.type, state: n.state, ...(priority ? { priority } : {}) }, { gh, config, repo, created, wantLabel: EPIC_ITEM_LABEL });
+  const items = n.items.map((it) => {
+    const now = filed.find((f) => f.key === it.key);
+    const deps = it.dependsOn.map((d) => (typeof d === "number" ? d : nums[d]));
+    const requested = { type: it.type, state: n.state, ...(priority ? { priority } : {}), parent: epic.number, dependencies: deps };
+    const r = readBackIssue(nums[it.key], requested, { gh, config, repo, created: Boolean(now), wantLabel: it.size });
+    // Native relations are best effort at create time: report a blocked-by relation that failed (the parent check covers the sub-issue).
+    const relations = (now?.relationErrors ?? []).filter((m) => !m.startsWith("sub-issue"));
+    const diffs = [...(r.differences ?? []), ...relations.map((m) => ({ field: "relation", requested: m, observed: null, message: `relation: ${m}` }))];
+    return { key: it.key, ...r, created: Boolean(now), ...(r.differences ? { differences: diffs, ok: diffs.length === 0, recovery: recoveryActionsFor(diffs, { repo, number: nums[it.key], requested }) } : {}) };
+  });
+  const ok = [epicRead, ...items].every((r) => r.ok);
+  return { ok, stage: "readback", requestId: id, created, recovered: !created, number: epic.number, url: epic.url, epic: { created, ...epicRead }, items };
+}
+
 export function fileRequest(draft, { gh, config, repo, requestId, since }) {
+  if (isEpicDraft(draft)) return fileEpic(draft, { gh, config, repo, requestId, since });
   const checked = validateIntakeDraft(draft, config);
   if (!checked.ok) return { ok: false, stage: "validate", errors: checked.errors };
   const id = requestId || randomUUID();
@@ -151,26 +271,9 @@ export function fileRequest(draft, { gh, config, repo, requestId, since }) {
   let created = false;
   if (!found) {
     const payload = { title: n.title, body, labels: n.createLabels, ...(n.type ? { type: n.type } : {}) };
-    let raw;
-    try {
-      raw = gh(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-"], JSON.stringify(payload));
-    } catch (e) {
-      if (/publication refused/.test(e.message)) return { ok: false, stage: "privacy", errors: [e.message] };
-      if (isDefiniteRefusal(httpStatusOf(e.message))) return { ok: false, stage: "create", uncertain: false, requestId: id, errors: [`GitHub refused the create: ${e.message}`] };
-      return {
-        ok: false,
-        stage: "create",
-        uncertain: true,
-        requestId: id,
-        errors: [`create may or may not have reached GitHub: ${e.message}`],
-        retry: `run the same command again with --request-id ${id}; it finds the issue by its marker and does not create a second one`,
-      };
-    }
-    const made = typeof raw === "string" ? JSON.parse(raw || "{}") : raw;
-    if (!Number.isInteger(made?.number)) {
-      return { ok: false, stage: "create", uncertain: true, requestId: id, errors: ["create gave no issue number"], retry: `run the same command again with --request-id ${id}` };
-    }
-    found = { number: made.number, url: made.html_url ?? null };
+    const r = createIssue(payload, { gh, repo, id });
+    if (r.failure) return r.failure;
+    found = { number: r.made.number, url: r.made.html_url ?? null };
     created = true;
   }
   const base = { requestId: id, created, recovered: !created, number: found.number, url: found.url };
@@ -191,8 +294,23 @@ export function fileRequest(draft, { gh, config, repo, requestId, since }) {
   return { ...base, ok: differences.length === 0, stage: "readback", observed: verify.observed, differences, recovery, ...(moved ? { note: `the issue is already in state ${verify.observed.state}; the state was left as it is` } : {}) };
 }
 
+// The lines for one filed issue of an epic request.
+function formatIssueBlock(label, r) {
+  const lines = [`${label} #${r.number}: ${r.created ? "created" : "found by marker"}${r.url ? ` ${r.url}` : ""}`];
+  for (const e of r.errors ?? []) lines.push(`error: ${e}`);
+  if (r.observed) lines.push(`observed: type=${r.observed.type ?? "none"} state=${r.observed.state ?? "none"} priority=${r.observed.priority ?? "none"}`);
+  if (r.note) lines.push(`note: ${r.note}`);
+  for (const d of r.differences ?? []) lines.push(`- ${d.message}`);
+  for (const a of r.recovery ?? []) lines.push(`recover: ${a}`);
+  if (r.retry) lines.push(`retry: ${r.retry}`);
+  return lines;
+}
+
 export function formatFile(result) {
   if (result.stage === "validate" || result.stage === "privacy") return result.errors.map((e) => `error: ${e}`).join("\n");
+  if (result.epic) {
+    return [`request id ${result.requestId}: ${result.ok ? "ok" : "differences found"}`, ...formatIssueBlock("epic", result.epic), ...result.items.flatMap((i) => formatIssueBlock(`item ${i.key}`, i))].join("\n");
+  }
   const lines = [];
   if (result.number) lines.push(`#${result.number}: ${result.created ? "created" : "found by marker"} (request id ${result.requestId})${result.url ? ` ${result.url}` : ""}`);
   else lines.push(`request id ${result.requestId}`);
@@ -211,6 +329,7 @@ export function formatCheck(result) {
     const parts = [`state: ${n.state}`];
     if (n.type) parts.push(`type: ${n.type}`);
     if (n.labels.length) parts.push(`labels: ${n.labels.join(", ")}`);
+    if (n.items) parts.push(`epic with ${n.items.length} item${n.items.length === 1 ? "" : "s"}: ${n.items.map((i) => i.key).join(", ")}`);
     return `ok (${parts.join("; ")})`;
   }
   return result.errors.map((e) => `error: ${e}`).join("\n");

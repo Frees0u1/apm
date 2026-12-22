@@ -124,11 +124,13 @@ Setup
   labels sync [--prune] [--dry-run]         make GitHub labels match the config
   labels check [--json]                     labels and every issue against the rules
   request check [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--json]
-                                            validate an intake draft against the repository config; exits 1 on errors
+                                            validate an intake draft against the repository config; exits 1 on errors.
+                                            A draft with "items" (key, title, body, type?, size?, dependsOn) is an epic draft
   request file [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--request-id <id>] [--since <ISO>] [--json]
                                             maintainer only: validate, create the intake issue once (a retry with the
                                             same --request-id finds it by its marker), read it back; exits 1 on any
-                                            error or difference and prints the recovery actions
+                                            error or difference and prints the recovery actions. An epic draft files the
+                                            epic and each item, and reads each back
   request verify <n> [--file <path|->] [--type <t>] [--state <s>] [--priority <p>] [--parent <n>] [--milestone <m>] [--project <p>]... [--depends-on <n>]... [--json]
                                             read issue #<n> back from GitHub and report differences between requested
                                             and observed metadata; exits 1 on any difference
