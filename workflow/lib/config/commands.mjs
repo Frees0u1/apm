@@ -239,12 +239,17 @@ export function profileDropProvider(store, provider, name, { by } = {}) {
   if (Array.isArray(cfg.review?.providers) && cfg.review.providers.some((t) => !keep(t))) next["review.providers"] = cfg.review.providers.filter(keep);
   if (typeof d.provider === "string" && !keep(d.provider)) {
     const remaining = (next["dispatch.providers"] ?? d.providers ?? []).filter((t) => typeof t === "string");
+    if (!remaining.length && !(Array.isArray(d.providers) && d.providers.length))
+      throw new Error(`dispatch.provider is ${drop} and profile ${target} has no dispatch.providers; not dropped (set dispatch.provider to another provider first: apm-flow profile set ${target} dispatch.provider <provider>)`);
     if (!remaining.length) throw new Error(`${drop} is the only provider left in profile ${target}; not dropped (add another with apm-flow profile set ${target} dispatch.providers '[<provider>]' first)`);
     next["dispatch.provider"] = base(remaining[0]);
   } else if ("dispatch.providers" in next && !next["dispatch.providers"].length) throw new Error(`${drop} is the only provider left in profile ${target}; not dropped`);
   if (!Object.keys(next).length) return { out: `profile ${target}: ${drop} is not used; nothing to do` };
   // The values the profile layer itself holds now (null for a key it does not set), to restore them.
   const own = store.readRef(target).raw;
+  // A key removed from the profile that the profile does not set comes from the repository config: no profile write changes it.
+  const inherited = Object.keys(next).filter((k) => next[k] === null && getIn(own, k) === undefined);
+  if (inherited.length) throw new Error(`${inherited.join(", ")}: set by the repository config, not by profile ${target}, so ${drop} cannot be dropped from a profile; change it in the repository config by PR; not dropped`);
   const restore = Object.fromEntries(Object.keys(next).map((k) => [k, getIn(own, k) ?? null]));
   store.editProfileMany(target, next, { by });
   const lines = Object.entries(next).map(([k, v]) => `profile ${target}: ${k} ${v === null ? "removed" : `= ${show(v)}`}`);

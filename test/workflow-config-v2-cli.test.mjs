@@ -316,3 +316,27 @@ test("cli v2: profile drop-provider removes a provider everywhere in one write, 
   assert.equal(fs.readFileSync(file, "utf8"), solo);
   assert.notEqual(before, solo);
 });
+
+test("cli v2: profile drop-provider refuses a role set by the repository config and a profile without dispatch.providers, and says why", () => {
+  const root = repo("dropprovider2");
+  ok(cli(root, "profile", "new", "p", "--from", "repo:claude-only"));
+  ok(cli(root, "profile", "use", "p"));
+  ok(cli(root, "profile", "edit", "p", "--changes", JSON.stringify({ "dispatch.provider": "claude", "dispatch.providers": ["claude", "codex"] })));
+  const exampleFile = path.join(root, ".github", "apm.example.yml");
+  fs.writeFileSync(exampleFile, fs.readFileSync(exampleFile, "utf8").replace("  roles: {}", "  roles: { reviewer: [codex] }"));
+  const file = path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "dropprovider2", "profiles", "p.yml");
+  const before = fs.readFileSync(file, "utf8");
+  // The reviewer role comes from the repository config: a profile write cannot remove it.
+  const inherited = cli(root, "profile", "drop-provider", "codex");
+  assert.equal(inherited.status, 1);
+  assert.match(inherited.stderr, /dispatch\.roles\.reviewer: set by the repository config[\s\S]*by PR/);
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+  // Without dispatch.providers the replacement for dispatch.provider is not in a list: the refusal says to set it.
+  ok(cli(root, "profile", "edit", "p", "--changes", JSON.stringify({ "dispatch.providers": null })));
+  const solo = fs.readFileSync(file, "utf8");
+  const noList = cli(root, "profile", "drop-provider", "claude");
+  assert.equal(noList.status, 1);
+  assert.match(noList.stderr, /has no dispatch\.providers[\s\S]*set dispatch\.provider to another provider first/);
+  assert.doesNotMatch(noList.stderr, /only provider left/);
+  assert.equal(fs.readFileSync(file, "utf8"), solo);
+});
