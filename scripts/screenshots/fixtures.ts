@@ -71,7 +71,7 @@ function statsFixture() {
   };
 }
 
-// supervisor-stale shows the stale supervisor banner on the APM view (two briefs wait, the oldest 45 minutes).
+// supervisor-stale shows the stale supervisor banner on the APM view (two briefs wait, the oldest 45 minutes); bind-claim shows the Bind this chat banner (autopilot, a fresh claim not yet bound).
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
 // login (the gh login read never answers, the board reads do), login-slow (it answers after LOGIN_DELAY_MS), quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
 // prs-slow (only the PR list answers after LOGIN_DELAY_MS), prs-error (the PR list and the login fail; the local PR preview answers in every scenario),
@@ -382,7 +382,8 @@ const apmEvents = {
     panel: {
       health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
       nonBlocking: { enabled: true, waitMinutes: 15, updatedAt: ago(10 * minute), updatedBy: "maintainer", source: "runtime" },
-      supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", quiet: { until: new Date(Date.now() + 2 * 3600_000).toISOString(), reason: "exhausted" }, ...(scenario === "norights" ? { needsAuthorization: true } : {}) },
+      supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", quiet: { until: new Date(Date.now() + 2 * 3600_000).toISOString(), reason: "exhausted" }, ...(scenario === "norights" ? { needsAuthorization: true } : {}), ...(scenario === "bind-claim" ? { claim: { agentId: "agent-c", bound: false } } : {}) },
+      ...(scenario === "bind-claim" ? { supervisorMode: "autopilot" } : {}),
       preflight: { at: ago(minute), failed: [] }, profile: { name: noProfile ? null : activeProfile, overrides: 0 },
       providers: shownProviders,
       capacity: [{ role: "implementer", active: 1, max: 2 }, { role: "verifier", active: 1, max: 1 }, { role: "reviewer", active: 0, max: 2 }], attention: 1, queue: 0, narrative: { at: ago(4 * minute), by: "supervisor:ab", now: "#98 is being implemented; #101 waits for its verifier", stuck: "nothing is stuck", needs: "nothing", watch: null },

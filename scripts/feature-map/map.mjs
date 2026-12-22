@@ -119,7 +119,7 @@ export const GROUPS = [
   // ── APM ──────────────────────────────────────────────────────
   { view: "Supervisor outbox", file: "SupervisorOutbox.tsx", component: "SupervisorOutbox", controls: [["Outbox button", "{label}"]], sheets: [["Outbox sheet", "Outbox"]] },
   { view: "APM row", file: "panel-kit.tsx", component: "Row", controls: [["Row", "{p.label}"]] },
-  { view: "Engine banners", file: "EngineBanners.tsx", component: "EngineBanners", controls: [["Copy the fix", "Copy the fix"], ["Create new supervisor", "Create a new supervisor with autopilot rights"]] },
+  { view: "Engine banners", file: "EngineBanners.tsx", component: "EngineBanners", controls: [["Copy the fix", "Copy the fix"], ["Create new supervisor", "Create a new supervisor with autopilot rights"], ["Bind this chat", "Give autopilot rights to the chat that claimed the supervisor"]] },
   {
     view: "Engine control", file: "EnginePanel.tsx", component: "EngineActions",
     controls: [["On/off menu", "Engine on/off menu"], ["Tick now", "Tick the engine now"], ["Start supervisor", "Start the supervisor agent"], ["Set up APM", "How to set up APM here"], ["Open supervisor", "Open the supervisor's conversation"]],
