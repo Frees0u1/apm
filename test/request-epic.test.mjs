@@ -13,6 +13,7 @@ const CONFIG = {
   labels: [
     { name: "Triage", group: "state" },
     { name: "Backlog", group: "state" },
+    { name: "Ready", group: "state" },
     { name: "Priority:P1", group: "priority" },
     { name: "Priority:P2", group: "priority" },
     { name: "Size:S", group: "size" },
@@ -35,8 +36,9 @@ const DRAFT = {
 const ID = "ep-1";
 
 // A fake gh over an in-memory repository. `crash(call)` returns true once to make that write throw AFTER it took effect.
-function fakeRepo({ crash = () => false, dropRelations = false } = {}) {
+function fakeRepo({ crash = () => false, dropRelations = false, refuseDuplicate = false } = {}) {
   const issues = [];
+  const relations = new Set();
   const calls = [];
   const parents = new Map();
   const store = (p) => {
@@ -73,7 +75,11 @@ function fakeRepo({ crash = () => false, dropRelations = false } = {}) {
       parents.set(issues.find((i) => i.id === Number(sub[2])).number, Number(sub[1]));
       return "{}";
     }
-    if (/\/dependencies\/blocked_by /.test(a)) return "{}";
+    if (/\/dependencies\/blocked_by /.test(a)) {
+      if (relations.has(a) && refuseDuplicate) throw new Error("HTTP 422: relation already exists");
+      relations.add(a);
+      return "{}";
+    }
     const patch = /^api -X PATCH repos\/acme\/app\/issues\/(\d+) -f (type|body)=([\s\S]*)$/.exec(a);
     if (patch) {
       if (patch[2] === "body") after(); // a body patch that stops did not reach GitHub
@@ -211,6 +217,23 @@ describe("request file: epic drafts", () => {
     assert.equal(repo.issues.length, 3, "no second copy of the first item");
     assert.deepEqual(filedChildren(repo.issues[0].body), { a: 101, b: 102 });
     assert.equal(markerOf(repo.issues[0].body), ID);
+  });
+
+  it("a reused item that has a dependency, was linked and moved to Ready is found, not created, and not a difference", () => {
+    // Item b is created and linked, then the epic body patch that lists it stops. GitHub refuses a duplicate relation.
+    const repo = fakeRepo({ refuseDuplicate: true, crash: (a) => a.startsWith("api -X PATCH repos/acme/app/issues/100 -f body=") && a.includes("#102") });
+    const first = run(repo);
+    assert.equal(first.ok, false);
+    assert.equal(repo.issues.length, 3);
+    repo.issues[2].labels = repo.issues[2].labels.map((l) => (l === "Triage" ? "Ready" : l));
+    const again = run(repo);
+    assert.equal(again.ok, true, formatFile(again));
+    assert.equal(repo.issues.length, 3, "no second copy of item b");
+    const b = again.items.find((i) => i.key === "b");
+    assert.equal(b.created, false);
+    assert.match(b.note, /already in state Ready/);
+    assert.match(formatFile(again), /item b #102: found by marker/);
+    assert.deepEqual(filedChildren(repo.issues[0].body), { a: 101, b: 102 });
   });
 
   it("the read-back reports an epic and an item difference with recovery commands, and is not ok", () => {

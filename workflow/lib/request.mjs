@@ -303,11 +303,14 @@ function fileEpic(draft, { gh, config, repo, requestId, since }) {
     const now = filed.find((f) => f.key === it.key);
     const deps = it.dependsOn.map((d) => (typeof d === "number" ? d : nums[d]));
     const requested = { type: it.type, state: n.state, ...(priority ? { priority } : {}), parent: epic.number, dependencies: deps };
-    const r = readBackIssue(nums[it.key], requested, { gh, config, repo, created: Boolean(now), wantLabel: it.size });
+    // An item an earlier run created (found by its marker) is not created now, and may be past intake.
+    const madeNow = Boolean(now) && !now.reused;
+    const r = readBackIssue(nums[it.key], requested, { gh, config, repo, created: madeNow, wantLabel: it.size });
     // Native relations are best effort at create time: report a blocked-by relation that failed (the parent check covers the sub-issue).
-    const relations = (now?.relationErrors ?? []).filter((m) => !m.startsWith("sub-issue"));
+    // A reused item may have the relation already, and GitHub refuses a duplicate: the Depends on lines carry the check.
+    const relations = now?.reused ? [] : (now?.relationErrors ?? []).filter((m) => !m.startsWith("sub-issue"));
     const diffs = [...(r.differences ?? []), ...relations.map((m) => ({ field: "relation", requested: m, observed: null, message: `relation: ${m}` }))];
-    return { key: it.key, ...r, created: Boolean(now), ...(r.differences ? { differences: diffs, ok: diffs.length === 0, recovery: recoveryActionsFor(diffs, { repo, number: nums[it.key], requested }) } : {}) };
+    return { key: it.key, ...r, created: madeNow, ...(r.differences ? { differences: diffs, ok: diffs.length === 0, recovery: recoveryActionsFor(diffs, { repo, number: nums[it.key], requested }) } : {}) };
   });
   const ok = [epicRead, ...items].every((r) => r.ok);
   return { ok, stage: "readback", requestId: id, created, recovered: !created, number: epic.number, url: epic.url, epic: { created, ...epicRead }, items };

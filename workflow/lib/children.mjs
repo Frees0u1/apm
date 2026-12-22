@@ -11,7 +11,8 @@ export const filedChildren = (body) => Object.fromEntries([...String(body || "")
 
 // Files a split's children in order (each depends only on earlier ones) and keeps the parent's tracker checklist,
 // `- [ ] #<n> <title> <!-- apm:child <key> -->`, up to date after each, so a publish that stops halfway resumes
-// without filing twice. Returns [{ key, issue, state }] for the children filed now.
+// without filing twice. Returns [{ key, issue, state }] for the children filed now; `reused: true` marks a child
+// that `existing` named (an earlier run created it), whose relations may already exist.
 // Options, all off by default:
 //   trailer      a line that stays the last line of the parent body: the checklist goes above it;
 //   existing     (key) => number of an issue already filed for the key (a create that a crash left out of the
@@ -68,7 +69,7 @@ export function fileChildren(g, config, parent, number, children, state, { trail
     if (!/^#{1,6} Children\s*$/m.test(body)) body += "\n\n## Children\n";
     body += `\n- [ ] #${made.number} ${c.title} <!-- apm:child ${c.key} -->`;
     g.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${number}`, "-f", `body=${trailer ? `${body}\n\n${trailer}` : body}`);
-    out.push({ key: c.key, issue: made.number, state, ...(relations.length ? { relationErrors: relations } : {}) });
+    out.push({ key: c.key, issue: made.number, state, ...(prior ? { reused: true } : {}), ...(relations.length ? { relationErrors: relations } : {}) });
   }
   return out;
 }
