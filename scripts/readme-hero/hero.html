@@ -1,0 +1,68 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    font-family: -apple-system, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+    color: #fff;
+    background:
+      radial-gradient(900px 520px at 88% 8%, rgba(105,165,255,.38), transparent 60%),
+      radial-gradient(700px 500px at 0% 100%, rgba(49,89,199,.45), transparent 60%),
+      linear-gradient(135deg, #0B1427 0%, #0F1F6B 58%, #1d3fa8 100%);
+    position: relative;
+  }
+  .grid {
+    position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(167,199,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(167,199,255,.07) 1px, transparent 1px);
+    background-size: 40px 40px;
+    mask-image: radial-gradient(800px 520px at 30% 50%, #000 30%, transparent 80%);
+  }
+  .left { position: absolute; left: 72px; top: 0; bottom: 0; width: 520px; display: flex; flex-direction: column; justify-content: center; }
+  .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 30px; }
+  .brand svg { height: 34px; width: auto; }
+  .brand .name { font-size: 26px; font-weight: 700; letter-spacing: .5px; }
+  .brand .tag { font-size: 13px; color: #A7C7FF; border: 1px solid rgba(167,199,255,.35); padding: 3px 9px; border-radius: 999px; margin-left: 4px; }
+  h1 { font-size: 43px; line-height: 1.16; font-weight: 750; letter-spacing: -.5px; }
+  h1 em { font-style: normal; background: linear-gradient(90deg, #69A5FF, #C2D8FF); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .zh h1 { font-size: 44px; line-height: 1.28; letter-spacing: 0; }
+  .sub { margin-top: 18px; font-size: 18px; line-height: 1.55; color: rgba(225,235,255,.82); max-width: 470px; }
+  .flow { margin-top: 28px; display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+  .flow span { font-size: 13px; font-weight: 600; padding: 6px 11px; border-radius: 8px; background: rgba(255,255,255,.08); border: 1px solid rgba(167,199,255,.22); color: #E4EDFF; white-space: nowrap; }
+  .flow i { width: 10px; height: 1px; background: rgba(167,199,255,.6); display: inline-block; }
+  .flow span.last { background: rgba(130,80,223,.35); border-color: rgba(180,150,255,.5); }
+  .foot { margin-top: 26px; font-size: 13px; color: rgba(167,199,255,.85); letter-spacing: .2px; }
+  .foot b { color: #fff; font-weight: 600; }
+
+  .win { position: absolute; border-radius: 12px; overflow: hidden; background: #0d1117;
+         box-shadow: 0 30px 80px rgba(3,8,30,.65), 0 0 0 1px rgba(167,199,255,.22); }
+  .win .bar { height: 26px; display: flex; align-items: center; gap: 7px; padding: 0 12px; background: #161b26; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .win .bar i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .win .bar i:nth-child(1) { background: #ff5f57; } .win .bar i:nth-child(2) { background: #febc2e; } .win .bar i:nth-child(3) { background: #28c840; }
+  .win .bar em { font-style: normal; font-size: 11px; color: rgba(255,255,255,.45); margin-left: 10px; }
+  .win img { display: block; width: 100%; }
+  .back { left: 640px; top: 70px; width: 720px; transform: perspective(1600px) rotateY(-9deg) rotateX(2deg); transform-origin: left center; }
+  .front { left: 600px; top: 330px; width: 430px; transform: perspective(1600px) rotateY(-6deg); background: #fff; }
+  .front .bar { background: #f3f4f6; border-bottom: 1px solid #e5e7eb; }
+  .front .bar em { color: #6b7280; }
+  .front .crop { height: 270px; overflow: hidden; }
+</style>
+</head>
+<body class="LANG">
+  <div class="grid"></div>
+  <div class="left">
+    <div class="brand">
+      <svg viewBox="0 0 352 152"><g transform="translate(16 16)"><g fill="#FFFFFF"><path d="M0 120 L47 62 Q66 37 85 62 L108 94 L93 120 Z"/><path d="M227 120 L212 94 L235 62 Q254 37 273 62 L320 120 Z"/><path d="M58 120 L125 23 Q160 -22 195 23 L262 120 H225 Q207 120 197 105 L169 64 Q160 51 151 64 L123 105 Q113 120 95 120 Z"/></g></g></svg>
+      <span class="name">APM</span><span class="tag">TAG</span>
+    </div>
+    <h1>H1</h1>
+    <p class="sub">SUB</p>
+    <div class="flow">FLOW</div>
+    <p class="foot">FOOT</p>
+  </div>
+  <div class="win back"><div class="bar"><i></i><i></i><i></i><em>Agents</em></div><img src="../../docs/assets/board-agents-live.png"></div>
+  <div class="win front"><div class="bar"><i></i><i></i><i></i><em>For you</em></div><div class="crop"><img src="../../docs/assets/board-reviews-light.png"></div></div>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # The workflow in detail
 
-[README.md](../README.md#how-a-change-ships) shows how APM coordinates delivery as a technical program manager. This guide covers the handoffs, checks, merge gates, and recovery rules that keep work moving. The full protocol is in [workflow/spec/states.md](../workflow/spec/states.md).
+[README.md](../README.md#from-issue-to-merged-code) shows how APM coordinates delivery as a technical program manager. This guide covers the handoffs, checks, merge gates, and recovery rules that keep work moving. The full protocol is in [workflow/spec/states.md](../workflow/spec/states.md).
 
 ## Planning and splitting
 
