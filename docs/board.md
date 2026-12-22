@@ -232,7 +232,7 @@ The **Full screen** button, at the right end of the title row, hides the Board t
 
 The tab reads `apm.line.at` for now and `apm.line.events` for Last day. It reads both again each time the server sends `apm.line.changed` for the repository. It does not read on the 10 s engine status push. In replay, a drag of the scrubber waits 150 ms for a newer time. Times that you drag to in that window cause one read, for the newest time. Play, Next and a range pick read at once. The tab reads nothing while another tab is shown. A robot that leaves a crate fades out, and a robot that arrives rises onto it. With reduce motion, only the fade stays.
 
-On a phone the station column is narrow. Each plate shows a lamp, a short name and the slots. Press the head of the column (**STN**) to show the full plates, and press it again to shorten them. The lanes share the rest of the width, so at least three lanes show in full and the line has no sideways scroll for them. The rows and the lane head are shorter than on wide screens.
+On a phone the station column is narrow. Each plate shows a lamp, a short name and the slots. Press the head of the column (**STN**, with a chevron) to show the full plates, and press it again to shorten them. Press the head of a lane to open the task brief of its crate. The crate, the robots, the booth robots and the head of the station column each have a press target at least 44 px tall. The lanes share the rest of the width, so at least three lanes show in full and the line has no sideways scroll for them. The rows and the lane head are shorter than on wide screens.
 
 Each station has a plate with one word, for example **Running**, **Quota wait** or **Awaiting approval**, and its slots (`2 of 3`). The control booth above the line shows the engine state in the words of the Engine panel header, for example **Paused (quota)**. The booth then gives the tick age, the holds and whether live updates are on. For a quota pause, it also gives the provider usage and the time that the engine resumes. The tab builds both from the same engine feeds as the **APM** tab. The history gives the words only until the first engine status arrives.
 
@@ -282,7 +282,7 @@ The Stats view shows the checkout in use on one line. A screen reader also hears
 
 ### Docs
 
-The **Docs** tab, last in the tab bar, lets you read the repository's Markdown files in the board. It lists the `.md` files that Git tracks in the checkout, grouped by folder: the repository root, then `docs/`, then `workflow/spec/`, then each other folder. On a wide screen the list sits beside the file. The first file opens at once. On a phone the list fills the screen. Press a file to read it, and press **Files** to return to the list. The list keeps its scroll position, and each file opens at its top.
+The **Docs** tab, last in the tab bar, lets you read the repository's Markdown files in the board. It lists the `.md` files that Git tracks in the checkout, grouped by folder: the repository root, then `docs/`, then `workflow/spec/`, then each other folder. On a wide screen the list sits beside the file. The first file opens at once. On a phone the list fills the screen. Press a file to read it, and press **Files** to return to the list. **Files** sits in a fixed bar above the file, so it stays on the screen while you scroll. The list keeps its scroll position, and each file opens at its top.
 
 The Docs tab keeps the open file when you switch to another tab and back. A switch to another repository clears it. A file that Git no longer tracks does not open again.
 

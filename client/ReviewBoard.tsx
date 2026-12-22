@@ -312,7 +312,7 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void
 // Approve posts the repository's approve comment instead. Hooks stay out here, in the component that renders the Sheet.
 function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose(): void }) {
   const selfApprove = pr.selfApprove ?? "";
-  const { c, multi, reduceMotion } = useUi();
+  const { c, compact, multi, reduceMotion } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
   const summarize = useRpc(prSummary);
@@ -435,35 +435,43 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
           </Text>
         </Animated.View>
       ) : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: space[2] }}>
-        {boxOpen ? (
-          <>
-            <Btn kind="quiet" label="Cancel" a11y="Cancel revise" onPress={() => { setWriting(false); setText(""); }} />
-            <Btn kind="primary" label="Send" a11y={`Send changes requested on PR #${pr.number}`} disabled={!text.trim()}
-              onPress={() => { setWriting(false); mut.mutate({ kind: "revise", headSha: sha, body: text.trim() }); }} />
-          </>
-        ) : null}
-        {boxOpen ? null : pending || confirming ? null : (
-          <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending || handBack.checking}
-            label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
-            a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
-            onPress={() => pr.manual ? handBack.begin({ repo: pr.repo, number: pr.number, kind: "pr" }) : manualMut.mutate(true)} />
+      {/* Two groups: Take over / Open on GitHub, then the decision (Revise, Approve last; or Cancel and the confirm).
+          The decision group never wraps. On compact the other group gets its own line above it. */}
+      <View style={{ flexDirection: compact ? "column" : "row", justifyContent: "flex-end", alignItems: compact ? "stretch" : "center", gap: space[2] }}>
+        {boxOpen || pending || confirming ? null : (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: compact ? "flex-start" : "flex-end", alignItems: "center", gap: space[2] }}>
+            <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending || handBack.checking}
+              label={manualMut.isPending ? "Saving…" : pr.manual ? "Hand back to APM" : "Take over manually"}
+              a11y={pr.manual ? `Hand PR #${pr.number} back to APM` : `Take over PR #${pr.number} manually`}
+              onPress={() => pr.manual ? handBack.begin({ repo: pr.repo, number: pr.number, kind: "pr" }) : manualMut.mutate(true)} />
+            <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />
+          </View>
         )}
-        {boxOpen ? null : pending ? null : confirming ? <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />
-          : <Btn kind="secondary" icon="ExternalLink" label="Open on GitHub" a11y={`Open PR #${pr.number} on GitHub`} onPress={() => open(pr.url)} />}
-        {canAct && !pending && !confirming && !writing && !own ? (
-          <Btn kind="secondary" icon="MessageSquare" label="Revise" a11y={`Request changes on PR #${pr.number}`}
-            onPress={() => { clearActErrors(qc, actKey); setWriting(true); }} />
-        ) : null}
-        {canAct && !boxOpen ? (
-          <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending}
-            a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-            label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…", revise: "Sending…" }[last!.variables!.kind]
-              : confirming ? (confirm.warning ? confirm.confirmLabel
-                : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
-                : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
-              : verb}
-            onPress={() => { if (confirmSha !== null) { mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); onClose(); } else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
+        {boxOpen || confirming || canAct ? (
+        <View style={{ flexDirection: "row", flexWrap: "nowrap", justifyContent: "flex-end", alignItems: "center", gap: space[2], flexShrink: 1, minWidth: 0 }}>
+          {boxOpen ? (
+            <>
+              <Btn kind="quiet" label="Cancel" a11y="Cancel revise" onPress={() => { setWriting(false); setText(""); }} />
+              <Btn kind="primary" label="Send" a11y={`Send changes requested on PR #${pr.number}`} disabled={!text.trim()}
+                onPress={() => { setWriting(false); mut.mutate({ kind: "revise", headSha: sha, body: text.trim() }); }} />
+            </>
+          ) : null}
+          {boxOpen || pending || !confirming ? null : <Btn kind="quiet" label="Cancel" a11y={design ? "Cancel accepting" : "Cancel approval"} onPress={() => setConfirmSha(null)} />}
+          {canAct && !pending && !confirming && !writing && !own ? (
+            <Btn kind="secondary" icon="MessageSquare" label="Revise" a11y={`Request changes on PR #${pr.number}`}
+              onPress={() => { clearActErrors(qc, actKey); setWriting(true); }} />
+          ) : null}
+          {canAct && !boxOpen ? (
+            <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending} shrink
+              a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
+              label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…", revise: "Sending…" }[last!.variables!.kind]
+                : confirming ? (confirm.warning ? confirm.confirmLabel
+                  : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
+                  : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
+                : verb}
+              onPress={() => { if (confirmSha !== null) { mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); onClose(); } else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
+          ) : null}
+        </View>
         ) : null}
       </View>
     </>
@@ -509,8 +517,11 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
 
 type SummaryData = { stats: string; checks: string[]; files: string[]; verdict: string | null; body: string };
 
+const DESCRIPTION_MAX = 240;
+
 function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: ReactNode }) {
   const { c } = useUi();
+  const [fullHeight, setFullHeight] = useState(0);
   const mono = { fontFamily: MONO, fontSize: type.meta.fontSize } as const;
   return (
     <>
@@ -525,13 +536,17 @@ function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: Rea
           {data.checks.length > 6 ? <MoreLink n={data.checks.length - 6} url={`${pr.url}/checks`} /> : null}
         </Section>
       ) : null}
-      <Section title="Changes" trailing={<Text style={{ ...mono, color: c.foregroundMuted }}>{data.stats}</Text>}>
+      <Section title="Changes">
         {data.files.slice(0, 8).map((f) => <Text key={f} selectable style={{ ...mono, color: c.foreground }}>{f}</Text>)}
         {data.files.length > 8 ? <MoreLink n={data.files.length - 8} url={`${pr.url}/files`} /> : null}
       </Section>
       {data.body.trim() ? (
         <Section title="Description">
-          <View style={{ maxHeight: 240, overflow: "hidden" }}><Markdown>{data.body}</Markdown></View>
+          {/* The inner View is not clamped, so its layout height is the full text: taller than the clip means cut off. */}
+          <View style={{ maxHeight: DESCRIPTION_MAX, overflow: "hidden" }}>
+            <View onLayout={(e) => setFullHeight(e.nativeEvent.layout.height)}><Markdown>{data.body}</Markdown></View>
+          </View>
+          {fullHeight > DESCRIPTION_MAX ? <MoreLink label="Read the full description on GitHub" url={pr.url} /> : null}
         </Section>
       ) : null}
       {agents}
@@ -539,13 +554,12 @@ function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: Rea
   );
 }
 
-function Section({ title, trailing, children }: { title: string; trailing?: ReactNode; children: ReactNode }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   const { c } = useUi();
   return (
     <View style={{ gap: space[1] }}>
       <View style={{ flexDirection: "row", alignItems: "baseline", gap: space[1] + optical }}>
         <Text accessibilityRole="header" style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>
-        {trailing}
       </View>
       {children}
     </View>
