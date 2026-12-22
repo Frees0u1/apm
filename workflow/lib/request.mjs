@@ -1,6 +1,7 @@
 // Read-only CLI support for `apm-flow request check` and `apm-flow request verify <n>`.
 // Uses shared/intake.mjs for validation and discrepancy comparison; injectable gh and config for fixture tests.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { EPIC_ITEM_LABEL, INTAKE_STATES, REQUEST_ID, appendRequestMarker, markerOf, requestMarker, validateEpicDraft, validateIntakeDraft, verifyIntakeIssue } from "../../shared/intake.mjs";
@@ -8,6 +9,48 @@ import { fileChildren, filedChildren } from "./children.mjs";
 import { EXAMPLE_PATH, loadConfig, parseConfig } from "./config.mjs";
 
 const DEFAULT_DEPENDS_PATTERN = "Depends on #(\\d+)";
+const SLUG_RE = /^[\w.-]+\/[\w.-]+$/;
+
+// owner/repo of the kit: APM_FEEDBACK_REPO (forks, tests), else package.json `repository`.
+export function kitRepo(pkg, env = process.env) {
+  if (env.APM_FEEDBACK_REPO) {
+    if (!SLUG_RE.test(env.APM_FEEDBACK_REPO)) throw new Error(`APM_FEEDBACK_REPO must be owner/repo, got "${env.APM_FEEDBACK_REPO}"`);
+    return env.APM_FEEDBACK_REPO;
+  }
+  const url = typeof pkg.repository === "string" ? pkg.repository : pkg.repository?.url || "";
+  const m = /^(?:github:)?([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(url) || /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url);
+  if (!m) throw new Error("The kit's repository is unknown: set `repository` in its package.json, or APM_FEEDBACK_REPO=owner/repo.");
+  return m[1];
+}
+
+// Versions only: never the repository, paths or user names of the machine it runs on.
+export function environment(version) {
+  return [`apm-flow ${version}`, `Node ${process.version}`, `${os.type()} ${os.release()} ${os.arch()}`];
+}
+
+export function readPackage(root) {
+  return JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+}
+
+// The body with an Environment section (the lines from environment()) in front of any request marker.
+export function withEnvironment(body, lines) {
+  const section = `### Environment\n\n${lines.map((l) => `- ${l}`).join("\n")}`;
+  return [String(body ?? "").trim(), section].filter(Boolean).join("\n\n");
+}
+
+// The kit repository's own shared config, read through gh: its labels and issue types decide the check, not the
+// local repository's. Throws before any write when the file cannot be read or parsed.
+export function loadUpstreamConfig(gh, repo, root) {
+  let text;
+  try {
+    text = gh(["api", `repos/${repo}/contents/${EXAMPLE_PATH}`, "-H", "Accept: application/vnd.github.raw"]);
+  } catch (e) {
+    throw new Error(`cannot read ${EXAMPLE_PATH} of ${repo}: ${e.message}`);
+  }
+  const { config, errors } = parseConfig(String(text));
+  if (!config || errors.length) throw new Error(`invalid ${EXAMPLE_PATH} of ${repo}: ${errors.join("; ") || "no config"}`);
+  return { ...config, root };
+}
 
 // Extract unique dependency issue numbers from an issue body using config.dependsPattern.
 export function extractDependencies(body, dependsPattern = DEFAULT_DEPENDS_PATTERN) {
@@ -151,11 +194,23 @@ const isDefiniteRefusal = (status) => status !== null && status >= 400 && status
 
 // File an intake issue once. Validates first, then looks for the marker (a retry after an uncertain create),
 // creates only when no issue has it, and reads the issue back. Never reports a requested value as observed.
-// One create call. Returns { made } or { failure }, the failure being the result the caller returns.
+// One create call. Returns { made, typeRefused } or { failure }, the failure being the result the caller returns.
 function createIssue(payload, { gh, repo, id }) {
+  const create = (p) => gh(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-"], JSON.stringify(p));
   let raw;
+  let typeRefused = "";
   try {
-    raw = gh(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-"], JSON.stringify(payload));
+    try {
+      raw = create(payload);
+    } catch (e) {
+      // A repository without this issue type (or a filer who may not set it) refuses the type with HTTP 422. A
+      // definite refusal wrote nothing, so one more create without the type is safe. Any other failure is not retried.
+      if (!payload.type || httpStatusOf(e.message) !== 422) throw e;
+      const untyped = { ...payload };
+      delete untyped.type;
+      typeRefused = payload.type;
+      raw = create(untyped);
+    }
   } catch (e) {
     if (/publication refused/.test(e.message)) return { failure: { ok: false, stage: "privacy", errors: [e.message] } };
     if (isDefiniteRefusal(httpStatusOf(e.message))) return { failure: { ok: false, stage: "create", uncertain: false, requestId: id, errors: [`GitHub refused the create: ${e.message}`] } };
@@ -174,7 +229,7 @@ function createIssue(payload, { gh, repo, id }) {
   if (!Number.isInteger(made?.number)) {
     return { failure: { ok: false, stage: "create", uncertain: true, requestId: id, errors: ["create gave no issue number"], retry: `run the same command again with --request-id ${id}` } };
   }
-  return { made };
+  return { made, typeRefused };
 }
 
 // An issue found by its marker may have moved on (the engine set Ready). Its state is no longer the intake state,
@@ -258,8 +313,14 @@ function fileEpic(draft, { gh, config, repo, requestId, since }) {
   return { ok, stage: "readback", requestId: id, created, recovered: !created, number: epic.number, url: epic.url, epic: { created, ...epicRead }, items };
 }
 
-export function fileRequest(draft, { gh, config, repo, requestId, since }) {
-  if (isEpicDraft(draft)) return fileEpic(draft, { gh, config, repo, requestId, since });
+// With `upstream`, the issue goes to a repository the filer may not triage (the kit's): GitHub drops labels and the
+// type of a filer without push access, and that filer cannot repair them. Readback differences are then notes, and
+// the command succeeds once the issue exists.
+export function fileRequest(draft, { gh, config, repo, requestId, since, upstream = false }) {
+  if (isEpicDraft(draft)) {
+    if (upstream) return { ok: false, stage: "validate", errors: ["an epic draft cannot be filed with --upstream"] };
+    return fileEpic(draft, { gh, config, repo, requestId, since });
+  }
   const checked = validateIntakeDraft(draft, config);
   if (!checked.ok) return { ok: false, stage: "validate", errors: checked.errors };
   const id = requestId || randomUUID();
@@ -269,10 +330,12 @@ export function fileRequest(draft, { gh, config, repo, requestId, since }) {
   const body = appendRequestMarker(n.body, id);
   let found = findFiledByMarker(id, { gh, repo, since });
   let created = false;
+  let typeRefused = "";
   if (!found) {
     const payload = { title: n.title, body, labels: n.createLabels, ...(n.type ? { type: n.type } : {}) };
     const r = createIssue(payload, { gh, repo, id });
     if (r.failure) return r.failure;
+    typeRefused = r.typeRefused;
     found = { number: r.made.number, url: r.made.html_url ?? null };
     created = true;
   }
@@ -283,15 +346,22 @@ export function fileRequest(draft, { gh, config, repo, requestId, since }) {
   try {
     verify = verifyRequest(found.number, { ...requested, ...(priority ? { priority } : {}) }, { gh, config, repo });
   } catch (e) {
+    if (upstream) return { ...base, ok: true, stage: "readback", upstream: true, differences: [], recovery: [], note: `readback failed: ${e.message}` };
     const retry = ["apm-flow request verify", found.number, ...(n.type ? ["--type", shq(n.type)] : []), "--state", shq(n.state), ...(priority ? ["--priority", shq(priority)] : [])].join(" ");
     return { ...base, ok: false, stage: "readback", errors: [`readback failed: ${e.message}`], retry };
   }
+  // GitHub refused the type (HTTP 422) and the create went on without it. A PATCH of the type would meet the same
+  // refusal, so no recovery command is printed for it: the type has to be added to the repository first.
+  const refusedNote = typeRefused ? `GitHub refused type ${typeRefused} (HTTP 422); the issue was filed without it. Add the type to the repository or organization, then set it by hand` : "";
+  if (upstream) return { ...base, ok: true, stage: "readback", upstream: true, observed: verify.observed, differences: verify.differences, recovery: [], ...(refusedNote ? { note: refusedNote } : {}) };
   // An issue found by its marker may have moved on (the engine set Ready). Its state is no longer the intake
   // state, and that is no difference to repair: report it as found and never suggest moving it back.
   const moved = !created && verify.observed.state && !INTAKE_STATES.some((s) => s.toLowerCase() === verify.observed.state.toLowerCase());
   const differences = moved ? verify.differences.filter((d) => d.field !== "state") : verify.differences;
-  const recovery = recoveryActionsFor(differences, { repo, number: found.number, requested });
-  return { ...base, ok: differences.length === 0, stage: "readback", observed: verify.observed, differences, recovery, ...(moved ? { note: `the issue is already in state ${verify.observed.state}; the state was left as it is` } : {}) };
+  const recovery = recoveryActionsFor(typeRefused ? differences.filter((d) => d.field !== "type") : differences, { repo, number: found.number, requested });
+  const movedNote = moved ? `the issue is already in state ${verify.observed.state}; the state was left as it is` : "";
+  const note = [movedNote, refusedNote].filter(Boolean).join("; ");
+  return { ...base, ok: differences.length === 0, stage: "readback", observed: verify.observed, differences, recovery, ...(note ? { note } : {}) };
 }
 
 // The lines for one filed issue of an epic request.
@@ -317,7 +387,7 @@ export function formatFile(result) {
   for (const e of result.errors ?? []) lines.push(`error: ${e}`);
   if (result.observed) lines.push(`observed: type=${result.observed.type ?? "none"} state=${result.observed.state ?? "none"} priority=${result.observed.priority ?? "none"}`);
   if (result.note) lines.push(`note: ${result.note}`);
-  for (const d of result.differences ?? []) lines.push(`- ${d.message}`);
+  for (const d of result.differences ?? []) lines.push(result.upstream ? `note: ${d.message} (the kit's maintainer triages it)` : `- ${d.message}`);
   for (const a of result.recovery ?? []) lines.push(`recover: ${a}`);
   if (result.retry) lines.push(`retry: ${result.retry}`);
   return lines.join("\n");
@@ -357,8 +427,30 @@ export function loadRequestConfig(root) {
   }
 }
 
-export function runRequestCli({ sub, root, flag, option, options, positional, fail, makeGh, repoSlug, log }) {
-  const config = loadRequestConfig(root);
+// `kit` is { packageRoot, version } of the installed CLI. `rootFor(upstream)` gives the directory gh runs in: the
+// repository root, or (with --upstream, which needs no local repository) the current directory outside one.
+export function runRequestCli({ sub, rootFor, kit, flag, option, options, positional, fail, makeGh, repoSlug, log }) {
+  const upstream = flag("--upstream");
+  if (upstream && sub === "verify") fail("apm-flow request verify: --upstream applies to 'request check' and 'request file' only");
+  let root;
+  let config;
+  let repo;
+  const runner = () => {
+    const g = makeGh(root);
+    return (args, input) => (input === undefined ? g.gh(...args) : g.ghInput(args, input));
+  };
+  try {
+    root = rootFor(upstream);
+    if (upstream) {
+      repo = kitRepo(readPackage(kit.packageRoot));
+      config = loadUpstreamConfig(runner(), repo, root);
+    } else {
+      config = loadRequestConfig(root);
+      repo = sub === "check" ? undefined : repoSlug(config.root);
+    }
+  } catch (e) {
+    fail(`apm-flow request ${sub}: ${e.message}`);
+  }
   const jsonOut = flag("--json");
   const filePath = option("--file", "");
   const readJsonFile = (p) => {
@@ -372,11 +464,8 @@ export function runRequestCli({ sub, root, flag, option, options, positional, fa
       fail(`apm-flow request ${sub}: cannot read --file ${p}: ${e.message}`);
     }
   };
-  // The gh runner for verify and file: (args, input?) => string.
-  const runner = () => {
-    const g = makeGh(config.root);
-    return (args, input) => (input === undefined ? g.gh(...args) : g.ghInput(args, input));
-  };
+  // The environment lines of --upstream: versions only, left out with --no-env.
+  const withEnv = (draft) => (upstream && !flag("--no-env") ? { ...draft, body: withEnvironment(draft.body, environment(kit.version)) } : draft);
   if (sub === "file") {
     const base = readJsonFile(filePath);
     const title = option("--title", undefined);
@@ -394,7 +483,7 @@ export function runRequestCli({ sub, root, flag, option, options, positional, fa
     };
     let result;
     try {
-      result = fileRequest(draft, { gh: runner(), config, repo: repoSlug(config.root), requestId: option("--request-id", "") || undefined, since: option("--since", "") || undefined });
+      result = fileRequest(withEnv(draft), { gh: runner(), config, repo, upstream, requestId: option("--request-id", "") || undefined, since: option("--since", "") || undefined });
     } catch (e) {
       fail(`apm-flow request file: ${e.message}`);
     }
@@ -417,7 +506,7 @@ export function runRequestCli({ sub, root, flag, option, options, positional, fa
       ...(state !== undefined ? { state } : {}),
       ...(cliLabels.length ? { labels: [...(Array.isArray(base.labels) ? base.labels : []), ...cliLabels] } : {}),
     };
-    const result = checkRequest(draft, config);
+    const result = checkRequest(withEnv(draft), config);
     log(jsonOut ? JSON.stringify(result, null, 2) : formatCheck(result));
     process.exitCode = result.ok ? 0 : 1;
     return;
@@ -448,7 +537,7 @@ export function runRequestCli({ sub, root, flag, option, options, positional, fa
     };
     let result;
     try {
-      result = verifyRequest(n, requested, { gh: runner(), config, repo: repoSlug(config.root) });
+      result = verifyRequest(n, requested, { gh: runner(), config, repo });
     } catch (e) {
       fail(`apm-flow request verify: ${e.message}`);
     }

@@ -52,6 +52,7 @@ export const FLAGS = {
   supervisor: { "--force": false, "--id": true },
   "supervisor say": { "--now": true, "--stuck": true, "--needs": true },
   "supervisor watch": { "--json": false }, "supervisor dead-letters": { "--json": false }, "supervisor ack": { "--reason": true },
+  "supervisor defect": { "--title": true }, "supervisor summary": { "--json": false, "--since": true },
   "supervisor mode": { "--by": true, "--json": false, "--authorize": false, "--bind-claim": false },
   "supervisor approve": { "--head": true, "--reason": true },
   "supervisor allow": { "--role": true, "--for": true, "--reason": true }, "supervisor answer": { "--reason": true },
@@ -101,7 +102,7 @@ export const FLAGS = {
   "quota set": { "--enabled": true, "--pause": true, "--backlog": true, "--provider": true, "--json": false },
   corrections: { "--body-file": true, "--base": true },
   artifacts: { "--body-file": true, "--base": true, "--design": false },
-  "request check": { "--file": true, "--title": true, "--body": true, "--type": true, "--state": true, "--label": true, "--json": false }, "request file": { "--file": true, "--title": true, "--body": true, "--type": true, "--state": true, "--label": true, "--request-id": true, "--since": true, "--json": false },
+  "request check": { "--file": true, "--title": true, "--body": true, "--type": true, "--state": true, "--label": true, "--upstream": false, "--no-env": false, "--json": false }, "request file": { "--file": true, "--title": true, "--body": true, "--type": true, "--state": true, "--label": true, "--request-id": true, "--since": true, "--upstream": false, "--no-env": false, "--json": false },
   "request verify": { "--file": true, "--type": true, "--state": true, "--priority": true, "--parent": true, "--milestone": true, "--project": true, "--depends-on": true, "--json": false },
   review: { "--base": true, "--json": false },
   "agy-settings": { "--role": true, "--cwd": true },
@@ -109,5 +110,4 @@ export const FLAGS = {
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
   memory: { "--section": true, "--pr": true, "--issue": true },
-  feedback: { "--title": true, "--body-file": true, "--no-env": false, "--dry-run": false },
 };

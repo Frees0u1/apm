@@ -1,12 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { markerOf, validateIntakeDraft, verifyIntakeIssue } from "../shared/intake.mjs";
-import { checkRequest, extractDependencies, fileRequest, formatCheck, formatFile, formatVerify, verifyRequest } from "../workflow/lib/request.mjs";
+import { checkRequest, environment, extractDependencies, fileRequest, formatCheck, formatFile, formatVerify, kitRepo, loadUpstreamConfig, readPackage, verifyRequest, withEnvironment } from "../workflow/lib/request.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = path.join(ROOT, "bin/apm-flow.mjs");
@@ -250,7 +250,7 @@ describe("apm-flow request check CLI", () => {
 
 // A fake gh over an in-memory repository: no real network. `failCreate` makes POST throw after the issue is stored,
 // as a timeout does when GitHub did write the issue.
-function fakeRepo({ failCreate = false, failMessage = "gh api failed (exit unknown): timeout", dropType = false, existing = [] } = {}) {
+function fakeRepo({ failCreate = false, failMessage = "gh api failed (exit unknown): timeout", dropType = false, rejectType = "", existing = [] } = {}) {
   const issues = [...existing];
   const calls = [];
   const gh = (args, input) => {
@@ -259,6 +259,8 @@ function fakeRepo({ failCreate = false, failMessage = "gh api failed (exit unkno
     if (a.startsWith("api user")) return "maintainer";
     if (args[0] === "api" && args[1] === "-X" && args[2] === "POST") {
       const p = JSON.parse(input);
+      // rejectType: a repository that refuses the issue type before it writes anything (the message is the error).
+      if (rejectType && p.type) throw new Error(rejectType);
       const n = 100 + issues.length;
       issues.push({ number: n, html_url: `https://github.com/acme/app/issues/${n}`, title: p.title, body: p.body, labels: p.labels, type: dropType ? null : (p.type ?? null) });
       if (failCreate) throw new Error(failMessage);
@@ -405,7 +407,8 @@ describe("fileRequest review fixes", () => {
 
   it("a definite 4xx refusal gives the GitHub message and no retry advice; a 5xx or a timeout stays uncertain", () => {
     const refused = fakeRepo({ failCreate: true, failMessage: "gh api failed (exit 1): Validation Failed (HTTP 422)" });
-    const r = fileRequest(DRAFT, { gh: refused.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "e-1" });
+    // No type in the payload, so the HTTP 422 has no retry: the refusal is final.
+    const r = fileRequest({ title: "Plain", body: "x" }, { gh: refused.gh, config: NO_TYPES_CONFIG, repo: "acme/app", requestId: "e-1" });
     assert.equal(r.uncertain, false);
     assert.equal(r.retry, undefined);
     assert.match(r.errors[0], /Validation Failed \(HTTP 422\)/);
@@ -466,5 +469,243 @@ describe("makeGh ghInput", () => {
     await withGuardedGh((ghInput) => {
       assert.throws(() => ghInput(create, JSON.stringify({ body: "see /Users/someone/secret/file.txt" })), /publication refused/);
     });
+  });
+});
+
+describe("the create retries without the type only after HTTP 422", () => {
+  const typeOf = (c) => JSON.parse(c.input).type;
+  for (const upstream of [false, true]) {
+    it(`HTTP 422 on a typed create files once more without the type (upstream: ${upstream})`, () => {
+      const repo = fakeRepo({ rejectType: "gh api failed (exit 1): Validation Failed (HTTP 422)" });
+      const r = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "t-1", upstream });
+      assert.equal(r.created, true);
+      const posts = repo.calls.filter((c) => c.input !== undefined);
+      assert.deepEqual(posts.map(typeOf), ["Bug", undefined]);
+      assert.equal(repo.issues.length, 1);
+      // The missing type is reported by the readback.
+      assert.deepEqual(r.differences.map((d) => d.field), ["type"]);
+      // A PATCH of the refused type would fail again: no recover line for it, and a note says what happened.
+      assert.deepEqual(r.recovery, []);
+      assert.ok(!formatFile(r).includes("recover:"), formatFile(r));
+      assert.match(r.note, /GitHub refused type Bug \(HTTP 422\); the issue was filed without it/);
+      assert.match(formatFile(r), /^note: GitHub refused type Bug/m);
+    });
+  }
+
+  it("without the retry, a missing type keeps its recover line", () => {
+    const repo = fakeRepo({ dropType: true });
+    const r = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "t-4" });
+    assert.deepEqual(r.recovery, ["gh api -X PATCH repos/acme/app/issues/100 -f type=Bug"]);
+    assert.equal(r.note, undefined);
+  });
+
+  it("any other failure is not retried: the first create may have filed the issue", () => {
+    for (const message of ["gh api failed (exit 1): HTTP 502", "gh api failed (exit 1): HTTP 403", "gh api failed (exit unknown): timeout"]) {
+      const repo = fakeRepo({ rejectType: message });
+      const r = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "t-2" });
+      assert.equal(r.ok, false, message);
+      assert.equal(repo.posts(), 1, message);
+    }
+  });
+
+  it("a 422 on a create that has no type is final", () => {
+    const repo = fakeRepo({ failCreate: true, failMessage: "gh api failed (exit 1): HTTP 422" });
+    const r = fileRequest({ title: "Plain", body: "x" }, { gh: repo.gh, config: NO_TYPES_CONFIG, repo: "acme/app", requestId: "t-3" });
+    assert.equal(r.ok, false);
+    assert.equal(repo.posts(), 1);
+  });
+});
+
+describe("request file --upstream (fake gh)", () => {
+  const KIT = "acme/widgets";
+  // A fake gh that fails the test when any call names another repository.
+  const kitOnly = (repo) => (args, input) => {
+    const a = args.join(" ");
+    if (!a.startsWith("api user")) assert.ok(a.includes(KIT) || a.includes("name=widgets"), `gh call outside ${KIT}: ${a}`);
+    return repo.gh(args, input);
+  };
+
+  it("files with every gh call on the kit repository and reads back there", () => {
+    const repo = fakeRepo();
+    const r = fileRequest(DRAFT, { gh: kitOnly(repo), config: STANDARD_CONFIG, repo: KIT, requestId: "u-1", upstream: true });
+    assert.equal(r.ok, true);
+    assert.equal(r.created, true);
+    assert.ok(repo.calls.some((c) => c.args.includes(`repos/${KIT}/issues`)));
+    assert.ok(repo.calls.some((c) => c.args.includes("owner=acme") && c.args.includes("name=widgets")));
+  });
+
+  it("a readback difference is a note with no recover line, and the command succeeds", () => {
+    const repo = fakeRepo({ dropType: true });
+    const r = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: KIT, requestId: "u-2", upstream: true });
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.differences.map((d) => d.field), ["type"]);
+    assert.deepEqual(r.recovery, []);
+    const text = formatFile(r);
+    assert.match(text, /^note: .*type.* \(the kit's maintainer triages it\)$/m);
+    assert.ok(!text.includes("recover:"), text);
+    // The same difference on the local path is a failure with a repair command.
+    const local = fakeRepo({ dropType: true });
+    const l = fileRequest(DRAFT, { gh: local.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "u-3" });
+    assert.equal(l.ok, false);
+    assert.match(formatFile(l), /recover:/);
+  });
+
+  it("a failed readback on the upstream path still reports the filed issue and succeeds", () => {
+    const repo = fakeRepo();
+    const gh = (args, input) => {
+      if (args[1] === "graphql") throw new Error("boom");
+      return repo.gh(args, input);
+    };
+    const r = fileRequest(DRAFT, { gh, config: STANDARD_CONFIG, repo: KIT, requestId: "u-4", upstream: true });
+    assert.equal(r.ok, true);
+    assert.equal(r.number, 100);
+    assert.match(formatFile(r), /note: readback failed: boom/);
+  });
+
+  it("a validation failure or a privacy refusal still fails the upstream path", () => {
+    const bad = fakeRepo();
+    const v = fileRequest({ ...DRAFT, type: "Nope" }, { gh: bad.gh, config: STANDARD_CONFIG, repo: KIT, requestId: "u-5", upstream: true });
+    assert.equal(v.ok, false);
+    assert.equal(bad.calls.length, 0);
+    const gh = (args, input) => {
+      if (input !== undefined) throw new Error("GitHub publication refused: private content");
+      return args[1] === "user" ? "maintainer" : "[[]]";
+    };
+    assert.equal(fileRequest(DRAFT, { gh, config: STANDARD_CONFIG, repo: KIT, requestId: "u-6", upstream: true }).stage, "privacy");
+  });
+});
+
+describe("intake label rule (check and file, local and upstream)", () => {
+  const CONFIG = {
+    ...STANDARD_CONFIG,
+    labels: [...STANDARD_CONFIG.labels, { name: "Design", group: "mode" }, { name: "Verdict:Pass", group: "verdict" }, { name: "Working", group: "state" }],
+  };
+  const refused = [
+    ["a size label", { labels: ["Size:S"] }],
+    ["a mode label", { labels: ["Design"] }],
+    ["a verdict label", { labels: ["Verdict:Pass"] }],
+    ["an extra state label", { labels: ["Backlog"] }],
+    ["a state other than Triage or Backlog", { state: "Ready" }],
+    ["a working state", { state: "Working" }],
+  ];
+  for (const [what, extra] of refused) {
+    for (const upstream of [false, true]) {
+      it(`refuses ${what} before any gh write (upstream: ${upstream})`, () => {
+        const draft = { ...DRAFT, ...extra };
+        assert.equal(checkRequest(draft, CONFIG).ok, false);
+        const repo = fakeRepo();
+        const r = fileRequest(draft, { gh: repo.gh, config: CONFIG, repo: "acme/widgets", requestId: "l-1", upstream });
+        assert.equal(r.ok, false);
+        assert.equal(r.stage, "validate");
+        assert.equal(repo.calls.length, 0);
+      });
+    }
+  }
+});
+
+describe("kit facts moved into request.mjs", () => {
+  it("the kit repository comes from package.json, or APM_FEEDBACK_REPO", () => {
+    for (const repository of ["github:acme/widgets", "acme/widgets", "https://github.com/acme/widgets", "git+https://github.com/acme/widgets.git", { type: "git", url: "git@github.com:acme/widgets.git" }]) {
+      assert.equal(kitRepo({ repository }, {}), "acme/widgets", JSON.stringify(repository));
+    }
+    assert.equal(kitRepo({ repository: "github:acme/widgets" }, { APM_FEEDBACK_REPO: "octocat/fork" }), "octocat/fork");
+    assert.throws(() => kitRepo({}, {}), /repository is unknown/);
+    assert.throws(() => kitRepo({}, { APM_FEEDBACK_REPO: "not a slug" }), /owner\/repo/);
+    // The shipped package.json names a repository, so an installed CLI always knows where to file.
+    assert.match(kitRepo(readPackage(ROOT), {}), /^[\w.-]+\/[\w.-]+$/);
+  });
+
+  it("the environment lists versions only and goes before the marker", () => {
+    const env = environment("9.9.9");
+    assert.equal(env[0], "apm-flow 9.9.9");
+    assert.match(env[1], /^Node v/);
+    const body = withEnvironment("it hangs\n", env);
+    assert.match(body, /^it hangs\n\n### Environment\n\n- apm-flow 9\.9\.9\n- Node v/);
+    assert.equal(withEnvironment("", env).startsWith("### Environment"), true);
+    assert.ok(!body.includes(os.homedir()), "home directory leaked");
+    assert.ok(!body.includes(process.cwd()), "working directory leaked");
+  });
+
+  it("the kit's config is read through gh from the kit repository, and a failure stops before any write", () => {
+    const calls = [];
+    const text = fs.readFileSync(path.join(ROOT, ".github/apm.example.yml"), "utf8");
+    const config = loadUpstreamConfig((args) => (calls.push(args), text), "acme/widgets", "/somewhere");
+    assert.equal(calls[0][1], "repos/acme/widgets/contents/.github/apm.example.yml");
+    assert.ok(config.labels.some((l) => l.name === "Triage"));
+    assert.equal(config.root, "/somewhere");
+    assert.throws(() => loadUpstreamConfig(() => { throw new Error("HTTP 404"); }, "acme/widgets", "/x"), /cannot read .*HTTP 404/);
+    assert.throws(() => loadUpstreamConfig(() => "labels: [", "acme/widgets", "/x"), /invalid/);
+  });
+});
+
+describe("apm-flow request file --upstream CLI", () => {
+  // A stub gh (a node script on PATH) that logs its arguments and answers like the kit repository. Outside any git
+  // repository: --upstream needs no local checkout.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-upstream-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "apm-upstream-cwd-"));
+  const log = path.join(dir, "calls.jsonl");
+  const state = path.join(dir, "issue.json");
+  const stub = (failPost = "") => `#!${process.execPath}
+const fs = process.getBuiltinModule("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
+const a = args.join(" ");
+if (a.startsWith("api user")) console.log("tester");
+else if (a.includes("contents/")) process.stdout.write(fs.readFileSync(${JSON.stringify(path.join(ROOT, ".github/apm.example.yml"))}, "utf8"));
+else if (args[1] === "-X" && args[2] === "POST") {
+  ${failPost ? `console.error(${JSON.stringify(failPost)}); process.exit(1);` : `const p = JSON.parse(fs.readFileSync(args[args.indexOf("--input") + 1], "utf8")); fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(p)); console.log(JSON.stringify({ number: 5, html_url: "https://github.com/acme/widgets/issues/5" }));`}
+} else if (args[1] === "graphql") {
+  const p = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));
+  console.log(JSON.stringify({ data: { repository: { issue: { number: 5, url: "u", title: p.title, state: "OPEN", body: p.body, issueType: p.type ? { name: p.type } : null, labels: { nodes: p.labels.map((name) => ({ name })) }, milestone: null, parent: null, projectItems: { nodes: [] } } } } }));
+} else console.log("[[]]");
+`;
+  const run = (args, failPost) => {
+    fs.rmSync(log, { force: true });
+    fs.writeFileSync(path.join(dir, "gh"), stub(failPost), { mode: 0o755 });    const r = spawnSync(process.execPath, [CLI, ...args], { cwd: outside, encoding: "utf8", env: { ...process.env, APM_FEEDBACK_REPO: "acme/widgets", PATH: `${dir}${path.delimiter}${process.env.PATH}` } });
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+    return { ...r, calls };
+  };
+  const issueBody = () => JSON.parse(fs.readFileSync(state, "utf8")).body;
+
+  it("files on the kit repository from any directory, with the version facts", () => {
+    const r = run(["request", "file", "--upstream", "--title", "doctor hangs", "--body", "it hangs", "--type", "Bug", "--label", "Priority:P1"]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /^#5: created/);
+    const paths = r.calls.map((c) => c.find((a) => a.startsWith("repos/")) ?? "").filter(Boolean);
+    assert.ok(paths.includes("repos/acme/widgets/contents/.github/apm.example.yml"));
+    assert.ok(paths.includes("repos/acme/widgets/issues"));
+    assert.ok(paths.every((p) => p.startsWith("repos/acme/widgets/")), paths.join(", "));
+    assert.match(issueBody(), /^it hangs\n\n### Environment\n\n- apm-flow /);
+    assert.match(issueBody(), /<!-- apm:request [\w-]+ -->$/);
+  });
+
+  it("--no-env leaves the version facts out", () => {
+    const r = run(["request", "file", "--upstream", "--no-env", "--title", "t", "--body", "x", "--type", "Bug"]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(!issueBody().includes("Environment"));
+  });
+
+  it("request check --upstream validates against the kit's labels and writes nothing", () => {
+    const ok = run(["request", "check", "--upstream", "--title", "t", "--type", "Bug"]);
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    const bad = run(["request", "check", "--upstream", "--title", "t", "--type", "Bug", "--label", "Size:S"]);
+    assert.equal(bad.status, 1);
+    assert.match(bad.stdout, /not an allowed intake label/);
+    assert.ok(bad.calls.every((c) => !c.includes("POST")));
+  });
+
+  it("a gh failure on the create prints gh's own error, never the body", () => {
+    const r = run(["request", "file", "--upstream", "--title", "t", "--body", "SECRETBODY", "--type", "Bug"], "HTTP 401: Bad credentials");
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /HTTP 401: Bad credentials/);
+    assert.ok(!(r.stdout + r.stderr).includes("SECRETBODY"), r.stdout + r.stderr);
+  });
+
+  it("--upstream is refused on verify, and the old feedback command is gone", () => {
+    assert.equal(run(["request", "verify", "5", "--upstream"]).status, 2);
+    const gone = run(["feedback", "bug", "--title", "t", "x"]);
+    assert.equal(gone.status, 2);
+    assert.match(gone.stderr, /Unknown command "feedback"/);
+    assert.deepEqual(gone.calls, []);
   });
 });

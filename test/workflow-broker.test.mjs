@@ -359,7 +359,7 @@ test("broker: named commands are approved with --dry-run and keep their decision
       assert.equal(ask(role, bash(without)).decision, role === "supervisor" ? sup : d, `${role}: ${without}`);
     }
     // No allowance for a command that is not listed, whatever its flag.
-    for (const cmd of ["npm publish --dry-run", "npm ci --dry-run", "git push --dry-run", "apm-flow setup --dry-run", "apm-flow feedback --dry-run --body-file x",
+    for (const cmd of ["npm publish --dry-run", "npm ci --dry-run", "git push --dry-run", "apm-flow setup --dry-run", "apm-flow request file --dry-run --title x",
       "node bin/apm-flow.mjs labels sync --dry-run", "git fetch --dry-run", "git clean -n"]) {
       // The supervisor's plain `git fetch` is allowed (git-sync); its flagged form is not, since no option is.
       if (role === "supervisor" && cmd === "git fetch --dry-run") { assert.notEqual(ask(role, bash(cmd)).decision, "approve", cmd); continue; }

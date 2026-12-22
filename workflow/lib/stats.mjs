@@ -504,6 +504,27 @@ export function readPermissionStats(dir, since = null, read = (filter) => readKi
   ]);
 }
 
+// The supervisor's work from `since` (epoch ms) on, from the engine events. The input may start up to MAX_ALLOW_MS before
+// `since`: only a supervisor.allow is read from that lookback. Escalated permissions are the human settlements plus the
+// requests still open; a defect issue counts once however often it was recorded.
+export const SUPERVISOR_LOOKBACK_MS = MAX_ALLOW_MS;
+export function supervisorDay(events, { since = 0 } = {}) {
+  const inWindow = events.filter((e) => at(e) >= since);
+  const of = (kind) => inWindow.filter((e) => e.kind === kind);
+  const flow = permissionStats([...inWindow.filter((e) => PERMISSION_KINDS.includes(e.kind)), ...events.filter((e) => e.kind === "supervisor.allow")]).flow;
+  // An approval is dated by its decision: the engine may write the event hours later, on its next tick.
+  const approved = events.filter((e) => e.kind === "approval" && e.decision === "approved" && (Date.parse(e.decidedAt) || at(e)) >= since);
+  const defects = new Map();
+  for (const e of of("supervisor.defect")) if (!defects.has(e.issue)) defects.set(e.issue, { issue: e.issue, title: e.title ?? "", at: e.at });
+  return {
+    since: since ? new Date(since).toISOString() : null,
+    swaps: of("supervisor.handoff").length,
+    permissions: { approved: flow.autopilot, escalated: Object.values(flow.human).reduce((s, n) => s + n, 0) + flow.unrecorded.open },
+    code: { approved: approved.filter((e) => e.role === "supervisor").length, escalated: approved.filter((e) => e.role !== "supervisor").length },
+    defects: [...defects.values()],
+  };
+}
+
 export function readStatsState(dir, since) {
   const source = deliverySource(dir);
   const runRecords = source.runs();
