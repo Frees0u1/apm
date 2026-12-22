@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { configHome, registryPath, stateBase, stateDirOf, xdgConfigBase, xdgStateBase } from "../server/apm-paths.mjs";
@@ -54,6 +56,14 @@ test("apm-paths: the kit and the board callers use the shared helpers", () => {
 });
 
 test("apm-paths: the board registry reader follows a relative XDG_CONFIG_HOME like the kit", async () => {
-  // The file does not exist under a scratch name, so the reader returns an empty registry rather than reading the home directory.
-  assert.deepEqual(await readRepoRegistry({ HOME, XDG_CONFIG_HOME: ".apm/tmp/no-such-config" }), {});
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-paths-"));
+  try {
+    fs.mkdirSync(path.join(dir, "apm"));
+    fs.writeFileSync(path.join(dir, "apm", "repositories.json"), JSON.stringify({ repos: [{ slug: "O/R", path: "/tmp/checkout" }] }));
+    const relative = path.relative(process.cwd(), dir);
+    assert.ok(!path.isAbsolute(relative));
+    assert.deepEqual(await readRepoRegistry({ HOME, XDG_CONFIG_HOME: relative }), { "o/r": "/tmp/checkout" });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
