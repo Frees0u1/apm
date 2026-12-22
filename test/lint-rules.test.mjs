@@ -52,6 +52,19 @@ for (const [file] of DIRS) {
   });
 }
 
+test("an empty .catch callback is an error; a callback with a body or a .then handler is not", async () => {
+  const bad = ["p.catch(() => {});", "p.catch((e) => {});", "p.catch(function () {});", "p.then(a).catch(() => {\n  // nothing\n});"];
+  for (const code of bad) assert.equal(silent(await messages(`${code}\n`, "server/x.mjs")).length, 1, code);
+  const ok = [
+    "p.catch(() => null);",
+    'p.catch((e) => ignore("why", e));',
+    'p.catch((e) => { ignore("why", e); });',
+    "p.then(a, () => {});",
+    "p.catch(handler);",
+  ];
+  for (const code of ok) assert.deepEqual(silent(await messages(`${code}\n`, "server/x.mjs")), [], code);
+});
+
 test("a recorded catch cannot absorb another violation: console.log still fails next to suppressed catches", () => {
   const base = path.join(repo, ".apm", "tmp");
   fs.mkdirSync(base, { recursive: true });

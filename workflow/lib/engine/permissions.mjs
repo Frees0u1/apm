@@ -12,6 +12,7 @@ import { normalizeDenialShape, sanitizeDenialText } from "../denial-shape.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
 import { configuredSkills } from "../skill-names.mjs";
@@ -48,6 +49,41 @@ const realpathOrNull = (p) => {
     return null;
   }
 };
+// The paths an absolute glob pattern names, as the shell expands it: a segment with `*`, `?` or `[` lists the entries of
+// the directory so far (through symlinks, as the shell does) and keeps the names it matches; a leading `.` needs a
+// literal `.`. Returns null when there are more than the broker will check. A name need not exist: the caller checks each.
+const GLOB_LIMIT = 1000;
+const segmentRegExp = (seg) => new RegExp(`^${seg.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, "[^]*").replace(/\?/g, "[^]").replace(/\[!/g, "[^")}$`);
+export const globOrNull = (pattern) => {
+  let found = [path.sep];
+  for (const seg of pattern.split("/")) {
+    if (seg === "") continue;
+    if (!/[*?[]/.test(seg)) {
+      found = found.map((d) => path.join(d, seg));
+      continue;
+    }
+    let re;
+    try {
+      re = segmentRegExp(seg);
+    } catch (e) {
+      ignore("a bracket expression that is no regular expression has no matches: the literal word is checked", e);
+      return [];
+    }
+    const next = [];
+    for (const d of found) {
+      let names = [];
+      try {
+        names = fs.readdirSync(d);
+      } catch (e) {
+        ignore("a directory that cannot be listed has no matches", e);
+      }
+      for (const n of names) if (re.test(n) && (!n.startsWith(".") || seg.startsWith("."))) next.push(path.join(d, n));
+    }
+    if (next.length > GLOB_LIMIT) return null;
+    found = next;
+  }
+  return found;
+};
 // Whether a name exists on disk, a symlink counted even when it dangles.
 const lexistsOf = (p) => {
   try {
@@ -71,7 +107,7 @@ const isDirOf = (p) => {
 };
 export const hostContext = (repo) => {
   const npmRoot = globalNpmRoot();
-  return { home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p), readOnly: npmRoot ? [npmRoot] : [], realpath: realpathOrNull, lexists: lexistsOf, isDir: isDirOf, uid: process.getuid?.() ?? null, tmp: [...new Set([os.tmpdir(), "/tmp"])] };
+  return { home: os.homedir(), defaultBranch: defaultBranchOf(repo), binExists: (p) => fs.existsSync(p), readOnly: npmRoot ? [npmRoot] : [], realpath: realpathOrNull, glob: globOrNull,lexists: lexistsOf, isDir: isDirOf, uid: process.getuid?.() ?? null, tmp: [...new Set([os.tmpdir(), "/tmp"])] };
 };
 
 const withNpmScripts = (ctx, request) => ({ ...ctx, npmScripts: npmScriptsContext({ worktree: ctx.worktree, repo: ctx.repo, defaultBranch: ctx.defaultBranch, state: ctx.state, command: request?.input?.command }) });

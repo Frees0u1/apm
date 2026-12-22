@@ -10,5 +10,8 @@ export default {
   meta: { type: "problem", schema: [], messages: { silentCatch: MESSAGE } },
   create: (context) => ({
     "CatchClause > BlockStatement[body.length=0]": (node) => context.report({ node, messageId: "silentCatch" }),
+    // `.catch(() => {})`: the promise form of the same hole.
+    'CallExpression[callee.type="MemberExpression"][callee.property.name="catch"][arguments.length=1] > :matches(ArrowFunctionExpression, FunctionExpression)[body.type="BlockStatement"][body.body.length=0]':
+      (node) => context.report({ node, messageId: "silentCatch" }),
   }),
 };
