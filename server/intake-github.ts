@@ -1,4 +1,4 @@
-// GitHub issue reads, writes, marker lookup, and GraphQL status sync for New request (server/intake.ts).
+// GitHub issue reads, writes, marker lookup, and GraphQL status sync for New request (used by server/intake-context.ts).
 import { findSimilar, markerOf, type Workflow } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
 

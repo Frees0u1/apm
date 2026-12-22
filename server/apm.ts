@@ -1,8 +1,9 @@
 // The APM status panel's server (docs/design.md section 9). The plugin bundle
 // cannot import the engine or ConfigStore (test/plugin-boundary.test.ts), so every read and write goes through the
 // board's bundled apm-flow in the repository's checkout, the same way the engine host ticks: `engine panel --live --json`
-// for the Status tab, `config --sources --json` for Settings, and the CLI's own commands for every write. The server
-// keeps no state paths or constants of its own.
+// for the Status tab, `config --view --json` for Settings, and the CLI's own commands for every write. Poll reads go
+// through one warm `engine serve --stdio` worker per checkout (server/apm-worker.ts); writes run one CLI process each.
+// The server keeps no state paths or constants of its own.
 //
 // Every write checks the repository is selected in board settings, validates config values with the shared schema,
 // and passes the maintainer's gh login as --by, so the CLI records it in events.jsonl. Dependencies are injected so
@@ -11,6 +12,7 @@ import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
 import type { LineChanged, SidebarSummary } from "../shared/contracts.ts";
 import type { createLineReader } from "./line.ts";
+import type { ReadArgs, WorkerOp } from "./apm-worker.ts";
 import { lineAtSchema, lineBriefSchema, lineEventsSchema } from "../shared/agents-line.ts";
 import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, livePanelSchema, mergeQueueSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
@@ -21,6 +23,8 @@ export type ApmDeps = {
   host(repo: string): HostState | null;
   // stdout of the bundled apm-flow run in the checkout; rejects with the last line of stderr, stdout attached.
   cli(checkout: string, args: string[]): Promise<string>;
+  // A poll read (live panel, merge queue, run pages, config view) as parsed JSON: the warm worker, one `runCli` run as its fallback.
+  read(checkout: string, op: WorkerOp, args?: ReadArgs): Promise<unknown>;
   // Throws unless the repository is selected in board settings.
   checkRepo(repo: string): Promise<unknown>;
   // The maintainer's gh login.
@@ -180,12 +184,12 @@ export function createApm(deps: ApmDeps) {
       if (!checkout) return { checkout: null, panel: null, error: null };
       // The live panel only: Engine data and live rows with no run history read. Attention rows and history pages
       // arrive on demand through `apm.attention.page` and `apm.runs.page`.
-      const raw = await deps.cli(checkout, ["engine", "panel", "--live", "--json"]);
+      const json = await deps.read(checkout, "panel-live");
       // The panel's own read time (`at`, its first key) differs on every read: it is no change.
-      const out = raw.replace(/"at":"[^"]*"/, "");
+      const out = JSON.stringify(json).replace(/"at":"[^"]*"/, "");
       const prior = lastOut.get(repo);
       if (prior?.out === out) return { checkout, panel: prior.panel, error: null };
-      const panel = livePanelSchema.parse(JSON.parse(raw));
+      const panel = livePanelSchema.parse(json);
       lastOut.set(repo, { out, panel });
       return { checkout, panel, error: null };
     } catch (e) {
@@ -341,6 +345,13 @@ export function createApm(deps: ApmDeps) {
     if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
     return { checkout, json: await cliJson(deps, checkout, args) };
   }
+  // A poll read through the worker (`deps.read`).
+  async function pollRead(repo: string, op: WorkerOp, args?: ReadArgs) {
+    await deps.checkRepo(repo);
+    const checkout = await deps.checkoutOf(repo);
+    if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+    return deps.read(checkout, op, args);
+  }
 
   return {
     watch,
@@ -348,9 +359,9 @@ export function createApm(deps: ApmDeps) {
     changed,
     read,
     async config(repo: string): Promise<ConfigView> {
-      const { checkout, json: sources } = await readOnly(repo, ["config", "--sources", "--json"]);
-      const [profiles, grants] = await Promise.all([cliJson(deps, checkout, ["profile", "ls", "--json"]), cliJson(deps, checkout, ["permissions", "ls", "--json"])]);
-      const s = sources as { profile: { name: string } | null; revision: string; config: Record<string, unknown>; sources: Record<string, unknown>; warnings: string[]; errors: string[] };
+      const view = (await pollRead(repo, "config-view")) as { sources: unknown; profiles: unknown; grants: unknown };
+      const { profiles, grants } = view;
+      const s = view.sources as { profile: { name: string } | null; revision: string; config: Record<string, unknown>; sources: Record<string, unknown>; warnings: string[]; errors: string[] };
       const list = (profiles as { profiles: { name: string; kind: string; active: boolean; file: string }[] }).profiles;
       return configViewSchema.parse({
         repo, profile: s.profile?.name ?? null, revision: s.revision, config: s.config, sources: s.sources, warnings: s.warnings, errors: s.errors,
@@ -359,12 +370,12 @@ export function createApm(deps: ApmDeps) {
     },
     explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
     // The first history page reads with no `before`; a `before` that names no stored run restarts at the first page.
-    runsPage: async (repo: string, before?: string) => runsPageSchema.parse((await readOnly(repo, ["engine", "runs", "--all", "--since", "24h", ...(before ? ["--before", before] : []), "--limit", String(RUNS_PAGE), "--json", "--rows"])).json),
+    runsPage: async (repo: string, before?: string) => runsPageSchema.parse(await pollRead(repo, "runs", { all: true, since: "24h", ...(before ? { before } : {}), limit: RUNS_PAGE })),
     // The attention rows of the live run set, newest first (`engine runs --rows --attention`): no history read.
-    attentionPage: async (repo: string, before?: string, limit?: number) => attentionPageSchema.parse((await readOnly(repo, ["engine", "runs", "--rows", "--attention", ...(before ? ["--before", before] : []), "--limit", String(limit ?? RUNS_PAGE), "--json"])).json),
+    attentionPage: async (repo: string, before?: string, limit?: number) => attentionPageSchema.parse(await pollRead(repo, "runs", { attention: true, ...(before ? { before } : {}), limit: limit ?? RUNS_PAGE })),
     // The Merge Queue alone, from the local record (`engine merge-queue --json`): it never waits for the full panel read. JSON
     // `null` is no record; a failed CLI run or a body that does not parse rejects, so the section shows an error and Retry.
-    mergeQueue: async (repo: string) => ({ mergeQueue: mergeQueueSchema.nullable().parse((await readOnly(repo, ["engine", "merge-queue", "--json"])).json) }),
+    mergeQueue: async (repo: string) => ({ mergeQueue: mergeQueueSchema.nullable().parse(await pollRead(repo, "merge-queue")) }),
     watchLine,
     lineTicked: (repo: string) => { for (const fn of lineListeners.get(repo) ?? []) fn(); },
     lineAt: async (repo: string, at: string) => { await deps.checkRepo(repo); return lineAtSchema.parse(await deps.line.lineAt(repo, at)); },

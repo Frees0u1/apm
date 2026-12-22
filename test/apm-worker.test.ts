@@ -1,0 +1,250 @@
+// The board's warm read worker (server/apm-worker.ts), driven with fake child processes: no real process starts.
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import test from "node:test";
+import { createApmWorker, fallbackArgs, type ApmWorkerDeps, type WorkerChild } from "../server/apm-worker.ts";
+import { INSTALL_IN_PROGRESS_EXIT, INSTALL_IN_PROGRESS_MARKER } from "../shared/install-marker.mjs";
+
+type Fake = WorkerChild & { ev: EventEmitter; out: PassThrough; err: PassThrough; stdin: PassThrough; written: { id: number; op: string; args: unknown }[]; killed: number; ended: boolean; exit(code: number | null, stderr?: string): void };
+
+function harness(over: Partial<ApmWorkerDeps> = {}, version = "1.0.0") {
+  const children: Fake[] = [];
+  const timers = new Map<number, { fn: () => void; ms: number }>();
+  let tid = 0;
+  const state = { cli: "/g/apm/bin/apm-flow.mjs", version, respond: true, bins: [] as string[], fallbackCalls: [] as string[][], fallbackOut: '{"from":"fallback"}' };
+  const deps: ApmWorkerDeps = {
+    spawn: (bin) => {
+      state.bins.push(bin);
+      const ev = new EventEmitter();
+      const out = new PassThrough();
+      const err = new PassThrough();
+      const stdin = new PassThrough();
+      const c = { ev, out, err, stdin, stdout: out, stderr: err, written: [] as Fake["written"], killed: 0, ended: false } as unknown as Fake;
+      c.kill = () => { c.killed++; };
+      c.on = ((event: string, fn: (...a: unknown[]) => void) => ev.on(event, fn)) as unknown as Fake["on"];
+      c.exit = (code, stderr) => {
+        if (stderr) err.write(stderr);
+        setImmediate(() => ev.emit("close", code, null));
+      };
+      stdin.on("end", () => { c.ended = true; });
+      stdin.on("data", (d: Buffer) => {
+        for (const line of String(d).split("\n").filter(Boolean)) {
+          const req = JSON.parse(line);
+          c.written.push(req);
+          if (!state.respond) continue;
+          const json = req.op === "hello" ? { protocol: 4, version: state.version } : { op: req.op, args: req.args };
+          out.write(`${JSON.stringify({ id: req.id, ok: true, json })}\n`);
+        }
+      });
+      children.push(c);
+      return c;
+    },
+    locate: async () => state.cli,
+    versionAt: () => state.version,
+    fallback: async (_checkout, args) => { state.fallbackCalls.push(args); return state.fallbackOut; },
+    setTimer: (fn, ms) => { timers.set(++tid, { fn, ms }); return tid; },
+    clearTimer: (h) => void timers.delete(h as number),
+    log: () => {},
+    ...over,
+  };
+  const fire = (ms: number) => { for (const [k, t] of [...timers]) if (t.ms === ms) { timers.delete(k); t.fn(); } };
+  return { deps, children, timers, state, fire, worker: createApmWorker(deps) };
+}
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+
+test("apm worker: many polls for one checkout spawn one worker, and the first request is hello", async () => {
+  const h = harness();
+  for (let i = 0; i < 5; i++) await h.worker.read("/c", "panel-live");
+  await Promise.all([h.worker.read("/c", "merge-queue"), h.worker.read("/c", "runs", { attention: true, limit: 50 })]);
+  assert.equal(h.children.length, 1);
+  assert.equal(h.children[0].written[0].op, "hello");
+  assert.deepEqual(h.children[0].written.slice(1).map((r) => r.op), ["panel-live", "panel-live", "panel-live", "panel-live", "panel-live", "merge-queue", "runs"]);
+  assert.deepEqual(h.children[0].written.at(-1)?.args, { attention: true, limit: 50 });
+  assert.equal(h.state.fallbackCalls.length, 0);
+  h.worker.stop();
+});
+
+test("apm worker: a second checkout gets its own worker", async () => {
+  const h = harness();
+  await h.worker.read("/a", "panel-live");
+  await h.worker.read("/b", "panel-live");
+  assert.equal(h.children.length, 2);
+  h.worker.stop();
+  assert.deepEqual(h.children.map((c) => c.killed), [1, 1]);
+});
+
+test("apm worker: an exit gives a respawn and the next request still answers", async () => {
+  const h = harness();
+  await h.worker.read("/c", "panel-live");
+  h.children[0].exit(1);
+  await settle();
+  const r = await h.worker.read("/c", "panel-live");
+  assert.equal(h.children.length, 2);
+  assert.equal((r as { op: string }).op, "panel-live");
+  assert.equal(h.state.fallbackCalls.length, 0);
+  h.worker.stop();
+});
+
+test("apm worker: a worker that exits under a request restarts once, then the one-shot fallback answers with the matching arguments", async () => {
+  const h = harness();
+  h.state.respond = false;
+  const p = h.worker.read("/c", "merge-queue");
+  await settle();
+  h.children[0].exit(1);
+  await settle();
+  h.children[1].exit(1);
+  assert.deepEqual(await p, { from: "fallback" });
+  assert.equal(h.children.length, 2);
+  assert.deepEqual(h.state.fallbackCalls, [["engine", "merge-queue", "--json"]]);
+});
+
+test("apm worker: INSTALL_IN_PROGRESS_EXIT with the marker restarts the worker", async () => {
+  const h = harness();
+  h.state.respond = false;
+  const p = h.worker.read("/c", "panel-live");
+  await settle();
+  h.state.respond = true;
+  h.children[0].exit(INSTALL_IN_PROGRESS_EXIT, `${INSTALL_IN_PROGRESS_MARKER}\n`);
+  const r = await p;
+  assert.equal(h.children.length, 2);
+  assert.equal((r as { op: string }).op, "panel-live");
+  h.worker.stop();
+});
+
+test("apm worker: a changed CLI path restarts the worker", async () => {
+  const h = harness();
+  await h.worker.read("/c", "panel-live");
+  h.state.cli = "/bundled/bin/apm-flow.mjs";
+  await h.worker.read("/c", "panel-live");
+  assert.equal(h.children.length, 2);
+  assert.equal(h.children[0].killed, 1);
+  h.worker.stop();
+});
+
+test("apm worker: a changed installed version restarts the worker", async () => {
+  const h = harness();
+  await h.worker.read("/c", "panel-live");
+  h.state.version = "1.0.1";
+  await h.worker.read("/c", "panel-live");
+  assert.equal(h.children.length, 2);
+  assert.equal(h.children[0].killed, 1);
+  h.worker.stop();
+});
+
+test("apm worker: a timeout rejects the requests waiting on that worker, starts no fallback, and the next read spawns a new worker", async () => {
+  const h = harness();
+  await h.worker.read("/c", "panel-live");
+  h.state.respond = false;
+  const a = h.worker.read("/c", "panel-live");
+  const b = h.worker.read("/c", "merge-queue");
+  await settle();
+  h.fire(60_000);
+  await assert.rejects(a, /timed out/);
+  await assert.rejects(b, /a request timed out/);
+  assert.equal(h.children[0].killed, 1);
+  assert.equal(h.state.fallbackCalls.length, 0);
+  h.state.respond = true;
+  const r = await h.worker.read("/c", "panel-live");
+  assert.equal((r as { op: string }).op, "panel-live");
+  assert.equal(h.children.length, 2);
+  h.worker.stop();
+});
+
+test("apm worker: an error reply rejects with its message; a line that is not JSON is skipped; no restart, no fallback", async () => {
+  const h = harness();
+  await h.worker.read("/c", "panel-live");
+  h.children[0].stdin.removeAllListeners("data");
+  h.children[0].stdin.on("data", (d: Buffer) => {
+    const req = JSON.parse(String(d));
+    h.children[0].out.write(`not json\n${JSON.stringify({ id: req.id, ok: false, error: "no config" })}\n`);
+  });
+  await assert.rejects(h.worker.read("/c", "config-view"), /no config/);
+  assert.equal(h.children.length, 1);
+  assert.equal(h.state.fallbackCalls.length, 0);
+  h.worker.stop();
+});
+
+test("apm worker: an idle worker is ended; the next read spawns a new one", async () => {
+  const h = harness();
+  await h.worker.read("/c", "panel-live");
+  assert.ok([...h.timers.values()].some((t) => t.ms === 5 * 60_000));
+  h.fire(5 * 60_000);
+  assert.equal(h.children[0].killed, 1);
+  assert.equal(h.worker.workerCount(), 0);
+  await h.worker.read("/c", "panel-live");
+  assert.equal(h.children.length, 2);
+  h.worker.stop();
+});
+
+test("apm worker: stop() ends every worker, and a later read uses the one-shot fallback with no spawn", async () => {
+  const h = harness();
+  await h.worker.read("/a", "panel-live");
+  await h.worker.read("/b", "panel-live");
+  h.worker.stop();
+  assert.deepEqual(h.children.map((c) => c.killed), [1, 1]);
+  assert.equal(h.worker.workerCount(), 0);
+  assert.deepEqual(await h.worker.read("/a", "config-view"), { from: "fallback" });
+  assert.equal(h.children.length, 2);
+  assert.deepEqual(h.state.fallbackCalls, [["config", "--view", "--json"]]);
+  // No timer is left behind by the stopped workers.
+  assert.equal(h.timers.size, 0);
+});
+
+test("apm worker: a CLI that cannot be found goes straight to the fallback", async () => {
+  const h = harness({ locate: async () => null });
+  assert.deepEqual(await h.worker.read("/c", "merge-queue"), { from: "fallback" });
+  assert.equal(h.children.length, 0);
+});
+
+test("apm worker: the fallback takes JSON from a failed run's stdout (config --view with an invalid layer)", async () => {
+  const h = harness({ locate: async () => null, fallback: async () => { throw Object.assign(new Error("exit 1"), { stdout: '{"errors":["bad"]}' }); } });
+  assert.deepEqual(await h.worker.read("/c", "config-view"), { errors: ["bad"] });
+  const g = harness({ locate: async () => null, fallback: async () => { throw Object.assign(new Error("exit 1"), { stdout: "oops" }); } });
+  await assert.rejects(g.worker.read("/c", "config-view"), /exit 1/);
+});
+
+test("apm worker: the fallback arguments match each worker op", () => {
+  assert.deepEqual(fallbackArgs("panel-live"), ["engine", "panel", "--live", "--json"]);
+  assert.deepEqual(fallbackArgs("merge-queue"), ["engine", "merge-queue", "--json"]);
+  assert.deepEqual(fallbackArgs("config-view"), ["config", "--view", "--json"]);
+  assert.deepEqual(fallbackArgs("runs", { all: true, since: "24h", before: "f49", limit: 50 }), ["engine", "runs", "--rows", "--json", "--all", "--since", "24h", "--before", "f49", "--limit", "50"]);
+  assert.deepEqual(fallbackArgs("runs", { attention: true, limit: 50 }), ["engine", "runs", "--rows", "--json", "--attention", "--limit", "50"]);
+});
+
+test("apm worker: an EPIPE error on a gone worker's stdin is handled, not thrown, and the request restarts (#1489)", async () => {
+  const h = harness();
+  await h.worker.read("/c", "panel-live");
+  // The child died, and its stdin fails on the next write before 'close' ran.
+  h.children[0].stdin.removeAllListeners("data");
+  h.children[0].stdin.on("data", () => h.children[0].stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" })));
+  const r = await h.worker.read("/c", "merge-queue");
+  assert.equal(h.children.length, 2);
+  assert.equal((r as { op: string }).op, "merge-queue");
+  assert.equal(h.children[0].killed, 1);
+  h.worker.stop();
+});
+
+test("apm worker: when the runtime cannot start (ENOENT), the restart and every later worker use node from PATH", async () => {
+  const h = harness({ execPath: "/gone/electron" });
+  h.state.respond = false;
+  const p = h.worker.read("/c", "panel-live");
+  await settle();
+  h.state.respond = true;
+  h.children[0].ev.emit("error", Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }));
+  const r = await p;
+  assert.equal((r as { op: string }).op, "panel-live");
+  assert.deepEqual(h.state.bins, ["/gone/electron", "node"]);
+  assert.equal(h.state.fallbackCalls.length, 0);
+  h.worker.stop();
+  const g = harness({ execPath: "/gone/electron" });
+  g.state.respond = false;
+  const q = g.worker.read("/c", "panel-live");
+  await settle();
+  g.state.respond = true;
+  g.children[0].ev.emit("error", Object.assign(new Error("spawn EACCES"), { code: "EACCES" }));
+  await q;
+  await g.worker.read("/other", "panel-live");
+  assert.deepEqual(g.state.bins, ["/gone/electron", "node", "node"]);
+  g.worker.stop();
+});
