@@ -181,7 +181,7 @@ export const GROUPS = [
   { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", controls: [["Back", '{focus === "profile" ? "Back to For you" : "Back to the APM view"}'], ["Discard", "Discard the changes"], ["Review and save", "Review and save the changes"]] },
   {
     view: "Discard edits dialog", file: "ApmSettings.tsx", component: "DiscardEditsDialog", sheets: [["Discard edits dialog", "Discard "]],
-    controls: [["Keep editing", "Keep editing"], ["Discard", "Discard the changes and leave"]],
+    controls: [["Keep editing", "Keep editing"], ["Discard", '{action ?? "Discard the changes and leave"}']],
   },
   {
     view: "Profiles", file: "ApmSettings.tsx", component: "Profiles",
