@@ -193,7 +193,8 @@ export function skillsDrift(config, root = config?.root, { version = VERSION, co
     let scopes;
     try {
       scopes = ["user", "project"].map((scope) => ({ scope, units: readInstalled(config, name, scope, root) }));
-    } catch {
+    } catch (e) {
+      ignore(`skills of ${name} not readable: no drift judged for it`, e);
       continue;
     }
     const present = scopes.flatMap(({ scope, units }) => units.filter((u) => u.version).map((u) => ({ ...u, scope })));
@@ -233,7 +234,8 @@ export function cliCopiesCheck(paths, realpath = (f) => fs.realpathSync(f)) {
   const real = [...new Set(paths.filter(Boolean).map((f) => {
     try {
       return realpath(f);
-    } catch {
+    } catch (e) {
+      ignore("apm-flow path does not resolve: keep the path as found", e);
       return f;
     }
   }))];
@@ -269,15 +271,45 @@ function defaultAppFacts(slug) {
   return { error: "network", detail: (r.error?.message || r.stderr || "no answer from GitHub").trim().split("\n")[0] };
 }
 
+// The modification time of a file in ms, or null when it cannot be read.
+function statMtime(f) {
+  try {
+    return fs.statSync(f).mtimeMs;
+  } catch (e) {
+    ignore(`cannot stat ${f}: no modification time`, e);
+    return null;
+  }
+}
+
+// The mode bits of a file, or null when it cannot be read.
+function statMode(f) {
+  try {
+    return fs.statSync(f).mode;
+  } catch (e) {
+    ignore(`cannot stat ${f}: no file mode`, e);
+    return null;
+  }
+}
+
 // probe is injectable for tests: { run(cmd, args) -> {ok,out}, which(cmd) -> path|"", exists(path) -> bool, read?(path) -> text|null }.
 // The probe doctor and the preflight use on this machine.
-export const defaultProbe = (cwd = process.cwd()) => ({ run: (c, a) => probeRun(c, a, cwd), which: (c) => probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out.split("\n")[0], exists: fs.existsSync, mtime: (f) => { try { return fs.statSync(f).mtimeMs; } catch { return null; } }, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
+export const defaultProbe = (cwd = process.cwd()) => ({ run: (c, a) => probeRun(c, a, cwd), which: (c) => probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out.split("\n")[0], exists: fs.existsSync, mtime: statMtime, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
 
+// runDoctor runs the groups below in this order. Each group returns its check results; a null result is dropped.
+// A failed config load stops doctor after the tool checks and the config check.
 export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = null, now = Date.now() } = {}) {
   const p = probe || defaultProbe(cwd);
+  const tools = toolChecks(p, { offline });
+  const { config, results: configResults } = configChecks(cwd);
+  if (!config) return [...tools, ...configResults].filter(Boolean);
+  const root = config.root;
+  const ctx = { offline, root, slug: repoSlug(root), read: p.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null)), dir: dir || stateDir(root), now };
+  return [...tools, ...configResults, ...repoChecks(config, p, ctx), ...providerChecks(config, p, ctx), ...scheduleChecks(config, ctx), ...quotaChecks(config, ctx), ...rulesChecks(config, ctx), ...toolingChecks(config, p, ctx)].filter(Boolean);
+}
+
+function toolChecks(p, { offline }) {
   const results = [];
   const add = (r) => r && results.push(r);
-
   add(check("node", atLeast(parseVersion(process.versions.node), [22, 0, 0]), `node ${process.versions.node}`, "install Node.js 22 or newer"));
   // Stdout only: a which that also reports misses on stderr must not add a bogus path. A test probe without whichAll skips it.
   add(cliCopiesCheck(p.whichAll ? p.whichAll("apm-flow") : []));
@@ -289,7 +321,13 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   add(check("git", git.ok, git.ok ? git.out : "git not found", "install git"));
   const ghv = p.run("gh", ["--version"]);
   add(check("gh", ghv.ok && atLeast(parseVersion(ghv.out), [2, 48, 0]), ghv.ok ? ghv.out.split("\n")[0] : "gh not found", "install the GitHub CLI 2.48 or newer (https://cli.github.com)"));
+  return results;
+}
 
+// { config, results }: config is null when it cannot be loaded, and results then holds the failing config check.
+function configChecks(cwd) {
+  const results = [];
+  const add = (r) => r && results.push(r);
   let config;
   try {
     // The recorded default-branch config, also in a linked worktree: a PR that changes the shared config (a state
@@ -309,11 +347,14 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
     }
   } catch (e) {
     add(check("config", false, e.message, e.code === "NO_PROFILE" ? "apm-flow migrate --apply (after a dry run), or apm-flow init" : `${SETUP}, or \`apm-flow init\``));
-    return results;
+    return { config: null, results };
   }
-  const root = config.root;
-  const slug = repoSlug(root);
-  const read = p.read || ((f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : null));
+  return { config, results };
+}
+
+function repoChecks(config, p, { offline, root, slug, read, dir, now }) {
+  const results = [];
+  const add = (r) => r && results.push(r);
   add(memoryCheck(config.verifierMemory, read(memoryFile(root, config.verifierMemory))));
   add(checkoutBehindCheck(p, root));
 
@@ -327,12 +368,18 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
       const live = p.run("gh", ["api", "repos/{owner}/{repo}/labels?per_page=100", "--paginate", "--slurp"]);
       const drift = live.ok ? labelDrift(JSON.parse(live.out).flat(), config.labels) : ["cannot list labels"];
       add(check("labels", !drift.length, drift.length ? drift.slice(0, 3).join("; ") : `${config.labels.length} labels in sync`, "apm-flow labels sync"));
-      add(blockedCheck(config, p, { dir: dir || stateDir(root), root, slug, now }));
+      add(blockedCheck(config, p, { dir, root, slug, now }));
     }
   }
+  return results;
+}
 
+// Skills, provider CLIs, models, headless access, agy settings and review tools.
+function providerChecks(config, p, { root, read, dir, now }) {
+  const results = [];
+  const add = (r) => r && results.push(r);
   // Providers in use: every participating provider (required) and any other provider with this kit installed.
-  const quiet = quiesced(dir || stateDir(root), now);
+  const quiet = quiesced(dir, now);
   const participating = allParticipatingProviders(config);
   for (const name of [...new Set([...participating, ...Object.keys(PROVIDERS), ...Object.keys(config.providers)])]) {
     const required = participating.includes(name);
@@ -364,7 +411,8 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
         ...(sd ? [typeof sd.user === "function" ? sd.user() : sd.user, sd.project && path.join(root, sd.project)] : []),
         ...extra,
       ].filter(Boolean);
-    } catch {
+    } catch (e) {
+      ignore(`skills directories of ${providerName} not resolved: treated as none`, e);
       return [];
     }
   };
@@ -390,7 +438,8 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
       try {
         const allow = JSON.parse(read(f) || "{}").permissions?.allow;
         return Array.isArray(allow) ? allow : [];
-      } catch {
+      } catch (e) {
+        ignore(`settings file ${f} is not JSON: its allow rules are skipped`, e);
         return [];
       }
     });
@@ -433,7 +482,8 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
   const runsAgy = participating.some((name) => {
     try {
       return isAgy(resolveProvider(config, name));
-    } catch {
+    } catch (e) {
+      ignore(`provider ${name} not resolved: not counted as agy`, e);
       return false;
     }
   });
@@ -445,7 +495,8 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
     let adapter;
     try {
       adapter = resolveProvider(config, target);
-    } catch {
+    } catch (e) {
+      ignore(`target ${target} not resolved: no agy effort check`, e);
       continue;
     }
     if (!isAgy(adapter)) continue;
@@ -472,18 +523,29 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
     const cli = p.run(cmd, ["--version"]);
     add(check(`review.${name}`, cli.ok, cli.ok ? `${tool.skill ? `skill ${tool.skill}` : ""}${tool.skill && tool.command ? ", " : ""}${tool.command ? `${cmd} command` : ""}` : `${cmd} is not callable`, `install the ${name} CLI or change review.providers`));
   }
+  return results;
+}
 
+function scheduleChecks(config, { slug }) {
+  const results = [];
+  const add = (r) => r && results.push(r);
   const kind = platformKind();
   for (const job of config.schedule.jobs) {
     const name = unitName(slug, job);
     if (kind === "cron") add(check(`schedule.${job}`, false, "cron entries cannot be verified", `apm-flow schedule print ${job} and keep it in your crontab`, "warn"));
     else add(check(`schedule.${job}`, isInstalled(kind, name), `${kind} ${name}`, `apm-flow schedule install ${job}`));
   }
+  return results;
+}
+
+function quotaChecks(config, { dir, now }) {
+  const results = [];
+  const add = (r) => r && results.push(r);
   // The quota guard reads the usage Paseo reports (engine/quota.mjs); a provider without a fresh report counts as
   // available, so the guard is a warning, never a failure.
   const quotaActive = config.quota.enabled || Object.values(config.quota.providers || {}).some((pq) => pq?.enabled);
   if (quotaActive) {
-    const usage = readUsage(dir || stateDir(root));
+    const usage = readUsage(dir);
     const targets = allParticipatingTargets(config).filter((t) => quotaSettingsFor(config, t).enabled);
     const unknown = targets.filter((t) => !usageFor(config, usage, t, now));
     const summary = targets.map((t) => `${t}@${quotaSettingsFor(config, t).pausePercent}%`).join(", ");
@@ -497,22 +559,35 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
       ),
     );
   }
-  // The rules and the provider confinement (design 7.5).
+  return results;
+}
+
+// The rules and the provider confinement (design 7.5).
+function rulesChecks(config, { root, slug, dir }) {
+  const results = [];
+  const add = (r) => r && results.push(r);
   try {
     const store = new ConfigStore({ root, slug });
-    add(rulesGapsCheck(config, { grants: store.grants(), cwd: root, state: dir || stateDir(root) }));
+    add(rulesGapsCheck(config, { grants: store.grants(), cwd: root, state: dir }));
     add(grantsCheck(store.grants()));
     add(readableCheck(config));
     add(notifyCheck(config));
-    add(providerConfineCheck(config, { runs: listRuns(dir || stateDir(root)).filter((r) => ACTIVE_STATES.includes(r.state)), entries: store.runtime() }));
+    add(providerConfineCheck(config, { runs: listRuns(dir).filter((r) => ACTIVE_STATES.includes(r.state)), entries: store.runtime() }));
   } catch (e) {
     add(check("rules.gaps", false, `could not evaluate the rules: ${String(e.message).split("\n")[0]}`, "apm-flow config check", "warn"));
   }
+  return results;
+}
+
+// The configured checks, the dependencies, the engine's preflight and the provider capabilities.
+function toolingChecks(config, p, { root, read, dir, now }) {
+  const results = [];
+  const add = (r) => r && results.push(r);
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
   for (const r of depsCheck(config, { root, exists: p.exists, mtime: p.mtime ?? (() => null) })) add(r);
   // The engine's preflight, run fresh and cached for the engine (preflight.mjs). Its identity line repeats the
   // identity checks above, so doctor leaves it out.
-  const pre = preflight({ config, root, dir: dir || stateDir(root), probe: p, now, force: true });
+  const pre = preflight({ config, root, dir, probe: p, now, force: true });
   for (const r of pre.results) if (r.id !== "preflight.identity") add(r);
   add(providerCapabilitiesCheck(config));
   return results;
@@ -529,7 +604,8 @@ function withBlockedEvidence(p, issue) {
     try {
       const r = p.run("gh", ["api", path, "--paginate", "--slurp"]);
       return r.ok ? JSON.parse(r.out).flat() : null;
-    } catch {
+    } catch (e) {
+      ignore(`gh api ${path} gave no JSON: that part of the blocked evidence is unknown`, e);
       return null;
     }
   };
@@ -590,7 +666,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
     const viaGh = GH_HELPER_RE.test(helper.out) || GH_HELPER_RE.test(p.run("git", ["config", "--get-all", "credential.helper"]).out);
     add(check("identity.git", viaGh, viaGh ? "git uses gh's credentials" : "git does not use gh's credentials, so pushes may not be the App's", "gh auth setup-git", "warn", "gh auth setup-git"));
     if (keys && !offline) {
-      const mode = p.mode ? p.mode(path.join(appDir(slug), "app.pem")) : (() => { try { return fs.statSync(path.join(appDir(slug), "app.pem")).mode; } catch { return null; } })();
+      const mode = p.mode ? p.mode(path.join(appDir(slug), "app.pem")) : statMode(path.join(appDir(slug), "app.pem"));
       const facts = (p.appFacts || defaultAppFacts)(slug);
       const hasWorkflows = (p.exists || fs.existsSync)(path.join(root, ".github", "workflows"));
       for (const r of appChecks(facts, { appSlug: config.appSlug, want: requiredPermissions({ hasWorkflows }), keysMode: mode })) add(r);
@@ -627,7 +703,8 @@ function listWorkflows(root, read) {
   let names = [];
   try {
     names = fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort();
-  } catch {
+  } catch (e) {
+    ignore(`no workflow directory ${dir}: no workflow files`, e);
     return [];
   }
   return names.map((f) => ({ file: `.github/workflows/${f}`, text: read(path.join(dir, f)) || "" }));
@@ -644,7 +721,8 @@ function workflowCommands(workflows) {
     let doc;
     try {
       doc = YAML.parse(text);
-    } catch {
+    } catch (e) {
+      ignore(`workflow ${file} is not YAML: reported as unparseable`, e);
       bad.push(file);
       continue;
     }
@@ -720,7 +798,7 @@ export function setupDependencies(root, { dryRun = false, run } = {}) {
     ignore("config not readable yet: the dependency step is skipped", e);
     return {};
   }
-  const state = depsState(config, { root, exists: fs.existsSync, mtime: (f) => { try { return fs.statSync(f).mtimeMs; } catch { return null; } } });
+  const state = depsState(config, { root, exists: fs.existsSync, mtime: statMtime });
   if (!state?.stale) return {};
   const setup = typeof config.commands?.setup === "string" && config.commands.setup.trim() ? config.commands.setup.trim() : null;
   if (!setup) return { left: `This machine's dependencies are stale (${state.reason}) and the repository names no setup command: set commands.setup in ${EXAMPLE_PATH} (for example \`npm ci --cache .apm/npm-cache\`), run it, then run apm-flow setup again.` };
