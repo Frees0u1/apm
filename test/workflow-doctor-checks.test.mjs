@@ -89,6 +89,53 @@ test("runDoctor includes the checks results, using the injected probe", () => {
   assert.equal(byId(none, "checks.ci")?.ok, false);
 });
 
+function orderRepo(prefix, yml = "", profile = "") {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  spawnSync("git", ["remote", "add", "origin", "https://github.com/octo/repo.git"], { cwd: repo });
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+  const base = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
+  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), base + yml);
+  useLocalProfile(repo, { text: `dispatch:\n  provider: claude\n${profile}` });
+  return repo;
+}
+const orderProbe = {
+  run: (c) => (c === "git" ? { ok: true, out: "git version 2.45.0" } : c === "gh" ? { ok: true, out: "gh version 2.69.0" } : { ok: true, out: "1.0.0" }),
+  which: () => "/usr/local/bin/x",
+  whichAll: () => [],
+  exists: () => false,
+  read: () => null,
+  listWorkflows: () => [],
+};
+
+test("runDoctor returns its checks in a fixed order (#1476)", () => {
+  // Schedule jobs and the quota guard on, so scheduleChecks and quotaChecks emit results and their place is pinned.
+  const repo = orderRepo("apm-doctor-order-", "", "schedule:\n  jobs: [report]\nquota:\n  enabled: true\n");
+  try {
+    const r = runDoctor({ cwd: repo, offline: true, probe: orderProbe });
+    const ids = r.map((x) => x.id);
+    assert.deepEqual(ids.slice(0, 6), ["node", "cli.copies", "git", "gh", "config", "memory"]);
+    const at = (id) => ids.indexOf(id);
+    for (const [a, b] of [["memory", "skills.claude"], ["skills.claude", "provider.claude"], ["provider.claude", "schedule.report"], ["schedule.report", "quota"], ["quota", "rules.gaps"], ["rules.gaps", "provider.capabilities"]]) {
+      assert.ok(at(a) >= 0 && at(b) >= 0 && at(a) < at(b), `${a} comes before ${b}`);
+    }
+    assert.equal(new Set(ids).size, ids.length, "no check id twice");
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("runDoctor with an unreadable config returns only the tool checks and the failing config check (#1476)", () => {
+  const repo = orderRepo("apm-doctor-badcfg-", "\nchecks: [unclosed\n");
+  try {
+    const r = runDoctor({ cwd: repo, offline: true, probe: orderProbe });
+    assert.deepEqual(r.map((x) => x.id), ["node", "cli.copies", "git", "gh", "config"]);
+    assert.equal(byId(r, "config").ok, false);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test("runDoctor threads active and expired quiesce markers into skills drift checks (#1341)", () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doctor-quiesce-"));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doctor-quiesce-state-"));

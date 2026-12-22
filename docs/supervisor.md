@@ -71,4 +71,6 @@ Use `apm-flow supervisor <subcommand>` to inspect and operate the supervisor:
 - `apm-flow supervisor allow`: Autopilot-only gated worktree-scoped worker permission command (at most 6 hours).
 - `apm-flow supervisor answer <run> <request> allow|deny|ask --reason <text>`: Autopilot-only. Answers one waiting worker permission request once, with a reason that is always recorded. `ask` answers nothing: the request stays pending and the board's permission card shows the supervisor's reason as a note for you. It never grants "always allow", never answers a question, and never overrides a request the broker denies (Tier 0 or a rule). `apm-flow stats` counts it as autopilot.
 
+In `autopilot`, you get a push only when you must act: a decision only you can answer, a request the supervisor could not finish, a stalled engine, a request that waited the `askTimeoutFatal` time, or lost autopilot rights. The engine sends the same push only once in 30 minutes.
+
 See [workflow/spec/supervisor.md](../workflow/spec/supervisor.md) for the full specification of event selection, delivery leases, escalation, and Autopilot PR approval gates.
