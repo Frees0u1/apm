@@ -95,6 +95,10 @@ A complete run replaces `.apm/eva/report.json` in one atomic rename. An incomple
 
 `scripts/eva/sample.mjs` defines the record that an Eva detector emits after it reads a snapshot. It exports `validateSample`, `parseSample`, `serializeSample`, `sampleId` and `SAMPLE_VERSION`. It is a library for later scripts and has no command. [Delivery sample](../workflow/spec/report.md#delivery-sample) gives the format, the identity rule and the compatibility rules. `test/eva-sample.test.mjs` tests the module.
 
+### Local link samples
+
+`scripts/eva/doc-links.mjs` scans relative Markdown file links in `docs/` and `workflow/spec/` at one fixed git revision. It exports `scanLinks`, `docLinksCollector` and `extractLinks`. The detector runs offline under `runCollectors`. It emits a delivery sample for each missing local target. [Local link samples](../workflow/spec/report.md#local-link-samples) gives the parser, path, sample and budget rules. `test/eva-doc-links.test.mjs` tests the module.
+
 ### Coverage gaps
 
 `scripts/eva/coverage-gaps.mjs` finds complex functions that have an uncovered branch. It exports `detectCoverageGaps`, `parseLcov`, `measureComplexity` and `coverageGapsCollector`. It is a library and has no command. It runs no test and no coverage tool. You make the lcov file first.
