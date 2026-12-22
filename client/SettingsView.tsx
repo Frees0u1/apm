@@ -216,7 +216,9 @@ function BoardSettings({ data, onRetry, pad, onLive, showGitHub, onShownGitHub }
             </SettingRow>
           </SettingGroup>
           <RequestSettings value={requests} onChange={setRequests} />
-          <View ref={githubBox} tabIndex={-1} accessibilityLabel="GitHub settings" onLayout={(e) => { githubY.current = e.nativeEvent.layout.y; }} style={{ gap: space[6] }}>
+          <View ref={githubBox} tabIndex={-1} role="group" accessibilityLabel="GitHub settings"
+            // Settings is display:none while About is open and measures 0 x 0 then: keep the last real offset.
+            onLayout={(e) => { if (e.nativeEvent.layout.height > 0) githubY.current = e.nativeEvent.layout.y; }} style={{ gap: space[6] }}>
             <GitHubGroup data={data} ghUser={ghUser} ghPath={ghPath} gen={gen} errors={errors}
               onUser={(v) => { setGhUser(v); setErrors((e) => ({ ...e, ghUser: undefined })); }}
               onPath={(v) => { setGhPath(v); setErrors((e) => ({ ...e, ghPath: undefined })); }} onRetry={onRetry} />
