@@ -28,7 +28,9 @@ export function trackerProblems(issues) {
       for (const n of kids) if (isEpic(byNumber.get(n))) out.push(`#${i.number}: epic lists epic #${n} as an item (nested epics)`);
     }
     const parent = byNumber.get(partOf(i.body));
-    if (parent && partOf(parent.body)) out.push(`#${i.number}: tracker is a third level (under #${parent.number}, under #${partOf(parent.body)})`);
+    // A level counts only when the cascade reaches it: the grandparent is open and lists the parent as an engine-filed child.
+    const grand = parent && byNumber.get(partOf(parent.body));
+    if (grand && Object.values(filedChildren(grand.body)).includes(parent.number)) out.push(`#${i.number}: tracker is a third level (under #${parent.number}, under #${grand.number})`);
   }
   return out;
 }

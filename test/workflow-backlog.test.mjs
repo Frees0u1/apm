@@ -124,6 +124,14 @@ const fakeGh = (issues, prs = []) => {
   };
 };
 
+test("pool: a Ready epic is no pick, holds no capacity and is named in a note", () => {
+  const issues = [issue(1, ["Ready", "Epic"]), issue(2, ["Ready", "Size:S"])];
+  const small = { ...config, dispatch: { ...config.dispatch, capacity: { ...config.dispatch.capacity, implementer: 4 } } };
+  const out = pool(small, fakeGh(issues), { ok: false, note: "off" });
+  assert.deepEqual(out.items, ["#2 t2"]);
+  assert.deepEqual(out.notes.slice(0, 2), ["capacity: 4 of 4 free (0 Working)", "Ready skipped: #1: epic"]);
+});
+
 test("pool: Ready, then ranked Backlog up to the capacity left, with the reason", () => {
   const issues = [issue(1, ["Ready"]), issue(2, ["Working"]), issue(3, ["Backlog", "Size:S"]), issue(4, ["Backlog", "Priority:P0", "Size:L"]), issue(5, ["Backlog"]), issue(6, ["Backlog"])];
   const gh = fakeGh(issues, [{ headRefName: `${config.branchPrefix}6` }]);

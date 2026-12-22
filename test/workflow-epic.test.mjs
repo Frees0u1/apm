@@ -125,6 +125,11 @@ test("AC-6: trackerProblems names an epic that lists an epic and a third tracker
   assert.match(trackerProblems(nested).join("\n"), /#1: epic lists epic #2/);
   const third = [epic(1, `E.\n\n${box(2, "a")}`), issue(2, ["Backlog"], { body: `Part of #1.\n\n${box(3, "b")}` }), issue(3, ["Backlog"], { body: `Part of #2.\n\n${box(4, "c")}` })];
   assert.match(trackerProblems(third).join("\n"), /#3: tracker is a third level \(under #2, under #1\)/);
+  // An epic filed under a closed planning issue (not open, not listing it) does not make its items a third level.
+  const orphanParent = [epic(1, `E.\n\nPart of #99.\n\n${box(2, "a")}`), issue(2, ["Backlog"], { body: `Part of #1.\n\n${box(3, "b")}` })];
+  assert.deepEqual(trackerProblems(orphanParent), []);
+  const unlisted = [issue(5, ["Backlog"], { body: `Top.\n\n${box(9, "z")}` }), ...orphanParent.map((i) => (i.number === 1 ? { ...i, body: `E.\n\nPart of #5.\n\n${box(2, "a")}` } : i))];
+  assert.deepEqual(trackerProblems(unlisted), [], "a grandparent that does not list the parent");
   const clean = [epic(1, `E.\n\n${box(2, "a")}`), issue(2, ["Backlog"], { body: `Part of #1.\n\n${box(3, "b")}` }), issue(3, ["Backlog"], { body: "Part of #2." })];
   assert.deepEqual(trackerProblems(clean), []);
 });
