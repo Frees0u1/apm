@@ -13,10 +13,17 @@ import { radius, space, type } from "./tokens";
 export const SUPERVISOR_DAY_KEY = ["apm", "supervisor-day"] as const;
 const REFRESH_MS = 60_000;
 
+// A refresh the user asked for (the toolbar, a pull, Retry) skips the server's 60 s cache; the plain poll keeps it.
+let forceNext = false;
+export function refreshSupervisorDay(run: () => Promise<unknown>) {
+  forceNext = true;
+  return run().finally(() => { forceNext = false; });
+}
+
 const issueUrl = (repo: string, n: number) => `https://github.com/${repo}/issues/${n}`;
 
 type Figure = { key: string; label: string; value: number };
-export const supervisorFigures = (d: Day): Figure[] => [
+const supervisorFigures = (d: Day): Figure[] => [
   { key: "swaps", label: "Swaps", value: d.swaps },
   { key: "perm-ok", label: "Permissions approved", value: d.permissions.approved },
   { key: "perm-up", label: "Permissions escalated", value: d.permissions.escalated },
@@ -62,7 +69,7 @@ export function SupervisorDay({ repo }: { repo: string }) {
   const q = useQuery({
     queryKey: [...SUPERVISOR_DAY_KEY, repo],
     queryFn: async () => {
-      const r = await read({ repo });
+      const r = await read({ repo, refresh: forceNext || undefined });
       // A failed summary is an error with its message, so Retry reads again.
       if (r.status === "error") throw new Error(r.message);
       return r;
@@ -74,7 +81,7 @@ export function SupervisorDay({ repo }: { repo: string }) {
     return (
       <View style={shell}>
         <Title text="Supervisor today" />
-        <InlineError text={`Couldn't read the supervisor summary: ${msg(q.error)}`} onRetry={() => void q.refetch()} retryLabel="Retry Supervisor today" />
+        <InlineError text={`Couldn't read the supervisor summary: ${msg(q.error)}`} onRetry={() => void refreshSupervisorDay(q.refetch)} retryLabel="Retry Supervisor today" />
       </View>
     );
   }
@@ -83,7 +90,7 @@ export function SupervisorDay({ repo }: { repo: string }) {
   if (q.data.status !== "ok") return null;
   const day = q.data.day;
   // A later read failed: the last counts stay, with the error and Retry under them and in the popup.
-  const stale = q.error ? <InlineError text={`Couldn't refresh the supervisor summary: ${msg(q.error)}`} onRetry={() => void q.refetch()} retryLabel="Retry Supervisor today" /> : null;
+  const stale = q.error ? <InlineError text={`Couldn't refresh the supervisor summary: ${msg(q.error)}`} onRetry={() => void refreshSupervisorDay(q.refetch)} retryLabel="Retry Supervisor today" /> : null;
   return (
     <View style={shell}>
       <Title text="Supervisor today" />
