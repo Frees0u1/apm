@@ -68,7 +68,11 @@ export function fetchRoute(args: string[]): FetchRoute | null {
     if (a === "-f" && v !== undefined && target === "graphql") {
       const eq = v.indexOf("=");
       if (eq < 1) return null;
-      fields.push([v.slice(0, eq), v.slice(eq + 1)]);
+      const key = v.slice(0, eq);
+      // gh lets a repeated key win last, sends operationName at the top level and builds arrays and objects from key[]= and key[a]=:
+      // those shapes stay with gh so a read query cannot hide a mutation and the body stays what gh sends.
+      if (!/^[A-Za-z_]\w*$/.test(key) || key === "operationName" || fields.some(([k]) => k === key)) return null;
+      fields.push([key, v.slice(eq + 1)]);
       i++; continue;
     }
     return null;
