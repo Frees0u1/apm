@@ -51,7 +51,7 @@ createRoot(document.getElementById("root")!).render(
           <RichSidebar theme={{ colors } as never} host={{ id: "local", label: "local" }} layout={{ compact: q.get("compact") === "1", platform: "web" }} currentScreen={null} openScreen={() => {}} openPopover={() => {}} />
         </div>
       ) : <div style={{ height: "100vh", display: "flex" }}>
-        <ApmScreen theme={{ colors }} host={{ id: "local", label: "local" }} layout={{ compact: q.get("compact") === "1", platform: "web" }} params={{ view: q.get("view") ?? "" }} />
+        <ApmScreen theme={{ colors }} host={{ id: "local", label: "local" }} layout={{ compact: q.get("compact") === "1", platform: "web" }} params={{ view: q.get("view") ?? "" }} navigation={{ openAgent: () => {} } as never} />
       </div>}
     </PluginRpcProvider>
   </QueryClientProvider>,

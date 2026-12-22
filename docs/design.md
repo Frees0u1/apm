@@ -357,7 +357,7 @@ Top to bottom:
 | Title row | The state icon (16, with its state name as the accessibility label), then the title: `title` role (14/500), max 3 lines, a link (`accessibilityRole="link"`, label "Open issue #N"). |
 | Tags | Only when there are any. A wrapping row, gap 6, of kit `Chip`s: **Manual** (purple family), every priority the issue has, its size (`Size M`) and **Design**. No issue type, age or other labels on the card. |
 | Blocked ask | On a `Blocked` card, the quoted ask under the tags (opens the Answer sheet). On wide web, the Answer sheet puts focus on the Reply field when it opens. On compact, it does not, so the phone keyboard stays closed until the user taps the field. |
-| Footer row (min height 24) | `#188` in `meta` muted, tabular; the stage chip in the `Working` column (**Design** on `PendingDesign`, **Coding** on `Working`; a kit `Chip`); then a flexible spacer and, right-aligned, the agent avatars, the quiet `Take over`/`Hand back` and `Move` controls (`Hand back` opens the Hand back sheet below when the host runs the engine; `meta`, `foregroundMuted`, 24 high, radius 6, hitSlop to 44 on compact; label "Move #188". During a write, `Saving…` or `Moving…` replaces the label and the control keeps its width, so the row does not shift), and the primary action. Wraps on a phone with the primary action at the right end of its line. |
+| Footer row (min height 24) | `#188` in `meta` muted, tabular; the stage chip in the `Working` column (**Design** on `PendingDesign`, **Coding** on `Working`; a kit `Chip`); then a flexible spacer and, right-aligned, the agent avatars, the quiet `Move` control (`meta`, `foregroundMuted`, 24 high, 32 on compact, radius 6, hitSlop 4, or 2 on compact, so hit areas do not overlap; label "Move #188". During a move, `Moving…` replaces the label and the control keeps its width, so the row does not shift), and the primary action. Pause, Close and Take over/Hand back are rows in the Move sheet (2.2.3); `Hand back to APM` opens the Hand back sheet below when the host runs the engine. Wraps on a phone with the primary action at the right end of its line. |
 | Primary action (issue #191, #228) | The one emphasised control, 24 high (32 on compact), radius 6, 12/600. **Review**, **Review design** and **Answer** (what waits on the maintainer) are filled (`foreground` fill, `surface0` text). **Ready** (Triage's) is outlined (1px `foregroundMuted`, `foreground` text). **Start now** and **Open agent** are quiet (no fill, `foreground` text at 500). Per kit state: `Ready` (no state, `Triage`, `Backlog`, or `Blocked` with nothing waiting), `Start now` (`Ready` when no live implementer run is known, via `apm.work.start`, disabled with the refusal reason in the card's waiting chip (2.2.2) and the button tooltip, from panel state and re-checked via `apm-flow admit` on press; when `admit` refuses solely because an implementer is already running, returns `alreadyRunning: true` with the live run's metadata and shows a confirmation dialog offering **Open agent** / **Cancel** — waiting with a loading state until `agentId` is ready if still `queued`/`starting`, or falling back to **Open in APM**), `Open agent` (`Working`, or `Ready` when the engine snapshot already lists an active implementer run, opening the live Paseo agent or the run in the APM panel), `Review design` (`PendingDesign`), `Review` (`PendingReview`), `Answer` (`Blocked` when a blocker comment, decision, or permission waits). Custom states/workflows show no primary button. |
 
 The state icon on the card repeats the column's, so a card still tells its state when it is read alone (a phone shows one column at a time); the stage chip tells the `Working` column's two states apart.
@@ -368,11 +368,13 @@ The state icon on the card repeats the column's, so a card still tells its state
 
 #### 2.2.3 Move control
 
-1. Press Move. A host `Modal` opens titled `Move #214`. On compact it presents as a bottom sheet (assumed; see section 5).
+1. Press Move. A host `Modal` opens titled `#214`. On compact it presents as a bottom sheet (assumed; see section 5).
 2. The body lists every column in board order as full-width rows, min height 44 (48 on compact), 14/500 `foreground`.
 3. The row of the card's state is `foregroundMuted`, has a trailing `Check` icon, `accessibilityState={{ selected: true, disabled: true }}`, and does nothing on press. A row the state machine does not allow from the card's state (`canMoveTo`, [states.md](../workflow/spec/states.md) section 1) is `foregroundMuted` and disabled the same way, without the check. A `PendingDesign` card has no checked row: it can move to `Working`, the column it shows in (the design accepted, or feedback), though a drop on that column is no move.
 4. Choosing a row closes the modal at once and runs the same optimistic move as a drop. The card lands at the tail of the target column until the server list settles the move. The card travels to its new place on `glide` (3), and the wide board scrolls sideways to the column on `flow` when it is off screen.
 5. Escape, the scrim, and the host close button dismiss it. Focus returns to the Move control.
+
+6. Below the columns, the sheet lists the work actions as labeled rows of the same size: **Pause** or **Resume**, **Close work**, and **Take over manually** or **Hand back to APM**. Each row shows only when it applies (`workControls`, and `Manual` for the last). A row does what the card control did: Pause and Resume send the request and show its toast, Close work opens the Close dialog, **Take over manually** sets `Manual`, and **Hand back to APM** opens the Hand back sheet. Choosing a row closes the modal. Pause and Resume are disabled while the request is in flight.
 
 There is no "Cancel" row; the host close is enough.
 
@@ -434,11 +436,13 @@ The list has a header row (Pull request, Agent, Checks, Verifier, Updated). A ro
 | State icon | `CircleDot` (waits on you), `CircleDashed` (revising), `OctagonAlert` in `statusDanger` for a blocked PR; 16. |
 | Title | `#231` (`owner/name#231` with several repositories) in muted tabular text, then the title, 14/500, one line (two on compact). Pressing it opens the sheet. Under it, 12 muted: the "Needed" preview of a blocked PR, else the progress line (its detail is the hover text). |
 | Flags | **Manual** badge, the stage chip (**Code review**, **Design review**, **Coding**, **Designing**, **Draft**, **Waiting on maintainer**; outlined, 12/600), "Your PR" and "You requested changes" as 12/500 muted. On compact they sit under the title. |
-| Agent | The agent avatars (`AgentRow`); hidden on compact. |
+| Agent | The agent avatars (`AgentRow`). On compact they show on the second line, before the chips. |
 | Checks | A chip with an icon and a word: `CircleCheck` **Passed** (`statusSuccess`), `CircleX` **Failed** (`statusDanger`), `CircleDashed` **Running** (`statusWarning`); omitted with no checks. |
 | Verifier | A chip with an icon and a word on code reviews in To review and Agents revising: `ShieldCheck` **Pass**, `ShieldX` **Fail**, `Shield` **None**; none for a design review or in a repository without verdict labels. |
 | Updated | The age, 12 muted, tabular; hidden on compact. |
-| Action | One button, right-aligned: **Review** (`primary`) where the maintainer can act (all design reviews; code reviews except their own PRs in a repository with no approve comment), **Open agent** (quiet) on a PR whose agent is live, **Open** (quiet) otherwise. On compact the chips and the action share the second line, so neither is ever hidden. |
+| Action | One button, right-aligned: **Review** (`primary`) where the maintainer can act (all design reviews; code reviews except their own PRs in a repository with no approve comment), **Open agent** (quiet) on a PR whose agent is live, **Open** (quiet) otherwise. On compact the avatars, the chips and the action share the second line. When the line is too narrow, the avatars and chips wrap to a new line first. The action keeps its full width and stays right-aligned, so it is never clipped. |
+
+Each block of For you (Needs you, the PR sections, Merge queue and Providers) starts `space[3]` below the block above it. This applies to every view of Merge queue (the queue, the read error and the loading skeleton).
 
 A blocked PR is drawn in the Blocked color family. The state-label pill moves into the sheet, where it shows in Agents revising and in To review when the label is not `PendingReview` or `PendingDesign`.
 
@@ -1761,7 +1765,7 @@ A sixth tab, **Docs**, last in the tab bar: `For you | Tasks | APM | Agents | St
 
 - **Wide:** a 280 px list on the left, the file on the right in a column at most 760 px wide. The first file opens at once.
 - **Compact:** the list fills the screen. A file replaces it, with a **Files** button above the file that returns to the list.
-- **List:** files grouped by folder in this order: the repository root, `docs/`, `workflow/spec/`, then all other folders by name. The group title is the folder (`Repository root` for the root). Each row shows the file name, and the open file is highlighted.
+- **List:** files grouped by folder in this order: the repository root, `docs/`, `workflow/spec/`, then all other folders by name. The group title is the folder (`Repository root` for the root). Each row shows the file name, and the open file is highlighted. A row is 32 px high with a pointer and 44 px high on touch.
 - **File:** the path in monospace, then the text rendered by `Markdown` from `@getpaseo/plugin/client/ui`. Relative links and images stay inert.
 
 ### 11.3 States
@@ -1769,7 +1773,7 @@ A sixth tab, **Docs**, last in the tab bar: `For you | Tasks | APM | Agents | St
 - Loading: skeleton rows for the list, two skeleton blocks for a file.
 - No checkout on this host: the same empty state as Stats, without the path field.
 - No tracked Markdown file: an empty state.
-- A failed read of the list or of a file: a banner with **Retry**.
+- A failed read of the list or of a file: a banner with **Retry**. The banner for a file does not repeat the path. The path shows on the line above it. The banner gives the reason only (`Couldn't read this file: <reason>`).
 
 ### 11.4 Data and trust boundary
 
