@@ -348,3 +348,35 @@ test("a list answer reports the repositories it covers", async () => {
   const t = rig({ snapshot: true });
   assert.deepEqual((await listPrs()).repos, [t.repo]);
 });
+
+// A second configured repository on the rig: it has no snapshot, so any read of it shows as a gh call that names it.
+function twoRepos(t: ReturnType<typeof rig>) {
+  const other = `${t.repo}-other`;
+  useStore({ read: async () => ({ status: "valid", values: { ...t.values, repos: [t.repo, other] } }) } as never);
+  return other;
+}
+
+test("with repo, the issue and PR lists read only that configured repository, matched case-insensitively (AC-1)", async () => {
+  const t = rig({ snapshot: true });
+  const other = twoRepos(t);
+  const issues = await listIssues(t.repo.toUpperCase());
+  assert.deepEqual(issues.items.map((i) => [i.repo, i.number]), [[t.repo, 5]]);
+  const prs = await listPrs(false, t.repo.toUpperCase());
+  assert.deepEqual(prs.repos, [t.repo]);
+  assert.deepEqual(prs.items.map((p) => [p.repo, p.number]), [[t.repo, 7]]);
+  assert.equal(t.calls(new RegExp(other)).length, 0, "no call names the other repository");
+  // Without repo, both are read.
+  await listIssues();
+  assert.ok(t.calls(new RegExp(other)).length > 0, "the unscoped list reads the other repository");
+});
+
+test("an unconfigured repo gets an empty answer and no GitHub, snapshot or config read (AC-1)", async () => {
+  const t = rig({ snapshot: true });
+  await listPrs(); // warm the login so only list reads are left to count
+  const before = t.calls().length;
+  const issues = await listIssues("evil/repo");
+  assert.deepEqual(issues.items, []);
+  const prs = await listPrs(false, "evil/repo");
+  assert.deepEqual([prs.items, prs.repos], [[], []]);
+  assert.equal(t.calls().length, before);
+});
