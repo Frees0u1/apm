@@ -47,7 +47,7 @@ const LABEL = { tasks: "Tasks", reviews: "For you", apm: "APM", stats: "Stats", 
 // review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
 // -revise: the Revise message box with a message typed.
 const FRAMES = list(args.frames, "");
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "count", "settings"];
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "count", "settings"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const badFrames = FRAMES.filter((n) => !FRAME_NAMES.includes(n));
 if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; use ${FRAME_NAMES.join(",")}.`); process.exit(1); }
@@ -135,6 +135,12 @@ async function recordFrames(browser, name, size, theme) {
     await click(/^Move #\d+/); await page.waitForTimeout(500);
     await page.getByText("In progress", { exact: true }).last().click({ timeout: 3000 });
     await shoot(30); // the 600 ms round trip, then the move and the settle
+  } else if (name === "move-sheet") {
+    await tab("Tasks"); await page.waitForTimeout(800);
+    if (s.compact) { await page.getByText("Working", { exact: true }).first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(800); }
+    await shoot(1); // the card footer
+    await click(/^Move #\d+/); await page.waitForTimeout(700);
+    await shoot(1); // the open sheet with its action rows
   } else if (name === "count" && s.compact) {
     throw new Error("count is wide only: the phone layout has no Answer button in the fixture inbox");
   } else if (name === "count") {
