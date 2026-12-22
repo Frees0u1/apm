@@ -23,7 +23,7 @@ type Fn = (...args: unknown[]) => unknown;
 type Mod = Record<string, Fn>;
 type Obj = Record<string, Fn>;
 
-export type Session ={ readsOf: Record<string, () => Promise<void>>; stop(): void };
+type Session = {readsOf: Record<string, () => Promise<void>>; stop(): void };
 export type Target = { root: string; cli: string; repo: string; checkout: string };
 
 // A watch settles at its first pushed event; a read error that the panel reports in the event counts as a failure.
