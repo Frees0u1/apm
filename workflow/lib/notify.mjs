@@ -76,7 +76,7 @@ export function report(config, gh, { force = false, dryRun = false, now = Date.n
   const message = lines.join("\n");
   if (!dryRun) {
     const needs = needsUser(sum);
-    const eventId = stalled && lines.length === 1 && !sentSummary ? "engine.stalled" : needs ? "report.needs-you" : "report.status";
+    const eventId = !sentSummary ? "engine.stalled" : needs ? "report.needs-you" : "report.status";
     emitNotify(config, eventId, { title: needs ? "APM needs you" : "APM status", message: message.split("\n").slice(0, sum.decisions.length ? 4 : 3).join(" / ") });
     writeJson(file, { key, at: now, stallAt: stalled ? now : last.stallAt || 0 });
   }
