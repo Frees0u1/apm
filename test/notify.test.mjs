@@ -148,7 +148,7 @@ test("emitNotify: with no notifications config every event pushes with a 30-minu
 test("notifications: an unknown event id or a bad value is a validation error", () => {
   const bad = (n) => validateValue(n, SCHEMA.fields.notifications, ["notifications"]).errors;
   assert.deepEqual(bad({ events: { "report.status": { channel: "push" } } }), []);
-  assert.match(bad({ events: { "report.nope": { channel: "push" } } }).join("\n"), /notifications\.events\.report\.nope/);
+  assert.match(bad({ events: { "report.nope": { channel: "push" } } }).join("\n"), /notifications\.events\["report\.nope"\]/);
   assert.ok(bad({ events: { "report.status": { channel: "loud" } } }).length);
   assert.ok(bad({ events: { "report.status": { modes: { night: { channel: "off" } } } } }).length);
   assert.ok(bad({ quietHours: { from: "25:00", to: "07:00" } }).length);

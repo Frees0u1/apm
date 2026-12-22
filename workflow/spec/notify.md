@@ -82,7 +82,7 @@ The board runs the command in the checkout of the repository for each notice. It
 
 `resolveChannel` and `emitNotify` pick the channel in this order:
 
-1. The channel of the event: `notifications.events.<id>.channel`. The default is `push`.
+1. The channel of the event: `notifications.events.<id>.channel`. The default is `push`. An id has a dot, so a key command writes it in brackets: `notifications.events["pr.ready"].channel` ([config.md](config.md), Key form).
 2. The mode override: `notifications.events.<id>.modes.<mode>.channel` for the live supervisor mode ([supervisor.md](supervisor.md)). It wins over step 1.
 3. Quiet hours: inside `notifications.quietHours` (`from` and `to` as `HH:MM` in machine local time), a `push` becomes `inbox`. A window with `from` later than `to` crosses midnight.
 4. The rate limit: when `notifications.rateLimit` (`max` and `per`) is set and the log holds `max` pushes inside `per`, a `push` becomes `inbox`. The check runs under the state lock.

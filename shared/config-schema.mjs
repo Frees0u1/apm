@@ -233,8 +233,42 @@ export const SCHEMA = obj({
 });
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-export const splitKey = (key) => (Array.isArray(key) ? key : String(key).split(".").filter(Boolean));
-export const joinKey = (parts) => parts.join(".");
+// A key is dotted parts. A part with a dot in it is quoted: a["b.c"].d or a."b.c".d. Keys with no quote split as before.
+export function splitKey(key) {
+  if (Array.isArray(key)) return key;
+  const s = String(key);
+  if (!/["[\]]/.test(s)) return s.split(".").filter(Boolean);
+  const parts = [];
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === ".") i++;
+    else if (s[i] === "[" && s[i + 1] === '"') {
+      const end = s.indexOf('"]', i + 2);
+      if (end < 0) return s.split(".").filter(Boolean);
+      parts.push(s.slice(i + 2, end));
+      i = end + 2;
+    } else if (s[i] === '"') {
+      const end = s.indexOf('"', i + 1);
+      if (end < 0) return s.split(".").filter(Boolean);
+      parts.push(s.slice(i + 1, end));
+      i = end + 1;
+    } else {
+      let j = i;
+      while (j < s.length && s[j] !== "." && !(s[j] === "[" && s[j + 1] === '"')) j++;
+      parts.push(s.slice(i, j));
+      i = j;
+    }
+  }
+  return parts;
+}
+// The printed form: a part with a dot or a quote is written ["…"], so splitKey reads it back. A list index such as providers[1] stays plain.
+export const joinKey = (parts) => parts.map((p, i) => (/[."]/.test(p) ? `["${p}"]` : i ? `.${p}` : p)).join("");
+// True when child is a key below parent (compared by parts, so the printed form does not matter).
+export function isBelow(child, parent) {
+  const c = splitKey(child);
+  const p = splitKey(parent);
+  return c.length > p.length && p.every((x, i) => x === c[i]);
+}
 
 // The schema node for a dotted key, following object fields, map values and the object variant of a union. null
 // when the key is not in the schema. The scope is inherited from the nearest ancestor that sets one.
