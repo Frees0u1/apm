@@ -138,15 +138,12 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     }
   }
   if (sub === "defect") {
-    // `defect <issue> --title <t>`: record a process-defect issue once per UTC day.
+    // `defect <issue> --title <t>`: record a process-defect issue.
     const issue = Number(rest[0]);
     const title = option("--title", "").trim();
     if (!Number.isInteger(issue) || issue < 1 || !title) return fail("supervisor defect <issue> --title <text>");
-    const events = stateOf(dir).events;
-    const now = Date.now();
-    const day = new Date(now).toISOString().slice(0, 10);
-    if (events.read({ kind: "supervisor.defect" }).some((e) => e.issue === issue && String(e.at).slice(0, 10) === day)) return print(`defect #${issue} is already recorded today`);
-    events.append({ kind: "supervisor.defect", issue, title, by: paseoAgentId ? `supervisor:${paseoAgentId}` : (process.env.USER || null) }, now);
+    // Every call appends; `supervisorDay` counts each issue once in any window, so a repeat never adds to a count.
+    stateOf(dir).events.append({ kind: "supervisor.defect", issue, title, by: paseoAgentId ? `supervisor:${paseoAgentId}` : (process.env.USER || null) }, Date.now());
     return print(`defect #${issue} recorded`);
   }
   if (sub === "summary") {

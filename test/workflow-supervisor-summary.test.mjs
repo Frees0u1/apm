@@ -50,6 +50,15 @@ test("supervisorDay reads permissions as the Stats page does", () => {
   assert.equal(permissionFlow([], []).requests, 0);
 });
 
+test("supervisorDay dates an approval by decidedAt, not by the time the engine wrote it", () => {
+  const written = [
+    { kind: "approval", decision: "approved", role: "maintainer", at: iso(9), decidedAt: iso(-1) },
+    { kind: "approval", decision: "approved", role: "maintainer", at: iso(-9), decidedAt: iso(2) },
+    { kind: "approval", decision: "approved", role: "maintainer", at: iso(3) },
+  ];
+  assert.equal(supervisorDay(written, { since }).code.escalated, 2);
+});
+
 test("supervisorDay with no window counts everything and counts a defect once", () => {
   const s = supervisorDay(events);
   assert.equal(s.since, null);
@@ -69,15 +78,15 @@ function cli(dir, sub, rest, opts = {}) {
   return { out, failed };
 }
 
-test("supervisor defect records one event a day per issue", (t) => {
+test("supervisor defect appends each call and the summary counts the issue once", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-defect-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const opts = { options: { "--title": "A defect" } };
-  assert.match(cli(dir, "defect", ["12"], opts).out[0], /recorded$/);
-  assert.match(cli(dir, "defect", ["12"], opts).out[0], /already recorded/);
+  cli(dir, "defect", ["12"], opts);
+  cli(dir, "defect", ["12"], opts);
   cli(dir, "defect", ["13"], opts);
   const stored = readEvents(dir).filter((e) => e.kind === "supervisor.defect");
-  assert.deepEqual(stored.map((e) => [e.issue, e.title, e.by]), [[12, "A defect", "supervisor:agent-1"], [13, "A defect", "supervisor:agent-1"]]);
+  assert.deepEqual(stored.map((e) => [e.issue, e.title, e.by]), [12, 12, 13].map((n) => [n, "A defect", "supervisor:agent-1"]));
   const summary = JSON.parse(cli(dir, "summary", [], { flags: { "--json": true }, options: { "--since": "1d" } }).out[0]);
   assert.deepEqual(summary.defects.map((d) => d.issue), [12, 13]);
   assert.equal(summary.swaps, 0);

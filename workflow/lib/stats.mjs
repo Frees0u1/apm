@@ -512,7 +512,8 @@ export function supervisorDay(events, { since = 0 } = {}) {
   const inWindow = events.filter((e) => at(e) >= since);
   const of = (kind) => inWindow.filter((e) => e.kind === kind);
   const flow = permissionStats([...inWindow.filter((e) => PERMISSION_KINDS.includes(e.kind)), ...events.filter((e) => e.kind === "supervisor.allow")]).flow;
-  const approved = of("approval").filter((e) => e.decision === "approved");
+  // An approval is dated by its decision: the engine may write the event hours later, on its next tick.
+  const approved = events.filter((e) => e.kind === "approval" && e.decision === "approved" && (Date.parse(e.decidedAt) || at(e)) >= since);
   const defects = new Map();
   for (const e of of("supervisor.defect")) if (!defects.has(e.issue)) defects.set(e.issue, { issue: e.issue, title: e.title ?? "", at: e.at });
   return {
