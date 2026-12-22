@@ -375,14 +375,12 @@ function IssueCard(p: {
           <WaitingChip waiting={waiting} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? space[2] + optical : space[2], marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
-            {p.moving ? <Meta>Moving…</Meta> : (
-              <Press accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} onPress={p.onMove}
-                hitSlop={compact ? 2 : 4}
-                style={{ ...quiet, gap: optical }}>
-                <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Move</Text>
-                <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
-              </Press>
-            )}
+            <Press accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} disabled={p.moving} onPress={p.onMove}
+              hitSlop={compact ? 2 : 4}
+              style={{ ...quiet, gap: optical }}>
+              <StableLabel idle="Move" busy="Moving…" isBusy={p.moving} />
+              <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
+            </Press>
             {action && primaryLabel ? (
               <Press accessibilityRole="button" accessibilityLabel={primaryA11y} accessibilityState={{ disabled: primaryDisabled }}
                 disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 2 : 4}
@@ -399,6 +397,19 @@ function IssueCard(p: {
         </View>
       </Card>
     </Draggable>
+  );
+}
+
+// A control label whose busy text never changes the control's width: an invisible copy of the longer label sets the
+// width, the shown label sits on top of it.
+function StableLabel({ idle, busy, isBusy }: { idle: string; busy: string; isBusy: boolean }) {
+  const { c } = useUi();
+  const font = { fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted } as const;
+  return (
+    <View>
+      <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ ...font, opacity: 0 }}>{busy.length > idle.length ? busy : idle}</Text>
+      <Text numberOfLines={1} style={{ ...font, position: "absolute", left: 0, top: 0 }}>{isBusy ? busy : idle}</Text>
+    </View>
   );
 }
 
@@ -442,7 +453,7 @@ function BlockedPreview({ issue, onOpen }: { issue: Issue; onOpen(): void }) {
 function BlockedSheet({ issue, onClose }: {
   issue: Issue | null; onClose(): void;
 }) {
-  const { c, multi } = useUi();
+  const { c, multi, compact } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
   const comment = useRpc(commentIssue);
@@ -513,7 +524,7 @@ function BlockedSheet({ issue, onClose }: {
             <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>Open on GitHub</Text>
             <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
           </Pressable>
-          <Multiline key={`${forKey}-${resets}`} label="Reply" initial={saved} minHeight={128} autoFocus={Platform.OS === "web"}
+          <Multiline key={`${forKey}-${resets}`} label="Reply" initial={saved} minHeight={128} autoFocus={Platform.OS === "web" && !compact}
             onChange={(v) => { draft.current = v; setHasText(!!v.trim()); }} />
           {mut.error ? <InlineError text={msg(mut.error)} /> : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space[2] }}>

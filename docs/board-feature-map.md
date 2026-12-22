@@ -436,7 +436,7 @@ Component `MenuStep` in `client/EngineControl.tsx`.
 
 | Name | Kind |
 |---|---|
-| Engine control › Finish in-flight | control |
+| Engine control › No new work | control |
 | Engine control › Drain | control |
 | Engine control › Stop now | control |
 | Engine control › Resume | control |
