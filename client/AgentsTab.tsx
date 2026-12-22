@@ -7,8 +7,7 @@
 import { useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { lineAt, lineChanged, lineEvents, webhookStatus } from "../shared/contracts";
-import { ignore } from "../shared/ignore.mjs";
+import { lineAt, lineChanged, lineEvents } from "../shared/contracts";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
 import { useMe, useRepoEngineSnapshot } from "./Apm";
@@ -16,6 +15,7 @@ import { AgentsLine, type RangeChoice, type ReplayProps } from "./AgentsLine";
 import { arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, pendingEnterKey, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, shouldEnterReplay, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
 import { useNow } from "./useNow";
+import { useWebhookStatus } from "./useWebhookStatus";
 
 export const LINE_KEY = ["apm", "line"] as const;
 const NO_DATA: LineData = { crates: [], stations: [], engine: { word: "", tone: "muted", facts: [], running: false }, shipped: 0, shipItems: [], repo: [], supervisor: null };
@@ -117,13 +117,9 @@ export function AgentsTab({ repo, openAgent, full, onFull }: { repo: string; ope
   if (data && data !== frames.cur) setFrames({ prev: frames.replay === replaying ? frames.cur : null, cur: data, replay: replaying });
   // The plates and the booth are the engine's words now (the history keeps its own until the status feed speaks).
   const clockNow = useNow(5000);
-  const webhook = useRpc(webhookStatus);
-  const [live, setLive] = useState<boolean | null>(null);
-  useEffect(() => {
-    let on = true;
-    webhook({}).then((w) => on && setLive(w.listening && w.repos.some((r) => r.repo.toLowerCase() === repo.toLowerCase()))).catch((e) => ignore("the live marker stays off when the webhook status cannot be read", e));
-    return () => { on = false; };
-  }, [repo]); // eslint-disable-line react-hooks/exhaustive-deps -- read once on mount; the rpc function is new every render
+  const hook = useWebhookStatus().data;
+  // The live marker stays off (null) until the status is read, and when it cannot be read.
+  const live = hook ? hook.listening && hook.repos.some((r) => r.repo.toLowerCase() === repo.toLowerCase()) : null;
   const { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime } = snap;
   // The snapshot object is new on each render; its feeds change only on an event, so the line is rebuilt on those and on the clock.
   const shown = useMemo(
