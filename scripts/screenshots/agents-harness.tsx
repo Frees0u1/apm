@@ -23,7 +23,7 @@ const state = (AGENT_STATES as readonly string[]).includes(q.get("state") ?? "")
 const host = { surface0: "#ffffff", surface1: "#f4f4f5", surface2: "#e4e4e7", border: "#d4d4d8", foreground: "#18181b", foregroundMuted: "#71717a", accent: "#2563eb", accentForeground: "#ffffff", statusSuccess: "#059669", statusWarning: "#d97706", statusDanger: "#dc2626" };
 document.body.style.background = FACTORY.floor;
 document.body.style.margin = "0";
-const ui: Ui = { c: host as Ui["c"], base: host as Ui["c"], compact, touch: compact, reduceMotion: q.get("motion") === "reduce", multi: false };
+const ui: Ui = { c: host as Ui["c"], base: host as Ui["c"], compact, touch: compact, reduceMotion: q.get("motion") === "reduce" || window.matchMedia("(prefers-reduced-motion: reduce)").matches, multi: false };
 
 const fixture = agentsFixture(state);
 const iso = (ms: number) => new Date(ms).toISOString();
