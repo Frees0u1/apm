@@ -9,6 +9,9 @@ export const noteOpener = (doc: FocusDoc | undefined): Opener | null => {
   return el ? { el, label: el.getAttribute?.("aria-label") ?? null } : null;
 };
 
+// The element a closing sub-page returns focus to. `skipped` (the close sends focus elsewhere, e.g. About's Fix in Settings) returns nothing; the default is the remembered opener.
+export const returnTarget = (o: Opener | null, skipped: boolean, doc: FocusDoc | undefined, escape: (s: string) => string): Focusable | null => (skipped ? null : resolveOpener(o, doc, escape));
+
 // The escape for the attribute selector: the host's CSS.escape, or a fallback for quotes and backslashes where the host has no CSS global. Never reads CSS directly, so it cannot throw.
 export const cssEscaper = (g: { CSS?: { escape?: (s: string) => string } }): ((s: string) => string) => {
   const native = g.CSS?.escape;
