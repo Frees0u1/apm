@@ -778,15 +778,16 @@ test("pr-assets push: files land on the pr-assets branch under pr-<n>/, the push
   fs.mkdirSync(path.join(work, "shots"), { recursive: true });
   sh(work, "init", "-q");
   sh(work, "remote", "add", "origin", remote);
-  fs.writeFileSync(path.join(work, "shots", "a.png"), "A");
-  fs.writeFileSync(path.join(work, "shots", "b.png"), "B");
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  fs.writeFileSync(path.join(work, "shots", "a.png"), Buffer.concat([png, Buffer.from("A")]));
+  fs.writeFileSync(path.join(work, "shots", "b.png"), Buffer.concat([png, Buffer.from("B")]));
   const urls = pushPrAssets({ cwd: work, pr: 7, files: ["shots/a.png"], agent: "claude" });
   assert.deepEqual(urls, ["https://github.com/acme/widgets/blob/pr-assets/pr-7/a.png?raw=true"]);
   // A second PR's files go on top of the first, never touching its folder.
   pushPrAssets({ cwd: work, pr: 8, files: ["shots/b.png"], agent: "claude" });
   assert.deepEqual(sh(remote, "ls-tree", "-r", "--name-only", "pr-assets").trim().split("\n"), ["pr-7/a.png", "pr-8/b.png"]);
   assert.match(sh(remote, "log", "-1", "--format=%s", "pr-assets"), /^\[claude\] Screenshots for PR #8/);
-  assert.throws(() => pushPrAssets({ cwd: work, pr: 9, files: ["shots/missing.png"] }), /not a file/);
+  assert.throws(() => pushPrAssets({ cwd: work, pr: 9, files: ["shots/missing.png"] }), /not a readable file/);
 });
 
 test("scratch: excludeOutbox creates <worktree>/.apm/tmp and keeps it out of git", async (t) => {

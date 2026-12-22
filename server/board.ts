@@ -7,6 +7,7 @@ import { clearWorkflowCache, forgetWorkflow, listWorkflow, repoWorkflow } from "
 import { issueChips } from "../shared/chips.ts";
 import { agentsOf, dispatchOrderOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents.ts";
 import { progressOf } from "../shared/progress.ts";
+import { detailLoader, type Comment } from "./detail-batch.ts";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
@@ -78,6 +79,10 @@ export async function listIssues(repo?: string) {
 const inDispatchOrder = <T extends { number: number; labels: Label[] }>(repo: string, config: Workflow, issues: T[]): T[] =>
   orderQueueColumns(issues, (i) => stateOf(config.stateLabels, i.labels), dispatchOrderOf(repo), config.labels);
 
+// The batched read first; the item's own `gh issue view` when the batch failed or has no node for it.
+const issueView = async (details: ReturnType<typeof detailLoader>, repo: string, number: number): Promise<{ comments: Comment[]; body: string }> =>
+  (await details.get(number)) ?? ghJson<{ comments: Comment[]; body: string }>(["issue", "view", String(number), "-R", repo, "--json", "comments,body"]);
+
 // live: read from GitHub, never from the engine's cached snapshot (the notifier must see the change that just happened).
 async function repoIssues(repo: string, config: Workflow, live = false): Promise<Issue[]> {
   const blocked = blockedLabel(config);
@@ -89,7 +94,10 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
       labels: i.labels, updatedAt: i.updated_at, issueType: i.type ?? null,
     }));
     const byNum = new Map(snap.issues.map((i) => [i.number, i]));
-    await Promise.all(issues.filter((i) => blocked && i.state === blocked).map(async (i) => {
+    const details = detailLoader(repo);
+    const blockedIssues = issues.filter((i) => blocked && i.state === blocked);
+    for (const i of blockedIssues) if (!byNum.get(i.number)?.complete) details.want(i.number);
+    await Promise.all(blockedIssues.map(async (i) => {
       const s = byNum.get(i.number);
       i.unblockTo = unblockTarget(config);
       i.breakdown = breakdownOf(s?.body);
@@ -100,8 +108,7 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
         i.blocker = hit && { body: hit.body, author: hit.author?.login || "ghost", createdAt: hit.createdAt, url: hit.url };
         return;
       }
-      type Comment = { body: string; author: { login: string } | null; createdAt: string; url: string };
-      const { comments, body } = await ghJson<{ comments: Comment[]; body: string }>(["issue", "view", String(i.number), "-R", repo, "--json", "comments,body"]);
+      const { comments, body } = await issueView(details, repo, i.number);
       i.context = bodyExcerpt(body);
       i.breakdown ??= breakdownOf(body);
       const hit = blockerOf(comments, marker);
@@ -112,9 +119,11 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
   const raw = await ghIssues<RawIssue[]>(["issue", "list", "-R", repo, "--state", "open", "--limit", "200"]);
   const issues = inDispatchOrder(repo, config, raw).map((i) => toIssue(repo, config, i));
   // Comments are fetched only for blocked issues, to show what is needed from the user.
-  await Promise.all(issues.filter((i) => blocked && i.state === blocked).map(async (i) => {
-    type Comment = { body: string; author: { login: string } | null; createdAt: string; url: string };
-    const { comments, body } = await ghJson<{ comments: Comment[]; body: string }>(["issue", "view", String(i.number), "-R", repo, "--json", "comments,body"]);
+  const details = detailLoader(repo);
+  const blockedIssues = issues.filter((i) => blocked && i.state === blocked);
+  for (const i of blockedIssues) details.want(i.number);
+  await Promise.all(blockedIssues.map(async (i) => {
+    const { comments, body } = await issueView(details, repo, i.number);
     i.context = bodyExcerpt(body);
     i.breakdown = breakdownOf(body);
     i.unblockTo = unblockTarget(config);
@@ -254,6 +263,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       .then((l) => l.map((i) => i.number)).catch(() => []));
   const marker = markerRegex(config.blocked.markerPattern);
   const engine = engineRecordsOf(repo);
+  const details = detailLoader(repo);
   return Promise.all(raw.map(async (p): Promise<Pr> => {
     const mine = p.author.login.toLowerCase() === me.toLowerCase();
     const issues = prLinkedIssues(repo, p.headRefName ?? "", mine || trusted(p.author.login) ? p.body ?? "" : "", branchPrefix);
@@ -269,6 +279,10 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
     const binding = implIssue !== undefined ? engine.bindings.get(implIssue) : undefined;
     const isManual = p.labels.some((l) => l.name === MANUAL_LABEL) || issues.some((n) => manualIssues.has(n));
     const checks = checksOf(p.statusCheckRollup);
+    const designWaits = designMayWait({ isDraft: p.isDraft, blocked: isBlocked, labels: p.labels.map((l) => l.name), pr: p.number, issues, runs: engine.runs, queued: engine.queued, binding });
+    // Register what this card may read before any await, so the first read sends one request for every card.
+    if (!sp?.complete && ((mine && !!selfApprove && !p.isDraft) || designWaits)) details.want(p.number);
+    if (blockingIssue !== undefined && !snapIssues?.get(blockingIssue)?.complete) details.want(blockingIssue);
     const prEngine = {
       mergeQueue: engine.mergeQueue,
       runs: engine.runs,
@@ -295,15 +309,16 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
           comments: sp.comments.map((c) => ({ author: { login: c.login }, body: c.body, createdAt: c.at })),
           commits: sp.headAt ? [{ oid: sp.headRefOid, committedDate: sp.headAt }] : [],
         })
-        : () => ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]),
+        : async () => (await details.get(p.number)) ?? ghJson<PrDetail>(["pr", "view", String(p.number), "-R", repo, "--json", "comments,commits"]),
     );
     // A design draft's wait counts from its newest apm:design-review marker, not from the last update. It shows only
     // while the draft really waits for the maintainer: not Blocked, no engine work on it (a live or queued run, a bound
     // turn, a queued message) and no maintainer comment after the marker (the revision is on its way).
-    const designSince = designMayWait({ isDraft: p.isDraft, blocked: isBlocked, labels: p.labels.map((l) => l.name), pr: p.number, issues, runs: engine.runs, queued: engine.queued, binding })
+    const designSince = designWaits
       ? designSinceOf(sp?.complete
         ? sp.comments.map((c) => ({ body: c.body, createdAt: c.at, login: c.login }))
-        : await ghJson<{ comments: { body: string; createdAt: string; author?: { login: string } | null }[] }>(["pr", "view", String(p.number), "-R", repo, "--json", "comments"]).then((v) => v.comments.map((c) => ({ ...c, login: c.author?.login }))).catch(() => []),
+        : await (async () => (await details.get(p.number)) ?? await ghJson<{ comments: { body: string; createdAt: string; author?: { login: string } | null }[] }>(["pr", "view", String(p.number), "-R", repo, "--json", "comments"]))()
+          .then((v) => v.comments.map((c) => ({ ...c, login: c.author?.login }))).catch(() => []),
       (login) => trusted(login))
       : null;
     // The Needed text comes from the blocking issue's newest blocker comment. A PR labeled Blocked whose issue is not
@@ -313,7 +328,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
     const blocker = reasonOf === undefined ? null
       : si?.complete
         ? (blockerOf(si.items.map((c) => ({ body: c.body })), marker)?.body ?? null)
-        : await ghJson<{ comments: { body: string }[] }>(["issue", "view", String(reasonOf), "-R", repo, "--json", "comments"])
+        : await (async () => (await details.get(reasonOf)) ?? await ghJson<{ comments: { body: string }[] }>(["issue", "view", String(reasonOf), "-R", repo, "--json", "comments"]))()
           .then((v) => blockerOf(v.comments, marker)?.body ?? null).catch(() => null);
     return {
       repo, number: p.number, title: p.title, url: p.url, author: p.author.login, column,
