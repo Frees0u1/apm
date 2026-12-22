@@ -1304,6 +1304,17 @@ test("a paused alternative is not offered; no card opens when every other provid
   assert.deepEqual(handoffCards(dir), []);
 });
 
+test("the issue card offers only the alternative that is not paused (#1518)", async (t) => {
+  const { dir, engine, advance, store } = await pausedPin(t);
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["agy:gemini", "claude", "codex"] } };
+  store.addRuntime({ kind: "pause", provider: "claude", reason: "away", by: "alice" });
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  assert.deepEqual(card.options.map((o) => o.label), ["Move to codex", "Wait for agy:gemini"]);
+});
+
 test("no issue card opens while no other provider has quota (#1518)", async (t) => {
   const { dir, engine, advance } = await pausedPin(t);
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["agy:gemini"] } };
