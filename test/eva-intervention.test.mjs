@@ -294,3 +294,38 @@ test("collector runs under runCollectors with shared budget, writes only to stor
   const codeOnly = src.replace(/\/\/.*$/gm, "");
   assert.ok(!/workflow\/lib\/engine|node:(net|http|https)|\bfetch\s*\(/.test(codeOnly));
 });
+
+test("exposes additive per-episode recovery details and per-entry decision outcomes", () => {
+  const snap = emptySnap({
+    runs: [
+      mkRun("r1", 10, "2026-12-10T01:00:00Z", { state: "failed", ended: "2026-12-10T01:05:00Z", status: "failed" }),
+      mkRun("r2", 10, "2026-12-10T01:20:00Z", { attempt: 2, state: "done", ended: "2026-12-10T01:30:00Z", status: "awaiting-approval" }),
+      mkRun("r3", 10, "2026-12-10T02:00:00Z", { attempt: 3, state: "failed", ended: "2026-12-10T02:05:00Z", status: "failed" }),
+    ],
+    decisions: [
+      { id: "d-1", kind: "ask", key: "ask:1", target: "issue-10", ref: { issue: 10, pr: null }, status: "answered", at: "2026-12-10T02:00:00Z", closedAt: null, answer: { option: "A", at: "2026-12-10T02:10:00Z", actor: "person" } },
+    ],
+    events: [
+      { kind: "stall", at: "2026-12-10T03:00:00Z", key: "implementer:10", issue: 10 },
+      { kind: "stall.resolved", at: "2026-12-10T03:30:00Z", key: "implementer:10", issue: 10 },
+    ],
+  });
+  const m = measureIntervention(snap, { horizonMs: 6 * HOUR });
+  assert.equal(m.recovery.episodes.length, 3);
+  assert.deepEqual(m.recovery.episodes[0], {
+    kind: "run.failure",
+    issue: 10,
+    failureClass: "run:implementer",
+    outcome: "recovered",
+    startAt: "2026-12-10T01:05:00.000Z",
+    recoveredAt: "2026-12-10T01:30:00.000Z",
+    run: "r1",
+    repeated: true,
+  });
+  assert.equal(m.recovery.episodes[2].kind, "stall");
+  assert.equal(m.recovery.episodes[2].run, null);
+  assert.equal(m.recovery.episodes[2].failureClass, "stall:implementer:10");
+  assert.deepEqual(m.decisions.entries, [
+    { kind: "decision", id: "d-1", issue: 10, outcome: "person", at: "2026-12-10T02:00:00.000Z", run: null },
+  ]);
+});
