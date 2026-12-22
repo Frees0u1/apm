@@ -22,7 +22,8 @@ export function readOnDiskVersion(): string | null {
     const pkgPath = path.join(dir, "..", "package.json");
     const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { version?: unknown };
     return typeof parsed.version === "string" ? parsed.version : null;
-  } catch {
+  } catch (e) {
+    ignore("a missing or broken package.json has no version", e);
     return null;
   }
 }

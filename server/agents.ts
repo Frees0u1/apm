@@ -8,6 +8,7 @@ import path from "node:path";
 import { itemAgents, runsLedger, type LedgerAgent } from "../shared/agents.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { STATE_VERSION } from "../shared/state-version.mjs";
+import { readTextOrNull } from "./read-text.ts";
 import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../shared/card-facts.mjs";
 import type { Raw as ProgressRaw } from "../shared/progress.ts";
 import type { MergeQueueEntryLike, QueuedJobLike, RunLike } from "../shared/review-placement.d.mts";
@@ -21,18 +22,12 @@ export function stateDirOf(repo: string, base = stateBase()): string | null {
   try {
     const hit = fs.readdirSync(base).find((d) => d.toLowerCase() === want);
     return hit ? path.join(base, hit) : null;
-  } catch {
+  } catch (e) {
+    ignore("an unreadable directory counts as no match", e);
     return null;
   }
 }
 
-const read = (file: string) => {
-  try {
-    return fs.readFileSync(file, "utf8");
-  } catch {
-    return null;
-  }
-};
 
 // The engine's supervisor agent (supervisor-session.json agent, written by workflow/lib/engine/supervisor-agent.mjs when it creates one to
 // answer its decisions); null when it has none.
@@ -45,8 +40,9 @@ export type RepoAgents = { ledger: LedgerAgent[]; supervisor: string | null };
 
 const json = (file: string): unknown => {
   try {
-    return JSON.parse(read(file) ?? "null");
-  } catch {
+    return JSON.parse(readTextOrNull(file) ?? "null");
+  } catch (e) {
+    ignore("a file that is not JSON counts as no record", e);
     return null;
   }
 };
@@ -114,7 +110,8 @@ function recordOf(kept: Map<string, ParsedRecord>, file: string): unknown {
   let stat: fs.Stats;
   try {
     stat = fs.statSync(file);
-  } catch {
+  } catch (e) {
+    ignore("a file that is gone leaves the cache; the caller reads it as missing", e);
     kept.delete(file);
     return null;
   }
@@ -204,7 +201,8 @@ export function engineRecordsOf(repo: string, base = stateBase()): EngineRecords
   const records = <T>(sub: string): T[] => {
     try {
       return fs.readdirSync(path.join(dir, sub)).filter((n) => n.endsWith(".json")).map((n) => json(path.join(dir, sub, n)) as T | null).filter((x): x is T => !!x);
-    } catch {
+    } catch (e) {
+      ignore("a missing or unreadable record directory holds no records", e);
       return [];
     }
   };
@@ -269,7 +267,7 @@ export function dispatchOrderOf(repo: string, base = stateBase(), now = Date.now
 }
 
 const stripAt = (file: string): string => {
-  const raw = read(file);
+  const raw = readTextOrNull(file);
   if (raw === null) return "";
   try {
     const doc = JSON.parse(raw);
