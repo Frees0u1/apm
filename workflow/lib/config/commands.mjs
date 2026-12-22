@@ -132,7 +132,7 @@ export function profileShow(store, name, { json = false, primary } = {}) {
 }
 
 // `apm-flow profile <sub> [args]`: routes a subcommand to its function.
-export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, changes, drain, yes, by, primary } = {}) {
+export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, changes, drain, yes, by, primary, pinned } = {}) {
   switch (sub) {
     case "ls":
     case "list":
@@ -140,9 +140,11 @@ export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, 
     case "show":
       return profileShow(store, a, { json, primary });
     case "use":
-      return profileUse(store, a, { by, drain });
+      return profileUse(store, a, { by, drain, pinned });
     case "drain":
       return profileDrain(store, a, { by, yes });
+    case "drop-provider":
+      return profileDropProvider(store, a, b, { by });
     case "new":
       return profileNew(store, a, { from, force, by });
     case "set":
@@ -158,14 +160,16 @@ export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, 
     case "export":
       return profileExport(store, a, { primary });
     default:
-      throw usage("ls|show|use|drain|new|set|unset|edit|diff|save|export");
+      throw usage("ls|show|use|drain|drop-provider|new|set|unset|edit|diff|save|export");
   }
 }
 
 // Switches the active profile (a local one; a template is copied first with profile new --from). Only the new
 // profile's providers are enabled: pinned work (a bound implementer, a suspended run) on a provider it drops waits.
 // With drain, each dropped provider gets a drain entry instead, so it finishes its remaining work and takes no new work.
-export function profileUse(store, name, { by, drain = false } = {}) {
+// pinned(providers) (read-only, injected by the CLI) returns [{ issue, provider }]: the issues whose implementer is
+// pinned to one of the dropped providers. They are named with the commands that move them or let them finish.
+export function profileUse(store, name, { by, drain = false, pinned = null } = {}) {
   if (!name) throw usage("profile use <name> [--drain]");
   if (name.startsWith("repo:") || !store.hasProfile(name)) {
     const bare = name.replace(/^repo:/, "");
@@ -186,6 +190,15 @@ export function profileUse(store, name, { by, drain = false } = {}) {
     for (const provider of dropped) store.addRuntime({ kind: "drain", provider, reason: `profile switched from ${from} to ${to}`, by }, { replace: (x) => x.kind === "drain" && x.provider === provider });
     lines.push(`${dropped.join(", ")} finish${dropped.length === 1 ? "es" : ""} the remaining work and take${dropped.length === 1 ? "s" : ""} no new work (apm-flow runtime rm <id> stops it)`);
   } else if (dropped.length) lines.push(`${dropped.join(", ")} turned off: its remaining work waits until a profile uses it again (apm-flow profile drain <provider> lets it finish)`);
+  if (dropped.length && pinned) {
+    const rows = pinned(dropped) ?? [];
+    for (const provider of dropped) {
+      const issues = rows.filter((x) => x.provider === provider).map((x) => `#${x.issue}`);
+      if (!issues.length) continue;
+      const finish = drain ? "" : `; apm-flow profile drain ${provider} --yes lets it finish them`;
+      lines.push(`${provider}: ${issues.join(", ")} stay pinned to it (apm-flow engine handoff --from ${provider} moves them${finish})`);
+    }
+  }
   return { out: lines.join("\n") };
 }
 
@@ -209,6 +222,50 @@ export function profileDrain(store, provider, { by, yes = false } = {}) {
   if (!yes) return { out: `${effect}.\nRun again with --yes to confirm.` };
   const e = store.addRuntime({ kind: "drain", provider: base, reason: "the maintainer lets it finish", by }, { replace: (x) => x.kind === "drain" && x.provider === base });
   return { out: `${e.id}: ${effect} (apm-flow runtime rm ${e.id} stops it)` };
+}
+
+// Removes a provider from a profile everywhere it is named (dispatch.provider, dispatch.providers, dispatch.roles.*,
+// review.providers) in one validated write. A model suffix matches by base name (agy matches agy:gemini). The
+// providers.<name> and quota.providers.<name> blocks stay, so the restore command is one profile edit.
+export function profileDropProvider(store, provider, name, { by } = {}) {
+  if (!provider) throw usage("profile drop-provider <provider> [<profile>]");
+  const target = name || store.active();
+  if (!target) throw new Error("no active profile; name one (apm-flow profile ls)");
+  if (target.startsWith("repo:") || !store.hasProfile(target)) throw new Error(`no local profile "${target.replace(/^repo:/, "")}" (apm-flow profile ls)`);
+  const base = (t) => String(t).split(":")[0];
+  const drop = base(provider);
+  const keep = (t) => typeof t !== "string" || base(t) !== drop;
+  const cfg = resolveConfig(store, { profile: target, runtime: false }).config;
+  const d = cfg.dispatch || {};
+  const next = {};
+  if (Array.isArray(d.providers) && d.providers.some((t) => !keep(t))) next["dispatch.providers"] = d.providers.filter(keep);
+  if (isObj(d.roles))
+    for (const [role, v] of Object.entries(d.roles)) {
+      if (Array.isArray(v)) {
+        if (!v.some((t) => !keep(t))) continue;
+        const rest = v.filter(keep);
+        next[`dispatch.roles.${role}`] = rest.length ? rest : null;
+      } else if (!keep(v)) next[`dispatch.roles.${role}`] = null;
+    }
+  if (Array.isArray(cfg.review?.providers) && cfg.review.providers.some((t) => !keep(t))) next["review.providers"] = cfg.review.providers.filter(keep);
+  if (typeof d.provider === "string" && !keep(d.provider)) {
+    const remaining = (next["dispatch.providers"] ?? d.providers ?? []).filter((t) => typeof t === "string");
+    if (!remaining.length && !(Array.isArray(d.providers) && d.providers.length))
+      throw new Error(`dispatch.provider is ${drop} and profile ${target} has no dispatch.providers; not dropped (set dispatch.provider to another provider first: apm-flow profile set ${target} dispatch.provider <provider>)`);
+    if (!remaining.length) throw new Error(`${drop} is the only provider left in profile ${target}; not dropped (add another with apm-flow profile set ${target} dispatch.providers '[<provider>]' first)`);
+    next["dispatch.provider"] = base(remaining[0]);
+  } else if ("dispatch.providers" in next && !next["dispatch.providers"].length) throw new Error(`${drop} is the only provider left in profile ${target}; not dropped`);
+  if (!Object.keys(next).length) return { out: `profile ${target}: ${drop} is not used; nothing to do` };
+  // The values the profile layer itself holds now (null for a key it does not set), to restore them.
+  const own = store.readRef(target).raw;
+  // A key removed from the profile that the profile does not set comes from the repository config: no profile write changes it.
+  const inherited = Object.keys(next).filter((k) => next[k] === null && getIn(own, k) === undefined);
+  if (inherited.length) throw new Error(`${inherited.join(", ")}: set by the repository config, not by profile ${target}, so ${drop} cannot be dropped from a profile; change it in the repository config by PR; not dropped`);
+  const restore = Object.fromEntries(Object.keys(next).map((k) => [k, getIn(own, k) ?? null]));
+  store.editProfileMany(target, next, { by });
+  const lines = Object.entries(next).map(([k, v]) => `profile ${target}: ${k} ${v === null ? "removed" : `= ${show(v)}`}`);
+  lines.push(`restore: apm-flow profile edit ${target} --changes '${JSON.stringify(restore)}'`);
+  return { out: lines.join("\n") };
 }
 
 // A new local profile: empty, or a copy of a template (repo:<name>) or of another local profile. A copy is made once;

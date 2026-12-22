@@ -506,7 +506,7 @@ export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now
     return result.persisted;
   });
   // The ledger key names the event, so two stuck requests on one issue never share a window key.
-  for (const [id, title, message, key] of notices) emitNotify(engine.config, id, { title, message }, { dir: engine.dir, now, ...(key ? { key } : {}) });
+  for (const [id, vars, ref, key] of notices) emitNotify(engine.config, id, vars, { dir: engine.dir, now, repo: engine.repo, ref, ...(key ? { key } : {}) });
   return result.value;
 }
 
@@ -540,10 +540,10 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
       const busyWait = !item.deliveries.length;
       if (busyWait) item.undeliveredAlerted = true;
       else item.alerted = true;
-      const ref = event.fact?.pr ? `PR #${event.fact.pr}` : event.fact?.issue ? `#${event.fact.issue}` : event.msg;
+      const ref = event.fact?.pr ? { kind: "pr", number: event.fact.pr } : event.fact?.issue ? { kind: "issue", number: event.fact.issue } : null;
       const what = event.kind === "review" ? "PR review" : "permission request";
       const why = busyWait ? "has been waiting while the supervisor was busy" : "is still pending after supervisor retries";
-      notices.push(["supervisor.escalate", `${engine.repo}: supervisor could not finish ${what}`, `${ref} ${why}; check Paseo.`, `${event.key}:${busyWait ? "busy" : "retries"}`]);
+      notices.push(["supervisor.escalate", { what, why, msg: event.msg }, ref, `${event.key}:${busyWait ? "busy" : "retries"}`]);
       st.events.append({ kind: "supervisor.escalate", key: event.key, eventKind: event.kind, ref: event.fact ?? null, reason: busyWait ? "busy" : "retries" }, now);
       escalated.push(event.key);
     }
