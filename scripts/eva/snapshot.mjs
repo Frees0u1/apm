@@ -1,5 +1,6 @@
-// Eva delivery snapshot: an offline, read-only, bounded read of the engine's run records and `merged` events for one
-// fixed UTC window, written as one versioned JSON document (workflow/spec/report.md, "Delivery snapshot").
+// Eva delivery snapshot: an offline, read-only, bounded read of the engine's run records, `merged` events and
+// `implementer.event` `ci-fix` records for one fixed UTC window, written as one versioned JSON document
+// (workflow/spec/report.md, "Delivery snapshot").
 // It imports no engine code: it never migrates, locks or writes the state directory.
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -119,6 +120,36 @@ function projectMerged(rec, cov) {
   };
 }
 
+function failureHash(key) {
+  if (typeof key !== "string" || !key.startsWith("ci-fix:")) return null;
+  const sep = key.indexOf(":", 7);
+  if (sep < 0) return null;
+  const part = key.slice(sep + 1);
+  if (!part) return null;
+  return crypto.createHash("sha256").update(part).digest("hex").slice(0, 16);
+}
+
+function projectCiEvent(rec, cov) {
+  const at = parseInstant(rec.at);
+  const issue = posInt(rec.issue);
+  const head = field(cov, rec.head, SHA);
+  const failures = failureHash(rec.key);
+  if (failures == null && rec.key != null) cov.nulled++;
+  if (at == null || issue == null || head == null || failures == null) return null;
+  const pr = posInt(rec.pr);
+  if (pr == null && rec.pr != null) cov.nulled++;
+  return {
+    atMs: at,
+    out: {
+      at: new Date(at).toISOString(),
+      issue,
+      pr,
+      head,
+      failures,
+    },
+  };
+}
+
 function readRuns(dir, win, b, cov) {
   const root = path.join(dir, "runs");
   const names = list(root);
@@ -169,20 +200,22 @@ function readRuns(dir, win, b, cov) {
 function readEvents(dir, win, b, cov) {
   const root = path.join(dir, "events");
   const names = list(root);
-  // The pre-day layout files are read in place, never migrated; the (pr, sha) dedupe covers a line that is in both layouts.
+  // The pre-day layout files are read in place, never migrated; dedupe covers a line that is in both layouts.
   const legacy = LEGACY_EVENTS.filter((n) => fs.existsSync(path.join(dir, n)));
   if (!names && !legacy.length) {
     cov.missing++;
-    return [];
+    return { merged: [], ciEvents: [] };
   }
-  const lo = dayOf(win.since);
+  const lookbackSince = win.since - (win.until - win.since);
+  const lo = dayOf(lookbackSince);
   const hi = dayOf(win.until);
   const files = legacy.map((n) => path.join(dir, n));
   for (const n of names ?? []) {
     const m = EVENT_FILE.exec(n);
     if (m && m[1] >= lo && m[1] <= hi) files.push(path.join(root, n));
   }
-  const by = new Map();
+  const mergedBy = new Map();
+  const ciBy = new Map();
   outer: for (const file of files) {
     const text = b.read(file, cov);
     if (text == null) continue;
@@ -199,25 +232,51 @@ function readEvents(dir, win, b, cov) {
         cov.invalid++;
         continue;
       }
-      if (ev.kind !== "merged") continue;
-      // At the limit the rest of this file is left; each later file is counted as truncated by the budget.
-      if (!b.take(cov)) continue outer;
-      const p = projectMerged(ev, cov);
-      if (!p) {
-        cov.invalid++;
-        continue;
+      if (ev.kind === "merged") {
+        // At the limit the rest of this file is left; each later file is counted as truncated by the budget.
+        if (!b.take(cov)) continue outer;
+        const p = projectMerged(ev, cov);
+        if (!p) {
+          cov.invalid++;
+          continue;
+        }
+        if (p.atMs >= win.until) {
+          cov.afterCutoff++;
+          continue;
+        }
+        if (p.atMs < win.since) continue;
+        mergedBy.set(`${p.out.pr}\0${p.out.sha}`, p);
+      } else if (ev.kind === "implementer.event" && ev.event === "ci-fix") {
+        if (!b.take(cov)) continue outer;
+        const p = projectCiEvent(ev, cov);
+        if (!p) {
+          cov.invalid++;
+          continue;
+        }
+        if (p.atMs >= win.until) {
+          cov.afterCutoff++;
+          continue;
+        }
+        if (p.atMs < lookbackSince) continue;
+        const k = `${p.out.issue}\0${p.out.head}\0${p.out.failures}`;
+        const old = ciBy.get(k);
+        if (!old || p.atMs < old.atMs) ciBy.set(k, p);
       }
-      if (p.atMs >= win.until) {
-        cov.afterCutoff++;
-        continue;
-      }
-      if (p.atMs < win.since) continue;
-      by.set(`${p.out.pr}\0${p.out.sha}`, p);
     }
   }
-  return [...by.values()]
+  const merged = [...mergedBy.values()]
     .sort((x, y) => x.atMs - y.atMs || x.out.pr - y.out.pr || String(x.out.sha).localeCompare(String(y.out.sha)))
     .map((p) => p.out);
+  const ciEvents = [...ciBy.values()]
+    .sort(
+      (x, y) =>
+        x.atMs - y.atMs ||
+        x.out.issue - y.out.issue ||
+        (x.out.head < y.out.head ? -1 : x.out.head > y.out.head ? 1 : 0) ||
+        (x.out.failures < y.out.failures ? -1 : x.out.failures > y.out.failures ? 1 : 0),
+    )
+    .map((p) => p.out);
+  return { merged, ciEvents };
 }
 
 // Reads `dir` (the engine state directory) and returns the snapshot. `since` and `until` are ISO instants or ms; both
@@ -235,7 +294,7 @@ export function readSnapshot(dir, { since, until, limits = {}, repo = null, budg
   const runCov = newCoverage();
   const eventCov = newCoverage();
   const runs = readRuns(dir, win, b, runCov);
-  const merged = readEvents(dir, win, b, eventCov);
+  const { merged, ciEvents } = readEvents(dir, win, b, eventCov);
   const snapshot = {
     v: SNAPSHOT_VERSION,
     kind: "eva.snapshot",
@@ -244,13 +303,14 @@ export function readSnapshot(dir, { since, until, limits = {}, repo = null, budg
     window: { since: new Date(s).toISOString(), until: new Date(u).toISOString() },
     cutoff: new Date(u).toISOString(),
     limits: { maxBytes: lim.maxBytes, maxFileBytes: lim.maxFileBytes, maxRecords: lim.maxRecords },
-    inputs: { runs: { recordVersion: 2 }, events: { kind: "merged" } },
+    inputs: { runs: { recordVersion: 2 }, events: { kinds: ["merged", "implementer.event:ci-fix"] } },
     coverage: { runs: runCov, events: eventCov },
     runs,
     merged,
+    ciEvents,
   };
   // The revision names the content: the same input always gives the same revision.
-  snapshot.revision = crypto.createHash("sha256").update(JSON.stringify([snapshot.window, runs, merged])).digest("hex").slice(0, 16);
+  snapshot.revision = crypto.createHash("sha256").update(JSON.stringify([snapshot.window, runs, merged, ciEvents])).digest("hex").slice(0, 16);
   return snapshot;
 }
 

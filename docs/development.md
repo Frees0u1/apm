@@ -72,7 +72,7 @@ Paths and process ids are normalized for deterministic output. `test/workflow-en
 
 ### Delivery snapshot
 
-`npm run eva:snapshot` reads the engine state directory and prints one JSON snapshot to stdout. The command is offline and read-only. It reads the run records and the `merged` events of one fixed UTC window. It makes no GitHub call. It never migrates or writes the state directory. Later Eva scripts read the snapshot and do not read the engine state.
+`npm run eva:snapshot` reads the engine state directory and prints one JSON snapshot to stdout. The command is offline and read-only. It reads the run records, the `merged` events and the `implementer.event` `ci-fix` records of one fixed UTC window. It makes no GitHub call. It never migrates or writes the state directory. Later Eva scripts read the snapshot and do not read the engine state.
 
 ```sh
 npm run eva:snapshot -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z > .apm/tmp/snapshot.json
@@ -121,6 +121,12 @@ To clean up, delete `.apm/eva/history/`, or delete the two files of one source (
 3. Pass the file and the SHA to the collector: `coverageGapsCollector({ repository, revision, root, coverageFile, coverageRevision })`. Give `revision` and `coverageRevision` the same SHA. Run the collector with `runCollectors`.
 
 If the two SHAs differ, or the file is missing, the detector reports the functions as `unknown` and proposes no gap. [Coverage gaps](../workflow/spec/report.md#coverage-gaps) gives the thresholds, the target roots, the exclusions and the evidence IDs. `test/eva-coverage-gaps.test.mjs` tests the module.
+
+### CI recovery
+
+`scripts/eva/ci-recovery.mjs` traces local CI failures through rework and recovery from an Eva snapshot. It exports `traceCiRecovery`, `ciRecoveryCollector`, `COLLECTOR_ID` and `CI_RECOVERY_VERSION`. It is a library and has no command. It makes no network call, imports no engine code and writes no file.
+
+Pass a snapshot from `readSnapshot` to `traceCiRecovery(snapshot)`, or run `ciRecoveryCollector({ snapshot })` under `runCollectors`. The tracer separates `initial-failure`, `rerun`, `repair`, `subsequent-success` and `unresolved` chains, marks unclear matches as `ambiguous` with a reason ID, and counts `revise`, `review-fix`, `reviewer` and `verifier` runs separately. [CI recovery](../workflow/spec/report.md#ci-recovery) gives the classes, matching rules and limits. `test/eva-ci-recovery.test.mjs` tests the module.
 
 ### Layout and CI
 
