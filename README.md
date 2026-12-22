@@ -10,94 +10,86 @@
   </picture>
 </p>
 
-# APM — The TPM for the agent era
+# APM: AI coding agents from GitHub issue to merged PR
 
-**Automate the full delivery cycle and get more out of your AI subscriptions.**
+**The TPM for the agent era. Automate the delivery cycle and get more out of your AI subscriptions.**
 
-APM (Agent Program Manager) coordinates AI coding agents from backlog to merge. Agents handle planning, implementation, review, verification, and revision in parallel across isolated Git worktrees. Issue states, reviews, and approvals stay in GitHub. Maintainers set priorities, resolve blockers, and approve the exact commits that ship.
+APM (Agent Program Manager) is an open-source orchestrator for AI coding agents. It takes GitHub issues from the backlog to merged pull requests. Agents plan, implement, review and verify in parallel. Each agent works in its own Git worktree. You set the priorities, answer the decisions and approve the commits that ship.
+
+> [!IMPORTANT]
+> **APM runs inside [Paseo](https://paseo.sh) today.** You need Paseo to run the agents.[^paseo] **We plan a standalone version.**
+
+![APM Agents tab: each issue moves on a lane through Plan, Implement, Review, Verify, Approval and Merge](docs/assets/board-agents-live.png)
 
 ## How a change ships
 
-![Delivery flow from the GitHub queue through dispatch, implementation, review and revision, maintainer approval, and merge with follow-up.](docs/assets/readme-delivery-flow-en.png)
+![Delivery flow: queue, dispatch, implementation, review, approval and merge](docs/assets/readme-delivery-flow-en.png)
 
-1. **Dispatch and implement.** The APM engine runs inside Paseo. It selects eligible issues from GitHub using queue priority, dependencies, available capacity, and provider quota. It starts each worker in its own Git worktree, and routes large issues to a planner first.
-2. **Review and verify.** The implementer runs configured checks and local tests before pushing and handing over, then runs a self-review. Independent reviewers inspect the pull request in parallel, GitHub CI judges every push, and a separate verifier checks the PR against the plan. Each run carries a unique run id so old reports are never reused.
-3. **Approve and merge.** A maintainer approves a specific commit. Once CI is green and verification passes, the APM engine merges the PR directly, deletes the branch, closes the issue, and cleans up the session ([merge spec](workflow/spec/merge.md)). When a decision is needed, agents mark the issue `Blocked` so other work continues.
+1. **Dispatch.** The engine selects the next issue from GitHub and starts an agent on it.[^dispatch]
+2. **Review.** The agent tests its change and opens a PR. Other agents review and verify the PR. GitHub CI checks every push.
+3. **Merge.** You approve a commit. The engine merges the PR and cleans up.[^merge] When an agent needs a decision, it asks you on the board, and other work continues.
 
-## Get more out of your AI subscriptions
+## Results
 
-- **51 PRs merged in 24 hours in this repository.** The APM bot opened 41 of them.
-- **An estimated 4–8 small PRs merged per day** with one Pro-tier or equivalent account.
-
-See [Throughput](docs/workflow.md#throughput) for the measurement method.
+- **51 PRs merged in 24 hours** in this repository. The APM bot opened 41 of them.[^throughput]
+- **About 4–8 small PRs merged per day** with one Pro-tier account.
 
 ## Highlights
 
-- **GitHub-native state machine.** Issues and PRs move through explicit GitHub state labels from backlog to merge. Maintainers always approve a specific commit ([Workflow](docs/workflow.md)).
-- **Multi-provider orchestration.** Route roles across Claude Code (`claude`), CodeBuddy Code (`codebuddy`), Antigravity CLI (`agy`), Codex (`codex`), OpenCode (`opencode`), Muse (`muse`), or a custom CLI. Configure models, reasoning effort, and quota pools per role with automatic fallback ([Provider reference](docs/configuration.md#provider-reference)).
-- **Local tests, independent review, and CI.** Implementers run configured checks and tests locally before pushing and handing over. Other roles do not run tests and read GitHub CI instead ([Implementation, self-review, and reviewers](docs/workflow.md#implementation-self-review-and-reviewers)).
-- **Engine, three-mode supervisor, and bot identity.** The engine runs the delivery loop, promotes eligible `Backlog` issues when `Ready` is empty, and pauses providers at `quota.pausePercent` ([Running the agents](docs/running-agents.md)). The supervisor runs in `idle`, `copilot` (writes advice on decision cards), or `autopilot` (handles routine permissions, stalls, and qualified PR approvals under strict authorization gates) ([Supervisor](docs/supervisor.md)). Agents act through a GitHub App identity and never fall back to your personal login ([Bot identity](docs/bot-identity.md)).
-- **Role-based access control.** Each agent role receives only the permissions its job requires. Forbidden actions, such as pushing to the default branch or merging a PR directly, stay blocked regardless of prompt input ([Headless permissions](docs/headless-permissions.md)).
-- **Profiles, overrides, and discovery.** Store run policy in local profiles outside your checkout, apply temporary overrides with `apm-flow override`, and pause or resume runs gracefully ([Profiles, overrides and the runtime layer](docs/configuration.md#profiles-overrides-and-the-runtime-layer)). List configured repositories with `apm-flow repos` and audit MCP servers across providers with `apm-flow mcp list` ([MCP auth](docs/mcp-auth.md)).
-- **Optional Paseo board.** Track repositories in lanes, control the engine, answer decisions, approve commits, file new requests, inspect usage stats, and watch the Agents tab production line with replay in Paseo ([The Paseo board](docs/board.md)).
+- **GitHub stays the source of truth.** Issue states, reviews and approvals are labels and reviews in GitHub.
+- **Many agents, one queue.** Use Claude Code, Codex, CodeBuddy Code, Antigravity CLI, OpenCode, Muse or a custom CLI.[^providers]
+- **Quota-aware.** APM pauses an agent at its quota limit and moves the work to another agent.
+- **A supervisor agent.** It watches the work, gives advice, or answers routine requests for you.[^supervisor]
+- **Safe by default.** Each agent gets only the permissions that its role needs. Agents cannot push to `main` or merge a PR.[^permissions]
+- **Notifications.** You choose which events reach you.
+
+## The board
+
+The board shows each repository's queue, agents, decisions and PRs. It also works on a phone.
+
+| For you | Tasks |
+|---|---|
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-reviews-dark.png"><img alt="For you tab with the decisions that wait for you" src="docs/assets/board-reviews-light.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-tasks-dark.png"><img alt="Tasks board with issues in columns by state" src="docs/assets/board-tasks-light.png"></picture> |
+| **APM** | **Stats** |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-apm-dark.png"><img alt="APM tab with the running agents, the engine and the supervisor mode" src="docs/assets/board-apm-light.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-stats-dark.png"><img alt="Stats tab with merged PRs, cycle time, cost and permission requests" src="docs/assets/board-stats-light.png"></picture> |
+
+The screenshots show sample data.[^screenshots]
 
 ## Quick start
 
-Prerequisites:
-
-- Node.js 22.6 or later
-- Git
-- GitHub CLI (`gh`), signed in with `gh auth login`
-- At least one supported agent CLI
-
-Install APM and initialize your repository:
+You need [Paseo](https://paseo.sh), Node.js 22.6 or later, Git, the GitHub CLI (`gh`) and one supported agent CLI.
 
 ```sh
 npm install -g github:Frees0u1/apm
 cd your-repo
 apm-flow setup
+paseo plugin install git:Frees0u1/apm --ref v0.7.2
 ```
 
-Next steps:
+Then open the board in Paseo, select your repository and turn on the engine. Move an issue to `Ready`, and an agent starts work.[^setup]
 
-1. If `apm-flow setup` prints `STOP`, follow its instruction and run `apm-flow setup` again.
-2. Restart your agent session and ask it to run the `apm-setup` skill to finish verification and bot identity setup.
-3. Start the engine by installing the Paseo plugin below, or run `apm-flow supervisor start` in your repository to inspect status and open decisions.
-
-See [Setup in detail](docs/setup.md) for pinned installs, manual setup, and troubleshooting. See [Bot identity](docs/bot-identity.md) to configure a GitHub App for agent writes.
-
-## Optional visualization
-
-The Paseo board displays queued issues, active agents, blockers, and PRs waiting for review across one or more repositories. It lets you control the engine, toggle `Manual` mode, approve commits, accept design drafts, file new requests, and view usage statistics. Its Agents tab shows each work item on a lane through the five stations, with a replay of past events. You can also run the full workflow from the terminal and GitHub without the board.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/board-tasks-dark.png">
-  <img alt="Paseo Tasks board showing queued issues, active agents, blocked work, and issues waiting for review" src="docs/assets/board-tasks-light.png">
-</picture>
-
-Install and upgrade the plugin from a release tag:
-
-```sh
-paseo plugin install git:Frees0u1/apm --ref v<version>
-paseo plugin update apm --ref v<version>
-```
-
-After installation, open the board and select your repositories. Use a directory install only when developing the board. See [The Paseo board in detail](docs/board.md) for screenshots and controls.
-
-## Documentation and contributing
+## Documentation
 
 | Topic | Guide |
 |---|---|
-| Installation, upgrades, and troubleshooting | [Setup](docs/setup.md) |
-| Issue states, review, verification, and merging | [Workflow](docs/workflow.md) · [Merge spec](workflow/spec/merge.md) |
-| Models, quota, profiles, and repository settings | [Configuration](docs/configuration.md) · [Single Claude subscription](docs/configuration.md#single-claude-subscription) |
-| Three-mode supervisor (`idle`, `copilot`, `autopilot`) | [Supervisor](docs/supervisor.md) · [Supervisor spec](workflow/spec/supervisor.md) |
-| Engine core, runtime controls, quota, and stats | [Running the agents](docs/running-agents.md#engine-core) · [Engine spec](workflow/spec/engine.md) |
-| Role permissions, broker, and bot identity | [Headless permissions](docs/headless-permissions.md) · [Permissions spec](workflow/spec/permissions.md) · [Bot identity](docs/bot-identity.md) |
-| MCP server inventory and authorization | [MCP auth](docs/mcp-auth.md) · [MCP spec](workflow/spec/mcp.md) |
-| Design review and Figma capture | [Design review](docs/figma-design-review.md) |
-| Board views, controls, and feature names | [Board](docs/board.md) · [Board feature map](docs/board-feature-map.md) |
-| Code layout, handovers, and cost for parallel agents | [Best practices](docs/best-practices.md) |
-| Feedback, development, and releases | [Development](docs/development.md) |
+| Install and upgrade | [Setup](docs/setup.md) |
+| Issue states, review and merge | [Workflow](docs/workflow.md) |
+| Models, quota and profiles | [Configuration](docs/configuration.md) |
+| Engine and supervisor | [Running the agents](docs/running-agents.md) · [Supervisor](docs/supervisor.md) |
+| Permissions and bot identity | [Headless permissions](docs/headless-permissions.md) · [Bot identity](docs/bot-identity.md) |
+| Board | [Board](docs/board.md) |
+| Development and releases | [Development](docs/development.md) · [Changelog](CHANGELOG.md) |
 
-See [Contributing](CONTRIBUTING.md), [Agent instructions](AGENTS.md), and [Security](SECURITY.md).
+See [Contributing](CONTRIBUTING.md), [Agent instructions](AGENTS.md) and [Security](SECURITY.md).
+
+## Notes
+
+[^paseo]: The APM engine and the board run as a Paseo plugin. The `apm-flow` CLI works without Paseo for setup, status and configuration. It cannot run the delivery loop without Paseo.
+[^dispatch]: The engine reads queue priority, dependencies, free capacity and provider quota. It sends a large issue to a planner agent first.
+[^merge]: The engine merges only when CI is green on the current `main` and the verifier passes. It then deletes the branch and closes the issue. See the [merge spec](workflow/spec/merge.md).
+[^throughput]: See [Throughput](docs/workflow.md#throughput) for the measurement method. The daily figure is an estimate.
+[^providers]: Each role can use a different provider, model and quota pool, with automatic fallback. See the [provider reference](docs/configuration.md#provider-reference).
+[^supervisor]: The supervisor has three modes: `idle`, `copilot` (it gives advice on decision cards) and `autopilot` (it answers routine permissions and approves qualified PRs under strict rules).
+[^permissions]: The permission rules apply whatever the prompt says. Agents write to GitHub through a GitHub App, not through your personal login. Each GitHub post passes a privacy check.
+[^screenshots]: The screenshots come from fixture data with `npm run screenshots`.
+[^setup]: If `apm-flow setup` prints `STOP`, do its instruction and run it again. Then ask your agent to run the `apm-setup` skill. To update the plugin, run `paseo plugin update apm --ref v<version>`.
