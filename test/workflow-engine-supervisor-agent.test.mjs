@@ -1032,6 +1032,27 @@ test("supervisor: a continuation whose session write was refused reuses the same
   assert.equal(readMode(dir).authorizedAgentId, orphan.agentId);
 });
 
+test("supervisor: a bound successor whose session write was refused is recorded on the next tick (#1536 review 1)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  mem.agents.get(first.agentId).archived = true;
+  ask(dir, "run:r2:lost");
+  // The session lock becomes busy once the successor exists: the rights move, the record is refused.
+  const create = mem.create;
+  const mutex = path.join(dir, "supervisor.claiming");
+  mem.create = (...args) => { const h = create(...args); fs.writeFileSync(mutex, `${T0} 1 busy`); return h; };
+  assert.deepEqual(await briefSupervisor(engine), { waiting: null });
+  mem.create = create;
+  fs.rmSync(mutex);
+  const successor = readMode(dir).authorizedAgentId;
+  assert.notEqual(successor, first.agentId);
+  assert.equal(readSession(dir).agent.agentId, first.agentId, "the record still names the archived agent");
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).agent.agentId, successor, "the successor is recorded as the engine's agent");
+});
+
 test("supervisor: kit-default rotation limits rotate the autopilot-bound agent at 20 briefs (#1536 AC-4)", async (t) => {
   const { dir, mem, engine } = setup(t);
   engine.config = { ...engine.config, supervisor: kitDefaults().supervisor };

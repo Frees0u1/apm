@@ -596,6 +596,11 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
       }
     } else if (!found && !rotatedFrom) {
       continuedFrom = bound;
+    } else if (found && found.handle.agentId === bound && lock?.agent?.agentId !== bound && !(lock?.previousAgent?.rotated && lock.previousAgent.agentId === bound)) {
+      // The bound agent is a successor whose session write was refused or lost after the rights moved: record it, so its
+      // rotation, brief count, provider quota and quiet period apply.
+      if (!stored((cur) => ({ ...(cur || {}), agent: { kind: backend.kind, agentId: bound, provider: found.view.provider ?? null, at: new Date(now).toISOString(), briefs: 0 } }))) return { waiting: bound };
+      lock = readSession(engine.dir);
     }
   }
   // The agent a replacement continues: the bound agent of a continuation, else the engine's recorded one (read late: a
