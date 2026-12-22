@@ -72,6 +72,7 @@ type SavedReads = {
 
 export function createStats(deps: StatsDeps) {
   const reads = cache<Read>(STATS_TTL, deps.now);
+  const backgroundFailed = new Map<string, Error>();
   const discovered = cache<Map<string, string>>(STATS_TTL, deps.now);
   const closing = cache<number[]>(STATS_TTL, deps.now);
   // title null: GitHub had no such issue or PR; remembered for STATS_TTL so each request does not ask again.
@@ -146,10 +147,17 @@ export function createStats(deps: StatsDeps) {
       return read;
     };
     if (!refresh && reads.state(key) !== "fresh") {
+      // A background read that failed is reported once, to the next request (the client then stops asking and shows the
+      // error over its figures). Without this, a read that always fails would restart on every poll of the client.
+      const failure = backgroundFailed.get(key);
+      if (failure) {
+        backgroundFailed.delete(key);
+        throw failure;
+      }
       const old = await savedRead(key, checkout, window);
       if (old) {
-        // A failed background read is dropped by the cache; the next request tries again.
-        reads(key, false, load).catch((e) => ignore("the next request tries the read again", e));
+        // The cache drops a failed read, so the request after the reported error tries again.
+        reads(key, false, load).catch((e) => backgroundFailed.set(key, e as Error));
         return { read: old, stale: true };
       }
     }

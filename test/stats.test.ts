@@ -444,6 +444,10 @@ test("stats server: a failed fresh read keeps the saved file, and the next reque
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(mem.saves, []);
   assert.equal((mem.files.get(KEY) as { read: { computedAt: string } }).read.computedAt, "2026-12-20T00:00:00.000Z");
+  // The failure is reported once, so a client that polls while it shows the saved read does not restart the read each time.
+  const err = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.deepEqual(err, { status: "error", message: "apm-flow stats: boom" });
+  assert.equal(calls.run.length, 1);
   fail = false;
   const b = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
   assert.equal(b.status === "ok" && b.stale, true);
