@@ -120,6 +120,19 @@ export function workControls(
   return { pause, resume: false, close: true };
 }
 
+export type SheetAction = { kind: "pause" | "resume" | "close" | "manual" | "hand-back"; label: string };
+
+// The action rows of a task card's Move sheet, in order: Pause or Resume, Close work, then Take over manually or Hand back to APM.
+// Each shows only when `workControls` (or `manual`) says it applies.
+export function issueSheetActions(controls: WorkControls, manual: boolean): SheetAction[] {
+  const rows: SheetAction[] = [];
+  if (controls.pause) rows.push({ kind: "pause", label: "Pause" });
+  if (controls.resume) rows.push({ kind: "resume", label: "Resume" });
+  if (controls.close) rows.push({ kind: "close", label: "Close work" });
+  rows.push(manual ? { kind: "hand-back", label: "Hand back to APM" } : { kind: "manual", label: "Take over manually" });
+  return rows;
+}
+
 // The run sheet's controls for the run's issue: the same as the card's, but only while the run is in flight or its work is
 // paused, so a finished run of a closed or merged issue offers none.
 export function runWorkControls(runtime: readonly RuntimeEntry[] | null | undefined, issueNumber: number, runState: string): WorkControls {

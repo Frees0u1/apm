@@ -15,7 +15,8 @@ import {
 import type { Act } from "./act";
 import { Btn, InlineError, MONO, msg, Sheet, Skeleton, useUi } from "./kit";
 import { RunDiagnostics } from "./RunDenials";
-import { RunAvatar, runAge, runTitle, StatePill } from "./run-ui";import { briefActions, briefView, type BriefRow, type BriefTarget } from "./task-brief";
+import { RunAvatar, runAge, runTitle, StatePill } from "./run-ui";
+import { briefActions, briefView, handOffText, headlineText, type BriefRow, type BriefTarget } from "./task-brief";
 import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 import { RunWorkButtons } from "./WorkClose";
@@ -57,14 +58,14 @@ export function TaskBrief(p: Props) {
       {t ? (
         <>
           {t.row ? <RunHeadline r={t.row} me={p.me} now={now} /> : t.sub ? <Note text={t.sub} /> : null}
-          {t.issue !== null ? <BriefBody {...p} t={t} issue={t.issue} now={now} sure={sure} onSure={() => setSure(true)} /> : <SingleRun {...p} t={t} now={now} sure={sure} onSure={() => setSure(true)} />}
+          {t.issue !== null ? <BriefBody {...p} t={t} issue={t.issue} now={now} sure={sure} onSure={() => setSure(true)} onUnsure={() => setSure(false)} /> : <SingleRun {...p} t={t} now={now} sure={sure} onSure={() => setSure(true)} onUnsure={() => setSure(false)} />}
         </>
       ) : null}
     </Sheet>
   );
 }
 
-type Body = Props & { t: BriefTarget; now: number; sure: boolean; onSure(): void };
+type Body = Props & { t: BriefTarget; now: number; sure: boolean; onSure(): void; onUnsure(): void };
 
 // The item's timeline, then the selected run's own details and actions. The brief read decides only the timeline: the
 // details and actions are drawn once, here, whatever the read does (loading, error or data). Without a row there are none.
@@ -104,7 +105,7 @@ function SingleRun(p: Body) {
         <View style={{ gap: space[1] }}>
           {shown.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
             <View key={i} style={{ flexDirection: "row", gap: space[3] }}>
-              <Text style={{ width: 44, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{e.at ? clock(e.at, p.now) : ""}</Text>
+              <Text style={{ width: TIME_W, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{e.at ? clock(e.at, p.now) : ""}</Text>
               <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, color: e.to && FAILED_STATES.includes(e.to) ? c.statusDanger : c.foreground }}>{eventText(e)}</Text>
             </View>
           ))}
@@ -181,10 +182,14 @@ function Dashed({ text }: { text: string }) {
 
 function RunHeadline({ r, me, now }: { r: RunRow; me: string | null; now: number }) {
   const { c } = useUi();
+  const h = headlineText(r, startedByText(r, me), runAge(r, now));
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
       <RunAvatar r={r} />
-      <View style={{ flex: 1 }}><Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{`run ${r.run} · ${[r.provider, r.model].filter(Boolean).join(" · ")} · attempt ${r.attempt} · started by ${startedByText(r, me)} ${runAge(r, now)} ago`}</Text></View>
+      <View style={{ flex: 1 }}>
+        <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, color: c.foreground }}>{h.who}</Text>
+        <Text selectable numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{h.meta}</Text>
+      </View>
       <StatePill state={r.state} run={r} />
     </View>
   );
@@ -212,7 +217,7 @@ function HandOff(p: Body & { r: RunRow }) {
   return (
     <View style={{ gap: space[2] }}>
       <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>
-        {`Waiting for ${r.queueReason?.pool ?? r.provider ?? "its provider"} quota${r.queueReason?.resetsAt ? ` (resets ${clock(r.queueReason.resetsAt, p.now)})` : ""}. It resumes here by itself, or hand it off to a provider with quota:`}
+        {handOffText(r.queueReason?.pool ?? r.provider ?? "its provider", r.queueReason?.resetsAt ? clock(r.queueReason.resetsAt, p.now) : null)}
       </Text>
       {targets.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
@@ -237,7 +242,8 @@ function RunButtons(p: Body & { r: RunRow; act: ReturnType<typeof briefActions> 
     <>
       {act.retry ? <Btn kind="accent" label="Retry" a11y={`Retry ${runTitle(r)}`} disabled={busy} onPress={then(() => retry({ repo: p.repo, run: r.run }))} /> : null}
       {act.open && p.openAgent ? <Btn kind="secondary" label="Open conversation" a11y="Open the agent's conversation" onPress={() => { p.onClose(); p.openAgent!(r.agentId!); }} /> : null}
-      {act.cancel && p.sure ? <Btn kind="danger" label="Cancel the run and archive its agent" a11y="Confirm cancel" disabled={busy} onPress={then(() => cancel({ repo: p.repo, run: r.run }))} /> : null}
+      {act.cancel && p.sure ? <Btn kind="danger" label="Yes, cancel" a11y="Confirm cancel" disabled={busy} onPress={then(() => cancel({ repo: p.repo, run: r.run }))} /> : null}
+      {act.cancel && p.sure ? <Btn kind="quiet" label="Keep" a11y="Keep the run" onPress={p.onUnsure} /> : null}
       {act.cancel && !p.sure ? <Btn kind="quiet" label="Cancel run" a11y={`Cancel ${runTitle(r)}`} onPress={p.onSure} /> : null}
     </>
   );

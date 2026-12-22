@@ -92,6 +92,17 @@ export function briefActions(row: RunRow | null, selected: string | null, readOn
   return { retry: canRetry(row), handOff: canHandOff(row), cancel: canCancel(row), open: !!row.agentId };
 }
 
+// The brief's headline in two lines: who and when first, then the run's meta (provider, model, attempt, run id).
+export function headlineText(r: RunRow, startedBy: string, age: string): { who: string; meta: string } {
+  return {
+    who: age === "never" ? `Started by ${startedBy}` : `Started by ${startedBy} · ${age} ago`,
+    meta: [`run ${r.run}`, [r.provider, r.model].filter(Boolean).join(" · "), `attempt ${r.attempt}`].filter(Boolean).join(" · "),
+  };
+}
+
+// The Hand off line: the pool, and the reset time when there is one.
+export const handOffText = (pool: string, resets: string | null): string => `Waiting for ${pool} quota${resets ? ` · resets ${resets}` : ""}`;
+
 // A run with no issue (a setup run) has no item to read: the sheet shows the single run's events.
 export const briefIssue = (row: RunRow | null): number | null => row?.ref?.issue ?? null;
 
