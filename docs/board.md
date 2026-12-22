@@ -87,7 +87,7 @@ First content: the server keeps the last good panel read of each repository (a r
 
 The **GitHub** group in Settings shows `Signed in as <login> via gh`. The board acts as the account `gh` has active, so one account needs no choice. Its state decides what else shows:
 
-- **Several accounts:** An **Account** row opens a list of the signed-in accounts (the active one is marked) with **Use the active gh account** first. That choice stores an empty account. The list comes from `gh auth status --hostname github.com --json hosts`. The board never asks for a token (no `--show-token`) and only the login and the active mark leave the server.
+- **Several accounts:** An **Account** row opens a list of the signed-in accounts (the active one is marked) with **Use the active gh account** first. That choice stores an empty account. The list comes from `gh auth status --hostname github.com --json hosts`. The board never asks for a token (no `--show-token`) and only the login and the active mark leave the server. With an account chosen, the board reads GitHub directly with that account's token and uses `gh` for writes and as the fallback.
 - **Saved account signed out:** The saved account shows as selected with `<login> is not signed in to gh` beside it. Choose another account, or run `gh auth login` for it.
 - **Signed out:** The `gh auth login` command with **Copy** and **Check again**.
 - **`gh` missing:** An install hint, a **Path to gh** field and **Check again**. The path is tried with **Check again** before you save.

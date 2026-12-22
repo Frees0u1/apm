@@ -1634,7 +1634,7 @@ async function main() {
     }
 
     case "memory": {
-      const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, { addEntry, checkMemory, collectProposals }, envelope] = await Promise.all([kit(), lib("memory"), lib("report")]);
+      const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, { addEntry, checkMemory, collectProposals, verifierProposals }] = await Promise.all([kit(), lib("memory")]);
       const root = repoRoot();
       const rel = loadRepoConfig(root).verifierMemory;
       // In a linked worktree a git-ignored memory is the primary checkout's file.
@@ -1651,7 +1651,7 @@ async function main() {
         const n = option("--pr") || option("--issue");
         if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
         const { config, gh } = ctx();
-        const { text: next, added } = collectProposals(text, envelope.latestReport(gh.issueItems(Number(n)), config));
+        const { text: next, added } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
         if (added.length) fs.writeFileSync(file, next);
         console.log(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
         return process.exit(checkMemory(next).length ? 1 : 0);
