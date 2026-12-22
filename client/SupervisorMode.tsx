@@ -18,8 +18,8 @@ export function SupervisorModeSwitch({ mode, disabled, onSelect }: { mode: Super
         return (
           <Btn key={m} kind={m === mode ? "accent" : "secondary"} label={label}
             a11y={`Supervisor mode ${label}`}
-            disabled={disabled || m === mode}
-            onPress={() => onSelect(m)} />
+            selected={m === mode} disabled={disabled}
+            onPress={() => { if (m !== mode) onSelect(m); }} />
         );
       })}
     </View>
