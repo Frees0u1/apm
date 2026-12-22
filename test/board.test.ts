@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { acceptRefusal, requestChangesPayload, requestChangesRefusal, newestPhase, designSinceOf, designMayWait, blockerOf, bodyExcerpt, changesRequested, checksOf, cardVerdict, trustedLogins, verdictComment, verdictOf, ghErrorText, selfApproved, labelEdits, mergeRepos, parseRepos, placePr, prColumn, prLinkedIssues, renderTemplate, signedOut } from "../server/logic.ts";
-import { BLOCKED_TEMPLATE, breakdownOf, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, pausedLine, pausedWorkFor, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, breakdownOf, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, issueSheetActions, pausedLine, pausedWorkFor, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
@@ -692,8 +692,7 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
   const primaryPos = cardBody.indexOf("accessibilityLabel={primaryA11y}");
   assert.ok(agentsPos > 0 && movePos > agentsPos && primaryPos > movePos, "IssueCard renders AgentRow, then Move, then primary button");
 
-  // Busy labels keep the control's width: Move stays a (disabled) button and both labels go through StableLabel.
-  assert.match(cardBody, /<StableLabel idle=\{manualLabel\} busy="Saving…" isBusy=\{p\.togglingManual\} \/>/);
+  // Busy labels keep the control's width: Move stays a (disabled) button and its label goes through StableLabel.
   assert.match(cardBody, /disabled=\{p\.moving\}/);
   assert.match(cardBody, /<StableLabel idle="Move" busy="Moving…" isBusy=\{p\.moving\} \/>/);
   assert.doesNotMatch(cardBody, /<Meta>Moving…<\/Meta>/);
@@ -710,6 +709,30 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
   assert.ok(singleRun, "SingleRun exists in client/TaskBrief.tsx");
   assert.match(singleRun[0], /width: TIME_W/);
   assert.doesNotMatch(singleRun[0], /width: 44/);
+});
+
+test("Move sheet work actions: rows follow workControls and manual, and call the card's old handlers", () => {
+  const both = { pause: true, resume: false, close: true };
+  assert.deepEqual(issueSheetActions(both, false).map((a) => a.label), ["Pause", "Close work", "Take over manually"]);
+  assert.deepEqual(issueSheetActions({ pause: false, resume: true, close: true }, true).map((a) => a.label), ["Resume", "Close work", "Hand back to APM"]);
+  assert.deepEqual(issueSheetActions({ pause: false, resume: false, close: false }, false).map((a) => a.kind), ["manual"]);
+
+  const src = fs.readFileSync(path.resolve(import.meta.dirname, "../client/TaskBoard.tsx"), "utf8");
+  const card = src.match(/function IssueCard[\s\S]*?\n\}\n\n\/\/ The tags under the title/)![0];
+  for (const gone of ["Pause #", "Close #", "manualTitle", "onToggleManual", "onCloseWork", "onPause"]) assert.ok(!card.includes(gone), `the card no longer has ${gone}`);
+  const sheet = src.match(/<Sheet title=\{picking \? `#\$\{picking\.number\}`[\s\S]*?<\/Sheet>/)?.[0];
+  assert.ok(sheet, "the Move sheet is titled #n");
+  for (const call of ['workWrite(picking, "Pause")', 'workWrite(picking, "Resume")', "setClosing({ repo: picking.repo, issue: picking.number })",
+    'handBack.begin({ repo: picking.repo, number: picking.number, kind: "issue" })', "manualMut.mutate({ repo: picking.repo, number: picking.number, manual: true })"]) {
+    assert.ok(sheet.includes(call), `the sheet calls ${call}`);
+  }
+  // Compact controls are at least 32 high and hitSlop stays under half the 8px gap.
+  assert.match(card, /height: compact \? 32 : 24/);
+  assert.ok(!/hitSlop=\{compact \? (?:[3-9]|\d\d)/.test(card), "compact hitSlop is 2");
+  // Wide: the two footer controls' hitSlops add up to at most the 8px gap.
+  assert.deepEqual([...card.matchAll(/hitSlop=\{compact \? \d+ : (\d+)\}/g)].map((m) => Number(m[1])), [4, 4]);
+  // A pending take-over or hand-back disables both toggle rows.
+  assert.ok(sheet.includes('(a.kind === "manual" || a.kind === "hand-back") && togglingManual.includes(keyOf(picking))'));
 });
 
 test("already-running Start now dialog: copy, bounded agent readiness polling, early end, and cancellation", async () => {

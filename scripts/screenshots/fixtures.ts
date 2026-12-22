@@ -9,6 +9,9 @@ import { inboxItems } from "../../shared/panel.ts";
 import { requestRowSchema } from "../../shared/request.ts";
 
 export const REPO = "acme/widgets";
+// The live Paseo snapshots (what `useAgents` returns, as the groups the cards read): one live agent on PR 73.
+export const liveAgents = [{ id: "a7", provider: "claude", model: null, status: "running", requiresAttention: false, attentionReason: null, createdAt: "2026-12-11T01:00:00Z", labels: { "apm.repo": "acme/widgets", "apm.issue": "", "apm.pr": "73", "apm.role": "implementer" } }]
+  .map((a) => ({ key: JSON.stringify(a) }));
 const at = "2026-12-11T01:00:00Z";
 const issue = (number: number, title: string, state: string, over: object = {}) =>
   ({ repo: REPO, number, title, url: `https://github.com/${REPO}/issues/${number}`, state, updatedAt: at, blocker: null, context: null, unblockTo: null, ...over });
@@ -159,6 +162,8 @@ const out = {
       pr(63, "Broker: retry a refused merge", "merge"), pr(61, "Broker: allow arithmetic expansion", "merge"), pr(62, "Docs: describe the merge queue", "merge"),
       pr(66, "Tests: cover queued verification", "review", { verdict: "none" }), pr(68, "Docs: tidy the install steps", "review", { manual: true }),
       pr(67, "Docs: clarify reviewer access", "review", { author: "maintainer", mine: true }),
+      // Your own PR with 3 agents, a checks chip, a verifier chip and a live agent: the action is Open agent (the longest compact second line).
+      pr(73, "Board: keep the phone row action in view", "review", { author: "maintainer", mine: true, agents: [{ id: "a7", role: "implementer", status: "running", since: at, provider: "claude" }, { id: "a8", role: "reviewer", status: "idle", since: at, provider: "claude" }, { id: "a9", role: "verifier", status: "idle", since: at, provider: "claude" }] }),
       pr(70, "Engine: retry a failed dispatch", "working", { state: "Blocked", blocked: true, verdict: "fail", blocker: "**Needed**\n\nChoose how to handle retries before rework resumes." }),
       pr(681, "Engine: approved PR with failed CI", "merge", { checks: "fail", verdict: "pass", headSha: "bdb9585d0000" }),
       pr(687, "Board: PendingReview with queued ci-fix", "review", { checks: "fail", verdict: "none", state: "PendingReview", headSha: "10bd02ea0000" }),
