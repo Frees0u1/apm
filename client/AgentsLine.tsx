@@ -167,7 +167,6 @@ function Lamp({ color, size, glow = false }: { color: string; size: number; glow
 const TARGET = 44;
 const reach = (v: number, h = 0) => ({ paddingVertical: v, paddingHorizontal: h, marginVertical: -v, marginHorizontal: -h });
 const reachTo = (drawn: number) => Math.max(0, Math.ceil((TARGET - drawn) / 2));
-// The drawn height of a robot of head width `s` (antenna, head, neck, body).
 // A crate stands CRATE_FLOOR px above the foot of its row (crateTop in agents-line.ts), and the lane clips below the Merge row.
 // So the crate grows down by that room only, and up by the rest. The riders row (zIndex 1) stays above the upward part.
 const CRATE_FLOOR = 6;
@@ -176,7 +175,8 @@ const crateReach = (drawn: number) => {
   const up = Math.max(0, TARGET - drawn - down);
   return { paddingTop: up, paddingBottom: down, marginTop: -up, marginBottom: -down };
 };
-const robotH =(s: number) => 10 + Math.round(0.78 * s) + 2 + Math.round(0.4 * s);
+// The drawn height of a robot of head width `s` (antenna, head, neck, body).
+const robotH = (s: number) => 10 + Math.round(0.78 * s) + 2 + Math.round(0.4 * s);
 
 function Rivets() {
   return (
