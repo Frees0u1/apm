@@ -294,7 +294,7 @@ async function dispatchTurns(engine, snap, out, extra, open, { skillsDrift = eng
     if (!d.ok) {
       out.refused.push({ job, reasons: d.reasons });
       const pinStall = pinnedStallReason(engine.config, ctx, b.provider, d.reasons); // only a model change ends it: a handoff decision; else the binding keeps the refusal's reasons
-      if (!engine.dryRun) pinStall ? stallBinding(engine.state, b.issue, pinStall, now, { ask: "implementer-handoff" }) : setRefusal(engine.state, b.issue, { kind: plan.kind, reasons: d.reasons, selfClearing: d.selfClearing }, now);
+      if (!engine.dryRun) pinStall ? stallBinding(engine.state, b.issue, pinStall, now, { ask: "implementer-handoff" }) : setRefusal(engine.state, b.issue, { kind: plan.kind, reasons: d.reasons, selfClearing: d.selfClearing, pinWait: d.pinWait?.provider ?? null }, now);
       continue;
     }
     if (engine.launcher && !engine.dryRun) {
