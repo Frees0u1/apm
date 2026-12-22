@@ -122,9 +122,21 @@ To clean up, delete `.apm/eva/history/`, or delete the two files of one source (
 
 If the two SHAs differ, or the file is missing, the detector reports the functions as `unknown` and proposes no gap. [Coverage gaps](../workflow/spec/report.md#coverage-gaps) gives the thresholds, the target roots, the exclusions and the evidence IDs. `test/eva-coverage-gaps.test.mjs` tests the module.
 
+### Delivery quality
+
+`scripts/eva/quality.mjs` measures the outcomes of a fixed cohort from one snapshot and a local evidence file. It exports `measureQuality`, `parseRegressionEvidence`, `compareToBaseline`, `readBaseline`, `writeBaseline` and `qualityCollector`. It is a library and has no command. It reads no GitHub data. You make the evidence file first. Each line is one `eva.regression` or `eva.revert` record. Write `coveredUntil` on a record to say that the file is complete up to that instant. Without it, every mature merge is `missing`, never clean.
+
+`writeBaseline` stores the result in `.apm/eva/quality-baseline.json`. It keeps an existing baseline unless you pass `replace: true`. `compareToBaseline` compares only windows of the same length. To clean up, delete the file.
+
+[Delivery quality](../workflow/spec/report.md#delivery-quality) gives the definitions, the evidence format and the exclusions. `test/eva-quality.test.mjs` tests the module.
+
 ### Review outcome samples
 
 `scripts/eva/review-outcomes.mjs` turns the reviewer and verifier runs of a delivery snapshot into samples. It exports `extractReviewOutcomes`, `reviewOutcomesCollector` and `commitReviewOutcomes`. It is a library and has no command. It reads only the snapshot, so no finding text or path reaches a sample. Each sample keeps the issue, the revision, the role, the outcome class and the evidence IDs. It tells reviewer findings, verifier failures and missing reports apart, and counts runs that it cannot classify. [Review outcome samples](../workflow/spec/report.md#review-outcome-samples) gives the classes, the dedupe rule and the counts. `test/eva-review-outcomes.test.mjs` tests the module.
+
+### ESLint suppression samples
+
+`scripts/eva/eslint-suppressions.mjs` reads `eslint-suppressions.json` at a pinned git revision and checks each entry with the repository ESLint config in isolation. It exports `scanSuppressions` and `createCollector` for `runCollectors`. It emits `active-violation` and `obsolete-suppression` samples in the shared format and records failed checks by reason code. It is offline, writes no tracked files and has no new command. [ESLint suppression samples](../workflow/spec/report.md#eslint-suppression-samples) gives the input, classes, reason codes and isolation rules. `test/eva-eslint-suppressions.test.mjs` tests the module with isolated git fixtures.
 
 ### CI recovery
 

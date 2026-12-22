@@ -287,7 +287,7 @@ export const Pill = Chip;
 
 // One choice of a few, side by side. The indicator slides to the chosen segment on `snap`. Segments are equal width.
 export function Segmented<T extends string>(p: { options: { value: T; label: string }[]; value: T; onChange(value: T): void; a11y: string }) {
-  const { c, reduceMotion } = useUi();
+  const { c, touch, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   const index = Math.max(0, p.options.findIndex((o) => o.value === p.value));
   const x = useAnimatedValue(0);
@@ -304,7 +304,7 @@ export function Segmented<T extends string>(p: { options: { value: T; label: str
       style={{ flexDirection: "row", padding: optical, borderRadius: radius.control, backgroundColor: c.surface2 }}>
       <Animated.View pointerEvents="none" style={{ position: "absolute", top: 2, bottom: 2, left: 2, width: seg, borderRadius: radius.control - optical, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
       {p.options.map((o) => (
-        <Press key={o.value} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: o.value === p.value }} hover={false}
+        <Press key={o.value} accessibilityRole="tab" accessibilityLabel={o.label} accessibilityState={{ selected: o.value === p.value }} hover={false} hitSlop={touch ? { top: 8, bottom: 8 } : undefined}
           onPress={() => p.onChange(o.value)} style={{ flex: 1, minHeight: 28, alignItems: "center", justifyContent: "center", borderRadius: radius.control - optical }}>
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: o.value === p.value ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
         </Press>
@@ -330,8 +330,12 @@ export function CountBadge({ count }: { count: number }) {
 // placement and reduce motion land at once. Each tab is a `tab` with its selected state; keyboard focus shows the Press ring.
 export function Tabs<T extends string>(p: { options: { value: T; label: string; count?: number }[]; value: T | null; onChange(value: T): void; a11y: string }) {
   const { c, compact, reduceMotion } = useUi();
-  const [spans, setSpans] = useState<Record<string, { x: number; w: number }>>({});
-  const span = p.value === null ? undefined : spans[p.value];
+  // Tab widths as laid out. A tab's x is the sum of the widths before it: on web a scrolled row reports a shifted layout x.
+  const [widths, setWidths] = useState<Record<string, number>>({});
+  const at = p.value === null ? -1 : p.options.findIndex((o) => o.value === p.value);
+  const span = at < 0 || p.options.slice(0, at + 1).some((o) => widths[o.value] === undefined)
+    ? undefined
+    : { x: p.options.slice(0, at).reduce((sum, o) => sum + widths[o.value], 0), w: widths[p.options[at].value] };
   const x = useAnimatedValue(0);
   const w = useAnimatedValue(0);
   const shown = useAnimatedValue(0);
@@ -368,7 +372,21 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
     p.onChange(next.value);
   };
   const webProps = web ? ({ onKeyDown } as object) : {};
-  return (
+  // On compact the row scrolls sideways when the tabs are wider than the screen; the chosen tab is centered in view.
+  const scroller = useRef<{ scrollTo(o: { x: number; animated: boolean }): void } | null>(null);
+  const [viewW, setViewW] = useState(0);
+  const centered = useRef("");
+  const sx = span?.x;
+  const sw = span?.w;
+  // Only a new choice or a new view width scrolls: a tab that grows (a count appears) must not pull the row back from where the user swiped.
+  useEffect(() => {
+    if (!compact) { centered.current = ""; return; }
+    const key = `${p.value}|${viewW}`;
+    if (sx === undefined || sw === undefined || viewW === 0 || centered.current === key) return;
+    centered.current = key;
+    scroller.current?.scrollTo({ x: Math.max(0, sx + sw / 2 - viewW / 2), animated: !reduced("translate", reduceMotion) });
+  }, [p.value, sx, sw, viewW, compact, reduceMotion]);
+  const row = (
     <View accessibilityRole="tablist" accessibilityLabel={p.a11y} {...webProps} style={{ flexDirection: "row", alignItems: "stretch" }}>
       {p.options.map((o, i) => {
         const on = o.value === p.value;
@@ -377,8 +395,8 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
           <Press key={o.value} {...webTab} accessibilityRole="tab" accessibilityLabel={o.count ? `${o.label}, ${o.count}` : o.label} aria-selected={on} accessibilityState={{ selected: on }}
             onPress={() => p.onChange(o.value)} hitSlop={{ top: 4, bottom: 4 }}
             onLayout={(e) => {
-              const { x: lx, width } = e.nativeEvent.layout;
-              setSpans((cur) => (cur[o.value]?.x === lx && cur[o.value]?.w === width ? cur : { ...cur, [o.value]: { x: lx, w: width } }));
+              const { width } = e.nativeEvent.layout;
+              setWidths((cur) => (cur[o.value] === width ? cur : { ...cur, [o.value]: width }));
             }}
             style={{ height: compact ? 40 : 36, paddingHorizontal: compact ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
             <Text style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: on ? c.foreground : c.foregroundMuted }}>{o.label}</Text>
@@ -389,6 +407,13 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
       <Animated.View pointerEvents="none"
         style={{ position: "absolute", left: 0, bottom: 0, width: 1, height: 2, backgroundColor: c.foreground, opacity: shown, transformOrigin: "0% 50%", transform: [{ translateX: x }, { scaleX: w }] }} />
     </View>
+  );
+  if (!compact) return row;
+  return (
+    // The 2 px padding leaves room for the focus ring (the scroll view clips it); the -2 px margin keeps the toolbar's size.
+    <ScrollView ref={scroller as never} horizontal showsHorizontalScrollIndicator={false} style={{ margin: -optical }} contentContainerStyle={{ padding: optical }} onLayout={(e) => setViewW(e.nativeEvent.layout.width)}>
+      {row}
+    </ScrollView>
   );
 }
 

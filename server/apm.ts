@@ -12,7 +12,7 @@ import { ignore } from "../shared/ignore.mjs";
 import type { LineChanged, SidebarSummary } from "../shared/contracts.ts";
 import type { createLineReader } from "./line.ts";
 import { lineAtSchema, lineBriefSchema, lineEventsSchema } from "../shared/agents-line.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, livePanelSchema, mergeQueueSchema, panelSupervisorMode, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, livePanelSchema, mergeQueueSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -92,7 +92,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
-    panel: p ? { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } : null,
+    panel: p ? { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: p?.decisions.filter((d) => (d.notifySupervisor ?? d.notifyOverseer) !== false).length ?? 0,
@@ -519,5 +519,18 @@ export function createApm(deps: ApmDeps) {
     // agent and binds a fresh maintainer-authorized Autopilot agent.
     setSupervisorMode: (repo: string, mode: "idle" | "copilot" | "autopilot") =>
       write(repo, ["supervisor", "mode", mode, ...(mode === "autopilot" ? ["--authorize"] : [])]),
+    // Non-blocking mode switch and wait threshold (1m..5h): validated before spawning the CLI so invalid/out-of-range
+    // inputs fail fast with the same message as the UI.
+    async setNonBlocking(repo: string, { enabled, wait }: { enabled?: boolean; wait?: number | string }) {
+      if (enabled === undefined && wait === undefined) throw new Error("Specify enabled or wait.");
+      const args = ["engine", "non-blocking"];
+      if (enabled !== undefined) args.push(enabled ? "--on" : "--off");
+      if (wait !== undefined) {
+        const parsed = parseNonBlockingWait(wait);
+        if (!parsed.ok) throw new Error(parsed.error);
+        args.push("--wait", `${parsed.minutes}m`);
+      }
+      return write(repo, args);
+    },
   };
 }
