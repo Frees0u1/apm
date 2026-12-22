@@ -51,12 +51,17 @@ test("supervisorDay reads permissions as the Stats page does", () => {
 });
 
 test("supervisorDay dates an approval by decidedAt, not by the time the engine wrote it", () => {
-  const written = [
-    { kind: "approval", decision: "approved", role: "maintainer", at: iso(9), decidedAt: iso(-1) },
-    { kind: "approval", decision: "approved", role: "maintainer", at: iso(-9), decidedAt: iso(2) },
-    { kind: "approval", decision: "approved", role: "maintainer", at: iso(3) },
-  ];
-  assert.equal(supervisorDay(written, { since }).code.escalated, 2);
+  const approval = (extra) => ({ kind: "approval", decision: "approved", role: "maintainer", ...extra });
+  const count = (e) => supervisorDay([e], { since }).code.escalated;
+  // decided before the window, written (by a late engine tick) inside it: no count
+  assert.equal(count(approval({ at: iso(9), decidedAt: iso(-1) })), 0);
+  // decided inside the window, written after it started: counts
+  assert.equal(count(approval({ at: iso(9), decidedAt: iso(2) })), 1);
+  // written before the window, decided inside it: counts
+  assert.equal(count(approval({ at: iso(-9), decidedAt: iso(2) })), 1);
+  // no decidedAt: the time of writing decides
+  assert.equal(count(approval({ at: iso(3) })), 1);
+  assert.equal(count(approval({ at: iso(-3) })), 0);
 });
 
 test("supervisorDay with no window counts everything and counts a defect once", () => {
