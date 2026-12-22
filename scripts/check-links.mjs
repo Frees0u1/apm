@@ -14,11 +14,19 @@ export const EXCLUDE = ["CHANGELOG.md", "docs/workflow-kit-plan.md", "docs/desig
 const isExcluded = (file, exclude) => exclude.some((p) => (p.endsWith("/**") ? file.startsWith(p.slice(0, -2)) : file === p));
 
 // GitHub heading slug: lowercase, drop punctuation except "-" and "_", spaces become "-".
+// Code spans stay literal: strip links and tags only from the text outside them.
 function slug(heading) {
   const plain = heading
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<[^>]*>/g, "")
-    .replace(/[`*~]/g, "")
+    .split(/(`+[^`]*`+)/)
+    .map((part, i) =>
+      i % 2 === 1
+        ? part.replace(/`/g, "")
+        : part
+            .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+            .replace(/<[^>]*>/g, "")
+            .replace(/[*~]/g, ""),
+    )
+    .join("")
     .trim()
     .toLowerCase();
   return plain.replace(/[^\p{L}\p{N}\p{M}_\- ]/gu, "").replace(/ /g, "-");

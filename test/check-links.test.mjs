@@ -33,6 +33,10 @@ test("slug rules: numbers, backticks and punctuation", () => {
   assert.deepEqual([...headingAnchors("### 1.2 Plans\n## The `foo` & bar/baz\n")], ["12-plans", "the-foo--barbaz"]);
 });
 
+test("code spans in a heading stay literal", () => {
+  assert.deepEqual([...headingAnchors("## `<worktree>` dir\n### `a [x](y)` z\n")], ["worktree-dir", "a-xy-z"]);
+});
+
 test("explicit <a id> targets and same-file fragments", () => {
   const p = run({ "a.md": '<a id="top"></a>\n[x](#top) [y](#gone)\n' });
   assert.equal(p.length, 1);
