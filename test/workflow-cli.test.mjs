@@ -68,14 +68,15 @@ test("cli: after `--` everything is positional, so an entry may start with a das
 
 test("cli: every flag the commands read is in FLAGS", () => {
   const source = fs.readFileSync(path.join(PACKAGE_ROOT, "bin", "cli.mjs"), "utf8");
-  const table = source.slice(source.indexOf("const FLAGS = {"), source.indexOf("\n};", source.indexOf("const FLAGS = {")));
+  const flagsSource = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "lib", "cli-flags.mjs"), "utf8");
+  const table = flagsSource.slice(flagsSource.indexOf("export const FLAGS = {"));
   const used = new Set([...source.matchAll(/\b(?:option|flag)\("(--[a-z-]+)"/g), ...source.matchAll(/argv\.includes\("(--[a-z-]+)"\)/g)].map((m) => m[1]));
   assert.ok(used.size > 10);
   for (const name of used) assert.ok(table.includes(`"${name}":`), `${name} is read but not in FLAGS`);
 });
 
 test("cli: work handback takes every flag its command line reads (the board passes them, #944)", () => {
-  const source = fs.readFileSync(path.join(PACKAGE_ROOT, "bin", "cli.mjs"), "utf8");
+  const source = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "lib", "cli-flags.mjs"), "utf8");
   const line = source.split("\n").find((l) => l.includes('"work handback": {'));
   assert.ok(line, "FLAGS has a work handback entry");
   for (const flag of ["--agent", "--no-agent", "--anyway", "--check", "--json", "--by"]) assert.ok(line.includes(`"${flag}":`), `${flag} is allowed`);

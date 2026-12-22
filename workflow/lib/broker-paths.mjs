@@ -9,13 +9,16 @@ import { ownTaskDirs, ownTaskIn } from "./task-dir.mjs";
 import { isInside } from "./paths.mjs";
 import { dotGlob } from "./shell-loop.mjs";
 
-// sort writes with -o / --output.
-const SORT_WRITE = /^sort\b.*\s-o\S*|^file\b.*\s(?:-[A-Za-z]*f\b|--files-from)/;
-// Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre (runs a program).
+// sort writes with -o / --output, runs a program with --compress-program and writes temporary files with -T. Short flags
+// may be bundled (`-no x`, `-nT/tmp`) and long ones abbreviated (`--o`, `--compress`, `--te`).
+const SORT_WRITE = /^sort\b.*\s(?:-[A-Za-z]*[oT]|--(?:o|co|te))|^file\b.*\s(?:-[A-Za-z]*f\b|--files-from)/;
+// Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre and --hostname-bin
+// (run a program), and git grep's -O / --open-files-in-pager (runs a program; `-O` is anchored to git grep because
+// `ls -O` is a plain read).
 // Also the options that follow symlinks inside a named directory (rg -L/--follow, grep -R/-S/--dereference-recursive,
 // diff -r): the words name only the directory, so a planted link would reach a file the path check never sees.
 const FOLLOW_LINKS = /\s(?:--follow\b|--dereference-recursive\b)|^rg\b.*\s-[A-Za-z]*L|^grep\b.*\s-[A-Za-z]*[RS]|^diff\b(?!.*--no-dereference).*\s(?:-[A-Za-z]*r|--recursive\b)/;
-const READ_UNSAFE = new RegExp(`\\s(--output\\b|--files0-from\\b|--files-from\\b|--no-index\\b|--pre\\b|--pre-glob\\b|--ext-diff\\b|--textconv\\b)|${FOLLOW_LINKS.source}`);
+const READ_UNSAFE = new RegExp(`\\s(--output\\b|--files0-from\\b|--files-from\\b|--no-index\\b|--pre\\b|--pre-glob\\b|--hostname-bin\\b|--ext-diff\\b|--textconv\\b)|^git grep\\b.*\\s(?:-[A-Za-z0-9]*O|--op)|${FOLLOW_LINKS.source}`);
 
 // Whether a word (quotes removed) holds something the shell expands: a backtick, or a `$` before a name, a digit, a
 // special parameter, `{` or `(`. A `$` before anything else stays literal (`grep "^$"`, `sed 's/x$//'`).
