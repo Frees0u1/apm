@@ -330,6 +330,7 @@ Work
                                             checkout, it first waits until the PR's head is your HEAD (or --head)
   audit [--dry-run] [--fix]                tick tracker checklists, report label problems, sync Status (writes need --fix)
   report [--force] [--dry-run]              notify when what needs the maintainer changed, or the engine stalled
+  notify log [--json]                       the notification log, newest first: time, channel, event, repository, issue or PR, text
   report parse [--pr <n>|--issue <n>] [--role <role>] [--since <iso>] [--run <id>] [--json]
                                             validate an apm-report block (stdin, or the latest trusted apm:report
                                             comment) and print its routing line (a missing v or next is filled in;
