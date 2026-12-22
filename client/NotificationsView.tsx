@@ -55,12 +55,13 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
           <SettingGroup title="Events">
             {config.error && !view ? <View style={{ padding: space[3] }}><Banner text={`Couldn't read the run settings of ${repo}: ${msg(config.error)}`} onRetry={() => void config.refetch()} /></View>
               : !view ? <View style={{ padding: space[3] }}><Skeleton h={52} /></View>
-              : NOTIFY_ROWS.map((row) => {
+              : [
+                !view.profile ? <View key="no-profile" style={{ padding: space[3] }}><Text style={muted}>No active profile: pick one in Settings to change a channel.</Text></View> : null,
+                ...NOTIFY_ROWS.map((row) => {
                 const err = errors[row.id];
                 const note = (
                   <>
                     {hasModeRule(view.config, row.id) ? <Text style={muted}>A mode rule can win over this</Text> : null}
-                    {!view.profile ? <Text style={muted}>No active profile: pick one in Settings to change a channel</Text> : null}
                     {err ? <InlineError text={`Couldn't save ${row.id}: ${err}`} onRetry={() => void write(row.id, retry[row.id]!)} retryLabel={`Retry ${row.id}`} /> : null}
                   </>
                 );
@@ -72,7 +73,7 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
                     </View>
                   </SettingRow>
                 );
-              })}
+              })]}
           </SettingGroup>
           <SettingGroup title="History">
             {pane === "loading" ? <View style={{ padding: space[3] }}><Skeleton h={52} /></View>
