@@ -71,6 +71,30 @@ test("a missing report takes the head of the newest earlier run on the same PR",
   assert.ok(!r.samples[0].evidence.some((e) => e.startsWith("findings-")));
 });
 
+test("a missing-report run that has its own head keeps it, also when the PR has an earlier head", () => {
+  const r = extract([
+    run({ role: "implementer", result: { status: "awaiting-approval", head: H2 }, times: { admitted: "2026-12-10T00:30:00.000Z" } }),
+    run({ role: "verifier", state: "no_report", result: { status: "pass", findings: null, head: H1 }, times: { admitted: "2026-12-10T03:00:00.000Z", reported: "2026-12-10T03:30:00.000Z" } }),
+  ]);
+  assert.equal(r.samples.length, 1);
+  assert.equal(r.samples[0].class, "report-missing");
+  assert.equal(r.samples[0].observation.revision, H1);
+  assert.equal(r.counts.noRevision, 0);
+});
+
+test("a run ID that is too long for the run evidence entry is unclassifiable and does not shadow a later repeat", () => {
+  const long = "x".repeat(62);
+  const r = extract([
+    run({ run: long, times: { admitted: "2026-12-10T01:00:00.000Z", reported: "2026-12-10T02:00:00.000Z" } }),
+    run({ run: "short", times: { admitted: "2026-12-10T02:00:00.000Z", reported: "2026-12-10T03:00:00.000Z" } }),
+  ]);
+  assert.equal(r.counts.unclassifiable, 1);
+  assert.equal(r.samples.length, 1);
+  assert.ok(r.samples[0].evidence.includes("run:short"));
+  const ok = extract([run({ run: "y".repeat(60) })]);
+  assert.equal(ok.samples.length, 1);
+});
+
 test("a missing report with no earlier head is counted as noRevision and gives no sample", () => {
   const r = extract([run({ role: "reviewer", state: "lost", ref: { issue: 5, pr: null }, result: { status: null, findings: null, head: null } })]);
   assert.equal(r.samples.length, 0);

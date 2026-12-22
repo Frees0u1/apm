@@ -66,13 +66,15 @@ export function extractReviewOutcomes(snapshot, { repository = snapshot?.repo } 
       counts[c.skip]++;
       continue;
     }
-    const run = typeof r.run === "string" && ID.test(r.run) ? r.run : null;
+    // The run ID goes into the evidence entry `run:<run>`, which must pass the 64-character ID rule too.
+    const run = typeof r.run === "string" && ID.test(`run:${r.run}`) ? r.run : null;
     const at = [r.times?.reported, r.times?.ended, r.times?.updated].map(parseInstant).find((x) => x != null);
     if (!run || at == null || (!issue && !pr)) {
       counts.unclassifiable++;
       continue;
     }
-    const revision = c.cls === "report-missing" ? inherited : head;
+    // A run that reported, was sent back by the publisher and then ended with no report keeps its own head.
+    const revision = c.cls === "report-missing" ? (head ?? inherited) : head;
     if (!revision) {
       counts.noRevision++;
       continue;

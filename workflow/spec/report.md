@@ -301,9 +301,9 @@ A complex function with only covered branches gives no sample. A complex functio
 | verifier | reported | `failed` | any | `verify-failed` |
 | either | `no_report` or `lost` | any | any | `report-missing` |
 
-A run in any other state has no report yet or has none to read: it is counted in `excluded` and gives no sample. A run in a reported state with an unknown or missing status is counted in `unclassifiable`. A `reviewed` run with a `findings` count that is not a whole number of 0 or more is also `unclassifiable`. A run with no valid `run` ID, no issue and no PR, or no time is `unclassifiable`. Clean outcomes also give samples, so later metrics have a denominator.
+A run in any other state has no report yet or has none to read: it is counted in `excluded` and gives no sample. A run in a reported state with an unknown or missing status is counted in `unclassifiable`. A `reviewed` run with a `findings` count that is not a whole number of 0 or more is also `unclassifiable`. A run with no valid `run` ID, no issue and no PR, or no time is `unclassifiable`. A run ID is valid only when `run:<run>` fits the 64-character ID rule, so a run ID of 61 characters or more is `unclassifiable`. Clean outcomes also give samples, so later metrics have a denominator.
 
-**Revision.** The revision of a sample is `result.head`. A `report-missing` run has no head. It takes the head of the newest earlier run on the same PR in the snapshot, from any role. A run with no usable head is counted in `noRevision` and gives no sample.
+**Revision.** The revision of a sample is `result.head`. A `report-missing` run usually has no head. When it has one (the engine collected a report, sent it back to the agent and then lost the run), the run keeps its own head. Otherwise it takes the head of the newest earlier run on the same PR in the snapshot, from any role. A run with no usable head is counted in `noRevision` and gives no sample.
 
 **Sample fields.** Each sample passes `validateSample` with:
 
