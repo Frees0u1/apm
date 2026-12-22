@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { xdgConfigBase } from "../../server/apm-paths.mjs";
 import { gitCommonDir } from "./config.mjs";
 import { exampleProfile } from "./policy.mjs";
 import { isUnsandboxed } from "./providers.mjs";
@@ -12,13 +12,14 @@ import { PROFILE_PROVIDERS, providerFor } from "./providers/index.mjs";
 export const PERMISSION_PROVIDERS = PROFILE_PROVIDERS;
 export { AGY_LOCAL_ROLES };
 
-export function permissionLocation(root, provider) {
+// The profile grants permissions, so a relative XDG_CONFIG_HOME stays ignored here: a profile read from the working tree
+// could be written by an agent. Only an absolute value moves it; the rest of APM resolves a relative value (server/apm-paths.mjs).
+export function permissionLocation(root, provider, env = process.env) {
   if (!PERMISSION_PROVIDERS.includes(provider)) throw new Error(`No local permission profile for ${provider}. Choose ${PERMISSION_PROVIDERS.join(", ")}.`);
   const gitDir = fs.realpathSync(gitCommonDir(root));
   const key = createHash("sha256").update(gitDir).digest("hex");
-  const configHome = process.env.XDG_CONFIG_HOME || "";
-  const base = path.isAbsolute(configHome) ? configHome : path.join(os.homedir(), ".config");
-  return { gitDir, file: path.resolve(base, "apm", "repositories", key, "permissions", `${provider}.json`) };
+  const xdg = path.isAbsolute(env.XDG_CONFIG_HOME || "") ? env.XDG_CONFIG_HOME : "";
+  return { gitDir, file: path.resolve(xdgConfigBase({ ...env, XDG_CONFIG_HOME: xdg }), "apm", "repositories", key, "permissions", `${provider}.json`) };
 }
 
 // example: the profile compiled from the implement policy (policy.mjs exampleProfile), not a hand-written file.

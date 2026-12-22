@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ignore } from "../shared/ignore.mjs";
 
 export const DEFAULT_LISTEN = "127.0.0.1:6767";
 export const paseoHome = (env = process.env) => env.PASEO_HOME || path.join(os.homedir(), ".paseo");
@@ -16,7 +17,8 @@ export function readCredential(home = paseoHome()) {
   try {
     const token = fs.readFileSync(path.join(home, "local-credential"), "utf8").trim();
     return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : undefined;
-  } catch {
+  } catch (e) {
+    ignore("no credential file means no daemon has started; connect reports that", e);
     return undefined;
   }
 }
@@ -36,14 +38,14 @@ export async function connectPaseo(sdk, { env = process.env, clientId = "apm-eng
       await client.connect();
     } catch (e) {
       // A client that never connected is dropped here: nothing else holds it, so close it before the error goes on.
-      await client.close().catch(() => {});
+      await client.close().catch((closeErr) => ignore("closing a client that never connected; the connect error is the one thrown", closeErr));
       throw e;
     }
     return { api: sdk.createPaseoApi(client), client };
   };
   const shut = async (pair) => {
-    await pair.api.dispose().catch(() => {});
-    await pair.client.close().catch(() => {});
+    await pair.api.dispose().catch((e) => ignore("shutting a pair down; a pair that is already gone needs nothing more", e));
+    await pair.client.close().catch((e) => ignore("shutting a pair down; a pair that is already gone needs nothing more", e));
   };
   const conn = {
     ...(await open()),

@@ -131,6 +131,7 @@ apm-flow profile diff claude-only repo:frugal
 apm-flow override add dispatch.capacity.implementer 1 --for 2h --reason "one issue at a time"
 apm-flow config explain dispatch.capacity.implementer   # kit -> repo -> profile -> runtime, the winner marked
 apm-flow config --sources                   # every value with the layer it came from
+apm-flow config --view --json               # the sources, the profiles and the permission grants as one JSON object
 apm-flow pause --no-new --reason "wind down" # no new issues from Ready/Backlog; in-flight PRs finish revise and verify, and approved ones merge
 apm-flow pause --reason "away" --for 3h     # graceful off (drain): live runs finish and report; nothing new starts
 apm-flow pause --now --reason "release"     # hard off: cancel and archive live runs now, keeping worktrees and queue
@@ -210,7 +211,7 @@ Configure role rules and timeouts in your local profile or in `.github/apm.examp
 
 ### Repository discovery (`apm-flow repos`)
 
-`apm-flow init` and `apm-flow setup` record the repository slug, canonical primary checkout path, and last-seen timestamp in `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json` (no secrets). Repo-scoped CLI commands refresh the entry on use, and linked worktrees normalize to their primary checkout path.
+`apm-flow init` and `apm-flow setup` record the repository slug, canonical primary checkout path, and last-seen timestamp in `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json` (no secrets). A relative `XDG_CONFIG_HOME` or `XDG_STATE_HOME` resolves against the current directory. APM does not ignore it. One exception applies: the location of the local permission profile ignores a relative `XDG_CONFIG_HOME`. Repo-scoped CLI commands refresh the entry on use, and linked worktrees normalize to their primary checkout path.
 
 Run `apm-flow repos [list] [--json] [--scan <dir>]...` from any directory to list every APM repository on the machine. It combines the registry with an optional read-only scan of one or more root directories (repeat `--scan <dir>` for multiple roots) for checkouts containing `.github/apm.example.yml` or `.github/apm.yml`, deduplicated by slug (registry wins over scan). Missing, moved, non-git, or unconfigured checkouts are reported as skipped, and discovered repositories are never modified.
 

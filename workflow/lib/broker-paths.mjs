@@ -9,10 +9,16 @@ import { ownTaskDirs, ownTaskIn } from "./task-dir.mjs";
 import { isInside } from "./paths.mjs";
 import { dotGlob } from "./shell-loop.mjs";
 
-// sort writes with -o / --output.
-const SORT_WRITE = /^sort\b.*\s-o\S*|^file\b.*\s(?:-[A-Za-z]*f\b|--files-from)/;
-// Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre (runs a program).
-const READ_UNSAFE = /\s(--output\b|--files0-from\b|--files-from\b|--no-index\b|--pre\b|--pre-glob\b|--ext-diff\b|--textconv\b)/;
+// sort writes with -o / --output, runs a program with --compress-program and writes temporary files with -T. Short flags
+// may be bundled (`-no x`, `-nT/tmp`) and long ones abbreviated (`--o`, `--compress`, `--te`).
+const SORT_WRITE = /^sort\b.*\s(?:-[A-Za-z]*[oT]|--(?:o|co|te))|^file\b.*\s(?:-[A-Za-z]*f\b|--files-from)/;
+// Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre and --hostname-bin
+// (run a program), and git grep's -O / --open-files-in-pager (runs a program; `-O` is anchored to git grep because
+// `ls -O` is a plain read).
+// Also the options that follow symlinks inside a named directory (rg -L/--follow, grep -R/-S/--dereference-recursive,
+// diff -r): the words name only the directory, so a planted link would reach a file the path check never sees.
+const FOLLOW_LINKS = /\s(?:--follow\b|--dereference-recursive\b)|^rg\b.*\s-[A-Za-z]*L|^grep\b.*\s-[A-Za-z]*[RS]|^diff\b(?!.*--no-dereference).*\s(?:-[A-Za-z]*r|--recursive\b)/;
+const READ_UNSAFE = new RegExp(`\\s(--output\\b|--files0-from\\b|--files-from\\b|--no-index\\b|--pre\\b|--pre-glob\\b|--hostname-bin\\b|--ext-diff\\b|--textconv\\b)|^git grep\\b.*\\s(?:-[A-Za-z0-9]*O|--op)|${FOLLOW_LINKS.source}`);
 
 // Whether a word (quotes removed) holds something the shell expands: a backtick, or a `$` before a name, a digit, a
 // special parameter, `{` or `(`. A `$` before anything else stays literal (`grep "^$"`, `sed 's/x$//'`).
@@ -70,7 +76,7 @@ const withHome = (p, ctx) => {
 const readableDirs = (ctx, readOnly) => {
   const own = ownProjectDir(ctx);
   const configured = readOnly ? (ctx.readable || []).filter((r) => !r.checked).flatMap((r) => r.dirs) : [];
-  return [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath?.(ctx.state), own, ...(ctx.kit || []), ...configured].filter(Boolean);
+  return [ctx.worktree, ctx.repo, ctx.state, ctx.state && ctx.realpath && realRoot(ctx.state, ctx), own, ...(ctx.kit || []), ...configured].filter(Boolean);
 };
 const hasReadOnlyDirs = (ctx) => Boolean(ctx.memoryDir || ctx.readOnly?.length || ctx.worktrees?.length || ctx.readable?.length || ownTaskDirs(ctx).length);
 // The absolute path of a word: a relative one is taken from the directory the line is in (ctx.cwd) or the run's worktree;
@@ -81,14 +87,65 @@ const absoluteOf = (full, ctx) => {
   return base ? path.resolve(base, full) : null;
 };
 const inReadOnly = (file, p, ctx) => readableIn(file, p, ctx) || skillsIn(file, p, ctx) || ownTaskIn(file, p, ctx);
+// Real paths of the readable root directories, cached per realpath function: the roots do not change during a run. A
+// root that does not resolve is not cached (it may be created later).
+const rootCache = new WeakMap();
+const realRoot = (d, ctx) => {
+  let m = rootCache.get(ctx.realpath);
+  if (!m) rootCache.set(ctx.realpath, (m = new Map()));
+  if (m.has(d)) return m.get(d);
+  const r = ctx.realpath(d);
+  if (r !== null) m.set(d, r);
+  return r;
+};
+// The path a word names with every `..` taken physically: a `..` after a symlink goes to the link target's parent.
+const physicalPath = (full, ctx) => {
+  let cur = path.isAbsolute(full) ? path.sep : "cwd" in ctx ? ctx.cwd : (ctx.worktree || ctx.repo || ctx.state);
+  if (!cur) return null;
+  for (const seg of full.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    cur = seg === ".." ? path.dirname(ctx.realpath(cur) ?? cur) : path.join(cur, seg);
+  }
+  return cur;
+};
+// The real path of a file, or of its nearest existing ancestor when it does not exist (a new file, a glob word).
+const realOrAncestor = (file, ctx) => {
+  for (let f = file; ; f = path.dirname(f)) {
+    const r = ctx.realpath(f);
+    if (r !== null || path.dirname(f) === f) return r;
+  }
+};
+// A file lexically in the worktree, repository or state directory is readable only when its real path is inside the
+// real path of a readable directory, so a symlink planted in PR content cannot reach a file outside them.
+// The state directory counts by its real path too (engine.dir may be a symlink).
+const realReadable = (file, dirs, ctx) => {
+  const lexical = [ctx.worktree, ctx.repo, ctx.state, ctx.state && realRoot(ctx.state, ctx)].filter((d) => d && isInside(file, d));
+  if (!lexical.length) return true;
+  // A directory that does not exist yet has no real path to compare: the lexical match stands.
+  if (lexical.every((d) => realRoot(d, ctx) === null)) return true;
+  const real = realOrAncestor(file, ctx);
+  return real !== null && dirs.some((d) => { const r = realRoot(d, ctx); return r !== null && isInside(real, r); });
+};
+// A glob word: the shell expands it to the files that exist, so each match must pass the real-path check, not the
+// literal prefix. ctx.glob (the caller's disk check) returns the matches, or null for more than it will list; without
+// it the check falls back to the nearest existing ancestor of the word.
+const GLOB = /[*?[]/;
+const globReadable = (file, dirs, ctx) => {
+  if (!ctx.glob) return realReadable(file, dirs, ctx);
+  const matches = ctx.glob(file);
+  if (matches === null) return false;
+  return matches.length ? matches.every((m) => realReadable(m, dirs, ctx)) : realReadable(file, dirs, ctx);
+};
 const readable = (p, ctx, { readOnly = true } = {}) => {
   const dirs = readableDirs(ctx, readOnly);
   if (!dirs.length && !(readOnly && hasReadOnlyDirs(ctx))) return false;
   if (expands(p)) return false;
   const full = withHome(p, ctx);
-  const file = full === null ? null : absoluteOf(full, ctx);
+  let file = full === null ? null : absoluteOf(full, ctx);
   if (!file) return false;
-  return dirs.some((d) => isInside(file, d)) || (readOnly && inReadOnly(file, p, ctx));
+  if (ctx.realpath && full.split("/").includes("..")) file = physicalPath(full, ctx) ?? file;
+  if (dirs.some((d) => isInside(file, d)) && (!ctx.realpath || (GLOB.test(file) ? globReadable(file, dirs, ctx) : realReadable(file, dirs, ctx)))) return true;
+  return readOnly && inReadOnly(file, p, ctx);
 };
 // The readable entry ({ entry, source, dirs }) that makes `p` readable, or null (for `permissions explain`).
 export const readableMatch = (p, ctx) => {
@@ -158,7 +215,7 @@ const inTree = (w, ctx) => {
   return isInside(file, ctx.worktree) && !inGitDir(file, ctx);
 };
 
-export { ARITH, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inScratch, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
+export { ARITH, FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inScratch, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
 // Whether a `NAME=value` in front of a command only sets data. A harmless editor (`GIT_EDITOR=true`) is data. NODE_PATH
 // is data when every `:`-separated entry is a readable directory (not a read-only one: node loads code from it). Any
 // other value may not expand, except `$PWD`, and a value that is a path (starts with `/` or `.`, has a `..` segment or a

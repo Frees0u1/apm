@@ -3,15 +3,17 @@
 // repository registry that `apm-flow repos` keeps, else a Paseo workspace, resolved to its primary checkout), runs the plugin's own bundled `apm-flow stats --json` there, and caches the result.
 // Every outside call is a dependency, so tests run it with fakes.
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { PaseoApi } from "@getpaseo/client";
 import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, type DeliveryStats, type PermissionStats, statsView, type AgentStats, type StatsRun, type StatsWindow } from "../shared/stats.ts";
 import type { Settings } from "../shared/contracts.ts";
+import { ignore } from "../shared/ignore.mjs";
+import { registryPath } from "./apm-paths.mjs";
+import { readTextOrNull } from "./read-text.ts";
 
 type Api = Pick<PaseoApi, "workspaces">;
 export type StatsDeps = {
@@ -210,7 +212,8 @@ export function bundledCli(from: string): string | null {
 export function moduleDir(url: unknown): string | null {
   try {
     return typeof url === "string" || url instanceof URL ? dirname(fileURLToPath(url)) : null;
-  } catch {
+  } catch (e) {
+    ignore("a URL that is not a file path has no module directory", e);
     return null;
   }
 }
@@ -240,10 +243,10 @@ export async function locateCli(opts: { url?: unknown; pluginDir?: () => Promise
 }
 
 // The protocol between the engine host (this board) and the CLI it runs: the commands, flags and JSON it relies on
-// (`engine tick --paseo --json --snapshot-max-age`, `engine broker`, the panel commands, `engine merge-queue --json`, `model --light`). package.json
+// (`engine tick --paseo --json --snapshot-max-age`, `engine broker`, the panel commands, `engine merge-queue --json`, `engine serve --stdio`, `config --view --json`, `model --light`). package.json
 // declares the same number as `apm.engineHost` (test/stats.test.ts keeps the two equal). Bump both when that interface
 // changes, so a board never runs a global CLI that does not speak it.
-export const ENGINE_HOST_PROTOCOL = 3;
+export const ENGINE_HOST_PROTOCOL = 4;
 
 // The engine's CLI: the global apm-flow (`npm i -g`) when it speaks this board's protocol, else the bundled one. With the
 // global one, the engine, the CLI on PATH and the installed skills come from one install, so updating the CLI updates
@@ -266,15 +269,9 @@ function globalNpmRoot(now = Date.now()): Promise<string | null> {
 const speaksProtocol = (pkgJson: string | null) => {
   try {
     return (JSON.parse(pkgJson ?? "") as { apm?: { engineHost?: unknown } }).apm?.engineHost === ENGINE_HOST_PROTOCOL;
-  } catch {
+  } catch (e) {
+    ignore("an unreadable package.json does not speak the protocol", e);
     return false;
-  }
-};
-const readText = (file: string) => {
-  try {
-    return readFileSync(file, "utf8");
-  } catch {
-    return null;
   }
 };
 let lastChoice: string | null = null;
@@ -287,7 +284,7 @@ export async function locateEngineCli(opts: { npmRoot?: () => Promise<string | n
   else {
     const root = override === "bundled" ? null : await (opts.npmRoot ?? globalNpmRoot)().catch(() => null);
     const global = root ? join(root, "apm", "bin", "apm-flow.mjs") : null;
-    cli = global && exists(global) && speaksProtocol((opts.read ?? readText)(join(root!, "apm", "package.json"))) ? global : await bundled();
+    cli = global && exists(global) && speaksProtocol((opts.read ?? readTextOrNull)(join(root!, "apm", "package.json"))) ? global : await bundled();
   }
   if (cli !== lastChoice) {
     (opts.log ?? ((line: string) => console.warn(line)))(`engine host: apm-flow is ${cli ?? "not found"}${override ? ` (APM_ENGINE_CLI=${override})` : ""}`);
@@ -323,20 +320,21 @@ export async function primaryOf(dir: string): Promise<string | null> {
   try {
     const common = (await execFileP("git", ["-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"])).stdout.trim();
     return basename(common) === ".git" ? dirname(common) : (await execFileP("git", ["-C", dir, "rev-parse", "--show-toplevel"])).stdout.trim() || null;
-  } catch {
+  } catch (e) {
+    ignore("a directory outside a git checkout has no repository root", e);
     return null;
   }
 }
 
-// The registry file `apm-flow repos` keeps: ${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json
+// The registry file `apm-flow repos` keeps (server/apm-paths.mjs registryPath)
 // ({ repos: [{ slug, path }] }). Anything unreadable is an empty registry; the file holds no secrets.
 export async function readRepoRegistry(env: Record<string, string | undefined> = process.env): Promise<Record<string, string>> {
-  const xdg = env.XDG_CONFIG_HOME && isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : join(env.HOME || homedir(), ".config");
-  const file = join(env.APM_CONFIG_HOME ? resolve(env.APM_CONFIG_HOME) : join(xdg, "apm"), "repositories.json");
+  const file = registryPath(env);
   try {
     const data = JSON.parse(await readFile(file, "utf8")) as { repos?: { slug?: unknown; path?: unknown }[] };
     return Object.fromEntries((data.repos ?? []).filter((r) => typeof r.slug === "string" && typeof r.path === "string").map((r) => [(r.slug as string).toLowerCase(), r.path as string]));
-  } catch {
+  } catch (e) {
+    ignore("a missing or broken repository list maps no slugs", e);
     return {};
   }
 }

@@ -5,6 +5,7 @@ import { copyText, Icon, Modal, ScrollView, TextInput, useToast, type ToastApi }
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Modal as RNModal, Platform, Pressable, Text, useWindowDimensions, View, type PressableProps, type ReturnKeyTypeOptions, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
+import { ignore } from "../shared/ignore.mjs";
 import { errorText } from "./format";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { hoverStep } from "./tint";
@@ -30,7 +31,7 @@ export const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 export { TABULAR };
 export const msg = (e: unknown) => errorText(e instanceof Error ? e.message : String(e));
 export const signedOut = (e: unknown) => msg(e).includes(GH_SIGNED_OUT);
-export const open = (url: string) => void openExternalUrl(url).catch(() => {});
+export const open = (url: string) => void openExternalUrl(url).catch((e) => ignore("the host could not open the link; there is nothing to recover", e));
 
 // A truncated list's "+n more" link to the full list on GitHub.
 // `label` replaces the "+n more" text, for a clipped text that links to its full version.

@@ -16,6 +16,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { ignore } from "../../shared/ignore.mjs";
+
+// A click or scroll that only opens a view's extra state: when the control is not there, the shot shows the view as it is.
+const optionalStep = (e) => ignore("optional UI step; the shot shows the view as it is when the control is missing", e);
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const argv = process.argv.slice(2);
@@ -131,14 +135,14 @@ async function recordFrames(browser, name, size, theme) {
     await shoot(1); await click("New request"); await shoot(10); await page.keyboard.press("Escape"); await shoot(10);
   } else if (name === "move") {
     await tab("Tasks"); await page.waitForTimeout(800);
-    if (s.compact) { await page.getByText("Working", { exact: true }).first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(800); } // a phone shows one column at a time
+    if (s.compact) { await page.getByText("Working", { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); } // a phone shows one column at a time
     await shoot(1);
     await click(/^Move #\d+/); await page.waitForTimeout(500);
     await page.getByText("In progress", { exact: true }).last().click({ timeout: 3000 });
     await shoot(30); // the 600 ms round trip, then the move and the settle
   } else if (name === "move-sheet") {
     await tab("Tasks"); await page.waitForTimeout(800);
-    if (s.compact) { await page.getByText("Working", { exact: true }).first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(800); }
+    if (s.compact) { await page.getByText("Working", { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); }
     await shoot(1); // the card footer
     await click(/^Move #\d+/); await page.waitForTimeout(700);
     await shoot(1); // the open sheet with its action rows
@@ -168,20 +172,20 @@ try {
         // Each review-sheet view starts from a fresh page: open Reviews, press Review on the first card, then go as far as the view says.
         await page.reload();
         await page.waitForTimeout(800);
-        await page.getByText(LABEL.reviews, { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+        await page.getByText(LABEL.reviews, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
         await page.waitForTimeout(400);
-        await page.getByRole("button", { name: /^Review PR/ }).first().click({ timeout: 3000 }).catch(() => {});
+        await page.getByRole("button", { name: /^Review PR/ }).first().click({ timeout: 3000 }).catch(optionalStep);
         await page.waitForTimeout(600);
         if (view === "review-sheet-revise") {
-          await page.getByRole("button", { name: /^Request changes on PR #\d+$/ }).first().click({ timeout: 3000 }).catch(() => {});
-          await page.getByLabel("Message", { exact: true }).first().fill("Rename the flag and keep the old name as an alias.").catch(() => {});
+          await page.getByRole("button", { name: /^Request changes on PR #\d+$/ }).first().click({ timeout: 3000 }).catch(optionalStep);
+          await page.getByLabel("Message", { exact: true }).first().fill("Rename the flag and keep the old name as an alias.").catch(optionalStep);
           await page.waitForTimeout(300);
         } else if (view !== "review-sheet") {
-          await page.getByRole("button", { name: /^Approve PR #\d+$/ }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.getByRole("button", { name: /^Approve PR #\d+$/ }).first().click({ timeout: 3000 }).catch(optionalStep);
           await page.waitForTimeout(300);
         }
         if (view === "review-sheet-approved") {
-          await page.getByRole("button", { name: /^Approve PR #\d+ at commit/ }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.getByRole("button", { name: /^Approve PR #\d+ at commit/ }).first().click({ timeout: 3000 }).catch(optionalStep);
           await page.waitForTimeout(50); // the shot follows 600 ms later, inside the old sheet's 800 ms result line
         }
       } else if (view === "request") {
@@ -212,30 +216,30 @@ try {
         // that predates it has the old place instead (the gear's APM pane, the Agent statistics group of Settings).
         await page.reload();
         await page.waitForTimeout(800);
-        await page.getByText(view === "apm-config" ? LABEL.apm : LABEL.stats, { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+        await page.getByText(view === "apm-config" ? LABEL.apm : LABEL.stats, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
         await page.waitForTimeout(400);
         const opener = view === "apm-config" ? page.getByLabel(/^Profile .*\. Open (Settings|the APM configuration)$/) : page.getByRole("button", { name: /^(Change|Choose) checkout$/ });
         // On a phone the Profile row sits under the closed Details row.
-        if (view === "apm-config" && !(await opener.count())) { await page.getByLabel(/^Details, /).first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(300); }
+        if (view === "apm-config" && !(await opener.count())) { await page.getByLabel(/^Details, /).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(300); }
         if (await opener.count()) await opener.first().click({ timeout: 3000 });
         else {
-          await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
           await page.waitForTimeout(300);
-          if (view === "apm-config") await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true }).click({ timeout: 3000 }).catch(() => {});
-          else await page.getByLabel(/^Checkout path of /).first().scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+          if (view === "apm-config") await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true }).click({ timeout: 3000 }).catch(optionalStep);
+          else await page.getByLabel(/^Checkout path of /).first().scrollIntoViewIfNeeded({ timeout: 3000 }).catch(optionalStep);
         }
         await page.waitForTimeout(400);
       } else if (SETTINGS.has(view)) {
         // A previous About view left its page open; Back shows the Settings form again.
-        await page.getByLabel("Back to Settings").first().click({ timeout: 1000 }).catch(() => {});
+        await page.getByLabel("Back to Settings").first().click({ timeout: 1000 }).catch(optionalStep);
         // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
         if (!(await page.getByRole("heading", { name: "Settings", exact: true }).first().isVisible().catch(() => false))) {
-          await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+          await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
           await page.waitForTimeout(300);
         }
         if (view === "settings-live") { await page.getByLabel("Set up live updates").first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
         if (view === "settings-about") { await page.getByLabel("Open About").first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
-      } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+      } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
       for (const text of openText ? openText.split(">") : []) { await page.getByLabel(text.trim()).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       await page.waitForTimeout(600);
       if (scrollTargets.length) {

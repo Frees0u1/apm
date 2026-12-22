@@ -17,8 +17,9 @@ Setup
                                             presets; writes nothing
   init --checks                             add the proposed checks to ${EXAMPLE_PATH} when it has none
   init --ci [--force]                       write the proposed CI workflow when it is missing (--force replaces it)
-  config [--json] [--sources]              the effective config: ${EXAMPLE_PATH}, then the active local profile,
-                                            then runtime overrides; --sources names the layer behind every value
+  config [--json] [--sources|--view]       the effective config: ${EXAMPLE_PATH}, then the active local profile,
+                                            then runtime overrides; --sources names the layer behind every value;
+                                            --view --json: the sources, profiles and permission grants as one object
   config get <key> [--json]                 one effective value
   config explain <key> [--json]             the chain of values for a key, layer by layer, and which one wins
   config check [--json]                     schema and coherence check of every layer; exit 1 on an error
@@ -270,6 +271,9 @@ Work
                                             --rows --attention [--before <run>] [--limit <n>]: one page of the
                                             attention rows only, from the live run set, same order)
   engine asks [--json]                      pending permission requests of every run and of the supervisor
+  engine serve --stdio                      one read-only worker for the board's poll reads: JSON requests {id, op, args}
+                                            on stdin, one JSON reply per line on stdout (ops: hello, panel-live,
+                                            merge-queue, runs, config-view)
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
   engine panel [--live]                   the board's status panel as JSON: health, supervisor, preflight, profile,
                                             runtime, what waits on the maintainer, runs, capacity, providers;

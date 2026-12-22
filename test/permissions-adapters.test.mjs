@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { effectiveSpec } from "../workflow/lib/agysettings.mjs";
-import { normalize } from "../workflow/lib/broker.mjs";
-import { agyKitSpec, COMPILED_PROVIDERS, compile, modeFor, POLICY_ROLES, validateRules } from "../workflow/lib/policy.mjs";
+import { decide, normalize } from "../workflow/lib/broker.mjs";
+import { brokerContext } from "../workflow/lib/engine/permissions.mjs";
+import { agyKitSpec, COMPILED_PROVIDERS, compile, modeFor, POLICY_ROLES, rolePolicy, validateRules } from "../workflow/lib/policy.mjs";
 import { HEADLESS_ACCESS } from "../workflow/lib/providers.mjs";
 import { PROVIDER_IDS, providerFor, TOOL_UNION, toolsFor } from "../workflow/lib/providers/index.mjs";
 
@@ -50,6 +51,33 @@ test("adapters: compile and the tool lists are owned by the providers, and polic
   assert.ok(validateRules("codebuddy", { permissions: { allow: ["Write(/x)"] } }).length > 0);
   assert.equal(modeFor(["read"]), "plan");
   assert.equal(modeFor(["read", "write"]), "accept-edits");
+});
+
+test("claude, codebuddy: no compiled allow prefix lets through an option the broker refuses (#1484)", () => {
+  const unsafe = [
+    "git ls-remote --upload-pack=x origin", "git diff --output=x", "git log --output=x", "git show --output=x", "git diff-tree --output=x HEAD",
+    "gh pr view 1 --jq .body", "gh pr view 1 --template x", "gh issue view 1 --jq .x", "gh pr checks 1 --jq .x", "gh pr diff 1 --web",
+  ];
+  // A Bash(prefix:*) rule allows every command that starts with the prefix words.
+  const covers = (rule, line) => {
+    const m = /^Bash\((.*):\*\)$/s.exec(rule);
+    return m !== null && (line === m[1] || line.startsWith(`${m[1]} `));
+  };
+  const ctx = { worktree: "/w", repo: "/r", home: "/h", test: "npm test", setup: "npm ci", state: "/s", skills: "/k" };
+  for (const provider of ["claude", "codebuddy"])
+    for (const role of POLICY_ROLES) {
+      const { settings } = compile({}, role, provider, ctx);
+      for (const line of unsafe) assert.deepEqual(settings.permissions.allow.filter((r) => covers(r, line)), [], `${provider} ${role}: ${line}`);
+    }
+  // The read roles still get these reads without a maintainer question: the broker approves them.
+  const policyOf = (role) => rolePolicy({}, role);
+  const decideFor = (role, command) => decide({
+    run: { role, provider: "claude" }, policy: policyOf(role), grants: [],
+    request: { id: "p", provider: "claude", name: "Bash", kind: "tool", input: { command } },
+    ctx: brokerContext({ root: "/r", commands: {}, checks: {}, permissions: {} }, { role, provider: null, cwd: "/w", state: "/s" }),
+  });
+  for (const role of ["planner", "reviewer", "verifier"])
+    for (const command of ["git diff HEAD~1", "git ls-remote origin", "gh pr view 1 --json body"]) assert.equal(decideFor(role, command).decision, "approve", `${role}: ${command}`);
 });
 
 test("agy: the kit's rule file is generated from the adapter's compile for every role", () => {
