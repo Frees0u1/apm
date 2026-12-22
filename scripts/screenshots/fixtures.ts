@@ -78,7 +78,7 @@ function statsFixture() {
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both),
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings),
 // repos also gives the second repository its own queue (the first answers late: isolation on a switch),
-// queue-held (the engine feeds never answer, the Merge queue still shows), queue-error (its first read fails; Retry recovers), queue-empty (no record: no section), queue-paused (a long pause reason and a held row).
+// queue-held (the engine feeds never answer, the Merge queue still shows), queue-error (its first read fails; Retry recovers), queue-empty (no record: no section), queue-paused (a long pause reason and a held row), providers-none (no provider tile: the empty line).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
 const top3 = scenario === "providers-top3" || scenario === "providers-top3-paused-pool";
 const noProfile = scenario === "providers-no-profile";
@@ -350,6 +350,7 @@ const quotaPauses = scenario === "provider-countdown" ? [
   { id: "quota-agy", kind: "pause" as const, provider: "agy:gemini", at: ago(minute), by: "engine", reason: "quota: session limit", until: providers[1].quota.windows[0].resetsAt },
 ] : [];
 const shownProviders = providers.filter(({ name }) => {
+  if (scenario === "providers-none") return false;
   if (noProfile) return name === "claude";
   return !top3 || name !== "codebuddy";
 }).map((provider) => {
