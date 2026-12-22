@@ -158,6 +158,14 @@ describe("request file: epic drafts", () => {
     assert.ok(r.items.every((i) => i.created && i.ok));
   });
 
+  it("refuses an epic draft with --upstream and writes nothing", () => {
+    const repo = fakeRepo();
+    const r = run(repo, DRAFT, { upstream: true });
+    assert.equal(r.ok, false);
+    assert.match(r.errors[0], /--upstream/);
+    assert.equal(repo.calls.length, 0);
+  });
+
   it("fills the repository only in the API path, never in an item body", () => {
     const repo = fakeRepo();
     const draft = structuredClone(DRAFT);
