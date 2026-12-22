@@ -447,12 +447,14 @@ test("autopilot authorization: maintainer click archives copilot, binds authoriz
   assert.deepEqual(approved, { pr: 99, head, run: "ver-ok-1", by: "alice" });
   assert.ok(ghCalls.some((a) => a.includes("event=APPROVE") && a.includes(`commit_id=${head}`)));
 
-  // If the authorized Autopilot agent dies, engine MUST NOT auto-create a replacement: pauses and asks for re-auth.
+  // If the authorized Autopilot agent is archived, the engine continues it: one forked successor takes the rights, no click.
   mem.agents.get(auto.agentId).archived = true;
-  const dead = await briefSupervisor(engine);
-  assert.deepEqual(dead, { waiting: null, needsReauth: true });
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.equal(next.handoff.hasContext, true);
   assert.equal(isAuthorizedAgent(dir, auto.agentId), false);
-  assert.ok(readEvents(dir).some((e) => e.kind === "supervisor.reauth-needed"));
+  assert.equal(isAuthorizedAgent(dir, next.agentId), true);
+  assert.ok(!readEvents(dir).some((e) => e.kind === "supervisor.reauth-needed"));
 });
 
 function authSetup(t) {
@@ -469,7 +471,7 @@ function authSetup(t) {
 }
 const reauthEvents = (dir) => readEvents(dir).filter((e) => e.kind === "supervisor.reauth-needed");
 
-test("autopilot rights: a closed bound agent keeps its binding and is briefed, an archived one is reported once", async (t) => {
+test("autopilot rights: a closed bound agent keeps its binding and is briefed, an archived one is continued once", async (t) => {
   const { dir, mem, engine, ask } = authSetup(t);
   ask("stall:a");
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
@@ -483,15 +485,16 @@ test("autopilot rights: a closed bound agent keeps its binding and is briefed, a
   assert.equal(woken.created, false);
   assert.equal(readMode(dir).authorizedAgentId, auto.agentId);
   assert.equal(reauthEvents(dir).length, 0);
-  // archived is gone: no replacement, one event across ticks, also with nothing to brief.
+  // archived is gone: one successor takes the rights, also across later ticks with nothing to brief.
   mem.agents.get(auto.agentId).archived = true;
   for (let i = 0; i < 3; i++) await briefSupervisor(engine);
-  assert.equal(readMode(dir).authorizedAgentId, null);
-  assert.equal(reauthEvents(dir).length, 1);
-  assert.equal(mem.list({ labels: { "apm.role": "supervisor" } }).filter((v) => !v.archived).length, 0);
+  const bound = readMode(dir).authorizedAgentId;
+  assert.ok(bound && bound !== auto.agentId);
+  assert.equal(reauthEvents(dir).length, 0);
+  assert.deepEqual(mem.list({ labels: { "apm.role": "supervisor" } }).filter((v) => !v.archived).map((v) => v.handle.agentId), [bound]);
 });
 
-test("autopilot rights: a live agent that is not the bound one is reported once; a failed lookup keeps the binding", async (t) => {
+test("autopilot rights: a live agent that is not the bound one gets no brief and no rights; a failed lookup keeps the binding", async (t) => {
   const { dir, mem, engine, ask } = authSetup(t);
   ask("stall:a");
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
@@ -510,8 +513,11 @@ test("autopilot rights: a live agent that is not the bound one is reported once;
   mem.agents.get(other.agentId).status = "idle";
   await briefSupervisor(engine);
   await briefSupervisor(engine);
-  assert.equal(reauthEvents(dir).length, 1);
+  assert.equal(reauthEvents(dir).length, 0);
   assert.equal(isAuthorizedAgent(dir, other.agentId), false);
+  assert.equal(mem.sent.filter((m) => m.agentId === other.agentId).length, 0, "the stranger is never briefed");
+  const bound = readMode(dir).authorizedAgentId;
+  assert.ok(bound && bound !== auto.agentId && bound !== other.agentId, "the engine's successor is bound");
 });
 
 test("autopilot rights: the bound agent is found before a fresh claiming session; a pending click survives a clear", async (t) => {
@@ -547,15 +553,16 @@ test("autopilot rights: the click archives a label-only supervisor agent but nev
   assert.equal(panelState({ config: engine.config, dir, store: engine.store, now: T0 }).supervisor.needsAuthorization, undefined);
 });
 
-test("autopilot rights: a deleted bound agent is gone; a label-only agent made by a retried create is not re-bound; a withdrawn click binds nothing", async (t) => {
+test("autopilot rights: a deleted bound agent is continued; a label-only agent made by a retried create is not re-bound; a withdrawn click binds nothing", async (t) => {
   const { dir, mem, engine, ask } = authSetup(t);
   ask("stall:a");
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   const auto = await briefSupervisor(engine);
   mem.agents.delete(auto.agentId);
   await briefSupervisor(engine);
-  assert.equal(readMode(dir).authorizedAgentId, null);
-  assert.equal(reauthEvents(dir).length, 1);
+  const continued = readMode(dir).authorizedAgentId;
+  assert.ok(continued && continued !== auto.agentId);
+  assert.equal(reauthEvents(dir).length, 0);
 
   // A labelled agent created under the no-previous key (a click whose session write failed) is archived, and the
   // replacement is a new live agent, not that archived one handed back by the idempotent create.

@@ -15,15 +15,16 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { handoffTargets } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { BRIEF_RETRY_BASE_MS, BRIEF_RETRY_MAX, briefSupervisor, brokerSupervisor, supervisorBrief, supervisorChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { BRIEF_RETRY_BASE_MS, BRIEF_RETRY_MAX, briefSupervisor, brokerSupervisor, findSupervisor, supervisorBrief, supervisorChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readHealth, tick } from "../workflow/lib/engine/tick.mjs";
 import { claimSession, editSession, readSession, releaseSession } from "../workflow/lib/supervisor-session.mjs";
-import { bindAuthorizedAgent, readMode, setMode, transferAuthorizedAgent } from "../workflow/lib/supervisor-mode.mjs";
+import { bindAuthorizedAgent, isAuthorizedAgent, readMode, setMode, transferAuthorizedAgent } from "../workflow/lib/supervisor-mode.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { kitDefaults } from "../shared/config-schema.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -970,18 +971,117 @@ test("supervisor: a refused session write after a rotation's create keeps the bi
   assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0);
 });
 
-test("supervisor: in autopilot an agent with no authorization is never rotated (#1064 review 3)", async (t) => {
+test("supervisor: in autopilot an agent with no authorization is never rotated, briefed or bound (#1064 review 3, #1536 AC-2, AC-3)", async (t) => {
   const { dir, mem, engine } = setup(t);
   withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
   ask(dir, "run:r1:lost");
   const first = await briefSupervisor(engine);
   idle(mem, first.agentId);
+  const sentBefore = mem.sent.length;
   setMode(dir, "autopilot", { by: "alice", now: T0 });
   ask(dir, "run:r2:lost");
-  const next = await briefSupervisor(engine);
-  assert.deepEqual([next.created, next.agentId], [false, first.agentId]);
+  for (let i = 0; i < 3; i++) assert.deepEqual(await briefSupervisor(engine), { waiting: null, needsReauth: true });
   assert.equal(mem.agents.get(first.agentId).archived, false);
   assert.equal(supervisors(mem).length, 1, "no new agent without the maintainer's click");
+  assert.equal(mem.sent.length, sentBefore, "the labelled agent gets no brief");
+  assert.equal(readMode(dir).authorizedAgentId, null);
+  assert.equal(panelState({ config: engine.config, dir, store: engine.store, now: T0 }).supervisor.needsAuthorization, true);
+});
+
+test("supervisor: the archived bound agent is continued by one forked successor that takes the rights (#1536 AC-1, AC-2, AC-5, AC-9)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  const stranger = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "stranger" });
+  idle(mem, stranger.agentId);
+  mem.agents.get(first.agentId).archived = true;
+  ask(dir, "run:r2:lost");
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.notEqual(next.agentId, stranger.agentId);
+  assert.equal(next.handoff.hasContext, true);
+  assert.equal(readMode(dir).authorizedAgentId, next.agentId);
+  const authorized = engine.state.events.read({ kind: "supervisor.authorized" }).at(-1);
+  assert.deepEqual([authorized.agentId, authorized.reason, authorized.from], [next.agentId, "continuation", first.agentId]);
+  assert.equal(engine.state.events.read({ kind: "supervisor.handoff" }).at(-1).reason, "original gone");
+  assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0);
+  assert.equal(mem.sent.filter((m) => m.agentId === stranger.agentId).length, 0, "the stranger is never briefed");
+  assert.equal(isAuthorizedAgent(dir, stranger.agentId), false);
+  const found = await findSupervisor(engine, mem, T0);
+  assert.equal(found.handle.agentId, next.agentId);
+  // The bound agent is gone while the stranger lives: the stranger is still not found.
+  mem.agents.get(next.agentId).archived = true;
+  assert.equal(await findSupervisor(engine, mem, T0), null);
+});
+
+test("supervisor: a continuation whose session write was refused reuses the same successor on retry (#1536 AC-5)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  mem.agents.get(first.agentId).archived = true;
+  ask(dir, "run:r2:lost");
+  // A crash after the create and before the transfer: the successor exists under the continuation key, the binding
+  // still names the archived agent.
+  const orphan = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "successor", idempotencyKey: `apm-supervisor:acme/widgets:after:${first.agentId}` });
+  assert.equal(readMode(dir).authorizedAgentId, first.agentId);
+  const retried = await briefSupervisor(engine);
+  assert.equal(retried.agentId, orphan.agentId, "the same key gives the same successor");
+  assert.deepEqual(supervisors(mem).filter((a) => !a.archived).map((a) => a.handle.agentId), [orphan.agentId]);
+  assert.equal(readMode(dir).authorizedAgentId, orphan.agentId);
+});
+
+test("supervisor: a bound successor whose session write was refused is recorded on the next tick (#1536 review 1)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  mem.agents.get(first.agentId).archived = true;
+  ask(dir, "run:r2:lost");
+  // The session lock becomes busy once the successor exists: the rights move, the record is refused.
+  const create = mem.create;
+  const mutex = path.join(dir, "supervisor.claiming");
+  mem.create = (...args) => { const h = create(...args); fs.writeFileSync(mutex, `${T0} 1 busy`); return h; };
+  assert.deepEqual(await briefSupervisor(engine), { waiting: null });
+  mem.create = create;
+  fs.rmSync(mutex);
+  const successor = readMode(dir).authorizedAgentId;
+  assert.notEqual(successor, first.agentId);
+  assert.equal(readSession(dir).agent.agentId, first.agentId, "the record still names the archived agent");
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).agent.agentId, successor, "the successor is recorded as the engine's agent");
+});
+
+test("supervisor: kit-default rotation limits rotate the autopilot-bound agent at 20 briefs (#1536 AC-4)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  engine.config = { ...engine.config, supervisor: kitDefaults().supervisor };
+  assert.deepEqual([engine.config.supervisor.rotateAfterBriefs, engine.config.supervisor.rotateAfterHours], [20, 12]);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r0:lost");
+  const first = await briefSupervisor(engine);
+  editSession(dir, (cur) => ({ ...cur, agent: { ...cur.agent, briefs: 20 } }), T0);
+  idle(mem, first.agentId);
+  ask(dir, "run:r1:lost");
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.notEqual(next.agentId, first.agentId);
+  const authorized = engine.state.events.read({ kind: "supervisor.authorized" }).at(-1);
+  assert.deepEqual([authorized.agentId, authorized.reason], [next.agentId, "rotation"]);
+});
+
+test("supervisor: kit-default rotation limits rotate the autopilot-bound agent at 12 hours (#1536 AC-4)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  engine.config = { ...engine.config, supervisor: kitDefaults().supervisor };
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r0:lost");
+  const first = await briefSupervisor(engine);
+  idle(mem, first.agentId);
+  advance(13 * 3600_000);
+  ask(dir, "run:r1:lost");
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.equal(engine.state.events.read({ kind: "supervisor.authorized" }).at(-1).reason, "rotation");
 });
 
 test("transferAuthorizedAgent: moves the binding only from the named agent, in autopilot, with no click pending (#1064 AC-6)", (t) => {
@@ -992,9 +1092,14 @@ test("transferAuthorizedAgent: moves the binding only from the named agent, in a
   assert.equal(transferAuthorizedAgent(dir, "other", "a2", { now: T0 }), null, "the binding names another agent");
   assert.equal(readMode(dir).authorizedAgentId, "a1");
   assert.equal(transferAuthorizedAgent(dir, "a1", "a2", { now: T0 }).authorizedAgentId, "a2");
+  assert.equal(transferAuthorizedAgent(dir, "a2", "a3", { now: T0, reason: "continuation" }).authorizedAgentId, "a3");
+  const reasons = engine_events(dir).filter((e) => e.kind === "supervisor.authorized").map((e) => e.reason);
+  assert.deepEqual(reasons.slice(-2), ["rotation", "continuation"], "rotation is the default reason");
   setMode(dir, "copilot", { by: "alice", now: T0 });
-  assert.equal(transferAuthorizedAgent(dir, "a2", "a3", { now: T0 }), null, "not autopilot");
+  assert.equal(transferAuthorizedAgent(dir, "a3", "a4", { now: T0 }), null, "not autopilot");
 });
+
+const engine_events = (dir) => filesState(dir).events.read({});
 
 // A backend that refuses a request key it holds with another body, as Paseo does, and never lists the held request.
 function strictKeys(mem) {
