@@ -27,9 +27,25 @@ function tagEnd(src, start) {
   return -1;
 }
 
+// `props` with the content of every `{…}` blanked, so a prop name inside a prop value (a `footer={<Btn label=… />}`) is not this tag's own prop.
+function topLevel(props) {
+  let depth = 0;
+  let quote = null;
+  let out = "";
+  for (let i = 0; i < props.length; i++) {
+    const ch = props[i];
+    if (quote) { if (ch === quote && props[i - 1] !== "\\") quote = null; out += depth > 0 ? "_" : ch; continue; }
+    if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    if (ch === "{") depth++;
+    out += depth > 0 && !(ch === "{" && depth === 1) ? "_" : ch;
+    if (ch === "}") { depth--; if (depth === 0) out = out.slice(0, -1) + "}"; }
+  }
+  return out;
+}
+
 // The source text of prop `name` in `props`: a string literal's text, or the braces' content.
 function propSource(props, name) {
-  const m = new RegExp(`(?:^|\\s)${name}=`).exec(props);
+  const m = new RegExp(`(?:^|\\s)${name}=`).exec(topLevel(props));
   if (!m) return null;
   const at = m.index + m[0].length;
   const open = props[at];
