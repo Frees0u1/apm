@@ -484,8 +484,20 @@ describe("the create retries without the type only after HTTP 422", () => {
       assert.equal(repo.issues.length, 1);
       // The missing type is reported by the readback.
       assert.deepEqual(r.differences.map((d) => d.field), ["type"]);
+      // A PATCH of the refused type would fail again: no recover line for it, and a note says what happened.
+      assert.deepEqual(r.recovery, []);
+      assert.ok(!formatFile(r).includes("recover:"), formatFile(r));
+      assert.match(r.note, /GitHub refused type Bug \(HTTP 422\); the issue was filed without it/);
+      assert.match(formatFile(r), /^note: GitHub refused type Bug/m);
     });
   }
+
+  it("without the retry, a missing type keeps its recover line", () => {
+    const repo = fakeRepo({ dropType: true });
+    const r = fileRequest(DRAFT, { gh: repo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "t-4" });
+    assert.deepEqual(r.recovery, ["gh api -X PATCH repos/acme/app/issues/100 -f type=Bug"]);
+    assert.equal(r.note, undefined);
+  });
 
   it("any other failure is not retried: the first create may have filed the issue", () => {
     for (const message of ["gh api failed (exit 1): HTTP 502", "gh api failed (exit 1): HTTP 403", "gh api failed (exit unknown): timeout"]) {

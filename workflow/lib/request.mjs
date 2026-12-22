@@ -195,6 +195,7 @@ export function fileRequest(draft, { gh, config, repo, requestId, since, upstrea
   const body = appendRequestMarker(n.body, id);
   let found = findFiledByMarker(id, { gh, repo, since });
   let created = false;
+  let typeRefused = "";
   if (!found) {
     const payload = { title: n.title, body, labels: n.createLabels, ...(n.type ? { type: n.type } : {}) };
     const create = (p) => gh(["api", "-X", "POST", `repos/${repo}/issues`, "--input", "-"], JSON.stringify(p));
@@ -208,6 +209,7 @@ export function fileRequest(draft, { gh, config, repo, requestId, since, upstrea
         if (!payload.type || httpStatusOf(e.message) !== 422) throw e;
         const untyped = { ...payload };
         delete untyped.type;
+        typeRefused = payload.type;
         raw = create(untyped);
       }
     } catch (e) {
@@ -240,13 +242,18 @@ export function fileRequest(draft, { gh, config, repo, requestId, since, upstrea
     const retry = ["apm-flow request verify", found.number, ...(n.type ? ["--type", shq(n.type)] : []), "--state", shq(n.state), ...(priority ? ["--priority", shq(priority)] : [])].join(" ");
     return { ...base, ok: false, stage: "readback", errors: [`readback failed: ${e.message}`], retry };
   }
-  if (upstream) return { ...base, ok: true, stage: "readback", upstream: true, observed: verify.observed, differences: verify.differences, recovery: [] };
+  // GitHub refused the type (HTTP 422) and the create went on without it. A PATCH of the type would meet the same
+  // refusal, so no recovery command is printed for it: the type has to be added to the repository first.
+  const refusedNote = typeRefused ? `GitHub refused type ${typeRefused} (HTTP 422); the issue was filed without it. Add the type to the repository or organization, then set it by hand` : "";
+  if (upstream) return { ...base, ok: true, stage: "readback", upstream: true, observed: verify.observed, differences: verify.differences, recovery: [], ...(refusedNote ? { note: refusedNote } : {}) };
   // An issue found by its marker may have moved on (the engine set Ready). Its state is no longer the intake
   // state, and that is no difference to repair: report it as found and never suggest moving it back.
   const moved = !created && verify.observed.state && !INTAKE_STATES.some((s) => s.toLowerCase() === verify.observed.state.toLowerCase());
   const differences = moved ? verify.differences.filter((d) => d.field !== "state") : verify.differences;
-  const recovery = recoveryActionsFor(differences, { repo, number: found.number, requested });
-  return { ...base, ok: differences.length === 0, stage: "readback", observed: verify.observed, differences, recovery, ...(moved ? { note: `the issue is already in state ${verify.observed.state}; the state was left as it is` } : {}) };
+  const recovery = recoveryActionsFor(typeRefused ? differences.filter((d) => d.field !== "type") : differences, { repo, number: found.number, requested });
+  const movedNote = moved ? `the issue is already in state ${verify.observed.state}; the state was left as it is` : "";
+  const note = [movedNote, refusedNote].filter(Boolean).join("; ");
+  return { ...base, ok: differences.length === 0, stage: "readback", observed: verify.observed, differences, recovery, ...(note ? { note } : {}) };
 }
 
 export function formatFile(result) {
