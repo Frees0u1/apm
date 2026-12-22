@@ -125,6 +125,8 @@ apm-flow profile ls                         # local profiles (* active) and the 
 apm-flow profile new claude-only --from repo:claude-only   # copy a template into a local profile
 apm-flow profile use claude-only            # switch in one step; providers it drops are turned off
 apm-flow profile use claude-only --drain    # ... or let them finish their remaining work (no new work)
+                                            # both name the issues still pinned to a dropped provider
+apm-flow engine handoff --from codex        # move the issues pinned to codex to another provider
 apm-flow profile drain codex --yes          # later: let one finish (without --yes it only explains)
 apm-flow profile drop-provider codex        # remove codex from the active profile everywhere, in one checked write
 apm-flow profile set claude-only dispatch.capacity.implementer 3

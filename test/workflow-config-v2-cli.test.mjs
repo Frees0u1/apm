@@ -282,6 +282,35 @@ test("cli v2: profile use turns off the providers it drops; --drain and profile 
   assert.match(ok(cli(root, "runtime")), /codex draining/);
 });
 
+test("cli v2: profile use names the issues pinned to a dropped provider, read-only, and only those", () => {
+  const root = repo("pinned");
+  ok(cli(root, "profile", "new", "codex-only", "--from", "repo:codebuddy-only"));
+  ok(cli(root, "profile", "edit", "codex-only", "--changes", JSON.stringify({ "dispatch.provider": "codex", "dispatch.providers": ["codex"], "review.providers": ["codex"] })));
+  ok(cli(root, "profile", "new", "claude-only", "--from", "repo:claude-only"));
+  ok(cli(root, "profile", "use", "codex-only"));
+  // No binding: the output is the one before this change.
+  const dir = stateDirOf("acme/pinned");
+  const plain = ok(cli(root, "profile", "use", "claude-only"));
+  assert.doesNotMatch(plain, /pinned/);
+  ok(cli(root, "profile", "use", "codex-only"));
+  const state = stateOf(dir);
+  const bind = (issue, provider, extra = {}) => state.bindings.update(issue, () => ({ v: 1, issue, provider, ...extra }));
+  bind(12, "codex");
+  bind(34, "codex:gpt-5");
+  bind(56, "claude");
+  bind(78, "codex", { split: { at: "2026-01-01T00:00:00Z" } });
+  const before = JSON.stringify(state.bindings.list());
+  const out = ok(cli(root, "profile", "use", "claude-only"));
+  assert.match(out, /codex: #12, #34 stay pinned to it \(apm-flow engine handoff --from codex moves them; apm-flow profile drain codex --yes lets it finish them\)/);
+  assert.doesNotMatch(out, /#56|#78/);
+  assert.equal(JSON.stringify(stateOf(dir).bindings.list()), before, "bindings are unchanged");
+  // With --drain only the handoff command is named; a provider the new profile keeps lists nothing.
+  ok(cli(root, "profile", "use", "codex-only"));
+  const drained = ok(cli(root, "profile", "use", "claude-only", "--drain"));
+  assert.match(drained, /codex: #12, #34 stay pinned to it \(apm-flow engine handoff --from codex moves them\)/);
+  assert.doesNotMatch(drained, /profile drain codex --yes/);
+});
+
 test("cli v2: profile drop-provider removes a provider everywhere in one write, refuses the last one, and prints a restore command", () => {
   const root = repo("dropprovider");
   ok(cli(root, "profile", "new", "mixed", "--from", "repo:claude-only"));

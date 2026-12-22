@@ -617,9 +617,9 @@ async function main() {
     }
 
     case "profile": {
-      const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
+      const [{ v2ctx, byLogin, primaryRoot, statePath }, v2, { pinnedTo }] = await Promise.all([kit(), lib("config/commands"), lib("engine/control")]);
       const { store, primary, root } = v2ctx();
-      const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary };
+      const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary, pinned: (dropped) => pinnedTo(statePath(primaryRoot(root)), dropped) };
       return emit(cmd, () => v2.profileCommand(store, sub, argv.slice(2), opts));
     }
 
