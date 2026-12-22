@@ -511,7 +511,11 @@ const docText = (path: string) => [
   `# ${path}`, "", "The board reads this file from the checkout on this host. It is **read only**.", "",
   "## What it covers", "", "- Tracked Markdown files, listed by folder", "- One file at a time, rendered as `Markdown`", "- Light and dark themes", "",
   "| State | Meaning |", "| --- | --- |", "| Ready | An agent can pick the issue up |", "| Working | An agent is on it |", "",
-  "```", "npm run screenshots -- --views docs", "```",
+  "```", "npm run screenshots -- --views docs", "```", "",
+  ...["Layout", "Themes", "Keeping the place"].flatMap((h) => [
+    `## ${h}`, "", "The board keeps one view on the screen at a time. A long file scrolls inside its own view, and the rest of the screen stays where it is.", "",
+    "- The list opens at the place where it was left", "- Each file opens at its top", "",
+  ]),
 ].join("\n");
 
 // The Merge queue's own local read (`apm.merge-queue.get`; a string name so a `--ref` run still builds against a base without it).
