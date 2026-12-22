@@ -1755,7 +1755,7 @@ A sixth tab, **Docs**, last in the tab bar: `For you | Tasks | APM | Agents | St
 
 - **Wide:** a 280 px list on the left, the file on the right in a column at most 760 px wide. The first file opens at once.
 - **Compact:** the list fills the screen. A file replaces it, with a **Files** button above the file that returns to the list.
-- **List:** files grouped by folder in this order: the repository root, `docs/`, `workflow/spec/`, then all other folders by name. The group title is the folder (`Repository root` for the root). Each row shows the file name, and the open file is highlighted.
+- **List:** files grouped by folder in this order: the repository root, `docs/`, `workflow/spec/`, then all other folders by name. The group title is the folder (`Repository root` for the root). Each row shows the file name, and the open file is highlighted. A row is 32 px high with a pointer and 44 px high on touch.
 - **File:** the path in monospace, then the text rendered by `Markdown` from `@getpaseo/plugin/client/ui`. Relative links and images stay inert.
 
 ### 11.3 States
@@ -1763,7 +1763,7 @@ A sixth tab, **Docs**, last in the tab bar: `For you | Tasks | APM | Agents | St
 - Loading: skeleton rows for the list, two skeleton blocks for a file.
 - No checkout on this host: the same empty state as Stats, without the path field.
 - No tracked Markdown file: an empty state.
-- A failed read of the list or of a file: a banner with **Retry**.
+- A failed read of the list or of a file: a banner with **Retry**. The banner for a file does not repeat the path. The path shows on the line above it. The banner gives the reason only (`Couldn't read this file: <reason>`).
 
 ### 11.4 Data and trust boundary
 
