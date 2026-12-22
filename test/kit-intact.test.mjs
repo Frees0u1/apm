@@ -52,10 +52,14 @@ test("engine broker and tick check the kit after the backend connects and before
   assert.ok(tick.indexOf("await paseoOrFail()") < tick.indexOf("engineTick("));
 });
 
-test("the permission answer path checks the kit after it connects", async () => {
+test("the permission answer path and pause --now check the kit after they connect", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
   assert.match(src, /paseo = await connectEngine\(\);\s*assertKitIntact\(\)/);
+  // Every direct connectEngine() call in the CLI is followed by the guard.
+  const connects = [...src.matchAll(/await connectEngine\(\);/g)];
+  assert.equal(connects.length, 2);
+  for (const m of connects) assert.match(src.slice(m.index, m.index + 80), /^await connectEngine\(\);\s*assertKitIntact\(\)/);
 });
 
 test("the entry loads the CLI after the guard, and a failed load exits 75 with the marker", async () => {
@@ -73,7 +77,8 @@ test("the entry loads the CLI after the guard, and a failed load exits 75 with t
 test("bin/cli.mjs statically imports only the guard, Node built-ins and the command list", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
-  const specs = [...src.matchAll(/\bimport\b[^"';]*?from\s*["']([^"']+)["']/g)].map((m) => m[1]);
+  // `import x from "m"`, a side-effect `import "m"` and a re-export `export { x } from "m"` all join the static graph.
+  const specs = [...src.matchAll(/^\s*(?:import|export)\s+(?:[^"';]*?\sfrom\s*)?["']([^"']+)["']/gm)].map((m) => m[1]);
   const allowed = (s) => s.startsWith("node:") || s === "../workflow/lib/kit-intact.mjs" || s === "../workflow/lib/manifest.mjs";
   assert.ok(specs.length >= 6, "the scan sees the import lines");
   assert.deepEqual(specs.filter((s) => !allowed(s)), [], "load every other module through need() or lib() in the command that uses it");

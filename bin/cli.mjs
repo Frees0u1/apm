@@ -864,6 +864,7 @@ async function main() {
       if (live.some((r) => r.backend?.kind === "paseo" && r.backend.agentId)) {
         try {
           paseo = await connectEngine();
+          assertKitIntact(); // live agents must not be stopped through a partly installed client
         } catch (e) {
           ignore("no Paseo daemon reachable: the pause is recorded without touching live agents", e);
         }
