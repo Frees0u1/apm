@@ -761,12 +761,19 @@ export function readableCheck(config, home = process.env.HOME || os.homedir()) {
 }
 
 // notify.args: a `notify` command that puts {title} or {message} inside a script string (osascript -e, sh -c, bash -c)
-// lets the text of an issue run as code. An argument that is exactly a placeholder is safe: it reaches the program as data.
-const NOTIFY_SCRIPT_FLAG = { osascript: "-e", sh: "-c", bash: "-c" };
+// lets the text of an issue run as code. The argument right after the script flag is the script, so any placeholder in it
+// is unsafe, even when it is the whole argument. A placeholder in a later argument reaches the program as data.
+// `env` in front (with its options and NAME=VALUE words) is skipped. For sh and bash the flag can sit in a cluster (-lc, -ec).
+const NOTIFY_SCRIPT_FLAG = { osascript: (a) => a === "-e", sh: (a) => /^-[a-z]*c[a-z]*$/.test(a), bash: (a) => /^-[a-z]*c[a-z]*$/.test(a) };
 export function notifyCheck(config) {
   const command = Array.isArray(config?.notify) ? config.notify.map(String) : [];
-  const flag = NOTIFY_SCRIPT_FLAG[path.basename(command[0] || "")];
-  const unsafe = flag ? command.filter((arg, i) => i > 0 && command[i - 1] === flag && /\{(title|message)\}/.test(arg) && !/^\{(title|message)\}$/.test(arg)) : [];
+  let start = 0;
+  if (path.basename(command[0] || "") === "env") {
+    start = 1;
+    while (start < command.length && (command[start].startsWith("-") || /^[A-Za-z_][A-Za-z0-9_]*=/.test(command[start]))) start++;
+  }
+  const isScriptFlag = NOTIFY_SCRIPT_FLAG[path.basename(command[start] || "")];
+  const unsafe = isScriptFlag ? command.filter((arg, i) => i > start && isScriptFlag(command[i - 1]) && /\{(title|message)\}/.test(arg)) : [];
   return check(
     "notify.args",
     !unsafe.length,

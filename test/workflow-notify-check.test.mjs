@@ -20,6 +20,12 @@ test("notifyCheck warns for a placeholder inside a script string", () => {
     ["osascript", "-e", 'display notification "{message}" with title "{title}"'],
     ["sh", "-c", "echo {message}"],
     ["/bin/bash", "-c", "notify-send {title}"],
+    ["sh", "-c", "{message}"],
+    ["osascript", "-e", "{message}"],
+    ["bash", "-lc", "notify-send {title}"],
+    ["sh", "-ec", "echo {message}"],
+    ["/usr/bin/env", "bash", "-c", "echo {message}"],
+    ["env", "-i", "FOO=1", "sh", "-c", "echo {title}"],
   ]) {
     const r = notifyCheck({ notify });
     assert.equal(r.ok, false, JSON.stringify(notify));
