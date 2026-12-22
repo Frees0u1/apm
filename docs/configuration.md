@@ -213,6 +213,32 @@ Configure role rules and timeouts in your local profile or in `.github/apm.examp
 
 `notify` is a desktop notification command. The kit runs it for each event in the [notification catalog](../workflow/spec/notify.md). It accepts the placeholders `{title}` and `{message}`. Pass each placeholder as its own argument, as `.github/apm.example.yml` shows for `osascript` (`on run argv`). Do not put a placeholder inside a script string. `apm-flow doctor` gives a `notify.args` warning when `osascript -e`, `sh -c` or `bash -c` gets a script argument that holds a placeholder. The check also covers `env` in front and flags such as `-lc`.
 
+### Notification rules (`notifications`)
+
+`notifications` sets where each event goes. The channel `push` runs the `notify` command. The channel `inbox` only records the notification. The channel `off` sends nothing. Put the key in your local profile. Without it, every event pushes.
+
+```yaml
+notifications:
+  events:
+    report.status:
+      channel: inbox
+    permission.waiting:
+      modes:
+        autopilot:
+          channel: off
+  quietHours: { from: "22:00", to: "07:00" }
+  mergeWindow: 30m
+  rateLimit: { max: 5, per: 1h }
+```
+
+- `events.<id>.channel`: the channel of one event. The ids are in the [catalog](../workflow/spec/notify.md). An unknown id is a validation error.
+- `events.<id>.modes.<mode>.channel`: the channel while the supervisor is in `idle`, `copilot` or `autopilot`. It wins over `channel`.
+- `quietHours`: between `from` and `to` (machine local time), a push goes to the inbox. The window can cross midnight.
+- `mergeWindow` (default `30m`): equal notifications inside this time collapse into one. `events.<id>.mergeWindow` sets it for one event.
+- `rateLimit`: after `max` pushes in `per`, more pushes go to the inbox.
+
+The [notification spec](../workflow/spec/notify.md) gives the rule order and the log.
+
 ### Repository discovery (`apm-flow repos`)
 
 `apm-flow init` and `apm-flow setup` record the repository slug, canonical primary checkout path, and last-seen timestamp in `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}/repositories.json` (no secrets). A relative `XDG_CONFIG_HOME` or `XDG_STATE_HOME` resolves against the current directory. APM does not ignore it. One exception applies: the location of the local permission profile ignores a relative `XDG_CONFIG_HOME`. Repo-scoped CLI commands refresh the entry on use, and linked worktrees normalize to their primary checkout path.

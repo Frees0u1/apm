@@ -906,6 +906,131 @@
       "x-apm-scope": "policy",
       "default": []
     },
+    "notifications": {
+      "type": "object",
+      "properties": {
+        "events": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "channel": {
+                "enum": [
+                  "push",
+                  "inbox",
+                  "off"
+                ],
+                "description": "where this event goes: push runs the notify command, inbox only records it, off drops it (default: the catalog's channel, push)"
+              },
+              "modes": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "channel": {
+                      "enum": [
+                        "push",
+                        "inbox",
+                        "off"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "channel"
+                  ]
+                },
+                "propertyNames": {
+                  "enum": [
+                    "idle",
+                    "copilot",
+                    "autopilot"
+                  ]
+                },
+                "description": "a channel for this event while the supervisor is in that mode; it wins over channel"
+              },
+              "mergeWindow": {
+                "type": "string",
+                "pattern": "^\\d+(\\.\\d+)?(s|m|h|d)$",
+                "description": "equal notifications of this event inside this duration collapse into one (default: notifications.mergeWindow)"
+              }
+            }
+          },
+          "propertyNames": {
+            "enum": [
+              "report.needs-you",
+              "report.status",
+              "engine.stalled",
+              "permission.waiting",
+              "permission.still-waiting",
+              "supervisor.escalate",
+              "supervisor.reauth-needed"
+            ]
+          },
+          "description": "rules for each event of the catalog (workflow/spec/notify.md)",
+          "default": {}
+        },
+        "quietHours": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                },
+                "to": {
+                  "type": "string",
+                  "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "between from and to (HH:MM, machine local time, may cross midnight) a push goes to the inbox (null = no quiet hours)",
+          "default": null
+        },
+        "mergeWindow": {
+          "type": "string",
+          "pattern": "^\\d+(\\.\\d+)?(s|m|h|d)$",
+          "description": "equal notifications inside this duration collapse into one (30s, 30m, 1h)",
+          "default": "30m"
+        },
+        "rateLimit": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "max": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "per": {
+                  "type": "string",
+                  "pattern": "^\\d+(\\.\\d+)?(s|m|h|d)$"
+                }
+              },
+              "required": [
+                "max",
+                "per"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "at most max pushes in each per duration; more go to the inbox (null = no limit)",
+          "default": null
+        }
+      },
+      "x-apm-scope": "policy",
+      "description": "which notifications push, which only go to the inbox and which stay off (workflow/spec/notify.md)"
+    },
     "engine": {
       "type": "object",
       "properties": {

@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT } from "../workflow/lib/config.mjs";
 import * as notifyModule from "../workflow/lib/notify.mjs";
-import { NOTIFY_EVENTS, notifyEvent } from "../workflow/lib/notify-events.mjs";
+import { NOTIFY_EVENTS, notifyEvent } from "../shared/notify-events.mjs";
 
 const config = { notify: ["notify-test", "{title}", "{message}"] };
 
