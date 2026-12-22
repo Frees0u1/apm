@@ -330,6 +330,8 @@ test("the projection and the source fold return the same approval data", (t) => 
   state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:1", decidedAt: iso(min(26)) }, min(27));
   state.events.append({ kind: "approval", pr: 30, issue: 7, head: HEAD, by: "alice", role: "human", decision: "approved", reason: "review", id: "review:99", decidedAt: iso(min(26)) }, min(27));
   state.events.append({ kind: "supervisor.approve", pr: 30, head: HEAD, verifierRun: "v1", by: "alice", agentId: "a1", reviewId: "99", id: "review:99" }, min(28));
+  // An older record carries reviewId and no id; both readers must ignore the reviewId.
+  state.events.append({ kind: "supervisor.approve", pr: 30, head: HEAD, verifierRun: "v1", by: "alice", agentId: "a1", reviewId: "1" }, min(23));
   assert.equal(updateActivity(dir), "published");
   const projected = readOnlyState(dir);
   assert.equal(projected.projection, true);
