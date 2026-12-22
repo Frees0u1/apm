@@ -123,7 +123,11 @@ export async function gh(args: string[], input?: string, settings?: Pick<Setting
     }
     if (token) env.GH_TOKEN = token;
     const child = run(c.ghPath, args, { env, maxBuffer: 8 * 1024 * 1024 });
-    if (input !== undefined) child.child.stdin?.end(input);
+    if (input !== undefined) {
+      // gh may exit before it reads its input (an early error): the write then fails with EPIPE, and the exit status reports the failure.
+      child.child.stdin?.on("error", (e) => ignore("a gh that exits before reading its input reports through its exit status", e));
+      child.child.stdin?.end(input);
+    }
     return (await child).stdout;
   } catch (e) {
     const err = e as { code?: string; stderr?: string; stdout?: string; message: string };

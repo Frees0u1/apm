@@ -111,6 +111,14 @@ test("writes, unsupported shapes and an empty account use the gh subprocess (AC-
   assert.equal(none.calls().length, 1);
 });
 
+test("a gh that exits without reading its input is no uncaught EPIPE", async () => {
+  const t = rig();
+  fakeFetch({ text: "from fetch" });
+  for (let i = 0; i < 5; i++) assert.equal(await gh(["api", "repos/a/b/pulls/1"], "x".repeat(4 * 1024 * 1024), t.settings), "SUBPROCESS\n");
+  t.failGh();
+  await assert.rejects(gh(["api", "repos/a/b/pulls/1"], "x".repeat(4 * 1024 * 1024), t.settings), /boom from gh/);
+});
+
 test("a rejected fetch, a timeout and a non-2xx answer fall back to gh (AC-3)", async () => {
   for (const answer of [new Error("network down"), Object.assign(new Error("timed out"), { name: "TimeoutError" }), { status: 500 }, { status: 404 }]) {
     const t = rig();
