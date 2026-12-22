@@ -12,7 +12,7 @@ import { moveDirection, recordTravel } from "./motion";
 import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, msg, open, PickRow, Sheet, useLastValue, useUi, Press, Card, Empty } from "./kit";
 import { Meta, StateMark } from "./Marks";
 import { BreakdownLine, EpicLine, useIssueWaiting, WaitingChip } from "./WaitingChip";
-import { OpenApmContext, RepoEnginesContext } from "./RepoEngines";
+import { OpenApmContext, OpenRunsContext, RepoEnginesContext } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
 import { CloseWorkDialog } from "./WorkClose";
 import { useHandBack } from "./HandBack";
@@ -309,6 +309,7 @@ function IssueCard(p: {
   const { issue, stage } = p;
   const highlight = useContext(HighlightContext);
   const openApm = useContext(OpenApmContext);
+  const openRuns = useContext(OpenRunsContext);
   const engine = useContext(RepoEnginesContext).get(issue.repo.toLowerCase()) ?? null;
   const liveAgentId = useLiveAgentId(issue);
   const action = issuePrimaryAction(issue, p.states, engine);
@@ -342,7 +343,7 @@ function IssueCard(p: {
         if (p.openAgent && targetAgentId) {
           p.openAgent(targetAgentId);
         } else {
-          openApm(issue.repo, run?.run);
+          openRuns(issue.repo, run?.run);
         }
         return;
       }

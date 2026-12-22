@@ -164,6 +164,7 @@ export const GROUPS = [
   { view: "Agent profile", file: "Agents.tsx", component: "AgentProfile", sheets: [["Agent profile sheet", "Agent profile"]], controls: [["Open agent", "{agentLabel(a, p.refText, true)}"]] },
   { view: "Agents sheet", file: "Agents.tsx", component: "AgentsSheet", sheets: [["Agents sheet", "{p.title}"]] },
   { view: "Agents list", file: "Agents.tsx", component: "AgentListRow", controls: [["Agent", "{profileLabel(a, refText)}"]] },
+  { view: "Agents title row", file: "AgentsTab.tsx", component: "AgentsTab", controls: [["Mode", "Agents mode"]] },
   { view: "Agents title row", file: "AgentsLine.tsx", component: "Line", controls: [["Full screen", "{p.full ? \"Exit full screen\" : \"Full screen\"}"]] },
   { view: "Mode tag", file: "AgentsLine.tsx", component: "ModeTag", controls: [["Back to now", "{`${label}. Back to now`}"]] },
   { view: "Booth", file: "AgentsLine.tsx", component: "Booth", controls: [["Open agent", "{`${agentWho(a, \"the repository\")}, ${stateWord(a)}. Open`}"]] },

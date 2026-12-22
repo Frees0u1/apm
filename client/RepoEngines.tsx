@@ -9,7 +9,9 @@ import { useShellEngine, useTabEngine } from "./Apm";
 import { answered } from "./answered";
 
 // Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2).
-export const OpenApmContext = createContext<(repo: string, runId?: string) => void>(() => {});
+export const OpenApmContext = createContext<(repo: string) => void>(() => {});
+// Opens Agents › Lite, with the task brief of the run when one is named.
+export const OpenRunsContext = createContext<(repo: string, runId?: string) => void>(() => {});
 
 export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
 

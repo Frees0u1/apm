@@ -13,15 +13,20 @@ import { PluginRpcProvider } from "../../node_modules/@getpaseo/plugin/dist/clie
 import { AgentsTab } from "../../client/AgentsTab.tsx";
 import { FACTORY } from "../../client/AgentsLine.tsx";
 import { UiContext, type Ui } from "../../client/kit.tsx";
+import { keptWrite } from "../../client/kept.ts";
 import { AGENT_STATES, agentsFixture, BUSY_EVENTS, engineFeeds, EVENTS, lineAtTime, NOW, type AgentsState } from "./agents-fixtures.ts";
 
 const q = new URLSearchParams(location.search);
 const compact = q.get("compact") === "1";
-const state = (AGENT_STATES as readonly string[]).includes(q.get("state") ?? "") ? (q.get("state") as AgentsState) : "live";
+const asked = (AGENT_STATES as readonly string[]).includes(q.get("state") ?? "") ? (q.get("state") as AgentsState) : "live";
+// `lite`: the Lite mode of the tab (the Runs panel alone) on the live data. A kept mode is what the switch writes.
+const lite = asked === "lite";
+const state: AgentsState = lite ? "live" : asked;
+if (lite) keptWrite("agents.mode", "full", "lite");
 
 // light, as the stand-in Sheet is: the task brief the line opens is drawn in the host's tokens, outside the factory theme.
 const host = { surface0: "#ffffff", surface1: "#f4f4f5", surface2: "#e4e4e7", border: "#d4d4d8", foreground: "#18181b", foregroundMuted: "#71717a", accent: "#2563eb", accentForeground: "#ffffff", statusSuccess: "#059669", statusWarning: "#d97706", statusDanger: "#dc2626" };
-document.body.style.background = FACTORY.floor;
+document.body.style.background = lite ? host.surface0 : FACTORY.floor; // Lite draws in the host's tokens, as the board does
 document.body.style.margin = "0";
 const ui: Ui = { c: host as Ui["c"], base: host as Ui["c"], compact, touch: compact, reduceMotion: q.get("motion") === "reduce" || window.matchMedia("(prefers-reduced-motion: reduce)").matches, multi: false };
 
