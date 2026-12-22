@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { syncDir } from "../../fs-sync.mjs";
 import { EVENTS, eventDayFiles, eventLines, LEGACY_EVENTS } from "../store.mjs";
 import { withActivityLock } from "./activity-lock.mjs";
 import { checkProjection, EVENT_KEYS as eventKeys, HOLD_KEYS as holdKeys, PROJECTION_VERSION as VERSION, projectionSource, RUN_ARCHIVE_PATH as runArchivePath, RUN_KEYS as runKeys, RUN_PATH as runPath } from "../../../../shared/line-history.mjs";
@@ -117,18 +118,9 @@ function compactEvents(text) {
   return rows;
 }
 
-function syncDir(dir) {
-  const fd = fs.openSync(dir, "r");
-  try {
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
 function syncPublication(dir, line) {
-  syncDir(line);
-  syncDir(dir);
+  syncDir(line, { strict: true });
+  syncDir(dir, { strict: true });
 }
 
 function sampleSource(read) {

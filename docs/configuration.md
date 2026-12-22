@@ -131,6 +131,7 @@ apm-flow profile diff claude-only repo:frugal
 apm-flow override add dispatch.capacity.implementer 1 --for 2h --reason "one issue at a time"
 apm-flow config explain dispatch.capacity.implementer   # kit -> repo -> profile -> runtime, the winner marked
 apm-flow config --sources                   # every value with the layer it came from
+apm-flow config --view --json               # the sources, the profiles and the permission grants as one JSON object
 apm-flow pause --no-new --reason "wind down" # no new issues from Ready/Backlog; in-flight PRs finish revise and verify, and approved ones merge
 apm-flow pause --reason "away" --for 3h     # graceful off (drain): live runs finish and report; nothing new starts
 apm-flow pause --now --reason "release"     # hard off: cancel and archive live runs now, keeping worktrees and queue
@@ -207,6 +208,10 @@ Configure role rules and timeouts in your local profile or in `.github/apm.examp
 - `permissions.askTimeout` (default `5m`): notifies you once about an unanswered permission request.
 - `permissions.askTimeoutFatal` (default `60m`): notifies you a second time while the run keeps waiting.
 - `permissions.repeatedDenials` (`threshold`, default `2`; `window`, default `"24h"` or `null` to disable): opens one maintainer-only `rule-gap` decision card with **Allow** and **Ignore** when the same role hits the same non-Tier-0 denial repeatedly.
+
+### Notifications (`notify`)
+
+`notify` is a desktop notification command. It accepts the placeholders `{title}` and `{message}`. Pass each placeholder as its own argument, as `.github/apm.example.yml` shows for `osascript` (`on run argv`). Do not put a placeholder inside a script string. `apm-flow doctor` gives a `notify.args` warning when `osascript -e`, `sh -c` or `bash -c` gets a script argument that holds a placeholder. The check also covers `env` in front and flags such as `-lc`.
 
 ### Repository discovery (`apm-flow repos`)
 

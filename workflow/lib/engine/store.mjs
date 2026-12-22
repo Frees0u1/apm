@@ -16,6 +16,7 @@ import crypto from "node:crypto";
 import { ignore } from "../../../shared/ignore.mjs";
 import fs from "node:fs";
 import path from "node:path";
+import { syncDir } from "../fs-sync.mjs";
 import { withMutex } from "../mutex.mjs";
 import { readJson, writeJson } from "../state.mjs";
 import { stateOf } from "./state/index.mjs";
@@ -295,19 +296,6 @@ function foldLegacy(dir) {
     ignore("the archive directory is not empty or not there", e);
   }
   return { moved, stable: true };
-}
-
-function syncDir(p) {
-  try {
-    const fd = fs.openSync(p, "r");
-    try {
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch (e) {
-    ignore("a directory that cannot be synced (some platforms) is only a weaker guarantee", e);
-  }
 }
 
 // The read and append paths migrate when they find an old file, but never fail on it: another process migrating (BUSY)
