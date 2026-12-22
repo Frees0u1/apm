@@ -204,7 +204,7 @@ export function createApm(deps: ApmDeps) {
       const out = JSON.stringify(json).replace(/"at":"[^"]*"/, "");
       const key = keyOf(repo, part);
       const prior = lastOut.get(key);
-      if (prior?.out === out) return prior.read;
+      if (prior?.out === out) return { ...prior.read, checkout };
       const parsed = PART_SCHEMAS[part].parse(json);
       const result: Read = part === "sidebar" ? { checkout, panel: null, side: parsed as LiveSidebar, error: null } : { checkout, panel: parsed as PartPanel, error: null };
       lastOut.set(key, { out, read: result });
