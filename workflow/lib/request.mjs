@@ -418,6 +418,54 @@ export function formatVerify(result) {
 
 // Load repository config for request check/verify: uses the active profile when present,
 // otherwise reads .github/apm.example.yml so read-only checks work in CI or fresh checkouts.
+// The draft of `request check` and `request file`: the --file JSON with the option values put over it.
+export function mergeDraft(base, { title, body, type, state, labels = [] }) {
+  return {
+    ...base,
+    ...(title !== undefined ? { title } : {}),
+    ...(body !== undefined ? { body } : {}),
+    ...(type !== undefined ? { type } : {}),
+    ...(state !== undefined ? { state } : {}),
+    ...(labels.length ? { labels: [...(Array.isArray(base.labels) ? base.labels : []), ...labels] } : {}),
+  };
+}
+
+const MAX_DRAFT_FILE = 256 * 1024;
+
+// What the maintainer's card shows for a held `apm-flow request file` line: { repo, title, type, labels, body } of the
+// draft, or { error } when it cannot be read. `words` are the words of the command; the draft file is read from `cwd`
+// (the run's working directory), never outside it, and only as JSON of a bounded size. Never throws: a card with an
+// error still lets the maintainer decline. `repo` is the repository the command files into: this one, or the kit's
+// repository with --upstream (`kitRepoName`).
+export function draftFacts(words, { cwd, repo = null, kitRepoName = null }) {
+  const at = words.findIndex((w, i) => w === "request" && words[i + 1] === "file");
+  const args = at < 0 ? [] : words.slice(at + 2);
+  const stop = args.indexOf("--");
+  const opts = stop >= 0 ? args.slice(0, stop) : args;
+  const values = (name) => opts.flatMap((w, i) => (w === name && i + 1 < opts.length ? [opts[i + 1]] : []));
+  const first = (name) => values(name)[0];
+  const target = opts.includes("--upstream") ? kitRepoName : repo;
+  try {
+    // The engine does not run the shell: a word with an expansion would show the wrong draft.
+    if (opts.some((w) => /[$`]/.test(w))) throw new Error("the command uses a shell expansion, so the draft is what the shell makes of it when the command runs");
+    let base = {};
+    const file = first("--file");
+    if (file !== undefined) {
+      if (file === "-") throw new Error("the draft comes from stdin");
+      const abs = fs.realpathSync(path.resolve(cwd || ".", file));
+      const root = fs.realpathSync(path.resolve(cwd || "."));
+      if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error("the draft file is outside the working directory");
+      if (fs.statSync(abs).size > MAX_DRAFT_FILE) throw new Error("the draft file is too large");
+      base = JSON.parse(fs.readFileSync(abs, "utf8"));
+      if (!base || typeof base !== "object" || Array.isArray(base)) throw new Error("expected a JSON object");
+    }
+    const d = mergeDraft(base, { title: first("--title"), body: first("--body"), type: first("--type"), state: first("--state"), labels: values("--label") });
+    return { repo: target, title: d.title ?? null, type: d.type ?? null, labels: Array.isArray(d.labels) ? d.labels : [], body: d.body ?? null };
+  } catch (e) {
+    return { repo: target, error: String(e?.message || e) };
+  }
+}
+
 export function loadRequestConfig(root) {
   try {
     return loadConfig(root);
@@ -475,15 +523,7 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
     const body = option("--body", undefined);
     const type = option("--type", undefined);
     const state = option("--state", undefined);
-    const cliLabels = options("--label");
-    const draft = {
-      ...base,
-      ...(title !== undefined ? { title } : {}),
-      ...(body !== undefined ? { body } : {}),
-      ...(type !== undefined ? { type } : {}),
-      ...(state !== undefined ? { state } : {}),
-      ...(cliLabels.length ? { labels: [...(Array.isArray(base.labels) ? base.labels : []), ...cliLabels] } : {}),
-    };
+    const draft = mergeDraft(base, { title, body, type, state, labels: options("--label") });
     let result;
     try {
       result = fileRequest(withEnv(draft), { gh: runner(), config, repo, upstream, requestId: option("--request-id", "") || undefined, since: option("--since", "") || undefined });
@@ -500,15 +540,7 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
     const body = option("--body", undefined);
     const type = option("--type", undefined);
     const state = option("--state", undefined);
-    const cliLabels = options("--label");
-    const draft = {
-      ...base,
-      ...(title !== undefined ? { title } : {}),
-      ...(body !== undefined ? { body } : {}),
-      ...(type !== undefined ? { type } : {}),
-      ...(state !== undefined ? { state } : {}),
-      ...(cliLabels.length ? { labels: [...(Array.isArray(base.labels) ? base.labels : []), ...cliLabels] } : {}),
-    };
+    const draft = mergeDraft(base, { title, body, type, state, labels: options("--label") });
     const result = checkRequest(withEnv(draft), config);
     log(jsonOut ? JSON.stringify(result, null, 2) : formatCheck(result));
     process.exitCode = result.ok ? 0 : 1;

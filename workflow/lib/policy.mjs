@@ -157,7 +157,8 @@ export function compile(config, role, provider, vars = {}) {
   if (covering.length) problems.push(`deny rules cover the run's worktree ${vars.worktree}: ${covering.join(", ")}`);
   const wide = allow.filter(isWildcard);
   if (wide.length) problems.push(`allows everything with ${wide.join(", ")}`);
-  out.settings = { permissions: { allow, ...(deny.length ? { deny } : {}) } };
+  const ask = [...new Set(raw.ask || [])];
+  out.settings = { permissions: { allow, ...(deny.length ? { deny } : {}), ...(ask.length ? { ask } : {}) } };
   problems.push(...validateRules(provider, out.settings));
   return out;
 }
