@@ -223,7 +223,7 @@ test("events and decisions: allowlisted projection, actor classes, cutoff clamp 
   putEvents(
     dir,
     "2026-12-10",
-    JSON.stringify({ at: "2026-12-10T01:00:00Z", kind: "decision", id: "d-1", decisionKind: "stalled", key: "stall:issue-5", target: "issue-5", run: "r1" }),
+    JSON.stringify({ at: "2026-12-10T01:00:00Z", kind: "decision", id: "d-1", decisionKind: "stalled", key: "stall:issue-5@1", target: "issue-5", run: "r1", supersedes: ["d-0"] }),
     JSON.stringify({ at: "2026-12-10T02:00:00Z", kind: "decision.answer", id: "d-1", option: "retry", by: "alice", note: "private note" }),
     JSON.stringify({ at: "2026-12-10T03:00:00Z", kind: "permission", run: "r1", request: "p-1", decision: "approve", subject: "git status" }),
     JSON.stringify({ at: "2026-12-10T03:05:00Z", kind: "permission", run: "r1", request: "p-2", decision: "pending", subject: "rm -rf /secret" }),
@@ -232,6 +232,10 @@ test("events and decisions: allowlisted projection, actor classes, cutoff clamp 
     JSON.stringify({ at: "2026-12-10T05:00:00Z", kind: "stall.cleared", key: "implementer:5", why: "retry by alice" }),
     JSON.stringify({ at: "2026-12-10T06:00:00Z", kind: "run.retry", run: "r1", by: "alice", attempt: 2 }),
   );
+  write(dir, "decisions/d-0.json", JSON.stringify({
+    id: "d-0", kind: "stalled", key: "stall:issue-5@0", target: "issue-5", ref: { issue: 5, pr: 7 }, status: "superseded",
+    supersededBy: "d-1", closedAt: "2026-12-10T01:00:00Z", at: "2026-12-10T00:30:00Z", answer: null,
+  }));
   write(dir, "decisions/d-1.json", JSON.stringify({
     id: "d-1", kind: "stalled", key: "stall:issue-5", target: "issue-5", ref: { issue: 5, pr: 7 }, status: "answered",
     at: "2026-12-10T01:00:00Z", answer: { option: "retry", by: "alice", fromAgent: true, note: "supervisor note", at: "2026-12-10T02:00:00Z" },
@@ -258,17 +262,20 @@ test("events and decisions: allowlisted projection, actor classes, cutoff clamp 
   const s = snap(dir);
   // Routine broker approve permission event is skipped; 7 intervention events remain.
   assert.equal(s.events.length, 7);
-  assert.equal(s.decisions.length, 5);
-  assert.equal(s.coverage.decisions.files, 5);
-  assert.equal(s.coverage.decisions.records, 5);
+  assert.deepEqual(s.events.find((e) => e.kind === "decision").supersedes, ["d-0"]);
+  assert.equal(s.events.find((e) => e.kind === "stall.cleared").reasonClass, "manual-retry");
+  assert.equal(s.decisions.length, 6);
+  assert.equal(s.coverage.decisions.files, 6);
+  assert.equal(s.coverage.decisions.records, 6);
   assert.deepEqual(
-    s.decisions.map((d) => [d.id, d.status, d.answer?.actor ?? null]),
+    s.decisions.map((d) => [d.id, d.status, d.supersededBy, d.answer?.actor ?? null]),
     [
-      ["d-1", "answered", "agent"],
-      ["d-2", "answered", "person"],
-      ["d-3", "answered", "engine"],
-      ["d-4", "answered", "unknown"],
-      ["d-5", "open", null],
+      ["d-0", "superseded", "d-1", null],
+      ["d-1", "answered", null, "agent"],
+      ["d-2", "answered", null, "person"],
+      ["d-3", "answered", null, "engine"],
+      ["d-4", "answered", null, "unknown"],
+      ["d-5", "open", null, null],
     ],
   );
   // Revision changes when events or decisions change.

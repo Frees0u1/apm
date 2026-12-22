@@ -54,17 +54,21 @@ test("empty input gives zero counts and null rates and durations", () => {
   assert.equal(m.decisions.personRequired.count, 0);
   assert.equal(m.decisions.personRequired.denominator, 0);
   assert.equal(m.decisions.personRequired.perAdmittedIssue, null);
+  assert.equal(m.decisions.personRequired.outsideAdmitted, 0);
   assert.deepEqual(m.decisions.totals, { total: 0, person: 0, automatic: 0, dismissed: 0, open: 0, unknownActor: 0, unattributed: 0 });
   assert.equal(m.recovery.failures, 0);
   assert.equal(m.recovery.mature, 0);
   assert.equal(m.recovery.immature, 0);
   assert.equal(m.recovery.unknown, 0);
+  assert.equal(m.recovery.closedWithoutRecovery, 0);
   assert.equal(m.recovery.attempts.rate, null);
+  assert.equal(m.recovery.manualAttempts.rate, null);
   assert.equal(m.recovery.recovered.rate, null);
   assert.equal(m.recovery.unrecovered.rate, null);
   assert.equal(m.recovery.durationMs.median, null);
   assert.equal(m.recovery.durationMs.p90, null);
   assert.equal(m.recovery.repeatedFailures.rate, null);
+  assert.equal(m.recovery.repeatedFailures.immature, 0);
 });
 
 test("decisions: person per admitted issue, separate classes and buckets, pr-N mapping and unattributed", () => {
@@ -88,6 +92,8 @@ test("decisions: person per admitted issue, separate classes and buckets, pr-N m
       { id: "d-5", kind: "ask", key: "ask:unk", target: "issue-10", ref: { issue: 10, pr: null }, status: "answered", at: "2026-12-10T06:00:00Z", closedAt: null, answer: { option: "A", at: "2026-12-10T06:05:00Z", actor: "unknown" } },
       // Unattributed repo-level decision
       { id: "d-6", kind: "host-fault", key: "host:1", target: "repo", ref: { issue: null, pr: null }, status: "answered", at: "2026-12-10T07:00:00Z", closedAt: null, answer: { option: "retry", at: "2026-12-10T07:05:00Z", actor: "person" } },
+      // Person answer for issue 30 (admitted before since, lookback only) -> outsideAdmitted, does not inflate perAdmittedIssue
+      { id: "d-7", kind: "ask", key: "ask:lookback", target: "pr-303", ref: { issue: null, pr: 303 }, status: "answered", at: "2026-12-10T07:30:00Z", closedAt: null, answer: { option: "A", at: "2026-12-10T07:35:00Z", actor: "person" } },
     ],
     events: [
       // Decision answer event with NO decision record -> must be unknownActor, never person!
@@ -105,25 +111,30 @@ test("decisions: person per admitted issue, separate classes and buckets, pr-N m
 
   const m = measureIntervention(snap, { horizonMs: 6 * HOUR });
   assert.equal(m.decisions.admittedIssues, 2);
-  assert.deepEqual(m.decisions.decisionCards, { total: 7, person: 1, automatic: 1, dismissed: 1, open: 1, unknownActor: 2, unattributed: 1 });
+  assert.deepEqual(m.decisions.decisionCards, { total: 8, person: 2, automatic: 1, dismissed: 1, open: 1, unknownActor: 2, unattributed: 1 });
   assert.deepEqual(m.decisions.permissionAsks, { total: 6, person: 1, automatic: 1, dismissed: 1, open: 1, unknownActor: 1, unattributed: 1 });
   assert.equal(m.decisions.personRequired.count, 2);
   assert.equal(m.decisions.personRequired.denominator, 2);
   assert.equal(m.decisions.personRequired.perAdmittedIssue, 1);
+  assert.equal(m.decisions.personRequired.outsideAdmitted, 1);
 });
 
-test("dedupe: duplicate event lines, superseded and reopened decisions counted once", () => {
+test("dedupe: duplicate event lines, supersede chains with distinct keys, reopened and reused-key cards", () => {
   const dupPerm = { kind: "permission.answer", at: "2026-12-10T09:00:00Z", id: "p-1", run: "r1", option: "once", resolutionClass: "maintainer" };
   const snap = emptySnap({
     runs: [mkRun("r1", 10, "2026-12-10T01:00:00Z")],
     decisions: [
-      // Superseded + replacement sharing (issue 10, key "stall:10") -> counted once as person
-      { id: "d-1", kind: "stalled", key: "stall:10", target: "issue-10", ref: { issue: 10, pr: null }, status: "superseded", at: "2026-12-10T02:00:00Z", closedAt: "2026-12-10T02:10:00Z", answer: null },
-      { id: "d-2", kind: "stalled", key: "stall:10", target: "issue-10", ref: { issue: 10, pr: null }, status: "answered", at: "2026-12-10T02:10:00Z", closedAt: null, answer: { option: "retry", at: "2026-12-10T02:20:00Z", actor: "person" } },
+      // Superseded chain with DIFFERENT keys on same kind and target (real engine behavior) -> counted once as person, dismissed 0
+      { id: "d-1", kind: "stalled", key: "stall:10@t1", target: "issue-10", ref: { issue: 10, pr: null }, status: "superseded", supersededBy: "d-2", at: "2026-12-10T02:00:00Z", closedAt: "2026-12-10T02:10:00Z", answer: null },
+      { id: "d-2", kind: "stalled", key: "stall:10@t2", target: "issue-10", ref: { issue: 10, pr: null }, status: "answered", supersededBy: null, at: "2026-12-10T02:10:00Z", closedAt: null, answer: { option: "retry", at: "2026-12-10T02:20:00Z", actor: "person" } },
       // Reopened decision (record is open after reopen event) -> counted once as open
-      { id: "d-3", kind: "ask", key: "ask:10", target: "issue-10", ref: { issue: 10, pr: null }, status: "open", at: "2026-12-10T03:00:00Z", closedAt: null, answer: null },
+      { id: "d-3", kind: "ask", key: "ask:10", target: "issue-10", ref: { issue: 10, pr: null }, status: "open", supersededBy: null, at: "2026-12-10T03:00:00Z", closedAt: null, answer: null },
+      // Two cards reusing key "blocked:10": first answered by person, later one open at cutoff -> counted once as person
+      { id: "d-4", kind: "ask", key: "blocked:10", target: "issue-10", ref: { issue: 10, pr: null }, status: "applied", supersededBy: null, at: "2026-12-10T04:00:00Z", closedAt: null, answer: { option: "resume", at: "2026-12-10T04:05:00Z", actor: "person" } },
+      { id: "d-5", kind: "ask", key: "blocked:10", target: "issue-10", ref: { issue: 10, pr: null }, status: "open", supersededBy: null, at: "2026-12-10T05:00:00Z", closedAt: null, answer: null },
     ],
     events: [
+      { kind: "decision", at: "2026-12-10T02:10:00Z", id: "d-2", key: "stall:10@t2", target: "issue-10", supersedes: ["d-1"] },
       { kind: "decision", at: "2026-12-10T03:00:00Z", id: "d-3", key: "ask:10", target: "issue-10" },
       { kind: "decision.answer", at: "2026-12-10T03:05:00Z", id: "d-3", option: "A" },
       { kind: "decision.reopened", at: "2026-12-10T03:10:00Z", id: "d-3", option: "A", reasonClass: "supervisor" },
@@ -133,7 +144,7 @@ test("dedupe: duplicate event lines, superseded and reopened decisions counted o
   });
 
   const m = measureIntervention(snap, { horizonMs: 6 * HOUR });
-  assert.deepEqual(m.decisions.decisionCards, { total: 2, person: 1, automatic: 0, dismissed: 0, open: 1, unknownActor: 0, unattributed: 0 });
+  assert.deepEqual(m.decisions.decisionCards, { total: 3, person: 2, automatic: 0, dismissed: 0, open: 1, unknownActor: 0, unattributed: 0 });
   assert.deepEqual(m.decisions.permissionAsks, { total: 1, person: 1, automatic: 0, dismissed: 0, open: 0, unknownActor: 0, unattributed: 0 });
 });
 
@@ -164,20 +175,58 @@ test("recovery: retry, reopened stall as recurrence, missing outcome as unknown,
   });
 
   const m = measureIntervention(snap, { horizonMs });
-  // Failures: 3 stalls (2 on issue 10 + 1 immature on issue 30) + 3 run.retry (r1, r3, r-missing) = 6
+  // Failures: 3 stalls (2 on issue 10 + 1 immature on issue 30) + 3 run failures (r1, r3, r-missing) = 6
   assert.equal(m.recovery.failures, 6);
   assert.equal(m.recovery.mature, 5);
   assert.equal(m.recovery.immature, 1);
   assert.equal(m.recovery.unknown, 2); // r3 (pending outcome) + r-missing (no run record)
-  // Attempts: 1 automatic stall lift + 3 run.retry = 4
-  assert.deepEqual(m.recovery.attempts, { count: 4, denominator: 6, rate: 4 / 6 });
+  assert.equal(m.recovery.closedWithoutRecovery, 0);
+  // Automatic attempts: 1 automatic stall lift; manual attempts: 3 manual run.retry events
+  assert.deepEqual(m.recovery.attempts, { count: 1, denominator: 6, rate: 1 / 6 });
+  assert.deepEqual(m.recovery.manualAttempts, { count: 3, denominator: 6, rate: 3 / 6 });
   // Known mature outcomes: 2 recovered (r1 in 1h, first stall in 2h) + 1 unrecovered (second stall) = 3
   assert.deepEqual(m.recovery.recovered, { count: 2, denominator: 3, rate: 2 / 3 });
   assert.deepEqual(m.recovery.unrecovered, { count: 1, denominator: 3, rate: 1 / 3 });
   // Durations: [1h, 2h] -> median 1.5h, p90 2h
   assert.deepEqual(m.recovery.durationMs, { count: 2, median: 1.5 * HOUR, p90: 2 * HOUR });
-  // Recurrence: first stall reopened 1h after recovery (within 6h horizon) -> 1 of 2 recovered
-  assert.deepEqual(m.recovery.repeatedFailures, { count: 1, denominator: 2, rate: 0.5 });
+  // Recurrence: first stall reopened 1h after recovery (within 6h horizon) -> 1 of 2 recurrence-mature recovered
+  assert.deepEqual(m.recovery.repeatedFailures, { count: 1, denominator: 2, rate: 0.5, immature: 0 });
+});
+
+test("recovery: automatic engine retries, closed-without-recovery stalls, manual stall retry, and recurrence maturity", () => {
+  const horizonMs = 6 * HOUR;
+  const snap = emptySnap({
+    runs: [
+      // Automatic engine retry (no run.retry event): attempt 1 fails, attempt 2 succeeds in 1h
+      mkRun("a1", 40, "2026-12-10T01:00:00Z", { role: "verifier", attempt: 1, state: "no_report", ended: "2026-12-10T01:30:00Z", status: "no_report" }),
+      mkRun("a2", 40, "2026-12-10T01:40:00Z", { role: "verifier", attempt: 2, state: "done", ended: "2026-12-10T02:30:00Z", status: "pass" }),
+    ],
+    events: [
+      // Stall cleared as "closed" (given up / work closed) -> closedWithoutRecovery, not recovered or automatic attempt
+      { kind: "stall", at: "2026-12-10T03:00:00Z", key: "implementer:41", issue: 41, reasonClass: "timeout" },
+      { kind: "stall.cleared", at: "2026-12-10T04:00:00Z", key: "implementer:41", reasonClass: "closed" },
+      // Stall cleared by manual retry -> recovered, manualAttempts (not automatic attempts)
+      { kind: "stall", at: "2026-12-10T05:00:00Z", key: "implementer:42", issue: 42, reasonClass: "timeout" },
+      { kind: "stall.cleared", at: "2026-12-10T06:00:00Z", key: "implementer:42", reasonClass: "manual-retry" },
+      // Mature stall starting 7h before cutoff that recovers 2h before cutoff -> recovered, but immature for recurrence
+      { kind: "stall", at: "2026-12-13T17:00:00Z", key: "implementer:43", issue: 43, reasonClass: "timeout" },
+      { kind: "stall.resolved", at: "2026-12-13T22:00:00Z", issue: 43, reasonClass: "auto" },
+    ],
+  });
+
+  const m = measureIntervention(snap, { horizonMs });
+  assert.equal(m.recovery.failures, 4);
+  assert.equal(m.recovery.mature, 4);
+  assert.equal(m.recovery.closedWithoutRecovery, 1);
+  // Automatic attempts: a1 (attempt 1 -> 2) + stall 43 (stall.resolved) = 2
+  assert.deepEqual(m.recovery.attempts, { count: 2, denominator: 4, rate: 0.5 });
+  // Manual attempts: stall 42 (manual-retry) = 1
+  assert.deepEqual(m.recovery.manualAttempts, { count: 1, denominator: 4, rate: 0.25 });
+  // Recovered: a1, stall 42, stall 43 (closed stall 41 excluded from recovered/unrecovered)
+  assert.deepEqual(m.recovery.recovered, { count: 3, denominator: 3, rate: 1 });
+  assert.deepEqual(m.recovery.unrecovered, { count: 0, denominator: 3, rate: 0 });
+  // Recurrence: a1 and stall 42 have full 6h post-recovery window; stall 43 recovered 2h before cutoff -> immature: 1
+  assert.deepEqual(m.recovery.repeatedFailures, { count: 0, denominator: 2, rate: 0, immature: 1 });
 });
 
 test("recovery: follow-up run attributed only via ref.pr still counts as recovered", () => {

@@ -200,7 +200,15 @@ function classifyReason(v) {
   if (v == null) return null;
   if (typeof v !== "string") return "other";
   const s = v.toLowerCase();
-  if (/\b(retry|retried)\b/.test(s)) return "retry";
+  if (/\bby\s+hand\b/.test(s)) return "manual-retry";
+  if (/\b(retry|retried)\b/.test(s)) {
+    if (/\bby\s+engine\b/.test(s)) return "auto";
+    if (/\bby\s+\S/.test(s)) return "manual-retry";
+    return "retry";
+  }
+  if (/\bmoved\s+to\b.*\bby\s+\S/.test(s)) {
+    return /\bby\s+engine\b/.test(s) ? "auto" : "manual-retry";
+  }
   if (/\b(maintainer|human|reply)\b/.test(s)) return "maintainer";
   if (/\b(supervisor)\b/.test(s)) return "supervisor";
   if (/\b(quota)\b/.test(s)) return "quota";
@@ -224,20 +232,22 @@ function classifyActor(ans) {
   return "unknown";
 }
 
+function allowlistIds(raw, cov) {
+  const out = [];
+  for (const x of raw) {
+    if (typeof x === "string" && ID.test(x)) {
+      if (out.length < MAX_IDS_PER_EVENT) out.push(x);
+      else cov.truncated++;
+    } else cov.nulled++;
+  }
+  return [...new Set(out)].sort();
+}
+
 function projectEvent(rec, cov) {
   const at = parseInstant(rec.at);
   if (at == null || typeof rec.kind !== "string" || !INTERVENTION_EVENT_SET.has(rec.kind)) return null;
-  let ids = null;
-  if (rec.kind === "decision.dismissed" && Array.isArray(rec.ids)) {
-    const out = [];
-    for (const x of rec.ids) {
-      if (typeof x === "string" && ID.test(x)) {
-        if (out.length < MAX_IDS_PER_EVENT) out.push(x);
-        else cov.truncated++;
-      } else cov.nulled++;
-    }
-    ids = [...new Set(out)].sort();
-  }
+  const ids = rec.kind === "decision.dismissed" && Array.isArray(rec.ids) ? allowlistIds(rec.ids, cov) : null;
+  const supersedes = rec.kind === "decision" && Array.isArray(rec.supersedes) ? allowlistIds(rec.supersedes, cov) : null;
   const rawOption = rec.option ?? rec.answer ?? (rec.kind === "permission" && rec.decision === "pending" ? "pending" : null);
   return {
     atMs: at,
@@ -246,6 +256,7 @@ function projectEvent(rec, cov) {
       at: new Date(at).toISOString(),
       id: field(cov, rec.id ?? rec.request, ID),
       ...(ids ? { ids } : {}),
+      ...(supersedes ? { supersedes } : {}),
       key: field(cov, rec.key, KEY),
       run: field(cov, rec.run, ID),
       issue: posInt(rec.issue),
@@ -287,6 +298,7 @@ function projectDecision(rec, win, cov) {
     }
     : null;
   const closedAt = closedInWindow ? new Date(closedMs).toISOString() : null;
+  const supersededBy = closedInWindow ? field(cov, rec.supersededBy, ID) : null;
   const sortStamp = closedAt ?? answer?.at ?? new Date(at).toISOString();
   return {
     afterCutoff: false,
@@ -303,6 +315,7 @@ function projectDecision(rec, win, cov) {
       status,
       at: new Date(at).toISOString(),
       closedAt,
+      supersededBy,
       answer,
     },
   };
