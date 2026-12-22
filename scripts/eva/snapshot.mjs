@@ -1,6 +1,7 @@
-// Eva delivery snapshot: an offline, read-only, bounded read of the engine's run records, decision records and
-// allowlisted events for one fixed UTC window, written as one versioned JSON document (workflow/spec/report.md,
-// "Delivery snapshot"). It imports no engine code: it never migrates, locks or writes the state directory.
+// Eva delivery snapshot: an offline, read-only, bounded read of the engine's run records, decision records,
+// `merged` events, `implementer.event` records and allowlisted intervention events for one fixed UTC window,
+// written as one versioned JSON document (workflow/spec/report.md, "Delivery snapshot").
+// It imports no engine code: it never migrates, locks or writes the state directory.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -136,6 +137,54 @@ function projectMerged(rec, cov) {
       origin: "unknown",
       domain: "unknown",
       size: "unknown",
+    },
+  };
+}
+
+function failureHash(key) {
+  if (typeof key !== "string" || !key.startsWith("ci-fix:")) return null;
+  const sep = key.indexOf(":", 7);
+  if (sep < 0) return null;
+  const part = key.slice(sep + 1);
+  if (!part) return null;
+  return crypto.createHash("sha256").update(part).digest("hex").slice(0, 16);
+}
+
+function projectCiEvent(rec, cov) {
+  const at = parseInstant(rec.at);
+  const issue = posInt(rec.issue);
+  const head = field(cov, rec.head, SHA);
+  const failures = failureHash(rec.key);
+  if (failures == null && rec.key != null) cov.nulled++;
+  if (at == null || issue == null || head == null || failures == null) return null;
+  const pr = posInt(rec.pr);
+  if (pr == null && rec.pr != null) cov.nulled++;
+  return {
+    atMs: at,
+    out: {
+      at: new Date(at).toISOString(),
+      issue,
+      pr,
+      head,
+      failures,
+    },
+  };
+}
+
+function projectImplementerEvent(rec, cov) {
+  const at = parseInstant(rec.at);
+  const issue = posInt(rec.issue);
+  const event = field(cov, rec.event, ID);
+  if (at == null || issue == null || event == null) return null;
+  const pr = posInt(rec.pr);
+  if (pr == null && rec.pr != null) cov.nulled++;
+  return {
+    atMs: at,
+    out: {
+      at: new Date(at).toISOString(),
+      issue,
+      pr,
+      event,
     },
   };
 }
@@ -371,9 +420,10 @@ function readEvents(dir, win, b, cov) {
   const legacy = LEGACY_EVENTS.filter((n) => fs.existsSync(path.join(dir, n)));
   if (!names && !legacy.length) {
     cov.missing++;
-    return { merged: [], events: [] };
+    return { merged: [], events: [], ciEvents: [], implementerEvents: [] };
   }
-  const lo = dayOf(win.since);
+  const lookbackSince = win.since - (win.until - win.since);
+  const lo = dayOf(lookbackSince);
   const hi = dayOf(win.until);
   const files = legacy.map((n) => path.join(dir, n));
   for (const n of names ?? []) {
@@ -382,6 +432,8 @@ function readEvents(dir, win, b, cov) {
   }
   const byMerged = new Map();
   const byEvent = new Map();
+  const ciBy = new Map();
+  const impBy = new Map();
   outer: for (const file of files) {
     const text = b.read(file, cov);
     if (text == null) continue;
@@ -412,24 +464,51 @@ function readEvents(dir, win, b, cov) {
         }
         if (p.atMs < win.since) continue;
         byMerged.set(`${p.out.pr}\0${p.out.sha}`, p);
-        continue;
+      } else if (ev.kind === "implementer.event" && ev.event === "ci-fix") {
+        if (!b.take(cov)) continue outer;
+        const p = projectCiEvent(ev, cov);
+        if (!p) {
+          cov.invalid++;
+          continue;
+        }
+        if (p.atMs >= win.until) {
+          cov.afterCutoff++;
+          continue;
+        }
+        if (p.atMs < lookbackSince) continue;
+        const k = `${p.out.issue}\0${p.out.head}\0${p.out.failures}`;
+        const old = ciBy.get(k);
+        if (!old || p.atMs < old.atMs) ciBy.set(k, p);
+      } else if (ev.kind === "implementer.event") {
+        if (!b.take(cov)) continue outer;
+        const p = projectImplementerEvent(ev, cov);
+        if (!p) {
+          cov.invalid++;
+          continue;
+        }
+        if (p.atMs >= win.until) {
+          cov.afterCutoff++;
+          continue;
+        }
+        if (p.atMs < lookbackSince) continue;
+        impBy.set(`${p.out.issue}\0${p.out.event}\0${p.out.at}`, p);
+      } else if (INTERVENTION_EVENT_SET.has(ev.kind)) {
+        // Routine broker auto-approve/deny permission events are skipped; keep pending asks and broker resolutions.
+        if (ev.kind === "permission" && ev.decision !== "pending" && ev.resolution !== "broker") continue;
+        if (!b.take(cov)) continue outer;
+        const p = projectEvent(ev, cov);
+        if (!p) {
+          cov.invalid++;
+          continue;
+        }
+        if (p.atMs >= win.until) {
+          cov.afterCutoff++;
+          continue;
+        }
+        if (p.atMs < win.since) continue;
+        const key = JSON.stringify(p.out);
+        byEvent.set(key, { atMs: p.atMs, key, out: p.out });
       }
-      if (!INTERVENTION_EVENT_SET.has(ev.kind)) continue;
-      // Routine broker auto-approve/deny permission events are skipped; keep pending asks and broker resolutions.
-      if (ev.kind === "permission" && ev.decision !== "pending" && ev.resolution !== "broker") continue;
-      if (!b.take(cov)) continue outer;
-      const p = projectEvent(ev, cov);
-      if (!p) {
-        cov.invalid++;
-        continue;
-      }
-      if (p.atMs >= win.until) {
-        cov.afterCutoff++;
-        continue;
-      }
-      if (p.atMs < win.since) continue;
-      const key = JSON.stringify(p.out);
-      byEvent.set(key, { atMs: p.atMs, key, out: p.out });
     }
   }
   const merged = [...byMerged.values()]
@@ -438,7 +517,24 @@ function readEvents(dir, win, b, cov) {
   const events = [...byEvent.values()]
     .sort((x, y) => x.atMs - y.atMs || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0))
     .map((p) => p.out);
-  return { merged, events };
+  const ciEvents = [...ciBy.values()]
+    .sort(
+      (x, y) =>
+        x.atMs - y.atMs ||
+        x.out.issue - y.out.issue ||
+        (x.out.head < y.out.head ? -1 : x.out.head > y.out.head ? 1 : 0) ||
+        (x.out.failures < y.out.failures ? -1 : x.out.failures > y.out.failures ? 1 : 0),
+    )
+    .map((p) => p.out);
+  const implementerEvents = [...impBy.values()]
+    .sort(
+      (x, y) =>
+        x.atMs - y.atMs ||
+        x.out.issue - y.out.issue ||
+        (x.out.event < y.out.event ? -1 : x.out.event > y.out.event ? 1 : 0),
+    )
+    .map((p) => p.out);
+  return { merged, events, ciEvents, implementerEvents };
 }
 
 // Reads `dir` (the engine state directory) and returns the snapshot. `since` and `until` are ISO instants or ms; both
@@ -457,7 +553,7 @@ export function readSnapshot(dir, { since, until, limits = {}, repo = null, budg
   const eventCov = newCoverage();
   const decCov = newCoverage();
   const runs = readRuns(dir, win, b, runCov);
-  const { merged, events } = readEvents(dir, win, b, eventCov);
+  const { merged, events, ciEvents, implementerEvents } = readEvents(dir, win, b, eventCov);
   const decisions = readDecisions(dir, win, b, decCov);
   const snapshot = {
     v: SNAPSHOT_VERSION,
@@ -469,7 +565,7 @@ export function readSnapshot(dir, { since, until, limits = {}, repo = null, budg
     limits: { maxBytes: lim.maxBytes, maxFileBytes: lim.maxFileBytes, maxRecords: lim.maxRecords },
     inputs: {
       runs: { recordVersion: 2 },
-      events: { kinds: ["merged", ...INTERVENTION_EVENT_KINDS] },
+      events: { kinds: ["merged", "implementer.event", ...INTERVENTION_EVENT_KINDS] },
       decisions: { recordVersion: 1 },
     },
     coverage: { runs: runCov, events: eventCov, decisions: decCov },
@@ -477,9 +573,11 @@ export function readSnapshot(dir, { since, until, limits = {}, repo = null, budg
     merged,
     events,
     decisions,
+    ciEvents,
+    implementerEvents,
   };
   // The revision names the content: the same input always gives the same revision.
-  snapshot.revision = crypto.createHash("sha256").update(JSON.stringify([snapshot.window, runs, merged, events, decisions])).digest("hex").slice(0, 16);
+  snapshot.revision = crypto.createHash("sha256").update(JSON.stringify([snapshot.window, runs, merged, events, decisions, ciEvents, implementerEvents])).digest("hex").slice(0, 16);
   return snapshot;
 }
 
