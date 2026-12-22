@@ -35,8 +35,10 @@ function RecommendedMark({ rec, marked }: { rec: Rec; marked: boolean }) {
   );
 }
 
-type IntakeState = { form: "edit" | "decline" | null; full: boolean; title: string; labels: string; body: string; note: string };
-const NO_INTAKE: IntakeState = { form: null, full: false, title: "", labels: "", body: "", note: "" };
+// `seed`: the draft the edit form started from; the form is stale when the card's draft is no longer that one.
+type IntakeState = { form: "edit" | "decline" | null; full: boolean; title: string; labels: string; body: string; note: string; seed: string };
+const NO_INTAKE: IntakeState = { form: null, full: false, title: "", labels: "", body: "", note: "", seed: "" };
+const draftSeed = (d: { title?: string | null; type?: string | null; labels?: string[]; body?: string | null }) => JSON.stringify([d.title ?? null, d.type ?? null, d.labels ?? [], d.body ?? null]);
 // The body shows shortened on the card; a toggle shows all of it.
 const BODY_PREVIEW = 280;
 const labelList = (s: string) => s.split(",").map((l) => l.trim()).filter(Boolean);
@@ -258,9 +260,10 @@ export function NeedsYou(p: {
             style={{ paddingHorizontal: space[2] + optical, paddingVertical: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize, ...(multiline ? { minHeight: 120 } : {}) }} />
         );
         const open = (form: "edit" | "decline") => setIntakeOf(key, form === "edit"
-          ? { form, title: d.title ?? "", labels: (d.labels ?? []).join(", "), body }
+          ? { form, title: d.title ?? "", labels: (d.labels ?? []).join(", "), body, seed: draftSeed(d) }
           : { form });
-        const sendEdited = () => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "once", draft: { title: st.title, labels: labelList(st.labels), body: st.body } }), "Filed with your edit").then((ok) => { if (ok) setIntakeOf(key, null); });
+        const stale = st.form === "edit" && st.seed !== draftSeed(d);
+        const sendEdited = () => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "once", shown: d, draft: { title: st.title, labels: labelList(st.labels), body: st.body } }), "Filed with your edit").then((ok) => { if (ok) setIntakeOf(key, null); });
         return (
           <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
             title={strong(`${who} asks to file an issue`)}
@@ -277,6 +280,7 @@ export function NeedsYou(p: {
                   {long ? <View style={{ flexDirection: "row" }}><Btn kind="quiet" label={st.full ? "Show less" : "Show all"} a11y={st.full ? "Show less of the body" : "Show all of the body"} expanded={st.full} onPress={() => setIntakeOf(key, { full: !st.full })} /></View> : null}
                 </View>
               )}
+              {stale ? <InlineError text="The draft changed since you started to edit. Cancel and edit the new draft." /> : null}
               {st.form === "edit" ? (
                 <View style={{ gap: space[2] }}>
                   {input("Title", st.title, (v) => setIntakeOf(key, { title: v }))}
@@ -290,7 +294,7 @@ export function NeedsYou(p: {
             {failure(repo, key)}
             {actions(st.form === "edit" ? (
               <>
-                <Btn kind="accent" label="File edited" a11y={`File ${who}'s issue with your edit`} disabled={!!busy || !st.title.trim()} onPress={sendEdited} />
+                <Btn kind="accent" label="File edited" a11y={`File ${who}'s issue with your edit`} disabled={!!busy || !st.title.trim() || stale} onPress={sendEdited} />
                 <Btn kind="quiet" label="Cancel" a11y="Cancel the edit" onPress={() => setIntakeOf(key, null)} />
               </>
             ) : st.form === "decline" ? (
@@ -301,7 +305,7 @@ export function NeedsYou(p: {
               </>
             ) : (
               <>
-                <Btn kind="accent" label="File" a11y={`File ${who}'s issue as it is`} disabled={!!busy || !!d.error} onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "once" }), "Filed")} />
+                <Btn kind="accent" label="File" a11y={`File ${who}'s issue as it is`} disabled={!!busy || !!d.error} onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "once", shown: d }), "Filed")} />
                 <Btn kind="secondary" label="Edit" a11y={`Edit ${who}'s issue before filing`} disabled={!!busy || !!d.error || !!d.noEdit} onPress={() => open("edit")} />
                 <Btn kind="danger" label="Decline" a11y={`Decline ${who}'s issue`} disabled={!!busy} onPress={() => open("decline")} />
               </>

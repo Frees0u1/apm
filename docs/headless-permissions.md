@@ -42,10 +42,15 @@ Agents run in verified non-bypass modes (`BYPASS_MODES` are refused; read-only r
   - The command has no `--file`, or it has `--file -`.
   - The command has `--title`, `--body`, `--type` or `--label`. These options override the file, so an edit of the file would not reach the issue.
   - The command has a shell expansion.
+  - The command has `cd`, `pushd` or `popd` before `apm-flow request file`. Its `--file` then names a file in another directory. The card shows an error for the draft.
   - The draft file is missing, is not a JSON object, is larger than 256 KiB, or is outside the working directory of the run.
-  - The run has no working directory.
+  - The run has no working directory. The card still shows the draft, read from the repository, and says why Edit is off.
 
-  The engine checks the draft file again when you answer File or Edit. If the file changed after the card was drawn, the engine refuses with `DRAFT_CHANGED`. It sends nothing to the agent and refreshes the draft on the card. Check the new draft and answer again. `unattended-allow` and `supervisor answer` do not settle this wait, and "Always allow" answers once and writes no grant. A hard deny was removed because it stopped the workflow from recording what it found, and it also reached the primary checkout.
+  The engine checks the draft file again when you answer File or Edit. The board sends the draft that you saw with your answer. If the file holds something else, the engine refuses with `DRAFT_CHANGED`. It sends nothing to the agent and refreshes the draft on the card. Check the new draft and answer again. An answer that comes from a client with no draft (for example the CLI) is checked against the draft of the ask record.
+
+  The engine writes the edit through a file descriptor of the file that it checked. It opens the file with no symlink follow and compares the inode. If a symlink replaced the file or a directory above it after the check, the engine writes nothing and refuses with `NO_EDIT`. After a write, the card shows the edited draft. If the answer then fails to reach the agent, you can send File again and the engine does not report a change.
+
+  A `cd` in an earlier shell command of the same session is not visible to the engine. Use a `--file` path that does not depend on the current directory. `unattended-allow` and `supervisor answer` do not settle this wait, and "Always allow" answers once and writes no grant. A hard deny was removed because it stopped the workflow from recording what it found, and it also reached the primary checkout.
 - Mutating `gh api` calls route through the broker.
 - `resume`, `engine retry`, `engine cancel`, and `override add/rm` are maintainer-only.
 

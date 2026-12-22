@@ -1016,10 +1016,10 @@ test("a held intake ask carries its draft; permission passes the decline note an
   const f = fakes();
   const apm = createApm(f.deps);
   await apm.permission("acme/widgets", "r3", "q-file", "deny", undefined, "Not now");
-  await apm.permission("acme/widgets", "r3", "q-file", "once", undefined, undefined, { title: "New", labels: ["Area:Kit"], body: "B2" });
+  await apm.permission("acme/widgets", "r3", "q-file", "once", undefined, undefined, { title: "New", labels: ["Area:Kit"], body: "B2" }, parsed.permissions[0].draft!);
   assert.deepEqual(f.calls.map((c) => c.args), [
     ["engine", "permission", "r3", "q-file", "deny", "--note", "Not now", "--by", "alice"],
-    ["engine", "permission", "r3", "q-file", "once", "--draft", JSON.stringify({ title: "New", labels: ["Area:Kit"], body: "B2" }), "--by", "alice"],
+    ["engine", "permission", "r3", "q-file", "once", "--draft", JSON.stringify({ title: "New", labels: ["Area:Kit"], body: "B2" }), "--shown", JSON.stringify(parsed.permissions[0].draft), "--by", "alice"],
   ]);
 });
 

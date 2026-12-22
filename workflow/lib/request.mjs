@@ -464,14 +464,19 @@ function readDraftObject(abs) {
 // Why the maintainer cannot edit the draft of this line, or null when the engine can write the edit: the line must name
 // a `--file` and carry no option that is put over the file (--title, --body, --type, --label), so an edit of the file is
 // what gets filed. Reads the file as `draftFacts` does, so an unreadable draft is not editable either.
-export function draftNoEdit(words, { cwd }) {
-  const opts = fileOptions(words);
+function commandNoEdit(opts) {
   if (!opts.includes("--file")) return "the command has no --file, so there is no draft file to edit";
   const over = ["--title", "--body", "--type", "--label"].find((o) => opts.includes(o));
   if (over) return `the command sets ${over}, which is put over the draft file; edit the file instead`;
+  return null;
+}
+
+export function draftNoEdit(words, { cwd }) {
+  const opts = fileOptions(words);
+  const reason = commandNoEdit(opts);
+  if (reason) return reason;
   try {
-    const abs = resolveDraftFile(opts, cwd);
-    readDraftObject(abs);
+    readDraftObject(resolveDraftFile(opts, cwd));
     return null;
   } catch (e) {
     return String(e?.message || e);
@@ -490,12 +495,42 @@ export function writeIntakeDraft(words, { cwd }, edit) {
   if ("body" in edit && typeof edit.body !== "string") throw fail("INVALID_DRAFT", "body must be a string");
   if ("type" in edit && edit.type !== null && typeof edit.type !== "string") throw fail("INVALID_DRAFT", "type must be a string");
   if ("labels" in edit && (!Array.isArray(edit.labels) || edit.labels.some((l) => typeof l !== "string"))) throw fail("INVALID_DRAFT", "labels must be a list of strings");
-  const reason = draftNoEdit(words, { cwd });
+  const opts = fileOptions(words);
+  const reason = commandNoEdit(opts);
   if (reason) throw fail("NO_EDIT", reason);
-  const abs = resolveDraftFile(fileOptions(words), cwd);
-  const next = JSON.stringify({ ...readDraftObject(abs), ...edit }, null, 2) + "\n";
-  if (Buffer.byteLength(next) > MAX_DRAFT_FILE) throw fail("INVALID_DRAFT", "the edited draft is too large");
-  fs.writeFileSync(abs, next);
+  // Resolve and check once, remember which file that is, and write only through a descriptor of that very file: a path
+  // swapped for a symlink after the check (the file, or a directory above it) opens another inode and is refused.
+  let abs, checked;
+  try {
+    abs = resolveDraftFile(opts, cwd);
+    checked = fs.statSync(abs);
+  } catch (e) {
+    throw fail("NO_EDIT", String(e?.message || e));
+  }
+  let fd;
+  try {
+    fd = fs.openSync(abs, fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW ?? 0));
+  } catch (e) {
+    throw fail("NO_EDIT", `the engine could not open the draft file: ${String(e?.message || e)}`);
+  }
+  try {
+    const opened = fs.fstatSync(fd);
+    if (opened.dev !== checked.dev || opened.ino !== checked.ino || !opened.isFile()) throw fail("NO_EDIT", "the draft file changed while the engine opened it");
+    if (opened.size > MAX_DRAFT_FILE) throw fail("NO_EDIT", "the draft file is too large");
+    let base;
+    try {
+      base = JSON.parse(fs.readFileSync(fd, "utf8"));
+      if (!base || typeof base !== "object" || Array.isArray(base)) throw new Error("expected a JSON object");
+    } catch (e) {
+      throw fail("NO_EDIT", String(e?.message || e));
+    }
+    const next = JSON.stringify({ ...base, ...edit }, null, 2) + "\n";
+    if (Buffer.byteLength(next) > MAX_DRAFT_FILE) throw fail("INVALID_DRAFT", "the edited draft is too large");
+    fs.ftruncateSync(fd, 0);
+    fs.writeSync(fd, next, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 // What the maintainer's card shows for a held `apm-flow request file` line: { repo, title, type, labels, body } of the
