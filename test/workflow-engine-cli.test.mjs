@@ -65,7 +65,7 @@ test("cli: stats reads legacy delivery and permission events without changing st
   assert.equal(fs.readFileSync(file, "utf8"), legacy);
 });
 
-test("cli: engine merge-queue reads the local record and merged events alone, changes nothing and calls no GitHub (#1301)", (t) => {
+test("cli: engine merge-queue reads the local record alone, changes nothing and calls no GitHub (#1301)", (t) => {
   const { dir, run } = scratch(t);
   // A repository whose engine never ran has no state folder: the read creates none (not even logs/).
   fs.rmSync(dir, { recursive: true, force: true });
@@ -77,9 +77,9 @@ test("cli: engine merge-queue reads the local record and merged events alone, ch
   fs.mkdirSync(dir, { recursive: true });
   const now = Date.now();
   const entry = (pr, position) => ({ pr, position, stage: pr === 5 ? "merging" : "next", why: "w", head: `h${pr}`, enqueuedAt: new Date(now - 1000).toISOString() });
-  fs.writeFileSync(path.join(dir, "merge-queue.json"), JSON.stringify({ v: 2, at: new Date(now).toISOString(), snapshotAt: null, paused: null, prs: [entry(5, 1), entry(6, 2), entry(7, 3)], holds: [], recent: [] }));
-  // A merge in a legacy event log: it is read where it lies, so the queue drops PR 5 without any migration.
-  const legacy = `${JSON.stringify({ at: new Date(now - 30_000).toISOString(), kind: "merged", pr: 5, issue: 1, sha: "a".repeat(40) })}\n`;
+  fs.writeFileSync(path.join(dir, "merge-queue.json"), JSON.stringify({ v: 2, at: new Date(now).toISOString(), snapshotAt: null, paused: null, prs: [entry(5, 1), entry(6, 2), entry(7, 3)], holds: [], recent: [], recentMerged: [{ pr: 5, issue: 1, title: null, sha: "a".repeat(40), at: new Date(now - 30_000).toISOString() }] }));
+  // A merge in a legacy event log is not read: the view takes its merges from the record's `recentMerged` alone.
+  const legacy = `${JSON.stringify({ at: new Date(now - 20_000).toISOString(), kind: "merged", pr: 9, issue: 3, sha: "c".repeat(40) })}\n`;
   fs.writeFileSync(path.join(dir, "events.jsonl"), legacy);
   const before = fs.readdirSync(dir).sort();
   const got = run("engine", "merge-queue", "--json");
@@ -91,12 +91,13 @@ test("cli: engine merge-queue reads the local record and merged events alone, ch
   assert.equal(fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"), legacy);
   assert.equal(got.calls, "", "the queue read calls no GitHub");
   assert.equal(view.merged[0].sha, "a".repeat(40));
-  // With a valid activity projection (which keeps no `sha` of a merge) the read still gives the full merged event.
+  assert.equal("recentMerged" in view, false);
+  // A later event does not change the view either: only a new record does.
   appendEvent(dir, { kind: "merged", pr: 8, issue: 2, sha: "b".repeat(40) }, now - 10_000);
   assert.equal(run("engine", "rebuild-line").status, 0);
   assert.equal(readOnlyState(dir).projection, true);
   const projected = JSON.parse(run("engine", "merge-queue", "--json").stdout);
-  assert.deepEqual(projected.merged.map((m) => [m.pr, m.sha]), [[8, "b".repeat(40)], [5, "a".repeat(40)]]);
+  assert.deepEqual(projected.merged.map((m) => [m.pr, m.sha]), [[5, "a".repeat(40)]]);
   // The status output keeps its own view of the same record.
   assert.deepEqual(JSON.parse(run("status", "--json").stdout).mergeQueue.prs.map((e) => e.pr), [6, 7]);
 });

@@ -61,6 +61,20 @@ export function resolveGhLogin({ cwd, env = process.env, exec = (args, opts) => 
 // accidents, not isolation: an agent can still unset its markers (attribution only, like the rest of this file).
 export const hasAgentMarkers = (env = process.env) => env.APM_IDENTITY === "app" || isAgentSession({ ...env, APM_IDENTITY: undefined });
 
+// An engine run is a process whose PASEO_AGENT_ID is the agent id of a run in engine state (any state).
+export const isEngineRun = (env = process.env, runs = []) => Boolean(env.PASEO_AGENT_ID) && runs.some((r) => r.backend?.agentId === env.PASEO_AGENT_ID);
+
+// Whether issue-state / pr-label treat the caller as a worker that may not set Blocked.
+// The supervisor is exempt; runs are read only when PASEO_AGENT_ID is set; an unreadable state fails closed.
+export function blockedWorker(env = process.env, readRuns = () => []) {
+  if (env.APM_ROLE === "supervisor" || !env.PASEO_AGENT_ID) return false;
+  try {
+    return isEngineRun(env, readRuns());
+  } catch {
+    return true;
+  }
+}
+
 export function defaultShellProfiles(env = process.env, h = home()) {
   const shell = path.basename(env.SHELL || "");
   const out = [];

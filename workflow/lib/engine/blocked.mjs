@@ -90,7 +90,7 @@ export function blockedFacts({ config, issues, prs = [], dir, state = filesState
   const openNumbers = new Set(issues.map((x) => x.number));
   for (const i of issues) {
     const labels = names(i);
-    if (!labels.includes("Blocked") || labels.includes("Manual")) continue;
+    if (!labels.includes("Blocked") || labels.includes("Manual") || labels.includes("Epic")) continue;
     const pr = prs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number)?.number ?? null;
     const mine = (x) => x.issue === i.number || (pr != null && x.pr === pr);
     if (paused.some((p) => p.issue === i.number)) continue;

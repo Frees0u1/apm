@@ -78,6 +78,8 @@ export const SCHEDULE_JOBS: string[];
 export const LABEL_GROUPS: string[];
 export const MANUAL_LABEL: "Manual";
 export const MANUAL_LABEL_DEF: { name: "Manual"; group: "mode"; color: string; description: string };
+export const EPIC_LABEL: "Epic";
+export const EPIC_LABEL_DEF: { name: "Epic"; group: "mode"; color: string; description: string };
 export const RUNTIME_KINDS: RuntimeEntry["kind"][];
 export const POLICY_NAMES: string[];
 export const CAPABILITY_NAMES: string[];
