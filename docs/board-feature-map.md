@@ -1026,7 +1026,7 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 
 | Name | Kind |
 |---|---|
-| Stats checkout › Choose checkout | control |
+| Stats checkout › Change | control |
 | Stats checkout › Checkout path | control |
 | Stats checkout › Save | control |
 | Stats checkout › Use found | control |
