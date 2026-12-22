@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalMark, approvalTop, type ApprovalMark as ApprovalMarkData, bandTop, CARD_H, chipDy, CHIP, CHIP_IN, chipText, crateTop, HOLD_H, holdTop, mergeTops, SKIP_H, skipTop, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
+  approvalMark, approvalTop, type ApprovalMark as ApprovalMarkData, bandTop, CARD_H, chipDy, CHIP, CHIP_IN, chipText, crateFloor, crateTop, HOLD_H, holdTop, mergeTops, SKIP_H, skipTop, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleText, lanes, liveLanes, lineGeometry, logRows, mergeFlagsH, mergeRuns, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -172,11 +172,10 @@ function Lamp({ color, size, glow = false }: { color: string; size: number; glow
 const TARGET = 44;
 const reach = (v: number, h = 0) => ({ paddingVertical: v, paddingHorizontal: h, marginVertical: -v, marginHorizontal: -h });
 const reachTo = (drawn: number) => Math.max(0, Math.ceil((TARGET - drawn) / 2));
-// A crate stands CRATE_FLOOR px above the foot of its row (crateTop in agents-line.ts), and the lane clips below the Merge row.
+// A crate stands `floor` px above the foot of its row (crateFloor in agents-line.ts), and the lane clips below the Merge row.
 // So the crate grows down by that room only, and up by the rest. The riders row (zIndex 1) stays above the upward part.
-const CRATE_FLOOR = 6;
-const crateReach = (drawn: number) => {
-  const down = Math.min(CRATE_FLOOR, Math.max(0, TARGET - drawn));
+const crateReach = (drawn: number, floor: number) => {
+  const down = Math.min(floor, Math.max(0, TARGET - drawn));
   const up = Math.max(0, TARGET - drawn - down);
   return { paddingTop: up, paddingBottom: down, marginTop: -up, marginBottom: -down };
 };
@@ -251,6 +250,8 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
 // Memoized: a replay step changes only the time, not the frame, so Play at 60x does not render every lane each step.
 const Floor = memo(FloorView);
 function FloorView({ g, live, data, loading, tread, fresh, first, backward, onRobot, onCrate, onShip }: { g: Geometry; live: boolean; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; first: boolean; backward: boolean; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
+  const { reduceMotion } = useUi();
+  const animates = shipAnimates({ first, backward, reduceMotion });
   const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
   // Live, no lane folds: a lane with no agent states why it waits. Replay keeps the queue fold.
@@ -277,7 +278,7 @@ function FloorView({ g, live, data, loading, tread, fresh, first, backward, onRo
         <ScrollView horizontal style={{ height: seamY }} showsHorizontalScrollIndicator={false}>
           <View style={{ width: contentW, height: seamY }}>
             {[...shown.lanes, ...leaving].map((c) => (
-              <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} tread={tread} fresh={fresh} onRobot={(a) => onRobot(a, c)} onCrate={() => onCrate(c)} />
+              <Lane key={c.issue} g={g} crate={c} x={x.get(c.issue) ?? leaveX.get(c.issue) ?? null} tread={tread} fresh={fresh} animates={animates} onRobot={(a) => onRobot(a, c)} onCrate={() => onCrate(c)} />
             ))}
             {shown.queue.length ? <QueueLane g={g} queue={shown.queue} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(true)} /> : null}
             {expanded && folds ? <FoldLane g={g} x={shown.lanes.length * g.laneW} onPress={() => setExpanded(false)} /> : null}
@@ -369,15 +370,19 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
 // robots at its station. The crate rides to a new station with a spring on translateY (`glide` for one row, `flow` for
 // more), interruptible; the lane slides sideways when the order changes; a new lane fades in with its crate dropping in;
 // a shipped crate drops into the bin and the lane fades out on the exit curve.
-function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry; crate: Crate; x: number | null; tread: Animated.Value; fresh: Arrivals; onRobot(a: CardAgent): void; onCrate(): void }) {
+function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g: Geometry; crate: Crate; x: number | null; tread: Animated.Value; fresh: Arrivals; animates: boolean; onRobot(a: CardAgent): void; onCrate(): void }) {
   const { reduceMotion } = useUi();
   const noMove = reduced("translate", reduceMotion);
   const isNew = fresh.crates.has(c.issue);
   const leaving = fresh.left.has(c.issue);
-  const top = crateTop(g, c.station);
+  const wraps = wrapsOnShip(leaving, animates);
+  // The crate and its robots are one group, centered in the row: the crate moves when robots join or leave.
+  const top = crateTop(g, c.station, c.agents.length > 0);
   const ax = useAnimatedValue(x ?? 0);
   const y = useAnimatedValue(isNew && !noMove ? top - 24 : top);
   const opacity = useAnimatedValue(isNew ? 0 : 1);
+  // The wrap: 0 open, 1 wrapped. A shipping crate wraps first, then drops into the ship belt.
+  const wrap = useAnimatedValue(0);
   const lastTop = useRef(isNew ? top - 24 : top);
 
   useEffect(() => { if (isNew) springTo(opacity, 1, "glide"); }, [isNew, opacity]);
@@ -397,10 +402,12 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
     const out = () => { if (leaving) exitTo(opacity, 0, "glide"); };
     if (from === top) { out(); return; }
     if (noMove) { y.setValue(top); out(); return; }
-    Animated.spring(y, { toValue: top, ...spring(Math.abs(top - from) > g.bandH ? "flow" : "glide"), ...REST, useNativeDriver })
+    const drop = () => Animated.spring(y, { toValue: top, ...spring(Math.abs(top - from) > g.bandH ? "flow" : "glide"), ...REST, useNativeDriver })
       .start(({ finished }) => { if (finished) { setArrived(station); out(); } });
-  }, [top, station, leaving, noMove, g.bandH, y, opacity]);
-  useEffect(() => () => { ax.stopAnimation(); y.stopAnimation(); opacity.stopAnimation(); }, [ax, y, opacity]);
+    if (wraps) springTo(wrap, 1, "snap", drop);
+    else drop();
+  }, [top, station, leaving, wraps, noMove, g.bandH, y, opacity, wrap]);
+  useEffect(() => () => { ax.stopAnimation(); y.stopAnimation(); opacity.stopAnimation(); wrap.stopAnimation(); }, [ax, y, opacity, wrap]);
 
   const seamY = bandTop(g, STATIONS.length);
   const trackTop = g.headH + 4;
@@ -437,7 +444,7 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
       <View pointerEvents="none" style={{ position: "absolute", left: trackLeft - 2, top: trackTop + trackH - 1, width: g.track + 4, height: 4, borderRadius: 2, backgroundColor: F.roller }} />
       {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} tone={handBackTone(h.from)} />)}
       {reworkLoop(c) ? <HandBack key="rework" g={g} from="merge" to="implement" /> : null}
-      {reworkLoop(c) ? <ReworkMark key="rework-text" g={g} top={mergeTops(g, { own: rest === "merge", card: !!c.merge && c.station === "merge" && rest === "merge", rework: true }).rework ?? 0} /> : null}
+      {reworkLoop(c) ? <ReworkMark key="rework-text" g={g} top={mergeTops(g, { own: rest === "merge", card: mergeRuns(c) && rest === "merge", rework: true }).rework ?? 0} /> : null}
       {STATIONS.map((s) => {
         // A recorded zero-reviewer plan marks the Review station skipped, also while the crate waits there.
         if (s === "review") {
@@ -447,15 +454,15 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
         // Approval leaves no stamp: the lane shows the explicit decision text instead.
         if (s === "approval") {
           const a = approvalMark(c);
-          if (a) return <ApprovalMark key={s} g={g} mark={a} top={approvalTop(g, rest === "approval", !!a.under)} />;
+          if (a) return <ApprovalMark key={s} g={g} mark={a} top={approvalTop(g, rest === "approval", !!a.under, mergeFlagsH({ own: rest === "merge", card: mergeRuns(c), rework: !!reworkLoop(c) }))} />;
           return null;
         }
         const at = s === c.station ? null : stampAt(c, s);
         return at ? <StampMark key={s} g={g} stamp={at.stamp} visits={at.visits} fresh={fresh.stamps.has(`${c.issue}/${at.index}`)} /> : null;
       })}
       {holdsForYou(c) && rest === "approval" && !approvalMark(c) ? <HoldTag key="hold" g={g} /> : null}
-      {c.merge && c.station === "merge" && rest === "merge" ? <MergeMark key="merge-progress" g={g} top={mergeTops(g, { own: true, card: true, rework: !!reworkLoop(c) }).card ?? 0} /> : null}
-      <CrateRider g={g} crate={c} y={y} freshRobots={fresh.robots} onRobot={onRobot} onCrate={onCrate} />
+      {mergeRuns(c) && rest === "merge" ? <MergeMark key="merge-progress" g={g} top={mergeTops(g, { own: true, card: true, rework: !!reworkLoop(c) }).card ?? 0} /> : null}
+      <CrateRider g={g} crate={c} y={y} wrap={wrap} freshRobots={fresh.robots} onRobot={onRobot} onCrate={onCrate} />
     </Animated.View>
   );
 }
@@ -559,7 +566,7 @@ function HandBack({ g, from, to, tone = "danger" }: { g: Geometry; from: Station
 }
 
 // The crate at its station with its robots on it, on the lane's translateY.
-function CrateRider({ g, crate: c, y, freshRobots, onRobot, onCrate }: { g: Geometry; crate: Crate; y: Animated.Value; freshRobots: ReadonlySet<string>; onRobot(a: CardAgent): void; onCrate(): void }) {
+function CrateRider({ g, crate: c, y, wrap, freshRobots, onRobot, onCrate }: { g: Geometry; crate: Crate; y: Animated.Value; wrap: Animated.Value; freshRobots: ReadonlySet<string>; onRobot(a: CardAgent): void; onCrate(): void }) {
   const { shown: now, hidden } = visibleAgents(c.agents);
   // A robot that left the crate stays on it until its fade-out ends; nothing leaves on the first render. Presence follows
   // the crate's whole crew: a robot that only moved into the +N chip is not drawn, and does not fade.
@@ -577,9 +584,14 @@ function CrateRider({ g, crate: c, y, freshRobots, onRobot, onCrate }: { g: Geom
         {riders.map((e, n) => <Rider key={e.key} agent={e.item} size={g.robot} paused={!!c.paused} fresh={freshRobots.has(`${c.issue}/${e.key}`)} leaving={e.leaving} onGone={() => gone(e.key)} overlap={n > 0} onOpen={() => onRobot(e.item)} label={`${agentWho(e.item, `#${c.issue}`)}, ${stateWord(e.item)}. Open`} />)}
       </View>
       <Press accessibilityRole="button" accessibilityLabel={`${label}. Open`} title={`#${c.issue} ${c.title}`} onPress={onCrate} hover={false}
-        style={g.compact ? crateReach(g.crateH) : undefined}>
+        style={g.compact ? crateReach(g.crateH, c.station === "shipped" ? 0 : crateFloor(g, c.station, c.agents.length > 0)) : undefined}>
         <CrateBox g={g} label={`#${c.issue}`} sub={c.prs.length ? `${c.prs[c.prs.length - 1]}${c.prs.length > 1 ? ` +${c.prs.length - 1}` : ""}` : null} />
       </Press>
+      {/* The wrap of a crate that ships: two straps across the crate, fading in before it drops into the ship belt. */}
+      <Animated.View pointerEvents="none" style={{ position: "absolute", left: 0, top: riderH, width: g.crateW, height: g.crateH, opacity: wrap }}>
+        <View style={{ position: "absolute", left: 0, right: 0, top: g.crateH / 2 - 2, height: 4, backgroundColor: F.mergeEdge }} />
+        <View style={{ position: "absolute", top: 0, bottom: 0, left: g.crateW / 2 - 2, width: 4, backgroundColor: F.mergeEdge }} />
+      </Animated.View>
       {hidden.length ? <Chip text={chipText("+", hidden.length)} style={{ position: "absolute", left: g.crateW - CHIP_IN, top: riderH + dy.more }} /> : null}
       {visits > 1 ? <Chip text={chipText("×", visits)} style={{ position: "absolute", left: g.crateW - CHIP_IN, top: riderH + dy.visits }} /> : null}
       {c.paused ? <View style={{ position: "absolute", left: CHIP_IN - CHIP, top: riderH + dy.hourglass, width: CHIP, height: CHIP, borderRadius: CHIP / 2, backgroundColor: F.panel, borderWidth: 1, borderColor: F.warn, alignItems: "center", justifyContent: "center" }}>
@@ -609,7 +621,7 @@ function QueueLane({ g, queue, x, onPress }: { g: Geometry; queue: Crate[]; x: n
         </View>
       </View>
       {STATIONS.map((s, i) => (counts[i] ? (
-        <View key={s} style={{ position: "absolute", left: (g.laneW - g.crateW) / 2, top: crateTop(g, s) }}><Pile g={g} count={counts[i]} /></View>
+        <View key={s} style={{ position: "absolute", left: (g.laneW - g.crateW) / 2, top: crateTop(g, s, false) }}><Pile g={g} count={counts[i]} /></View>
       ) : null))}
     </Press>
   );

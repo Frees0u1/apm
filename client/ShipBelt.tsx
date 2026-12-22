@@ -9,11 +9,12 @@ import {
   type Geometry, type ShipItem,
 } from "./agents-line";
 import { MONO, Press, TABULAR, useUi } from "./kit";
-import { reduced, springTo, useAnimatedValue } from "./motion";
+import { FEELS, reduced, springTo, useAnimatedValue } from "./motion";
 
 const F = FACTORY;
 const SLAT = 10;
-const SHIP_ENTER_DELAY_MS = 100;
+// The belt crate enters after the lane's crate has wrapped (`snap`) and dropped (`glide`).
+const SHIP_ENTER_DELAY_MS = FEELS.snap.ms + FEELS.glide.ms;
 
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (belt slats, sealed kraft crates): sized to the drawing, not to the UI scale */
 

@@ -153,11 +153,35 @@ export const bandTop = (g: Geometry, i: number) => g.headH + i * g.bandH;
 // starts near the top, so the flag zone under it (see `flagTops`) has room for the Approval mark and its line, with 1 px
 // between the stamp's PR label and the zone.
 export const stampTop = (g: Geometry, s: Station) => bandTop(g, STATIONS.indexOf(s)) + (g.compact ? 4 : 20);
-// Where the Approval mark sits when the crate is not at Approval: near the top of its row.
-export const markTop = (g: Geometry, s: Station) => bandTop(g, STATIONS.indexOf(s)) + (g.compact ? 3 : 10);
-// Where a crate's top stands in its lane: low in its station's row, so its robots stand above it; in the bin when shipped.
-export const crateTop = (g: Geometry, station: Station | "shipped") =>
-  station === "shipped" ? bandTop(g, STATIONS.length) + (g.binH - g.crateH) / 2 : bandTop(g, STATIONS.indexOf(station)) + g.bandH - g.crateH - 6;
+// The top of a group of height `h` whose middle is the middle of station row `i`. A group taller than the row starts at the
+// row's top, so it never leaves the row upward.
+// `foot`: room kept free at the row's foot (the flag zone of the next station, see `flagTops`); the group centers above it.
+export const rowGroupTop = (g: Geometry, i: number, h: number, foot = 0) => bandTop(g, i) + Math.max(0, Math.round((g.bandH - foot - h) / 2));
+// The group a crate makes in its row: its robots (when it has any) stand directly above it.
+const crateGroupH = (g: Geometry, riders: boolean) => g.crateH + (riders ? g.riderH : 0);
+// Where the Approval mark sits when the crate is not at Approval: its middle is the middle of its row, or of the row above
+// the Merge flags (`foot`) when the crate is at Merge.
+export const markTop = (g: Geometry, s: Station, under = false, foot = 0) => rowGroupTop(g, STATIONS.indexOf(s), markBlock(g, under), foot);
+// The room the Merge flags (Rework text, Merging card) take at the foot of the row above Merge, from the row's foot.
+export function mergeFlagsH(o: { own: boolean; card: boolean; rework: boolean }): number {
+  const hs = o.own ? [...(o.rework ? [TEXT_H] : []), ...(o.card ? [CARD_H] : [])] : [];
+  return hs.length ? FLAG_GAP + hs.reduce((a, h) => a + h, 0) + FLAG_GAP * (hs.length - 1) : 0;
+}
+// Where a crate's top stands in its lane: the crate and its robots (`riders`) are one group, centered in the station's row;
+// in the bin when shipped.
+export const crateTop = (g: Geometry, station: Station | "shipped", riders = false) =>
+  station === "shipped"
+    ? bandTop(g, STATIONS.length) + (g.binH - g.crateH) / 2
+    : rowGroupTop(g, STATIONS.indexOf(station), crateGroupH(g, riders)) + (riders ? g.riderH : 0);
+// The room between a station crate's foot and the foot of its row.
+export const crateFloor = (g: Geometry, station: Station, riders = false) => bandTop(g, STATIONS.indexOf(station) + 1) - crateTop(g, station, riders) - g.crateH;
+
+// Whether the Merging pill shows: only for a crate at Merge with an active merge attempt. A crate that only waits at Merge
+// shows none.
+export const mergeRuns = (c: Pick<Crate, "merge" | "station">): boolean => !!c.merge && c.station === "merge";
+// Whether a crate that left the line wraps up and drops into the ship belt: only a crate that just shipped, and not on a
+// first frame, a backward scrub or reduced motion (`shipAnimates`), which place it at once.
+export const wrapsOnShip = (leaving: boolean, animates: boolean): boolean => leaving && animates;
 
 /* ---------- Marks and labels in a lane ---------- */
 
@@ -173,9 +197,10 @@ export const SKIP_H = 18;
 export const CHIP = 18;
 export const CHIP_IN = 3;
 export const chipText = (prefix: string, n: number) => (n > 9 ? "9+" : `${prefix}${n}`);
-// Where the crate's chips stand against its top: `+N` and `×N` on the right edge, the quota hourglass on the left edge at
-// the crate's middle, clear of the robots above.
-export const chipDy = (g: Geometry) => ({ more: -10, visits: g.crateH - 12, hourglass: Math.round((g.crateH - CHIP) / 2) });
+// Where the crate's chips stand against its top: `+N` on the right edge, `×N` on the right edge with its foot `CHIP_IN` px
+// below the crate (a crate with robots has only that room under it), the quota hourglass on the left edge at the crate's
+// middle, clear of the robots above.
+export const chipDy = (g: Geometry) => ({ more: -10, visits: g.crateH - CHIP + CHIP_IN, hourglass: Math.round((g.crateH - CHIP) / 2) });
 export const FLAG_GAP = 1;
 // The widest text each label can take (px), so the boxes of a lane hold the real text.
 export const LABEL_W = { stampPr: 32, visits: 16, skip: 36, hold: 48, card: 66, rework: 40 } as const;
@@ -192,7 +217,8 @@ function flagTops(g: Geometry, s: Station, hs: readonly number[]): number[] {
   return hs.map((h) => { const top = y; y += h + FLAG_GAP; return top; });
 }
 // `own`: the crate stands at that station.
-export const approvalTop = (g: Geometry, own: boolean, under: boolean) => (own ? flagTops(g, "approval", [markBlock(g, under)])[0] : markTop(g, "approval"));
+// `foot`: the Merge flags' room in this row (`mergeFlagsH`).
+export const approvalTop = (g: Geometry, own: boolean, under: boolean, foot = 0) => (own ? flagTops(g, "approval", [markBlock(g, under)])[0] : markTop(g, "approval", under, foot));
 export const holdTop = (g: Geometry) => flagTops(g, "approval", [HOLD_H])[0];
 export const skipTop = (g: Geometry, own: boolean) => (own ? flagTops(g, "review", [SKIP_H])[0] : stampTop(g, "review"));
 // The Merging card is for a crate at Merge. The Rework text stands under the Merge stamp's place, or over the card when the crate is at Merge.
@@ -224,7 +250,7 @@ export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
   }
   if (d.skip) out.push({ item: "skip", x: mid(LABEL_W.skip), y: skipTop(g, own("review")), w: LABEL_W.skip, h: SKIP_H });
   if (d.approval) {
-    const top = approvalTop(g, own("approval"), d.approval.under);
+    const top = approvalTop(g, own("approval"), d.approval.under, mergeFlagsH({ own: own("merge"), card: d.merging, rework: d.rework }));
     out.push({ item: "approval", x: mid(g.ring), y: top, w: g.ring, h: g.ring });
     if (d.approval.under) out.push({ item: "approval-under", x: 2, y: top + g.ring + g.ringGap, w: g.laneW - 4, h: g.under });
   }
@@ -233,7 +259,7 @@ export function laneBoxes(g: Geometry, d: LaneDraw): LaneBox[] {
   if (m.card !== null) out.push({ item: "merging", x: mid(LABEL_W.card), y: m.card, w: LABEL_W.card, h: CARD_H });
   if (m.rework !== null) out.push({ item: "rework", x: mid(LABEL_W.rework), y: m.rework, w: LABEL_W.rework, h: TEXT_H });
   if (d.station !== "shipped") {
-    const top = crateTop(g, d.station);
+    const top = crateTop(g, d.station, d.robots > 0);
     const left = (g.laneW - g.crateW) / 2;
     if (d.robots) { const w = d.robots * g.robot + 6; out.push({ item: "robots", x: mid(w), y: top - g.riderH, w, h: g.riderH }); }
     out.push({ item: "crate", x: left, y: top, w: g.crateW, h: g.crateH });

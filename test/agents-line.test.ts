@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateFloor, crateTop, markBlock, markTop, mergeFlagsH, mergeRuns, wrapsOnShip, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
 import { shipBrief } from "../client/task-brief.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
@@ -59,18 +59,46 @@ test("on a phone at least three lanes show in full and they share the width: no 
   assert.ok(lineGeometry(true, 430).laneW >= lineGeometry(true, 390).laneW || lineGeometry(true, 430).fit > lineGeometry(true, 390).fit);
 });
 
-test("a crate stands low in its station's row, so its robots stand above it in the same row; shipped, in the bin", () => {
+test("a station row's crate group (the crate and its robots) and its mark are centered in the row; shipped, in the bin", () => {
   const g = lineGeometry(true, 390);
-  assert.equal(crateTop(g, "plan"), 28 + 68 - 29 - 6);
-  assert.equal(crateTop(g, "review"), 164 + 68 - 29 - 6);
-  assert.equal(crateTop(g, "verify"), 232 + 68 - 29 - 6);
-  assert.equal(crateTop(g, "approval"), 300 + 68 - 29 - 6);
-  assert.equal(crateTop(g, "merge"), 368 + 68 - 29 - 6);
+  assert.equal(crateTop(g, "plan"), 28 + 20);
+  assert.equal(crateTop(g, "merge"), 368 + 20);
   assert.equal(crateTop(g, "shipped"), 436 + 10.5);
-  // The robots stand directly above the crate (rider height 12 + 1.18 * robot) and stay inside their row, on a phone and wide.
   for (const compact of [true, false]) {
     const w = lineGeometry(compact, 390);
-    STATIONS.forEach((s, i) => assert.ok(crateTop(w, s) - Math.round(12 + 1.18 * w.robot) >= bandTop(w, i), `${s} robots in the row, compact ${compact}`));
+    STATIONS.forEach((s, i) => {
+      const row = bandTop(w, i);
+      const mid = row + w.bandH / 2;
+      for (const riders of [false, true]) {
+        const top = crateTop(w, s, riders) - (riders ? w.riderH : 0);
+        const h = w.crateH + (riders ? w.riderH : 0);
+        assert.ok(Math.abs(top + h / 2 - mid) <= 1, `${s} crate group centered, riders ${riders}, compact ${compact}`);
+        assert.ok(top >= row && top + h <= row + w.bandH, `${s} crate group in the row, riders ${riders}, compact ${compact}`);
+        assert.equal(crateFloor(w, s, riders), row + w.bandH - crateTop(w, s, riders) - w.crateH);
+      }
+      // With the Merge flags at the row's foot, the mark centers in the room above them.
+      for (const flags of [{ own: false, card: false, rework: false }, { own: true, card: true, rework: false }, { own: true, card: false, rework: true }, { own: true, card: true, rework: true }]) {
+        for (const under of [false, true]) {
+          const foot = mergeFlagsH(flags);
+          const top = markTop(w, s, under, foot);
+          const h = markBlock(w, under);
+          assert.ok(Math.abs(top + h / 2 - (row + (w.bandH - foot) / 2)) <= 1, `${s} mark centered, under ${under}, foot ${foot}, compact ${compact}`);
+          assert.ok(top >= row && top + h <= row + w.bandH - foot, `${s} mark in the row, under ${under}, foot ${foot}, compact ${compact}`);
+        }
+      }
+    });
+  }
+});
+
+test("the Merging pill is for a crate with an active merge at Merge only; only a crate that just shipped wraps, and only when it animates", () => {
+  const merge = { pr: 7 } as unknown as Crate["merge"];
+  assert.equal(mergeRuns({ merge, station: "merge" }), true);
+  assert.equal(mergeRuns({ merge: undefined, station: "merge" }), false);
+  assert.equal(mergeRuns({ merge, station: "approval" }), false);
+  assert.equal(wrapsOnShip(true, true), true);
+  assert.equal(wrapsOnShip(false, true), false);
+  for (const o of [{ first: true, backward: false, reduceMotion: false }, { first: false, backward: true, reduceMotion: false }, { first: false, backward: false, reduceMotion: true }]) {
+    assert.equal(wrapsOnShip(true, shipAnimates(o)), false, JSON.stringify(o));
   }
 });
 
