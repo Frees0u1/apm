@@ -1,0 +1,76 @@
+// The pure parts of `npm run bench:tabs`: medians, the summary of the runs of one tab and the Markdown table.
+// No I/O here, so test/bench-tabs.test.mjs covers them.
+
+/** The median of a list of numbers; null for an empty list. */
+export function median(xs) {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = s.length >> 1;
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+/**
+ * One tab, one side, from its runs. A run is `{ cold, warm }`, each a map from read name to
+ * `{ ms } | { skipped } | { na } | { error }`. `names` are the reads that count for the tab (the shell's reads are not
+ * among them). The tab time of a run is its slowest read; the result is the median over the runs.
+ */
+export function summarize(runs, names) {
+  const phase = (key) => {
+    const perRun = runs.map((r) => names.flatMap((n) => (r[key]?.[n] && "ms" in r[key][n] ? [r[key][n].ms] : [])));
+    const tab = median(perRun.filter((x) => x.length).map((x) => Math.max(...x)));
+    const reads = names.flatMap((n) => {
+      const ms = runs.flatMap((r) => (r[key]?.[n] && "ms" in r[key][n] ? [r[key][n].ms] : []));
+      return ms.length ? [{ name: n, ms: median(ms) }] : [];
+    });
+    return { tab, reads };
+  };
+  const cold = phase("cold"), warm = phase("warm");
+  const slowest = cold.reads.reduce((a, b) => (b.ms > (a?.ms ?? -1) ? b : a), null);
+  const notes = (field) => [...new Map(names.flatMap((n) => runs.flatMap((r) => {
+    const x = r.cold?.[n];
+    return x && field in x ? [[n, x[field]]] : [];
+  }))).entries()].map(([name, why]) => ({ name, why }));
+  return { cold: cold.tab, warm: warm.tab, slowest, reads: cold.reads, skipped: notes("skipped"), na: notes("na"), errors: notes("error") };
+}
+
+const ms = (x) => (x === null || x === undefined ? "–" : `${Math.round(x)} ms`);
+const flag = (s) => (s.skipped.length || s.na.length || s.errors.length ? "*" : "");
+const cell = (s, key) => (s ? `${ms(s[key])}${flag(s)}` : "n/a");
+const delta = (a, b) => {
+  if (a === null || b === null || a === undefined || b === undefined) return "–";
+  const d = b - a;
+  return `${d > 0 ? "+" : ""}${Math.round(d)} ms (${a ? `${d > 0 ? "+" : ""}${Math.round((d / a) * 100)}%` : "–"})`;
+};
+const slow = (s) => (s?.slowest ? `${s.slowest.name} ${ms(s.slowest.ms)}` : "–");
+
+/**
+ * The Markdown table. `tree` and `base` map a tab name to its summary (`base` is null without --ref). Without `base`
+ * the table has one column pair; with it, before (the ref), after (the tree) and the change.
+ */
+export function renderTable(tabs, tree, base) {
+  const rows = tabs.map((t) => {
+    const a = tree[t], b = base?.[t];
+    return base
+      ? `| ${t} | ${cell(b, "cold")} | ${cell(a, "cold")} | ${delta(b?.cold, a?.cold)} | ${cell(b, "warm")} | ${cell(a, "warm")} | ${delta(b?.warm, a?.warm)} | ${slow(a)} |`
+      : `| ${t} | ${cell(a, "cold")} | ${cell(a, "warm")} | ${slow(a)} |`;
+  });
+  const head = base
+    ? ["| Tab | Cold before | Cold after | Cold change | Warm before | Warm after | Warm change | Slowest read (after, cold) |", "|---|---:|---:|---:|---:|---:|---:|---|"]
+    : ["| Tab | Cold | Warm | Slowest read (cold) |", "|---|---:|---:|---|"];
+  return [...head, ...rows].join("\n");
+}
+
+/** The lines under the table: each skipped, n/a or failed read, so a `*` in the table has its reason. */
+export function renderNotes(tabs, sides) {
+  const out = [];
+  for (const [label, side] of sides) {
+    for (const t of tabs) {
+      const s = side?.[t];
+      if (!s) continue;
+      for (const x of s.skipped) out.push(`- ${label} ${t} › ${x.name}: skipped (${x.why})`);
+      for (const x of s.na) out.push(`- ${label} ${t} › ${x.name}: n/a (${x.why})`);
+      for (const x of s.errors) out.push(`- ${label} ${t} › ${x.name}: failed (${x.why})`);
+    }
+  }
+  return out.join("\n");
+}

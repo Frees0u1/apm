@@ -1,0 +1,137 @@
+// npm run bench:tabs [-- --runs N] [-- --ref <git ref>] [-- --repo <owner/name>] [-- --tabs <a,b>] [-- --out <dir>]
+// Times the reads that each board tab starts on open (reads.mjs), through the board server's own read path
+// (harness.ts), against a real checkout and its engine state. Each tab runs N times (default 5): every run is a new
+// process (cold) that then opens the tab a second time (warm). With --ref the same reads also run on that commit in a
+// temporary worktree, and the table shows before (ref) and after (tree). Writes <out>/tabs.json and <out>/tabs.md
+// (default .apm/tmp/bench-tabs). See docs/development.md "Tab open benchmark".
+import { execFile, execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { ignore } from "../../shared/ignore.mjs";
+import { renderNotes, renderTable, summarize } from "./format.mjs";
+import { readsOfTab, TAB_NAMES } from "./reads.mjs";
+import { remoteRepo } from "../../server/logic.ts";
+import { primaryOf, readRepoRegistry } from "../../server/stats.ts";
+
+const exec = promisify(execFile);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const USAGE = "usage: npm run bench:tabs [-- --runs N] [-- --ref <git ref>] [-- --repo <owner/name>] [-- --tabs <a,b>] [-- --out <dir>]";
+
+const args = { runs: 5 };
+const argv = process.argv.slice(2);
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i], v = argv[i + 1];
+  if (a === "--runs" && /^[1-9]\d*$/.test(v ?? "")) { args.runs = Number(v); i++; }
+  else if (a === "--ref" && v) { args.ref = v; i++; }
+  else if (a === "--repo" && /^[\w.-]+\/[\w.-]+$/.test(v ?? "")) { args.repo = v; i++; }
+  else if (a === "--tabs" && v) { args.tabs = v.split(",").map((s) => s.trim()).filter(Boolean); i++; }
+  else if (a === "--out" && v) { args.out = v; i++; }
+  else { console.error(`unknown or incomplete argument ${a}\n${USAGE}`); process.exit(2); }
+}
+const tabs = args.tabs ?? TAB_NAMES;
+const unknown = tabs.filter((t) => !TAB_NAMES.includes(t));
+if (unknown.length) { console.error(`unknown tab ${unknown.join(", ")}; the tabs are ${TAB_NAMES.join(", ")}\n${USAGE}`); process.exit(2); }
+
+const git = (cwd, ...a) => execFileSync("git", a, { cwd, encoding: "utf8" }).trim();
+
+// The repository and its checkout: --repo through the machine's repository registry, else this tree's origin.
+async function resolveTarget() {
+  if (args.repo) {
+    const listed = (await readRepoRegistry())[args.repo.toLowerCase()];
+    const checkout = listed ? await primaryOf(listed) : null;
+    if (!checkout) throw new Error(`no checkout of ${args.repo} in the repository registry (apm-flow repos)`);
+    return { repo: args.repo, checkout };
+  }
+  const repo = remoteRepo(git(root, "remote", "get-url", "origin"));
+  if (!repo) throw new Error("origin of this checkout is not a GitHub repository; pass --repo <owner/name>");
+  return { repo, checkout: (await primaryOf(root)) ?? root };
+}
+
+const versionOf = (dir) => {
+  try { return JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version ?? null; } catch { return null; }
+};
+
+// One side: every tab, `runs` times, each run a new process.
+async function measure(label, sideRoot, target) {
+  const cli = path.join(sideRoot, "bin/apm-flow.mjs");
+  const out = {};
+  for (const tab of tabs) {
+    const runs = [];
+    let fatal = null;
+    for (let i = 0; i < args.runs && !fatal; i++) {
+      process.stderr.write(`${label} ${tab} run ${i + 1}/${args.runs}\n`);
+      const payload = JSON.stringify({ root: sideRoot, cli, repo: target.repo, checkout: target.checkout, tab });
+      try {
+        const { stdout } = await exec(process.execPath, ["--experimental-strip-types", "--no-warnings", path.join(root, "scripts/bench-tabs/child.ts"), payload], { cwd: root, timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 });
+        const line = stdout.trim().split("\n").at(-1);
+        const parsed = JSON.parse(line);
+        if (parsed.fatal) fatal = parsed.fatal;
+        else runs.push(parsed);
+      } catch (e) {
+        fatal = { na: false, message: String(e.stderr || e.message).trim().split("\n").at(-1) };
+      }
+    }
+    const names = readsOfTab(tab).map((r) => r.name);
+    if (fatal) {
+      const why = fatal.message;
+      out[tab] = { cold: null, warm: null, slowest: null, reads: [], skipped: [], na: fatal.na ? names.map((name) => ({ name, why })) : [], errors: fatal.na ? [] : names.map((name) => ({ name, why })) };
+    } else out[tab] = summarize(runs, names);
+  }
+  return out;
+}
+
+const target = await resolveTarget();
+const out = path.resolve(root, args.out ?? ".apm/tmp/bench-tabs");
+fs.mkdirSync(out, { recursive: true });
+
+let tree, base = null, refSha = null, refDir = null;
+try {
+  tree = await measure("tree", root, target);
+  if (args.ref) {
+    refSha = git(root, "rev-parse", "--verify", `${args.ref}^{commit}`);
+    fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
+    refDir = fs.mkdtempSync(path.join(root, ".apm/tmp/bench-ref-"));
+    execFileSync("git", ["worktree", "add", "--detach", "--force", refDir, refSha], { cwd: root, stdio: "ignore" });
+    fs.symlinkSync(path.join(root, "node_modules"), path.join(refDir, "node_modules"));
+    base = await measure("ref", refDir, target);
+  }
+} finally {
+  if (refDir) {
+    try { execFileSync("git", ["worktree", "remove", "--force", refDir], { cwd: root, stdio: "ignore" }); } catch (e) { ignore("the folder is removed below and the worktree record is pruned", e); }
+    fs.rmSync(refDir, { recursive: true, force: true });
+    try { execFileSync("git", ["worktree", "prune"], { cwd: root, stdio: "ignore" }); } catch (e) { ignore("a record that stays is pruned by the next git gc", e); }
+  }
+}
+
+// The worktree is gone by now: read the ref's package.json from git.
+function refVersion() {
+  try { return JSON.parse(git(root, "show", `${refSha}:package.json`)).version ?? null; } catch { return null; }
+}
+const meta = {
+  repo: target.repo,
+  runs: args.runs,
+  machine: `${os.cpus()[0]?.model ?? "unknown cpu"} x${os.cpus().length}, ${os.platform()} ${os.arch()}, ${Math.round(os.totalmem() / 2 ** 30)} GiB`,
+  node: process.version,
+  tree: { commit: git(root, "rev-parse", "HEAD"), cli: "bin/apm-flow.mjs", version: versionOf(root) },
+  ref: args.ref ? { ref: args.ref, commit: refSha, cli: "bin/apm-flow.mjs", version: refVersion() } : null,
+};
+
+const table = renderTable(tabs, tree, base);
+const notes = renderNotes(tabs, [["tree", tree], ...(base ? [["ref", base]] : [])]);
+const md = [
+  `Tab open time, median of ${args.runs} runs (cold: new process; warm: second open in the same process). "–" means no read of the tab finished; * marks a tab with a skipped, n/a or failed read.`,
+  `Repository ${meta.repo}; machine ${meta.machine}; Node ${meta.node}; tree ${meta.tree.commit.slice(0, 8)} (apm-flow ${meta.tree.version ?? "unknown"})${meta.ref ? `; ref ${meta.ref.commit.slice(0, 8)} (apm-flow ${meta.ref.version ?? "unknown"})` : ""}.`,
+  "",
+  table,
+  ...(notes ? ["", notes] : []),
+  "",
+].join("\n");
+fs.writeFileSync(path.join(out, "tabs.md"), md);
+fs.writeFileSync(path.join(out, "tabs.json"), `${JSON.stringify({ meta, tree, base }, null, 2)}\n`);
+console.log(md);
+console.log(`tabs.md, tabs.json -> ${path.relative(root, out) || out}`);
+const failed = [tree, base].some((side) => side && Object.values(side).some((s) => s.errors.length));
+process.exit(failed ? 1 : 0);
