@@ -24,7 +24,7 @@ Unquoted shell keywords at the start of a command part (`while`, `until`, `if`, 
 | `paseo-plugin` | manage Paseo plugins |
 | `admin` | change this machine's APM setup: profiles, grants, skills, schedules, identity |
 
-An agent GitHub write must use the `gh` identity wrapper so the publication privacy check runs. A write that invokes a path to a different `gh` executable is denied before grants. Read-only GitHub calls may still name an executable path. This does not make arbitrary network or encoded content safe.
+An agent GitHub write must use the `gh` identity wrapper so the publication privacy check runs. The check finds the subcommand after any flags. It checks every `gh issue` and `gh pr` action except `view`, `list`, `diff`, `checks` and `status`. It also checks `pr merge`, `repo edit`, `label create|edit` and `release edit`. Outside `gh api`, `-F`, `--body-file` and `--notes-file` name files that the check reads. The check refuses `gh gist` writes. A write that invokes a path to a different `gh` executable is denied before grants. Read-only GitHub calls may still name an executable path. This does not make arbitrary network or encoded content safe.
 
 The kit's policies, and the roles that use them:
 

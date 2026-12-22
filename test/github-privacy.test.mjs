@@ -45,6 +45,35 @@ test("checks issue comments, API fields and input files before a write", () => {
   assert.doesNotThrow(() => checkGhWrite(["pr", "view", "10", "--json", "body"]));
   assert.doesNotThrow(() => checkGhWrite(["pr", "comment", "10", "--body", "See test/example.mjs"]));
 });
+test("checks -F body files, flags before the action, default actions and more publish commands", () => {
+  const privatePath = "/Users/example/project/file";
+  const readFile = () => Buffer.from(privatePath);
+  // AC-1: -F is a body file outside gh api
+  assert.throws(() => checkGhWrite(["issue", "comment", "1", "-F", "notes.md"], { readFile }), /home path/);
+  assert.throws(() => checkGhWrite(["pr", "comment", "1", "-Fnotes.md"], { readFile }), /home path/);
+  assert.throws(() => checkGhWrite(["pr", "comment", "1", "--body-file=notes.md"], { readFile }), /home path/);
+  // AC-2: flags before the action
+  assert.throws(() => checkGhWrite(["pr", "-R", "o/r", "comment", "5", "--body", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["issue", "--repo", "o/r", "comment", "5", "--body", privatePath]), /home path/);
+  // AC-3: only read actions skip the check; unknown actions are checked
+  assert.throws(() => checkGhWrite(["pr", "frobnicate", "5", "--body", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["pr", "--body", privatePath]), /home path/);
+  for (const a of ["view", "list", "diff", "checks", "status"]) assert.doesNotThrow(() => checkGhWrite(["pr", a, "5", "--json", privatePath]));
+  // AC-4: gist refused, more write commands checked
+  assert.throws(() => checkGhWrite(["gist", "create", "f.txt"]), /gist/);
+  assert.throws(() => checkGhWrite(["gist", "edit", "abc"]), /gist/);
+  assert.throws(() => checkGhWrite(["pr", "merge", "5", "--subject", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["pr", "merge", "5", "-F", "m.md"], { readFile }), /home path/);
+  assert.throws(() => checkGhWrite(["repo", "edit", "--description", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["label", "create", "x", "--description", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["label", "edit", "x", "--name", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["release", "edit", "v1", "--notes", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["release", "edit", "v1", "--notes-file", "n.md"], { readFile }), /home path/);
+  // AC-5: gh api keeps -F as a field
+  assert.doesNotThrow(() => checkGhWrite(["api", "repos/o/r/issues/1", "-X", "PATCH", "-F", "number=5"], { readFile }));
+  assert.doesNotThrow(() => checkGhWrite(["repo", "view", "o/r"]));
+  assert.doesNotThrow(() => checkGhWrite(["label", "list"]));
+});
 test("does not echo sensitive GitHub diagnostics", () => {
   const secret = "/Users/example/private/file";
   const error = formatGhError(["api", "repos/o/r"], { status: 1, stderr: secret });
