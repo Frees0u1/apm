@@ -198,9 +198,10 @@ function BoardSettings({ data, onRetry, pad, onLive, showGitHub, onShownGitHub }
         <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
           {data.error ? <Banner text={data.error} onRetry={onRetry} /> : null}
           <SettingGroup title="Repositories">
-            <SettingRow label="Repositories" error={errors.repos}>
+            <View style={{ paddingHorizontal: space[4], paddingVertical: space[3], gap: space[1], alignItems: "flex-start" }}>
               <RepoField value={repos} invalid={!!errors.repos} onChange={setRepos} />
-            </SettingRow>
+              {errors.repos ? <InlineError text={errors.repos} /> : null}
+            </View>
           </SettingGroup>
           <SettingGroup title="Sidebar">
             <SettingRow label="Rich sidebar" inline>
@@ -209,8 +210,6 @@ function BoardSettings({ data, onRetry, pad, onLive, showGitHub, onShownGitHub }
           </SettingGroup>
           <SettingGroup title="Live updates">
             <LiveUpdatesRow webhook={data.settings.webhook} onOpen={onLive} />
-          </SettingGroup>
-          <SettingGroup title="Notifications">
             <SettingRow label="Notifications" inline note={data.settings.webhook.enabled ? null : <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>Needs live updates</Text>}>
               <Switch label="Notifications" value={notify} onValueChange={setNotify} />
             </SettingRow>
@@ -229,7 +228,7 @@ function BoardSettings({ data, onRetry, pad, onLive, showGitHub, onShownGitHub }
         <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <View style={{ flex: 1, minWidth: 0 }}>{errors.other ? <InlineError text={errors.other} /> : null}</View>
           <Btn kind="quiet" label="Discard" a11y="Discard the changes" disabled={!dirty || mut.isPending} onPress={discard} />
-          <Btn kind="accent" label={mut.isPending ? "Saving" : saved ? "Saved" : "Save"} icon={mut.isPending ? undefined : saved ? "Check" : undefined} a11y="Save settings" disabled={!dirty || mut.isPending} onPress={submit} />
+          <Btn kind="accent" label={mut.isPending ? "Saving…" : saved ? "Saved" : "Save"} icon={mut.isPending ? undefined : saved ? "Check" : undefined} a11y="Save settings" disabled={!dirty || mut.isPending} onPress={submit} />
         </View>
       </View>
     </View>
@@ -372,7 +371,7 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
           ) : null} />
       ))}
       {hits.length > shown.length ? (
-        <Text style={{ padding: space[4], fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{hits.length - shown.length} more. Type to narrow the list.</Text>
+        <Text style={{ padding: space[4], fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{hits.length - shown.length} more</Text>
       ) : null}
     </Sheet>
   );

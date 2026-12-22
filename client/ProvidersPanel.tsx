@@ -79,7 +79,7 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
             );
           })}
         </View>
-      ) : <Text style={{ ...type.body, color: c.foregroundMuted }}>No providers to show.</Text>}
+      ) : <Text style={{ ...type.body, color: c.foregroundMuted }}>No providers to show</Text>}
     </View>
   );
 }
