@@ -41,14 +41,65 @@ test("listing names why the pinned provider cannot take work and changes no stat
   assert.equal(JSON.stringify([bindingOf(dir), runs.readRun(dir, run)]), before, "listing changed nothing");
 });
 
-test("a provider paused but still in the profile is listed as paused", async (t) => {
+const pause = (engine, provider) => engine.store.addRuntime({ kind: "pause", provider, reason: "maintenance", by: "alice", until: new Date(engine.now() + 3600_000).toISOString() });
+
+test("a provider paused but still in the profile is listed as paused, by its base provider or by the full target", async (t) => {
   const { engine } = await suspendedOnAgy(t, { quota: false });
   assert.deepEqual(pinnedHandoffs(engine, { from: "agy" }), [], "nothing is stuck while agy can take work");
-  const store = attachStore(t, engine);
-  store.addRuntime({ kind: "pause", provider: "agy", reason: "maintenance", by: "alice", until: new Date(engine.now() + 3600_000).toISOString() });
+  attachStore(t, engine);
+  pause(engine, "agy");
+  assert.equal(pinnedHandoffs(engine, { from: "agy" }).length, 0, "a running turn is left alone even when its provider is paused");
+  const other = await suspendedOnAgy(t);
+  attachStore(t, other.engine);
+  pause(other.engine, "agy");
+  assert.ok(pinnedHandoffs(other.engine, { from: "agy" })[0].reasons.some((r) => /^paused: maintenance/.test(r)), "a pause on the base provider");
+  const third = await suspendedOnAgy(t);
+  attachStore(t, third.engine);
+  pause(third.engine, "agy:gemini");
+  assert.ok(pinnedHandoffs(third.engine, { issue: 12 })[0].reasons.some((r) => /^paused: maintenance/.test(r)), "a pause on the full target, as admission reads it");
+});
+
+test("a running turn, or a binding with nothing queued, is not listed and --issue says why", async (t) => {
+  const { engine } = await suspendedOnAgy(t, { quota: false });
+  profile(engine, ["claude"]);
+  assert.deepEqual(pinnedHandoffs(engine, { from: "agy" }), [], "its turn is running on the old provider");
+  assert.throws(() => pinnedHandoffs(engine, { issue: 12 }), { code: "NOT_STUCK", message: /a turn is running/ });
+});
+
+test("a recovery probe alone is no reason, and a run whose resume may have been delivered is not moved", async (t) => {
+  const { dir, engine, advance, run } = await suspendedOnAgy(t);
+  runs.updateRun(dir, run, (r) => ({ suspension: { ...r.suspension, intent: { id: "msg-1", at: new Date(engine.now()).toISOString() } } }), engine.now());
+  assert.equal(pinnedHandoffs(engine, { from: "agy" })[0].delivering, true);
+  advance(6 * 3600_000);
+  assert.deepEqual(pinnedHandoffs(engine, { from: "agy" }), [], "the quota is back; the probe wait is no reason");
+  profile(engine, ["claude"]);
   const [row] = pinnedHandoffs(engine, { from: "agy" });
-  assert.equal(row.reasons.length, 1);
-  assert.match(row.reasons[0], /^paused: maintenance/);
+  assert.deepEqual(row.reasons, ["not in the active profile"]);
+  const [res] = handOffIssues(engine, { from: "agy", by: "alice" });
+  assert.match(res.error, /may have been delivered/);
+  assert.equal(runs.readRun(dir, run).state, "suspended");
+  assert.equal(bindingOf(dir).provider, "agy:gemini");
+});
+
+test("unreadable runtime entries or a dispatch-wide pause hold the hand-off", async (t) => {
+  const { dir, engine } = await suspendedOnAgy(t);
+  profile(engine, ["claude"]);
+  const store = attachStore(t, engine);
+  store.addRuntime({ kind: "pause", reason: "maintenance", by: "alice", until: new Date(engine.now() + 3600_000).toISOString() });
+  assert.throws(() => pinnedHandoffs(engine, { from: "agy" }), { code: "PAUSED" });
+  engine.store = Object.assign(Object.create(store), { runtime: () => { throw new Error("corrupt"); } });
+  assert.throws(() => handOffIssues(engine, { from: "agy", by: "alice" }), { code: "PAUSED", message: /unreadable/ });
+  assert.equal(bindingOf(dir).provider, "agy:gemini");
+});
+
+test("the default target skips a paused provider", async (t) => {
+  const { dir, engine } = await suspendedOnAgy(t);
+  profile(engine, ["claude"]);
+  attachStore(t, engine);
+  pause(engine, "claude");
+  const [res] = handOffIssues(engine, { from: "agy", by: "alice" });
+  assert.match(res.error, /no other provider of the active profile has quota and no pause.*claude \(paused: maintenance/);
+  assert.equal(bindingOf(dir).provider, "agy:gemini");
 });
 
 test("a suspended implementer run is cancelled and its turn returns to the inbox when the issue is handed off", async (t) => {
@@ -110,6 +161,16 @@ test("the CLI lists without --yes, moves with it, and takes exactly one of <run>
   assert.match(runHandoffCli({ ...base, from: "agy", yes: true }), /^#12: agy:gemini -> claude$/);
   assert.equal(bindingOf(dir).provider, "claude");
   assert.equal(runHandoffCli({ ...base, from: "agy" }), "no issue pinned to agy is stuck");
+});
+
+test("the preview of a --to nobody can take fails like --yes does", async (t) => {
+  const { dir, engine } = await suspendedOnAgy(t);
+  profile(engine, ["claude"]);
+  const fail = (m) => { throw new Error(m); };
+  const args = { issue: null, from: "agy", to: "codex", yes: false, json: false, runId: undefined, engine, by: "alice", fail };
+  assert.throws(() => runHandoffCli(args), /codex is not a provider of the active profile/);
+  assert.throws(() => runHandoffCli({ ...args, yes: true }), /codex is not a provider of the active profile/);
+  assert.equal(bindingOf(dir).provider, "agy:gemini");
 });
 
 test("a target outside the profile is refused before any move", async (t) => {

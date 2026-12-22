@@ -5,7 +5,7 @@ import { repoSlug } from "../state.mjs";
 import { failures, runDoctor, skillsDrift } from "../doctor.mjs";
 import { engineVersionCheck } from "../preflight.mjs";
 import { VERSION } from "../skills.mjs";
-import { handOffIssues, handoffTargets, pinnedHandoffs } from "./control.mjs";
+import { handOffIssues, pickHandoffTarget, pinnedHandoffs } from "./control.mjs";
 import { allDecisions, decisionTarget, describeDecision, openDecisions } from "./decisions.mjs";
 import { ACTIVE_STATES } from "./runs.mjs";
 
@@ -285,14 +285,20 @@ export function runHandoffCli({ issue, from, to, yes, json, runId, engine, by, f
       if (res.some((r) => r.error)) process.exitCode = 1;
       if (json) return JSON.stringify(res);
       if (!res.length) return none;
-      return res.map((r) => r.error ? `#${r.issue}: not moved (${r.error})` : `#${r.issue}: ${r.from} -> ${r.to}${r.available ? "" : " (it has no quota yet either; the work waits there)"}`).join("\n");
+      return res.map((r) => r.error ? `#${r.issue}: not moved (${r.error})` : `#${r.issue}: ${r.from} -> ${r.to}${r.available ? "" : " (it cannot take work yet either; the work waits there)"}`).join("\n");
     }
-    const rows = pinnedHandoffs(engine, { issue: n, from }).map((r) => ({ ...r, target: handoffTargets(engine, { provider: r.provider, role: "implementer" }).find((x) => (to ? x.target === to : x.available))?.target ?? null }));
-    if (json) return JSON.stringify(rows);
-    if (!rows.length) return none;
-    return [...rows.map((r) => `#${r.issue} on ${r.provider}: ${r.reasons.join("; ")}. Waiting: ${r.runs.length} suspended run(s), ${r.inbox} queued event(s)${r.stall ? `, stalled (${r.stall})` : ""}. Would move to ${r.target ?? "nothing (no target with quota)"}`), "Nothing changed. Add --yes to re-pin."].join("\n");
+    const rows = pinnedHandoffs(engine, { issue: n, from });
+    // The same refusal as --yes: a --to nobody can take fails here too, with the same message.
+    if (to && rows.length) pickHandoffTarget(engine, rows[0], to);
+    const target = (r) => {
+      try { return pickHandoffTarget(engine, r, to).target; } catch (e) { if (e.code === "NO_TARGET") return null; throw e; }
+    };
+    const shown = rows.map((r) => ({ ...r, target: target(r) }));
+    if (json) return JSON.stringify(shown);
+    if (!shown.length) return none;
+    return [...shown.map((r) => `#${r.issue} on ${r.provider}: ${r.reasons.join("; ")}. Waiting: ${r.runs.length} suspended run(s), ${r.inbox} queued event(s)${r.stall ? `, stalled (${r.stall})` : ""}. ${r.delivering ? "Not movable now: a resume message of its suspended run may have been delivered." : `Would move to ${r.target ?? "nothing (no other provider has quota and no pause)"}`}`), "Nothing changed. Add --yes to re-pin."].join("\n");
   } catch (e) {
-    if (["NO_BINDING", "NOT_STUCK", "NO_TARGET"].includes(e.code)) fail(e.message);
+    if (["NO_BINDING", "NOT_STUCK", "NO_TARGET", "PAUSED"].includes(e.code)) fail(e.message);
     throw e;
   }
 }

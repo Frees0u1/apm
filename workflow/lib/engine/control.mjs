@@ -221,34 +221,67 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
   return { run, to: pick.target, available: pick.available };
 }
 
-// The implementer bindings whose pinned provider cannot take work, each with why and what waits: the profile dropped
-// the provider, a pause names it, or its quota is out. `issue` keeps one issue (an error when it has no binding or its
-// provider can take work); `from` keeps the bindings pinned to a provider (the exact target, or its base provider).
-// Split bindings get no more turns and are skipped. [{ issue, provider, pr, reasons, runs, inbox, stall }]
+// The pauses that apply to a target, its own and its base provider's, as admission reads them (admit.mjs pausesOf).
+const pausesOn = (gates, target) => [...new Set([target, parseTarget(target ?? "").provider])].map((k) => gates.paused.providers[k]).filter(Boolean).join("; ");
+
+// A dispatch-wide pause (or unreadable runtime entries, which set one and hide drain entries) holds a hand-off, as it
+// holds the give-way of a suspended run.
+const handoffGates = (engine) => {
+  const gates = runtimeGates(engine.store ?? null);
+  if (gates.paused.all) throw Object.assign(new Error(`dispatch is paused (${gates.paused.all}); hand-offs wait until the pause ends`), { code: "PAUSED" });
+  return gates;
+};
+
+// The implementer bindings that wait on a provider that cannot take work, each with why and what waits. The provider
+// cannot take work when the profile dropped it, a pause names it (its own or its base provider's), or its quota is out
+// (a recovery probe alone is no reason). Something must wait: a suspended implementer run, queued events or a pin stall;
+// a binding with a running turn, or only waiting for a review or a subscription, is left alone. `issue` keeps one issue
+// (an error when it has no binding or nothing is stuck); `from` keeps the bindings pinned to a provider (the exact
+// target, or its base provider). Split bindings are skipped.
+// [{ issue, provider, pr, reasons, runs, inbox, stall, delivering }]; `delivering`: a resume message of a suspended run
+// may have been delivered, so the run never gives way.
 export function pinnedHandoffs(engine, { issue = null, from = null }, now = engine.now()) {
   const st = engineState(engine);
-  const gates = runtimeGates(engine.store ?? null);
+  const gates = handoffGates(engine);
   const status = recoveryProviderStatus(engine, now);
   const suspended = listRuns(st, { state: "suspended" }).filter((r) => r.role === "implementer");
   const rows = [];
+  const refuse = (message, code = "NOT_STUCK") => { throw Object.assign(new Error(message), { code }); };
   for (const b of listBindings(st)) {
     if (b.split) continue;
     if (issue ? b.issue !== issue : b.provider !== from && parseTarget(b.provider ?? "").provider !== from) continue;
     const reasons = [];
     if (providerDropped(engine.config, { draining: gates.draining }, b.provider)) reasons.push("not in the active profile");
-    const paused = gates.paused.providers[parseTarget(b.provider ?? "").provider];
+    const paused = pausesOn(gates, b.provider);
     if (paused) reasons.push(`paused: ${paused}`);
     const q = status(b.provider, { startWork: false });
-    if (q && !q.available) reasons.push(`out of quota: ${q.detail ?? "no quota"}`);
-    rows.push({ issue: b.issue, provider: b.provider ?? null, pr: b.pr ?? null, reasons, runs: suspended.filter((r) => r.ref?.issue === b.issue).map((r) => r.run), inbox: b.inbox?.length ?? 0, stall: b.stall?.reason ?? null });
+    if (q && !q.available && q.detail !== "waiting for the quota recovery probe") reasons.push(`out of quota: ${q.detail ?? "no quota"}`);
+    const mine = suspended.filter((r) => r.ref?.issue === b.issue);
+    const turn = b.turn?.run ? readRun(st, b.turn.run) : null;
+    const row = { issue: b.issue, provider: b.provider ?? null, pr: b.pr ?? null, reasons, runs: mine.map((r) => r.run), inbox: b.inbox?.length ?? 0, stall: b.stall?.reason ?? null, delivering: mine.some((r) => r.suspension?.intent) };
+    const running = turn && ACTIVE_STATES.includes(turn.state);
+    if (issue && !reasons.length) refuse(`#${issue} is pinned to ${row.provider}, which can take work; nothing to hand off`);
+    if (issue && (running || !(row.runs.length || row.inbox || row.stall))) refuse(`#${issue} is pinned to ${row.provider} (${reasons.join("; ")}), but nothing waits on it: ${running ? "a turn is running" : "no turn or event is queued"}`);
+    if (reasons.length && !running && (row.runs.length || row.inbox || row.stall)) rows.push(row);
   }
-  if (issue) {
-    const [row] = rows;
-    if (!row) throw Object.assign(new Error(`#${issue} has no implementer binding`), { code: "NO_BINDING" });
-    if (!row.reasons.length) throw Object.assign(new Error(`#${issue} is pinned to ${row.provider}, which can take work; nothing to hand off`), { code: "NOT_STUCK" });
-    return rows;
+  if (issue && !rows.length) refuse(`#${issue} has no implementer binding`, "NO_BINDING");
+  return rows;
+}
+
+// The target for a stuck issue: `to`, or the first other provider of the profile with quota that no pause names. A
+// target nobody can take throws NO_TARGET.
+export function pickHandoffTarget(engine, row, to = null, now = engine.now()) {
+  const gates = runtimeGates(engine.store ?? null);
+  const targets = handoffTargets(engine, { provider: row.provider, role: "implementer" }, now).map((t) => {
+    const paused = pausesOn(gates, t.target);
+    return paused ? { ...t, available: false, detail: `paused: ${paused}` } : t;
+  });
+  const pick = to ? targets.find((t) => t.target === to) : targets.find((t) => t.available);
+  if (!pick) {
+    const list = targets.map((t) => `${t.target}${t.available ? "" : ` (${t.detail})`}`).join(", ");
+    throw Object.assign(new Error(to ? `${to} is not a provider of the active profile other than ${row.provider}${list ? `: ${list}` : ""}` : `no other provider of the active profile has quota and no pause${list ? `: ${list}` : ""}`), { code: "NO_TARGET" });
   }
-  return rows.filter((r) => r.reasons.length);
+  return pick;
 }
 
 // Re-pins the issues pinnedHandoffs lists to `to` (default: the first other provider with quota), each through
@@ -258,20 +291,13 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
   const now = engine.now();
   const rows = pinnedHandoffs(engine, { issue, from }, now);
   const st = engineState(engine);
-  const pickFor = (row) => {
-    const targets = handoffTargets(engine, { provider: row.provider, role: "implementer" }, now);
-    const pick = to ? targets.find((t) => t.target === to) : targets.find((t) => t.available);
-    if (!pick) {
-      const list = targets.map((t) => `${t.target}${t.available ? "" : ` (${t.detail})`}`).join(", ");
-      throw Object.assign(new Error(to ? `${to} is not a provider of the active profile other than ${row.provider}${list ? `: ${list}` : ""}` : `no other provider of the active profile has quota${list ? `: ${list}` : ""}`), { code: "NO_TARGET" });
-    }
-    return pick;
-  };
   // A target nobody can take is refused once, before any move.
-  if (to && rows.length) pickFor(rows[0]);
+  if (to && rows.length) pickHandoffTarget(engine, rows[0], to, now);
   return rows.map((row) => {
     try {
-      const pick = pickFor(row);
+      // The resume message of a suspended run may have been delivered: it never gives way (Quota, spec/engine.md).
+      if (row.delivering) throw new Error("a resume message of its suspended run may have been delivered; try again once the backend confirms it");
+      const pick = pickHandoffTarget(engine, row, to, now);
       moveImplementer({ ...engine, state: st }, row.issue, pick.target, { by, why: `handed off by ${by}`, pr: row.pr }, now);
       st.events.append({ kind: "implementer.handoff", issue: row.issue, by, from: row.provider, to: pick.target }, now);
       return { issue: row.issue, from: row.provider, to: pick.target, available: pick.available };
