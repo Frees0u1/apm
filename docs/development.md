@@ -122,6 +122,10 @@ To clean up, delete `.apm/eva/history/`, or delete the two files of one source (
 
 If the two SHAs differ, or the file is missing, the detector reports the functions as `unknown` and proposes no gap. [Coverage gaps](../workflow/spec/report.md#coverage-gaps) gives the thresholds, the target roots, the exclusions and the evidence IDs. `test/eva-coverage-gaps.test.mjs` tests the module.
 
+### Review outcome samples
+
+`scripts/eva/review-outcomes.mjs` turns the reviewer and verifier runs of a delivery snapshot into samples. It exports `extractReviewOutcomes`, `reviewOutcomesCollector` and `commitReviewOutcomes`. It is a library and has no command. It reads only the snapshot, so no finding text or path reaches a sample. Each sample keeps the issue, the revision, the role, the outcome class and the evidence IDs. It tells reviewer findings, verifier failures and missing reports apart, and counts runs that it cannot classify. [Review outcome samples](../workflow/spec/report.md#review-outcome-samples) gives the classes, the dedupe rule and the counts. `test/eva-review-outcomes.test.mjs` tests the module.
+
 ### CI recovery
 
 `scripts/eva/ci-recovery.mjs` traces local CI failures through rework and recovery from an Eva snapshot. It exports `traceCiRecovery`, `ciRecoveryCollector`, `COLLECTOR_ID` and `CI_RECOVERY_VERSION`. It is a library and has no command. It makes no network call, imports no engine code and writes no file.
