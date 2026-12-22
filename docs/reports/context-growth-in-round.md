@@ -48,9 +48,9 @@ Value of keeping tokens out of one first round, at $0.006 to $0.008 per 1,000 to
 
 | Tokens kept out | USD per issue | Share of $2.35 |
 |---|---|---|
-| 10k | $0.06 to $0.08 | 2.6% to 3.5% |
+| 10k | $0.06 to $0.08 | 2.6% to 3.4% |
 | 30k | $0.18 to $0.25 | 7.7% to 10.6% |
-| 60k | $0.37 to $0.50 | 15.7% to 21.3% |
+| 60k | $0.36 to $0.50 | 15.3% to 21.3% |
 
 ## 4. Candidate sources of noise (not measured)
 
@@ -74,7 +74,7 @@ Two results follow:
 - A quiet test output does not save the 75k tokens in a Claude session. The host saves them already. The saving is smaller than section 5 would suggest without this data point.
 - The noise that remains is the output below the host spill limit. This is a middle-size output: a targeted test file, a diff, a file read, a `gh` result. This report did not measure that size. The follow-up in section 6.1 must find the spill limit and count the calls below it.
 
-Other providers may not spill large outputs. This report did not check. A test run of 75k tokens in a session without a spill limit costs about $0.5 to $0.7 at the start of a first round (section 3).
+Other providers may not spill large outputs. This report did not check. A test run of 75k tokens in a session without a spill limit costs about $0.5 to $0.8 at the start of a first round (section 3).
 
 ## 5. Ranked candidate fixes
 
