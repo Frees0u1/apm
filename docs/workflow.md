@@ -126,7 +126,7 @@ When a provider reports an explicit quota failure, the run enters **Waiting for 
   - Out of the active profile, with no `drain` entry: the **Move to another model** card opens at once.
   - Paused or out of quota, but still in the profile: the turn waits. After 2 hours, when another provider has quota, the **Quota wait** card opens.
   - At any time: `apm-flow engine handoff --issue <n>` or `--from <provider>`. Add `--yes` to move the issues. `apm-flow profile use` and `apm-flow profile drop-provider` only name the pinned issues. They do not move them.
-  
+
   The [engine spec](../workflow/spec/engine.md#quota) states the rule in full.
 - A run waiting for a provider that the active profile dropped (with no `drain` entry) gives way at once instead of waiting: an implementer's turn goes back to its issue and opens a **Move to another model** card; another role's run is lost and its **Stalled** card names the provider. A move cancels every waiting implementer run of the issue.
 - If a quota-suspended verifier or reviewer targets an obsolete or unverifiable PR head, the engine supersedes it (cancelling the stale run with preserved evidence and retargeting any reviewer slot to the current head) even while quota is unavailable, schedules at most one eligible fresh run for the current head, and dismisses obsolete stall decisions once recovery is queued, in-flight, or complete—while respecting `Manual`, runtime holds, and unresolved current-head failures.
