@@ -515,10 +515,9 @@ The form is one quiet column, in this order. The prototype is `docs/design/redes
 
 1. **Repositories**: the list of repositories (add, remove).
 2. **Sidebar**: Rich sidebar `Switch`.
-3. **Notifications**: one `Switch` (stored as `webhook.notify`; the same form state as before).
+3. **Live updates**: one row with the state in words (`Off`, `Set up`, `Waiting for first delivery`, `Receiving`, `Needs repair`) and one button (**Set up**, **Repair** or **Manage**) that opens the Live updates flow. Below it, a **Notifications** row with one `Switch` (stored as `webhook.notify`; the same form state as before). The row says `Needs live updates` while the flow's switch is off.
 4. **Default drafting agent**: Agent and Model. **Automatic** is the first choice in the sheet; it stores an empty provider and an empty model, and the server then ranks the usable providers and tries each (`server/intake.ts`). While Automatic is selected the row reads "Automatic" and the Model row reads "Chosen with the agent"; no model choice can pin a provider. The choice shows without waiting for the provider list; a failed list leaves Automatic usable.
-5. **Live updates**: one row with the state in words (`Off`, `Set up`, `Waiting for first delivery`, `Receiving`, `Needs repair`) and one button (**Set up**, **Repair** or **Manage**) that opens the Live updates flow. Notifications says `Needs live updates` while the flow's switch is off.
-6. **GitHub** (#935, `client/GitHubFlow.tsx`): `Signed in as <login> via gh` and, only when there is a choice, an **Account** row; **Advanced** folds the gh path. See the GitHub flow below.
+5. **GitHub** (#935, `client/GitHubFlow.tsx`): `Signed in as <login> via gh` and, only when there is a choice, an **Account** row; **Advanced** folds the gh path. See the GitHub flow below.
 
 **Live updates flow** (#934, `client/LiveUpdates.tsx`) opens from the Live updates row and returns with **Settings** (Back), like About; the Board form stays mounted, so its draft survives. It has an on/off switch and four steps in `SettingGroup` cards: **1 · Reach this machine** (Payload URL; a bare host shows the error and **Add the path**; `checkPayloadUrl`, `shared/contracts.ts`), **2 · Secret** (Generate or Replace with one confirmation, Copy), **3 · GitHub webhook** (one **Copy command** per repository with the destination URL beside it, off until the saved URL and secret exist and nothing is unsaved) and **4 · First delivery** (the state and the age of the last delivery; the 401 repair repeats the secret buttons, a listener error offers **Change port**). **Advanced** folds Listen address, Port and Path (the Public URL is step 1 only; the prototype lists it in Advanced, the issue puts it in step 1). Its own **Discard** and **Save** sit in a footer; Save writes only the webhook keys other than `notify` onto the stored settings (`withLiveUpdates`), and a save error shows beside it. Phone: the same single column.
 
@@ -537,7 +536,7 @@ Designed here, built in the child issues (frames on the Settings flows page; all
 |---|---|---|---|
 | Repositories | Choose which repositories the board shows | Settings | stays |
 | Rich sidebar | Pick the sidebar mode | Settings | stays |
-| Notifications | Get a notification on a live update | Settings, own group | stays (#934) |
+| Notifications | Get a notification on a live update | Settings, Live updates group | stays (#934) |
 | Live updates | See the state; set up, repair or manage | Live updates row | stays as one row that opens the flow (#934) |
 | Drafting agent, Model | Pick who drafts requests, or Automatic | Requests group | Settings, "Default drafting agent" (this issue) |
 | Account | Use a second `gh` login | GitHub group | Account choice, only with a choice (#935, done) |
@@ -551,7 +550,7 @@ Designed here, built in the child issues (frames on the Settings flows page; all
 | Supervisor mode (second switch) | Set how the supervisor acts | APM configuration, Supervisor group | removed (#936); the Engine header keeps the switch |
 | From the repository (read-only) | Read what the repository's config sets | APM configuration | About (#936, built) |
 
-- **Footer**, sticky: **Discard** and **Save** (`accent`). Save is disabled until the form differs from what is saved (`boardSettingsDirty`); it shows "Saving", then "Saved" with a check.
+- **Footer**, sticky: **Discard** and **Save** (`accent`). Save is disabled until the form differs from what is saved (`boardSettingsDirty`); it shows "Saving…", then "Saved" with a check.
 - **Errors**: zod issues go to the matching row's `error`. Unknown errors show under the footer.
 - **After Save**: a success toast `Settings saved`; Settings stays open.
 
@@ -1763,7 +1762,7 @@ A sixth tab, **Docs**, last in the tab bar: `For you | Tasks | APM | Agents | St
 ### 11.2 Layout
 
 - **Wide:** a 280 px list on the left, the file on the right in a column at most 760 px wide. The first file opens at once.
-- **Compact:** the list fills the screen. A file replaces it, with a **Files** button above the file that returns to the list.
+- **Compact:** the list fills the screen. A file replaces it. A bar above the file holds the **Files** button, which returns to the list. The bar does not scroll, so **Files** stays in reach at every scroll position.
 - **List:** files grouped by folder in this order: the repository root, `docs/`, `workflow/spec/`, then all other folders by name. The group title is the folder (`Repository root` for the root). Each row shows the file name, and the open file is highlighted. A row is 32 px high with a pointer and 44 px high on touch.
 - **File:** the path in monospace, then the text rendered by `Markdown` from `@getpaseo/plugin/client/ui`. Relative links and images stay inert.
 - **Kept place:** each file opens at its top, also when the text comes from the cache. On a phone, the list and the file use separate scroll views. **Files** returns to the list at the scroll position it had when the file opened. `Screen` keeps the open file with its repository, so a switch to another tab and back shows the same file. A repository switch clears it. A file that Git no longer tracks does not open again. The list position does not survive a tab switch.
