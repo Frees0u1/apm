@@ -144,7 +144,9 @@ The current window starts at `--since` (default `30d`) and ends at the current t
 
 [`scripts/eva/run.mjs`](../../scripts/eva/run.mjs) runs Eva collectors under one shared budget ([`scripts/eva/budget.mjs`](../../scripts/eva/budget.mjs)). The run is offline. It makes no network call and no GitHub call. It runs outside the engine tick. It imports no engine code. It publishes nothing. It does not change dispatch, provider quotas or supervisor authority.
 
-**Collector.** A collector is `{ id, version, run(ctx) }`. It runs in the same process. `ctx` gives `signal` (an AbortSignal that belongs to this worker), `read(file)`, `readFrom(file, from, expectHead)`, `take()`, `coverage` and `scratch(path, data)`. `readFrom` reads the bytes of a file from a byte offset and charges only those bytes. The `id` of each collector is unique in a run.
+**Collector.** A collector is `{ id, version, dependsOn?, run(ctx) }`. It runs in the same process. `ctx` gives `signal` (an AbortSignal that belongs to this worker), `read(file)`, `readFrom(file, from, expectHead)`, `take()`, `coverage`, `scratch(path, data)` and `results`. `readFrom` reads the bytes of a file from a byte offset and charges only those bytes. The `id` of each collector is unique in a run.
+
+**Dependency.** `dependsOn` lists the ids of collectors that come earlier in the list. A listed id that is unknown or later in the list is refused. The harness starts the collector after each dependency ended. `ctx.results[id]` holds the result of each dependency. A dependency that does not end `ok` leaves the collector `notStarted` with the reason `dependency:<id>`. A dependency never makes the dependent collector run when the run is cancelled: the reason is then `cancelled`.
 
 **Limits.** One budget gives `maxBytes`, `maxFileBytes`, `maxRecords`, `maxElapsedMs`, `maxConcurrency` and `maxOutputBytes`. The snapshot read and all collectors use the same budget when the caller passes it to `readSnapshot` and to `runCollectors`. A limit is a non-negative integer.
 
@@ -155,8 +157,9 @@ The current window starts at `--since` (default `30d`) and ends at the current t
 **Files.** The default store is `.apm/eva/`. The default scratch directory is `.apm/tmp/eva/<run>/`. Git ignores both. A write guard refuses each path that resolves outside the store or the scratch directory. This includes `..` paths and symlink escapes. The guard also refuses a path that exists but does not resolve, such as a dangling symlink. The run id has 1 to 64 letters, digits, `_` or `-`. The harness refuses a scratch directory that already exists. The harness removes its own scratch directory at the end of the run.
 
 - A complete run writes `report.json`: `{ v, kind: "eva.report", snapshot, coverage, collectors }`. The write is atomic: the harness writes a temporary file in the same directory, flushes it and renames it. A failed write removes the temporary file. The run also removes an old `incomplete.json`.
-- An incomplete run leaves `report.json` unchanged. It writes `incomplete.json`: `{ v, kind: "eva.incomplete", snapshot, coverage }`. `coverage.complete` is `false`. `coverage.collectors` gives a `status` and a `reason` for each collector. A status is `ok`, `partial`, `cancelled`, `error` or `notStarted`. A reason is `budget:<limit>`, `budget:truncated`, `cancelled`, `error` or `notStarted`. A report over `maxOutputBytes` is also incomplete. Its `coverage.reason` is `budget:maxOutputBytes`.
+- An incomplete run leaves `report.json` unchanged. It writes `incomplete.json`: `{ v, kind: "eva.incomplete", snapshot, coverage }`. `coverage.complete` is `false`. `coverage.collectors` gives a `status` and a `reason` for each collector. A status is `ok`, `partial`, `cancelled`, `error` or `notStarted`. A reason is `budget:<limit>`, `budget:truncated`, `cancelled`, `error`, `notStarted` or `dependency:<id>`. A report over `maxOutputBytes` is also incomplete. Its `coverage.reason` is `budget:maxOutputBytes`.
 - The files hold no error text and no absolute path.
+- With `write: false` the harness writes no report file. It returns `report` (a complete run) or `incomplete`, and the caller commits them. [Offline report](#offline-report) does this.
 
 ## Delivery sample
 
@@ -495,7 +498,32 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 - `counts` is `{ candidates, selected, excluded, byReason, invalid }`. It reconciles: `candidates` equals `selected` plus `excluded`, and `excluded` equals the sum of `byReason`.
 - The output holds only IDs, numbers, SHAs, safe relative paths from validated samples and UTC timestamps. Every list has a fixed sort, so the same input gives byte-identical output.
 
-**Collector.** `proposalsCollector(options)` takes the same input as `selectProposals` and returns a collector for [Run budget](#run-budget). It calls `ctx.take()` once for each input record (failure candidate, sample, open-work entry and decision) and honors `ctx.signal`. A `maxRecords` limit marks the collector `partial`, so the harness keeps the previous `report.json`. A later issue connects the collectors into one run.
+**Collector.** `proposalsCollector(options)` takes the same input as `selectProposals` and returns a collector for [Run budget](#run-budget). It calls `ctx.take()` once for each input record (failure candidate, sample, open-work entry and decision) and honors `ctx.signal`. A `maxRecords` limit marks the collector `partial`, so the harness keeps the previous `report.json`. [Offline report](#offline-report) connects the collectors into one run. It declares `dependsOn` for `failures`, `doc-links`, `eslint-suppressions` and `coverage-gaps`, and builds `failures` and `sources` from `ctx.results`. A source is complete when its result says so: `doc-links` reads `complete`, `eslint-suppressions` needs a revision and no failed check, and `coverage-gaps` is always complete (its `unknown` counts stay in the coverage).
+
+## Offline report
+
+[`scripts/eva/report.mjs`](../../scripts/eva/report.mjs) runs the Phase 1 chain in one local command, `npm run eva:report`. It exports `generateReport`, `renderSummary` and `main`. The command is offline. It makes no network call and no GitHub call. It imports no engine module. It never writes the engine state directory. It publishes nothing. It does not change supervisor authority, dispatch, the engine tick or `watch.json`. It runs no test and no coverage tool: the caller gives the lcov file.
+
+**Chain.** The command makes one budget ([Run budget](#run-budget)) and reads one snapshot with it. It then runs these collectors in this order with `runCollectors`: `eslint-suppressions`, `doc-links`, `coverage-gaps`, `review-outcomes`, `ci-recovery`, `quality`, `intervention`, `failures` and `proposals`. `--since` and `--until` are required. Each sample gets the `until` instant as its `observation.at`, so one window gives one set of samples.
+
+**Files.** The default directory is `.apm/eva/`. Git ignores it.
+
+- `report.json` is the harness report plus `window`, `repository`, `revision` (the scanned commit), `snapshotCoverage`, `deliveries`, `samples` and `history`. `deliveries.byOrigin` counts the `merged` entries of the snapshot as `human`, `generated`, `unknown` and `other`. The snapshot writes `unknown`, and the report keeps `unknown`: it never counts an unknown origin as human. `samples.harvested.bySource` counts the samples of each source apart from the deliveries. `history.retained` is the number of samples that the history store holds for each source.
+- `summary.md` is made only from the parsed `report.json`. It shows the window, the coverage of each collector, the deliveries by origin, the harvested samples, the quality and intervention counts (cohort, outcomes, denominators, exclusions), the CI recovery summary, the failure candidates, and the proposals with the exclusions by reason. Every count is the same number as in the JSON. A list is shown by its length.
+- `incomplete.json` is `{ v, kind: "eva.incomplete", snapshot, coverage }`. `coverage.reason` is one of `cancelled`, `budget:<limit>`, `budget:truncated`, `budget:maxOutputBytes`, `write:failed` or `history:failed`, or the reason of the first collector that did not end `ok`. A snapshot with truncated input is `budget:truncated` too.
+
+**Commit order.** A run is complete when every collector ended `ok` and the snapshot is not truncated. Then the command does these steps in this order:
+
+1. For each sample source (`eslint-suppressions`, `doc-links`, `coverage-gaps`, `review-outcomes`), the command commits the samples to the history store and then its checkpoint ([Sample history](#sample-history)). The store drops a sample that it already has. A failed commit writes `incomplete.json` with `history:failed` and ends the run with an error. The sources that were committed stay.
+2. The command writes `report.json` atomically.
+3. The command writes `summary.md` atomically. When this write fails, the command puts the previous `report.json` back (or removes the new one when there was none), writes `incomplete.json` with `write:failed` and ends with an error.
+4. The command removes an old `incomplete.json`.
+
+An incomplete run (a cancel, an exhausted budget, a collector that did not end `ok`) leaves `report.json` and `summary.md` byte for byte as they were. It writes `incomplete.json` and exits with code 1.
+
+**Resume.** A run that stops after it committed some sources and a rerun over the same window give the same `report.json` as a fresh run with an empty history. A repeat of a complete run adds no sample. The report holds no value that depends on the earlier state of the history, except `history.retained`, which counts the retained samples of each source.
+
+**Local inputs.** `--open-work` and `--decisions` are JSON arrays that have the shapes of [Repair proposals](#repair-proposals). `--evidence` is the regression evidence file of [Delivery quality](#delivery-quality). `--lcov` is the coverage file of [Coverage gaps](#coverage-gaps), and its revision is the scanned commit. A file over 8 MiB, a file over `maxFileBytes` (the evidence file), a missing file or a file that is not valid JSON is refused. The error names the input and never the path. The budget limits of the run also apply to the git blobs that `eslint-suppressions` and `doc-links` read.
 
 ## Quality metrics
 
