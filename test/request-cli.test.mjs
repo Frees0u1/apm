@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { markerOf, validateIntakeDraft, verifyIntakeIssue } from "../shared/intake.mjs";
@@ -421,5 +423,33 @@ describe("makeGh ghInput", () => {
     const { makeGh } = await import("../workflow/lib/github.mjs");
     const { ghInput } = makeGh(ROOT);
     assert.throws(() => ghInput(["api", "-X", "POST", "repos/acme/app/issues", "--input", "-"], JSON.stringify({ body: "see /Users/someone/secret/file.txt" })), /publication refused/);
+  });
+
+  // A fake gh on PATH runs the real guard process, as the agent gh wrapper does: the guard sees argv only.
+  const withGuardedGh = async (run) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-fake-gh-"));
+    const oldPath = process.env.PATH;
+    try {
+      fs.writeFileSync(path.join(dir, "gh"), `#!/bin/sh\n"${process.execPath}" "${path.join(ROOT, "bin/apm-privacy-guard.mjs")}" "$@" || exit 1\necho '{"number":1}'\n`, { mode: 0o755 });
+      process.env.PATH = `${dir}${path.delimiter}${oldPath}`;
+      const { makeGh } = await import("../workflow/lib/github.mjs");
+      return run(makeGh(ROOT).ghInput);
+    } finally {
+      process.env.PATH = oldPath;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const create = ["api", "-X", "POST", "repos/acme/app/issues", "--input", "-"];
+
+  it("passes a clean payload through the real guard process", async () => {
+    await withGuardedGh((ghInput) => {
+      assert.equal(ghInput(create, JSON.stringify({ title: "t", body: "clean text" })), '{"number":1}');
+    });
+  });
+
+  it("refuses a private payload through the real guard process", async () => {
+    await withGuardedGh((ghInput) => {
+      assert.throws(() => ghInput(create, JSON.stringify({ body: "see /Users/someone/secret/file.txt" })), /publication refused/);
+    });
   });
 });
