@@ -11,7 +11,7 @@ import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
 import { stateOf } from "./engine/state/index.mjs";
 import { readJson, writeJson } from "./state.mjs";
-import { activeSession } from "./supervisor-session.mjs";
+import { activeSession, isEngineAgent } from "./supervisor-session.mjs";
 
 export const SUPERVISOR_MODES = ["idle", "copilot", "autopilot"];
 export const DEFAULT_SUPERVISOR_MODE = "copilot";
@@ -95,6 +95,7 @@ export function bindClaimedAgent(dir, { by = null, now = Date.now() } = {}) {
   const agentId = claim?.paseoAgentId ?? null;
   if (!claim) return { ok: false, error: "no supervisor claim is fresh; run apm-flow supervisor claim in the chat first" };
   if (!agentId) return { ok: false, error: "the supervisor claim has no Paseo agent id; claim again from the chat" };
+  if (isEngineAgent(claim, agentId)) return { ok: false, error: "the claim belongs to a supervisor agent the engine created; claim from your own chat" };
   fs.mkdirSync(dir, { recursive: true });
   const cur = readMode(dir);
   if (cur?.mode === "autopilot" && cur.authorizedAgentId === agentId) return { ok: true, unchanged: true, agentId, record: cur };

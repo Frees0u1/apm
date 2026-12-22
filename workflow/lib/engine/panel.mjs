@@ -3,7 +3,7 @@
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
 // recent relayed instructions (relays), capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
-import { activeSession, readSession } from "../supervisor-session.mjs";
+import { activeSession, isEngineAgent, readSession } from "../supervisor-session.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { VERDICT_LABELS, issueFromBranch } from "../protocol.mjs";
 import { BLOCKED_STATE, DESIGN_STATE, placePrReview, REVIEW_STATE, WORKING_STATE } from "../../../shared/review-placement.mjs";
@@ -219,7 +219,7 @@ export function pendingPermissions(runs, lock, bindings = []) {
 // The chat that holds the fresh claim, and whether autopilot is bound to it: the board offers "Bind this chat" while not bound.
 const claimField = (dir, online) => {
   const agentId = online?.paseoAgentId ?? null;
-  if (!agentId) return {};
+  if (!agentId || isEngineAgent(online, agentId)) return {};
   const rec = readMode(dir);
   return { claim: { agentId, bound: rec?.mode === "autopilot" && rec.authorizedAgentId === agentId } };
 };

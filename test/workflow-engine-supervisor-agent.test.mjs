@@ -1509,3 +1509,18 @@ test("supervisor: a chat bound with --bind-claim is briefed and never recorded, 
   assert.equal(readMode(dir).authorizedAgentId, chat.agentId);
   assert.equal(supervisors(mem).length, 0, "no engine supervisor agent was created");
 });
+
+test("supervisor: a bound claim chat is briefed while the old engine agent's provider is paused and the claim is stale", async (t) => {
+  const { dir, mem, engine, store, advance, now } = setup(t);
+  const chat = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "a maintainer's chat" });
+  idle(mem, chat.agentId);
+  claimSession(dir, { now: now(), paseoAgentId: chat.agentId });
+  editSession(dir, (cur) => ({ ...cur, agent: { kind: "memory", agentId: "engine-old", provider: "claude", at: new Date(T0).toISOString(), briefs: 1 } }), T0);
+  setMode(dir, "autopilot", { by: "alice", now: T0 });
+  assert.equal(bindClaimedAgent(dir, { by: "alice", now: now() }).ok, true);
+  advance(2 * 3600_000);
+  store.addRuntime({ kind: "pause", provider: "claude", reason: "quota", by: "engine" });
+  ask(dir, "run:r1:lost", now());
+  const r = await briefSupervisor(engine);
+  assert.deepEqual([r.created, r.agentId], [false, chat.agentId], "the quota of the old engine agent does not silence the bound chat");
+});

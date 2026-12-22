@@ -259,3 +259,17 @@ test("bind-claim: both panel builders show claim { agentId, bound } (#1537 AC-5)
     assert.deepEqual(build({ config, dir, now: Date.now() }).supervisor.claim, { agentId: "maintainer-chat", bound: true });
   }
 });
+
+test("bind-claim: a claim held by an engine-created agent is refused and not offered on the panel", (t) => {
+  const dir = bindDir(t);
+  const config = { ...base, root: dir };
+  setMode(dir, "autopilot", { by: "alice", now: T0 });
+  for (const key of ["agent", "previousAgent"]) {
+    claimSession(dir, { now: Date.now(), paseoAgentId: `engine-${key}`, force: true });
+    editSession(dir, (cur) => ({ ...cur, [key]: { agentId: `engine-${key}`, provider: "claude" } }));
+    const before = fs.readFileSync(path.join(dir, "supervisor-mode.json"), "utf8");
+    assert.match(runMode(dir, ["autopilot", "--bind-claim"]).failed, /the engine created/);
+    assert.equal(fs.readFileSync(path.join(dir, "supervisor-mode.json"), "utf8"), before);
+    for (const build of [panelState, livePanelState]) assert.equal(build({ config, dir, now: Date.now() }).supervisor.claim, undefined);
+  }
+});
