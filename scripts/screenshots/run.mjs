@@ -181,6 +181,11 @@ try {
         // From a fresh page (an earlier view may have left Settings or a sheet open); a missing button fails the run.
         await page.reload();
         await page.waitForTimeout(800);
+        // The button sits in the Requests sheet when no sidebar shows it.
+        if (!(await page.getByRole("button", { name: "New request" }).count())) {
+          await page.getByRole("button", { name: /^Requests/ }).first().click({ timeout: 3000 });
+          await page.waitForTimeout(400);
+        }
         await page.getByRole("button", { name: "New request" }).first().click({ timeout: 3000 });
         await page.waitForTimeout(600);
       } else if (view === "request-preview") {
@@ -202,7 +207,7 @@ try {
         await page.waitForTimeout(800);
         await page.getByText(view === "apm-config" ? LABEL.apm : LABEL.stats, { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
         await page.waitForTimeout(400);
-        const opener = view === "apm-config" ? page.getByLabel(/^Profile .*\. Open (Settings|the APM configuration)$/) : page.getByRole("button", { name: "Choose checkout", exact: true });
+        const opener = view === "apm-config" ? page.getByLabel(/^Profile .*\. Open (Settings|the APM configuration)$/) : page.getByRole("button", { name: /^(Change|Choose) checkout$/ });
         if (await opener.count()) await opener.first().click({ timeout: 3000 });
         else {
           await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
