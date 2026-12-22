@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
+import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
 import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
 import { DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS, STALE_KEYS } from "../../shared/config-schema.mjs";
@@ -304,15 +305,16 @@ export function docSkillFor(docSkills, language) {
   return typeof docSkills[base] === "string" ? docSkills[base] : "";
 }
 
+// The git answers are cached for the process (git-facts.mjs).
 export function repoRoot(cwd = process.cwd()) {
   try {
-    return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return factsRepoRoot(cwd);
   } catch {
     throw new Error("Not inside a git repository. Run apm-flow from the repository you want to manage.");
   }
 }
 
-export const gitCommonDir = (cwd) => execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+export { gitCommonDir };
 
 // The primary checkout (not a linked worktree): deploys and worktrees are anchored there.
 export function primaryRoot(cwd = process.cwd()) {

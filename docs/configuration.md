@@ -125,6 +125,8 @@ apm-flow profile ls                         # local profiles (* active) and the 
 apm-flow profile new claude-only --from repo:claude-only   # copy a template into a local profile
 apm-flow profile use claude-only            # switch in one step; providers it drops are turned off
 apm-flow profile use claude-only --drain    # ... or let them finish their remaining work (no new work)
+                                            # both name the issues still pinned to a dropped provider
+apm-flow engine handoff --from codex        # move the issues pinned to codex to another provider
 apm-flow profile drain codex --yes          # later: let one finish (without --yes it only explains)
 apm-flow profile drop-provider codex        # remove codex from the active profile everywhere, in one checked write
 apm-flow profile set claude-only dispatch.capacity.implementer 3
@@ -240,7 +242,7 @@ notifications:
 - `mergeWindow` (default `30m`): equal notifications inside this time collapse into one. `events.<id>.mergeWindow` sets it for one event.
 - `rateLimit`: after `max` pushes in `per`, more pushes go to the inbox.
 
-The [notification spec](../workflow/spec/notify.md) gives the rule order and the log.
+The [notification spec](../workflow/spec/notify.md) gives the rule order and the log. To read the log, run `apm-flow notify log`. Add `--json` for an array.
 
 ### Repository discovery (`apm-flow repos`)
 

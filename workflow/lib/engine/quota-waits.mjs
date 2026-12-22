@@ -6,10 +6,16 @@
 //                   cards that are due, and carries out each answered card. Async like askStep: handOffRun is async and
 //                   applyDecision (stalled.mjs) is not, so it only refuses an unauthorized answer there.
 // A card opens once per run, whatever became of it: a `wait` answer or a second suspension opens no second one.
+// A bound implementer's turn that waits in the inbox (no run: nothing suspended) because its pinned provider is paused or
+// out of quota gets the same card after the same wait, targeted at the issue and keyed by issue and provider; a `Move`
+// answer re-pins the binding like an implementer-handoff answer. The card is dismissed when the turn no longer waits.
 import { handOffRun, handoffTargets } from "./control.mjs";
 import { allDecisions, answeredDecisions, dismissDecisions, markApplied, requestDecision } from "./decisions.mjs";
 import { authorizedMaintainer } from "./asks.mjs";
+import { runtimeGates } from "./admit.mjs";
+import { parseTarget } from "../providers.mjs";
 import { deliveryOf } from "./recovery.mjs";
+import { listBindings, moveImplementer, readBinding, refusalOf } from "./implementers.mjs";
 import { isActive, listRuns, readRun } from "./runs.mjs";
 import { engineState } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
@@ -57,6 +63,62 @@ async function openDue(engine, snap, now) {
   return opened;
 }
 
+// The pinned provider whose pause or quota holds the turns waiting in the binding's inbox, or null (binding.refusal.pinWait).
+const pinWaitOf = (b) => refusalOf(b)?.pinWait ?? null;
+// The key names the wait episode (`since`), so a later pause of the same provider on the same issue gets its own card.
+const issueKeyOf = (issue, wait) => `quota-handoff:issue-${issue}@${wait.provider}:${wait.since}`;
+
+// A bound implementer's turn that waits in the inbox (no run to suspend) because its pinned provider is paused or out of
+// quota: the same card after the same wait, once per issue and pinned provider. The card targets the issue (`run` is null).
+function openDueBindings(engine, snap, now) {
+  const opened = [];
+  const st = engineState(engine);
+  const known = new Set(allDecisions(st).map((d) => d.key));
+  // A suspended implementer run of the issue has its own run card (openDue); a paused target would not take the turn.
+  const suspended = new Set(listRuns(st, { state: "suspended" }).filter((r) => r.role === "implementer").map((r) => r.ref?.issue));
+  const gates = runtimeGates(engine.store ?? null);
+  const paused = (t) => !gates.paused.all && [t, parseTarget(t).provider].some((k) => gates.paused.providers[k] !== undefined);
+  for (const b of listBindings(st)) {
+    const wait = pinWaitOf(b);
+    if (!wait || wait.provider !== b.provider || suspended.has(b.issue) || known.has(issueKeyOf(b.issue, wait))) continue;
+    const since = Date.parse(wait.since ?? "");
+    if (!Number.isFinite(since) || now - since < QUOTA_HANDOFF_AFTER_MS) continue;
+    const targets = handoffTargets(engine, { role: "implementer", provider: b.provider }, now).filter((t) => t.available && !paused(t.target)).slice(0, 8);
+    if (!targets.length) continue;
+    const title = snap?.issues?.find((i) => i.number === b.issue)?.title ?? null;
+    const own = `${b.provider}${b.model ? `/${b.model}` : ""}`;
+    const options = targets.map((t, n) => ({
+      id: `model-${n + 1}`, label: `Move to ${t.target}`,
+      effect: `moves #${b.issue}'s implementer to ${t.target}: its waiting turn runs there`,
+    }));
+    const { decision } = requestDecision(st, {
+      kind: QUOTA_HANDOFF, key: issueKeyOf(b.issue, wait), target: `issue-${b.issue}`, ref: { issue: b.issue, pr: b.pr ?? null }, run: null, maintainerOnly: true, ...(title ? { title } : {}),
+      question: `The implementer turn of #${b.issue} has waited for ${own} since ${wait.since}; ${targets.map((t) => t.target).join(" or ")} has quota now.`,
+      facts: { original: own, proposed: targets.map((t) => t.target).join(" or "), quota: `${own} unavailable (${b.refusal.reasons.join("; ")}); ${targets.map((t) => `${t.target} available`).join(", ")}` },
+      options: [...options, { id: "wait", label: `Wait for ${b.provider}`, effect: `keeps the turn waiting on ${own} until it is usable again; this card is not asked again` }],
+      context: { issue: b.issue, pr: b.pr ?? null, provider: b.provider, since: wait.since, targets: Object.fromEntries(options.map((o, n) => [o.id, targets[n].target])) },
+    }, now);
+    opened.push(decision.id);
+  }
+  return opened;
+}
+
+// A Move answer on an issue card: the binding moves like an implementer-handoff answer. Moot when the issue is no longer
+// bound, or its turn no longer waits for the provider the card was about (re-pinned, or the turn started meanwhile).
+function applyIssueAnswer(engine, d, target, now) {
+  const st = engineState(engine);
+  const issue = d.context?.issue ?? d.ref?.issue ?? null;
+  const b = issue ? readBinding(st, issue) : null;
+  if (!b || b.turn || b.provider !== d.context?.provider || pinWaitOf(b)?.provider !== d.context?.provider) {
+    markApplied(st, d.id, "ignored:moved", now);
+    return null;
+  }
+  const by = d.answer.by || "maintainer";
+  moveImplementer({ ...engine, state: st }, issue, target, { by, why: `decision ${d.id}`, pr: d.ref?.pr ?? null }, now);
+  markApplied(st, d.id, `repin:${target}`, now);
+  return { decision: d.id, issue, to: target };
+}
+
 async function applyAnswers(engine, now) {
   const applied = [];
   for (const d of answeredDecisions(engineState(engine)).filter((x) => x.kind === QUOTA_HANDOFF)) {
@@ -64,6 +126,11 @@ async function applyAnswers(engine, now) {
     const target = d.context?.targets?.[d.answer.option];
     if (!target) {
       markApplied(engineState(engine), d.id, d.answer.option.toLowerCase(), now);
+      continue;
+    }
+    if (!d.run) {
+      const done = applyIssueAnswer(engine, d, target, now);
+      if (done) applied.push(done);
       continue;
     }
     const run = readRun(engineState(engine), d.run);
@@ -93,9 +160,12 @@ export async function quotaWaitStep(engine, snap, now = engine.now()) {
   if (engine.dryRun) return [];
   const st = engineState(engine);
   const keep = new Set(listRuns(st).filter((r) => r.state === "suspended" || settling(r)).map((r) => r.run));
-  dismissDecisions(st, (d) => d.kind === QUOTA_HANDOFF && !keep.has(d.run), "the run left suspended", now);
+  dismissDecisions(st, (d) => d.kind === QUOTA_HANDOFF && d.run && !keep.has(d.run), "the run left suspended", now);
+  // An issue card stays while its binding still waits on that pinned provider.
+  const waiting = new Set(listBindings(st).filter((b) => pinWaitOf(b)).map((b) => issueKeyOf(b.issue, pinWaitOf(b))));
+  dismissDecisions(st, (d) => d.kind === QUOTA_HANDOFF && !d.run && !waiting.has(d.key), "the turn no longer waits for its pinned provider", now);
   // An answered card of a run that left suspended is applied as moot below (handOffRun refuses it).
   const applied = await applyAnswers(engine, now);
-  const opened = await openDue(engine, snap, now);
+  const opened = [...await openDue(engine, snap, now), ...openDueBindings(engine, snap, now)];
   return [...applied, ...opened.map((id) => ({ opened: id }))];
 }

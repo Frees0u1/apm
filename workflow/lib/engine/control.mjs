@@ -2,6 +2,7 @@
 // `resume`): cancel a live run, retry an ended one, stop all live runs on hard off, and requeue stopped runs on
 // resume. Both are recorded in the event log with who asked. The engine applies a retry or resumed continuation at its
 // next tick: the job goes into the durable queue (queue.mjs), where admit() decides when it starts.
+import fs from "node:fs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { COMMIT, CONTRACT, PACKAGE_ROOT, VERSION } from "../skills.mjs";
@@ -238,6 +239,17 @@ const handoffGates = (engine) => {
 // a binding with a running turn, or only waiting for a review or a subscription, is left alone. `issue` keeps one issue
 // (an error when it has no binding or nothing is stuck); `from` keeps the bindings pinned to a provider (the exact
 // target, or its base provider). Split bindings are skipped.
+// The implementer bindings pinned to one of the base providers in `dropped`, read from the state directory without
+// writing (`profile use` names them). No directory, or a state that cannot be read, gives none. Split bindings are skipped.
+export function pinnedTo(dir, dropped) {
+  if (!fs.existsSync(dir)) return [];
+  try {
+    return listBindings(stateOf(dir)).filter((b) => !b.split && b.provider).map((b) => ({ issue: b.issue, provider: parseTarget(b.provider).provider })).filter((x) => dropped.includes(x.provider));
+  } catch {
+    return [];
+  }
+}
+
 // [{ issue, provider, pr, reasons, runs, inbox, stall, delivering }]; `delivering`: a resume message of a suspended run
 // may have been delivered, so the run never gives way.
 export function pinnedHandoffs(engine, { issue = null, from = null }, now = engine.now()) {
