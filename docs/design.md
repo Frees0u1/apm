@@ -1763,7 +1763,7 @@ A sixth tab, **Docs**, last in the tab bar: `For you | Tasks | APM | Agents | St
 ### 11.2 Layout
 
 - **Wide:** a 280 px list on the left, the file on the right in a column at most 760 px wide. The first file opens at once.
-- **Compact:** the list fills the screen. A file replaces it, with a **Files** button above the file that returns to the list.
+- **Compact:** the list fills the screen. A file replaces it. A bar above the file holds the **Files** button, which returns to the list. The bar does not scroll, so **Files** stays in reach at every scroll position.
 - **List:** files grouped by folder in this order: the repository root, `docs/`, `workflow/spec/`, then all other folders by name. The group title is the folder (`Repository root` for the root). Each row shows the file name, and the open file is highlighted. A row is 32 px high with a pointer and 44 px high on touch.
 - **File:** the path in monospace, then the text rendered by `Markdown` from `@getpaseo/plugin/client/ui`. Relative links and images stay inert.
 - **Kept place:** each file opens at its top, also when the text comes from the cache. On a phone, the list and the file use separate scroll views. **Files** returns to the list at the scroll position it had when the file opened. `Screen` keeps the open file with its repository, so a switch to another tab and back shows the same file. A repository switch clears it. A file that Git no longer tracks does not open again. The list position does not survive a tab switch.
