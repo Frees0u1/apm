@@ -205,9 +205,13 @@ Configure role rules and timeouts in your local profile or in `.github/apm.examp
 
 - `permissions.rules.<role>`: adds allow, ask, or deny rules for a role.
 - `permissions.readable`: lists extra directories every role may read. The skills directories of the built-in providers and of installed Claude plugins are always readable, with no entry.
-- `permissions.askTimeout` (default `5m`): notifies you once about an unanswered permission request.
+- `permissions.askTimeout` (default `5m`): notifies you once about an unanswered permission request. In `autopilot` it sends no push while the supervisor can act, because the supervisor settles routine requests first.
 - `permissions.askTimeoutFatal` (default `60m`): notifies you a second time while the run keeps waiting.
 - `permissions.repeatedDenials` (`threshold`, default `2`; `window`, default `"24h"` or `null` to disable): opens one maintainer-only `rule-gap` decision card with **Allow** and **Ignore** when the same role hits the same non-Tier-0 denial repeatedly.
+
+### Notifications (`notify`)
+
+`notify` is a desktop notification command. It accepts the placeholders `{title}` and `{message}`. Pass each placeholder as its own argument, as `.github/apm.example.yml` shows for `osascript` (`on run argv`). Do not put a placeholder inside a script string. `apm-flow doctor` gives a `notify.args` warning when `osascript -e`, `sh -c` or `bash -c` gets a script argument that holds a placeholder. The check also covers `env` in front and flags such as `-lc`.
 
 ### Repository discovery (`apm-flow repos`)
 

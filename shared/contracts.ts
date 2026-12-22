@@ -123,7 +123,7 @@ export const settingsSchema = z.object({
   // Set once the old ~/.config/apm/config.json was imported (or found absent); it is never read again.
   legacyImported: z.boolean().default(false),
   // New request (docs/design.md 6.9): the agent that drafts issues on this host, as a provider id and an optional
-  // model id; empty provider = Automatic (the usable providers are ranked and tried in turn, server/intake.ts), empty model =
+  // model id; empty provider = Automatic (the usable providers are ranked and tried in turn, server/intake-agent.ts), empty model =
   // the provider's default.
   requests: z.object({ provider: z.string().default(""), model: z.string().default("") }).prefault({}),
   // Agent statistics (docs/design.md 8.6): a checkout path per repository ("owner/name") that wins over the one found

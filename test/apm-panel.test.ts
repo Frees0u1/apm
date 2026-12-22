@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, FALLBACK_MS, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
+import { fallbackArgs } from "../server/apm-worker.ts";
 import { createLineReader } from "../server/line.ts";
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
@@ -30,6 +31,9 @@ const panel = (over: Partial<Panel> & { live?: boolean } = {}): Panel => ({
   capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, queued: [], signals: 0, promotions: [], relays: [], narrative: null, outbox: [], watch: { at: null, digest: null, facts: [] }, models: [], ...over,
 });
 
+// A `read` that prints what the one-shot fallback would, through the given fake CLI.
+const readVia = (cli: ApmDeps["cli"]): ApmDeps["read"] => async (checkout, op, args) => JSON.parse(await cli(checkout, fallbackArgs(op, args)));
+
 function fakes(over: Partial<ApmDeps> = {}) {
   const calls: { checkout: string; args: string[] }[] = [];
   const timers: (() => void)[] = [];
@@ -43,6 +47,8 @@ function fakes(over: Partial<ApmDeps> = {}) {
       const key = args.filter((a, i) => !(a === "--by" || args[i - 1] === "--by")).join(" ");
       return key in outputs ? JSON.stringify(outputs[key]) : "done";
     },
+    // The worker's stand-in: the same JSON the one-shot fallback would print, through the fake CLI.
+    read: (checkout, op, args) => readVia((c, a) => deps.cli(c, a))(checkout, op, args),
     checkRepo: async (repo) => {
       if (!["acme/widgets", "acme/empty"].includes(repo)) throw new Error(`${repo} is not one of the configured repositories.`);
       return repo;
@@ -255,7 +261,7 @@ test("a run's registry record opens the run sheet as a row, for a run the feed d
 
 test("apm server: runsPage reads the next page of the window through engine runs --rows (#656)", async () => {
   const f = fakes();
-  f.outputs["engine runs --all --since 24h --before f49 --limit 50 --json --rows"] = { runs: [run({ run: "f50" })], more: 3, cursor: "f50" };
+  f.outputs["engine runs --rows --json --all --since 24h --before f49 --limit 50"] = { runs: [run({ run: "f50" })], more: 3, cursor: "f50" };
   const page = await createApm(f.deps).runsPage("acme/widgets", "f49");
   assert.deepEqual([page.runs.map((r) => r.run), page.more, page.cursor], [["f50"], 3, "f50"]);
   await assert.rejects(createApm(f.deps).runsPage("evil/repo", "f49"), /not one of/);
@@ -263,13 +269,13 @@ test("apm server: runsPage reads the next page of the window through engine runs
 
 test("apm server: runsPage reads the first page with no before and omits --before; attentionPage reads the attention rows (#1303)", async () => {
   const f = fakes();
-  f.outputs["engine runs --all --since 24h --limit 50 --json --rows"] = { runs: [], more: 0, cursor: null, restarted: false };
+  f.outputs["engine runs --rows --json --all --since 24h --limit 50"] = { runs: [], more: 0, cursor: null, restarted: false };
   const first = await createApm(f.deps).runsPage("acme/widgets");
   assert.deepEqual([first.more, first.cursor, first.restarted], [0, null, false]);
-  f.outputs["engine runs --rows --attention --limit 50 --json"] = { runs: [run({ run: "w1" })], more: 0, cursor: "w1", restarted: false };
+  f.outputs["engine runs --rows --json --attention --limit 50"] = { runs: [run({ run: "w1" })], more: 0, cursor: "w1", restarted: false };
   const attention = await createApm(f.deps).attentionPage("acme/widgets");
   assert.deepEqual(attention.runs.map((r) => r.run), ["w1"]);
-  f.outputs["engine runs --rows --attention --before w1 --limit 50 --json"] = { runs: [], more: 0, cursor: null, restarted: false };
+  f.outputs["engine runs --rows --json --attention --before w1 --limit 50"] = { runs: [], more: 0, cursor: null, restarted: false };
   assert.deepEqual((await createApm(f.deps).attentionPage("acme/widgets", "w1")).cursor, null);
   await assert.rejects(createApm(f.deps).attentionPage("evil/repo"), /not one of/);
 });
@@ -279,7 +285,8 @@ test("apm server: mergeQueue reads engine merge-queue alone while the full panel
   const f = fakes();
   const inner = f.deps.cli;
   const calls: string[] = [];
-  const apm = createApm({ ...f.deps, cli: (checkout, args) => { calls.push(args.join(" ")); return args[1] === "panel" ? held : inner(checkout, args); } });
+  const heldCli: ApmDeps["cli"] = (checkout, args) => { calls.push(args.join(" ")); return args[1] === "panel" ? held : inner(checkout, args); };
+  const apm = createApm({ ...f.deps, cli: heldCli, read: readVia(heldCli) });
   void apm.read("acme/widgets");
   const queue = { v: 2, at: null, snapshotAt: null, paused: null, prs: [{ pr: 7, stage: "next", why: "x", head: "abc", approvedHead: "abc", needsYou: false, position: 1 }], holds: [], merged: [] };
   f.outputs["engine merge-queue --json"] = queue;
@@ -355,10 +362,8 @@ test("apm server: setSupervisorMode writes the runtime switch via CLI with --by 
   await createApm(f.deps).setSupervisorMode("acme/widgets", "autopilot");
   assert.deepEqual(f.calls.at(-1), { checkout: "/src/widgets", args: ["supervisor", "mode", "autopilot", "--authorize", "--by", "alice"] });
   // Status feed must forward supervisorMode in status.panel so the UI switch reflects live state.
-  const apm = createApm({
-    ...f.deps,
-    cli: async () => JSON.stringify({ ...panel(), supervisorMode: "idle" }),
-  });
+  const idleCli: ApmDeps["cli"] = async () => JSON.stringify({ ...panel(), supervisorMode: "idle" });
+  const apm = createApm({ ...f.deps, cli: idleCli, read: readVia(idleCli) });
   const got = await apm.read("acme/widgets", true);
   assert.equal(got.panel?.supervisorMode, "idle");
   const pushed: unknown[] = [];
@@ -1068,7 +1073,8 @@ test("sidebarHandler: the subscription stays open past a slow panel read and end
   let finishRead = () => {};
   const slow = new Promise<void>((res) => { finishRead = res; });
   const turn = () => new Promise((res) => setImmediate(res)); // every pending promise step runs first
-  const apm = createApm({ ...f.deps, cli: async (...a) => { await slow; return cli(...a); } });
+  const slowCli: ApmDeps["cli"] = async (...a) => { await slow; return cli(...a); };
+  const apm = createApm({ ...f.deps, cli: slowCli, read: readVia(slowCli) });
   const s = subscribeSidebar(sidebarHandler(async () => ["acme/widgets"], apm.watchSidebar));
   await turn();
   assert.equal(s.got.closed, null, "still open while the panel is read");
@@ -1227,10 +1233,8 @@ function held() {
   let gate: Promise<void> | null = null;
   let fail = false;
   const hold = () => { let open = () => {}; gate = new Promise<void>((res) => { open = res; }); return () => { gate = null; open(); }; };
-  const deps: ApmDeps = {
-    ...f.deps, now: () => clockAt.now,
-    cli: async (...a) => { if (gate && a[1][1] === "panel") await gate; if (fail) throw new Error("boom"); return cli(...a); },
-  };
+  const heldCli: ApmDeps["cli"] = async (...a) => { if (gate && a[1][1] === "panel") await gate; if (fail) throw new Error("boom"); return cli(...a); };
+  const deps: ApmDeps = { ...f.deps, now: () => clockAt.now, cli: heldCli, read: readVia(heldCli) };
   return { f, deps, clockAt, hold, failing: (v: boolean) => { fail = v; } };
 }
 const settle = () => new Promise((res) => setTimeout(res, 10));
@@ -1654,4 +1658,22 @@ test("apm server: a repository the engine host serves waits FALLBACK_MS between 
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(events.length, 2);
   ctl.abort();
+});
+
+test("apm server: config() is one config-view read and no CLI run (#1489)", async () => {
+  const reads: [string, string][] = [];
+  const f = fakes({
+    read: async (checkout, op) => {
+      reads.push([checkout, op]);
+      return {
+        sources: { profile: { name: "fast" }, revision: "r1", config: { branchPrefix: "agent/issue-" }, sources: {}, warnings: [], errors: [] },
+        profiles: { profiles: [{ name: "fast", kind: "local", active: true, file: "profiles/fast.yml" }] },
+        grants: [],
+      };
+    },
+  });
+  const view = await createApm(f.deps).config("acme/widgets");
+  assert.deepEqual(reads, [["/src/widgets", "config-view"]]);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual([view.repo, view.profile, view.revision, view.file], ["acme/widgets", "fast", "r1", "profiles/fast.yml"]);
 });

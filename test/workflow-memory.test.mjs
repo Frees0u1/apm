@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { parseConfig } from "../workflow/lib/config.mjs";
 import { cliCopiesCheck, memoryCheck, probeRun } from "../workflow/lib/doctor.mjs";
-import { addEntry, checkMemory, extractProposals, MAX_LINES, TEMPLATE } from "../workflow/lib/memory.mjs";
+import { addEntry, checkMemory, collectMemoryFile, collectProposals, extractProposals, MAX_LINES, TEMPLATE, verifierProposals } from "../workflow/lib/memory.mjs";
 
 test("memory: the template is valid and entries land dated under their section", () => {
   assert.deepEqual(checkMemory(TEMPLATE), []);
@@ -51,6 +51,79 @@ test("memory: verifier proposals are read from the Memory section only, known se
   const report = "### Blocking\n- pitfalls: not a proposal\n\n### Memory\n- pitfalls: Quote YAML colors (PR #4)\n- lore: ignored\n  - checks:   Run tsc (CI)\n\n```apm-report\n{}\n```\n- pitfalls: after the block";
   assert.deepEqual(extractProposals(report), [{ section: "pitfalls", entry: "Quote YAML colors (PR #4)" }, { section: "checks", entry: "Run tsc (CI)" }]);
   assert.deepEqual(extractProposals("no memory here"), []);
+});
+
+test("memory: a Memory heading inside a fenced quote is not the verifier's section", () => {
+  const quote = "Quoted PR body:\n```md\n### Memory\n- pitfalls: quoted lesson\n```\n";
+  assert.deepEqual(extractProposals(quote), []);
+  assert.deepEqual(extractProposals(`${quote}\n### Memory\n- checks: real lesson`), [{ section: "checks", entry: "real lesson" }]);
+});
+
+test("memory: collectMemoryFile and verifierProposals accept only a parsed verifier report's Memory section before the block", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-mem-"));
+  const rel = ".github/apm/verifier-memory.md";
+  const file = path.join(root, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, TEMPLATE);
+  const config = { root, verifierMemory: rel, maintainers: ["alice"], identity: "human" };
+  const head = "a".repeat(40);
+  const comment = (details, report, at, after = "") => ({
+    body: `<!-- apm:report -->\n${details}\n\n\`\`\`apm-report\n${typeof report === "string" ? report : JSON.stringify(report)}\n\`\`\`${after}`,
+    login: "alice",
+    bot: false,
+    at,
+  });
+  const impl = comment(
+    "### Memory\n- pitfalls: From implementer (PR #1)",
+    { v: 1, role: "implementer", issue: 1, pr: 2, status: "awaiting-approval", next: "verify", needs: null, summary: "ready" },
+    "2026-12-22T10:02:00Z",
+  );
+  const verifier = comment(
+    "### Memory\n- pitfalls: From verifier (PR #2)",
+    { v: 1, role: "verifier", issue: 1, pr: 2, status: "pass", next: "maintainer", needs: null, summary: "ok", head },
+    "2026-12-22T10:01:00Z",
+    "\n\n### Memory\n- pitfalls: After block (PR #2)",
+  );
+  const invalid = comment(
+    "### Memory\n- pitfalls: From invalid block (PR #2)",
+    '{"role":"verifier", broken',
+    "2026-12-22T10:03:00Z",
+  );
+
+  try {
+    // A newer trusted implementer report alone adds nothing.
+    assert.deepEqual(collectMemoryFile(config, [impl]), { added: 0 });
+    assert.equal(fs.readFileSync(file, "utf8"), TEMPLATE);
+
+    // An invalid block that names role verifier adds nothing.
+    assert.deepEqual(collectMemoryFile(config, [invalid]), { added: 0 });
+    assert.equal(fs.readFileSync(file, "utf8"), TEMPLATE);
+
+    // A comment with ### Memory only after the block adds nothing.
+    const afterOnly = comment(
+      "Summary only.",
+      { v: 1, role: "verifier", issue: 1, pr: 2, status: "pass", next: "maintainer", needs: null, summary: "ok", head },
+      "2026-12-22T10:01:00Z",
+      "\n\n### Memory\n- pitfalls: After block only (PR #2)",
+    );
+    assert.deepEqual(verifierProposals([afterOnly], config), []);
+
+    // A trusted verifier report adds its lessons even when a newer implementer report and invalid block follow.
+    // Lessons placed after the last apm-report block are ignored.
+    assert.deepEqual(collectMemoryFile(config, [verifier, impl, invalid]), { added: 1 });
+    const saved = fs.readFileSync(file, "utf8");
+    assert.match(saved, /From verifier \(PR #2\)/);
+    assert.doesNotMatch(saved, /From implementer/);
+    assert.doesNotMatch(saved, /From invalid block/);
+    assert.doesNotMatch(saved, /After block/);
+
+    // collectProposals accepts the proposal list directly.
+    const direct = collectProposals(TEMPLATE, [{ section: "checks", entry: "Run lint (CI)" }]);
+    assert.equal(direct.added.length, 1);
+    assert.match(direct.text, /Run lint \(CI\)/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("doctor: more than one apm-flow on PATH is a warning, symlinks to one copy are not", () => {
