@@ -554,7 +554,7 @@ export async function briefSupervisor(engine, { snap = null, panel = null, enque
     if (found?.handle.agentId !== (modeRec?.authorizedAgentId ?? null) && !(modeRec?.reauthNotified && !modeRec.authorizedAgentId) && !(rotatedFrom && !found)) {
       const cleared = clearAuthorizedAgent(engine.dir, { notified: true, now });
       if (cleared && !modeRec?.reauthNotified) {
-        sendNotify(engine.config, `${engine.repo}: Autopilot supervisor has no autopilot rights`, "The Autopilot supervisor agent is archived or is not the one you authorized. Open the APM board and click Create new supervisor.");
+        sendNotify(engine.config, `${engine.repo}: Autopilot supervisor has no autopilot rights`, "The Autopilot supervisor agent is archived or is not the one you authorized. Open the APM board and click Create new supervisor.", { dir: engine.dir, now });
       }
     }
   }

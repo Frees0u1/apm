@@ -505,7 +505,7 @@ export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now
     result = evaluateLocked(engine, st, cur ?? {}, { panel, snap, mode, now, enqueueJob, notices, quietNow: quiet });
     return result.persisted;
   });
-  for (const [title, message] of notices) sendNotify(engine.config, title, message);
+  for (const [title, message] of notices) sendNotify(engine.config, title, message, { dir: engine.dir, now });
   return result.value;
 }
 

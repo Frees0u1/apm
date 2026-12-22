@@ -91,6 +91,16 @@ A `quota` event that the engine selects during the period stays pending: the eng
 
 **Stale-target recovery.** In `autopilot`, a `review` PR can have a latest verifier run that passed with `result.head` equal to the PR head but a different `targetHead`. When the PR also meets every one of these conditions, the engine queues one `verifier` re-run for the `(pr, head)` pair (`supervisor.reverify` event): open, complete, default branch, not from a fork, green checks, `MERGEABLE`, `REVIEW_REQUIRED`, merge-queue stage `awaiting-approval`, an available provider, not paused, not decided, not queued, not `Manual`, not `Blocked`.
 
+**Autopilot pushes.** In `autopilot`, a push goes to the maintainer only when the maintainer must act. Five sources can push:
+
+- The `permissions.askTimeoutFatal` reminder (a request that waited 60 minutes by default).
+- The supervisor escalation "supervisor could not finish …" (section 4, cooldown of 300 seconds per entry).
+- The lost-rights notice (section 5).
+- The `apm-flow report` summary, only when an item awaits review, is Blocked or unanswered, or a decision card is `maintainerOnly`. A change in the other items, such as `toAct` or a card the supervisor can answer, sends no push.
+- The stalled-engine line of `apm-flow report`.
+
+The soft `permissions.askTimeout` push is off in `autopilot` ([permissions.md](permissions.md)). Every push of the engine passes through `sendNotify`. It skips a push when the same title and message went out inside `NOTIFY_WINDOW_MS` (30 minutes). The state document `notify` holds the keys and send times. The engine writes it under the state lock. `copilot` and `idle` keep their push rules, but the window applies in every mode.
+
 ## 5. Autopilot authorization and gated commands
 
 Autopilot rights belong to one `agentId`: the agent that the maintainer's click on **Autopilot** (or **Start supervisor**) in Paseo creates. `supervisor-mode.json` records it as `authorizedAgentId`, through the single-use `authorizePending` handshake (`bindAuthorizedAgent`).

@@ -418,6 +418,26 @@ test("measured asking: waitMs on every resolution, a notification at askTimeout,
   void notified;
 });
 
+test("measured asking in autopilot: no soft push at askTimeout, the askTimeoutFatal reminder still pushes", async (t) => {
+  const { askTimeouts } = await import("../workflow/lib/engine/asktimeout.mjs");
+  const { setMode } = await import("../workflow/lib/supervisor-mode.mjs");
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+  // A command that cannot start: the push is best effort, and the notify state records which pushes were tried.
+  const eng = { ...engine, config: { ...config, notify: ["apm-test-no-such-notify", "{title}", "{message}"], permissions: { askTimeout: "5m", askTimeoutFatal: "60m" } } };
+  setMode(dir, "autopilot");
+  const run = (await tick(eng)).started[0].run;
+  mem.ask(run, { id: "p1", provider: "claude", name: "Bash", kind: "tool", input: { command: "npm pack left-pad version" } });
+  await brokerPass(eng);
+  advance(6 * 60_000);
+  assert.equal((await askTimeouts(eng)).notified.length, 1, "the ask is still marked notified");
+  assert.deepEqual(readEvents(dir, { kind: "permission.notify" }).map((e) => [e.pushed, e.reason]), [[false, "autopilot"]]);
+  const pushes = () => Object.keys(stateOf(dir).doc("notify").get(null)?.sent ?? {});
+  assert.deepEqual(pushes().filter((k) => /waiting|is waiting/.test(k)), [], "no push was tried");
+  advance(55 * 60_000);
+  assert.equal((await askTimeouts(eng)).escalated.length, 1);
+  assert.equal(pushes().filter((k) => k.includes("is still waiting")).length, 1, "the fatal reminder pushed");
+});
+
 test("idle report grace allows a late report without asking again", async (t) => {
   const { mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.reportGraceMs = 30_000;

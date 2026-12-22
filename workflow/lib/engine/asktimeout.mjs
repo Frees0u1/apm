@@ -2,6 +2,7 @@
 // waited `permissions.askTimeout`, and a second one once it has waited `permissions.askTimeoutFatal`. The run keeps waiting: an ask never ends an agent.
 import { engineState, stateOf } from "./state/index.mjs";
 import { sendNotify } from "../notify.mjs";
+import { supervisorModeOf } from "../supervisor-mode.mjs";
 import { ACTIVE_STATES, listRuns, updateRun } from "./runs.mjs";
 
 
@@ -32,15 +33,17 @@ export async function askTimeouts(engine) {
       // fatal threshold the maintainer is reminded once more, and the run keeps waiting under Waits on you.
       if (hard && waitMs >= hard && !ask.escalated) {
         updateRun(engineState(engine), r.run, (cur) => ({ asks: { ...(cur.asks || {}), [id]: { ...(cur.asks?.[id] || ask), escalated: new Date(now).toISOString() } } }), now);
-        sendNotify(engine.config, `${engine.repo}: ${what} is still waiting`, `${what} has waited ${Math.round(waitMs / 60000)}m for permission to run: ${ask.subject}. It keeps waiting until you answer.`);
+        sendNotify(engine.config, `${engine.repo}: ${what} is still waiting`, `${what} has waited ${Math.round(waitMs / 60000)}m for permission to run: ${ask.subject}. It keeps waiting until you answer.`, { dir: engine.dir, now });
         engineState(engine).events.append({ kind: "permission.timeout", run: r.run, request: id, subject: ask.subject, waitMs, resolution: "waiting" }, now);
         out.escalated.push(item);
         continue;
       }
       if (soft && waitMs >= soft && !ask.notified) {
         updateRun(engineState(engine), r.run, (cur) => ({ asks: { ...(cur.asks || {}), [id]: { ...(cur.asks?.[id] || ask), notified: new Date(now).toISOString() } } }), now);
-        sendNotify(engine.config, `${engine.repo}: ${what} is waiting`, `${what} has waited ${Math.round(waitMs / 60000)}m for permission to run: ${ask.subject}`);
-        engineState(engine).events.append({ kind: "permission.notify", run: r.run, request: id, subject: ask.subject, waitMs }, now);
+        // In autopilot the supervisor settles routine requests first; it escalates a stuck one itself, so no soft push.
+        const pushed = supervisorModeOf(engine.config, engine.dir) !== "autopilot";
+        if (pushed) sendNotify(engine.config, `${engine.repo}: ${what} is waiting`, `${what} has waited ${Math.round(waitMs / 60000)}m for permission to run: ${ask.subject}`, { dir: engine.dir, now });
+        engineState(engine).events.append({ kind: "permission.notify", run: r.run, request: id, subject: ask.subject, waitMs, ...(pushed ? {} : { pushed: false, reason: "autopilot" }) }, now);
         out.notified.push(item);
       }
     }
