@@ -9,7 +9,7 @@
 // clears by itself (a quota refusal, a pause that is the engine's quota pause or has an end time) and notes[] what the
 // caller should know without refusing (a fallback provider, a thinking level mapped down).
 import { ignore } from "../../../shared/ignore.mjs";
-import { hasManualLabel, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
+import { hasManualLabel, isEpic, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { allParticipatingProviders, resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
@@ -119,6 +119,7 @@ export function admit(job, ctx) {
   if (!force) {
     if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
     else if (hasManualLabel(ctx.pr)) reasons.push(`manual: #${ctx.pr.number ?? job.pr} is managed manually`);
+    if (STARTS_WORK.includes(role) && isEpic(ctx.issue)) reasons.push(`epic: #${ctx.issue.number ?? job.issue} is an epic: its items are the work`);
     if (isNewWork(job) && job.issue && ctx.openDecision) reasons.push(`waiting on maintainer: decision ${ctx.openDecision.id} (${ctx.openDecision.kind})`);
     if (STARTS_WORK.includes(role) && job.issue && ctx.pendingPause) reasons.push(`pause pending: #${job.issue}`);
   }
