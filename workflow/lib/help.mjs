@@ -182,7 +182,9 @@ Work
                                             goes on without it) and the state, then records the request; the engine binds the
                                             agent, re-verifies a failed head, sets PendingReview and removes Manual. --check
                                             writes nothing; with --json it prints { ok, agent, missing, state, actions, suggestions }
-  supervisor mode [idle|copilot|autopilot] [--authorize] [--json]  show (no mode given; an agent session may) or switch the supervisor's mode, in force at once (no restart, no tick wait):
+  supervisor mode [idle|copilot|autopilot] [--authorize | --bind-claim] [--json]  show (no mode given; an agent session may) or switch the supervisor's mode, in force at once (no restart, no tick wait).
+                                            --bind-claim (autopilot only) binds the chat with the fresh "supervisor claim" as the
+                                            autopilot agent; refused with no fresh claim, for a claim of an engine-created agent, or from an agent session:
                                             idle: no agent, no event, no cost; copilot: it recommends, on the decision card,
                                             in the report language, and acts on nothing; autopilot: it acts unattended,
                                             approves qualified PRs, pauses itself when quota runs out
