@@ -65,6 +65,20 @@ export function matchesSupervisorApprove(review, head, approvalRecord) {
   );
 }
 
+// Who an approval came from, for display only: "supervisor" when the maintainer review it was read from matches a
+// supervisor.approve event for the same PR and the same head, else "maintainer"; null without an approval. `events` are the
+// supervisor.approve records, `approval` is { by, sha, at } with sha the commit it was given on (not a synced head). A
+// /approve command or an Approve anyway has no review, so it is a maintainer approval. Never read by the merge gate.
+export function approvedViaOf(events, pr, approval) {
+  if (!approval) return null;
+  const review = (pr?.reviewItems || []).find(
+    (r) => r.approved && r.commit === approval.sha && r.at === approval.at && String(r.login ?? "").toLowerCase() === String(approval.by ?? "").toLowerCase(),
+  );
+  if (!review) return "maintainer";
+  const sup = events.some((e) => e.pr === pr.number && e.head === approval.sha && matchesSupervisorApprove(review, approval.sha, e));
+  return sup ? "supervisor" : "maintainer";
+}
+
 // The supervisor.approve records in the event log, newest first.
 const supervisorApprovals = (state) =>
   state.events
