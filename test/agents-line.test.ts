@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, laneTops, markBlock, markTop, mergeRuns, pileTop, PILE_BACK, wrapsOnShip, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type OwnMarks, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
 import { shipBrief } from "../client/task-brief.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
@@ -59,18 +59,75 @@ test("on a phone at least three lanes show in full and they share the width: no 
   assert.ok(lineGeometry(true, 430).laneW >= lineGeometry(true, 390).laneW || lineGeometry(true, 430).fit > lineGeometry(true, 390).fit);
 });
 
-test("a crate stands low in its station's row, so its robots stand above it in the same row; shipped, in the bin", () => {
+test("a station row's crate group (the crate and its robots) and its mark are centered in the row; shipped, in the bin", () => {
   const g = lineGeometry(true, 390);
-  assert.equal(crateTop(g, "plan"), 28 + 68 - 29 - 6);
-  assert.equal(crateTop(g, "review"), 164 + 68 - 29 - 6);
-  assert.equal(crateTop(g, "verify"), 232 + 68 - 29 - 6);
-  assert.equal(crateTop(g, "approval"), 300 + 68 - 29 - 6);
-  assert.equal(crateTop(g, "merge"), 368 + 68 - 29 - 6);
+  assert.equal(crateTop(g, "plan"), 28 + 20);
+  assert.equal(crateTop(g, "merge"), 368 + 20);
   assert.equal(crateTop(g, "shipped"), 436 + 10.5);
-  // The robots stand directly above the crate (rider height 12 + 1.18 * robot) and stay inside their row, on a phone and wide.
   for (const compact of [true, false]) {
     const w = lineGeometry(compact, 390);
-    STATIONS.forEach((s, i) => assert.ok(crateTop(w, s) - Math.round(12 + 1.18 * w.robot) >= bandTop(w, i), `${s} robots in the row, compact ${compact}`));
+    STATIONS.forEach((s, i) => {
+      const row = bandTop(w, i);
+      const mid = row + w.bandH / 2;
+      for (const riders of [false, true]) {
+        const top = crateTop(w, s, riders) - (riders ? w.riderH : 0);
+        const h = w.crateH + (riders ? w.riderH : 0);
+        assert.ok(Math.abs(top + h / 2 - mid) <= 1, `${s} crate group centered, riders ${riders}, compact ${compact}`);
+        assert.ok(top >= row && top + h <= row + w.bandH, `${s} crate group in the row, riders ${riders}, compact ${compact}`);
+      }
+      // An Approval mark of a crate elsewhere stands in the middle of its row.
+      for (const under of [false, true]) {
+        const top = markTop(w, s, under);
+        const h = markBlock(w, under);
+        assert.ok(Math.abs(top + h / 2 - mid) <= 1 && top >= row && top + h <= row + w.bandH, `${s} mark centered, under ${under}, compact ${compact}`);
+      }
+      // A queue pile (front crate and back plates) is one group, centered in its row.
+      if (STATIONS.includes(s)) {
+        const top = pileTop(w, s) - PILE_BACK;
+        assert.ok(Math.abs(top + (w.crateH + PILE_BACK) / 2 - mid) <= 1 && top >= row && top + w.crateH + PILE_BACK <= row + w.bandH, `${s} pile centered, compact ${compact}`);
+      }
+    });
+    // The marks of the crate's own station and the crate (no robots) are one group, centered in the crate's row.
+    const none: OwnMarks = { approval: null, hold: false, skip: false, card: false, rework: false };
+    const own: [Station, Partial<OwnMarks>, (t: ReturnType<typeof laneTops>) => (number | null)[]][] = [
+      ["approval", { approval: markBlock(w, false) }, (t) => [t.approval]],
+      ["approval", { approval: markBlock(w, true) }, (t) => [t.approval]],
+      ["approval", { hold: true }, (t) => [t.hold]],
+      ["review", { skip: true }, (t) => [t.skip]],
+      ["merge", { card: true }, (t) => [t.card]],
+      ["merge", { rework: true }, (t) => [t.rework]],
+      ["merge", { card: true, rework: true }, (t) => [t.rework, t.card]],
+    ];
+    for (const [s, marks, tops] of own) {
+      const row = bandTop(w, STATIONS.indexOf(s));
+      const t = laneTops(w, s, false, { ...none, ...marks }, marks.approval === markBlock(w, true));
+      const first = Math.min(...(tops(t) as number[]));
+      const h = t.crate + w.crateH - first;
+      assert.ok(Math.abs(first + h / 2 - (row + w.bandH / 2)) <= 1, `${s} marks and crate centered, ${JSON.stringify(marks)}, compact ${compact}`);
+      assert.ok(first >= row && t.crate + w.crateH <= row + w.bandH, `${s} marks and crate in the row, ${JSON.stringify(marks)}, compact ${compact}`);
+      // With robots the crate group is centered and the marks stand in the flag zone, above the row.
+      const r = laneTops(w, s, true, { ...none, ...marks }, marks.approval === markBlock(w, true));
+      assert.equal(r.crate, crateTop(w, s, true));
+      assert.ok(Math.max(...(tops(r) as number[])) < row, `${s} marks over the robots, ${JSON.stringify(marks)}, compact ${compact}`);
+    }
+    // The Approval mark of a crate with robots at Merge stands in the middle of the room above the Merge flags.
+    const flags = laneTops(w, "merge", true, { ...none, card: true, rework: true }, false);
+    const foot = bandTop(w, STATIONS.indexOf("merge")) - Math.min(flags.rework as number, flags.card as number);
+    const aRow = bandTop(w, STATIONS.indexOf("approval"));
+    const am = laneTops(w, "merge", true, { ...none, card: true, rework: true }, false).approval as number;
+    assert.ok(Math.abs(am + markBlock(w, false) / 2 - (aRow + (w.bandH - foot) / 2)) <= 1 && am + markBlock(w, false) <= aRow + w.bandH - foot, `approval mark above the Merge flags, compact ${compact}`);
+  }
+});
+
+test("the Merging pill is for a crate with an active merge at Merge only; only a crate that just shipped wraps, and only when it animates", () => {
+  const merge = { pr: 7 } as unknown as Crate["merge"];
+  assert.equal(mergeRuns({ merge, station: "merge" }), true);
+  assert.equal(mergeRuns({ merge: undefined, station: "merge" }), false);
+  assert.equal(mergeRuns({ merge, station: "approval" }), false);
+  assert.equal(wrapsOnShip(true, true), true);
+  assert.equal(wrapsOnShip(false, true), false);
+  for (const o of [{ first: true, backward: false, reduceMotion: false }, { first: false, backward: true, reduceMotion: false }, { first: false, backward: false, reduceMotion: true }]) {
+    assert.equal(wrapsOnShip(true, shipAnimates(o)), false, JSON.stringify(o));
   }
 });
 
@@ -491,7 +548,8 @@ test("the marks and labels of one lane never overlap and stay inside the lane, p
     const before = STATIONS.slice(0, Math.max(0, STATIONS.indexOf(station as Station))).filter((s) => s !== "approval").map((s) => ({ station: s, visits: 2 }));
     // Three agents draw three robots; from four agents, two robots and a +N chip (`visibleAgents`).
     for (const robots of [0, 1, 2, 3]) {
-      for (const more of robots === 3 ? [false] : [false, true]) {
+      // The +N chip only exists with robots (hidden agents), so a crate with none has no chip over its crate.
+      for (const more of robots === 0 || robots === 3 ? [false] : [false, true]) {
         for (const under of [false, true]) {
           // A skipped review has no review stamp, and the hold tag shows only without an Approval mark.
           draws.push({ ...base, station, stamps: before.filter((s) => s.station !== "review"), skip: true, approval: { under }, merging: true, rework: true, robots, more, visits: 2, paused: true });
