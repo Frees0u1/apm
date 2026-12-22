@@ -77,7 +77,7 @@ export const FLAGS = {
   "engine panel": { "--json": false, "--live": false }, "engine run": { "--json": false },
   "engine retry": { "--by": true },
   "engine cancel": { "--by": true },
-  "engine handoff": { "--by": true, "--to": true, "--json": false },
+  "engine handoff": { "--by": true, "--to": true, "--json": false, "--issue": true, "--from": true, "--yes": false },
   "engine permission": { "--by": true, "--answers": true },
   start: { "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--json": false },
   "identity facts": { "--slug": true },

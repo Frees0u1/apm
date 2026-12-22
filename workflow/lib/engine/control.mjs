@@ -6,7 +6,8 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { COMMIT, CONTRACT, PACKAGE_ROOT, VERSION } from "../skills.mjs";
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
-import { approveReplacement, moveImplementer, readBinding } from "./implementers.mjs";
+import { providerDropped, runtimeGates } from "./admit.mjs";
+import { approveReplacement, listBindings, moveImplementer, readBinding } from "./implementers.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { relinkReviewer } from "./reviews.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
@@ -218,6 +219,66 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
   }
   engineState(engine).events.append({ kind: "run.handoff", run, by, to: pick.target }, now);
   return { run, to: pick.target, available: pick.available };
+}
+
+// The implementer bindings whose pinned provider cannot take work, each with why and what waits: the profile dropped
+// the provider, a pause names it, or its quota is out. `issue` keeps one issue (an error when it has no binding or its
+// provider can take work); `from` keeps the bindings pinned to a provider (the exact target, or its base provider).
+// Split bindings get no more turns and are skipped. [{ issue, provider, pr, reasons, runs, inbox, stall }]
+export function pinnedHandoffs(engine, { issue = null, from = null }, now = engine.now()) {
+  const st = engineState(engine);
+  const gates = runtimeGates(engine.store ?? null);
+  const status = recoveryProviderStatus(engine, now);
+  const suspended = listRuns(st, { state: "suspended" }).filter((r) => r.role === "implementer");
+  const rows = [];
+  for (const b of listBindings(st)) {
+    if (b.split) continue;
+    if (issue ? b.issue !== issue : b.provider !== from && parseTarget(b.provider ?? "").provider !== from) continue;
+    const reasons = [];
+    if (providerDropped(engine.config, { draining: gates.draining }, b.provider)) reasons.push("not in the active profile");
+    const paused = gates.paused.providers[parseTarget(b.provider ?? "").provider];
+    if (paused) reasons.push(`paused: ${paused}`);
+    const q = status(b.provider, { startWork: false });
+    if (q && !q.available) reasons.push(`out of quota: ${q.detail ?? "no quota"}`);
+    rows.push({ issue: b.issue, provider: b.provider ?? null, pr: b.pr ?? null, reasons, runs: suspended.filter((r) => r.ref?.issue === b.issue).map((r) => r.run), inbox: b.inbox?.length ?? 0, stall: b.stall?.reason ?? null });
+  }
+  if (issue) {
+    const [row] = rows;
+    if (!row) throw Object.assign(new Error(`#${issue} has no implementer binding`), { code: "NO_BINDING" });
+    if (!row.reasons.length) throw Object.assign(new Error(`#${issue} is pinned to ${row.provider}, which can take work; nothing to hand off`), { code: "NOT_STUCK" });
+    return rows;
+  }
+  return rows.filter((r) => r.reasons.length);
+}
+
+// Re-pins the issues pinnedHandoffs lists to `to` (default: the first other provider with quota), each through
+// moveImplementer: the suspended runs of the issue give way, the inbox is kept, a stall is lifted. One issue's error
+// does not hide the moves done. [{ issue, from, to, available } | { issue, from, error }]
+export function handOffIssues(engine, { issue = null, from = null, to = null, by }) {
+  const now = engine.now();
+  const rows = pinnedHandoffs(engine, { issue, from }, now);
+  const st = engineState(engine);
+  const pickFor = (row) => {
+    const targets = handoffTargets(engine, { provider: row.provider, role: "implementer" }, now);
+    const pick = to ? targets.find((t) => t.target === to) : targets.find((t) => t.available);
+    if (!pick) {
+      const list = targets.map((t) => `${t.target}${t.available ? "" : ` (${t.detail})`}`).join(", ");
+      throw Object.assign(new Error(to ? `${to} is not a provider of the active profile other than ${row.provider}${list ? `: ${list}` : ""}` : `no other provider of the active profile has quota${list ? `: ${list}` : ""}`), { code: "NO_TARGET" });
+    }
+    return pick;
+  };
+  // A target nobody can take is refused once, before any move.
+  if (to && rows.length) pickFor(rows[0]);
+  return rows.map((row) => {
+    try {
+      const pick = pickFor(row);
+      moveImplementer({ ...engine, state: st }, row.issue, pick.target, { by, why: `handed off by ${by}`, pr: row.pr }, now);
+      st.events.append({ kind: "implementer.handoff", issue: row.issue, by, from: row.provider, to: pick.target }, now);
+      return { issue: row.issue, from: row.provider, to: pick.target, available: pick.available };
+    } catch (e) {
+      return { issue: row.issue, from: row.provider, error: e.message };
+    }
+  });
 }
 
 export function buildHealth({ host, ended, started, errors, steps = null, runs, snapshotAt, intervalSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [] }) {
