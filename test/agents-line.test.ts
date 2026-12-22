@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalText, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type ShipItem, type Stamp } from "../client/agents-line.ts";
+import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalText, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type ShipItem, type Stamp } from "../client/agents-line.ts";
 import { shipBrief } from "../client/task-brief.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
@@ -161,6 +161,16 @@ test("new crates, robots and stamps and the crates that just shipped count only 
 test("the event at a time is the last one at or before it", () => {
   const events = [10, 20, 30].map((at) => ({ at, clock: "", what: "" }));
   assert.deepEqual([eventAt(events, 5), eventAt(events, 10), eventAt(events, 25), eventAt(events, 99)], [-1, 0, 1, 2]);
+});
+
+test("the log rows are the last twelve events up to a time, newest first; the first row is the current event", () => {
+  const events = Array.from({ length: 20 }, (_, n) => ({ at: (n + 1) * 10, clock: `c${n}`, what: `w${n}` }));
+  const rows = logRows(events, 150);
+  assert.equal(rows.length, 12);
+  assert.deepEqual([rows[0].at, rows[11].at], [150, 40]);
+  assert.deepEqual(logRows(events, 35).map((e) => e.at), [30, 20, 10]);
+  assert.deepEqual(logRows(events, 5), []);
+  assert.deepEqual(logRows([], 5), []);
 });
 
 test("the scrubber caps a long quiet gap and marks it broken; now sits at the right end", () => {

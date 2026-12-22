@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, idleText, lanes, liveLanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
+  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -73,7 +73,11 @@ export function AgentsLine(p: LineProps) {
   // The supervisor's profile sheet lives here, so the Escape key below knows when a sheet of the tab is open.
   const [profile, setProfile] = useState(false);
   const requests = useRequests();
-  const sheetOpen = !!target || profile || p.replay.rangeOpen || !!requests?.sheetOpen;
+  // The phone's Log sheet (the console's event label opens it in replay); it closes when replay returns to live.
+  const [logOpen, setLogOpen] = useState(false);
+  if (live && logOpen) setLogOpen(false);
+  const logShown = logOpen && ui.compact;
+  const sheetOpen = !!target || profile || logShown ||p.replay.rangeOpen || !!requests?.sheetOpen;
   const { full, onFull } = p;
   useEffect(() => {
     if (!full || !onFull || Platform.OS !== "web") return;
@@ -84,14 +88,16 @@ export function AgentsLine(p: LineProps) {
   return (
     <>
       <UiContext.Provider value={factory}>
-        <Line {...p} onRobot={onRobot} onCrate={onCrate} onShip={onShip} profile={profile} onProfile={setProfile} />
+        <Line {...p} onRobot={onRobot} onCrate={onCrate} onShip={onShip} profile={profile} onProfile={setProfile} logOpen={logOpen} onLogOpen={setLogOpen} />
       </UiContext.Provider>
       <TaskBrief repo={p.brief.repo} target={target} readOnly={!live} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={live ? p.openAgent : undefined} onClose={() => setTarget(null)} />
+      {/* Like the task brief, the Log sheet is the host's: it sits outside the line's theme. */}
+      <LogSheet events={p.replay.events} at={p.replay.at} open={logShown && !live} onOpenChange={setLogOpen} />
     </>
   );
 }
 
-function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void; profile: boolean; onProfile(open: boolean): void }) {
+function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void; profile: boolean; onProfile(open: boolean): void; logOpen: boolean; onLogOpen(open: boolean): void }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   const live = p.replay.live;
@@ -136,7 +142,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
           {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
       </ScrollView>
-      <ReplayBar {...p.replay} onScrub={onScrub} onPlay={onPlay} onNext={onNext} onNow={onNow} />
+      <ReplayBar {...p.replay} onScrub={onScrub} onPlay={onPlay} onNext={onNext} onNow={onNow} logOpen={p.logOpen} onLogOpen={p.onLogOpen} />
     </View>
   );
 }
@@ -678,28 +684,50 @@ function Robot({ agent: a, size: s, icon }: { agent: CardAgent; size: number; ic
 
 /* ---------- The log (wide) and the replay console ---------- */
 
-// Wide only, beside the line: the last events up to the shown time, newest first, the current one marked; the phone
-// reads it in the console.
+// The rows of the Log, wide and phone: the last events up to the shown time, newest first, the current one marked.
+// In the sheet (`host`) the text takes the host theme, because the sheet is the host's and not the factory's.
+function LogRows({ events, at, host }: { events: ReplayEvent[]; at: number; host?: boolean }) {
+  const { c } = useUi();
+  const ink = host ? c.foreground : F.text;
+  const dim = host ? c.foregroundMuted : F.muted;
+  const rows = logRows(events, at);
+  return rows.length ? (
+    <>
+      {rows.map((e, n) => (
+        <View key={`${e.at}-${n}`} style={{ flexDirection: "row", gap: space[2], paddingLeft: space[2], borderLeftWidth: 2, borderColor: n === 0 ? F.hazard : "transparent" }}>
+          <Text style={{ fontSize: type.meta.fontSize, color: dim, fontFamily: MONO }}>{e.clock}</Text>
+          <Text numberOfLines={2} style={{ flex: 1, fontSize: type.meta.fontSize, color: n === 0 ? ink : dim }}>{e.what}</Text>
+        </View>
+      ))}
+    </>
+  ) : <Text style={{ fontSize: type.meta.fontSize, color: dim }}>No events yet</Text>;
+}
+
+// Wide only, beside the line; the phone reads the same rows in the Log sheet.
 function Log({ events, at }: { events: ReplayEvent[]; at: number }) {
-  const i = eventAt(events, at);
-  const rows = events.slice(Math.max(0, i - 11), i + 1).reverse();
   return (
     <View style={{ width: LOG_W, alignSelf: "flex-start", borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge, paddingVertical: space[2], paddingHorizontal: space[3], gap: space[1] }}>
       <Rivets />
       <Text style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1, marginBottom: optical }}>LOG</Text>
-      {rows.length ? rows.map((e, n) => (
-        <View key={`${e.at}-${n}`} style={{ flexDirection: "row", gap: space[2], paddingLeft: space[2], borderLeftWidth: 2, borderColor: n === 0 ? F.hazard : "transparent" }}>
-          <Text style={{ fontSize: type.meta.fontSize, color: F.muted, fontFamily: MONO }}>{e.clock}</Text>
-          <Text numberOfLines={2} style={{ flex: 1, fontSize: type.meta.fontSize, color: n === 0 ? F.text : F.muted }}>{e.what}</Text>
-        </View>
-      )) : <Text style={{ fontSize: type.meta.fontSize, color: F.muted }}>No events yet</Text>}
+      <LogRows events={events} at={at} />
     </View>
+  );
+}
+
+// The phone's Log: the console's event label opens it in replay.
+function LogSheet({ events, at, open, onOpenChange }: { events: ReplayEvent[]; at: number; open: boolean; onOpenChange(open: boolean): void }) {
+  return (
+    <Sheet title="Log" open={open} onOpenChange={onOpenChange}>
+      <View style={{ gap: space[1], paddingHorizontal: space[4], paddingBottom: space[3] }}>
+        <LogRows events={events} at={at} host />
+      </View>
+    </Sheet>
   );
 }
 
 // The console under the line: play or pause, the track (one tick per event, a broken line over a long quiet gap,
 // now at the right end), next event, speed and Now. The knob and the played part move by transform only.
-function ReplayBar(p: ReplayProps) {
+function ReplayBar(p: ReplayProps & { logOpen: boolean; onLogOpen(open: boolean): void }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   // The track's fraction (0..1) while a finger drags the knob; the frame is read when it lifts.
@@ -742,9 +770,14 @@ function ReplayBar(p: ReplayProps) {
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Btn kind="secondary" label={p.range} iconRight="ChevronDown" a11y={`Range: ${p.range}`} onPress={() => p.onRangeOpen(true)} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ textAlign: "right", fontSize: type.meta.fontSize, color: showLive ? F.muted : F.text, fontFamily: MONO }}>
-            {showLive ? "Now" : event ? `${event.clock} · ${event.what}` : "Start"}
-          </Text>
+          {(() => {
+            const label = showLive ? "Now" : event ? `${event.clock} · ${event.what}` : "Start";
+            const text = <Text numberOfLines={compact ? 2 : 1} style={{ textAlign: "right", fontSize: type.meta.fontSize, color: showLive ? F.muted : F.text, fontFamily: MONO }}>{label}</Text>;
+            // On a phone in replay the label opens the Log sheet; live and wide keep plain text.
+            return compact && !live ? (
+              <Press accessibilityRole="button" accessibilityLabel={`Show log: ${label}`} title="Show log" onPress={() => p.onLogOpen(true)} hover={false} hitSlop={8}>{text}</Press>
+            ) : text;
+          })()}
         </View>
       </View>
       {p.notice ? (
