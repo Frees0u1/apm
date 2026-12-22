@@ -1,18 +1,19 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { ScrollView } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Text, View } from "react-native";
-import { configGet, notifyLog, type NotifyLogEntry } from "../shared/contracts";
+import { configGet, notifyLog, profileSave, type NotifyLogEntry } from "../shared/contracts";
 import { age } from "./format";
-import { Banner, Btn, msg, Press, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
-import { channelOf, hasModeRule, historyPane, NOTIFY_ROWS } from "./notifications";
+import { Banner, Btn, InlineError, msg, Press, Segmented, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
+import { CHANNELS, channelChange, channelOf, hasModeRule, historyPane, NOTIFY_ROWS, shownChannel, type NotifyChannel } from "./notifications";
 import { optical, radius, space, type } from "./tokens";
 
 const CONFIG_KEY = (repo: string) => ["apm", "config", repo];
 const LOG_KEY = (repo: string) => ["apm", "notify-log", repo];
 
 // The notifications page of one repository (docs/board.md): the channel of each catalog event, then the notification log, newest first.
-// Read only: the log is read when the page opens and on Retry. The channels change in the profile (APM settings).
+// The log is read when the page opens and on Retry. A channel control writes that one event's channel to the active profile.
 export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string; onBack(): void; onShowIssue(repo: string, number: number): void }) {
   const { c, compact } = useUi();
   const readConfig = useRpc(configGet);
@@ -22,6 +23,26 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
   const pane = historyPane({ isLoading: log.isLoading, error: log.error, entries: log.data?.entries.length });
   const pad = compact ? space[3] : space[6];
   const view = config.data;
+  const qc = useQueryClient();
+  const save = useRpc(profileSave);
+  const [pending, setPending] = useState<Record<string, NotifyChannel | undefined>>({});
+  const [errors, setErrors] = useState<Record<string, string | undefined>>({});
+  const [retry, setRetry] = useState<Record<string, NotifyChannel | undefined>>({});
+  // One event's channel to the active profile. A refusal clears the pending value (the row shows the read channel again) and keeps the value for Retry.
+  const write = async (id: string, channel: NotifyChannel) => {
+    if (!view?.profile || pending[id]) return;
+    setPending((p) => ({ ...p, [id]: channel }));
+    setErrors((e) => ({ ...e, [id]: undefined }));
+    try {
+      await save({ repo, name: view.profile, changes: channelChange(id, channel) });
+      await qc.invalidateQueries({ queryKey: CONFIG_KEY(repo) });
+    } catch (e) {
+      setErrors((x) => ({ ...x, [id]: msg(e) }));
+      setRetry((r) => ({ ...r, [id]: channel }));
+    } finally {
+      setPending((p) => ({ ...p, [id]: undefined }));
+    }
+  };
   const muted = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
   return (
     <View style={{ flex: 1 }}>
@@ -34,12 +55,24 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
           <SettingGroup title="Events">
             {config.error && !view ? <View style={{ padding: space[3] }}><Banner text={`Couldn't read the run settings of ${repo}: ${msg(config.error)}`} onRetry={() => void config.refetch()} /></View>
               : !view ? <View style={{ padding: space[3] }}><Skeleton h={52} /></View>
-              : NOTIFY_ROWS.map((row) => (
-                <SettingRow key={row.id} label={row.id} inline mono wrapLabel
-                  note={hasModeRule(view.config, row.id) ? <Text style={muted}>A mode rule can win over this</Text> : null}>
-                  <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{channelOf(view.config, row.id)}</Text>
-                </SettingRow>
-              ))}
+              : NOTIFY_ROWS.map((row) => {
+                const err = errors[row.id];
+                const note = (
+                  <>
+                    {hasModeRule(view.config, row.id) ? <Text style={muted}>A mode rule can win over this</Text> : null}
+                    {!view.profile ? <Text style={muted}>No active profile: pick one in Settings to change a channel</Text> : null}
+                    {err ? <InlineError text={`Couldn't save ${row.id}: ${err}`} onRetry={() => void write(row.id, retry[row.id]!)} retryLabel={`Retry ${row.id}`} /> : null}
+                  </>
+                );
+                return (
+                  <SettingRow key={row.id} label={row.id} inline mono wrapLabel note={note}>
+                    <View style={{ width: compact ? 168 : 216, opacity: pending[row.id] ? 0.6 : 1 }} pointerEvents={view.profile && !pending[row.id] ? "auto" : "none"}>
+                      <Segmented options={CHANNELS} a11y={`Channel of ${row.id}`}
+                        value={shownChannel(channelOf(view.config, row.id), pending[row.id])} onChange={(ch) => void write(row.id, ch)} />
+                    </View>
+                  </SettingRow>
+                );
+              })}
           </SettingGroup>
           <SettingGroup title="History">
             {pane === "loading" ? <View style={{ padding: space[3] }}><Skeleton h={52} /></View>

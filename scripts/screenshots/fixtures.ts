@@ -141,6 +141,7 @@ const out = {
     profiles: [{ name: activeProfile, kind: "local", active: true, file: `${activeProfile}.yml` }, { name: "repo:fast", kind: "template", active: false, file: "fast.yml" }],
     grants: [{ id: "g1", role: "implementer", pattern: "npm test", by: "maintainer", at: "2026-12-09T10:00:00Z" }],
   },
+  "apm.profile.save": { ok: true },
   // The review sheet of the first PR to review: a long summary, so the pinned footer is visible, and the actions it can take.
   [prSummary.name]: {
     headSha: "abc5100", stats: "+412 −96 in 14 files", checks: ["build · pass", "lint · pass", "typecheck · pass", "test · pass"],

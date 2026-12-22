@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { NOTIFY_EVENT_IDS } from "../shared/notify-events.mjs";
-import { channelOf, hasModeRule, historyPane, NOTIFY_ROWS } from "../client/notifications.ts";
+import { changeErrors } from "../shared/panel.ts";
+import { splitKey } from "../shared/config-schema.mjs";
+import { channelChange, channelKey, channelOf, hasModeRule, historyPane, NOTIFY_ROWS, shownChannel } from "../client/notifications.ts";
 
 test("NOTIFY_ROWS: one row for every catalog event", () => {
   assert.deepEqual(NOTIFY_ROWS.map((r) => r.id), NOTIFY_EVENT_IDS);
@@ -16,6 +18,26 @@ test("channelOf and hasModeRule: no entry is push, inbox and off show as set, a 
   assert.equal(hasModeRule(config, "engine.stalled"), true);
   assert.equal(hasModeRule(config, "pr.merged"), false);
   assert.equal(hasModeRule({}, "pr.merged"), false);
+});
+
+test("channelChange: one bracket key for a dotted id, the channel only, no modes key", () => {
+  assert.deepEqual(channelChange("pr.ready", "inbox"), { 'notifications.events["pr.ready"].channel': "inbox" });
+  assert.equal(channelKey("pr.ready"), 'notifications.events["pr.ready"].channel');
+  assert.deepEqual(Object.keys(channelChange("engine.stalled", "off")), ['notifications.events["engine.stalled"].channel']);
+  for (const id of NOTIFY_EVENT_IDS) assert.deepEqual(splitKey(channelKey(id)), ["notifications", "events", id, "channel"]);
+});
+
+test("channelChange: the board save check accepts the key of every event and each channel, and refuses a bad one", () => {
+  for (const id of NOTIFY_EVENT_IDS) for (const ch of ["push", "inbox", "off"] as const) {
+    const [[key, value]] = Object.entries(channelChange(id, ch));
+    assert.deepEqual(changeErrors(key, value), [], `${id} ${ch}`);
+  }
+  assert.notDeepEqual(changeErrors(channelKey("pr.ready"), "loud"), []);
+});
+
+test("shownChannel: the pending value while a write runs, the read value after a refusal", () => {
+  assert.equal(shownChannel("push", "off"), "off");
+  assert.equal(shownChannel("push", undefined), "push");
 });
 
 test("historyPane: a failed refetch keeps the entries on screen; the error shows only when nothing was read", () => {
