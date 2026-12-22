@@ -282,6 +282,40 @@ A complex function with only covered branches gives no sample. A complex functio
 
 **Collector.** `coverageGapsCollector(options)` returns a collector for [Run budget](#run-budget). It reads every file through `ctx.read` and counts each sample with `ctx.take`, so the shared budget applies. A `maxFileBytes` or `maxRecords` limit makes the status `partial`. The run is then incomplete, and the harness writes no report that looks complete. The result is `{ samples, unknown, excluded }`.
 
+## Delivery quality
+
+[`scripts/eva/quality.mjs`](../../scripts/eva/quality.mjs) measures what happened to the work of a fixed cohort. It reads one [delivery snapshot](#delivery-snapshot) and an optional local file of regression evidence. It is offline. It makes no network call and no GitHub call. It imports no engine code and runs outside the engine tick. It publishes nothing and does not change dispatch or supervisor authority. It is a library and has no command. The result is `{ v: 1, kind: "eva.quality", snapshot, window, cutoff, maturityDays, cohort, outcomes, regressions, rates, denominators, groups, coverage, exclusions }`.
+
+**Cohort.** The cohort is the set of issues whose first visible implementer run was admitted in `[since, until)`. The outcomes are as of the `cutoff`, which is `until`. The snapshot has runs from one window before `since` only. An issue whose first visible implementer run is not an `implement` run probably began before that reach. The measure leaves it out and counts it in `exclusions.lookbackEdge`. `exclusions.mergedWithoutIssue` and `exclusions.mergedOutsideCohort` count the merges in the window that no cohort issue owns.
+
+**Outcomes.** Each cohort issue has exactly one outcome:
+
+- `firstPass`: merged, with no verifier `fail` run and no `revise` implementer run. The rule is `isFirstPass` in `workflow/lib/delivery-stats.mjs`.
+- `rework`: merged, with at least one of those two.
+- `blocked`: not merged, and the newest run is `suspended` or reported `needs-user`.
+- `abandoned`: not merged, and the newest run ended as `failed`, `cancelled`, `lost` or `no_report`.
+- `open`: not merged, and the newest run is live or recorded with another status.
+- `unknown`: not merged, and the newest run has a state that the measure does not know.
+
+An issue with more than one merge uses its earliest merge. The measure never infers success. `rates` give `firstPass` and `rework` as a share of the merged issues, `blocked` and `abandoned` as a share of the cohort, and `regression` as `confirmed / (confirmed + clean)`. `denominators` gives each divisor. A rate with a divisor of 0 is `null`.
+
+**Regression evidence.** The caller gives a JSONL file. Each line is `{ "v": 1, "kind": "eva.regression" | "eva.revert", "pr": <integer>, "evidence": <ID>, "at": <ISO instant with time zone>, "coveredUntil": <ISO instant> }`. `coveredUntil` is optional. A line with another key, a bad value or a free-text field is invalid and is counted. A repeated (`kind`, `pr`, `evidence`) counts once. `coveredUntil` says that the file is complete up to that instant. The latest value in the file counts. A caller that gives no `coveredUntil` makes no claim of completeness.
+
+**Regressions.** A merge is mature when `merge.at + maturityDays <= cutoff`. The default is 7 days. Each merge of a cohort issue has one status:
+
+- `immature`: not yet mature. Its evidence is not scored.
+- `confirmed`: mature, with an `eva.regression` record whose `at` is in `[merge.at, merge.at + maturityDays)`.
+- `clean`: mature, with no such record, and `coveredUntil` is at or after `merge.at + maturityDays`.
+- `missing`: mature, with no such record, and no evidence file, no `coveredUntil`, or a `coveredUntil` that is too early. Missing evidence is never `clean`.
+
+An `eva.revert` record never confirms a regression. `revertOnly` counts the mature merges that have a revert record and no confirmed regression. Record counters: `unattributed` (the PR is not a cohort merge, or `at` is outside its window), `unscored` (the record belongs to an immature merge) and `afterCutoff` (`at` is at or after the cutoff). All intervals are half-open.
+
+**Groups.** `groups.origin`, `groups.size` and `groups.domain` each hold `{ coverage, exclusions, values }`. The label of an issue comes from the optional `labels` map `{ <issue>: { origin, size, domain } }`, then from the `merged` fields of the snapshot. A missing label, a label of `unknown` and an invalid label go to the value `unknown`. `coverage` counts `labeled`, `unknown` and `invalid` issues. Each entry in `values` has the same counts, `rates` and `denominators` as the whole result. `exclusions` is the cohort exclusion count, which applies to every group.
+
+**Baseline.** `writeBaseline(storeDir, result, { replace })` stores a result as `quality-baseline.json` in the Eva store, `.apm/eva/`, in one atomic write. It refuses to overwrite a baseline unless the caller passes `replace: true`. A run never replaces the baseline by itself. `readBaseline` returns `null` when there is none and throws for a file that is not a quality result. `compareToBaseline(current, baseline)` compares only results with a window of the same length and the same `maturityDays`. Otherwise it returns `{ comparable: false, reason }`. A comparable result holds the change in each rate, current minus baseline, in total and for each group value. A change is `null` when either rate is `null`.
+
+**Collector.** `qualityCollector({ snapshot, evidenceFile, labels, maturityDays })` returns a collector for [Run budget](#run-budget). It reads the file through `ctx.read` and counts each record with `ctx.take`. A refused read or record makes the status `partial`. The measure then treats the evidence as missing, and the run writes no report that looks complete. The collector writes no file.
+
 ## Quality metrics
 
 `apm-flow stats --quality` measures the inner loop from GitHub alone ([`workflow/lib/quality.mjs`](../lib/quality.mjs)), reading merged PRs in the window (`--since`, up to `--limit`) and regression issues. Without `--quality`, `stats` makes no GitHub calls.

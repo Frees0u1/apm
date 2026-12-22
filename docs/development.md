@@ -122,6 +122,14 @@ To clean up, delete `.apm/eva/history/`, or delete the two files of one source (
 
 If the two SHAs differ, or the file is missing, the detector reports the functions as `unknown` and proposes no gap. [Coverage gaps](../workflow/spec/report.md#coverage-gaps) gives the thresholds, the target roots, the exclusions and the evidence IDs. `test/eva-coverage-gaps.test.mjs` tests the module.
 
+### Delivery quality
+
+`scripts/eva/quality.mjs` measures the outcomes of a fixed cohort from one snapshot and a local evidence file. It exports `measureQuality`, `parseRegressionEvidence`, `compareToBaseline`, `readBaseline`, `writeBaseline` and `qualityCollector`. It is a library and has no command. It reads no GitHub data. You make the evidence file first. Each line is one `eva.regression` or `eva.revert` record. Write `coveredUntil` on a record to say that the file is complete up to that instant. Without it, every mature merge is `missing`, never clean.
+
+`writeBaseline` stores the result in `.apm/eva/quality-baseline.json`. It keeps an existing baseline unless you pass `replace: true`. `compareToBaseline` compares only windows of the same length. To clean up, delete the file.
+
+[Delivery quality](../workflow/spec/report.md#delivery-quality) gives the definitions, the evidence format and the exclusions. `test/eva-quality.test.mjs` tests the module.
+
 ### Layout and CI
 
 Repository layout:
