@@ -8,7 +8,7 @@ import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
-  canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, isCurrent, joinPage, livePanelSchema, panelSchema, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge,
+  canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
   decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
@@ -1543,4 +1543,88 @@ test("runs tracker: attention reads once and a late answer under a moved filter 
   assert.equal(t.emitted.at(-1)?.attention, null, "the late answer under a moved filter writes nothing");
   t.tracker.select("acme/a", "attention", "", new Set());
   assert.deepEqual(t.calls, ["attention:acme/a", "attention:acme/a"], "coming back reads again");
+});
+
+test("non-blocking: parseNonBlockingWait and formatNonBlockingWait match 1m..5h integer-minute rules", () => {
+  assert.deepEqual(parseNonBlockingWait(1), { ok: true, minutes: 1 });
+  assert.deepEqual(parseNonBlockingWait("1m"), { ok: true, minutes: 1 });
+  assert.deepEqual(parseNonBlockingWait("15m"), { ok: true, minutes: 15 });
+  assert.deepEqual(parseNonBlockingWait("1h"), { ok: true, minutes: 60 });
+  assert.deepEqual(parseNonBlockingWait("1.5h"), { ok: true, minutes: 90 });
+  assert.deepEqual(parseNonBlockingWait("5h"), { ok: true, minutes: 300 });
+  assert.deepEqual(parseNonBlockingWait(300), { ok: true, minutes: 300 });
+  for (const bad of ["", "0", "0m", "301m", "5.5h", 0, 301, 1.5, "1.5m", "abc", null, undefined]) {
+    const res = parseNonBlockingWait(bad as string | number | null | undefined);
+    assert.equal(res.ok, false, `expected ${String(bad)} to be rejected`);
+  }
+  assert.equal(formatNonBlockingWait(15), "15m");
+  assert.equal(formatNonBlockingWait(60), "1h");
+  assert.equal(formatNonBlockingWait(90), "90m");
+  assert.equal(formatNonBlockingWait(300), "5h");
+});
+
+test("non-blocking: panelSchema, runPill, slotWhere, needsAttention, userWaitSuspendedRuns, and eventText", () => {
+  // Backward compatibility: older engines omit nonBlocking and userWaitSuspended.
+  const withoutNb = panelSchema.parse(panel());
+  assert.equal(withoutNb.nonBlocking, undefined);
+
+  const withNb = panelSchema.parse(panel({
+    nonBlocking: { enabled: true, waitMinutes: 20, updatedAt: iso(1000), updatedBy: "alice", source: "runtime" },
+  }));
+  assert.deepEqual(withNb.nonBlocking, { enabled: true, waitMinutes: 20, updatedAt: iso(1000), updatedBy: "alice", source: "runtime" });
+
+  const waitingSuspended = run({
+    run: "r-uws", state: "waiting", slot: false,
+    userWaitSuspended: { at: iso(5_000), since: iso(960_000), reason: "permission", thresholdMinutes: 15, pendingResume: null },
+  });
+  const queuedResume = run({
+    run: "r-res", state: "waiting", slot: false,
+    userWaitSuspended: { at: iso(5_000), since: iso(960_000), reason: "permission", thresholdMinutes: 15, pendingResume: { requestId: "req-1", answer: "once" } },
+  });
+
+  assert.equal(runPill("waiting", waitingSuspended).word, "suspended: waiting on you");
+  assert.equal(runPill("waiting", queuedResume).word, "queued: resume");
+  assert.equal(needsAttention(waitingSuspended), true);
+  assert.equal(needsAttention(queuedResume), false);
+
+  const slots = runSlots([{ role: "implementer", max: 2 }], [waitingSuspended, queuedResume]);
+  assert.equal(slots[0].filled.length, 0);
+  assert.deepEqual(userWaitSuspendedRuns([waitingSuspended, queuedResume], slots).map((r) => r.run), ["r-uws", "r-res"]);
+  assert.equal(runsEmpty("active", 1, 0, 2), false);
+  assert.equal(runsEmpty("active", 0, 0, 0), true);
+  assert.match(slotWhere(slots, waitingSuspended), /suspended waiting on you/);
+  assert.match(slotWhere(slots, queuedResume), /queued to resume/);
+
+  assert.match(eventText({ kind: "non-blocking.suspend", thresholdMinutes: 15 }), /suspended waiting on you after 15m/);
+  assert.match(eventText({ kind: "non-blocking.resume", answer: "once" }), /resumed after answer \(once\)/);
+  assert.match(eventText({ kind: "non-blocking.clear", reason: "state-changed" }), /suspension cleared \(state-changed\)/);
+});
+
+test("apm server: setNonBlocking validates 1m..5h, forwards --on/--off/--wait/--by, and nudges", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await assert.rejects(apm.setNonBlocking("acme/widgets", {}), /Specify enabled or wait/);
+  await assert.rejects(apm.setNonBlocking("acme/widgets", { wait: "0m" }), /out of range/);
+  await assert.rejects(apm.setNonBlocking("acme/widgets", { wait: "301m" }), /out of range/);
+  await assert.rejects(apm.setNonBlocking("acme/widgets", { wait: "5.5h" }), /out of range/);
+  await assert.rejects(apm.setNonBlocking("acme/widgets", { wait: "1.5m" }), /whole number/);
+  assert.equal(f.calls.length, 0);
+
+  await apm.setNonBlocking("acme/widgets", { enabled: true });
+  await apm.setNonBlocking("acme/widgets", { enabled: false, wait: "2h" });
+  await apm.setNonBlocking("acme/widgets", { wait: 30 });
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), [
+    "engine non-blocking --on --by alice",
+    "engine non-blocking --off --wait 120m --by alice",
+    "engine non-blocking --wait 30m --by alice",
+  ]);
+  assert.equal(f.nudges(), 3);
+
+  const st = partOf("acme/widgets", "status", {
+    checkout: "/src/widgets",
+    panel: panel({ nonBlocking: { enabled: true, waitMinutes: 15, updatedAt: iso(0), updatedBy: "alice", source: "runtime" } }),
+    error: null,
+  }, null, NOW) as EngineStatus;
+  assert.equal(st.panel?.nonBlocking?.enabled, true);
+  assert.equal(st.panel?.nonBlocking?.waitMinutes, 15);
 });
