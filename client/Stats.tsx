@@ -13,11 +13,10 @@ import { useUserRefresh } from "./refresh";
 import { cssEscaper, refocusIfLost, type FocusDoc } from "./focus-opener";
 import { useFocusReturn } from "./useFocusReturn";
 import { human, minutes, money } from "../shared/stats-view.mjs";
-import { age } from "./format";
 import { Banner, Btn, Empty, InlineError, MONO, msg, SettingInput, Segmented, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
 import { flowPercent, flowSummary, layoutFlow, ribbonPath } from "./permission-flow";
-import { kpiScaled, kpis, kpiText, statsState, trendPath, type Kpi } from "./stats-kpis";
+import { kpiScaled, kpis, kpiText, statsState, trendPath, updatedText, type Kpi } from "./stats-kpis";
 import { optical, radius, space, type } from "./tokens";
 
 export const STATS_KEY = ["apm", "stats"];
@@ -88,7 +87,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   else if (data?.status === "no-checkout") {
     content = (
       <Empty title={`No checkout of ${repo} on this host`}
-        text={`Agent statistics come from the agent transcripts on the machine that ran the agents. Open a checkout of ${repo} as a Paseo workspace on this host, or choose its path.`}>
+        text="Open it as a Paseo workspace, or choose its path.">
         {choosing ? null : <Btn kind="secondary" label="Choose checkout" a11y="Choose checkout" onPress={() => { remember(); setChoosing(true); }} />}
       </Empty>
     );
@@ -105,17 +104,17 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
         {failed && !shown ? null : pending ? (
           <View aria-busy accessibilityLabel="Loading agent statistics" style={{ gap: space[6] }}><TileSkeletons /><Skeleton h={132} r={radius.panel} /></View>
         ) : state === "empty" ? (
-          <Empty title={`No agent runs ${WINDOW_TEXT[p.window].last}`} text={`Runs show here once an agent has worked in ${repo}. Try a longer window.`}>
+          <Empty title={`No agent runs ${WINDOW_TEXT[p.window].last}`} text={next ? "Try a longer window." : undefined}>
             {next ? <Btn kind="secondary" label={WINDOW_TEXT[next].show} a11y={WINDOW_TEXT[next].show} onPress={() => p.onWindow(next)} /> : null}
           </Empty>
         ) : (
           <View aria-busy={loading} accessibilityLabel={loading ? "Loading agent statistics" : undefined} style={{ gap: space[6] }}>
             {delivery ? <Tiles delivery={delivery} /> : state === "all-time" ? (
-              <Empty title="Delivery figures need a time window" text="Run records are kept for a limited time, so delivery figures cover 7 or 30 days.">
+              <Empty title="Delivery figures need a time window">
                 <Btn kind="secondary" label={WINDOW_TEXT["30d"].show} a11y={WINDOW_TEXT["30d"].show} onPress={() => p.onWindow("30d")} />
               </Empty>
             ) : state === "no-delivery" ? (
-              <Empty title="Delivery figures are not available" text="The apm-flow on this host is older than the board and prints none. Update it to see merged PRs and cycle time." />
+              <Empty title="Delivery figures are not available" text="Update apm-flow on this host." />
             ) : <TileSkeletons />}
             {shown ? <Totals data={shown} /> : null}
             {shown?.permissions?.flow ? <PermissionFlowChart flow={shown.permissions.flow} /> : null}
@@ -139,7 +138,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
             </View>
             <View style={{ flex: 1 }} />
             {shown || updating ? (
-              <Text aria-live="polite" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{updating ? "Updating…" : `Updated ${age(shown!.computedAt)} ago`}</Text>
+              <Text aria-live="polite" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{updating ? "Updating…" : updatedText(shown!.computedAt)}</Text>
             ) : null}
           </View>
           <CheckoutRow repo={repo} editing={choosing} onEditing={(on) => { if (on) remember(); setChoosing(on); }} />
@@ -328,7 +327,7 @@ function AgentTable({ rows }: { rows: AgentRow[] }) {
                     <Text style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{agentMedian(r)}</Text>
                   </View>
                   <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>
-                    {`${r.prs} PR${r.prs === 1 ? "" : "s"} · ${r.merged} merged · ${r.reviseRounds} revise · ${agentCost(r)} · ${agentTokens(r)}`}
+                    {[`${r.prs} PR${r.prs === 1 ? "" : "s"}`, `${r.merged} merged`, `${r.reviseRounds} revise`, r.costUsd == null ? null : agentCost(r), r.tokens == null ? null : agentTokens(r)].filter(Boolean).join(" · ")}
                   </Text>
                 </View>
               ) : (
@@ -352,9 +351,8 @@ function Note({ unpriced }: { unpriced: boolean }) {
   const line = (t: ReactNode) => <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t}</Text>;
   return (
     <View style={{ gap: space[1] }}>
-      {line("Est. cost is what these tokens would cost at API list prices. It is not a bill: a subscription is not charged per token.")}
-      {line("Cost and tokens are read from the Claude Code and Codex transcripts on this Paseo host; Antigravity (agy) runs are not counted.")}
-      {unpriced ? line(<>* Some tokens are for a model without a price. Add it under <Text style={{ fontFamily: MONO }}>stats.prices</Text> in <Text style={{ fontFamily: MONO }}>.github/apm.yml</Text>.</>) : null}
+      {line("Est. cost at API list prices; agy runs not counted.")}
+      {unpriced ? line(<>* Partly priced: add the model under <Text style={{ fontFamily: MONO }}>stats.prices</Text>.</>) : null}
     </View>
   );
 }
