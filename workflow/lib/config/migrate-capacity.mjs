@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
-import { ignore } from "../../../shared/ignore.mjs";
+import { staleBranches } from "./stale-branches.mjs";
 import { atomicWrite } from "./store.mjs";
 
 const OLD = "maxImplementers";
@@ -36,21 +36,6 @@ export function moveCapacityKey(doc) {
     target.key.commentBefore = comment;
   }
   return set ? "drop" : "move";
-}
-
-// The open PRs whose branch still has the old example file: after the deployment each such worktree fails the config check.
-function staleBranches(gh) {
-  const out = [];
-  for (const p of gh?.openPrs?.() ?? []) {
-    if (p.isCrossRepository) continue;
-    try {
-      const file = gh.json("api", `repos/{owner}/{repo}/contents/.github/apm.example.yml?ref=${encodeURIComponent(p.headRefName)}`);
-      if (YAML.parse(Buffer.from(file?.content ?? "", "base64").toString("utf8"))?.dispatch?.[OLD] !== undefined) out.push(`#${p.number} (${p.headRefName})`);
-    } catch (e) {
-      ignore("a branch without a readable example file has nothing to merge", e);
-    }
-  }
-  return out;
 }
 
 // The edit of one runtime override on key `dispatch` whose mapping has the old member: the new entry value, with the
@@ -91,7 +76,7 @@ export function planCapacity(store, { gh = null } = {}) {
   } catch {
     runtime = [];
   }
-  return { repo: store.slug, files, runtime, errors, branches: files.some((f) => f.kind === "example") ? staleBranches(gh) : [] };
+  return { repo: store.slug, files, runtime, errors, branches: files.some((f) => f.kind === "example") ? staleBranches(gh, (text) => YAML.parse(text)?.dispatch?.[OLD] !== undefined) : [] };
 }
 
 export const capacityIsEmpty = (p) => !p.files.length && !p.runtime.length && !p.errors.length;

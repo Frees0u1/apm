@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { ignore } from "../shared/ignore.mjs";
 import { placeholderValues } from "../workflow/lib/agysettings.mjs";
 import { compile } from "../workflow/lib/policy.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
@@ -583,7 +584,7 @@ test("no start retry runs before retryAt, or on a tick where the host does not a
   advance(30_000);
   const list = mem.list.bind(mem);
   mem.list = () => { throw new Error("Transport not connected"); };
-  await tick(engine).catch(() => {});
+  await tick(engine).catch((e) => ignore("the tick may fail while the host is down; the next assert checks the effect", e));
   assert.equal(calls.length, 1, "the host did not answer");
   mem.list = list;
   await tick(engine);

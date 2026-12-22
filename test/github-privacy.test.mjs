@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pushPrAssets } from "../workflow/lib/prassets.mjs";
+import { imageKind, pushPrAssets } from "../workflow/lib/prassets.mjs";
 
 const options = { home: "/Users/example", hostname: "machine.example.local" };
 test("rejects private information without reproducing it in the error", () => {
@@ -45,6 +45,65 @@ test("checks issue comments, API fields and input files before a write", () => {
   assert.doesNotThrow(() => checkGhWrite(["pr", "view", "10", "--json", "body"]));
   assert.doesNotThrow(() => checkGhWrite(["pr", "comment", "10", "--body", "See test/example.mjs"]));
 });
+test("checks -F body files, flags before the action, default actions and more publish commands", () => {
+  const privatePath = "/Users/example/project/file";
+  const readFile = () => Buffer.from(privatePath);
+  // AC-1: -F is a body file outside gh api
+  assert.throws(() => checkGhWrite(["issue", "comment", "1", "-F", "notes.md"], { readFile }), /home path/);
+  assert.throws(() => checkGhWrite(["pr", "comment", "1", "-Fnotes.md"], { readFile }), /home path/);
+  assert.throws(() => checkGhWrite(["pr", "comment", "1", "--body-file=notes.md"], { readFile }), /home path/);
+  // AC-2: flags before the action
+  assert.throws(() => checkGhWrite(["pr", "-R", "o/r", "comment", "5", "--body", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["issue", "--repo", "o/r", "comment", "5", "--body", privatePath]), /home path/);
+  // AC-3: only read actions skip the check; unknown actions are checked
+  assert.throws(() => checkGhWrite(["pr", "frobnicate", "5", "--body", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["pr", "--body", privatePath]), /home path/);
+  for (const a of ["view", "list", "diff", "checks", "status"]) assert.doesNotThrow(() => checkGhWrite(["pr", a, "5", "--json", privatePath]));
+  // AC-4: gist refused, more write commands checked
+  assert.throws(() => checkGhWrite(["gist", "create", "f.txt"]), /gist/);
+  assert.throws(() => checkGhWrite(["gist", "edit", "abc"]), /gist/);
+  assert.throws(() => checkGhWrite(["pr", "merge", "5", "--subject", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["pr", "merge", "5", "-F", "m.md"], { readFile }), /home path/);
+  assert.throws(() => checkGhWrite(["repo", "edit", "--description", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["label", "create", "x", "--description", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["label", "edit", "x", "--name", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["release", "edit", "v1", "--notes", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["release", "edit", "v1", "--notes-file", "n.md"], { readFile }), /home path/);
+  // Review findings: a flag before the action may take a value, so the parse fails closed
+  assert.throws(() => checkGhWrite(["pr", "--body-file", "view", "comment", "5"], { readFile }), /home path/);
+  assert.throws(() => checkGhWrite(["gist", "--desc", "list", "create", "f"]), /gist/);
+  assert.throws(() => checkGhWrite(["release", "--notes", "view", "create", "v1"]), /upload/);
+  assert.throws(() => checkGhWrite(["label", "--description", privatePath, "create", "x"]), /home path/);
+  assert.doesNotThrow(() => checkGhWrite(["pr", "-Ro/r", "view", "5"]));
+  assert.throws(() => checkGhWrite(["pr", "--repo=o/r", "comment", "5", "--body", privatePath]), /home path/);
+  // combined short flags with F read the body file
+  assert.throws(() => checkGhWrite(["pr", "create", "-dF", "f.md"], { readFile }), /home path/);
+  assert.throws(() => checkGhWrite(["pr", "review", "5", "-aF", "f.md"], { readFile }), /home path/);
+  assert.throws(() => checkGhWrite(["pr", "merge", "5", "-dFf.md"], { readFile }), /home path/);
+  // aliases and extensions cannot hide a publish command
+  assert.throws(() => checkGhWrite(["alias", "set", "c", "pr comment"]), /alias/);
+  assert.throws(() => checkGhWrite(["alias", "import", "f"]), /alias/);
+  assert.throws(() => checkGhWrite(["extension", "install", "o/gh-x"]), /extension/);
+  assert.throws(() => checkGhWrite(["extension", "exec", "x"]), /extension/);
+  assert.throws(() => checkGhWrite(["repo", "--source=.", "create", "r"]), /upload/);
+  assert.throws(() => checkGhWrite(["repo", "--description=ok", "create", "r", "--push"]), /upload/);
+  // more publish commands
+  assert.throws(() => checkGhWrite(["repo", "create", "r", "--description", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["repo", "create", "r", "--push"]), /upload/);
+  assert.throws(() => checkGhWrite(["repo", "create", "r", "--source=."]), /upload/);
+  assert.throws(() => checkGhWrite(["variable", "set", "N", "--body", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["secret", "set", "N", "--body", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["project", "item-create", "1", "--title", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["project", "create", "--title", privatePath]), /home path/);
+  assert.throws(() => checkGhWrite(["workflow", "run", "w.yml", "-f", `k=${privatePath}`]), /home path/);
+  assert.doesNotThrow(() => checkGhWrite(["project", "list"]));
+  assert.doesNotThrow(() => checkGhWrite(["workflow", "list"]));
+  assert.doesNotThrow(() => checkGhWrite(["variable", "list"]));
+  // AC-5: gh api keeps -F as a field
+  assert.doesNotThrow(() => checkGhWrite(["api", "repos/o/r/issues/1", "-X", "PATCH", "-F", "number=5"], { readFile }));
+  assert.doesNotThrow(() => checkGhWrite(["repo", "view", "o/r"]));
+  assert.doesNotThrow(() => checkGhWrite(["label", "list"]));
+});
 test("does not echo sensitive GitHub diagnostics", () => {
   const secret = "/Users/example/private/file";
   const error = formatGhError(["api", "repos/o/r"], { status: 1, stderr: secret });
@@ -58,9 +117,61 @@ test("the agent command guard fails before publishing and hides the rejected tex
   assert.match(r.stderr, /publication refused/);
   assert.ok(!r.stderr.includes(secret));
 });
-test("screenshots with a plain-text private path in metadata are stopped before git", (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-privacy-"));
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const tmpDir = (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-privacy-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, "image.png"), Buffer.from("PNG metadata /Users/example/private/file"));
-  assert.throws(() => pushPrAssets({ cwd: dir, pr: 1, files: ["image.png"] }), /publication refused/);
+  return dir;
+};
+test("screenshots with a plain-text private path in metadata are stopped before git", (t) => {
+  const dir = tmpDir(t);
+  fs.writeFileSync(path.join(dir, "image.png"), Buffer.concat([PNG, Buffer.from("metadata /Users/example/private/file")]));
+  assert.throws(() => pushPrAssets({ cwd: dir, root: dir, pr: 1, files: ["image.png"] }), /publication refused/);
+});
+test("credential rule covers common key formats and not look-alikes", () => {
+  const dashes = "-----";
+  for (const input of [
+    `${dashes}BEGIN RSA ` + `PRIVATE KEY${dashes}`,
+    `${dashes}BEGIN ` + `PRIVATE KEY${dashes}`,
+    `${dashes}BEGIN OPENSSH ` + `PRIVATE KEY${dashes}`,
+    "AKIA" + "A".repeat(16),
+    "xoxb-" + "1".repeat(12),
+    "AIza" + "a".repeat(35),
+    "npm_" + "a".repeat(36),
+    "glpat-" + "a".repeat(20),
+  ]) assert.deepEqual(privateContent(input, options), ["credential"]);
+  for (const input of ["npm_config_cache", "akia" + "a".repeat(16), "xoxb-1", "the private key is secret", "npm_" + "a".repeat(10)]) assert.deepEqual(privateContent(input, options), []);
+});
+test("pr-assets accepts a screenshot inside the worktree and stops only at the missing origin", (t) => {
+  const dir = tmpDir(t);
+  fs.mkdirSync(path.join(dir, ".apm/tmp"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".apm/tmp/shot.png"), PNG);
+  assert.throws(() => pushPrAssets({ cwd: dir, root: dir, pr: 1, files: [".apm/tmp/shot.png"] }), /no `origin` remote/);
+});
+test("pr-assets refuses a key file, a wrong type and a file outside the worktree without echoing the path", (t) => {
+  const dir = tmpDir(t);
+  const outside = tmpDir(t);
+  const refuse = (files, message) => assert.throws(() => pushPrAssets({ cwd: dir, root: dir, pr: 1, files }), (e) => message.test(e.message) && !e.message.includes(dir) && !e.message.includes(outside));
+  fs.writeFileSync(path.join(dir, "key.pem"), "key");
+  fs.writeFileSync(path.join(dir, "key.png"), "-----BEGIN " + "PRIVATE KEY-----");
+  fs.writeFileSync(path.join(outside, "shot.png"), PNG);
+  fs.symlinkSync(path.join(outside, "shot.png"), path.join(dir, "link.png"));
+  refuse(["key.pem"], /not an allowed image type/);
+  refuse(["key.png"], /does not match its extension/);
+  refuse([path.join(outside, "shot.png")], /outside the worktree/);
+  refuse(["link.png"], /outside the worktree/);
+  refuse(["missing.png"], /not a readable file/);
+  fs.symlinkSync("loop.png", path.join(dir, "loop.png"));
+  refuse(["loop.png"], /not a readable file/);
+});
+test("the svg check wants an svg root element, not text or html that holds one", () => {
+  const svg = (s) => imageKind(Buffer.from(s), ".svg");
+  assert.ok(svg('<?xml version="1.0"?>\n<!-- logo -->\n<svg xmlns="http://www.w3.org/2000/svg"/>'));
+  assert.ok(svg("\uFEFF  <svg/>"));
+  assert.ok(!svg("<!-- <svg> -->\nsecret text"));
+  assert.ok(!svg("<html><body><svg></svg></body></html>"));
+  assert.ok(!svg("<\0<svg>"));
+});
+test("the credential rule also covers AWS temporary keys, Slack refresh tokens and PGP key blocks", () => {
+  for (const input of ["ASIA" + "A".repeat(16), "xoxe-" + "1".repeat(12), "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----"]) assert.deepEqual(privateContent(input, options), ["credential"]);
 });

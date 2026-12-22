@@ -18,9 +18,9 @@ import { editBinding, readBinding } from "../engine/implementers.mjs";
 import { indexed } from "../engine/state/common.mjs";
 import { STATE_VERSION, hasStateRecords, readStateVersion, stateDirExists } from "../engine/state/version.mjs";
 import { upgradeState } from "../engine/upgrade.mjs";
-import { ignore } from "../../../shared/ignore.mjs";
 import { stateOf } from "../engine/state/index.mjs";
 import { readJson, writeJson } from "../state.mjs";
+import { staleBranches } from "./stale-branches.mjs";
 import { atomicWrite } from "./store.mjs";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -73,21 +73,6 @@ export function configTargets(store) {
   return out;
 }
 
-// The open PRs whose branch still has the old example file: after the deployment each such worktree fails the config check.
-function staleBranches(gh) {
-  const out = [];
-  for (const p of gh.openPrs?.() ?? []) {
-    if (p.isCrossRepository) continue;
-    try {
-      const file = gh.json("api", `repos/{owner}/{repo}/contents/.github/apm.example.yml?ref=${encodeURIComponent(p.headRefName)}`);
-      if (renameInText(Buffer.from(file?.content ?? "", "base64").toString("utf8")).count) out.push(`#${p.number} (${p.headRefName})`);
-    } catch (e) {
-      ignore("a branch without the example file has nothing to merge", e);
-    }
-  }
-  return out;
-}
-
 // The bindings that wait for the engine's key of the new updated_at (see applyReady): [issue].
 const marker = (n) => `migrate:ready:${n}`;
 const pendingMarkers = (st) => st.bindings.list().filter((b) => (b.seen || []).includes(marker(b.issue))).map((b) => b.issue);
@@ -113,7 +98,7 @@ export function planReady({ store, stateDir, gh }) {
       plan.label = fresh ? null : { color: old.color, description: old.description ?? "" };
       plan.items = gh.list(`repos/{owner}/{repo}/issues?state=open&labels=${encodeURIComponent(old.name)}&per_page=100`).map((i) => ({ number: i.number, pr: Boolean(i.pull_request), updated_at: i.updated_at ?? "" }));
     } else if (!fresh) notes.push(`the repository has neither the label ${OLD_STATE} nor ${NEW_STATE}: labels sync creates ${NEW_STATE} from the config`);
-    const stale = staleBranches(gh);
+    const stale = staleBranches(gh, (text) => renameInText(text).count);
     if (stale.length) notes.push(`open PRs whose branch still has the old .github/apm.example.yml (merge the default branch into each after the config change lands): ${stale.join(", ")}`);
   } else notes.push("no GitHub origin: the label and the open items are not migrated");
   if (stateDirExists(stateDir)) {

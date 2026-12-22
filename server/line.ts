@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { stateBase, stateDirOf } from "./agents.ts";
 import { checkProjection, lineAt, lineBrief, lineEvents, projectionSource, type LineProjection, type LineSource } from "../shared/line-history.mjs";
+import { ignore } from "../shared/ignore.mjs";
 import { STATE_VERSION } from "../shared/state-version.mjs";
 
 export type LineDeps = {
@@ -35,7 +36,8 @@ export function parseProjection(text: string): { cache: LineProjection } | { why
   let cache: unknown;
   try {
     cache = JSON.parse(text);
-  } catch {
+  } catch (e) {
+    ignore("the reason is returned as data: not JSON", e);
     return { why: "not JSON" };
   }
   const status = checkProjection(cache, digest);
@@ -63,7 +65,8 @@ export function createLineReader(deps: LineDeps) {
     try {
       const v = text === null ? null : (JSON.parse(text) as { v?: unknown }).v;
       return typeof v === "number" ? v : null;
-    } catch {
+    } catch (e) {
+      ignore("text that is not JSON has no version", e);
       return null;
     }
   };
@@ -98,7 +101,8 @@ export function createLineReader(deps: LineDeps) {
                 const doc = raw ? JSON.parse(raw) as { v?: unknown; planned?: unknown; why?: unknown } : null;
                 rec = doc?.v === 1 && Number.isSafeInteger(doc.planned) && typeof doc.why === "string"
                   ? { planned: doc.planned as number, why: doc.why as string } : null;
-              } catch {
+              } catch (e) {
+                ignore("a plan record that is not JSON counts as no record", e);
                 rec = null;
               }
             }
@@ -151,7 +155,8 @@ export function fsLineDeps(cli: LineDeps["cli"], log: LineDeps["log"], base = st
   const text = (file: string) => {
     try {
       return fs.readFileSync(file, "utf8");
-    } catch {
+    } catch (e) {
+      ignore("an unreadable file counts as no file", e);
       return null;
     }
   };
@@ -162,7 +167,8 @@ export function fsLineDeps(cli: LineDeps["cli"], log: LineDeps["log"], base = st
       try {
         const s = fs.statSync(file, { bigint: true });
         return `${s.ino}:${s.size}:${s.mtimeNs}`;
-      } catch {
+      } catch (e) {
+        ignore("a file that cannot be stat'ed has no stamp", e);
         return null;
       }
     },
@@ -172,7 +178,8 @@ export function fsLineDeps(cli: LineDeps["cli"], log: LineDeps["log"], base = st
       const raw = dir ? text(`${dir}/snapshot.json`) : null;
       try {
         return raw === null ? null : JSON.parse(raw);
-      } catch {
+      } catch (e) {
+        ignore("a snapshot that is not JSON counts as no snapshot", e);
         return null;
       }
     },
