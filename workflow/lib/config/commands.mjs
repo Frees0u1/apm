@@ -132,7 +132,7 @@ export function profileShow(store, name, { json = false, primary } = {}) {
 }
 
 // `apm-flow profile <sub> [args]`: routes a subcommand to its function.
-export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, changes, drain, yes, by, primary } = {}) {
+export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, changes, drain, yes, by, primary, pinned } = {}) {
   switch (sub) {
     case "ls":
     case "list":
@@ -140,7 +140,7 @@ export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, 
     case "show":
       return profileShow(store, a, { json, primary });
     case "use":
-      return profileUse(store, a, { by, drain });
+      return profileUse(store, a, { by, drain, pinned });
     case "drain":
       return profileDrain(store, a, { by, yes });
     case "drop-provider":
@@ -167,7 +167,9 @@ export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, 
 // Switches the active profile (a local one; a template is copied first with profile new --from). Only the new
 // profile's providers are enabled: pinned work (a bound implementer, a suspended run) on a provider it drops waits.
 // With drain, each dropped provider gets a drain entry instead, so it finishes its remaining work and takes no new work.
-export function profileUse(store, name, { by, drain = false } = {}) {
+// pinned(providers) (read-only, injected by the CLI) returns [{ issue, provider }]: the issues whose implementer is
+// pinned to one of the dropped providers. They are named with the commands that move them or let them finish.
+export function profileUse(store, name, { by, drain = false, pinned = null } = {}) {
   if (!name) throw usage("profile use <name> [--drain]");
   if (name.startsWith("repo:") || !store.hasProfile(name)) {
     const bare = name.replace(/^repo:/, "");
@@ -188,6 +190,15 @@ export function profileUse(store, name, { by, drain = false } = {}) {
     for (const provider of dropped) store.addRuntime({ kind: "drain", provider, reason: `profile switched from ${from} to ${to}`, by }, { replace: (x) => x.kind === "drain" && x.provider === provider });
     lines.push(`${dropped.join(", ")} finish${dropped.length === 1 ? "es" : ""} the remaining work and take${dropped.length === 1 ? "s" : ""} no new work (apm-flow runtime rm <id> stops it)`);
   } else if (dropped.length) lines.push(`${dropped.join(", ")} turned off: its remaining work waits until a profile uses it again (apm-flow profile drain <provider> lets it finish)`);
+  if (dropped.length && pinned) {
+    const rows = pinned(dropped) ?? [];
+    for (const provider of dropped) {
+      const issues = rows.filter((x) => x.provider === provider).map((x) => `#${x.issue}`);
+      if (!issues.length) continue;
+      const finish = drain ? "" : `; apm-flow profile drain ${provider} --yes lets it finish them`;
+      lines.push(`${provider}: ${issues.join(", ")} stay pinned to it (apm-flow engine handoff --from ${provider} moves them${finish})`);
+    }
+  }
   return { out: lines.join("\n") };
 }
 

@@ -610,6 +610,29 @@ test("Slice 4: single-run pool probing and multi-provider isolation", async (t) 
   assert.deepEqual(t4.resumed, [{ run: sibling, to: "running" }]);
 });
 
+test("recovery probe gate (#1558): an active probe run and an intent-bearing suspended run each block a second probe, read from the run index", async (t) => {
+  const { recoveryProviderStatus } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine } = setup(t, { issues: [] });
+  const gate = () => recoveryProviderStatus(engine, engine.now())("claude");
+  assert.notEqual(gate().detail, "waiting for the quota recovery probe");
+  const make = (id, issue) => {
+    const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue, role: "implementer", run: id }, engine.now()), engine.now());
+    const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, prompt: "work" });
+    runs.transition(dir, r.run, "starting", {}, engine.now());
+    runs.transition(dir, r.run, "running", { backend: h }, engine.now());
+    return r.run;
+  };
+  const running = make("probe1", 12);
+  runs.updateRun(dir, running, { quotaProbe: "claude" }, engine.now());
+  assert.equal(gate().detail, "waiting for the quota recovery probe", "an active probe run");
+  assert.equal(recoveryProviderStatus(engine, engine.now())("claude", { resumeRun: running }).detail === "waiting for the quota recovery probe", false, "the probe run itself is not blocked");
+  runs.updateRun(dir, running, { quotaProbe: null }, engine.now());
+  assert.notEqual(gate().detail, "waiting for the quota recovery probe", "no probe left");
+  const other = make("susp1", 13);
+  runs.updateRun(dir, other, { state: "suspended", suspension: { pool: "claude", intent: { id: "msg-1", at: new Date(engine.now()).toISOString() } } }, engine.now());
+  assert.equal(gate().detail, "waiting for the quota recovery probe", "a suspended run with a resume intent");
+});
+
 test("Slice 4: a quota probe that never ends expires after 20 minutes and clears the claim", async (t) => {
   const { expireQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
   const { dir, mem, engine, advance } = setup(t, { issues: [] });
