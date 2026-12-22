@@ -1,6 +1,6 @@
 // Repository operations behind the CLI: label sync/check, audit, native Status, pool, PR state.
 import { checkIssues, describeStep, labelDrift, planSync } from "./labels.mjs";
-import { backlogTypeExclusions, branchFor, issueFromBranch, marker, queueOrder, typeProblem, typeReasonText, typeRemedy, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
+import { backlogTypeExclusions, branchFor, isEpic, issueFromBranch, marker, queueOrder, typeProblem, typeReasonText, typeRemedy, PR_STATES, STATES, tickChecklist } from "./protocol.mjs";
 import { backlogOf } from "./status.mjs";
 import { syncVerdict } from "./verdict.mjs";
 import { deferredIssues } from "./config/runtime.mjs";
@@ -208,7 +208,8 @@ export function pool(config, gh, budget) {
   const issues = gh.openIssues();
   // Deferrals are runtime entries (apm-flow defer); a deferral whose label condition is met no longer counts.
   const skip = new Set(deferredIssues(config.root, { issues }));
-  const pending = issues.filter((i) => names(i).includes("Ready") && !skip.has(i.number));
+  const epics = issues.filter((i) => names(i).includes("Ready") && isEpic(i));
+  const pending = issues.filter((i) => names(i).includes("Ready") && !isEpic(i) && !skip.has(i.number));
   // Queue order (priority, then lowest number); issues waiting on an open issue come last, marked.
   // Only dispatchable Ready issues hold capacity; one waiting on an open issue does not keep Backlog out.
   const open = new Set(issues.map((i) => i.number));
@@ -220,6 +221,7 @@ export function pool(config, gh, budget) {
   const working = issues.filter((i) => names(i).includes("Working")).length;
   const free = Math.max(0, cap - working);
   const notes = [`capacity: ${free} of ${cap} free (${working} Working)`];
+  for (const e of epics) notes.push(`Ready skipped: #${e.number}: epic`);
   const linkedForExcluded = new Set(gh.openPrs().map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
   const excluded = (config.issueTypes?.length ? backlogTypeExclusions(issues, { open, skip, linked: linkedForExcluded, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: typeof gh.labeler === "function" ? (n) => gh.labeler(n, "Backlog") : () => null }) : []);
   for (const e of excluded) notes.push(`Backlog excluded: #${e.issue.number} (${e.priority}): ${typeReasonText({ reason: e.reason, type: e.type }, config.issueTypes)}; ${e.remedy}`);

@@ -9,6 +9,7 @@ export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"
 export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" };
 // Mode label for maintainer-managed lifecycles: the APM engine starts no automatic workers on items carrying it.
 export const MANUAL_LABEL = "Manual";
+export const EPIC_LABEL = "Epic";
 
 // Phase markers (shared/markers.mjs) move the line after which maintainer input counts as new; the others only mark agent text.
 export { PHASES, phaseOf };
@@ -76,6 +77,8 @@ export function blockedReply(items, opts) {
 }
 
 export const hasManualLabel = (item) => Boolean(item) && labelNames(item).includes(MANUAL_LABEL);
+// An epic is a tracker above split items: its items are the work, so the engine starts no planner or implementer on it.
+export const isEpic = (item) => Boolean(item) && labelNames(item).includes(EPIC_LABEL);
 // The issues an issue depends on: GitHub's native "blocked by" relation first (issue.blockedBy, numbers, from the
 // snapshot or the dependencies API), and only when it names none, the `Depends on #<n>` lines of the body
 // (dependsPattern). Without itself.
@@ -163,7 +166,7 @@ export function backlogTypeExclusions(issues, { open, skip = new Set(), linked =
   const trusted = (u) => Boolean(u?.login) && isTrustedActor(u.login, u.bot, trust);
   const waits = dependsOnOpen(dependsPattern, open);
   return issues
-    .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !skip.has(i.number) && !linked.has(i.number) && !waits(i))
+    .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !isEpic(i) &&!skip.has(i.number) && !linked.has(i.number) && !waits(i))
     .filter((i) => typeProblem(i, issueTypes))
     .filter((i) => !labelNames(i).some((n) => exclude.includes(n)))
     .filter((i) => trusted({ login: i.user?.login, bot: i.user?.type === "Bot" }) || trusted(labeler(i.number)))
@@ -188,7 +191,7 @@ export function backlogCandidates(issues, { open, skip = new Set(), linked = new
   const waits = dependsOnOpen(dependsPattern, open);
   const largest = catalog.filter((l) => l.group === "size").at(-1)?.name;
   return issues
-    .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !skip.has(i.number) && !linked.has(i.number) && !waits(i))
+    .filter((i) => labelNames(i).includes("Backlog") && !hasManualLabel(i) && !isEpic(i) &&!skip.has(i.number) && !linked.has(i.number) && !waits(i))
     .filter((i) => !typeProblem(i, issueTypes))
     .filter((i) => !labelNames(i).some((n) => exclude.includes(n)))
     .filter((i) => trusted({ login: i.user?.login, bot: i.user?.type === "Bot" }) || trusted(labeler(i.number)))
