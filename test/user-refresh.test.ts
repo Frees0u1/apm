@@ -1,7 +1,22 @@
 // The refresh indicator follows the user's own pull or press, never a background refetch (client/refresh.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createUserRefresh } from "../client/refresh.ts";
+import { createUserRefresh, refreshApm, refreshDocs } from "../client/refresh.ts";
+
+// A fake query client: records each invalidated key.
+const fakeClient = () => {
+  const keys: unknown[][] = [];
+  return { keys, qc: { invalidateQueries: (f: { queryKey: readonly unknown[] }) => { keys.push([...f.queryKey]); return Promise.resolve(); } } };
+};
+
+test("a Docs pull invalidates the docs key, a phone APM pull the toolbar key and the webhook status", async () => {
+  const d = fakeClient();
+  await refreshDocs(d.qc);
+  assert.deepEqual(d.keys, [["apm", "docs"]]);
+  const a = fakeClient();
+  await refreshApm(a.qc);
+  assert.deepEqual(a.keys, [["apm", "config"], ["apm", "webhook-status"]]);
+});
 
 const tick = () => new Promise((ok) => setImmediate(ok));
 
