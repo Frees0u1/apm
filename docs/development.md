@@ -72,6 +72,33 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
 Paths and process ids are normalized for deterministic output. `test/workflow-engine-trace.test.mjs` asserts determinism and equality against `test/fixtures/engine-trace.jsonl`. Run `npm run trace -- --update` when engine behavior changes intentionally, and `npm run trace -- --ref origin/main [--out <dir>]` to generate `trace.base.jsonl` and `trace.diff` for PR verification on `workflow/lib/engine/**` or `workflow/lib/broker*.mjs`. `--ref` extracts every folder that the engine reads (`TRACE_PATHS` in `scripts/trace/scenarios.mjs`, `skills/` included), so a tree and its ref with the same engine code give the same trace.
 
+### Tab open benchmark
+
+`npm run bench:tabs` measures how long each board tab takes to get the data for its first content. The command runs the board server read path against a real local checkout and its engine state. The read path is `createApm` with the warm worker, `board.ts`, `createStats`, `createDocs` and the line reader. The command does not use Paseo or the client. The script imports nothing from `@getpaseo/plugin`. The server modules that it loads can import that package.
+
+```sh
+npm run bench:tabs -- --ref origin/main
+```
+
+- `--runs <n>` sets the number of runs for each tab. The default is 5.
+- `--ref <git ref>` runs the same reads on that commit. The command makes a temporary worktree under `.apm/tmp/`, runs the server modules and `bin/apm-flow.mjs` of that commit in it, and removes the worktree at the end. The table then shows before (the ref) and after (the tree). A read that the ref does not have is `n/a`.
+- `--repo <owner/name>` selects the repository. The command finds its checkout in the repository registry (`apm-flow repos`). Without this option, the command uses the origin of the current checkout.
+- `--tabs <a,b>` limits the run to the named tabs: `Shell`, `For you`, `Tasks`, `Agents`, `APM`, `Stats`, `Docs`, `Settings`.
+- `--out <dir>` sets the output directory. The default is `.apm/tmp/bench-tabs`. The command writes `tabs.md` (the Markdown table) and `tabs.json` (the same data with the machine, the Node version and the commits).
+
+The tab time is the time until the slowest read of the tab has its first value. A subscription has its first value at its first pushed event. An RPC has its value when it resolves. The `Shell` row is the reads that stay open on every tab: the engine subscriptions of `RepoEnginesProvider`, the sidebar and `whoami`.
+
+The `Settings` row times the reads of the settings pages: the APM config page (`configGet`) and About (`repoWorkflows`). The Settings screen itself starts only `requestProviders`. The always-open `requestsFeed` is also not timed. Both need a Paseo connection, which the script does not start. `NOT_TIMED` in `reads.mjs` lists them with the reason.
+
+Each read starts as the board starts it. The checkout is found on every read, the plugin warm-up reads (`warmListReads`) start when the session opens, and `repoWorkflows` clears the workflow cache first.
+
+- **Cold**: a new process. The warm worker and all caches are empty. Every run starts a new process, and the table shows the median.
+- **Warm**: the second open of the same tab in the same process. The worker and the caches are filled.
+
+A read that needs GitHub and fails because of the network or the sign-in is `skipped`, and the command still exits 0. A read that fails for another reason makes the command exit 1. A `*` in the table marks a tab with a skipped, `n/a` or failed read, a failed run, or a warning. The lines under the table give the reason. The tab time then covers the other reads of the tab. A run that crashes or times out is left out of the median and named in a warning. A tab is failed only when no run gave a result. If a worker read leaves no live warm worker, the reads went through the one-run CLI fallback. A warning then says so, because warm is not a warm worker. An interrupted run (Ctrl-C) ends its child processes and removes the `--ref` worktree.
+
+`scripts/bench-tabs/reads.mjs` is the one list of the reads that each tab starts. Each entry names the client file that holds the read. `test/bench-tabs.test.mjs` checks the entries against the client. When a tab starts a different read, change `reads.mjs` and `harness.ts` in the same change. `harness.ts` copies the wiring of `index.server.ts`, so also change it when that wiring changes. Timings are noisy when other work runs on the machine, so compare runs of one session.
+
 ### Delivery snapshot
 
 `npm run eva:snapshot` reads the engine state directory and prints one JSON snapshot to stdout. The command is offline and read-only. It reads the run records, the decision records, the `merged` events, the `implementer.event` records and the allowlisted intervention events of one fixed UTC window. It makes no GitHub call. It never migrates or writes the state directory. Later Eva scripts read the snapshot and do not read the engine state.
