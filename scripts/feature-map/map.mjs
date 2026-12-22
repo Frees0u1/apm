@@ -62,7 +62,7 @@ export const GROUPS = [
       ["Send", "Send changes requested on PR #"],
       ["Cancel revise", "Cancel revise"],    ],
   },
-  { view: "More link", file: "ReviewBoard.tsx", component: "Summary", controls: [["More", "(no label)", 2]] },
+  { view: "More link", file: "ReviewBoard.tsx", component: "Summary", controls: [["More", "(no label)", 2], ["Read full description", "Read the full description on GitHub"]] },
   { view: "Check row", file: "SettingsView.tsx", component: "CheckRow", controls: [["Check", "{label}"]] },
   { view: "Title link", file: "Board.tsx", component: "TitleLink", controls: [["Open", "{label}"]] },
 
