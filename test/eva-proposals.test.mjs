@@ -91,6 +91,32 @@ test("AC-2: open work excludes a candidate; an unchanged rejection stays suppres
   assert.ok(reconciles(same) && reconciles(changed) && reconciles(open));
 });
 
+test("review finding 1: revision-salted check IDs do not change the fingerprint across revisions", () => {
+  const cases = [
+    { detector: "doc-links", cls: "missing-local-target", file: "docs/a.md", ids: ["check:aaaa1111", "check:bbbb2222"] },
+    { detector: "eslint-suppressions", cls: "obsolete-suppression", file: "scripts/y.mjs", ids: ["chk-aaaa1111", "chk-bbbb2222"] },
+  ];
+  for (const c of cases) {
+    const rev1 = mkSample({ ...c, revision: SHA1, evidence: [c.ids[0]] });
+    const rev2 = mkSample({ ...c, revision: SHA2, evidence: [c.ids[1]] });
+    assert.equal(evidenceFingerprint([c.ids[0]]), evidenceFingerprint([c.ids[1]]));
+    const out = selectProposals({
+      repository: REPO,
+      sources: [src(c.detector, [rev2])],
+      decisions: [{ key: rev1.id, fingerprint: evidenceFingerprint(rev1.evidence) }],
+    });
+    assert.equal(out.proposals.length, 0, c.detector);
+    assert.equal(out.counts.byReason["rejected-unchanged"], 1);
+    // A stable evidence ID that changes brings the candidate back.
+    const changed = selectProposals({
+      repository: REPO,
+      sources: [src(c.detector, [mkSample({ ...c, revision: SHA2, evidence: [c.ids[1], "rule-new"] })])],
+      decisions: [{ key: rev1.id, fingerprint: evidenceFingerprint(rev1.evidence) }],
+    });
+    assert.equal(changed.proposals.length, 1);
+  }
+});
+
 test("AC-3: each proposal has all fields; each exclusion has a known reason; counts reconcile", () => {
   const out = selectProposals({
     repository: REPO,

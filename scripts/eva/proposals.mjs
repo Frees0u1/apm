@@ -60,9 +60,12 @@ export function proposalKey({ repository, detector, class: cls, path = null, sym
   return hash([repository, detector, cls, path, symbol]);
 }
 
-// The evidence fingerprint. Evidence IDs that name a revision (`sha:`) are removed, so a new revision alone changes nothing.
+// Evidence IDs that hash the revision: `sha:` (failures), `check:` (doc-links) and `chk-` (eslint-suppressions).
+const REVISION_EVIDENCE = ["sha:", "check:", "chk-"];
+
+// The evidence fingerprint. Revision-salted evidence IDs are removed, so a new revision alone changes nothing.
 export function evidenceFingerprint(evidence) {
-  const ids = [...new Set(evidence.filter((e) => typeof e === "string" && !e.startsWith("sha:")))].sort(cmpStr);
+  const ids = [...new Set(evidence.filter((e) => typeof e === "string" && !REVISION_EVIDENCE.some((p) => e.startsWith(p))))].sort(cmpStr);
   return hash(ids);
 }
 

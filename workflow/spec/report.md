@@ -471,7 +471,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Key.** The key is a hash of `repository`, `detector.id`, `class`, `target.path` and `target.symbol`. For a sample it equals `sampleId`. For a failure candidate, the detector is `failures` and the target symbol is the failure class. The key holds no revision, no time and no line number. When several records have the same key, the first record in the fixed order is the candidate. Each other record is excluded as `duplicate`, and its evidence IDs join the candidate.
 
-**Fingerprint.** The fingerprint is a hash of the sorted, unique evidence IDs of the candidate. Evidence IDs that start with `sha:` are removed, so a new revision alone does not change the fingerprint. A rejection suppresses a candidate when the key and the fingerprint are the same. Changed evidence makes the candidate eligible again.
+**Fingerprint.** The fingerprint is a hash of the sorted, unique evidence IDs of the candidate. Evidence IDs that hash the revision are removed: `sha:` (failures), `check:` (doc-links) and `chk-` (ESLint suppressions). A new revision alone does not change the fingerprint. A rejection suppresses a candidate when the key and the fingerprint are the same. Changed evidence makes the candidate eligible again.
 
 **Qualification.** A failure candidate qualifies only when `recurring` is `true`. A repository sample qualifies on its own, because it is a reproducible check with a clean control. A candidate that fails a check gets the first reason in this list:
 
