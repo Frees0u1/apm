@@ -36,6 +36,15 @@ export function makeGh(root, { env } = {}) {
       throw formatGhError(args, err);
     }
   };
+  // Runs gh with `input` on stdin (for `--input -`); the payload gets the same privacy check as a file.
+  const ghInput = (args, input) => {
+    checkGhWrite(args, { input });
+    try {
+      return execFileSync("gh", args, { cwd: root, encoding: "utf8", input, maxBuffer: 64 << 20, stdio: ["pipe", "pipe", "pipe"], ...(env ? { env } : {}) }).trim();
+    } catch (err) {
+      throw formatGhError(args, err);
+    }
+  };
   const json = (...args) => JSON.parse(gh(...args) || "null");
   // REST lists across pages; --slurp wraps each page in an outer array.
   const list = (path) => (json("api", path, "--paginate", "--slurp") || []).flat();
@@ -74,5 +83,5 @@ export function makeGh(root, { env } = {}) {
   const openIssues = () => list("repos/{owner}/{repo}/issues?state=open&per_page=100").filter((i) => !i.pull_request);
   const defaultBranch = () => json("api", "repos/{owner}/{repo}")?.default_branch;
   const openPrs = () => json("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,reviewDecision,author,labels,statusCheckRollup,mergeable,closingIssuesReferences") || [];
-  return { gh, json, list, issueItems, prItems, headAt, setState, comment, labeler, openIssues, openPrs, defaultBranch };
+  return { gh, ghInput, json, list, issueItems, prItems, headAt, setState, comment, labeler, openIssues, openPrs, defaultBranch };
 }

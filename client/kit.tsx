@@ -33,11 +33,12 @@ export const signedOut = (e: unknown) => msg(e).includes(GH_SIGNED_OUT);
 export const open = (url: string) => void openExternalUrl(url).catch(() => {});
 
 // A truncated list's "+n more" link to the full list on GitHub.
-export function MoreLink({ n, url }: { n: number; url: string }) {
+// `label` replaces the "+n more" text, for a clipped text that links to its full version.
+export function MoreLink({ n, url, label }: { n?: number; url: string; label?: string }) {
   const { c } = useUi();
   return (
     <Pressable accessibilityRole="link" onPress={() => open(url)} style={{ alignSelf: "flex-start" }}>
-      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>+{n} more</Text>
+      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{label ?? `+${n} more`}</Text>
     </Pressable>
   );
 }
@@ -164,23 +165,25 @@ function DonePop({ color }: { color: string }) {
 // `state` swaps the icon in place: "busy" a spinner, "done" the check. The button keeps its size and label slot.
 export function Btn(p: {
   kind: "quiet" | "secondary" | "accent" | "primary" | "warning" | "danger"; label: ReactNode; a11y: string; onPress(): void;
-  icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean; state?: "busy" | "done";
+  icon?: string; iconRight?: string; disabled?: boolean; full?: boolean; expanded?: boolean; selected?: boolean; state?: "busy" | "done";
+  /** The button gives way in a row that cannot wrap: its label cuts to one line with an ellipsis. */
+  shrink?: boolean;
 }) {
   const { c, touch, reduceMotion } = useUi();
   const fg = p.kind === "accent" ? c.accentForeground : p.kind === "primary" ? c.surface0 : p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : p.kind === "quiet" ? c.foregroundMuted : c.foreground;
   return (
-    <Press accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} aria-busy={p.state === "busy"} accessibilityLiveRegion={p.state ? "polite" : undefined} disabled={p.disabled} onPress={p.onPress}
+    <Press accessibilityRole="button" accessibilityLabel={p.a11y} aria-expanded={p.expanded} accessibilityState={p.selected === undefined ? undefined : { selected: p.selected }} aria-busy={p.state === "busy"} accessibilityLiveRegion={p.state ? "polite" : undefined} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
       style={{
         minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
-        justifyContent: "center", gap: space[1] + optical, alignSelf: p.full ? "stretch" : undefined,
+        justifyContent: "center", gap: space[1] + optical, alignSelf: p.full ? "stretch" : undefined, ...(p.shrink ? { flexShrink: 1, minWidth: 0 } : null),
         borderWidth: p.kind === "warning" || p.kind === "danger" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : "transparent",
         backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || p.kind === "danger" ? c.surface2 : "transparent",
       }}>
       {p.state === "done" ? <DonePop color={fg} />
         : p.state === "busy" ? (reduceMotion ? <Icon name="LoaderCircle" size={14} color={fg} /> : <ActivityIndicator size="small" color={fg} />)
         : p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
-      <Text style={{ fontSize: type.body.fontSize, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg }}>{p.label}</Text>
+      <Text numberOfLines={p.shrink ? 1 : undefined} style={{ fontSize: type.body.fontSize, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg, ...(p.shrink ? { flexShrink: 1 } : null) }}>{p.label}</Text>
       {p.iconRight ? <Icon name={p.iconRight} size={14} color={fg} /> : null}
     </Press>
   );

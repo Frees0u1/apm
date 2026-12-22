@@ -35,15 +35,21 @@ export type Geometry = {
 const PHONE_MIN_LANE = 80;
 const PHONE_LANES = 3;
 
-export function lineGeometry(compact: boolean, width: number): Geometry {
+// A lane with no agent adds its dispatch state and reason under the number and title: two lines of status (it wraps in a
+// lane of 80 to 100 px) and two of reason.
+export const IDLE_HEAD = 50;
+
+// `idleHead`: a lane in view has no agent (Crate.idle), so every lane's head grows by IDLE_HEAD.
+export function lineGeometry(compact: boolean, width: number, idleHead = false): Geometry {
   // Sized so the whole line fits a 390 x 844 phone (or 1280 x 800) between the booth and the replay console.
+  const more = idleHead ? IDLE_HEAD : 0;
   if (compact) {
     const side = 60;
     const fit = Math.max(PHONE_LANES, Math.floor((width - side) / PHONE_MIN_LANE));
-    const d = { side, laneW: Math.floor((width - side) / fit), headH: 28, bandH: 68, binH: 50, crateW: 48, crateH: 29, robot: 18, track: 10 };
+    const d = { side, laneW: Math.floor((width - side) / fit), headH: 28 + more, bandH: 68, binH: 50, crateW: 48, crateH: 29, robot: 18, track: 10 };
     return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit };
   }
-  const d = { side: 152, laneW: 100, headH: 44, bandH: 96, binH: 56, crateW: 64, crateH: 36, robot: 26, track: 12 };
+  const d = { side: 152, laneW: 100, headH: 44 + more, bandH: 96, binH: 56, crateW: 64, crateH: 36, robot: 26, track: 12 };
   return { compact, ...d, height: d.headH + STATIONS.length * d.bandH + d.binH, fit: Math.max(1, Math.floor((width - d.side) / d.laneW)) };
 }
 
@@ -165,6 +171,14 @@ export function lanes(g: Geometry, crates: readonly Crate[], expanded: boolean):
   return { lanes: on.filter((c) => !quiet(c)), queue: on.filter(quiet) };
 }
 
+// The lanes of the live line: every item stays a lane (the strip scrolls sideways), so a lane with no agent shows its
+// dispatch state and reason in its head instead of folding into the queue.
+export const liveLanes = (g: Geometry, crates: readonly Crate[]) => lanes(g, crates, true);
+// Whether a lane in view has no agent and so needs the taller head.
+export const hasIdleHead = (crates: readonly Crate[]) => crates.some((c) => c.station !== "shipped" && !!c.idle);
+// The full text of a lane's idle head: status, then reason when there is one.
+export const idleText = (c: Crate): string | null => (c.idle ? [c.idle.status, c.idle.reason].filter(Boolean).join(": ") : null);
+
 // The queue's piles: how many folded crates wait at each station.
 export const queueCounts = (queue: readonly Crate[]) => STATIONS.map((s) => queue.filter((c) => c.station === s).length);
 
@@ -185,6 +199,17 @@ export function stampAt(c: Crate, s: Station): { stamp: Stamp; index: number; vi
 }
 // How often the crate has been at its station, this time included (2 after a failed verify sent it back).
 export const visitsNow = (c: Crate) => c.trail.filter((t) => t.station === c.station).length + 1;
+
+// How a stamp looks. A review that found things is a warning (amber, exclamation), not a failure: its findings go back
+// to the implementer. A failed verify is a failure (red, cross). A passed station is green with a check.
+export function stampStyle(s: Pick<Stamp, "station" | "outcome">): { tone: "ok" | "warn" | "danger"; icon: "Check" | "TriangleAlert" | "X"; label: string } {
+  if (s.outcome === "done") return { tone: "ok", icon: "Check", label: "done" };
+  if (s.station === "review") return { tone: "warn", icon: "TriangleAlert", label: "findings" };
+  return { tone: "danger", icon: "X", label: "failed" };
+}
+
+// The hand-back loop's color follows the stamp that sent the crate back: amber after review findings, red otherwise.
+export const handBackTone = (from: Station): "warn" | "danger" => (from === "review" ? "warn" : "danger");
 
 // The hand-backs: a failed stamp followed by the crate at an earlier station. Each is drawn as a loop up the lane.
 export function handBacks(c: Crate): { from: Station; to: Station }[] {
@@ -424,6 +449,12 @@ export function eventAt(events: readonly ReplayEvent[], at: number): number {
   let i = -1;
   for (let k = 0; k < events.length && events[k].at <= at; k++) i = k;
   return i;
+}
+
+// The Log's rows: the last twelve events up to `at`, newest first. The first row is the current event; none before the first event.
+export function logRows<T extends ReplayEvent>(events: readonly T[], at: number): T[] {
+  const i = eventAt(events, at);
+  return events.slice(Math.max(0, i - 11), i + 1).reverse();
 }
 
 // Where each event sits on the scrubber (0..1), now at 1. A gap longer than `cap` takes only `cap` of track and is drawn

@@ -9,7 +9,8 @@ import { readBinding, refusalText } from "./implementers.mjs";
 import { duplicateOf, manualWaiver, prLink } from "./link.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { CHECKS_GRACE_MS, ciState, LOCAL_DAY_MS } from "./snapshot.mjs";
-import { askOpenOf, askSettledOf, openDecisions } from "./decisions.mjs";
+import { approvedViaOf } from "./approvals.mjs";
+import { askOpenOf,askSettledOf, openDecisions } from "./decisions.mjs";
 import { engineState } from "./state/index.mjs";
 import { verifierRefusalText } from "./store.mjs";
 import { verifierOverrideOf } from "./verifier-loop.mjs";
@@ -137,6 +138,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
   const askSettled = askSettledOf(engine.state);
   const askOpen = askOpenOf(engine.state);
   const dups = duplicateOf(snap, config);
+  const supervisorEvents = engine.state ? engine.state.events.read({ kind: "supervisor.approve" }) : [];
   const entries = [];
   const holds = [];
   const prevQueue = engine.state ? readMergeQueue(engine.state) : null;
@@ -157,7 +159,11 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     // The maintainer's Approve anyway on this head is its approval, as in mergeGate.
     const override = verifierOverrideOf(engine.state, pr.number, pr.headRefOid);
     const latest = latestApproval(pr, config);
-    const approval = carried && !approvalOf(pr, config) ? { ...carried.approval, sha: pr.headRefOid } : override && latest?.sha !== pr.headRefOid ? { by: override.by, sha: pr.headRefOid, at: override.at } : latest;
+    const carriedApproval = carried && !approvalOf(pr, config);
+    const overrideApproval = !carriedApproval && override && latest?.sha !== pr.headRefOid;
+    const approval = carriedApproval ? { ...carried.approval, sha: pr.headRefOid } : overrideApproval ? { by: override.by, sha: pr.headRefOid, at: override.at } : latest;
+    // Display only: the carried approval keeps the head it was given on, so a sync does not turn it into a maintainer's.
+    const approvedVia = overrideApproval ? "maintainer" : approvedViaOf(supervisorEvents, pr, carriedApproval ? carried.approval : latest);
     const closed = linkedBy ? (snap.issues || []).find((i) => i.number === link.issue) : null;
     if (!approval && !names(pr).includes("PendingReview") && !names(issue).includes("PendingReview") && !names(closed).includes("PendingReview")) continue;
     const gate = mergeGate(pr, { config, snap, items: items.get(pr.number) ?? pr.comments ?? [], now, sync, override, askSettled, askOpen });
@@ -247,7 +253,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     const stuck = outside && (code === "conflicting" || code === "checks-red") ? OUTSIDE_HOLDS[code] : null;
     if (stuck) why = stuck.why(pr);
     const entry = {
-      pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null,
+      pr: pr.number, issue: n, title: pr.title ?? null, head: pr.headRefOid ?? null, approvedHead, approvedBy: approval?.by ?? null, approvedVia: approval ? approvedVia : null,
       verdictAt: vInfo?.at ?? null, verdictRun: vInfo?.run ?? null,
       outside, linkedBy, ...(manual ? { manual: true } : {}), linkedIssue: linkedBy ? link.issue : null, duplicateOf: dups.get(pr.number) ?? [],
       decision: (["verifier-needs-user", "refused"].includes(code) || stuck

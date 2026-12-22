@@ -60,11 +60,18 @@ export type MergeState = z.infer<typeof mergeStateSchema>;
 export const shipItemSchema = z.object({ pr: z.number(), issue: z.number().nullable(), title: z.string(), at: z.string() });
 export type ShipItem = z.infer<typeof shipItemSchema>;
 
+// Why a crate with no agent stands still, on the live line only (client/agents-plates.ts): `status` is the dispatch state
+// (`Waiting for dispatch`), `reason` the pause or the admission refusal behind it (null when nothing holds it back), `tone`
+// its color. Optional, so the engine's output and the replay frames parse unchanged.
+export const crateIdleSchema = z.object({ status: z.string(), reason: z.string().nullable(), tone: toneSchema });
+export type CrateIdle = z.infer<typeof crateIdleSchema>;
+
 // One item on the line. `prs` oldest first; `since` is when it reached its station (epoch ms); `trail` its stamps, oldest
 // first; `waitsOnYou` marks a crate held for the maintainer; `paused`, its run waits for quota.
 export const crateSchema = z.object({
   issue: z.number(), title: z.string(), prs: z.array(z.number()), station: z.union([stationSchema, z.literal("shipped")]),
   agents: z.array(cardAgentSchema), since: z.number(), trail: z.array(stampSchema), waitsOnYou: z.boolean().optional(), paused: z.boolean().optional(),
+  idle: crateIdleSchema.optional(),
   approval: approvalSchema.optional(), rework: reworkSchema.optional(),
   reviewSkip: reviewSkipSchema.optional(), merge: mergeStateSchema.optional(),
 });

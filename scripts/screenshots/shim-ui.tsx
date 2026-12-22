@@ -1,4 +1,5 @@
 // Stands in for "@getpaseo/plugin/client/ui" in the screenshot build: plain react-native-web pieces that keep the layout.
+import * as lucide from "lucide-react";
 import { icons } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -22,8 +23,11 @@ function toast(text: string, error = false) {
 export const useToast = () => ({ show: (text: string) => toast(text), error: (text: string) => toast(text, true) });
 export const Loading = () => <Text>Loading…</Text>;
 // A stand-in: the source text in the host's foreground color, not the host's rendered Markdown.
+// One Text per paragraph, so `--scroll-to` can reach a heading inside a long file.
 export const Markdown = ({ children }: { children?: string }) => (
-  <Text style={{ color: (window as unknown as { __shotColors?: { foreground: string } }).__shotColors?.foreground }}>{children}</Text>
+  <>{(children ?? "").split("\n\n").map((part, i) => (
+    <Text key={i} style={{ color: (window as unknown as { __shotColors?: { foreground: string } }).__shotColors?.foreground, marginBottom: 12 }}>{part}</Text>
+  ))}</>
 );
 export const StreamedText = ({ children, ...p }: { children?: string }) => <Text {...p}>{children}</Text>;
 export const ExternalLink = ({ children }: { children?: ReactNode }) => <Text>{children}</Text>;
@@ -36,7 +40,8 @@ export function Icon({ name, icon, size = 16, color = "#888" }: IconIn) {
   if (spec && typeof spec === "object" && "svg" in spec) {
     return <img alt="" width={size} height={size} src={`data:image/svg+xml;utf8,${encodeURIComponent(spec.svg)}`} style={{ display: "block" }} />;
   }
-  const Lucide = typeof spec === "string" ? (icons as Record<string, ComponentType<{ size: number; color: string }>>)[spec] : undefined;
+  // `icons` lists the canonical names only; a renamed icon (TriangleAlert) is an alias that only the named exports carry.
+  const Lucide = typeof spec === "string" ? (icons as Record<string, ComponentType<{ size: number; color: string }>>)[spec] ?? (lucide as Record<string, unknown>)[spec] as ComponentType<{ size: number; color: string }> | undefined : undefined;
   return Lucide ? <Lucide size={size} color={color} /> : null;
 }
 

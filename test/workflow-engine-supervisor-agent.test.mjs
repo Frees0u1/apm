@@ -65,6 +65,7 @@ test("supervisor: created without an approval when a decision is open, then brie
   const [agent] = supervisors(mem);
   assert.deepEqual(agent.labels, { "apm.repo": "acme/widgets", "apm.role": "supervisor" });
   const spec = mem.agents.get(agent.handle.agentId).spec;
+  assert.deepEqual(spec.metadata, { "apm.role": "supervisor", "apm.repo": "acme/widgets" });
   assert.equal(spec.provider, supervisorChoice(engine.config).paseo.provider);
   assert.equal(spec.cwd, dir);
   assert.match(spec.prompt, /You are the APM supervisor for acme\/widgets/);

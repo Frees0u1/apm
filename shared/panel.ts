@@ -256,6 +256,7 @@ export const MERGE_ATTEMPTS = 5;
 export const mergeEntrySchema = z.object({
   pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(),
   head: z.string().nullable(), approvedHead: z.string().nullable(), approvedBy: z.string().nullable().optional(),
+  approvedVia: z.enum(["supervisor", "maintainer"]).nullable().optional(),
   stage: z.enum(HOLD_STAGES), why: z.string(), clears: z.string().nullable().optional(), needsYou: z.boolean(),
   step: z.object({ n: z.number(), of: z.number(), doing: z.string() }).nullable().optional(),
   attempts: z.number().nullable().optional(), until: z.string().nullable().optional(), partial: z.boolean().optional(),
@@ -603,13 +604,22 @@ export function mergeBadges(e: MergeEntry): MergeBadge[] {
   if (e.partial) out.push({ key: "partial", text: "partial: comments not read", tone: "muted" });
   return out;
 }
-// The quiet facts under a queue row, each a short piece: head, who approved it (a stale approval is a badge, not here),
-// queue age, and the retry count with its end.
+// Who approved the current head, for the approve icon under a queue row: the name shown (`Supervisor` for a delegated
+// approval, else the login) and the accessible label. Null without an approval of the current head (a stale approval is a
+// badge and a fact), or without a name (an old record).
+export function mergeApprover(e: MergeEntry): { name: string; a11y: string } | null {
+  if (!e.approvedHead || e.approvedHead !== e.head || !e.approvedBy) return null;
+  return e.approvedVia === "supervisor"
+    ? { name: "Supervisor", a11y: `Approved by Supervisor for ${e.approvedBy}` }
+    : { name: e.approvedBy, a11y: `Approved by ${e.approvedBy}` };
+}
+// The quiet facts under a queue row, each a short piece: head, queue age, and the retry count with its end. A current
+// approval is the approve icon (mergeApprover), so only a stale approval or none is a fact here.
 export function mergeFacts(e: MergeEntry, now: number): string[] {
   const stale = !!e.approvedHead && e.approvedHead !== e.head;
   return [
     `head ${shortSha(e.head)}`,
-    e.approvedHead && !stale ? `approved${e.approvedBy ? ` by ${e.approvedBy}` : ""}` : stale ? `approved ${shortSha(e.approvedHead)}` : "not approved",
+    stale ? `approved ${shortSha(e.approvedHead)}` : !e.approvedHead ? "not approved" : e.approvedBy ? null : "approved",
     e.enqueuedAt ? `queued ${ago(e.enqueuedAt, now)}` : null,
     // A backing-off row's step line already says when the retry comes, so the end shows once.
     e.attempts ? `attempt ${e.attempts} of ${MERGE_ATTEMPTS}${e.until && !(e.stage === "backing-off" && !e.step) ? ` · until ${clock(e.until, now)}` : ""}` : null,
@@ -618,7 +628,7 @@ export function mergeFacts(e: MergeEntry, now: number): string[] {
 // A queued row's accessible name: the label of a press row hides its content from screen readers, so it carries the PR, position,
 // stage word, step, "clears when" and the badge texts.
 export const mergeRowLabel = (e: MergeEntry, word: string, step: string | null): string =>
-  [`Open PR #${e.pr}${e.title ? ` ${e.title}` : ""} on GitHub`, e.position ? `position ${e.position}` : null, word, step, e.clears ? `clears when ${e.clears}` : null, ...mergeBadges(e).map((b) => b.text)]
+  [`Open PR #${e.pr}${e.title ? ` ${e.title}` : ""} on GitHub`, e.position ? `position ${e.position}` : null, word, step, e.clears ? `clears when ${e.clears}` : null, ...mergeBadges(e).map((b) => b.text), mergeApprover(e)?.a11y]
     .filter(Boolean).join(", ");
 // The merges the Merge queue panel shows.
 export const MERGED_SHOWN = 2;

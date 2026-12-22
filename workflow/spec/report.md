@@ -144,7 +144,7 @@ The current window starts at `--since` (default `30d`) and ends at the current t
 
 [`scripts/eva/run.mjs`](../../scripts/eva/run.mjs) runs Eva collectors under one shared budget ([`scripts/eva/budget.mjs`](../../scripts/eva/budget.mjs)). The run is offline. It makes no network call and no GitHub call. It runs outside the engine tick. It imports no engine code. It publishes nothing. It does not change dispatch, provider quotas or supervisor authority.
 
-**Collector.** A collector is `{ id, version, run(ctx) }`. It runs in the same process. `ctx` gives `signal` (an AbortSignal that belongs to this worker), `read(file)`, `take()`, `coverage` and `scratch(path, data)`. The `id` of each collector is unique in a run.
+**Collector.** A collector is `{ id, version, run(ctx) }`. It runs in the same process. `ctx` gives `signal` (an AbortSignal that belongs to this worker), `read(file)`, `readFrom(file, from, expectHead)`, `take()`, `coverage` and `scratch(path, data)`. `readFrom` reads the bytes of a file from a byte offset and charges only those bytes. The `id` of each collector is unique in a run.
 
 **Limits.** One budget gives `maxBytes`, `maxFileBytes`, `maxRecords`, `maxElapsedMs`, `maxConcurrency` and `maxOutputBytes`. The snapshot read and all collectors use the same budget when the caller passes it to `readSnapshot` and to `runCollectors`. A limit is a non-negative integer.
 
@@ -186,6 +186,101 @@ A detector reads a snapshot and emits delivery samples. [`scripts/eva/sample.mjs
 - The sample version, the input version (`input.v`) and the detector version (`detector.version`) are independent. A change of one does not change the others.
 
 `serializeSample` writes canonical JSON with sorted keys. `parseSample` and `serializeSample` give a stable round trip.
+
+## Sample history
+
+[`scripts/eva/history.mjs`](../../scripts/eva/history.mjs) keeps validated delivery samples and one checkpoint for each source. A later run reads only the input that is new since the checkpoint. The result is the same as a full read of the same retained window. The module is offline. It makes no network call and imports no engine code. It writes only under its history directory. The write guard of [Run budget](#run-budget) checks each path (`scripts/eva/fsutil.mjs`).
+
+**Layout.** The default directory is `.apm/eva/history/`. Git ignores it.
+
+- `samples/<source>.jsonl` holds one canonical sample on each line. The store appends to it.
+- `checkpoints/<source>.json` holds the checkpoint of one source.
+- `.lock` is the writer lock. The store writes the owner record to a private temporary file and makes a hard link to it, so no other writer sees an empty lock. A second live writer is refused. A lock that cannot be read counts as live. A lock whose owner process is gone is renamed away, and the store checks that the renamed file is the lock it read, before it creates its own. `close()` removes the lock only when the lock holds the token of this store.
+
+**Dedupe.** The key of a sample is `(id, observation.at, observation.revision)`. The store writes a sample once for each key. Each sample passes `validateSample` before the store writes it. When one sample is invalid, the store refuses the whole commit and writes nothing. `commit` does not store a sample whose `observation.at` is older than the retention window, so a re-read from 0 does not bring back what `prune()` dropped. `commit` returns `{ appended, duplicates, expired }`.
+
+**Commit order.** `commit(source, samples, nextCheckpoint)` does two steps in this order:
+
+1. Append the new samples and flush them with fsync. When the commit creates the samples file or its directory, it also flushes the parent directory.
+2. Replace the checkpoint atomically: write a temporary file in the same directory, flush it, rename it and flush the directory.
+
+Each write continues after a short write and fails when a write makes no progress. If a run stops between the two steps, the old checkpoint stays. The next run reads the same records again, and the dedupe key removes the repeats. When a sample write fails, the store cuts the samples file back to its last complete line. A reader skips an incomplete last line.
+
+**Checkpoint.** `{ v, kind: "eva.checkpoint", source, detector{id,version}, sample, input{kind,v}, files }`.
+
+- `v` is `1`. `sample` is the major version of the sample format.
+- `files` maps each relative input name to `{ offset, size, head }`. `head` is the SHA-256 hash of the first `offset` bytes.
+- The offset moves only to the end of the last complete line that the run processed. A partial trailing line, a record that the budget truncated and a file that the run did not read do not move it.
+- The store keeps no watermark on event time. A record that is appended later to an older file is therefore still read.
+
+**Reading.** The reader opens each input file once (`budget.readFrom`). From that one descriptor it checks the file against the checkpoint and reads only the bytes from `offset` to the end. Offsets and `head` hashes are raw byte positions, so a file with invalid UTF-8 is not read again. The budget charges only the bytes that it reads. One run reads at most `min(maxFileBytes, free maxBytes)` bytes of a file. A larger new part is read over several runs, and `coverage.truncated` counts each partial read.
+
+**Rotation.** When a file is smaller than its offset, or the first `offset` bytes no longer hash to `head`, the reader reads the file from 0. An example is the rotation of `events.jsonl` to `events.1.jsonl`. The reader removes a file that no longer exists from the checkpoint. `coverage` counts `rotated` and `deleted` files.
+
+**Reset.** The store resets the checkpoint and the samples of one source, and no other source, in these cases. The source then rebuilds from the inputs that are still available. `coverage.reset` gives the reason.
+
+- `corrupt:json`: the checkpoint does not parse.
+- `corrupt:version`: the checkpoint `v` is unknown.
+- `corrupt:offset`: an offset is not valid, or is larger than its `size`.
+- `corrupt:schema`: another field is not valid.
+- `version:detector`, `version:sample` or `version:input`: the checkpoint differs from the current run in the detector `id` or `version`, in the sample major version, or in the input `kind` or `v`.
+
+A rebuild cannot restore input that the engine already removed.
+
+**Retention.** `retentionDays` has the default 90. `maxStoreBytes` has the default 64 MiB. The caller gives the current time as `now`. `prune()` rewrites each samples file atomically. It drops samples that are older than the retention window. While the store is above the byte bound, it drops the oldest samples first. It does not change checkpoints. `commit` applies the retention window but not the byte bound. A sample that `prune()` dropped for size can return in a re-read, and the next `prune()` drops it again.
+
+## Local link samples
+
+[`scripts/eva/doc-links.mjs`](../../scripts/eva/doc-links.mjs) checks relative Markdown file links in `docs/` and `workflow/spec/` at one fixed git revision. It emits one delivery sample for each link whose local target does not exist at that revision. The detector is offline. It makes no network call and writes nothing to the working tree, the index or refs.
+
+**Input and scope.** The detector resolves `revision` once to a full commit SHA with `git rev-parse --verify <rev>^{commit}`. It lists `.md` files under `docs/` and `workflow/spec/` with `git ls-tree` and reads each blob with `git cat-file`. It checks whether a target exists against the full tree listing at that SHA. A file target exists when its path is in the listing. A directory target exists when at least one path in the listing starts with `<dir>/`. The detector never reads the working tree, so local edits do not change the result.
+
+**Ignored links.** The parser reads inline links, inline images and reference definitions with their line numbers. It skips fenced code blocks (`` ``` `` and `~~~`, also inside a list item or a blockquote), indented code blocks and inline code spans. A line that only looks like a reference definition is also scanned for inline links. It classifies external URLs (any URI scheme or `//host`), fragment-only links (`#x`) and root-absolute links (`/…`) without checking them. The result counts each skipped kind.
+
+**Path rules.** The detector removes `?query` and `#fragment`, percent-decodes the file part and normalizes it against the source directory with POSIX rules. Fragment anchors are out of scope. The detector rejects a target that resolves outside the repository, uses a backslash or Windows drive prefix, fails percent-decoding, or fails `SAFE_PATH` and the canonical-path rule. It counts each rejected target as `outOfTree`, never passes it to `git` and never emits a sample for it.
+
+**Sample fields.** Each sample passes `validateSample` with:
+
+- `class`: `"missing-local-target"`, `source`: `"doc-links"`, `domain`: `"docs"`, `size`: `"unknown"`.
+- `detector`: `{ id: "doc-links", version }`.
+- `target`: `{ path: <source file>, line: <link line>, symbol: "link:<hash of normalized target>" }`.
+- `evidence`: one check ID that hashes the commit SHA, source path and normalized target.
+- `observation`: `{ at, revision: <full SHA> }`.
+- `input`: `{ kind: "git.tree", v: 1 }`.
+
+The collector result also lists `{ source, line, target }` for each sample so the finding is reproducible. If the target text matches the privacy guard (`privateContent`), the list gives `redacted:<hash>` instead of the target.
+
+**Stale and incomplete runs.** The detector resolves `revision` again at the end of the scan. If `revision` does not resolve at the start, or if a ref moved during the scan, the detector drops all samples and returns `complete: false` with `reason: "stale-revision"`. Under `runCollectors`, each Markdown file costs one `take()`. The detector checks each blob size with `git cat-file -s` against `maxFileBytes` before it reads the blob. It checks `ctx.signal` between files. A budget cap or an abort produces an incomplete result (`complete: false`, collector status `partial` or `cancelled`), distinct from a clean result (`complete: true` with zero samples).
+
+## Coverage gaps
+
+[`scripts/eva/coverage-gaps.mjs`](../../scripts/eva/coverage-gaps.mjs) is an Eva detector. It finds complex functions that have at least one uncovered branch. It is offline. It only parses source text and reads an lcov file that already exists. It runs no test, no coverage tool and no repository script. It spawns no process and writes no file. It publishes nothing and does not change dispatch or supervisor authority.
+
+**Targets.** The detector reads the roots `bin/`, `scripts/`, `server/`, `shared/` and `workflow/lib/`. It reads only files that end in `.js`, `.mjs`, `.cjs`, `.ts` or `.tsx`. The caller can give a smaller set. Each path must be a canonical safe path. The collector does not follow a symbolic link. It refuses a file whose real path is outside the root.
+
+**Exclusions.** The detector excludes a path with a `node_modules`, `dist` or `build` segment, `test/fixtures/`, and `*.min.js`. It excludes a file when one of its first 5 lines contains `@generated` or `DO NOT EDIT`. `excluded` counts each skipped file by reason: `node_modules`, `dist`, `build`, `fixtures`, `minified`, `generated`, `symlink`, `extension` or `unsafe-path`. `lcov-path` counts the lcov lines that the detector ignored (see Evidence).
+
+**Complexity.** The detector parses each file with the TypeScript parser. It measures the cyclomatic complexity of each function. The count starts at 1. It adds 1 for each `if`, `?:`, `case` (not `default`), `for`, `for-in`, `for-of`, `while`, `do`, `catch`, `&&`, `||` and `??`. A nested function has its own count and adds nothing to its parent. The default threshold is complexity 10 or more. The caller can change it. The detector version `1.0-cc1` includes the version of the measure. A change of the measure changes the version.
+
+**Evidence.** The input is `{ revision, lcov }`. The `revision` is the revision at which the caller made the lcov. The detector reads the records `SF`, `DA`, `BRDA` and `end_of_record`. An `SF` path is made relative to the repository root. An absolute path outside the root, a `..` path and an unsafe path are ignored and counted. A bad `DA` or `BRDA` line is ignored and counted. A line number and a hit count are plain decimal digits. A hit count can also be `-`, which means 0 hits. An empty, blank, hex or negative value is ignored and counted, never read as 0 hits. A branch belongs to the innermost function that contains its line. The collector matches an absolute `SF` path against the root as given and against its real path, because Node writes the real path.
+
+**Gap rule.** The detector proposes a gap only when all of these are true:
+
+- The revision of the coverage equals the pinned revision of the source.
+- The complexity of the function is at or above the threshold.
+- At least one branch entry in the lines of the function has 0 or `-` hits.
+
+A complex function with only covered branches gives no sample. A complex function with no branch entry gives no sample: there is no measurable uncovered branch.
+
+**Unknown.** The detector never turns missing or old coverage into a gap. It counts each complex function it cannot judge in `unknown`:
+
+- `missing`: no coverage was given.
+- `stale`: the coverage revision differs from the source revision, or the file does not match its lcov record. The file does not match when a `DA` or `BRDA` line is after the end of the file. It also does not match when the last `DA` line is neither the last line of the file nor one more (a final empty line). Node writes a `DA` record for each source line, so a file that grew or shrank after the coverage run is stale.
+- `notInstrumented`: the lcov has no `SF` record for the file.
+
+**Sample.** Each gap is a delivery sample. `class` is `complex-uncovered-branch`. `detector` is `{ id: "coverage-gaps", version }`. `target` is `{ path, line, symbol }`. `symbol` is the function name, with the class name for a method. A function inside another function has the symbol `<parent symbol>:<name>`. A callback has the name of the function that receives it, for example `outer:map`. Other unnamed functions are `anonymous`. A repeated symbol gets `#2`, `#3` in source order, and the name is cut so that the symbol has at most 100 characters. The remaining order dependence is this: two functions with the same symbol under the same parent swap their suffixes when one is added before the other. `evidence` is `cc-<n>`, `branches-<total>`, `uncovered-<n>` and `threshold-<n>`. `input` is `{ kind: "eva.coverage", v: 1 }`. `domain`, `size` and `source` are `"unknown"`. The detector sorts the samples by `id`, so the same input gives the same output. The `id` holds no line number: a function that moves keeps its `id`.
+
+**Collector.** `coverageGapsCollector(options)` returns a collector for [Run budget](#run-budget). It reads every file through `ctx.read` and counts each sample with `ctx.take`, so the shared budget applies. A `maxFileBytes` or `maxRecords` limit makes the status `partial`. The run is then incomplete, and the harness writes no report that looks complete. The result is `{ samples, unknown, excluded }`.
 
 ## Quality metrics
 

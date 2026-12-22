@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { deliveryStatsSchema, type AgentStats, type DeliveryStats } from "../shared/stats.ts";
-import { kpiScaled, kpis, kpiText, statsState, trendPath } from "../client/stats-kpis.ts";
+import { kpiScaled, kpis, kpiText, statsState, trendPath, updatedText } from "../client/stats-kpis.ts";
 
 const delivery = (o: Partial<DeliveryStats> = {}): DeliveryStats => ({
   window: { since: "2026-12-01T00:00:00Z", until: "2026-12-08T00:00:00Z" },
@@ -58,12 +58,26 @@ test("trend path: days with null break the line, a lone point is a dot, nothing 
   assert.equal((broken.match(/M/g) ?? []).length, 2);
   assert.ok(!broken.includes("NaN"));
   assert.ok(trendPath([2, 2, 2], 100, 20).includes(" 10"), "a flat series is a middle line");
-  assert.match(trendPath([5], 100, 20), /^M50 10 L50 10$|^M50 10 L50\.01 10$/);
+  const dot = /^M(\d+(?:\.\d+)?) (\d+(?:\.\d+)?) a0\.75 0\.75 0 1 0 1\.5 0 a0\.75 0\.75 0 1 0 -1\.5 0$/;
+  assert.equal(trendPath([5], 100, 20), "M49.25 10 a0.75 0.75 0 1 0 1.5 0 a0.75 0.75 0 1 0 -1.5 0");
+  const between = trendPath([null, 4, null], 100, 20);
+  assert.match(between, dot, "a lone point between nulls is a dot too");
+  assert.ok(!between.includes("L"), "a dot has no line segment");
+});
+
+test("updated text: just now under a minute, else the age", () => {
+  const now = Date.parse("2026-01-01T00:10:00Z");
+  const ago = (s: number) => new Date(now - s * 1000).toISOString();
+  assert.equal(updatedText(ago(0), now), "Updated just now");
+  assert.equal(updatedText(ago(59), now), "Updated just now");
+  assert.equal(updatedText(ago(120), now), "Updated 2m ago");
 });
 
 test("trend path makes SVG the host accepts", () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 28"><path d="${trendPath([1, null, 3, 2], 112, 28)}" fill="none" stroke="#888888" stroke-width="1.5"/></svg>`;
   assert.equal(findSvgIconProblem(svg), null);
+  const dot = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 28"><path d="${trendPath([4], 112, 28)}" fill="none" stroke="#888888" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+  assert.equal(findSvgIconProblem(dot), null, "the dot's arcs pass too");
 });
 
 test("state: merges without transcript runs are not empty; All time and an older CLI say why there is no delivery", () => {

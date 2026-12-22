@@ -9,7 +9,7 @@ import { createRunsTracker, type FetchRunsSections, type PageResult, type Sectio
 import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
-  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeBadges, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -180,6 +180,57 @@ test("apm server: a subscription pushes its part now, after a write, and stops w
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(inboxPushed.length, 2, "nothing after abort");
   await assert.rejects(apm.watch("evil/repo", "status", () => {}, new AbortController().signal), /not one of/);
+});
+
+test("apm server: changed(repo) immediately pushes updated state to all panel and sidebar subscriptions without waiting for PUSH_MS", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  const statusEvents: unknown[] = [];
+  const inboxEvents: unknown[] = [];
+  const runsEvents: unknown[] = [];
+  const runtimeEvents: unknown[] = [];
+  const sidebarEvents: unknown[] = [];
+  const ctl = new AbortController();
+  await apm.watch("acme/widgets", "status", (e) => void statusEvents.push(e), ctl.signal);
+  await apm.watch("acme/widgets", "inbox", (e) => void inboxEvents.push(e), ctl.signal);
+  await apm.watch("acme/widgets", "runs", (e) => void runsEvents.push(e), ctl.signal);
+  await apm.watch("acme/widgets", "runtime", (e) => void runtimeEvents.push(e), ctl.signal);
+  await apm.watchSidebar(["acme/widgets"], NOW - 3600_000, (e) => void sidebarEvents.push(e), ctl.signal);
+
+  assert.equal(statusEvents.length, 1);
+  assert.equal(inboxEvents.length, 1);
+  assert.equal(runsEvents.length, 1);
+  assert.equal(runtimeEvents.length, 1);
+  assert.equal(sidebarEvents.length, 1);
+
+  f.outputs["engine panel --live --json"] = panel({
+    live: true,
+    decisions: [{ id: "d-2", kind: "stalled", question: "Retry?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }], ref: { pr: 42 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null }],
+    runs: [run({ run: "r2", ref: { issue: 99, pr: null } })],
+    runtime: [{ id: "rt-1", kind: "pause", provider: "codebuddy", reason: "test", by: "alice", at: iso(0), until: null }],
+  });
+
+  // No timer is fired: changed(repo) pushes immediately.
+  apm.changed("acme/widgets");
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(statusEvents.length, 2);
+  assert.equal((statusEvents.at(-1) as EngineStatus).counts.waits, 1);
+  assert.equal(inboxEvents.length, 2);
+  assert.equal(runsEvents.length, 2);
+  assert.equal(runtimeEvents.length, 2);
+  assert.equal(sidebarEvents.length, 2);
+
+  // Case-insensitive repo matching: origin-remote casing still clears caches and notifies subscriptions.
+  f.outputs["engine panel --live --json"] = panel({ live: true, decisions: [] });
+  apm.changed("ACME/Widgets");
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.equal(statusEvents.length, 3);
+  assert.equal((statusEvents.at(-1) as EngineStatus).counts.waits, 0);
+  assert.equal(inboxEvents.length, 3);
+  assert.equal(sidebarEvents.length, 3);
+  ctl.abort();
 });
 
 test("apm server: a panel whose output only differs in its read time is not parsed again; a changed one is (#656)", async () => {
@@ -567,11 +618,26 @@ test("merge queue panel: a queued row that left because its PR merged goes at on
 });
 
 test("merge queue: a row's accessible name holds title, position, stage, step, clears and badges", () => {
-  assert.equal(mergeRowLabel(entry({ title: "Fix it" }), "merging", "3/3 merging"), "Open PR #7 Fix it on GitHub, merging, 3/3 merging");
+  assert.equal(mergeRowLabel(entry({ title: "Fix it" }), "merging", "3/3 merging"), "Open PR #7 Fix it on GitHub, merging, 3/3 merging, Approved by maint");
   assert.equal(
     mergeRowLabel(entry({ title: null, position: 2, clears: "its turn comes", needsYou: true, duplicateOf: [3] }), "next", null),
-    "Open PR #7 on GitHub, position 2, next, clears when its turn comes, needs you, duplicate of PR #3",
+    "Open PR #7 on GitHub, position 2, next, clears when its turn comes, needs you, duplicate of PR #3, Approved by maint",
   );
+});
+
+test("merge queue (#1387): the approver is the login, or Supervisor for a delegated approval; stale and none show none", () => {
+  assert.deepEqual(mergeApprover(entry()), { name: "maint", a11y: "Approved by maint" });
+  assert.deepEqual(mergeApprover(entry({ approvedVia: "maintainer" })), { name: "maint", a11y: "Approved by maint" });
+  assert.deepEqual(mergeApprover(entry({ approvedVia: "supervisor" })), { name: "Supervisor", a11y: "Approved by Supervisor for maint" });
+  assert.equal(mergeApprover(entry({ approvedHead: "bbbbbbb2222", approvedVia: "supervisor" })), null);
+  assert.equal(mergeApprover(entry({ approvedHead: null, approvedBy: null })), null);
+  assert.equal(mergeApprover(entry({ approvedBy: null })), null);
+  assert.equal(mergeRowLabel(entry({ title: "Fix it", approvedVia: "supervisor" }), "next", null), "Open PR #7 Fix it on GitHub, next, Approved by Supervisor for maint");
+  assert.equal(mergeRowLabel(entry({ title: "Fix it", approvedHead: "bbbbbbb2222" }), "next", null), "Open PR #7 Fix it on GitHub, next, stale approval");
+  const base = { pr: 7, head: "a", approvedHead: "a", stage: "next", why: "ready", needsYou: false };
+  assert.equal(mergeEntrySchema.parse(base).approvedVia, undefined, "a record without approvedVia still parses");
+  assert.equal(mergeEntrySchema.parse({ ...base, approvedVia: "supervisor" }).approvedVia, "supervisor");
+  assert.equal(mergeEntrySchema.safeParse({ ...base, approvedVia: "bot" }).success, false);
 });
 
 test("merge queue: badges and facts replace the dotted meta", () => {
@@ -580,7 +646,8 @@ test("merge queue: badges and facts replace the dotted meta", () => {
     ["needs-you", "needs you"], ["outside", "outside APM"], ["stale", "stale approval"], ["duplicate", "duplicate of PR #3, PR #4"], ["partial", "partial: comments not read"],
   ]);
   assert.equal(mergeBadges(entry({ partial: true }))[0].tone, "muted");
-  assert.deepEqual(mergeFacts(entry(), NOW), ["head aaaaaaa", "approved by maint"]);
+  assert.deepEqual(mergeFacts(entry(), NOW), ["head aaaaaaa"], "a current approval is the approve icon, not a fact");
+  assert.deepEqual(mergeFacts(entry({ approvedBy: null }), NOW), ["head aaaaaaa", "approved"], "an old record without a login keeps the plain fact");
   assert.deepEqual(mergeFacts(entry({ approvedHead: null, approvedBy: null }), NOW), ["head aaaaaaa", "not approved"]);
   assert.deepEqual(mergeFacts(entry({ approvedHead: "bbbbbbb2222", enqueuedAt: iso(120_000), attempts: 2 }), NOW).slice(0, 3), ["head aaaaaaa", "approved bbbbbbb", `queued ${ago(iso(120_000), NOW)}`]);
   assert.match(mergeFacts(entry({ attempts: 2, until: iso(-60_000) }), NOW).at(-1) ?? "", /attempt 2 of 5 · until \d\d:\d\d/);

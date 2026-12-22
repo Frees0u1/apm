@@ -54,7 +54,7 @@ export function RunSlotsPanel(p: Props) {
   const empty = runsEmpty(filter, attentionCount, holding.size, suspended.length);
   return (
     <View style={{ gap: space[2] }}>
-      <Title text="Runs" count={holding.size} right={compact ? null : pills} />
+      <Title text="Runs" right={compact ? null : pills} />
       {compact ? pills : null}
       {slots.map((s) => (
         <RoleGroup key={s.role} s={s} override={capacityOverride(s.role, p.status!.overrides, now)} selected={shown?.run.run ?? null} filter={filter}
@@ -93,7 +93,7 @@ export function RunSlotsPanel(p: Props) {
           <RunsMore {...p.more} />
         </View>
       ) : null}
-      {p.status.panel.stale ? <StaleLine since={p.status.panel.stale} /> : null}
+      {p.status.panel.stale ? <StaleLine /> : null}
       {shown && live ? <Card run={live} where={slotWhere(slots, live)} anchor={compact ? null : shown.anchor} me={p.me} now={now} onClose={() => setShown(null)}
         onRun={() => { setShown(null); p.onOpen(live); }}
         onConversation={live.agentId && p.openAgent ? () => { setShown(null); p.openAgent!(live.agentId!); } : undefined} /> : null}
@@ -106,9 +106,9 @@ function Muted({ text }: { text: string }) {
   return <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{text}</Text>;
 }
 
-function StaleLine({ since }: { since: unknown }) {
+function StaleLine() {
   const { c } = useUi();
-  return <Text style={{ fontSize: type.meta.fontSize, color: c.statusWarning }}>{`The last read failed${typeof since === "string" ? ` (since ${since})` : ""}. This shows the last data.`}</Text>;
+  return <Text style={{ fontSize: type.meta.fontSize, color: c.statusWarning }}>Last read failed</Text>;
 }
 
 function AttentionText({ r, now }: { r: RunRow; now: number }) {
@@ -258,7 +258,8 @@ function EndedCell({ r, selected, onOpen }: { r: RunRow; selected: boolean; onOp
 function Card(p: { run: RunRow; where: string; anchor: Shown["anchor"]; me: string | null; now: number; onClose(): void; onRun(): void; onConversation?: () => void }) {
   const { c, compact } = useUi();
   const r = p.run;
-  const name = `Run ${runName(r)}: ${r.title ?? runPill(r.state, r).word}`;
+  const name = `Run ${runName(r)}`;
+  const menuLabel = `${name}: ${r.title ?? runPill(r.state, r).word}`;
   const body = (
     <View style={{ gap: space[3] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
@@ -284,7 +285,7 @@ function Card(p: { run: RunRow; where: string; anchor: Shown["anchor"]; me: stri
     return <Sheet title={name} open onOpenChange={(o) => { if (!o) p.onClose(); }} footer={buttons}>{body}</Sheet>;
   }
   return (
-    <AnchoredMenu anchor={p.anchor} onClose={p.onClose} label={name}>
+    <AnchoredMenu anchor={p.anchor} onClose={p.onClose} label={menuLabel}>
       <View style={{ gap: space[3], padding: space[3] }}>
         {body}
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{buttons}</View>

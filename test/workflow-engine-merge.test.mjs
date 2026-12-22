@@ -614,7 +614,7 @@ test("merge queue: one entry per reviewable PR with the gate's hold code, what c
   const queue = (prs, snap = snapOf(prs), opts = {}) => judge(engine, snap, opts);
   const only = (pr, opts) => queue([pr], undefined, opts).prs[0];
   // Passes the gate and nothing holds it: next. Drafts and Manual PRs have no entry; an unapproved PendingReview PR does.
-  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", verdictAt: "2026-12-06T09:30:00Z", verdictRun: null, decision: null, stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, step: null, attempts: null, until: null, outside: false, linkedBy: null, linkedIssue: null, duplicateOf: [], enqueuedAt: "2026-12-06T10:00:00.000Z", position: 1 });
+  assert.deepEqual(only(prOf()), { pr: 30, issue: 12, title: "Add export", head: H, approvedHead: H, approvedBy: "alice", approvedVia: "maintainer", verdictAt: "2026-12-06T09:30:00Z", verdictRun: null, decision: null, stage: "next", why: "ready: merges when its turn comes", clears: null, needsYou: false, step: null, attempts: null, until: null, outside: false, linkedBy: null, linkedIssue: null, duplicateOf: [], enqueuedAt: "2026-12-06T10:00:00.000Z", position: 1 });
   assert.deepEqual(queue([prOf({ isDraft: true })]).prs, []);
   assert.equal(only(prOf({ number: 31, labels: [{ name: "Manual" }], reviewItems: [] })).stage, "awaiting-approval");
   assert.equal(only(prOf({ number: 31, labels: [{ name: "Manual" }] })).stage, "next", "an approved Manual PR is queued like any other");
@@ -1122,6 +1122,48 @@ test("freshness (#624): GitHub's verified merge of the approved head with main k
   assert.equal(m.approvedBy, "alice");
   assert.ok(gh.calls.includes(`pr merge 30 --squash --match-head-commit ${Y}`));
   assert.equal(readMerge(filesState(dir), 30), null);
+});
+
+// The review `apm-flow supervisor approve` posts: the maintainer's own login and the automated body marker.
+const auto = (commit = H, extra = {}) => ({ ...approve(commit), body: `automated review: verified head ${commit}`, ...extra });
+const supEvent = (extra = {}) => ({ kind: "supervisor.approve", pr: 30, head: H, by: "alice", ...extra });
+
+test("merge queue (#1387): approvedVia is supervisor only when a supervisor.approve event matches the review and the head", async (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  const via = (pr) => judge(engine, snapOf([pr])).prs[0].approvedVia;
+  assert.equal(via(prOf()), "maintainer", "a maintainer review is the maintainer's");
+  assert.equal(via(prOf({ reviewItems: [], author: { login: "alice" }, comments: [report("pass"), { body: "/approve", at: "2026-12-06T10:00:00Z", login: "alice", bot: false }] })), "maintainer", "an /approve command is the maintainer's");
+  // No event: the copied text alone proves nothing.
+  assert.equal(via(prOf({ reviewItems: [auto()] })), "maintainer");
+  appendEvent(dir, supEvent(), engine.now());
+  assert.equal(via(prOf({ reviewItems: [auto()] })), "supervisor");
+  // The matching event by review id, also with a body that has no marker.
+  appendEvent(dir, supEvent({ pr: 31, reviewId: "77" }), engine.now());
+  assert.equal(judge(engine, snapOf([prOf({ number: 31, headRefName: "agent/issue-13", reviewItems: [{ ...approve(), id: "77" }] })], [{ number: 12, labels: [{ name: "PendingReview" }] }, { number: 13, labels: [{ name: "PendingReview" }] }])).prs[0].approvedVia, "supervisor");
+  // Spoofs: the text on another head than the event's, from another login than the event's.
+  assert.equal(via(prOf({ headRefOid: H2, reviewItems: [auto(H2)] })), "maintainer", "the event names another head");
+  const other = engineFor(t, fakeGh());
+  appendEvent(other.dir, supEvent({ by: "carol" }), other.engine.now());
+  assert.equal(judge(other.engine, snapOf([prOf({ reviewItems: [auto()] })])).prs[0].approvedVia, "maintainer", "the event names another login");
+});
+
+test("merge queue (#1387): approvedVia on a stale approval and without an approval", (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  appendEvent(dir, supEvent({ head: H2 }), engine.now());
+  const stale = judge(engine, snapOf([prOf({ reviewItems: [auto(H2)] })])).prs[0];
+  assert.deepEqual([stale.stage, stale.approvedVia], ["stale-approval", "supervisor"]);
+  assert.equal(judge(engine, snapOf([prOf({ reviewItems: [] })])).prs[0].approvedVia, null);
+});
+
+test("merge queue (#1387): a Supervisor approval carried over an engine sync stays supervisor", async (t) => {
+  const gh = syncGh({ behind: 1, commits: { [Y]: webflow() } });
+  const { dir, engine } = engineFor(t, gh);
+  appendEvent(dir, supEvent(), engine.now());
+  await mergeStep(engine, snapOf([prOf({ reviewItems: [auto()] })]));
+  const synced = prOf({ headRefOid: Y, reviewItems: [auto()], comments: [report("pass", H)], statusCheckRollup: [{ name: "test", status: "QUEUED", conclusion: null }] });
+  await mergeStep(engine, snapOf([synced]));
+  const [e] = mergeQueue(engine, snapOf([synced])).prs;
+  assert.deepEqual([e.approvedHead, e.approvedVia], [Y, "supervisor"]);
 });
 
 test("freshness (#1120): after the engine merged a synced PR, a tick on the pre-merge snapshot makes no verifier", async (t) => {

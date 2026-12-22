@@ -1,6 +1,7 @@
 // The pure half of the Stats view's KPI tiles (docs/design.md section 8): tile values, change figures, the trend path and
 // which state the view shows. No React, so tests load it directly.
 import type { AgentStats, DeliveryStats } from "../shared/stats.ts";
+import { age } from "./format.ts";
 
 export type KpiKey = "merged" | "cycleMedianMs" | "firstPassRate" | "findingsPerPr";
 export type Kpi = { key: KpiKey; label: string; value: number | null; text: string; change: string | null; good: boolean | null; trend: (number | null)[] };
@@ -43,6 +44,11 @@ export function kpis(d: DeliveryStats): Kpi[] {
   });
 }
 
+const DOT = 0.75;
+
+// The age line: "Updated just now" under one minute, else "Updated 2m ago".
+export const updatedText = (iso: string, now = Date.now()) => (now - Date.parse(iso) < 60_000 ? "Updated just now" : `Updated ${age(iso, now)} ago`);
+
 // The trend as an SVG path in a w×h box. Days with null are skipped: the line breaks there, it never dips to 0. A lone
 // point is a dot. An empty or flat series is "" (nothing drawn) or a middle line.
 export function trendPath(points: (number | null)[], w: number, h: number): string {
@@ -52,13 +58,14 @@ export function trendPath(points: (number | null)[], w: number, h: number): stri
   const pad = 2;
   const x = (i: number) => (points.length === 1 ? w / 2 : pad + (i * (w - 2 * pad)) / (points.length - 1));
   const y = (v: number) => (hi === lo ? h / 2 : h - pad - ((v - lo) * (h - 2 * pad)) / (hi - lo));
-  const f = (n: number) => Number(n.toFixed(1));
+  const f = (n: number) => Number(n.toFixed(2));
   let out = "";
   let pen = false;
   points.forEach((v, i) => {
     if (v === null) { pen = false; return; }
     const alone = (points[i - 1] ?? null) === null && (points[i + 1] ?? null) === null;
-    out += `${pen ? "L" : "M"}${f(x(i))} ${f(y(v))}${alone ? ` L${f(x(i) + 0.01)} ${f(y(v))}` : ""} `;
+    // A lone day is a closed circle of radius DOT. With the 1.5 round stroke it fills to a dot about 3 px across.
+    out += alone ? `M${f(x(i) - DOT)} ${f(y(v))} a${DOT} ${DOT} 0 1 0 ${2 * DOT} 0 a${DOT} ${DOT} 0 1 0 ${-2 * DOT} 0 ` : `${pen ? "L" : "M"}${f(x(i))} ${f(y(v))} `;
     pen = true;
   });
   return out.trim();

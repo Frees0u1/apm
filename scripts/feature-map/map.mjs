@@ -22,12 +22,12 @@ export const GROUPS = [
   { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", "Connect repository"]] },
 
   // ── Tasks ────────────────────────────────────────────────────
-  { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `Move #${picking.number}` : \"Move\"}"]], controls: [["Move target", "{columnTitle(s)}"]] },
+  { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `#${picking.number}` : \"Move\"}"]], controls: [["Move target", "{columnTitle(s)}"], ["Move sheet action", "{`${a.label} #${picking.number}`}"]] },
   { view: "Block dialog", file: "TaskBoard.tsx", component: "BlockDialog", sheets: [["Block dialog", "{target ? `Block ${refOf(target, multi)}` : \"Block\"}"]], controls: [["Cancel", "Cancel"], ["Block", "{target ? `Block issue ${refOf(target, multi)}` : \"Block\"}"]] },
   { view: "Multiline field", file: "TaskBoard.tsx", component: "Multiline", controls: [["Text field", "{label}"]] },
   {
     view: "Task card", file: "TaskBoard.tsx", component: "IssueCard",
-    controls: [["Pause", "Pause #"], ["Close", "Close #"], ["Manual lifecycle", "{`${manualTitle} #${issue.number}`}"], ["Move", "Move #"], ["Primary action", "{primaryA11y}"]],
+    controls: [["Move", "Move #"], ["Primary action", "{primaryA11y}"]],
   },
   { view: "Blocked preview", file: "TaskBoard.tsx", component: "BlockedPreview", controls: [["Open blocked reason", "Blocked "]] },
   {
@@ -63,7 +63,7 @@ export const GROUPS = [
       ["Send", "Send changes requested on PR #"],
       ["Cancel revise", "Cancel revise"],    ],
   },
-  { view: "More link", file: "ReviewBoard.tsx", component: "Summary", controls: [["More", "(no label)", 2]] },
+  { view: "More link", file: "ReviewBoard.tsx", component: "Summary", controls: [["More", "(no label)", 2], ["Read full description", "Read the full description on GitHub"]] },
   { view: "Check row", file: "SettingsView.tsx", component: "CheckRow", controls: [["Check", "{label}"]] },
   { view: "Title link", file: "Board.tsx", component: "TitleLink", controls: [["Open", "{label}"]] },
 
@@ -129,7 +129,7 @@ export const GROUPS = [
   { view: "Engine control", file: "EngineControl.tsx", component: "EngineControlSheet", sheets: [["Engine control sheet", "{SHEET_TITLES[step]}"]] },
   {
     view: "Engine control", file: "EngineControl.tsx", component: "MenuStep",
-    controls: [["Finish in-flight", "{PAUSE_STEPS[\"no-new\"].title}"], ["Drain", "{PAUSE_STEPS.drain.title}"], ["Stop now", "{PAUSE_STEPS.stop.title}"], ["Resume", "Resume"]],
+    controls: [["No new work","{PAUSE_STEPS[\"no-new\"].title}"], ["Drain", "{PAUSE_STEPS.drain.title}"], ["Stop now", "{PAUSE_STEPS.stop.title}"], ["Resume", "Resume"]],
   },
   {
     view: "Engine control", file: "EngineControl.tsx", component: "PausePanel",
@@ -148,13 +148,13 @@ export const GROUPS = [
   { view: "Task brief", file: "TaskBrief.tsx", component: "HandOff", controls: [["Hand off", "Hand off "]] },
   {
     view: "Task brief", file: "TaskBrief.tsx", component: "RunButtons",
-    controls: [["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Cancel", "Cancel "]],
+    controls: [["Retry", "Retry "], ["Open agent", "Open the agent's conversation"], ["Confirm cancel", "Confirm cancel"], ["Keep run", "Keep the run"], ["Cancel", "Cancel "]],
   },
   { view: "Runs", file: "RunsMore.tsx", component: "RunsMore", controls: [["Show more", "Show "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "RoleGroup", controls: [["Change capacity", "Change "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "Cell", controls: [["Slot", "Run "]] },
   { view: "Runs", file: "RunSlots.tsx", component: "EndedCell", controls: [["Ended run", "Ended run "]] },
-  { view: "Run card", file: "RunSlots.tsx", component: "Card", sheets: [["Run card", "{name}"]], controls: [["Open run", "Open run details for "], ["Open conversation", "Open the agent's conversation"], ["Card", "{name}"]] },
+  { view: "Run card", file: "RunSlots.tsx", component: "Card", sheets: [["Run card", "{name}"]], controls: [["Open run", "Open run details for "], ["Open conversation", "Open the agent's conversation"], ["Card", "{menuLabel}"]] },
   { view: "Runtime", file: "ApmSide.tsx", component: "Runtime", controls: [["Extend", "Extend "], ["Override action", "{`${runtimeAction(e)}: ${runtimeWhat(e)}`}"]] },
   { view: "Agent row", file: "Agents.tsx", component: "AgentRow", controls: [["Agent", "{label}", 2], ["Show all agents", "{`${list.length} agents on ${refText}, show all`}"]] },
   { view: "Agent profile", file: "Agents.tsx", component: "AgentProfile", sheets: [["Agent profile sheet", "Agent profile"]], controls: [["Open agent", "{agentLabel(a, p.refText, true)}"]] },
@@ -167,13 +167,15 @@ export const GROUPS = [
   { view: "Station column", file: "AgentsLine.tsx", component: "StationColumn", controls: [["Full station names", "{full ? \"Stations, full names. Press to shorten\" : \"Stations. Press for full names\"}"]] },
   { view: "Crate rider", file: "AgentsLine.tsx", component: "CrateRider", controls: [["Open", "{`${label}. Open`}"]] },
   { view: "Crate rider", file: "AgentsLine.tsx", component: "Rider", controls: [["Open robot", "{label}"]] },
+  { view: "Lane head", file: "AgentsLine.tsx", component: "Lane", controls: [["Open task brief", "{[[`#${c.issue}`, c.title].filter(Boolean).join(\" \"), idleText(c), \"Open task brief\"].filter(Boolean).join(\". \")}"]] },
   { view: "Queue lane", file: "AgentsLine.tsx", component: "QueueLane", controls: [["Show", "Show "]] },
   { view: "Fold lane", file: "AgentsLine.tsx", component: "FoldLane", controls: [["Fold", "Fold the queued items"]] },
   { view: "Ship belt", file: "ShipBelt.tsx", component: "ShipCrate", controls: [["Open shipped crate", "{`${label}. Open`}"]] },
   {
     view: "Replay bar", file: "AgentsLine.tsx", component: "ReplayBar",
-    controls: [["Range", "Range: "], ["Play or pause", "{p.playing ? \"Pause\" : \"Play\"}"], ["Event", "{label}"], ["Next event", "Next event"], ["Speed", "Speed "], ["Back to now", "Back to now"]],
+    controls: [["Range", "Range: "], ["Play or pause", "{p.playing ? \"Pause\" : \"Play\"}"], ["Event", "{label}"], ["Show log", "Show log: "], ["Next event", "Next event"], ["Speed", "Speed "], ["Back to now", "Back to now"]],
   },
+  { view: "Log sheet", file: "AgentsLine.tsx", component: "LogSheet", sheets: [["Log sheet", "Log"]], controls: [] },
   { view: "Range sheet", file: "AgentsLine.tsx", component: "RangeSheet", sheets: [["Range sheet", "Range"]], controls: [["Range choice", "{c.label}"], ["Task life issue number", "Task life issue number"], ["Show task life", "Show task life"]] },
   {
     view: "Already-running dialog", file: "AlreadyRunningDialog.tsx", component: "AlreadyRunningDialog", sheets: [["Already-running dialog", "Implementer already running"]],
@@ -280,7 +282,7 @@ export const GROUPS = [
   { view: "Docs file list", file: "Docs.tsx", component: "FileList", controls: [["Open file", "Open "]] },
   {
     view: "Stats checkout", file: "Stats.tsx", component: "CheckoutRow",
-    controls: [["Choose checkout", "Choose checkout"], ["Checkout path", "Checkout path of "], ["Save", "Save the checkout path"], ["Use found", "Clear the path and use the checkout found"], ["Cancel", "Cancel"]],
+    controls: [["Change", "Change checkout"], ["Checkout path", "Checkout path of "], ["Save", "Save the checkout path"], ["Use found", "Clear the path and use the checkout found"], ["Cancel", "Cancel"]],
   },
 ];
 
