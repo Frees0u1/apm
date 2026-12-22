@@ -16,7 +16,6 @@ import { isMaintainer, isSignalItem, isTrustedActor, marker } from "./protocol.m
 import { providerNames } from "./providers.mjs";
 
 export const PLAN_FENCE = "apm-plan";
-export const PLAN_MARKER = marker("plan");
 export { DEFAULT_CRITICAL_PATHS };
 const DEFAULT_SIZES = ["Size:S", "Size:M", "Size:L"];
 const KEYS = ["v", "size", "ac", "nonGoals", "paths", "review", "children", "check"];
