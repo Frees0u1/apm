@@ -436,11 +436,13 @@ The list has a header row (Pull request, Agent, Checks, Verifier, Updated). A ro
 | State icon | `CircleDot` (waits on you), `CircleDashed` (revising), `OctagonAlert` in `statusDanger` for a blocked PR; 16. |
 | Title | `#231` (`owner/name#231` with several repositories) in muted tabular text, then the title, 14/500, one line (two on compact). Pressing it opens the sheet. Under it, 12 muted: the "Needed" preview of a blocked PR, else the progress line (its detail is the hover text). |
 | Flags | **Manual** badge, the stage chip (**Code review**, **Design review**, **Coding**, **Designing**, **Draft**, **Waiting on maintainer**; outlined, 12/600), "Your PR" and "You requested changes" as 12/500 muted. On compact they sit under the title. |
-| Agent | The agent avatars (`AgentRow`); hidden on compact. |
+| Agent | The agent avatars (`AgentRow`). On compact they show on the second line, before the chips. |
 | Checks | A chip with an icon and a word: `CircleCheck` **Passed** (`statusSuccess`), `CircleX` **Failed** (`statusDanger`), `CircleDashed` **Running** (`statusWarning`); omitted with no checks. |
 | Verifier | A chip with an icon and a word on code reviews in To review and Agents revising: `ShieldCheck` **Pass**, `ShieldX` **Fail**, `Shield` **None**; none for a design review or in a repository without verdict labels. |
 | Updated | The age, 12 muted, tabular; hidden on compact. |
-| Action | One button, right-aligned: **Review** (`primary`) where the maintainer can act (all design reviews; code reviews except their own PRs in a repository with no approve comment), **Open agent** (quiet) on a PR whose agent is live, **Open** (quiet) otherwise. On compact the chips and the action share the second line, so neither is ever hidden. |
+| Action | One button, right-aligned: **Review** (`primary`) where the maintainer can act (all design reviews; code reviews except their own PRs in a repository with no approve comment), **Open agent** (quiet) on a PR whose agent is live, **Open** (quiet) otherwise. On compact the avatars, the chips and the action share the second line. When the line is too narrow, the avatars and chips wrap to a new line first. The action keeps its full width and stays right-aligned, so it is never clipped. |
+
+Each block of For you (Needs you, the PR sections, Merge queue and Providers) starts `space[3]` below the block above it. This applies to every view of Merge queue (the queue, the read error and the loading skeleton).
 
 A blocked PR is drawn in the Blocked color family. The state-label pill moves into the sheet, where it shows in Agents revising and in To review when the label is not `PendingReview` or `PendingDesign`.
 
@@ -1763,7 +1765,7 @@ A sixth tab, **Docs**, last in the tab bar: `For you | Tasks | APM | Agents | St
 
 - **Wide:** a 280 px list on the left, the file on the right in a column at most 760 px wide. The first file opens at once.
 - **Compact:** the list fills the screen. A file replaces it, with a **Files** button above the file that returns to the list.
-- **List:** files grouped by folder in this order: the repository root, `docs/`, `workflow/spec/`, then all other folders by name. The group title is the folder (`Repository root` for the root). Each row shows the file name, and the open file is highlighted.
+- **List:** files grouped by folder in this order: the repository root, `docs/`, `workflow/spec/`, then all other folders by name. The group title is the folder (`Repository root` for the root). Each row shows the file name, and the open file is highlighted. A row is 32 px high with a pointer and 44 px high on touch.
 - **File:** the path in monospace, then the text rendered by `Markdown` from `@getpaseo/plugin/client/ui`. Relative links and images stay inert.
 
 ### 11.3 States
@@ -1771,7 +1773,7 @@ A sixth tab, **Docs**, last in the tab bar: `For you | Tasks | APM | Agents | St
 - Loading: skeleton rows for the list, two skeleton blocks for a file.
 - No checkout on this host: the same empty state as Stats, without the path field.
 - No tracked Markdown file: an empty state.
-- A failed read of the list or of a file: a banner with **Retry**.
+- A failed read of the list or of a file: a banner with **Retry**. The banner for a file does not repeat the path. The path shows on the line above it. The banner gives the reason only (`Couldn't read this file: <reason>`).
 
 ### 11.4 Data and trust boundary
 
