@@ -1201,7 +1201,7 @@ test("a pinned turn waiting on a paused provider that is still in the profile op
   await tick(engine);
   const [card] = handoffCards(dir);
   assert.equal(handoffCards(dir).length, 1, "one card, however many ticks");
-  assert.equal(card.key, "quota-handoff:issue-12@agy:gemini");
+  assert.match(card.key, /^quota-handoff:issue-12@agy:gemini:\d{4}-/);
   assert.equal(card.target, "issue-12");
   assert.equal(card.run, null);
   assert.equal(card.maintainerOnly, true);
@@ -1241,6 +1241,67 @@ test("the issue card is dismissed when the pause lifts, and a wait answer opens 
   second.advance(3600_000);
   await tick(second.engine);
   assert.equal(handoffCards(second.dir).length, 1, "a wait answer opens no second card");
+});
+
+test("a later pause of the same provider on the same issue opens its own card (#1518)", async (t) => {
+  const { dir, engine, advance, store } = await pausedPin(t);
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  const [first] = handoffCards(dir);
+  store.removeRuntime((e) => e.kind === "pause", { by: "alice" });
+  await tick(engine);
+  await tick(engine);
+  assert.equal(decisions.readDecision(dir, first.id).status, "dismissed");
+  // The turn ran and ended; a new event waits while the provider is paused again.
+  const run = runs.listRuns(dir).find((r) => r.role === "implementer" && runs.isActive(r));
+  if (run) runs.transition(dir, run.run, "cancelled", { note: "turn over" }, engine.now());
+  implementers.editBinding(filesState(dir), 12, (b) => Object.assign(b, { turn: null }), engine.now());
+  store.addRuntime({ kind: "pause", provider: "agy:gemini", reason: "weekly quota", by: "alice" });
+  implementers.postEvent(filesState(dir), 12, { key: "sync:2", kind: "sync-main", source: "engine", text: "merge main again" }, engine.now());
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  assert.equal(handoffCards(dir).filter((d) => d.status === "open").length, 1, "the second wait gets a card of its own");
+});
+
+test("an answer is moot when the turn started on the pinned provider before it was applied (#1518)", async (t) => {
+  const { dir, engine, advance, store } = await pausedPin(t);
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  decisions.decide(dir, card.id, "model-1", { by: "alice", maintainers: ["alice"] });
+  // The turn is under way on the pinned provider by the time the step reads the answer.
+  implementers.editBinding(filesState(dir), 12, (b) => Object.assign(b, { turn: { run: "r-x", kind: "sync-main" } }), engine.now());
+  store.removeRuntime((e) => e.kind === "pause", { by: "alice" });
+  await tick(engine);
+  assert.equal(implementers.readBinding(filesState(dir), 12).provider, "agy:gemini", "not re-pinned");
+  assert.equal(decisions.readDecision(dir, card.id).answer.applied.what, "ignored:moved");
+});
+
+test("a detached suspended implementer run of the issue keeps the run card only: no second, issue card for the same wait (#1518)", async (t) => {
+  const { dir, mem, engine, advance } = await mixedSuspended(t);
+  // The suspended run is no longer the current turn, and a new event waits while the provider is paused.
+  implementers.editBinding(filesState(dir), 12, (b) => Object.assign(b, { turn: null }), engine.now());
+  attachStore(t, engine).addRuntime({ kind: "pause", provider: "agy:gemini", reason: "weekly quota", by: "alice" });
+  implementers.postEvent(filesState(dir), 12, { key: "sync:3", kind: "sync-main", source: "engine", text: "merge main" }, engine.now());
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  await tick(engine);
+  void mem;
+  assert.equal(handoffCards(dir).length, 1);
+  assert.ok(handoffCards(dir)[0].run, "the one card is the run's");
+});
+
+test("a paused alternative is not offered; no card opens when every other provider is paused too (#1518)", async (t) => {
+  const { dir, engine, advance, store } = await pausedPin(t);
+  store.addRuntime({ kind: "pause", provider: "claude", reason: "away", by: "alice" });
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  assert.deepEqual(handoffCards(dir), []);
 });
 
 test("no issue card opens while no other provider has quota (#1518)", async (t) => {
