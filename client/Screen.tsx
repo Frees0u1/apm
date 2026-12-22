@@ -9,14 +9,15 @@ import { useFocusReturn } from "./useFocusReturn";
 import { useReduceMotion, useViewEnter } from "./motion";
 import { Banner, Btn, IconButton, LoadError, msg, Tabs, UiContext, useUi, type Ui } from "./kit";
 import { ApmConfigPage, DiscardEditsDialog } from "./ApmSettings";
-import { agentsFullOn, agentsFullPlace } from "./agents-line";
+import { AGENTS_MODE_KEY, agentsFullOn, agentsFullPlace, DEFAULT_AGENTS_MODE, retryLite } from "./agents-line";
+import { keptRead } from "./kept";
 import { useLegacyImport } from "./useLegacyImport";
 import { ApmView } from "./Apm";
 import { RepoTitle } from "./RepoTitle";
 import { scopePrs } from "./repo-scope";
 import { useRepoChoice } from "./useRepoChoice";
 import { SupervisorOutbox } from "./SupervisorOutbox";
-import { OpenApmContext, RepoEnginesContext, RepoEnginesProvider, TabEnginesProvider } from "./RepoEngines";
+import { OpenApmContext, OpenRunsContext, RepoEnginesContext, RepoEnginesProvider, TabEnginesProvider } from "./RepoEngines";
 import { boardGate, loginHeld, loginState, type ConfigData } from "./login";
 import { LIST_GC_MS, LIVE_REFRESH_MS, REFRESH_MS, useUserRefresh } from "./refresh";
 import { AgentsTab } from "./AgentsTab";
@@ -95,7 +96,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // A repository switch clears it: the slot of another repository is dropped in the same render.
   if (docsOpen && docsOpen.repo !== repo) setDocsOpen(null);
   // The optional run the APM panel opens (docs/design.md 9).
+  // The optional run the Runs panel opens, and the request to show Agents in Lite (a nonce; docs/design.md 9.1, 10.1).
   const [apmRun, setApmRun] = useState<{ run: string; nonce: number } | null>(null);
+  const [liteRequest, setLiteRequest] = useState(0);
   const [focusPr, setFocusPr] = useState<{ key: string; nonce: number } | null>(null);
   const focusValue = useMemo(() => ({ focus: focusPr, consume: () => setFocusPr(null) }), [focusPr]);
   const [needsNonce, setNeedsNonce] = useState(0);
@@ -120,10 +123,18 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     if (name && !select(name)) return;
     setPanel("notifications");
   });
-  const openApm = (name?: string, runId?: string) => guard(() => {
+  const openApm = (name?: string) => guard(() => {
+    select(name);
+    setApmRun(null);
+    setView("apm");
+    closeSettings();
+  });
+  // The Runs panel is in Agents › Lite: with a run its task brief opens, without one the list.
+  const openRuns = (name?: string, runId?: string) => guard(() => {
     select(name);
     setApmRun((prev) => (runId ? { run: runId, nonce: (prev?.nonce ?? 0) + 1 } : null));
-    setView("apm");
+    setLiteRequest((n) => n + 1);
+    setView("agents");
     closeSettings();
   });
   const enter = useViewEnter(panel ? "settings" : view, VIEW_ORDER, reduceMotion);
@@ -206,7 +217,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     // A board notice carries `notifications` (a nonce) and `repo`, no `issue`: it opens the notifications page of that repository.
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
     else if (params?.notifications && params.repo) openNotifications(params.repo);
-    else guard(() => { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.(); });
+    else guard(() => { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), running: () => openRuns(params?.repo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.(); });
     // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
@@ -241,6 +252,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           <LiveContext.Provider value={live}>
           <ReposContext.Provider value={scope}>
           <OpenApmContext.Provider value={openApm}>
+          <OpenRunsContext.Provider value={openRuns}>
           <FocusPrContext.Provider value={focusValue}>
           <OpenNeedsContext.Provider value={needsValue}>
           <Animated.View style={[{ flex: 1 }, enter]}>
@@ -252,12 +264,13 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
             : view === "tasks" ? <TabEnginesProvider repo={repo}><TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} /></TabEnginesProvider>
             : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
             : view === "docs" ? <DocsView key={repo} repo={repo} open={docsOpen?.repo === repo ? docsOpen.path : null} onOpen={(path) => setDocsOpen(path ? { repo, path } : null)} />
-            : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} />
-            : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); }} openAgent={openAgent} openRun={apmRun} onConsumeOpenRun={() => setApmRun(null)} />
+            : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} openRun={apmRun} liteRequest={liteRequest} onConsumeOpenRun={() => setApmRun(null)} onSettings={() => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); }} />
+            : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); }} openAgent={openAgent} />
             : <TabEnginesProvider repo={repo}><ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} /></TabEnginesProvider>}
           </Animated.View>
           </OpenNeedsContext.Provider>
           </FocusPrContext.Provider>
+          </OpenRunsContext.Provider>
           </OpenApmContext.Provider>
           </ReposContext.Provider>
           </LiveContext.Provider>
@@ -286,6 +299,8 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
   const press = useUserRefresh(() => {
     // Stats asks the server for a fresh read too, past its 2-minute cache.
     if (p.view === "stats" && !p.settings) return refreshStats(qc);
+    // Agents › Lite mounts no line query: Refresh reads its Runs sections again instead.
+    if (p.view === "agents" && !p.settings && keptRead(AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE) === "lite") return retryLite();
     // For you also shows the Merge queue, read on its own (client/MergeQueuePanel.tsx).
     if (!p.settings && p.view === "reviews") return Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: MERGE_QUEUE_KEY }), refreshSupervisorDay(() => qc.invalidateQueries({ queryKey: SUPERVISOR_DAY_KEY }))]);
     return qc.invalidateQueries({ queryKey: key });

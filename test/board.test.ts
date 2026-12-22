@@ -836,7 +836,7 @@ test("already-running Start now dialog: copy, bounded agent readiness polling, e
   const dialogSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/AlreadyRunningDialog.tsx"), "utf8");
   assert.match(dialogSrc, /Implementer already running/);
   assert.match(dialogSrc, /Open agent/);
-  assert.match(dialogSrc, /Open in APM/);
+  assert.match(dialogSrc, /label="Open run"/);
 });
 
 test("designSinceOf: the newest apm:design-review marker's time; none once another phase follows or with no marker", () => {

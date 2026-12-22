@@ -19,7 +19,7 @@ const ID = "apm";
 const TILES: Record<SidebarTile["id"], { shape: StateShape; state: string; view: string }> = {
   decisions: { shape: "blocked", state: "blocked", view: "needs" },
   approve: { shape: "threeQuarter", state: "pendingreview", view: "reviews" },
-  running: { shape: "half", state: "working", view: "apm" },
+  running: { shape: "half", state: "working", view: "running" },
 };
 
 // The APM row: all of lite, and the first line of rich.

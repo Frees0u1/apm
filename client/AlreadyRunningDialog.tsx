@@ -3,7 +3,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 import { activeImplementerRun, runGet } from "../shared/contracts";
 import { Btn, Sheet, useUi } from "./kit";
-import { OpenApmContext, RepoEnginesContext } from "./RepoEngines";
+import { OpenRunsContext, RepoEnginesContext } from "./RepoEngines";
 import { alreadyRunningDescription, waitForRunAgent, type AlreadyRunningTarget } from "./startWorkFlow";
 import { space, type } from "./tokens";
 
@@ -13,7 +13,7 @@ export function AlreadyRunningDialog({ target, openAgent, onClose }: {
   target: AlreadyRunningTarget | null; openAgent?: (agentId: string) => void; onClose(): void;
 }) {
   const { c } = useUi();
-  const openApm = useContext(OpenApmContext);
+  const openRuns = useContext(OpenRunsContext);
   const engine = useContext(RepoEnginesContext).get(target?.repo.toLowerCase() ?? "") ?? null;
   const getRun = useRpc(runGet);
   const liveRun = target
@@ -51,8 +51,8 @@ export function AlreadyRunningDialog({ target, openAgent, onClose }: {
     setWaiting(false);
     onClose();
     if (openAgent) openAgent(resolvedAgentId);
-    else openApm(target.repo, resolvedRun ?? undefined);
-  }, [target, waiting, resolvedAgentId, resolvedRun, openAgent, openApm, onClose]);
+    else openRuns(target.repo, resolvedRun ?? undefined);
+  }, [target, waiting, resolvedAgentId, resolvedRun, openAgent, openRuns, onClose]);
 
   const cancel = () => {
     abortRef.current?.abort();
@@ -64,7 +64,7 @@ export function AlreadyRunningDialog({ target, openAgent, onClose }: {
   const openInApm = () => {
     if (!target) return;
     cancel();
-    openApm(target.repo, resolvedRun ?? undefined);
+    openRuns(target.repo, resolvedRun ?? undefined);
   };
 
   const confirm = () => {
@@ -72,7 +72,7 @@ export function AlreadyRunningDialog({ target, openAgent, onClose }: {
     if (resolvedAgentId) {
       cancel();
       if (openAgent) openAgent(resolvedAgentId);
-      else openApm(target.repo, resolvedRun ?? undefined);
+      else openRuns(target.repo, resolvedRun ?? undefined);
       return;
     }
     if (!resolvedRun || !openAgent) {
@@ -100,7 +100,7 @@ export function AlreadyRunningDialog({ target, openAgent, onClose }: {
         setFallbackNote(`Run ${resolvedRun} ended (${res.state}) before creating an agent conversation.`);
       } else {
         setFallbackNote(
-          `The agent conversation isn't ready yet${res.state ? ` (still ${res.state})` : ""}. Open the run in the APM panel to check its progress.`,
+          `The agent conversation isn't ready yet${res.state ? ` (still ${res.state})` : ""}. Open the run in Agents › Lite to check its progress.`,
         );
       }
     });
@@ -125,7 +125,7 @@ export function AlreadyRunningDialog({ target, openAgent, onClose }: {
           <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
             <Btn kind="secondary" label="Cancel" a11y="Cancel" onPress={cancel} />
             {fallbackNote ? (
-              <Btn kind="primary" label="Open in APM" a11y={`Open run ${resolvedRun ?? ""} in APM panel`} onPress={openInApm} />
+              <Btn kind="primary" label="Open run" a11y={`Open run ${resolvedRun ?? ""} in Agents Lite`} onPress={openInApm} />
             ) : (
               <Btn kind="primary" label={waiting ? "Opening…" : "Open agent"} a11y={`Open agent for #${target.issue}`} disabled={waiting} onPress={confirm} />
             )}
