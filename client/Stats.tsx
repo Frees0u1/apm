@@ -23,6 +23,7 @@ export const STATS_KEY = ["apm", "stats"];
 const CHECKOUTS_KEY = ["apm", "stats-checkouts"];
 // The server caches statistics for 2 minutes, so a fresher client copy gains nothing: refocus and remount reuse it.
 const STATS_STALE_MS = 2 * 60_000;
+const STALE_POLL_MS = 2_000;
 type Result = AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
 
 // Refresh bypasses the server's 2-minute cache: the next read of each active statistics query asks for a fresh one.
@@ -61,6 +62,8 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
     // The view shows no issue rows, so it asks for none and the server reads no issue titles.
     queryFn: () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined }),
     staleTime: STATS_STALE_MS,
+    // The server answered with its last saved read while it reads fresh figures: ask again, silently, until they arrive.
+    refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
     // While a new window loads the previous figures stay; another repository's never stand in.
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === repo ? prev : undefined),
   });

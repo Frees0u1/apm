@@ -80,7 +80,7 @@ export const FLAGS = {
   "engine retry": { "--by": true },
   "engine cancel": { "--by": true },
   "engine handoff": { "--by": true, "--to": true, "--json": false, "--issue": true, "--from": true, "--yes": false },
-  "engine permission": { "--by": true, "--answers": true },
+  "engine permission": { "--by": true, "--answers": true, "--draft": true, "--shown": true },
   start: { "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--json": false },
   "identity facts": { "--slug": true },
   "identity check": { "--json": false, "--offline": false },

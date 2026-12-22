@@ -9,17 +9,21 @@
 
 /** @typedef {{ name: string, kind: "rpc" | "sub", token: string, file: string, startedBy?: string }} Read */
 
-/** The reads that every tab has open (client/Screen.tsx: RepoEnginesProvider, sidebar, toolbar). @type {Read[]} */
+/** The reads that every tab has open, all for the selected repository (client/Screen.tsx: RepoEnginesProvider, sidebar, toolbar). @type {Read[]} */
 export const SHELL = [
   { name: "engineStatus", kind: "sub", token: "engineStatus", file: "client/Apm.tsx", startedBy: "client/RepoEngines.tsx" },
   { name: "inbox", kind: "sub", token: "inbox", file: "client/Apm.tsx", startedBy: "client/RepoEngines.tsx" },
-  { name: "runsFeed", kind: "sub", token: "runsFeed", file: "client/Apm.tsx", startedBy: "client/RepoEngines.tsx" },
-  { name: "runtimeFeed", kind: "sub", token: "runtimeFeed", file: "client/Apm.tsx", startedBy: "client/RepoEngines.tsx" },
   { name: "sidebarSummary", kind: "sub", token: "sidebarSummary", file: "client/Sidebar.tsx" },
   { name: "whoami", kind: "rpc", token: "whoami", file: "client/Screen.tsx" },
 ];
 
 // For you and Tasks both mount the shell's lists; the board reads them through client/board-context.ts.
+// For you and Tasks also open the live runs and the runtime holds while they are open (client/RepoEngines.tsx TabEnginesProvider).
+const TAB_ENGINE = [
+  { name: "runsFeed", kind: "sub", token: "runsFeed", file: "client/Apm.tsx", startedBy: "client/RepoEngines.tsx" },
+  { name: "runtimeFeed", kind: "sub", token: "runtimeFeed", file: "client/Apm.tsx", startedBy: "client/RepoEngines.tsx" },
+];
+
 const PRS = [
   { name: "boardPrs", kind: "rpc", token: "boardPrs", file: "client/board-context.ts", startedBy: "client/Screen.tsx" },
   { name: "boardPrPreview", kind: "rpc", token: "boardPrPreview", file: "client/board-context.ts", startedBy: "client/Screen.tsx" },
@@ -28,15 +32,19 @@ const PRS = [
 /** The reads each tab starts on open, in the order of the tab bar (client/Screen.tsx VIEW_ORDER). @type {{ tab: string, reads: Read[] }[]} */
 export const TABS = [
   { tab: "For you", reads: [
+    ...TAB_ENGINE,
     ...PRS,
     { name: "mergeQueueGet", kind: "rpc", token: "mergeQueueGet", file: "client/MergeQueuePanel.tsx", startedBy: "client/ReviewBoard.tsx" },
     { name: "supervisorSummary", kind: "rpc", token: "supervisorSummary", file: "client/SupervisorDay.tsx", startedBy: "client/ReviewBoard.tsx" },
   ] },
   { tab: "Tasks", reads: [
+    ...TAB_ENGINE,
     { name: "boardIssues", kind: "rpc", token: "boardIssues", file: "client/board-context.ts", startedBy: "client/TaskBoard.tsx" },
     ...PRS,
   ] },
+  // Agents starts its own copy of the four engine feeds (client/AgentsTab.tsx useRepoEngineSnapshot); the shell's two are shared.
   { tab: "Agents", reads: [
+    ...TAB_ENGINE,
     { name: "lineAt", kind: "rpc", token: "lineAt", file: "client/AgentsTab.tsx" },
     { name: "lineEvents", kind: "rpc", token: "lineEvents", file: "client/AgentsTab.tsx" },
   ] },
@@ -70,7 +78,7 @@ export const WORKER_READS = new Set(["engineStatus", "inbox", "runsFeed", "runti
 export const NOT_TIMED = [
   { name: "lineChanged", file: "client/AgentsTab.tsx", why: "a subscription that sends nothing at open (server/apm.ts watchLine)" },
   { name: "boardChanges", file: "client/Screen.tsx", why: "a webhook event feed with no data read" },
-  { name: "webhookStatus", file: "client/MergeQueuePanel.tsx", why: "an in-process status of the webhook listener, no read" },
+  { name: "webhookStatus", file: "client/useWebhookStatus.ts", why: "an in-process status of the webhook listener, no read; one shared query (useWebhookStatus) for every reader" },
   { name: "requestsFeed", file: "client/Requests.tsx", why: "always open (RequestsProvider); the handler needs a Paseo connection to list the requests, which the script does not start" },
   { name: "requestProviders", file: "client/SettingsView.tsx", why: "the one read of the Settings screen; it lists the agent providers through a Paseo connection, which the script does not start" },
 ];

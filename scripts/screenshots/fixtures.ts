@@ -276,6 +276,16 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
     run: "r2", request: "q-note", role: "implementer", provider: "claude", model: "claude-sonnet",
     ref: { issue: 701, pr: null }, agentId: "a2", subject: "node .apm/tmp/migrate.mjs", rule: "policy:default-deny", pattern: null, at: ago(3 * minute),
     supervisor: { note: "the script calls an unknown host; maintainer decides", by: "supervisor:a1b2c3d4", at: ago(2 * minute) },
+  }, {
+    // A held `apm-flow request file`: the card shows the draft and offers File, Edit and Decline.
+    run: "r3", request: "q-file", role: "planner", provider: "claude", model: "claude-sonnet",
+    ref: { issue: 712, pr: null }, agentId: "a4", subject: "apm-flow request file --file .apm/tmp/draft.json", rule: "rule:intake-file", pattern: null, at: ago(1 * minute),
+    held: "intake-file",
+    draft: {
+      repo: REPO, title: "Board: the stats tab shows no weekly total", type: "Bug", labels: ["Priority:P2", "Area:Board"],
+      body: "The Stats tab lists each day but never adds them up.\n\nSteps\n1. Open Stats.\n2. Read the last column.\n\nExpected: a weekly total row. Seen: no total. The total is easy to compute from the same runs the tab already reads, so no new data is needed. Please add one row under the table and cover it with a test.",
+      file: ".apm/tmp/draft.json", noEdit: null,
+    },
   }],
   error: null,
   decisions: [{

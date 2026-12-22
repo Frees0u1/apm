@@ -17,7 +17,7 @@ export const GROUPS = [
   { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", "Refresh"], ["Settings", "Settings"], ["View tabs", "Views"]] },
   {
     view: "Repository title", file: "RepoTitle.tsx", component: "RepoTitle", sheets: [["Repository sheet", "Repository"]],
-    controls: [["Repository", "Repository: "], ["Repository choice", "{n ? `${r}, ${n} waiting for you` : r}"]],
+    controls: [["Repository", "Repository: "], ["Repository choice", "{r}"]],
   },
   { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", "Connect repository"]] },
 
@@ -83,6 +83,9 @@ export const GROUPS = [
       ["Question option", "{`${item.multiSelect ? \"Toggle\" : \"Select\"} ${opt.label} for ${item.question}`}"],
       ["Custom answer", "Custom answer for "],
       ["Send answer", "Send answer for "],
+      ["Show or hide body", "{st.full ? \"Show less of the body\" : \"Show all of the body\"}"],
+      ["File issue", "File ", 2], ["Edit issue", "Edit "], ["Edit field", "{label}"], ["Cancel edit", "Cancel the edit"],
+      ["Decline issue", "Decline ", 2], ["Cancel decline", "Cancel the decline"],
     ],
   },
 

@@ -14,7 +14,7 @@ import type { LineChanged, SidebarSummary } from "../shared/contracts.ts";
 import type { createLineReader } from "./line.ts";
 import type { ReadArgs, WorkerOp } from "./apm-worker.ts";
 import { lineAtSchema, lineBriefSchema, lineEventsSchema } from "../shared/agents-line.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergeQueueSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type LiveSidebar, type Panel } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergeQueueSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -412,8 +412,8 @@ export function createApm(deps: ApmDeps) {
     },
 
     decide: (repo: string, id: string, option: string, note?: string) => write(repo, ["decide", id, option, ...(note ? ["--note", note] : [])]),
-    permission: (repo: string, run: string, request: string, answer: "deny" | "once" | "always" | "answer", answers?: Record<string, string>, note?: string) =>
-      write(repo, ["engine", "permission", run, request, answer, ...(answer === "answer" ? ["--answers", JSON.stringify(answers ?? {})] : []), ...(note ? ["--note", note] : [])]),
+    permission: (repo: string, run: string, request: string, answer: "deny" | "once" | "always" | "answer", answers?: Record<string, string>, note?: string, draft?: IntakeDraftEdit, shown?: AskDraft) =>
+      write(repo, ["engine", "permission", run, request, answer, ...(answer === "answer" ? ["--answers", JSON.stringify(answers ?? {})] : []), ...(note ? ["--note", note] : []), ...(draft ? ["--draft", JSON.stringify(draft)] : []), ...(shown ? ["--shown", JSON.stringify(shown)] : [])]),
     retry: (repo: string, run: string) => write(repo, ["engine", "retry", run]),
     cancel: (repo: string, run: string) => write(repo, ["engine", "cancel", run]),
     handoff: (repo: string, run: string, to?: string) => write(repo, ["engine", "handoff", run, ...(to ? ["--to", to] : [])]),

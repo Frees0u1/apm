@@ -92,6 +92,8 @@ export async function openSession(t: Target): Promise<Session> {
     titles: async () => ({}),
     closingIssues: async () => [],
     now: Date.now,
+    // The saved read the board keeps (a ref before it has none, and its Stats open waits for the CLI).
+    ...(typeof statsMod.fileSavedReads === "function" ? { saved: statsMod.fileSavedReads() } : {}),
   });
   // No Paseo workspaces: the settings entry above answers first.
   const paseo = { workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }) } };

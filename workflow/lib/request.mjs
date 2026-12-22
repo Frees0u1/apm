@@ -432,33 +432,120 @@ export function mergeDraft(base, { title, body, type, state, labels = [] }) {
 
 const MAX_DRAFT_FILE = 256 * 1024;
 
+// The options of a `request file` line (the words after `file`, up to `--`).
+function fileOptions(words) {
+  const at = words.findIndex((w, i) => w === "request" && words[i + 1] === "file");
+  const args = at < 0 ? [] : words.slice(at + 2);
+  const stop = args.indexOf("--");
+  return stop >= 0 ? args.slice(0, stop) : args;
+}
+
+// The real path of the draft file a `request file` line names, inside `cwd` (the run's working directory) and no
+// larger than MAX_DRAFT_FILE. Throws with the reason. The engine does not run the shell, so a word with an expansion is refused.
+function resolveDraftFile(opts, cwd) {
+  if (opts.some((w) => /[$`]/.test(w))) throw new Error("the command uses a shell expansion, so the draft is what the shell makes of it when the command runs");
+  const i = opts.indexOf("--file");
+  const file = i >= 0 && i + 1 < opts.length ? opts[i + 1] : undefined;
+  if (file === undefined) return null;
+  if (file === "-") throw new Error("the draft comes from stdin");
+  const abs = fs.realpathSync(path.resolve(cwd || ".", file));
+  const root = fs.realpathSync(path.resolve(cwd || "."));
+  if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error("the draft file is outside the working directory");
+  if (fs.statSync(abs).size > MAX_DRAFT_FILE) throw new Error("the draft file is too large");
+  return abs;
+}
+
+function readDraftObject(abs) {
+  const base = JSON.parse(fs.readFileSync(abs, "utf8"));
+  if (!base || typeof base !== "object" || Array.isArray(base)) throw new Error("expected a JSON object");
+  return base;
+}
+
+// Why the maintainer cannot edit the draft of this line, or null when the engine can write the edit: the line must name
+// a `--file` and carry no option that is put over the file (--title, --body, --type, --label), so an edit of the file is
+// what gets filed. Reads the file as `draftFacts` does, so an unreadable draft is not editable either.
+function commandNoEdit(opts) {
+  if (!opts.includes("--file")) return "the command has no --file, so there is no draft file to edit";
+  const over = ["--title", "--body", "--type", "--label"].find((o) => opts.includes(o));
+  if (over) return `the command sets ${over}, which is put over the draft file; edit the file instead`;
+  return null;
+}
+
+export function draftNoEdit(words, { cwd }) {
+  const opts = fileOptions(words);
+  const reason = commandNoEdit(opts);
+  if (reason) return reason;
+  try {
+    readDraftObject(resolveDraftFile(opts, cwd));
+    return null;
+  } catch (e) {
+    return String(e?.message || e);
+  }
+}
+
+// Write the maintainer's edit into the draft file of a `request file` line: title, type, labels and body replace those
+// keys, every other key stays. The path is resolved and checked again here, at write time. Nothing else is written.
+// Throws with `code: "NO_EDIT"` (the line is not editable or the file moved out) or `code: "INVALID_DRAFT"`.
+export function writeIntakeDraft(words, { cwd }, edit) {
+  const fail = (code, message) => Object.assign(new Error(message), { code });
+  if (!edit || typeof edit !== "object" || Array.isArray(edit)) throw fail("INVALID_DRAFT", "the edited draft must be a JSON object");
+  const unknown = Object.keys(edit).filter((k) => !["title", "type", "labels", "body"].includes(k));
+  if (unknown.length) throw fail("INVALID_DRAFT", `the edited draft has no field ${unknown.join(", ")}`);
+  if ("title" in edit && typeof edit.title !== "string") throw fail("INVALID_DRAFT", "title must be a string");
+  if ("body" in edit && typeof edit.body !== "string") throw fail("INVALID_DRAFT", "body must be a string");
+  if ("type" in edit && edit.type !== null && typeof edit.type !== "string") throw fail("INVALID_DRAFT", "type must be a string");
+  if ("labels" in edit && (!Array.isArray(edit.labels) || edit.labels.some((l) => typeof l !== "string"))) throw fail("INVALID_DRAFT", "labels must be a list of strings");
+  const opts = fileOptions(words);
+  const reason = commandNoEdit(opts);
+  if (reason) throw fail("NO_EDIT", reason);
+  // Resolve and check once, remember which file that is, and write only through a descriptor of that very file: a path
+  // swapped for a symlink after the check (the file, or a directory above it) opens another inode and is refused.
+  let abs, checked;
+  try {
+    abs = resolveDraftFile(opts, cwd);
+    checked = fs.statSync(abs);
+  } catch (e) {
+    throw fail("NO_EDIT", String(e?.message || e));
+  }
+  let fd;
+  try {
+    fd = fs.openSync(abs, fs.constants.O_RDWR | (fs.constants.O_NOFOLLOW ?? 0));
+  } catch (e) {
+    throw fail("NO_EDIT", `the engine could not open the draft file: ${String(e?.message || e)}`);
+  }
+  try {
+    const opened = fs.fstatSync(fd);
+    if (opened.dev !== checked.dev || opened.ino !== checked.ino || !opened.isFile()) throw fail("NO_EDIT", "the draft file changed while the engine opened it");
+    if (opened.size > MAX_DRAFT_FILE) throw fail("NO_EDIT", "the draft file is too large");
+    let base;
+    try {
+      base = JSON.parse(fs.readFileSync(fd, "utf8"));
+      if (!base || typeof base !== "object" || Array.isArray(base)) throw new Error("expected a JSON object");
+    } catch (e) {
+      throw fail("NO_EDIT", String(e?.message || e));
+    }
+    const next = JSON.stringify({ ...base, ...edit }, null, 2) + "\n";
+    if (Buffer.byteLength(next) > MAX_DRAFT_FILE) throw fail("INVALID_DRAFT", "the edited draft is too large");
+    fs.ftruncateSync(fd, 0);
+    fs.writeSync(fd, next, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 // What the maintainer's card shows for a held `apm-flow request file` line: { repo, title, type, labels, body } of the
 // draft, or { error } when it cannot be read. `words` are the words of the command; the draft file is read from `cwd`
 // (the run's working directory), never outside it, and only as JSON of a bounded size. Never throws: a card with an
 // error still lets the maintainer decline. `repo` is the repository the command files into: this one, or the kit's
 // repository with --upstream (`kitRepoName`).
 export function draftFacts(words, { cwd, repo = null, kitRepoName = null }) {
-  const at = words.findIndex((w, i) => w === "request" && words[i + 1] === "file");
-  const args = at < 0 ? [] : words.slice(at + 2);
-  const stop = args.indexOf("--");
-  const opts = stop >= 0 ? args.slice(0, stop) : args;
+  const opts = fileOptions(words);
   const values = (name) => opts.flatMap((w, i) => (w === name && i + 1 < opts.length ? [opts[i + 1]] : []));
   const first = (name) => values(name)[0];
   const target = opts.includes("--upstream") ? kitRepoName : repo;
   try {
-    // The engine does not run the shell: a word with an expansion would show the wrong draft.
-    if (opts.some((w) => /[$`]/.test(w))) throw new Error("the command uses a shell expansion, so the draft is what the shell makes of it when the command runs");
-    let base = {};
-    const file = first("--file");
-    if (file !== undefined) {
-      if (file === "-") throw new Error("the draft comes from stdin");
-      const abs = fs.realpathSync(path.resolve(cwd || ".", file));
-      const root = fs.realpathSync(path.resolve(cwd || "."));
-      if (abs !== root && !abs.startsWith(root + path.sep)) throw new Error("the draft file is outside the working directory");
-      if (fs.statSync(abs).size > MAX_DRAFT_FILE) throw new Error("the draft file is too large");
-      base = JSON.parse(fs.readFileSync(abs, "utf8"));
-      if (!base || typeof base !== "object" || Array.isArray(base)) throw new Error("expected a JSON object");
-    }
+    const abs = resolveDraftFile(opts, cwd);
+    const base = abs ? readDraftObject(abs) : {};
     const d = mergeDraft(base, { title: first("--title"), body: first("--body"), type: first("--type"), state: first("--state"), labels: values("--label") });
     return { repo: target, title: d.title ?? null, type: d.type ?? null, labels: Array.isArray(d.labels) ? d.labels : [], body: d.body ?? null };
   } catch (e) {

@@ -24,7 +24,7 @@ import { createBoardHooks } from "./server/board-hooks";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
 import { createDocs } from "./server/docs";
-import { createStats, locateEngineCli, primaryOf, readRepoRegistry, runBundled, runSupervisorSummary } from "./server/stats";
+import { createStats, fileSavedReads, locateEngineCli, primaryOf, readRepoRegistry, runBundled, runSupervisorSummary } from "./server/stats";
 import { createApmWorker, installedVersionOf } from "./server/apm-worker";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, sidebarHandler, type Part } from "./server/apm";
@@ -89,6 +89,7 @@ export default function contribute(server: PluginServerContext) {
       return (JSON.parse(out) as number[]).filter((n) => Number.isInteger(n));
     },
     now: Date.now,
+    saved: fileSavedReads(),
   });
   const lightModels = (() => {
     let cached: Map<string, { model: string; thinking: string | null }> | null = null;
@@ -207,6 +208,19 @@ export default function contribute(server: PluginServerContext) {
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     log: (m) => console.warn(m),
   });
+  // One worker per configured repository with a checkout on this host, from board server start until it stops: a board
+  // that opens after a pause reads warm. A settings change adds the worker of a new repository and ends a removed one's.
+  const warmWorkers = async () => {
+    const api = await paseoApi();
+    const checkouts = await Promise.all((await readSettings()).repos.map((repo) => stats.checkout(api, repo)));
+    await worker.warm(checkouts.filter((c): c is string => !!c));
+  };
+  const warmFailed = (e: unknown) => console.warn(`apm worker: warm failed: ${(e as Error).message}`);
+  // One warm at a time, so a settings list read earlier is never applied after a newer one.
+  let warming: Promise<void> = Promise.resolve();
+  const warmNow = () => { warming = warming.then(warmWorkers).catch(warmFailed); };
+  warmNow();
+  const stopWarm = settingsStore.subscribe(warmNow);
   const apm = createApm({
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
     host: (repo) => engines.status().find((r) => r.repo === repo) ?? null,
@@ -275,7 +289,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));
   server.handle(discussDecision, ({ repo, id }, { paseo }) => discussion.start(paseo, repo, id));
-  server.handle(permissionRespond, ({ repo, run, request, answer, answers }) => apm.permission(repo, run, request, answer, answers));
+  server.handle(permissionRespond, ({ repo, run, request, answer, answers, note, draft, shown }) => apm.permission(repo, run, request, answer, answers, note, draft, shown));
   server.handle(runRetry, ({ repo, run }) => apm.retry(repo, run));
   server.handle(runCancel, ({ repo, run }) => apm.cancel(repo, run));
   server.handle(runHandoff, ({ repo, run, to }) => apm.handoff(repo, run, to));
@@ -480,6 +494,7 @@ export default function contribute(server: PluginServerContext) {
     stopHook();
     stopClose();
     stopPermission();
+    void stopWarm();
     worker.stop();
     // Waits for a running tick (a hot update's quiesce has kept a new one from starting), then closes the connection.
     const ended = engines.stop();
