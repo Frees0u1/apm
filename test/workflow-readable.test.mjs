@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { decide, readableEntry } from "../workflow/lib/broker.mjs";
 import { readableCheck } from "../workflow/lib/doctor.mjs";
+import { globOrNull } from "../workflow/lib/engine/permissions.mjs";
 import { explain, formatExplain } from "../workflow/lib/explain.mjs";
 import { rolePolicy } from "../workflow/lib/policy.mjs";
 import { invariant } from "../workflow/lib/rules.mjs";
@@ -246,4 +247,93 @@ test("readable: doctor warns about /, ~, credential-holding, relative and missin
 test("readable: the schema accepts the key and rejects a non-list (AC-7)", () => {
   assert.deepEqual(validateValue({ permissions: { readable: ["/opt/x", "~/y"] } }), { errors: [], warnings: [] });
   assert.ok(validateValue({ permissions: { readable: "/opt/x" } }).errors.length);
+});
+
+// The run's own worktree, repository and state directory: a symlink inside them must not reach a file outside them.
+const rr = path.join(base, "real-run");
+const wt = path.join(rr, "wt");
+const repoDir = path.join(rr, "repo");
+const outside = path.join(rr, "outside");
+for (const d of [wt, repoDir, outside, path.join(wt, "src")]) fs.mkdirSync(d, { recursive: true });
+fs.writeFileSync(path.join(outside, "secret"), "s");
+fs.writeFileSync(path.join(outside, "x"), "x");
+fs.writeFileSync(path.join(wt, "src", "a.mjs"), "a");
+fs.writeFileSync(path.join(repoDir, "r.txt"), "r");
+fs.symlinkSync(path.join(outside, "secret"), path.join(wt, "cred"));
+fs.symlinkSync(outside, path.join(wt, "outdir"));
+fs.symlinkSync(path.join(wt, "src", "a.mjs"), path.join(wt, "inner"));
+fs.symlinkSync(path.join(repoDir, "r.txt"), path.join(wt, "torepo"));
+const runCtx = (rp = realpath) => ({ worktree: wt, repo: repoDir, state: path.join(rr, "state"), home, commands: {}, checks: {}, realpath: rp, readable: [] });
+const catOf = (w, ctx) => ask("implementer", bash(`cat ${w}`), ctx).decision;
+
+test("readable: a worktree symlink to a file outside every readable directory is not approved (AC-1)", () => {
+  assert.notEqual(catOf(path.join(wt, "cred"), runCtx()), "approve");
+  assert.notEqual(ask("implementer", read(path.join(wt, "cred")), runCtx()).decision, "approve");
+});
+
+test("readable: a symlink to a file in the worktree or repository stays readable (AC-2)", () => {
+  assert.equal(catOf(path.join(wt, "inner"), runCtx()), "approve");
+  assert.equal(catOf(path.join(wt, "torepo"), runCtx()), "approve");
+});
+
+test("readable: `link/../x` is resolved physically (AC-3)", () => {
+  assert.notEqual(catOf(`${wt}/outdir/../outside/x`, runCtx()), "approve");
+  assert.notEqual(catOf("outdir/../outside/x", runCtx()), "approve");
+  assert.equal(catOf("src/../src/a.mjs", { ...runCtx(), cwd: wt }), "approve");
+});
+
+test("readable: a missing path and a glob stay readable; without realpath the check is lexical (AC-4)", () => {
+  assert.equal(catOf(path.join(wt, "missing.txt"), runCtx()), "approve");
+  assert.equal(catOf(path.join(wt, "src", "*.mjs"), runCtx()), "approve");
+  const lexical = runCtx(undefined);
+  delete lexical.realpath;
+  assert.equal(catOf(path.join(wt, "cred"), lexical), "approve");
+});
+
+test("readable: root real paths are looked up once per realpath function (AC-5)", () => {
+  const seen = [];
+  const counting = (p) => (seen.push(p), realpath(p));
+  const ctx = runCtx(counting);
+  catOf(path.join(wt, "inner"), ctx);
+  const first = seen.filter((p) => [wt, repoDir].includes(p)).length;
+  seen.length = 0;
+  catOf(path.join(wt, "inner"), ctx);
+  catOf(path.join(wt, "src", "a.mjs"), ctx);
+  assert.ok(first >= 1);
+  assert.equal(seen.filter((p) => [wt, repoDir].includes(p)).length, 0);
+});
+
+// Review findings: a symlinked state directory, options that follow links, and glob words that name a link.
+const globOf = globOrNull;
+const stateReal = path.join(rr, "state-real");
+const stateLink = path.join(rr, "state-link");
+fs.mkdirSync(path.join(stateReal, "checkouts", "run"), { recursive: true });
+fs.symlinkSync(path.join(outside, "secret"), path.join(stateReal, "checkouts", "run", "cred"));
+fs.writeFileSync(path.join(stateReal, "ok.txt"), "ok");
+fs.symlinkSync(stateReal, stateLink);
+
+test("readable: a link under a symlinked state directory is checked by its real path (review 1)", () => {
+  const ctx = { ...runCtx(), state: stateLink };
+  assert.notEqual(catOf(path.join(stateReal, "checkouts", "run", "cred"), ctx), "approve");
+  assert.notEqual(catOf(path.join(stateLink, "checkouts", "run", "cred"), ctx), "approve");
+  assert.equal(catOf(path.join(stateReal, "ok.txt"), ctx), "approve");
+  assert.equal(catOf(path.join(stateLink, "ok.txt"), ctx), "approve");
+});
+
+test("readable: options that follow links inside a named directory are not plain reads (review 2)", () => {
+  const ctx = { ...runCtx(), cwd: wt };
+  for (const c of ["rg -L foo .", "rg --follow foo .", "grep -R foo .", "grep --dereference-recursive foo .", "diff -r . src"]) {
+    assert.notEqual(ask("implementer", bash(c), ctx).decision, "approve", c);
+  }
+  assert.equal(ask("implementer", bash("grep -rn a src"), ctx).decision, "approve");
+});
+
+test("readable: a glob word that matches a link is checked per match (review 3)", () => {
+  const ctx = { ...runCtx(), glob: globOf };
+  assert.notEqual(catOf(`${wt}/cre?`, ctx), "approve");
+  assert.notEqual(catOf(`${wt}/outdi?/secret`, ctx), "approve");
+  assert.notEqual(catOf(`${wt}/*`, ctx), "approve");
+  assert.equal(catOf(`${wt}/src/*.mjs`, ctx), "approve");
+  assert.equal(catOf(`${wt}/nothing-*`, ctx), "approve");
+  assert.equal(catOf(`${wt}/inn?r`, ctx), "approve");
 });
