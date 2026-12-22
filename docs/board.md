@@ -265,6 +265,8 @@ A frame read takes seconds. The tab runs one read at a time. The line shows the 
   <img alt="Agents tab on a phone in replay: the Engine booth, three item lanes down through the six stations, the Shipped count, and the track with Play, Next event and the speed button" src="design/agents-replay-phone.png">
 </picture>
 
+The tab has one factory color set (`FACTORY` in `client/agents-line.ts`) in the light and the dark host theme. Text and tones keep a contrast that a test checks. `npm run screenshots -- --frames agents` records the replay motion as numbered frames.
+
 The pictures for the live, empty and error states are `design/agents-live-wide.png`, `design/agents-empty-wide.png` and `design/agents-error-wide.png`, each also in `-phone`. `npm run screenshots -- --views agents` makes them.
 
 ### Agent statistics
