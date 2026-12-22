@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { approvalText, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type ShipItem, type Stamp } from "../client/agents-line.ts";
+import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalText, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LineData, type ShipItem, type Stamp } from "../client/agents-line.ts";
 import { shipBrief } from "../client/task-brief.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
 import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
@@ -22,6 +22,31 @@ test("the line is six station rows under the lane heads and above the Shipped ro
   assert.ok(g.crateH - 4 >= 13 + 1 + 11);
   const w = lineGeometry(false, 964);
   assert.deepEqual([w.side, w.laneW, w.fit, w.headH, w.bandH, w.binH], [152, 100, 8, 44, 96, 56]);
+});
+
+test("live lanes never fold, a lane with no agent grows the head, and replay keeps the fold", () => {
+  const many = Array.from({ length: 12 }, (_, n) => ({ ...crate(n + 1, "plan", n), idle: { status: "Waiting for dispatch", reason: null, tone: "muted" as const } }));
+  const g = lineGeometry(true, 390);
+  assert.equal(liveLanes(g, many).lanes.length, 12);
+  assert.equal(liveLanes(g, many).queue.length, 0);
+  assert.ok(lanes(g, many, false).queue.length > 0); // replay: the quiet crates fold
+  // Shipped crates have no lane and no idle head.
+  assert.equal(liveLanes(g, [crate(1, "shipped", 0)]).lanes.length, 0);
+  assert.equal(hasIdleHead(many), true);
+  assert.equal(hasIdleHead([crate(1, "plan", 0, [agent("a")])]), false);
+  assert.equal(hasIdleHead([{ ...many[0], station: "shipped" }]), false);
+  // The head grows by IDLE_HEAD on both layouts; every band moves with it and the default stays as it was.
+  for (const compact of [true, false]) {
+    const base = lineGeometry(compact, 964);
+    const tall = lineGeometry(compact, 964, true);
+    assert.equal(tall.headH, base.headH + IDLE_HEAD);
+    assert.equal(tall.height, base.height + IDLE_HEAD);
+    assert.equal(bandTop(tall, 0), tall.headH);
+    assert.deepEqual([tall.bandH, tall.binH, tall.laneW], [base.bandH, base.binH, base.laneW]);
+  }
+  assert.equal(idleText(many[0]), "Waiting for dispatch");
+  assert.equal(idleText({ ...many[0], idle: { status: "Waiting for dispatch", reason: "Held: freeze", tone: "warn" } }), "Waiting for dispatch: Held: freeze");
+  assert.equal(idleText(crate(1, "plan", 0)), null);
 });
 
 test("on a phone at least three lanes show in full and they share the width: no lane is cut off at the edge", () => {
@@ -112,6 +137,15 @@ test("a failed verdict followed by an earlier station is a hand-back up the lane
   assert.deepEqual(handBacks(crate(1, "review", 0, [], [ok("plan"), ok("implement"), ok("verify")])), []);
 });
 
+test("review findings are a yellow warning (stamp and hand-back); a failed verify and a merge rework stay red", () => {
+  assert.deepEqual(stampStyle({ station: "review", outcome: "fail" }), { tone: "warn", icon: "TriangleAlert", label: "findings" });
+  assert.deepEqual(stampStyle({ station: "review", outcome: "done" }), { tone: "ok", icon: "Check", label: "done" });
+  assert.deepEqual(stampStyle({ station: "verify", outcome: "fail" }), { tone: "danger", icon: "X", label: "failed" });
+  assert.equal(handBackTone("review"), "warn");
+  assert.equal(handBackTone("verify"), "danger");
+  assert.equal(handBackTone("merge"), "danger");
+});
+
 test("new crates, robots and stamps and the crates that just shipped count only against an earlier frame", () => {
   const before = line([crate(1, "plan", 0, [agent("a")]), crate(9, "merge", 0)]);
   const none = { crates: new Set(), robots: new Set(), stamps: new Set(), left: new Set(), ships: new Set() };
@@ -127,6 +161,16 @@ test("new crates, robots and stamps and the crates that just shipped count only 
 test("the event at a time is the last one at or before it", () => {
   const events = [10, 20, 30].map((at) => ({ at, clock: "", what: "" }));
   assert.deepEqual([eventAt(events, 5), eventAt(events, 10), eventAt(events, 25), eventAt(events, 99)], [-1, 0, 1, 2]);
+});
+
+test("the log rows are the last twelve events up to a time, newest first; the first row is the current event", () => {
+  const events = Array.from({ length: 20 }, (_, n) => ({ at: (n + 1) * 10, clock: `c${n}`, what: `w${n}` }));
+  const rows = logRows(events, 150);
+  assert.equal(rows.length, 12);
+  assert.deepEqual([rows[0].at, rows[11].at], [150, 40]);
+  assert.deepEqual(logRows(events, 35).map((e) => e.at), [30, 20, 10]);
+  assert.deepEqual(logRows(events, 5), []);
+  assert.deepEqual(logRows([], 5), []);
 });
 
 test("the scrubber caps a long quiet gap and marks it broken; now sits at the right end", () => {

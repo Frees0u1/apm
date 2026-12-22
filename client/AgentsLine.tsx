@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, lanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
+  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -73,7 +73,11 @@ export function AgentsLine(p: LineProps) {
   // The supervisor's profile sheet lives here, so the Escape key below knows when a sheet of the tab is open.
   const [profile, setProfile] = useState(false);
   const requests = useRequests();
-  const sheetOpen = !!target || profile || p.replay.rangeOpen || !!requests?.sheetOpen;
+  // The phone's Log sheet (the console's event label opens it in replay); it closes when replay returns to live.
+  const [logOpen, setLogOpen] = useState(false);
+  if (live && logOpen) setLogOpen(false);
+  const logShown = logOpen && ui.compact;
+  const sheetOpen = !!target || profile || logShown ||p.replay.rangeOpen || !!requests?.sheetOpen;
   const { full, onFull } = p;
   useEffect(() => {
     if (!full || !onFull || Platform.OS !== "web") return;
@@ -84,14 +88,16 @@ export function AgentsLine(p: LineProps) {
   return (
     <>
       <UiContext.Provider value={factory}>
-        <Line {...p} onRobot={onRobot} onCrate={onCrate} onShip={onShip} profile={profile} onProfile={setProfile} />
+        <Line {...p} onRobot={onRobot} onCrate={onCrate} onShip={onShip} profile={profile} onProfile={setProfile} logOpen={logOpen} onLogOpen={setLogOpen} />
       </UiContext.Provider>
       <TaskBrief repo={p.brief.repo} target={target} readOnly={!live} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={live ? p.openAgent : undefined} onClose={() => setTarget(null)} />
+      {/* Like the task brief, the Log sheet is the host's: it sits outside the line's theme. */}
+      <LogSheet events={p.replay.events} at={p.replay.at} open={logShown && !live} onOpenChange={setLogOpen} />
     </>
   );
 }
 
-function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void; profile: boolean; onProfile(open: boolean): void }) {
+function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void; profile: boolean; onProfile(open: boolean): void; logOpen: boolean; onLogOpen(open: boolean): void }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   const live = p.replay.live;
@@ -115,7 +121,8 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
     loop.start();
     return () => loop.stop();
   }, [running, reduceMotion, tread]);
-  const g = useMemo(() => (width ? lineGeometry(compact, width) : null), [compact, width]);
+  const idleHead = live && !!p.data && hasIdleHead(p.data.crates);
+  const g = useMemo(() => (width ? lineGeometry(compact, width, idleHead) : null), [compact, width, idleHead]);
   return (
     <View style={{ flex: 1, backgroundColor: F.floor }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], paddingHorizontal: space[4], paddingTop: compact ? space[1] : space[3], paddingBottom: compact ? space[1] : space[2], minHeight: compact ? 36 : 44 }}>
@@ -130,12 +137,12 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space[2] }}>
         <View style={{ flexDirection: "row", gap: space[4], paddingHorizontal: compact ? 0 : space[4] }}>
           <View style={{ flex: 1, minWidth: 0 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-            {g ? <Floor g={g} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} first={first} backward={!live && backward} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
+            {g ? <Floor g={g} live={live} data={p.data} loading={p.loading} tread={tread} fresh={p.fresh} first={first} backward={!live && backward} onRobot={onRobot} onCrate={onCrate} onShip={onShip} /> : null}
           </View>
           {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
       </ScrollView>
-      <ReplayBar {...p.replay} onScrub={onScrub} onPlay={onPlay} onNext={onNext} onNow={onNow} />
+      <ReplayBar {...p.replay} onScrub={onScrub} onPlay={onPlay} onNext={onNext} onNow={onNow} logOpen={p.logOpen} onLogOpen={p.onLogOpen} />
     </View>
   );
 }
@@ -160,6 +167,22 @@ function Lamp({ color, size, glow = false }: { color: string; size: number; glow
   return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color, boxShadow: glow ? `0 0 ${size}px ${color}` : undefined }} />;
 }
 
+// A phone press target is at least 44 px tall. `reach` grows a control's press area with padding and an equal negative margin, so
+// the drawing and the layout stay the same. react-native-web ignores `hitSlop` on Pressable, so `hitSlop` is not used on a phone.
+const TARGET = 44;
+const reach = (v: number, h = 0) => ({ paddingVertical: v, paddingHorizontal: h, marginVertical: -v, marginHorizontal: -h });
+const reachTo = (drawn: number) => Math.max(0, Math.ceil((TARGET - drawn) / 2));
+// A crate stands CRATE_FLOOR px above the foot of its row (crateTop in agents-line.ts), and the lane clips below the Merge row.
+// So the crate grows down by that room only, and up by the rest. The riders row (zIndex 1) stays above the upward part.
+const CRATE_FLOOR = 6;
+const crateReach = (drawn: number) => {
+  const down = Math.min(CRATE_FLOOR, Math.max(0, TARGET - drawn));
+  const up = Math.max(0, TARGET - drawn - down);
+  return { paddingTop: up, paddingBottom: down, marginTop: -up, marginBottom: -down };
+};
+// The drawn height of a robot of head width `s` (antenna, head, neck, body).
+const robotH = (s: number) => 10 + Math.round(0.78 * s) + 2 + Math.round(0.4 * s);
+
 // Four rivets in the corners of a steel panel.
 function Rivets() {
   return (
@@ -179,10 +202,12 @@ function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { s
   const label = `Supervisor, ${sup.mode} mode, ${stateWord(agent)}`;
   const body = <Robot agent={agent} size={22} icon="Eye" />;
   const id = sup.agentId;
-  if (openAgent && id) return <Press accessibilityRole="button" accessibilityLabel={`${label}. Open its conversation`} title={`Supervisor, ${sup.mode}`} onPress={() => openAgent(id)} hover={false} hitSlop={8}>{body}</Press>;
+  const { compact } = useUi();
+  const slop = compact ? { style: reach(reachTo(robotH(22)), 4) } : { hitSlop: 8 };
+  if (openAgent && id) return <Press accessibilityRole="button" accessibilityLabel={`${label}. Open its conversation`} title={`Supervisor, ${sup.mode}`} onPress={() => openAgent(id)} hover={false} {...slop}>{body}</Press>;
   return (
     <>
-      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open profile`} title={`Supervisor, ${sup.mode}`} onPress={() => setProfile(true)} hover={false} hitSlop={8}>{body}</Press>
+      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open profile`} title={`Supervisor, ${sup.mode}`} onPress={() => setProfile(true)} hover={false} {...slop}>{body}</Press>
       {profile ? <AgentProfile agent={agent} refText="the repository" roleLabel="Supervisor" onOpen={null} onClose={() => setProfile(false)} /> : null}
     </>
   );
@@ -192,7 +217,7 @@ function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { s
 function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; profile: boolean; onProfile(open: boolean): void; openAgent?: (agentId: string) => void; onRobot(a: CardAgent, c: Crate | null): void; loading: boolean; error: boolean }) {
   const { compact } = useUi();
   const tone: Tone = error ? "danger" : head?.tone ?? "muted";
-  const word = error ? "No records" : loading ? "Starting" : head?.word ?? "Idle";
+  const word = error ? "No records" : loading ? "Loading" : head?.word ?? "Idle";
   const facts = head?.facts.join(" · ") ?? "";
   return (
     <View accessibilityLabel={`Engine, ${word}${facts ? `, ${facts}` : ""}`} style={{ marginHorizontal: space[4], marginBottom: space[2], paddingVertical: compact ? space[1] : space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
@@ -210,7 +235,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
         <View style={{ flexDirection: "row", gap: space[1] + optical }}>
           {supervisor ? <SupervisorRobot sup={supervisor} openAgent={openAgent} profile={profile} onProfile={onProfile} /> : null}
           {repo.map((a) => (
-            <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => onRobot(a, null)} hover={false} hitSlop={8}>
+            <Press key={a.id} accessibilityRole="button" accessibilityLabel={`${agentWho(a, "the repository")}, ${stateWord(a)}. Open`} title={agentWho(a, "the repository")} onPress={() => onRobot(a, null)} hover={false} {...(compact ? { style: reach(reachTo(robotH(22)), 4) } : { hitSlop: 8 })}>
               <Robot agent={a} size={22} />
             </Press>
           ))}
@@ -225,11 +250,12 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (floor, lanes, crates, robots): its shapes are sized to the drawing, not to the UI scale */
 // Memoized: a replay step changes only the time, not the frame, so Play at 60x does not render every lane each step.
 const Floor = memo(FloorView);
-function FloorView({ g, data, loading, tread, fresh, first, backward, onRobot, onCrate, onShip }: { g: Geometry; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; first: boolean; backward: boolean; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
+function FloorView({ g, live, data, loading, tread, fresh, first, backward, onRobot, onCrate, onShip }: { g: Geometry; live: boolean; data: LineData | null; loading: boolean; tread: Animated.Value; fresh: Arrivals; first: boolean; backward: boolean; onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void }) {
   const [expanded, setExpanded] = useState(false);
   const crates = useMemo(() => data?.crates ?? [], [data]);
-  const shown = useMemo(() => lanes(g, crates, expanded), [g, crates, expanded]);
-  const folds = useMemo(() => lanes(g, crates, false).queue.length, [g, crates]);
+  // Live, no lane folds: a lane with no agent states why it waits. Replay keeps the queue fold.
+  const shown = useMemo(() => (live ? liveLanes(g, crates) : lanes(g, crates, expanded)), [live, g, crates, expanded]);
+  const folds = useMemo(() => (live ? 0 : lanes(g, crates, false).queue.length), [live, g, crates]);
   const x = new Map(shown.lanes.map((c, i) => [c.issue, i * g.laneW]));
   // A crate that just shipped keeps the lane it had until it lands in the bin and the lane fades out. One that shipped
   // from the queue had no lane: it leaves the pile and only the Shipped count pops.
@@ -287,13 +313,18 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
   // until the next press.
   const [full, setFull] = useState(false);
   const short = g.compact && !full;
+  // The head cell sits at the top of the scroll content, so it grows downward only. `zIndex: 1` keeps the grown part above the first plate.
+  const headReach = Math.max(0, TARGET - g.headH);
   const plates = (
     <View style={{ width: g.compact && full ? FULL_SIDE : g.side, backgroundColor: F.plate, borderRightWidth: 2, borderColor: F.edge, ...(g.compact ? { position: "absolute", left: 0, top: 0, bottom: 0 } : null) }}>
       {g.compact ? (
         // Only the head cell is the button, so each plate below keeps its own accessible label.
-        <Press accessibilityRole="button" accessibilityLabel={full ? "Stations, full names. Press to shorten" : "Stations. Press for full names"} onPress={() => setFull((f) => !f)} hover={false} dim={false} hitSlop={6}
-          style={{ height: g.headH, justifyContent: "flex-end", paddingHorizontal: short ? 4 : space[2], paddingBottom: 3 }}>
-          <Text numberOfLines={1} style={{ fontSize: 9, fontWeight: "800", color: F.muted, letterSpacing: 0.2 }}>{short ? "STN" : "STATION"}</Text>
+        <Press accessibilityRole="button" accessibilityLabel={full ? "Stations, full names. Press to shorten" : "Stations. Press for full names"} onPress={() => setFull((f) => !f)} hover={false} dim={false}
+          style={{ height: g.headH + headReach, marginBottom: -headReach, zIndex: 1, justifyContent: "flex-end", paddingHorizontal: short ? 4 : space[2], paddingBottom: 3 + headReach }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 2 }}>
+            <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 9, fontWeight: "800", color: F.muted, letterSpacing: 0.2 }}>{short ? "STN" : "STATION"}</Text>
+            <Icon name={short ? "ChevronsRight" : "ChevronsLeft"} size={10} color={F.muted} />
+          </View>
         </Press>
       ) : (
         <View style={{ height: g.headH, justifyContent: "flex-end", paddingHorizontal: space[2], paddingBottom: 6 }}>
@@ -376,14 +407,22 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
   const urgent = c.waitsOnYou || c.agents.some((a) => a.status === "attention");
   return (
     <Animated.View pointerEvents={leaving ? "none" : "box-none"} style={{ position: "absolute", left: 0, top: 0, width: g.laneW, height: seamY, zIndex: leaving ? 2 : 1, opacity, transform: [{ translateX: ax }] }}>
-      <View style={{ height: g.headH, paddingHorizontal: 6, justifyContent: "center", borderRightWidth: 1, borderColor: F.edge }}>
+      {/* The head opens the same task brief as the crate. Its label holds the idle text, which the button hides from the reader. */}
+      <Press accessibilityRole="button" accessibilityLabel={[[`#${c.issue}`, c.title].filter(Boolean).join(" "), idleText(c), "Open task brief"].filter(Boolean).join(". ")} onPress={onCrate} hover={false} dim={false}
+        style={{ height: g.headH, paddingHorizontal: 6, justifyContent: "center", borderRightWidth: 1, borderColor: F.edge }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {urgent ? <Lamp color={F.hazard} size={6} glow /> : null}
           <Text style={{ fontSize: g.compact ? 11 : type.meta.fontSize, fontWeight: "800", color: F.text, fontFamily: MONO, fontVariant: TABULAR }}>#{c.issue}</Text>
           {g.compact ? <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 9, lineHeight: 12, color: F.muted }}>{c.title}</Text> : null}
         </View>
         {g.compact ? null : <Text numberOfLines={1} style={{ fontSize: 10, lineHeight: 13, color: F.muted }}>{c.title}</Text>}
-      </View>
+        {c.idle ? (
+          <View {...{ title: idleText(c) ?? undefined }} style={{ marginTop: 2 }}>
+            <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, fontWeight: "800", color: toneColor(c.idle.tone) }}>{c.idle.status}</Text>
+            {c.idle.reason ? <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, color: F.muted }}>{c.idle.reason}</Text> : null}
+          </View>
+        ) : null}
+      </Press>
       <View pointerEvents="none" style={{ position: "absolute", left: trackLeft, top: trackTop, width: g.track, height: trackH, borderRadius: 3, backgroundColor: F.belt, overflow: "hidden" }}>
         <Animated.View style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH + SLAT, transform: [{ translateY: slat }] }}>
           {Array.from({ length: Math.ceil(trackH / SLAT) + 1 }, (_, n) => <View key={n} style={{ height: 2, marginBottom: SLAT - 2, backgroundColor: F.tread }} />)}
@@ -391,7 +430,7 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
         <Animated.View style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH, backgroundColor: F.ok, opacity: 0.28, transformOrigin: "50% 0%", transform: [{ scaleY: lit }] }} />
       </View>
       <View pointerEvents="none" style={{ position: "absolute", left: trackLeft - 2, top: trackTop + trackH - 1, width: g.track + 4, height: 4, borderRadius: 2, backgroundColor: F.roller }} />
-      {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} />)}
+      {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} tone={handBackTone(h.from)} />)}
       {reworkLoop(c) ? <HandBack key="rework" g={g} from="merge" to="implement" /> : null}
       {reworkLoop(c) ? <ReworkMark key="rework-text" g={g} /> : null}
       {STATIONS.map((s) => {
@@ -427,13 +466,14 @@ function StampMark({ g, stamp: t, visits, fresh }: { g: Geometry; stamp: Stamp; 
     springTo(scale, 1, "pop");
     springTo(opacity, 1, "snap");
   }, [fresh, scale, opacity]);
-  const color = t.outcome === "done" ? F.ok : F.danger;
+  const style = stampStyle(t);
+  const color = toneColor(style.tone);
   const size = g.compact ? 20 : 24;
   return (
-    <Animated.View pointerEvents="none" accessibilityLabel={`${STATION_LABEL[t.station]} ${t.outcome === "done" ? "done" : "failed"}${t.pr ? `, PR ${t.pr}` : ""}`}
+    <Animated.View pointerEvents="none" accessibilityLabel={`${STATION_LABEL[t.station]} ${style.label}${t.pr ? `, PR ${t.pr}` : ""}`}
       style={{ position: "absolute", left: 0, width: g.laneW, top: stampTop(g, t.station), alignItems: "center", gap: 2, opacity, transform: [{ scale }] }}>
       <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: color, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
-        <Icon name={t.outcome === "done" ? "Check" : "X"} size={12} color={color} />
+        <Icon name={style.icon} size={12} color={color} />
       </View>
       {t.pr ? <Text style={{ fontSize: 9, lineHeight: 11, fontWeight: "700", color: F.muted, fontFamily: MONO, backgroundColor: F.floor, paddingHorizontal: 2 }}>{t.pr}</Text> : null}
       {visits > 1 ? <Text style={{ position: "absolute", left: g.laneW / 2 + size / 2 + 2, top: 4, fontSize: 9, fontWeight: "800", color: F.muted, fontFamily: MONO }}>×{visits}</Text> : null}
@@ -489,15 +529,17 @@ function MergeMark({ g }: { g: Geometry }) {
   );
 }
 
-// A hand-back: a red loop on the lane's left from the station that failed the item up to the station it went back to.
-function HandBack({ g, from, to }: { g: Geometry; from: Station; to: Station }) {
+// A hand-back: a loop on the lane's left from the station that sent the item back up to the station it went back to.
+// Red for a failure, amber for review findings.
+function HandBack({ g, from, to, tone = "danger" }: { g: Geometry; from: Station; to: Station; tone?: "warn" | "danger" }) {
+  const color = toneColor(tone);
   const top = bandTop(g, STATIONS.indexOf(to)) + g.bandH / 2;
   const bottom = stampTop(g, from) + (g.compact ? 11 : 12);
   const w = (g.laneW - g.crateW) / 2 - 2;
   return (
-    <View pointerEvents="none" style={{ position: "absolute", left: 2, top, width: w, height: bottom - top, borderLeftWidth: 2, borderTopWidth: 2, borderBottomWidth: 2, borderColor: F.danger, borderTopLeftRadius: 4, borderBottomLeftRadius: 4 }}>
+    <View pointerEvents="none" style={{ position: "absolute", left: 2, top, width: w, height: bottom - top, borderLeftWidth: 2, borderTopWidth: 2, borderBottomWidth: 2, borderColor: color, borderTopLeftRadius: 4, borderBottomLeftRadius: 4 }}>
       <View style={{ position: "absolute", left: -7, top: (bottom - top) / 2 - 7, width: 12, height: 12, borderRadius: 6, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
-        <Icon name="ChevronUp" size={10} color={F.danger} />
+        <Icon name="ChevronUp" size={10} color={color} />
       </View>
     </View>
   );
@@ -516,11 +558,13 @@ function CrateRider({ g, crate: c, y, freshRobots, onRobot, onCrate }: { g: Geom
   const visits = c.station === "shipped" ? 1 : visitsNow(c);
   const body = (
     <View style={{ width: g.crateW, height: riderH + g.crateH }}>
-      <View style={{ height: riderH, flexDirection: "row", alignItems: "flex-end", justifyContent: "center" }}>
+      {/* The riders stand above the crate's press area, so a press on a robot never opens the crate. */}
+      <View style={{ height: riderH, flexDirection: "row", alignItems: "flex-end", justifyContent: "center", zIndex: 1 }}>
         {riders.map((e, n) => <Rider key={e.key} agent={e.item} size={g.robot} paused={!!c.paused} fresh={freshRobots.has(`${c.issue}/${e.key}`)} leaving={e.leaving} onGone={() => gone(e.key)} overlap={n > 0} onOpen={() => onRobot(e.item)} label={`${agentWho(e.item, `#${c.issue}`)}, ${stateWord(e.item)}. Open`} />)}
         {c.waitsOnYou && !now.length ? <HoldTag /> : null}
       </View>
-      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open`} title={`#${c.issue} ${c.title}`} onPress={onCrate} hover={false}>
+      <Press accessibilityRole="button" accessibilityLabel={`${label}. Open`} title={`#${c.issue} ${c.title}`} onPress={onCrate} hover={false}
+        style={g.compact ? crateReach(g.crateH) : undefined}>
         <CrateBox g={g} label={`#${c.issue}`} sub={c.prs.length ? `${c.prs[c.prs.length - 1]}${c.prs.length > 1 ? ` +${c.prs.length - 1}` : ""}` : null} />
       </Press>
       {hidden.length ? <Chip text={`+${hidden.length}`} style={{ position: "absolute", right: -6, top: riderH - 10 }} /> : null}
@@ -617,11 +661,13 @@ function Chip({ text, style }: { text: string; style: object }) {
 // A robot that just stepped onto the crate rises onto it (`glide`); one already there stands still; one that left fades
 // out on the exit curve and is then removed (reduce motion keeps only the fade).
 function Rider({ agent, size, paused, fresh, leaving, onGone, overlap, onOpen, label }: { agent: CardAgent; size: number; paused: boolean; fresh: boolean; leaving: boolean; onGone(): void; overlap: boolean; onOpen(): void; label: string }) {
-  const { reduceMotion } = useUi();
+  const { reduceMotion, compact } = useUi();
   const style = useRowMotion({ leaving, fresh, reduceMotion, onGone, onSettled: NOOP });
+  // On a phone the target grows up and down only, so two overlapping robots keep their own target.
+  const slop = compact ? { style: reach(reachTo(robotH(size))) } : { hitSlop: 4 };
   return (
     <Animated.View pointerEvents={leaving ? "none" : "auto"} style={[style, { marginLeft: overlap ? -6 : 0 }]}>
-      <Press accessibilityRole="button" accessibilityLabel={label} onPress={onOpen} hover={false} hitSlop={4}>
+      <Press accessibilityRole="button" accessibilityLabel={label} onPress={onOpen} hover={false} {...slop}>
         <View style={{ opacity: paused && agent.status !== "attention" ? 0.55 : 1 }}><Robot agent={agent} size={size} /></View>
       </Press>
     </Animated.View>
@@ -667,28 +713,50 @@ function Robot({ agent: a, size: s, icon }: { agent: CardAgent; size: number; ic
 
 /* ---------- The log (wide) and the replay console ---------- */
 
-// Wide only, beside the line: the last events up to the shown time, newest first, the current one marked; the phone
-// reads it in the console.
+// The rows of the Log, wide and phone: the last events up to the shown time, newest first, the current one marked.
+// In the sheet (`host`) the text takes the host theme, because the sheet is the host's and not the factory's.
+function LogRows({ events, at, host }: { events: ReplayEvent[]; at: number; host?: boolean }) {
+  const { c } = useUi();
+  const ink = host ? c.foreground : F.text;
+  const dim = host ? c.foregroundMuted : F.muted;
+  const rows = logRows(events, at);
+  return rows.length ? (
+    <>
+      {rows.map((e, n) => (
+        <View key={`${e.at}-${n}`} style={{ flexDirection: "row", gap: space[2], paddingLeft: space[2], borderLeftWidth: 2, borderColor: n === 0 ? F.hazard : "transparent" }}>
+          <Text style={{ fontSize: type.meta.fontSize, color: dim, fontFamily: MONO }}>{e.clock}</Text>
+          <Text numberOfLines={2} style={{ flex: 1, fontSize: type.meta.fontSize, color: n === 0 ? ink : dim }}>{e.what}</Text>
+        </View>
+      ))}
+    </>
+  ) : <Text style={{ fontSize: type.meta.fontSize, color: dim }}>No events yet</Text>;
+}
+
+// Wide only, beside the line; the phone reads the same rows in the Log sheet.
 function Log({ events, at }: { events: ReplayEvent[]; at: number }) {
-  const i = eventAt(events, at);
-  const rows = events.slice(Math.max(0, i - 11), i + 1).reverse();
   return (
     <View style={{ width: LOG_W, alignSelf: "flex-start", borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge, paddingVertical: space[2], paddingHorizontal: space[3], gap: space[1] }}>
       <Rivets />
       <Text style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1, marginBottom: optical }}>LOG</Text>
-      {rows.length ? rows.map((e, n) => (
-        <View key={`${e.at}-${n}`} style={{ flexDirection: "row", gap: space[2], paddingLeft: space[2], borderLeftWidth: 2, borderColor: n === 0 ? F.hazard : "transparent" }}>
-          <Text style={{ fontSize: type.meta.fontSize, color: F.muted, fontFamily: MONO }}>{e.clock}</Text>
-          <Text numberOfLines={2} style={{ flex: 1, fontSize: type.meta.fontSize, color: n === 0 ? F.text : F.muted }}>{e.what}</Text>
-        </View>
-      )) : <Text style={{ fontSize: type.meta.fontSize, color: F.muted }}>No events yet</Text>}
+      <LogRows events={events} at={at} />
     </View>
+  );
+}
+
+// The phone's Log: the console's event label opens it in replay.
+function LogSheet({ events, at, open, onOpenChange }: { events: ReplayEvent[]; at: number; open: boolean; onOpenChange(open: boolean): void }) {
+  return (
+    <Sheet title="Log" open={open} onOpenChange={onOpenChange}>
+      <View style={{ gap: space[1], paddingHorizontal: space[4], paddingBottom: space[3] }}>
+        <LogRows events={events} at={at} host />
+      </View>
+    </Sheet>
   );
 }
 
 // The console under the line: play or pause, the track (one tick per event, a broken line over a long quiet gap,
 // now at the right end), next event, speed and Now. The knob and the played part move by transform only.
-function ReplayBar(p: ReplayProps) {
+function ReplayBar(p: ReplayProps & { logOpen: boolean; onLogOpen(open: boolean): void }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   // The track's fraction (0..1) while a finger drags the knob; the frame is read when it lifts.
@@ -731,9 +799,14 @@ function ReplayBar(p: ReplayProps) {
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Btn kind="secondary" label={p.range} iconRight="ChevronDown" a11y={`Range: ${p.range}`} onPress={() => p.onRangeOpen(true)} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ textAlign: "right", fontSize: type.meta.fontSize, color: showLive ? F.muted : F.text, fontFamily: MONO }}>
-            {showLive ? "Now" : event ? `${event.clock} · ${event.what}` : "Start"}
-          </Text>
+          {(() => {
+            const label = showLive ? "Now" : event ? `${event.clock} · ${event.what}` : "Start";
+            const text = <Text numberOfLines={compact ? 2 : 1} style={{ textAlign: "right", fontSize: type.meta.fontSize, color: showLive ? F.muted : F.text, fontFamily: MONO }}>{label}</Text>;
+            // On a phone in replay the label opens the Log sheet; live and wide keep plain text.
+            return compact && !live ? (
+              <Press accessibilityRole="button" accessibilityLabel={`Show log: ${label}`} title="Show log" onPress={() => p.onLogOpen(true)} hover={false} hitSlop={8}>{text}</Press>
+            ) : text;
+          })()}
         </View>
       </View>
       {p.notice ? (
@@ -793,7 +866,6 @@ function RangeSheet(p: ReplayProps) {
   return (
     <Sheet title="Range" open={p.rangeOpen} onOpenChange={onOpenChange}>
       <View>
-        <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1, paddingHorizontal: space[4], paddingVertical: space[1] }}>RANGE</Text>
         {p.choices.map((c) => (
           <PickRow key={c.key} label={c.label} sub={c.sub} current={c.key === p.rangeKey} onPress={() => p.onPick(c.key)} />
         ))}

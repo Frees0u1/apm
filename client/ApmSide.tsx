@@ -52,7 +52,7 @@ export function Runtime({ repo, entries: serverEntries, error, a }: { repo: stri
       <View style={{ gap: space[2] }}>
         <Title text="Runtime" count={entries.filter((e) => !e.expired).length} />
         {error ? <InlineError text={error} /> : null}
-        {!entries.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{holds.length ? "No pauses, deferrals, rules or overrides." : "No pauses, holds, deferrals, rules or overrides."}</Text> : (
+        {!entries.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>Nothing active</Text> : (
           <Group>
             {entries.map((e, i) => (
               <Row key={e.id} first={i === 0} icon={e.kind === "override" ? "SlidersHorizontal" : "Pause"} iconColor={e.kind === "override" && !e.expired ? c.statusWarning : undefined}

@@ -3,20 +3,20 @@
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
-import { RefreshControl, Text, View, type TextStyle } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Platform, RefreshControl, Text, View, type TextStyle } from "react-native";
 import {
   agentStats, apmSettings, checkCheckouts, checkoutPatch, checkoutSourceText, longerWindow, statsCheckouts, tokenTotal, WINDOW_TEXT,
   type AgentStats, type DeliveryStats, type PermissionFlow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
 import { useUserRefresh } from "./refresh";
+import { cssEscaper, refocusIfLost, type FocusDoc } from "./focus-opener";
 import { useFocusReturn } from "./useFocusReturn";
 import { human, minutes, money } from "../shared/stats-view.mjs";
-import { age } from "./format";
 import { Banner, Btn, Empty, InlineError, MONO, msg, SettingInput, Segmented, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
 import { flowPercent, flowSummary, layoutFlow, ribbonPath } from "./permission-flow";
-import { kpiScaled, kpis, kpiText, statsState, trendPath, type Kpi } from "./stats-kpis";
+import { kpiScaled, kpis, kpiText, statsState, trendPath, updatedText, type Kpi } from "./stats-kpis";
 import { optical, radius, space, type } from "./tokens";
 
 export const STATS_KEY = ["apm", "stats"];
@@ -52,7 +52,7 @@ const WINDOW_OPTIONS: { value: StatsWindow; label: string }[] = [
 export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: StatsWindow): void }) {
   const { c, compact } = useUi();
   const [choosing, setChoosing] = useState(false);
-  // Opening the editor replaces the Choose checkout button; closing it returns focus to the button.
+  // Opening the editor replaces the Change button on the checkout row (or Choose checkout in the empty state); closing it returns focus to that button.
   const remember = useFocusReturn(choosing);
   const fetch = useRpc(agentStats);
   const repo = p.repo;
@@ -65,6 +65,13 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === repo ? prev : undefined),
   });
   const data = q.data;
+  // A save from the empty state unmounts that Choose checkout button once figures arrive: focus then goes to Change checkout on the row (web only).
+  const wasEmpty = useRef(false);
+  const isEmpty = data?.status === "no-checkout";
+  useEffect(() => {
+    if (wasEmpty.current && !isEmpty && Platform.OS === "web") refocusIfLost("Change checkout", (globalThis as { document?: FocusDoc }).document, cssEscaper(globalThis))?.focus();
+    wasEmpty.current = isEmpty;
+  }, [isEmpty]);
   // The last figures read for this repository: they stay under the error banner when a later read fails (8.7).
   const [last, setLast] = useState<{ key: string; data: AgentStats } | null>(null);
   const lastKey = `${repo} ${p.window}`;
@@ -80,7 +87,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   else if (data?.status === "no-checkout") {
     content = (
       <Empty title={`No checkout of ${repo} on this host`}
-        text={`Agent statistics come from the agent transcripts on the machine that ran the agents. Open a checkout of ${repo} as a Paseo workspace on this host, or choose its path.`}>
+        text="Open it as a Paseo workspace, or choose its path.">
         {choosing ? null : <Btn kind="secondary" label="Choose checkout" a11y="Choose checkout" onPress={() => { remember(); setChoosing(true); }} />}
       </Empty>
     );
@@ -97,17 +104,17 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
         {failed && !shown ? null : pending ? (
           <View aria-busy accessibilityLabel="Loading agent statistics" style={{ gap: space[6] }}><TileSkeletons /><Skeleton h={132} r={radius.panel} /></View>
         ) : state === "empty" ? (
-          <Empty title={`No agent runs ${WINDOW_TEXT[p.window].last}`} text={`Runs show here once an agent has worked in ${repo}. Try a longer window.`}>
+          <Empty title={`No agent runs ${WINDOW_TEXT[p.window].last}`} text={next ? "Try a longer window." : undefined}>
             {next ? <Btn kind="secondary" label={WINDOW_TEXT[next].show} a11y={WINDOW_TEXT[next].show} onPress={() => p.onWindow(next)} /> : null}
           </Empty>
         ) : (
           <View aria-busy={loading} accessibilityLabel={loading ? "Loading agent statistics" : undefined} style={{ gap: space[6] }}>
             {delivery ? <Tiles delivery={delivery} /> : state === "all-time" ? (
-              <Empty title="Delivery figures need a time window" text="Run records are kept for a limited time, so delivery figures cover 7 or 30 days.">
+              <Empty title="Delivery figures need a time window">
                 <Btn kind="secondary" label={WINDOW_TEXT["30d"].show} a11y={WINDOW_TEXT["30d"].show} onPress={() => p.onWindow("30d")} />
               </Empty>
             ) : state === "no-delivery" ? (
-              <Empty title="Delivery figures are not available" text="The apm-flow on this host is older than the board and prints none. Update it to see merged PRs and cycle time." />
+              <Empty title="Delivery figures are not available" text="Update apm-flow on this host." />
             ) : <TileSkeletons />}
             {shown ? <Totals data={shown} /> : null}
             {shown?.permissions?.flow ? <PermissionFlowChart flow={shown.permissions.flow} /> : null}
@@ -131,7 +138,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
             </View>
             <View style={{ flex: 1 }} />
             {shown || updating ? (
-              <Text aria-live="polite" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{updating ? "Updating…" : `Updated ${age(shown!.computedAt)} ago`}</Text>
+              <Text aria-live="polite" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{updating ? "Updating…" : updatedText(shown!.computedAt)}</Text>
             ) : null}
           </View>
           <CheckoutRow repo={repo} editing={choosing} onEditing={(on) => { if (on) remember(); setChoosing(on); }} />
@@ -320,7 +327,7 @@ function AgentTable({ rows }: { rows: AgentRow[] }) {
                     <Text style={{ fontSize: type.title.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{agentMedian(r)}</Text>
                   </View>
                   <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>
-                    {`${r.prs} PR${r.prs === 1 ? "" : "s"} · ${r.merged} merged · ${r.reviseRounds} revise · ${agentCost(r)} · ${agentTokens(r)}`}
+                    {[`${r.prs} PR${r.prs === 1 ? "" : "s"}`, `${r.merged} merged`, `${r.reviseRounds} revise`, r.costUsd == null ? null : agentCost(r), r.tokens == null ? null : agentTokens(r)].filter(Boolean).join(" · ")}
                   </Text>
                 </View>
               ) : (
@@ -344,9 +351,8 @@ function Note({ unpriced }: { unpriced: boolean }) {
   const line = (t: ReactNode) => <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t}</Text>;
   return (
     <View style={{ gap: space[1] }}>
-      {line("Est. cost is what these tokens would cost at API list prices. It is not a bill: a subscription is not charged per token.")}
-      {line("Cost and tokens are read from the Claude Code and Codex transcripts on this Paseo host; Antigravity (agy) runs are not counted.")}
-      {unpriced ? line(<>* Some tokens are for a model without a price. Add it under <Text style={{ fontFamily: MONO }}>stats.prices</Text> in <Text style={{ fontFamily: MONO }}>.github/apm.yml</Text>.</>) : null}
+      {line("Est. cost at API list prices; agy runs not counted.")}
+      {unpriced ? line(<>* Partly priced: add the model under <Text style={{ fontFamily: MONO }}>stats.prices</Text>.</>) : null}
     </View>
   );
 }
@@ -382,10 +388,13 @@ export function PrAgents({ data }: { data: Result | undefined }) {
 
 /* ---------- The checkout in use (8.6) ---------- */
 
-// Which checkout the figures come from and how it was found, with Choose checkout to set, change or clear the path. The path is
+// react-native-web ignores ellipsizeMode, so on web the cut at the start comes from right-to-left flow; the left-to-right marks around the path keep its slashes in order.
+const HEAD_CUT = { direction: "rtl", textAlign: "left" } as const;
+
+// One line: which checkout the figures come from (the source sentence is in the accessible label only), with Change to set, change or clear the path. The path is
 // checked first (`checkCheckouts`), then saved alone: only `statsCheckouts` is patched, so an open Settings form is untouched.
 function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: boolean; onEditing(on: boolean): void }) {
-  const { c, compact } = useUi();
+  const { c } = useUi();
   const qc = useQueryClient();
   const store = useSettings(apmSettings);
   const fetch = useRpc(statsCheckouts);
@@ -419,16 +428,15 @@ function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: bool
       setBusy(false);
     }
   };
-  const muted = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
+  const headCut = Platform.OS === "web" && !!found?.path;
   return (
     <View style={{ gap: space[2] }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], flexWrap: "wrap" }}>
-        <View accessible accessibilityLabel={`Checkout of ${repo}: ${found?.path ?? "none"}. ${checkoutSourceText(found)}`} style={{ flex: 1, minWidth: compact ? "100%" : 240, gap: optical }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+        <View accessible accessibilityLabel={`Checkout of ${repo}: ${found?.path ?? "none"}. ${checkoutSourceText(found)}`} style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Checkout</Text>
-          <Text selectable numberOfLines={1} style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: found?.path ? c.foreground : c.foregroundMuted }}>{found?.path ?? (q.isLoading ? "Looking for a checkout…" : "No checkout")}</Text>
-          {found ? <Text style={muted}>{checkoutSourceText(found)}</Text> : null}
+          <Text selectable numberOfLines={1} ellipsizeMode="head" style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: type.meta.fontSize, color: found?.path ? c.foreground : c.foregroundMuted, ...(headCut ? HEAD_CUT : null) }}>{headCut ? `\u200E${found.path}\u200E` : found?.path ?? (q.isLoading ? "Looking for a checkout…" : "No checkout")}</Text>
         </View>
-        {editing ? null : <Btn kind="secondary" label="Choose checkout" a11y="Choose checkout" onPress={open} />}
+        {editing ? null : <Btn kind="quiet" label="Change" a11y="Change checkout" onPress={open} />}
       </View>
       {editing ? (
         <View style={{ gap: space[2] }}>

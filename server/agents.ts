@@ -1,6 +1,7 @@
 // The engine's records for a repository, read from the kit's state directory on this host
 // (${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<name>/, workflow/lib/state.mjs): runs/ (active.json and the day folders) and supervisor-session.json.
 // Read-only. A missing or unreadable file means no agents, never an error on the board.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -265,4 +266,34 @@ export function dispatchOrderOf(repo: string, base = stateBase(), now = Date.now
   if (!r || r.v !== 1 || typeof r.at !== "string" || !numbers(r.ready) || !numbers(r.backlog)) return null;
   const age = now - Date.parse(r.at);
   return age >= 0 && age <= maxAgeMs ? { at: r.at, ready: r.ready, backlog: r.backlog } : null;
+}
+
+const stripAt = (file: string): string => {
+  const raw = read(file);
+  if (raw === null) return "";
+  try {
+    const doc = JSON.parse(raw);
+    if (doc && typeof doc === "object" && !Array.isArray(doc)) {
+      delete (doc as Record<string, unknown>).at;
+      return JSON.stringify(doc);
+    }
+  } catch (e) {
+    ignore("half-written or non-JSON file: fall back to raw text", e);
+  }
+  return raw;
+};
+
+// Stable digest of the local engine files that back board lists (ignoring top-level `at` timestamps), so idle ticks
+// do not emit spurious boardChanges events. Null when the repository has no state directory.
+export function boardStateFingerprint(repo: string, base = stateBase()): string | null {
+  const dir = stateDirOf(repo, base);
+  if (!dir) return null;
+  const hash = crypto.createHash("sha256");
+  for (const name of ["snapshot.json", "card-facts.json", "merge-queue.json", "dispatch-order.json"]) {
+    hash.update(name);
+    hash.update("\0");
+    hash.update(stripAt(path.join(dir, name)));
+    hash.update("\0");
+  }
+  return hash.digest("hex");
 }

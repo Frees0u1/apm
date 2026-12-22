@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-103 views, 307 sites.
+105 views, 310 sites.
 
 ## Board
 
@@ -50,6 +50,7 @@ Component `TaskBoard` in `client/TaskBoard.tsx`.
 |---|---|
 | Move sheet | view |
 | Tasks › Move target | control |
+| Tasks › Move sheet action | control |
 
 ## Block dialog
 
@@ -75,9 +76,6 @@ Component `IssueCard` in `client/TaskBoard.tsx`.
 
 | Name | Kind |
 |---|---|
-| Task card › Pause | control |
-| Task card › Close | control |
-| Task card › Manual lifecycle | control |
 | Task card › Move | control |
 | Task card › Primary action | control |
 
@@ -207,6 +205,7 @@ Component `Summary` in `client/ReviewBoard.tsx`.
 | Name | Kind |
 |---|---|
 | More link › More (×2) | control |
+| More link › Read full description | control |
 
 ## Check row
 
@@ -438,7 +437,7 @@ Component `MenuStep` in `client/EngineControl.tsx`.
 
 | Name | Kind |
 |---|---|
-| Engine control › Finish in-flight | control |
+| Engine control › No new work | control |
 | Engine control › Drain | control |
 | Engine control › Stop now | control |
 | Engine control › Resume | control |
@@ -497,6 +496,7 @@ Component `RunButtons` in `client/TaskBrief.tsx`.
 | Task brief › Retry | control |
 | Task brief › Open agent | control |
 | Task brief › Confirm cancel | control |
+| Task brief › Keep run | control |
 | Task brief › Cancel | control |
 
 ## Runs
@@ -642,6 +642,14 @@ Component `Rider` in `client/AgentsLine.tsx`.
 |---|---|
 | Crate rider › Open robot | control |
 
+## Lane head
+
+Component `Lane` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Lane head › Open task brief | control |
+
 ## Queue lane
 
 Component `QueueLane` in `client/AgentsLine.tsx`.
@@ -675,9 +683,18 @@ Component `ReplayBar` in `client/AgentsLine.tsx`.
 | Replay bar › Range | control |
 | Replay bar › Play or pause | control |
 | Replay bar › Event | control |
+| Replay bar › Show log | control |
 | Replay bar › Next event | control |
 | Replay bar › Speed | control |
 | Replay bar › Back to now | control |
+
+## Log sheet
+
+Component `LogSheet` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Log sheet | view |
 
 ## Range sheet
 
@@ -1016,7 +1033,7 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 
 | Name | Kind |
 |---|---|
-| Stats checkout › Choose checkout | control |
+| Stats checkout › Change | control |
 | Stats checkout › Checkout path | control |
 | Stats checkout › Save | control |
 | Stats checkout › Use found | control |

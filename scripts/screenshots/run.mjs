@@ -24,7 +24,8 @@ const list = (v, d) => (v ?? d).split(",").filter(Boolean);
 const out = path.resolve(root, args.out ?? ".apm/tmp/shots");
 const views = list(args.views, "tasks,reviews");
 const themes = list(args.themes, "light,dark");
-const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { width: 390, height: 844, compact: true } };
+const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { width: 390, height: 844, compact: true },
+  "phone-320": { width: 320, height: 640, compact: true }, "phone-375": { width: 375, height: 812, compact: true } };
 const wanted = list(args.sizes, "wide,phone");
 // --height <px> renders taller than the default so a lower panel is in the picture; --open <text> clicks the first control whose
 // accessible name contains the text (a row that opens a sheet) and the files get a -open suffix; "a > b" presses a, then b.
@@ -37,7 +38,7 @@ const scenarios = list(args.scenarios, "");
 // The agents view is the Agents tab container (agents-harness.tsx) on fake RPCs, one picture per --states entry (default
 // all), named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own; the board's other
 // views show the tab in their tab bar.
-const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy"];
+const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "replay-log", "busy"];
 const agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
 const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");
 if (agentStates.length && args.ref) { console.error("--views agents renders this checkout only; leave out --ref."); process.exit(1); }
@@ -47,7 +48,7 @@ const LABEL = { tasks: "Tasks", reviews: "For you", apm: "APM", stats: "Stats", 
 // review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
 // -revise: the Revise message box with a message typed.
 const FRAMES = list(args.frames, "");
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "count", "settings"];
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "count", "settings"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const badFrames = FRAMES.filter((n) => !FRAME_NAMES.includes(n));
 if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; use ${FRAME_NAMES.join(",")}.`); process.exit(1); }
@@ -135,6 +136,12 @@ async function recordFrames(browser, name, size, theme) {
     await click(/^Move #\d+/); await page.waitForTimeout(500);
     await page.getByText("In progress", { exact: true }).last().click({ timeout: 3000 });
     await shoot(30); // the 600 ms round trip, then the move and the settle
+  } else if (name === "move-sheet") {
+    await tab("Tasks"); await page.waitForTimeout(800);
+    if (s.compact) { await page.getByText("Working", { exact: true }).first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(800); }
+    await shoot(1); // the card footer
+    await click(/^Move #\d+/); await page.waitForTimeout(700);
+    await shoot(1); // the open sheet with its action rows
   } else if (name === "count" && s.compact) {
     throw new Error("count is wide only: the phone layout has no Answer button in the fixture inbox");
   } else if (name === "count") {
@@ -181,6 +188,11 @@ try {
         // From a fresh page (an earlier view may have left Settings or a sheet open); a missing button fails the run.
         await page.reload();
         await page.waitForTimeout(800);
+        // The button sits in the Requests sheet when no sidebar shows it.
+        if (!(await page.getByRole("button", { name: "New request" }).count())) {
+          await page.getByRole("button", { name: /^Requests/ }).first().click({ timeout: 3000 });
+          await page.waitForTimeout(400);
+        }
         await page.getByRole("button", { name: "New request" }).first().click({ timeout: 3000 });
         await page.waitForTimeout(600);
       } else if (view === "request-preview") {
@@ -202,7 +214,7 @@ try {
         await page.waitForTimeout(800);
         await page.getByText(view === "apm-config" ? LABEL.apm : LABEL.stats, { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
         await page.waitForTimeout(400);
-        const opener = view === "apm-config" ? page.getByLabel(/^Profile .*\. Open (Settings|the APM configuration)$/) : page.getByRole("button", { name: "Choose checkout", exact: true });
+        const opener = view === "apm-config" ? page.getByLabel(/^Profile .*\. Open (Settings|the APM configuration)$/) : page.getByRole("button", { name: /^(Change|Choose) checkout$/ });
         if (await opener.count()) await opener.first().click({ timeout: 3000 });
         else {
           await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
@@ -262,9 +274,14 @@ try {
     await page.waitForTimeout(800);
     for (const text of openText ? openText.split(">") : []) { await page.getByLabel(text.trim()).first().click({ timeout: 3000 }); await page.waitForTimeout(600); }
     // replay: press the tick of the failed verdict, so the picture shows the line as it stood at 09:42.
-    if (state === "replay") {
+    // replay-log: the same time, then (phone only) press the console's event label to open the Log sheet.
+    if (state === "replay" || state === "replay-log") {
       await page.getByRole("button", { name: /verifier failed PR 230/ }).first().click();
       await page.waitForTimeout(1200);
+    }
+    if (state === "replay-log" && s.compact) {
+      await page.getByRole("button", { name: /^Show log/ }).first().click();
+      await page.waitForTimeout(800);
     }
     // brief-*: press a crate or a robot of issue 219, so the picture shows the task brief it opens (brief-replay: at PR 241, read-only).
     if (state === "brief-replay") {

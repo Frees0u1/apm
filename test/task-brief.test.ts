@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { AGENT_COLORS, ROLE_ICON, type CardAgent } from "../shared/agents.ts";
 import { lineBriefSchema, type LineBrief } from "../shared/agents-line.ts";
 import type { RunRow } from "../shared/contracts.ts";
-import { briefActions, briefIssue, briefView, crateBrief, robotBrief, rowBrief, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
+import { handOffText, headlineText, briefActions, briefIssue, briefView, crateBrief, robotBrief, rowBrief, selectedRun, span, type BriefRow } from "../client/task-brief.ts";
 
 const T = Date.parse("2026-12-18T10:00:00.000Z");
 const iso = (min: number) => new Date(T + min * 60_000).toISOString();
@@ -163,6 +163,19 @@ test("the Runs row opens the same target: its own row and run", () => {
   const r2 = row("failed");
   const t = rowBrief(r2, "Title");
   assert.deepEqual([t.issue, t.run, t.row === r2, t.title], [7, "r2", true, "Title"]);
+});
+
+test("the headline reads who and when first, then the run's meta", () => {
+  const h = headlineText(row("running", { run: "3983cb65", model: "opus", attempt: 2 }), "you", "12m");
+  assert.equal(h.who, "Started by you · 12m ago");
+  assert.equal(h.meta, "run 3983cb65 · claude · opus · attempt 2");
+  assert.equal(headlineText(row("running", { run: "r9" }), "engine", "5s").meta, "run r9 · claude · attempt 1");
+  assert.equal(headlineText(row("running"), "engine", "never").who, "Started by engine");
+});
+
+test("the Hand off line has no helper sentence and drops the reset part without a time", () => {
+  assert.equal(handOffText("claude", "14:20"), "Waiting for claude quota · resets 14:20");
+  assert.equal(handOffText("claude", null), "Waiting for claude quota");
 });
 
 test("durations read short: seconds, minutes, hours, days", () => {

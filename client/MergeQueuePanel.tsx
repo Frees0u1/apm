@@ -7,7 +7,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Text, View } from "react-native";
-import { ago, MERGE_STAGE, mergeBadges, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, mergeQueueGet, queuedRowsShown, shortSha, webhookStatus, type MergeBadge, type MergeEntry, type MergeQueue } from "../shared/contracts";
+import { ago, MERGE_STAGE, mergeBadges, mergeApprover, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, mergeQueueGet, queuedRowsShown, shortSha, webhookStatus, type MergeBadge, type MergeEntry, type MergeQueue } from "../shared/contracts";
 import { Group, Row, Title } from "./panel-kit";
 import { RunPresence } from "./run-ui";
 import { InlineError, msg, open, Press, Skeleton, TABULAR, useUi } from "./kit";
@@ -85,7 +85,7 @@ const Name = ({ text }: { text: string }) => {
 
 function QueueRow({ repo, e, first, head, now, paused }: { repo: string; e: MergeEntry; first: boolean; head: boolean; now: number; paused: string | null }) {
   const { c } = useUi();
-  const step = mergeStepText(e, now, paused), badges = mergeBadges(e), facts = mergeFacts(e, now);
+  const step = mergeStepText(e, now, paused), badges = mergeBadges(e), facts = mergeFacts(e, now), approver = mergeApprover(e);
   const word = (MERGE_STAGE[e.stage as keyof typeof MERGE_STAGE] ?? MERGE_STAGE.held).word;
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
   return (
@@ -97,6 +97,12 @@ function QueueRow({ repo, e, first, head, now, paused }: { repo: string; e: Merg
         <MergeStagePill stage={e.stage} />
         {badges.map((b) => <Badge key={b.key} b={b} />)}
       </View>
+      {approver ? (
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ alignItems: "flex-start", gap: space[1] }}>
+          <Icon name="Check" size={14} color={c.statusSuccess} />
+          <Text numberOfLines={1} style={{ ...small, color: c.foregroundMuted }}>{approver.name}</Text>
+        </View>
+      ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space[3], rowGap: space[1], minWidth: 0 }}>
         {facts.map((f) => <Text key={f} style={{ ...small, color: e.approvedHead && e.approvedHead !== e.head && f.startsWith("approved") ? c.statusWarning : c.foregroundMuted, fontVariant: TABULAR }}>{f}</Text>)}
       </View>
@@ -121,7 +127,7 @@ function Queue({ repo, queue, hook }: { repo: string; queue: MergeQueue; hook: s
   }, [droppedKeys, gone]);
   const header = [queue.snapshotAt ? `snapshot ${ago(queue.snapshotAt, now)}` : "no snapshot", hook, queue.paused ? `paused: ${queue.paused}` : null].filter(Boolean).join(" · ");
   return (
-    <View style={{ gap: space[2] }}>
+    <View style={{ gap: space[2], marginTop: space[3] }}>
       <Title text="Merge queue" count={queued.length} right={<Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>{header}</Text>} />
       {!queuedRows.length && !m.shown.length ? <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No PR waits to merge</Text> : null}
       {queuedRows.length ? (
@@ -174,7 +180,7 @@ export function MergeQueuePanel({ repo }: { repo: string }) {
   const q = useMergeQueue(repo);
   if (!q.data && q.error) {
     return (
-      <View style={{ gap: space[2] }}>
+      <View style={{ gap: space[2], marginTop: space[3] }}>
         <Title text="Merge queue" />
         <InlineError text={`Couldn't read the merge queue: ${msg(q.error)}`} />
         <Press accessibilityRole="button" accessibilityLabel="Retry Merge queue" onPress={() => void q.refetch()} hitSlop={10} hover={false} style={{ alignSelf: "flex-start" }}>
@@ -183,7 +189,7 @@ export function MergeQueuePanel({ repo }: { repo: string }) {
       </View>
     );
   }
-  if (!q.data) return <View style={{ gap: space[2] }}><Title text="Merge queue" /><Skeleton h={88} r={radius.panel} /></View>;
+  if (!q.data) return <View style={{ gap: space[2], marginTop: space[3] }}><Title text="Merge queue" /><Skeleton h={88} r={radius.panel} /></View>;
   const queue = q.data.mergeQueue;
   if (!queue) return null;
   // Live updates is on when the listener is up; with no delivery for this repository yet the engine keeps its normal snapshot.

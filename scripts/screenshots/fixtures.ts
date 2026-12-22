@@ -9,6 +9,9 @@ import { inboxItems } from "../../shared/panel.ts";
 import { requestRowSchema } from "../../shared/request.ts";
 
 export const REPO = "acme/widgets";
+// The live Paseo snapshots (what `useAgents` returns, as the groups the cards read): one live agent on PR 73.
+export const liveAgents = [{ id: "a7", provider: "claude", model: null, status: "running", requiresAttention: false, attentionReason: null, createdAt: "2026-12-11T01:00:00Z", labels: { "apm.repo": "acme/widgets", "apm.issue": "", "apm.pr": "73", "apm.role": "implementer" } }]
+  .map((a) => ({ key: JSON.stringify(a) }));
 const at = "2026-12-11T01:00:00Z";
 const issue = (number: number, title: string, state: string, over: object = {}) =>
   ({ repo: REPO, number, title, url: `https://github.com/${REPO}/issues/${number}`, state, updatedAt: at, blocker: null, context: null, unblockTo: null, ...over });
@@ -159,6 +162,8 @@ const out = {
       pr(63, "Broker: retry a refused merge", "merge"), pr(61, "Broker: allow arithmetic expansion", "merge"), pr(62, "Docs: describe the merge queue", "merge"),
       pr(66, "Tests: cover queued verification", "review", { verdict: "none" }), pr(68, "Docs: tidy the install steps", "review", { manual: true }),
       pr(67, "Docs: clarify reviewer access", "review", { author: "maintainer", mine: true }),
+      // Your own PR with 3 agents, a checks chip, a verifier chip and a live agent: the action is Open agent (the longest compact second line).
+      pr(73, "Board: keep the phone row action in view", "review", { author: "maintainer", mine: true, agents: [{ id: "a7", role: "implementer", status: "running", since: at, provider: "claude" }, { id: "a8", role: "reviewer", status: "idle", since: at, provider: "claude" }, { id: "a9", role: "verifier", status: "idle", since: at, provider: "claude" }] }),
       pr(70, "Engine: retry a failed dispatch", "working", { state: "Blocked", blocked: true, verdict: "fail", blocker: "**Needed**\n\nChoose how to handle retries before rework resumes." }),
       pr(681, "Engine: approved PR with failed CI", "merge", { checks: "fail", verdict: "pass", headSha: "bdb9585d0000" }),
       pr(687, "Board: PendingReview with queued ci-fix", "review", { checks: "fail", verdict: "none", state: "PendingReview", headSha: "10bd02ea0000" }),
@@ -184,13 +189,13 @@ if (scenario === "repos") {
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const minute = 60_000;
 const entry = (pr: number, stage: string, why: string, over: object = {}) =>
-  ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `${pr}a1b2c3d4e5f`, approvedHead: `${pr}a1b2c3d4e5f`, approvedBy: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
+  ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `${pr}a1b2c3d4e5f`, approvedHead: `${pr}a1b2c3d4e5f`, approvedBy: "maintainer", approvedVia: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
 const mergeQueue = {
   v: 2, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
   prs: [
     entry(61, "merging", "merging now", { position: 1, enqueuedAt: ago(12 * minute), step: { n: 3, of: 3, doing: "merging" } }),
     entry(62, "next", "every gate passes; merges when its turn comes", { position: 2, enqueuedAt: ago(8 * minute), clears: "its turn comes (one merge per tick)" }),
-    entry(63, "backing-off", "the last merge attempt failed: base branch moved", { position: 3, enqueuedAt: ago(5 * minute), clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),
+    entry(63, "backing-off", "the last merge attempt failed: base branch moved", { approvedVia: "supervisor", position: 3, enqueuedAt: ago(5 * minute), clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),
     entry(72, "next", "every gate passes; merges when its turn comes", { position: 4, enqueuedAt: ago(2 * minute), approvedHead: "0f9e8d7c6b5a4", needsYou: true, duplicateOf: [60] }),
   ],
   holds: [
@@ -237,7 +242,7 @@ const providers = [
     { id: "five_hour", name: "Session", usedPercent: 22, resetsAt: ago(-180 * minute), pool: null, blocked: false, history: samples([22]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
 ];
-const inbox = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("prs-") ? {
+const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("prs-") ? {
   repo: REPO, permissions: [], error: null, decisions: [], noVerdict: [], toApprove: [], mergeQueue: null,
 } : {
   repo: REPO,
@@ -315,6 +320,10 @@ const inbox = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("prs
   toApprove: [{ pr: 51, title: "Board: keep the card moved after Approve", head: "abc5100" }, { pr: 67, title: "Docs: clarify reviewer access", head: "abc6700" }],
   mergeQueue,
 });
+// The scenario "decision-card": one decision card with all four actions (Show actions, Details, Start discussion, Open chat) and no other card.
+const inbox = scenario === "decision-card"
+  ? { ...inboxAll, permissions: [], decisions: inboxAll.decisions.filter((d) => d.id === "d-7"), noVerdict: [], toApprove: [] }
+  : inboxAll;
 // The scenario "failed": two failed requests (an agent failure and a GitHub failure); Clear removes one.
 const failedRow = (id: string, text: string, error: string, retry: "agent" | "github") => requestRowSchema.parse({
   id, repo: REPO, text, startedAt: ago(20 * minute), agentId: `agent-${id}`, status: "failed", archived: false, number: null, url: null, title: null, state: null,
@@ -501,7 +510,11 @@ const docText = (path: string) => [
   `# ${path}`, "", "The board reads this file from the checkout on this host. It is **read only**.", "",
   "## What it covers", "", "- Tracked Markdown files, listed by folder", "- One file at a time, rendered as `Markdown`", "- Light and dark themes", "",
   "| State | Meaning |", "| --- | --- |", "| Ready | An agent can pick the issue up |", "| Working | An agent is on it |", "",
-  "```", "npm run screenshots -- --views docs", "```",
+  "```", "npm run screenshots -- --views docs", "```", "",
+  ...["Layout", "Themes", "Keeping the place"].flatMap((h) => [
+    `## ${h}`, "", "The board keeps one view on the screen at a time. A long file scrolls inside its own view, and the rest of the screen stays where it is.", "",
+    "- The list opens at the place where it was left", "- Each file opens at its top", "",
+  ]),
 ].join("\n");
 
 // The Merge queue's own local read (`apm.merge-queue.get`; a string name so a `--ref` run still builds against a base without it).

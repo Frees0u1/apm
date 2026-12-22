@@ -280,9 +280,10 @@ export function NeedsYou(p: {
         `${displayOptionLabel(o.id, o.label)}${o.maintainerOnly && !d.maintainerOnly ? " (yours only)" : ""}`;
       // On compact widths the control sits below the option body instead of squeezing beside it.
       const optionRow = compact ? "column" as const : "row" as const;
+      // On compact widths the control carries the label, so the body leaves out the bold label line.
       const optionBody = (o: DecisionOption) => (
         <View style={{ flex: 1, gap: optical }}>
-          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>
+          {compact ? null : <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>}
           <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{o.effect}</Text>
           {o.pros?.length ? o.pros.map((pro) => <Meta key={pro} text={`Pro: ${pro}`} />) : null}
           {o.cons?.length ? o.cons.map((con) => <Meta key={con} text={`Con: ${con}`} />) : null}
@@ -303,6 +304,26 @@ export function NeedsYou(p: {
         : [KIND_TITLES[d.kind] ?? "Decision", refText(d.ref), d.title ?? null].filter(Boolean).join(" · ");
       const idLine = [`decision ${d.id}`, d.run ? `run ${d.run}` : null].filter(Boolean).join(" · ");
       const failureLine = f?.failure ? ["failed", f.failure.summary, f.failure.error, f.failure.run ? `run ${f.failure.run}` : null, f.failure.report].filter(Boolean).join(" · ") : null;
+      // Built once; on compact widths these two sit under Show actions, on wide widths in the action row.
+      const discussBtn = p.openAgent ? (
+        <Btn
+          kind="quiet"
+          label="Start discussion"
+          a11y={`Start discussion for ${d.id}`}
+          disabled={!!busy}
+          onPress={() => {
+            clearDiscussError(key);
+            void a.act(`${key}:discuss`, async () => {
+              const res = await discuss({ repo, id: d.id });
+              clearDiscussError(key);
+              p.openAgent!(res.agentId);
+              return {};
+            }, "Discussion opened", (m) => setDiscussErrors((prev) => ({ ...prev, [key]: m })));
+          }}
+        />
+      ) : null;
+      const chatBtn = d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null;
+      const hasPanel = Boolean(workflow.length || closeOption || (compact && (discussBtn || chatBtn)));
       return (
         <Row key={key} first={i === 0} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground}
           title={strong(who)}
@@ -325,26 +346,10 @@ export function NeedsYou(p: {
           {failure(repo, key)}
           {discussErrors[key] ? <InlineError text={`Couldn't start discussion: ${discussErrors[key]}`} /> : null}
           {actions(<>
-            {workflow.length || closeOption ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
+            {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
             <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
-            {p.openAgent ? (
-              <Btn
-                kind="quiet"
-                label="Start discussion"
-                a11y={`Start discussion for ${d.id}`}
-                disabled={!!busy}
-                onPress={() => {
-                  clearDiscussError(key);
-                  void a.act(`${key}:discuss`, async () => {
-                    const res = await discuss({ repo, id: d.id });
-                    clearDiscussError(key);
-                    p.openAgent!(res.agentId);
-                    return {};
-                  }, "Discussion opened", (m) => setDiscussErrors((prev) => ({ ...prev, [key]: m })));
-                }}
-              />
-            ) : null}
-            {d.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${d.id}`} onPress={() => p.openAgent!(d.agentId!)} /> : null}
+            {compact ? null : discussBtn}
+            {compact ? null : chatBtn}
           </>)}
           {detailsOpen ? (
             <View style={{ paddingLeft: space[7] - space[1], gap: optical }}>
@@ -386,6 +391,7 @@ export function NeedsYou(p: {
                   </View>
                 </View>
               ) : null}
+              {compact && (discussBtn || chatBtn) ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>{discussBtn}{chatBtn}</View> : null}
             </View>
           ) : null}
           {noting ? (
