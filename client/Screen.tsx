@@ -30,6 +30,7 @@ import { Onboarding, SettingsView } from "./SettingsView";
 import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
 import { MERGE_QUEUE_KEY } from "./MergeQueuePanel";
+import { SUPERVISOR_DAY_KEY } from "./SupervisorDay";
 
 type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents" | "docs";
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
@@ -277,7 +278,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
     // Stats asks the server for a fresh read too, past its 2-minute cache.
     if (p.view === "stats" && !p.settings) return refreshStats(qc);
     // For you also shows the Merge queue, read on its own (client/MergeQueuePanel.tsx).
-    if (!p.settings && p.view === "reviews") return Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: MERGE_QUEUE_KEY })]);
+    if (!p.settings && p.view === "reviews") return Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: MERGE_QUEUE_KEY }), qc.invalidateQueries({ queryKey: SUPERVISOR_DAY_KEY })]);
     return qc.invalidateQueries({ queryKey: key });
   });
   const one = p.repo || null;

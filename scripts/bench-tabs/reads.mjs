@@ -30,6 +30,7 @@ export const TABS = [
   { tab: "For you", reads: [
     ...PRS,
     { name: "mergeQueueGet", kind: "rpc", token: "mergeQueueGet", file: "client/MergeQueuePanel.tsx", startedBy: "client/ReviewBoard.tsx" },
+    { name: "supervisorSummary", kind: "rpc", token: "supervisorSummary", file: "client/SupervisorDay.tsx", startedBy: "client/ReviewBoard.tsx" },
   ] },
   { tab: "Tasks", reads: [
     { name: "boardIssues", kind: "rpc", token: "boardIssues", file: "client/board-context.ts", startedBy: "client/TaskBoard.tsx" },
