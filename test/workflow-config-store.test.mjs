@@ -7,6 +7,8 @@ import test from "node:test";
 import { configHome, repoConfigDir } from "../workflow/lib/config/paths.mjs";
 import { actor, ConfigStore, grantCovers, isExpired, parseUntil, withLock } from "../workflow/lib/config/store.mjs";
 import { badge, explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
+import { isBelow, joinKey, splitKey } from "../shared/config-schema.mjs";
+import { NOTIFY_EVENT_IDS } from "../shared/notify-events.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { conditionMet, deferredIssues, dispatchPause } from "../workflow/lib/config/runtime.mjs";
 
@@ -257,4 +259,47 @@ test("actor: --by, APM_ACTOR, the first maintainer, then the OS user", () => {
   assert.equal(actor({ env: { APM_ACTOR: "y" }, maintainers: ["z"] }), "y");
   assert.equal(actor({ env: {}, maintainers: ["@owner", "z"] }), "z");
   assert.ok(actor({ env: {} }));
+});
+
+test("keys: a dotted event id is addressed in brackets and reads back", () => {
+  assert.deepEqual(splitKey('notifications.events["pr.ready"].channel'), ["notifications", "events", "pr.ready", "channel"]);
+  assert.deepEqual(splitKey('notifications.events."pr.ready".channel'), ["notifications", "events", "pr.ready", "channel"]);
+  assert.deepEqual(splitKey("dispatch.capacity.implementer"), ["dispatch", "capacity", "implementer"]);
+  assert.deepEqual(splitKey("a[0].b"), ["a[0]", "b"]);
+  assert.equal(joinKey(["dispatch", "capacity", "implementer"]), "dispatch.capacity.implementer");
+  for (const id of NOTIFY_EVENT_IDS) {
+    const parts = ["notifications", "events", id, "channel"];
+    assert.deepEqual(splitKey(joinKey(parts)), parts);
+  }
+  assert.equal(isBelow('notifications.events["pr.ready"].channel', "notifications.events"), true);
+  assert.equal(isBelow("notifications.events", "notifications.events"), false);
+  assert.equal(isBelow("notifications.eventsx.a", "notifications.events"), false);
+});
+
+test("store: one notification event is set, changed and removed by its bracket key", () => {
+  const { store } = setup();
+  store.writeProfileText("fast", "quota:\n  enabled: true\n", { by: "alice" });
+  const ev = 'notifications.events["pr.ready"]';
+  store.editProfile("fast", `${ev}.channel`, "off", { by: "alice" });
+  store.editProfile("fast", `${ev}.mergeWindow`, "10m", { by: "alice" });
+  const text = fs.readFileSync(store.profileFile("fast"), "utf8");
+  assert.match(text, /pr\.ready:/);
+  assert.match(text, /quota:/);
+  store.use("fast", "alice");
+  const r = resolveConfig(store);
+  assert.equal(r.config.notifications.events["pr.ready"].mergeWindow, "10m");
+  assert.ok(r.sources.has(`${ev}.mergeWindow`));
+  assert.equal(explain(r, `${ev}.mergeWindow`).value, "10m");
+  assert.ok(Object.keys(explain(r, ev).leaves).length >= 1);
+  assert.ok(Object.keys(explain(r, "notifications.events").leaves).length >= 1);
+  store.editProfile("fast", ev, undefined, { by: "alice" });
+  assert.doesNotMatch(fs.readFileSync(store.profileFile("fast"), "utf8"), /pr\.ready/);
+});
+
+test("store: an unknown event id is refused and the profile stays as it was", () => {
+  const { store } = setup();
+  store.writeProfileText("fast", "quota:\n  enabled: true\n", { by: "alice" });
+  const before = fs.readFileSync(store.profileFile("fast"), "utf8");
+  assert.throws(() => store.editProfile("fast", 'notifications.events["pr.readyx"].channel', "off", { by: "alice" }), /pr\.ready/);
+  assert.equal(fs.readFileSync(store.profileFile("fast"), "utf8"), before);
 });

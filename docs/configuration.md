@@ -131,6 +131,7 @@ apm-flow profile drain codex --yes          # later: let one finish (without --y
 apm-flow profile drop-provider codex        # remove codex from the active profile everywhere, in one checked write
 apm-flow profile set claude-only dispatch.capacity.implementer 3
 apm-flow profile diff claude-only repo:frugal
+apm-flow profile set claude-only 'notifications.events["pr.ready"].channel' inbox   # an event id has a dot: put it in brackets and quotes
 apm-flow override add dispatch.capacity.implementer 1 --for 2h --reason "one issue at a time"
 apm-flow config explain dispatch.capacity.implementer   # kit -> repo -> profile -> runtime, the winner marked
 apm-flow config --sources                   # every value with the layer it came from

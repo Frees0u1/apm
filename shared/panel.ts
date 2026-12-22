@@ -2,7 +2,7 @@
 // `apm-flow engine panel --json` and `apm-flow config --sources --json`, and the pure steps the panel draws from them.
 // No Node imports: the client loads it. The RPC contracts are in contracts.ts.
 import { z } from "zod";
-import { DISPATCH_ROLES, nodeAt, notAKey, validateValue } from "./config-schema.mjs";
+import { DISPATCH_ROLES, nodeAt, notAKey, splitKey, validateValue } from "./config-schema.mjs";
 import { poolName } from "./burn-rate.ts";
 import { formatNonBlockingWait, nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
 
@@ -883,7 +883,7 @@ export function stepValue(key: string, v: unknown, dir: 1 | -1): unknown {
 export const canStepDown = (key: string, v: unknown) => (key === "dispatch.maxOpenIssues" ? v !== null && v !== undefined : typeof v === "number" && v > stepMin(key));
 export function valueAt(obj: unknown, key: string): unknown {
   let o: unknown = obj;
-  for (const p of key.split(".")) {
+  for (const p of splitKey(key)) {
     if (!o || typeof o !== "object") return undefined;
     o = (o as Record<string, unknown>)[p];
   }
@@ -919,7 +919,7 @@ export function changeErrors(key: string, value: unknown): string[] {
   if (!n) return [notAKey(key)];
   if (n.scope === "repo") return [`${key} is a repository fact; change it by PR`];
   if (value === null) return [];
-  return validateValue(value, n, key.split(".")).errors;
+  return validateValue(value, n, splitKey(key)).errors;
 }
 
 /* ---------- Override for a while ---------- */

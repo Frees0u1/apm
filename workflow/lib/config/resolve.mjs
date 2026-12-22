@@ -7,7 +7,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
-import { coherence, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, STALE_KEYS, validateValue } from "../../../shared/config-schema.mjs";
+import { coherence, isBelow, joinKey, kitDefaults, misplacedKeys, nodeAt, splitKey, STALE_KEYS, validateValue } from "../../../shared/config-schema.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
 import { stateDirOf } from "./paths.mjs";
 import { readRepoBase } from "./repo-base.mjs";
@@ -45,7 +45,7 @@ function mergeInto(acc, sources, value, src, at = []) {
 }
 // A value replacing a mapping: its leaves' chains end with this layer's replacement.
 function dropBelow(sources, key, src) {
-  for (const k of [...sources.keys()]) if (k.startsWith(`${key}.`)) sources.set(k, [...sources.get(k), { ...src, value: undefined, replaced: key }]);
+  for (const k of [...sources.keys()]) if (isBelow(k, key)) sources.set(k, [...sources.get(k), { ...src, value: undefined, replaced: key }]);
 }
 export function getIn(obj, at) {
   let o = obj;
@@ -245,7 +245,7 @@ export function explain(resolved, key) {
   const k = joinKey(splitKey(key));
   const own = resolved.sources.get(k);
   if (own) return { key: k, value: getIn(resolved.config, k), chain: own };
-  const leaves = [...resolved.sources.entries()].filter(([x]) => x.startsWith(`${k}.`));
+  const leaves = [...resolved.sources.entries()].filter(([x]) => isBelow(x, k));
   return { key: k, value: getIn(resolved.config, k), leaves: Object.fromEntries(leaves) };
 }
 
