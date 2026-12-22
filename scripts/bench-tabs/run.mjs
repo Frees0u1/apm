@@ -54,33 +54,38 @@ const versionOf = (dir) => {
   try { return JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version ?? null; } catch { return null; }
 };
 
-// One side: every tab, `runs` times, each run a new process.
-async function measure(label, sideRoot, target) {
-  const cli = path.join(sideRoot, "bin/apm-flow.mjs");
-  const out = {};
+// Every tab, `runs` times, each run a new process. With two sides, run i of the tree and run i of the ref follow each
+// other, so a change in the load of the machine hits both sides alike. Returns one summary map per side.
+async function measure(sides, target) {
+  const outs = sides.map(() => ({}));
   for (const tab of tabs) {
-    const runs = [];
-    let fatal = null;
-    for (let i = 0; i < args.runs && !fatal; i++) {
-      process.stderr.write(`${label} ${tab} run ${i + 1}/${args.runs}\n`);
-      const payload = JSON.stringify({ root: sideRoot, cli, repo: target.repo, checkout: target.checkout, tab });
-      try {
-        const { stdout } = await exec(process.execPath, ["--experimental-strip-types", "--no-warnings", path.join(root, "scripts/bench-tabs/child.ts"), payload], { cwd: root, timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 });
-        const line = stdout.trim().split("\n").at(-1);
-        const parsed = JSON.parse(line);
-        if (parsed.fatal) fatal = parsed.fatal;
-        else runs.push(parsed);
-      } catch (e) {
-        fatal = { na: false, message: String(e.stderr || e.message).trim().split("\n").at(-1) };
+    const runs = sides.map(() => []);
+    const fatals = sides.map(() => null);
+    for (let i = 0; i < args.runs; i++) {
+      for (const [s, side] of sides.entries()) {
+        if (fatals[s]) continue;
+        process.stderr.write(`${side.label} ${tab} run ${i + 1}/${args.runs}\n`);
+        const payload = JSON.stringify({ root: side.root, cli: path.join(side.root, "bin/apm-flow.mjs"), repo: target.repo, checkout: target.checkout, tab });
+        try {
+          const { stdout } = await exec(process.execPath, ["--experimental-strip-types", "--no-warnings", path.join(root, "scripts/bench-tabs/child.ts"), payload], { cwd: root, timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 });
+          const parsed = JSON.parse(stdout.trim().split("\n").at(-1));
+          if (parsed.fatal) fatals[s] = parsed.fatal;
+          else runs[s].push(parsed);
+        } catch (e) {
+          fatals[s] = { na: false, message: String(e.stderr || e.message).trim().split("\n").at(-1) };
+        }
       }
     }
     const names = readsOfTab(tab).map((r) => r.name);
-    if (fatal) {
-      const why = fatal.message;
-      out[tab] = { cold: null, warm: null, slowest: null, reads: [], skipped: [], na: fatal.na ? names.map((name) => ({ name, why })) : [], errors: fatal.na ? [] : names.map((name) => ({ name, why })) };
-    } else out[tab] = summarize(runs, names);
+    for (const s of sides.keys()) {
+      const fatal = fatals[s];
+      if (fatal) {
+        const why = fatal.message;
+        outs[s][tab] = { cold: null, warm: null, slowest: null, reads: [], skipped: [], na: fatal.na ? names.map((name) => ({ name, why })) : [], errors: fatal.na ? [] : names.map((name) => ({ name, why })) };
+      } else outs[s][tab] = summarize(runs[s], names);
+    }
   }
-  return out;
+  return outs;
 }
 
 const target = await resolveTarget();
@@ -89,15 +94,16 @@ fs.mkdirSync(out, { recursive: true });
 
 let tree, base = null, refSha = null, refDir = null;
 try {
-  tree = await measure("tree", root, target);
+  const sides = [{ label: "tree", root }];
   if (args.ref) {
     refSha = git(root, "rev-parse", "--verify", `${args.ref}^{commit}`);
     fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
     refDir = fs.mkdtempSync(path.join(root, ".apm/tmp/bench-ref-"));
     execFileSync("git", ["worktree", "add", "--detach", "--force", refDir, refSha], { cwd: root, stdio: "ignore" });
     fs.symlinkSync(path.join(root, "node_modules"), path.join(refDir, "node_modules"));
-    base = await measure("ref", refDir, target);
+    sides.push({ label: "ref", root: refDir });
   }
+  [tree, base = null] = await measure(sides, target);
 } finally {
   if (refDir) {
     try { execFileSync("git", ["worktree", "remove", "--force", refDir], { cwd: root, stdio: "ignore" }); } catch (e) { ignore("the folder is removed below and the worktree record is pruned", e); }
