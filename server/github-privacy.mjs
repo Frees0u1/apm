@@ -9,7 +9,9 @@ export function privateContent(text, { home = os.homedir(), hostname = os.hostna
     ["local configuration", /(?:~\/(?:\.paseo|\.config|\.local|\.ssh|\.aws)\/|\/opt\/homebrew\/|\/usr\/local\/Cellar\/|(?<![A-Za-z0-9._-])\/(?:private\/)?(?:tmp|var\/folders)\/)/i.test(text)],
     ["local hostname", !!hostname && hostname.length > 3 && text.toLowerCase().includes(hostname.toLowerCase())],
     ["local network address", /\b(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/i.test(text)],
-    ["credential", /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|Bearer\s+[A-Za-z0-9._~-]{20,})\b/i.test(text)],
+    ["credential", /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|Bearer\s+[A-Za-z0-9._~-]{20,})\b/i.test(text)
+      // Case-sensitive formats: private-key headers, AWS, Slack, Google, npm and GitLab tokens.
+      || /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|\bA[KS]IA[0-9A-Z]{16}\b|\bxox[abeprs]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{35}|\bnpm_[A-Za-z0-9]{36}\b|\bglpat-[A-Za-z0-9_-]{20,}/.test(text)],
   ];
   return rules.filter(([, found]) => found).map(([name]) => name);
 }

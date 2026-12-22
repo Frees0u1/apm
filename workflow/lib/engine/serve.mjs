@@ -1,0 +1,96 @@
+// `apm-flow engine serve --stdio`: one long-lived, read-only NDJSON worker for the board's poll reads
+// (workflow/spec/engine.md, "engine serve"). Each stdin line is `{id, op, args}`; each stdout line is
+// `{id, ok:true, json}` or `{id, ok:false, error}`. Requests run one at a time, in order. Config and state paths are
+// read again for every request, so the worker never answers from a stale copy. Nothing here exits the process except
+// the kit check, which runs before each request.
+import readline from "node:readline";
+import { configStore, loadConfig, primaryRoot } from "../config.mjs";
+import { configView } from "../config/commands.mjs";
+import { assertKitIntact } from "../kit-intact.mjs";
+import { stateDir, statePath } from "../state.mjs";
+import { livePanelState } from "./panel.mjs";
+import { engineRead, readQueueView } from "./reads.mjs";
+
+export const PROTOCOL = 4;
+
+// The keys `runs` accepts, and the `engine runs --rows` flag or option each one stands for.
+const RUN_FLAGS = { all: "--all", attention: "--attention" };
+const RUN_OPTIONS = { since: "--since", before: "--before", limit: "--limit" };
+
+const bad = (message) => Object.assign(new Error(message), { reply: true });
+
+const defaults = () => ({
+  loadConfig,
+  configStore,
+  primaryRoot,
+  stateDir,
+  statePath,
+  livePanelState,
+  readQueueView,
+  engineRead,
+  configView,
+  assertKitIntact,
+  version: "",
+});
+
+// A fresh flag/option/positional view of `args` for one `engineRead` call; `--rows` is always on.
+function runsShim(args) {
+  const unknown = Object.keys(args).filter((k) => !Object.hasOwn(RUN_FLAGS, k) && !Object.hasOwn(RUN_OPTIONS, k));
+  if (unknown.length) throw bad(`runs: unknown arg ${unknown.join(", ")}`);
+  const flags = new Set(["--rows", "--json"]);
+  for (const [k, f] of Object.entries(RUN_FLAGS)) if (args[k] === true) flags.add(f);
+  const options = new Map();
+  for (const [k, f] of Object.entries(RUN_OPTIONS)) if (args[k] !== undefined && args[k] !== null) options.set(f, String(args[k]));
+  return { flag: (f) => flags.has(f), option: (f, fallback = null) => options.get(f) ?? fallback, positional: () => [] };
+}
+
+const OPS = {
+  hello: (_args, { d }) => ({ protocol: PROTOCOL, version: d.version }),
+  "panel-live": (_args, { d, root }) => d.livePanelState({ config: d.loadConfig(root), dir: d.stateDir(d.primaryRoot(root)), store: d.configStore(root) }),
+  "merge-queue": (_args, { d, root }) => d.readQueueView(d.statePath(d.primaryRoot(root))),
+  runs: (args, { d, root }) => {
+    const shim = runsShim(args);
+    return JSON.parse(d.engineRead("runs", d.stateDir(d.primaryRoot(root)), shim, "engine runs").out);
+  },
+  "config-view": (_args, { d, root }) => {
+    const primary = d.primaryRoot(root);
+    return d.configView(d.configStore(root), { primary }).json;
+  },
+};
+
+// One request line to one reply object. Never throws.
+export function handleRequest(line, { root, deps = {} }) {
+  const d = { ...defaults(), ...deps };
+  let id = null;
+  try {
+    let req;
+    try {
+      req = JSON.parse(line);
+    } catch {
+      throw bad("not JSON");
+    }
+    if (!req || typeof req !== "object" || Array.isArray(req)) throw bad("a request is a JSON object");
+    id = req.id ?? null;
+    if (typeof req.op !== "string" || !req.op) throw bad("op is required");
+    const args = req.args ?? {};
+    if (!args || typeof args !== "object" || Array.isArray(args)) throw bad("args must be an object");
+    if (!Object.hasOwn(OPS, req.op)) throw bad(`unknown op ${req.op}`);
+    // Only `runs` takes args; any key on another op is an unknown key.
+    if (req.op !== "runs" && Object.keys(args).length) throw bad(`${req.op}: unknown arg ${Object.keys(args).join(", ")}`);
+    return { id, ok: true, json: OPS[req.op](args, { d, root }) };
+  } catch (e) {
+    return { id, ok: false, error: String(e?.message || e).split("\n")[0] };
+  }
+}
+
+// Reads requests from `input` until it ends; writes one reply line each to `output`. Resolves at end of input.
+export async function serve({ input, output, root, deps = {} }) {
+  const d = { ...defaults(), ...deps };
+  const rl = readline.createInterface({ input, crlfDelay: Infinity });
+  for await (const line of rl) {
+    if (!line.trim()) continue;
+    // The package may have been replaced since the last request: stop before any reply, so the host retries.
+    if (!d.assertKitIntact(deps.kit)) return;
+    output.write(`${JSON.stringify(handleRequest(line, { root, deps }))}\n`);
+  }
+}

@@ -86,7 +86,14 @@ export function configExplain(store, key, { json = false, primary } = {}) {
   return { out: lines.join("\n") };
 }
 
-export function configCheck(store, { json = false, primary, loadErrors = [] } = {}) {
+// load: the caller's full config load; a failure of it is one more error.
+export function configCheck(store, { json = false, primary, load } = {}) {
+  const loadErrors = [];
+  try {
+    load?.();
+  } catch (e) {
+    loadErrors.push(e.message);
+  }
   const all = checkAll(store);
   const r = resolveConfig(store, { primary });
   const errors = [...new Set([...all.errors, ...r.errors, ...loadErrors])];
@@ -405,6 +412,11 @@ export function unattendedAllow(store, opts = {}) {
   if (!opts.reason) throw usage("runtime allow: --reason is required");
   const e = store.addRuntime({ kind: "unattended-allow", ...(opts.run ? { run: opts.run } : { role: opts.role }), until: until(opts, store.now()), reason: opts.reason, by: opts.by });
   return { out: describeEntry(e) };
+}
+
+// `config --view --json`: what the board's config view needs from one process (the sources, the profiles, the grants).
+export function configView(store, { primary } = {}) {
+  return { json: { sources: configSources(store, { json: true, primary }).json, profiles: profileCommand(store, "ls", [], { json: true, primary }).json, grants: grantsList(store, { json: true }).json } };
 }
 
 // --- permission grants
