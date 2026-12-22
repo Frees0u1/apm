@@ -153,6 +153,24 @@ test("evidence that does not cover the whole period leaves the merge missing", (
   assert.equal(empty.regressions.clean, 0);
 });
 
+test("a dropped evidence line makes the file claim no completeness", () => {
+  const e = evidence(ev("eva.revert", 999, at(UNTIL, -3), { coveredUntil: UNTIL }), JSON.stringify({ v: 1, kind: "eva.regression", pr: 11, evidence: "E", at: at(UNTIL, -8), note: "x" }));
+  assert.equal(e.coverage.invalid, 1);
+  const q = measureQuality({ snapshot: base(), evidence: e });
+  assert.equal(q.regressions.clean, 0);
+  assert.equal(q.regressions.missing, 2);
+});
+
+test("unmerged outcome: a failed report is abandoned, and a live run keeps the issue open", () => {
+  const failed = run(1, { state: "recorded", result: { status: "failed" } });
+  assert.equal(measureQuality({ snapshot: snap([failed], []) }).outcomes.abandoned, 1);
+  const live = run(2, { state: "running", result: { status: null } });
+  const later = { ...run(2, { role: "reviewer", phase: "review", state: "cancelled" }), times: { admitted: at(SINCE, 5) } };
+  const q = measureQuality({ snapshot: snap([live, later], []) });
+  assert.equal(q.outcomes.open, 1);
+  assert.equal(q.outcomes.abandoned, 0);
+});
+
 test("an empty cohort gives null rates, never 0 or NaN", () => {
   const q = measureQuality({ snapshot: snap([], []) });
   assert.equal(q.cohort, 0);

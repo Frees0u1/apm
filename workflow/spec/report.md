@@ -293,13 +293,13 @@ A complex function with only covered branches gives no sample. A complex functio
 - `firstPass`: merged, with no verifier `fail` run and no `revise` implementer run. The rule is `isFirstPass` in `workflow/lib/delivery-stats.mjs`.
 - `rework`: merged, with at least one of those two.
 - `blocked`: not merged, and the newest run is `suspended` or reported `needs-user`.
-- `abandoned`: not merged, and the newest run ended as `failed`, `cancelled`, `lost` or `no_report`.
-- `open`: not merged, and the newest run is live or recorded with another status.
+- `open`: not merged, and any run is live (a run that reported `failed` is not live), or the newest run is recorded with another status.
+- `abandoned`: not merged, no run is live, and the newest run ended as `failed`, `cancelled`, `lost` or `no_report`, or was recorded with the report status `failed`.
 - `unknown`: not merged, and the newest run has a state that the measure does not know.
 
 An issue with more than one merge uses its earliest merge. The measure never infers success. `rates` give `firstPass` and `rework` as a share of the merged issues, `blocked` and `abandoned` as a share of the cohort, and `regression` as `confirmed / (confirmed + clean)`. `denominators` gives each divisor. A rate with a divisor of 0 is `null`.
 
-**Regression evidence.** The caller gives a JSONL file. Each line is `{ "v": 1, "kind": "eva.regression" | "eva.revert", "pr": <integer>, "evidence": <ID>, "at": <ISO instant with time zone>, "coveredUntil": <ISO instant> }`. `coveredUntil` is optional. A line with another key, a bad value or a free-text field is invalid and is counted. A repeated (`kind`, `pr`, `evidence`) counts once. `coveredUntil` says that the file is complete up to that instant. The latest value in the file counts. A caller that gives no `coveredUntil` makes no claim of completeness.
+**Regression evidence.** The caller gives a JSONL file. Each line is `{ "v": 1, "kind": "eva.regression" | "eva.revert", "pr": <integer>, "evidence": <ID>, "at": <ISO instant with time zone>, "coveredUntil": <ISO instant> }`. `coveredUntil` is optional. A line with another key, a bad value or a free-text field is invalid and is counted. A repeated (`kind`, `pr`, `evidence`) counts once. `coveredUntil` says that the file is complete up to that instant. The latest value in the file counts. A caller that gives no `coveredUntil` makes no claim of completeness. A file with an invalid line also makes no claim, because the dropped line can hold a regression. Each mature merge without a record is then `missing`.
 
 **Regressions.** A merge is mature when `merge.at + maturityDays <= cutoff`. The default is 7 days. Each merge of a cohort issue has one status:
 

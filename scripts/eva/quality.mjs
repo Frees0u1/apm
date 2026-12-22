@@ -91,7 +91,9 @@ const labelOf = (cov, dim, v) => {
 function unmergedOutcome(runs) {
   const last = [...runs].sort((x, y) => admittedMs(x) - admittedMs(y) || byRun(x, y)).at(-1);
   if (last.state === "suspended" || last.result?.status === "needs-user") return "blocked";
-  if (GONE.has(last.state)) return "abandoned";
+  // A live run keeps the issue open, even when a newer run of another role ended badly. A run that reported `failed` is not live.
+  if (runs.some((r) => LIVE.has(r.state) && r.result?.status !== "failed")) return "open";
+  if (GONE.has(last.state) || last.result?.status === "failed") return "abandoned";
   if (LIVE.has(last.state) || last.state === "recorded") return "open";
   return "unknown";
 }
@@ -173,7 +175,8 @@ export function measureQuality({ snapshot, evidence = null, labels = null, matur
 
   const records = evidence?.records ?? [];
   const declared = records.map((r) => Date.parse(r.coveredUntil)).filter(Number.isFinite);
-  const coveredUntil = declared.length ? Math.max(...declared) : null;
+  // A line that was dropped may have held a regression, so a file with an invalid line makes no completeness claim.
+  const coveredUntil = declared.length && !evidence?.coverage?.invalid ? Math.max(...declared) : null;
 
   const labelCov = Object.fromEntries(DIMENSIONS.map((d) => [d, { labeled: 0, unknown: 0, invalid: 0 }]));
   const entries = [];
