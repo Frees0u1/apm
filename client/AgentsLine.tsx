@@ -76,7 +76,8 @@ export function AgentsLine(p: LineProps) {
   // The phone's Log sheet (the console's event label opens it in replay); it closes when replay returns to live.
   const [logOpen, setLogOpen] = useState(false);
   if (live && logOpen) setLogOpen(false);
-  const sheetOpen = !!target || profile || logOpen || p.replay.rangeOpen || !!requests?.sheetOpen;
+  const logShown = logOpen && ui.compact;
+  const sheetOpen = !!target || profile || logShown ||p.replay.rangeOpen || !!requests?.sheetOpen;
   const { full, onFull } = p;
   useEffect(() => {
     if (!full || !onFull || Platform.OS !== "web") return;
@@ -91,7 +92,7 @@ export function AgentsLine(p: LineProps) {
       </UiContext.Provider>
       <TaskBrief repo={p.brief.repo} target={target} readOnly={!live} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={live ? p.openAgent : undefined} onClose={() => setTarget(null)} />
       {/* Like the task brief, the Log sheet is the host's: it sits outside the line's theme. */}
-      <LogSheet events={p.replay.events} at={p.replay.at} open={logOpen && !live && ui.compact} onOpenChange={setLogOpen} />
+      <LogSheet events={p.replay.events} at={p.replay.at} open={logShown && !live} onOpenChange={setLogOpen} />
     </>
   );
 }
