@@ -161,7 +161,6 @@ function Lamp({ color, size, glow = false }: { color: string; size: number; glow
   return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color, boxShadow: glow ? `0 0 ${size}px ${color}` : undefined }} />;
 }
 
-// Four rivets in the corners of a steel panel.
 // A phone press target is at least 44 px tall. `reach` grows a control's press area with padding and an equal negative margin, so
 // the drawing and the layout stay the same. react-native-web ignores `hitSlop` on Pressable, so `hitSlop` is not used on a phone.
 const TARGET = 44;
@@ -178,6 +177,7 @@ const crateReach = (drawn: number) => {
 // The drawn height of a robot of head width `s` (antenna, head, neck, body).
 const robotH = (s: number) => 10 + Math.round(0.78 * s) + 2 + Math.round(0.4 * s);
 
+// Four rivets in the corners of a steel panel.
 function Rivets() {
   return (
     <>
