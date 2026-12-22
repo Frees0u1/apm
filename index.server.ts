@@ -214,8 +214,11 @@ export default function contribute(server: PluginServerContext) {
     await worker.warm(checkouts.filter((c): c is string => !!c));
   };
   const warmFailed = (e: unknown) => console.warn(`apm worker: warm failed: ${(e as Error).message}`);
-  void warmWorkers().catch(warmFailed);
-  const stopWarm = settingsStore.subscribe(() => void warmWorkers().catch(warmFailed));
+  // One warm at a time, so a settings list read earlier is never applied after a newer one.
+  let warming: Promise<void> = Promise.resolve();
+  const warmNow = () => { warming = warming.then(warmWorkers).catch(warmFailed); };
+  warmNow();
+  const stopWarm = settingsStore.subscribe(warmNow);
   const apm = createApm({
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
     host: (repo) => engines.status().find((r) => r.repo === repo) ?? null,

@@ -207,6 +207,24 @@ test("apm worker: warm with a shorter list ends the worker of the checkout it le
   h.worker.stop();
 });
 
+test("apm worker: an older warm that finishes after a newer one leaves no worker for a removed checkout", async () => {
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>((r) => { release = r; });
+  const h = harness();
+  const locate = h.deps.locate;
+  let calls = 0;
+  // The first locate (warm A) waits; later ones answer at once.
+  h.deps.locate = async () => { if (++calls === 1) await gate; return locate(); };
+  const worker = createApmWorker(h.deps);
+  const a = worker.warm(["/a", "/b"]);
+  await worker.warm(["/a"]);
+  release?.();
+  await a;
+  assert.equal(worker.workerCount(), 1);
+  assert.equal(h.children.filter((c) => c.killed === 0).length, 1);
+  worker.stop();
+});
+
 test("apm worker: warm after stop() spawns nothing", async () => {
   const h = harness();
   h.worker.stop();

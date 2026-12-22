@@ -93,6 +93,8 @@ export function createApmWorker(deps: ApmWorkerDeps) {
   // Unique for this client, so no reply can match a request of an earlier worker.
   let nextId = 0;
   let stopped = false;
+  // The checkouts of the newest `warm` call, or null before the first one (reads alone start workers then).
+  let wanted: Set<string> | null = null;
   let runtime = deps.execPath ?? process.execPath;
 
   // Ends the worker: settles every request waiting on it, ends its stdin and kills it.
@@ -198,13 +200,15 @@ export function createApmWorker(deps: ApmWorkerDeps) {
     // A failure is logged and never thrown: the next read starts the worker again or takes the one-shot run.
     async warm(checkouts: string[]): Promise<void> {
       if (stopped) return;
-      const keep = new Set(checkouts);
+      // The newest list wins: a start that an older, slower call finishes later is ended below.
+      const keep = (wanted = new Set(checkouts));
       for (const [checkout, w] of [...workers]) {
         if (!keep.has(checkout)) drop(w, new WorkerGone("repository no longer configured"));
       }
       await Promise.all(checkouts.map(async (checkout) => {
         try {
           const w = await workerFor(checkout);
+          if (wanted && !wanted.has(checkout)) drop(w, new WorkerGone("repository no longer configured"));
           await w.hello;
         } catch (e) {
           deps.log(`apm worker: warm start failed for a repository: ${(e as Error).message}`);
