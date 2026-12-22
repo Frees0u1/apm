@@ -78,7 +78,8 @@ function statsFixture() {
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both),
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings),
 // repos also gives the second repository its own queue (the first answers late: isolation on a switch),
-// queue-held (the engine feeds never answer, the Merge queue still shows), queue-error (its first read fails; Retry recovers), queue-empty (no record: no section), queue-paused (a long pause reason and a held row), providers-none (no provider tile: the empty line).
+// queue-held (the engine feeds never answer, the Merge queue still shows), queue-error (its first read fails; Retry recovers), queue-empty (no record: no section), queue-paused (a long pause reason and a held row), providers-none (no provider tile: the empty line),
+// supervisor-empty (a quiet day: the popup shows its empty line), supervisor-error (the first Supervisor today read fails; Retry recovers).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
 const top3 = scenario === "providers-top3" || scenario === "providers-top3-paused-pool";
 const noProfile = scenario === "providers-no-profile";
@@ -150,6 +151,11 @@ const out = {
       issue(45, "Review list shows stale approvals", "PendingReview"), issue(49, "Group agents by repository", "Working", { manual: true }),
       issue(47, "Webhook retries during the release freeze", "Blocked"),
       issue(48, "Rework the notification settings", "Blocked", { breakdown: { done: 1, total: 3 } }),
+      issue(40, "Board redesign", "Blocked", { epic: { done: 1, total: 3, items: [
+        { number: 36, title: "Group cards by repository", state: "closed", breakdown: null },
+        { number: 43, title: "Retry a failed webhook delivery", state: "Ready", breakdown: null },
+        { number: 48, title: "Rework the notification settings", state: "Blocked", breakdown: { done: 1, total: 3 } },
+      ] } }),
       issue(46, "Move opens the wrong sheet on phones", "Blocked", { blocker: { body: "Which sheet should open for a card that is already in Working?", author: "agent", createdAt: at, url: "" }, context: "On a phone the Move control opens…", unblockTo: "Ready" }),
     ],
     errors: [], states: DEFAULT_STATES, repoStates: { [REPO]: DEFAULT_STATES }, blocked: "Blocked", blockedLabels: ["Blocked"], supervisors: [],
@@ -528,7 +534,20 @@ const pausedQueue = { ...mergeQueue, paused: "main is red: the Release workflow 
 out["apm.merge-queue.get"] = { mergeQueue: scenario === "queue-empty" ? null : scenario === "queue-paused" ? pausedQueue : mergeQueue };
 let queueReads = 0;
 
+// Supervisor today (`apm.supervisor.summary`, a string name for the same reason). supervisor-empty: a quiet day with no defect (the
+// popup's empty line). supervisor-error: the first read fails, Retry recovers.
+const defect = (issue: number, title: string, hours: number) => ({ issue, title, at: ago(hours * 60 * minute) });
+out["apm.supervisor.summary"] = {
+  status: "ok", computedAt: new Date().toISOString(),
+  day: scenario === "supervisor-empty"
+    ? { since: ago(9 * 60 * minute), swaps: 0, permissions: { approved: 0, escalated: 0 }, code: { approved: 0, escalated: 0 }, defects: [] }
+    : { since: ago(9 * 60 * minute), swaps: 3, permissions: { approved: 41, escalated: 4 }, code: { approved: 6, escalated: 2 },
+      defects: [defect(1561, "Engine: a refused push leaves the run waiting with no card", 6), defect(1563, "Kit: supervisor answers a card it should escalate", 2)] },
+};
+let supervisorReads = 0;
+
 export const fixtureFor = (method: string, input?: unknown): unknown => {
+  if (method === "apm.supervisor.summary" && scenario === "supervisor-error" && supervisorReads++ === 0) throw new Error("apm-flow supervisor summary exited 1");
   if (method === "apm.merge-queue.get" && scenario === "queue-error" && queueReads++ === 0) throw new Error("engine merge-queue exited 1");
   // repos: each repository has its own queue, and the first one answers late, so a switch made before it answers must
   // never show its rows under the second repository.

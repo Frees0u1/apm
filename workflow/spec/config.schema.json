@@ -963,7 +963,10 @@
               "permission.waiting",
               "permission.still-waiting",
               "supervisor.escalate",
-              "supervisor.reauth-needed"
+              "supervisor.reauth-needed",
+              "pr.ready",
+              "pr.merged",
+              "issue.blocked"
             ]
           },
           "description": "rules for each event of the catalog (workflow/spec/notify.md)",

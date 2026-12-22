@@ -1192,10 +1192,10 @@ async function main() {
       const { ENGINE_READS, engineRead } = await lib("engine/reads");
       if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
-        const { livePanelState, panelState } = await lib("engine/panel");
+        const { panelOutput } = await lib("engine/panel");
         const root = repoRoot();
         const input = { config: loadConfig(root), dir: stateDir(primaryRoot(root)), store: configStore(root) };
-        return console.log(JSON.stringify(flag("--live") ? livePanelState(input) : panelState(input)));
+        try { return console.log(JSON.stringify(panelOutput(input, { live: flag("--live"), part: option("--part", null) }))); } catch (e) { if (!e.usage) throw e; fail(e.message); }
       }
       if (sub === "retry") {
         const [{ byLogin }, { retryRun }] = await Promise.all([kit(), lib("engine/control")]);
@@ -1376,12 +1376,9 @@ async function main() {
       return msg && console.log(msg);
     }
     case "notify": {
-      if (sub !== "log") fail(await usage(cmd));
-      const [{ ctx, stateDir, primaryRoot }, { readNotifyLog }] = await Promise.all([kit(), lib("notify")]);
-      const entries = readNotifyLog(stateDir(primaryRoot(ctx().config.root)));
-      if (flag("--json")) return console.log(JSON.stringify(entries, null, 2));
-      const refOf = (e) => (e.ref ? `${e.ref.kind === "pr" ? "PR " : ""}#${e.ref.number}` : "-");
-      return entries.forEach((e) => console.log(`${new Date(e.at).toISOString()}  ${e.channel.padEnd(5)}  ${e.event}  ${e.repo ?? "-"}  ${refOf(e)}  ${e.title}: ${e.message}`));
+      if (!["emit", "log"].includes(sub)) fail(await usage(cmd));
+      const [k, { notifyCommand }] = await Promise.all([kit(), lib("notify-command")]);
+      return notifyCommand(sub, k, { option, flag, fail, positional }).forEach((line) => console.log(line));
     }
     case "quota": {
       const [{ ctx, stateDir, primaryRoot, configStore, loadConfig, setPersonal }, { resolveProvider, roleProviders }, { formatQuota, readUsage }, { recoveryProviderStatus }] = await Promise.all([kit(), lib("providers"), lib("engine/quota"), lib("engine/recovery")]);

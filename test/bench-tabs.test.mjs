@@ -74,7 +74,7 @@ const all = [{ tab: "Shell", reads: SHELL }, ...TABS];
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 
 test("read list: every tab of the bar is listed, with its reads", () => {
-  assert.deepEqual(TAB_NAMES, ["Shell", "For you", "Tasks", "Agents", "APM", "Stats", "Docs", "Settings"]);
+  assert.deepEqual(TAB_NAMES, ["Shell", "For you", "Tasks", "Agents", "APM", "Stats", "Docs", "APM config", "About"]);
   for (const t of all) assert.ok(t.reads.length > 0, `${t.tab} has reads`);
 });
 

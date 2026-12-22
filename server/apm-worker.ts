@@ -10,7 +10,8 @@ import type { Readable, Writable } from "node:stream";
 import { ignore } from "../shared/ignore.mjs";
 import { isLoadFailure } from "./engine-host.ts";
 
-export type WorkerOp = "panel-live" | "merge-queue" | "runs" | "config-view";
+type PanelPartOp = "panel-status" | "panel-inbox" | "panel-runs" | "panel-runtime" | "panel-sidebar";
+export type WorkerOp = "panel-live" | PanelPartOp | "merge-queue" | "runs" | "config-view";
 export type RunsArgs = { all?: boolean; attention?: boolean; since?: string; before?: string; limit?: number };
 export type ReadArgs = RunsArgs | Record<string, never>;
 
@@ -21,6 +22,7 @@ const STDERR_KEEP = 4096;
 // The CLI arguments that print the same JSON as the worker op: the one-shot fallback.
 export function fallbackArgs(op: WorkerOp, args: ReadArgs = {}): string[] {
   if (op === "panel-live") return ["engine", "panel", "--live", "--json"];
+  if (op.startsWith("panel-")) return ["engine", "panel", "--live", "--part", op.slice("panel-".length), "--json"];
   if (op === "merge-queue") return ["engine", "merge-queue", "--json"];
   if (op === "config-view") return ["config", "--view", "--json"];
   const a = args as RunsArgs;

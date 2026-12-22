@@ -9,7 +9,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { PaseoApi } from "@getpaseo/client";
-import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, type DeliveryStats, type PermissionStats, statsView, type AgentStats, type StatsRun, type StatsWindow } from "../shared/stats.ts";
+import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, supervisorDaySchema, type SupervisorDay, type DeliveryStats, type PermissionStats, statsView, type AgentStats, type StatsRun, type StatsWindow } from "../shared/stats.ts";
 import type { Settings } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { registryPath } from "./apm-paths.mjs";
@@ -26,6 +26,8 @@ export type StatsDeps = {
   registry(): Promise<Record<string, string>>;
   // stdout of `apm-flow stats --json --since <window>` run in cwd; rejects with the message to show.
   run(cwd: string, window: StatsWindow): Promise<string>;
+  // stdout of `apm-flow supervisor summary --json --since <iso>` run in cwd; rejects with the message to show.
+  supervisor(cwd: string, sinceIso: string): Promise<string>;
   titles(repo: string, numbers: number[]): Promise<Record<number, string>>;
   closingIssues(repo: string, pr: number): Promise<number[]>;
   now(): number;
@@ -34,7 +36,10 @@ type Found = { path: string; source: "settings" | "registry" | "workspace" } | n
 type Read = { checkout: string; computedAt: string; since: string | null; runs: StatsRun[]; permissions: PermissionStats | null; delivery: DeliveryStats | null };
 type Result = { status: "ok" } & AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
 
+type SupervisorResult = { status: "ok"; computedAt: string; day: SupervisorDay } | { status: "no-checkout" } | { status: "error"; message: string };
+
 export const STATS_TTL = 2 * 60_000;
+export const SUPERVISOR_TTL = 60_000;
 const TITLE_TTL = 60 * 60_000;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -56,6 +61,7 @@ function cache<T>(ttl: number, now: () => number) {
 
 export function createStats(deps: StatsDeps) {
   const reads = cache<Read>(STATS_TTL, deps.now);
+  const supervisorReads = cache<{ computedAt: string; day: SupervisorDay }>(SUPERVISOR_TTL, deps.now);
   const discovered = cache<Map<string, string>>(STATS_TTL, deps.now);
   const closing = cache<number[]>(STATS_TTL, deps.now);
   // title null: GitHub had no such issue or PR; remembered for STATS_TTL so each request does not ask again.
@@ -169,6 +175,32 @@ export function createStats(deps: StatsDeps) {
       return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: read.since, ...view, byIssue: { ...view.byIssue, rows }, permissions: read.permissions, delivery: read.delivery };
     },
 
+    // The supervisor's day: from the board machine's local midnight. The cache key holds the midnight, so a new day misses it.
+    async supervisorSummary(api: Api, input: { repo: string; refresh?: boolean }): Promise<SupervisorResult> {
+      const { repos } = await deps.settings();
+      if (!repos.includes(input.repo)) throw new Error(`${input.repo} is not one of the configured repositories.`);
+      const refresh = !!input.refresh;
+      let found: Found;
+      try {
+        found = await resolve(api, input.repo, refresh);
+      } catch (e) {
+        return { status: "error", message: `Couldn't list the Paseo workspaces: ${(e as Error).message}` };
+      }
+      if (!found) return { status: "no-checkout" };
+      const since = new Date(deps.now()).setHours(0, 0, 0, 0);
+      const sinceIso = new Date(since).toISOString();
+      try {
+        const day = await supervisorReads(`${found.path}\0${sinceIso}`, refresh, async () => {
+          const parsed = supervisorDaySchema.safeParse(JSON.parse(await deps.supervisor(found.path, sinceIso)));
+          if (!parsed.success) throw new Error("apm-flow supervisor summary printed a shape the board does not know. Update the board and apm-flow together.");
+          return { computedAt: new Date(deps.now()).toISOString(), day: parsed.data };
+        });
+        return { status: "ok", ...day };
+      } catch (e) {
+        return { status: "error", message: e instanceof SyntaxError ? "apm-flow supervisor summary printed no JSON." : (e as Error).message };
+      }
+    },
+
     // For Settings: where each board repository's statistics come from now.
     async checkouts(api: Api) {
       const { repos } = await deps.settings();
@@ -246,7 +278,7 @@ export async function locateCli(opts: { url?: unknown; pluginDir?: () => Promise
 // (`engine tick --paseo --json --snapshot-max-age`, `engine broker`, the panel commands, `engine merge-queue --json`, `engine serve --stdio`, `config --view --json`, `model --light`). package.json
 // declares the same number as `apm.engineHost` (test/stats.test.ts keeps the two equal). Bump both when that interface
 // changes, so a board never runs a global CLI that does not speak it.
-export const ENGINE_HOST_PROTOCOL = 4;
+export const ENGINE_HOST_PROTOCOL = 5;
 
 // The engine's CLI: the global apm-flow (`npm i -g`) when it speaks this board's protocol, else the bundled one. With the
 // global one, the engine, the CLI on PATH and the installed skills come from one install, so updating the CLI updates
@@ -295,22 +327,29 @@ export async function locateEngineCli(opts: { npmRoot?: () => Promise<string | n
 
 // Runs the bundled CLI with this process's runtime. Paseo's plugin process may be its Electron helper rather than Node;
 // ELECTRON_RUN_AS_NODE makes it act as Node (Node ignores it). If that runtime cannot start, `node` from PATH is tried.
-export async function runBundled(cwd: string, window: StatsWindow, given?: string | null): Promise<string> {
+export const runBundled = (cwd: string, window: StatsWindow, given?: string | null) =>
+  runCli(cwd, ["stats", "--json", "--since", window], "stats", statsTimeout(window), given, "Try a shorter window.");
+
+// `apm-flow supervisor summary --json --since <iso>`: the supervisor's day, read from the event log.
+export const runSupervisorSummary = (cwd: string, sinceIso: string, given?: string | null) =>
+  runCli(cwd, ["supervisor", "summary", "--json", "--since", sinceIso], "supervisor summary", 30_000, given, "");
+
+async function runCli(cwd: string, rest: string[], name: string, timeout: number, given: string | null | undefined, hint: string): Promise<string> {
   const cli = given ?? (await locateCli());
   if (!cli) throw new Error("Couldn't find the board's bundled apm-flow (bin/apm-flow.mjs): this module has no file URL, and `paseo plugin ls apm` did not name the plugin's directory.");
-  const timeout = statsTimeout(window);
-  const args = [cli, "stats", "--json", "--since", window];
+  const args = [cli, ...rest];
+  const tail = hint ? ` ${hint}` : "";
   const opts = { cwd, timeout, maxBuffer: MAX_BUFFER, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } };
   const attempt = (bin: string) => execFileP(bin, args, opts).then((r) => r.stdout);
   try {
     return await attempt(process.execPath).catch((e: { code?: string }) => (e.code === "ENOENT" || e.code === "EACCES" ? attempt("node") : Promise.reject(e)));
   } catch (e) {
     const err = e as { killed?: boolean; signal?: string; code?: string | number; stderr?: string; message: string };
-    if (err.killed || err.signal === "SIGTERM") throw new Error(`apm-flow stats timed out after ${timeout / 1000} s. Try a shorter window.`);
-    if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new Error("apm-flow stats printed more than 64 MiB. Try a shorter window.");
-    if (err.code === "ENOENT") throw new Error("Couldn't start Node to run apm-flow stats.");
+    if (err.killed || err.signal === "SIGTERM") throw new Error(`apm-flow ${name} timed out after ${timeout / 1000} s.${tail}`);
+    if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new Error(`apm-flow ${name} printed more than 64 MiB.${tail}`);
+    if (err.code === "ENOENT") throw new Error(`Couldn't start Node to run apm-flow ${name}.`);
     const text = (err.stderr || err.message).trim().split("\n").filter(Boolean).at(-1) ?? err.message;
-    throw new Error(text.replace(/^apm-flow( stats)?:\s*/, "apm-flow stats: "));
+    throw new Error(text.replace(/^apm-flow( (stats|supervisor))?:\s*/, `apm-flow ${name}: `));
   }
 }
 

@@ -30,6 +30,7 @@ import { Onboarding, SettingsView } from "./SettingsView";
 import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
 import { MERGE_QUEUE_KEY } from "./MergeQueuePanel";
+import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
 
 type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents" | "docs";
 // The tab order: a view enters from the side of the tab that was chosen (the settings page is not a tab, so it fades in).
@@ -196,6 +197,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   useEffect(() => {
     // The repositories come with the settings: until they are read, a repository named by the params cannot be matched, so the command waits.
     if (!configured) return;
+    // A board notice carries `notifications` (a nonce) and `repo`, no `issue`: until the notifications page lands, it shows the board of that repository (select).
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
     else guard(() => { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.(); });
     // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
@@ -277,7 +279,7 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
     // Stats asks the server for a fresh read too, past its 2-minute cache.
     if (p.view === "stats" && !p.settings) return refreshStats(qc);
     // For you also shows the Merge queue, read on its own (client/MergeQueuePanel.tsx).
-    if (!p.settings && p.view === "reviews") return Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: MERGE_QUEUE_KEY })]);
+    if (!p.settings && p.view === "reviews") return Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: MERGE_QUEUE_KEY }), refreshSupervisorDay(() => qc.invalidateQueries({ queryKey: SUPERVISOR_DAY_KEY }))]);
     return qc.invalidateQueries({ queryKey: key });
   });
   const one = p.repo || null;

@@ -126,13 +126,15 @@ Setup
   request check [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--upstream [--no-env]] [--json]
                                             validate an intake draft against the repository config (--upstream: the
                                             config of apm-flow's own repository); exits 1 on errors. Only Triage or
-                                            Backlog, priority and area labels pass
+                                            Backlog, priority and area labels pass. A draft with "items"
+                                            (key, title, body, type?, size?, dependsOn) is an epic draft
   request file [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--request-id <id>] [--since <ISO>] [--upstream [--no-env]] [--json]
                                             validate, create the intake issue once (a retry with the same
                                             --request-id finds it by its marker), read it back; exits 1 on any
                                             error or difference and prints the recovery actions. --upstream files on
                                             apm-flow's own repository (APM_FEEDBACK_REPO for forks) with the version
-                                            facts (not with --no-env); a readback difference is a note, exit 0
+                                            facts (not with --no-env); a readback difference is a note, exit 0. An epic
+                                            draft files the epic and each item, and reads each back
   request verify <n> [--file <path|->] [--type <t>] [--state <s>] [--priority <p>] [--parent <n>] [--milestone <m>] [--project <p>]... [--depends-on <n>]... [--json]
                                             read issue #<n> back from GitHub and report differences between requested
                                             and observed metadata; exits 1 on any difference
@@ -286,12 +288,15 @@ Work
   engine asks [--json]                      pending permission requests of every run and of the supervisor
   engine serve --stdio                      one read-only worker for the board's poll reads: JSON requests {id, op, args}
                                             on stdin, one JSON reply per line on stdout (ops: hello, panel-live,
-                                            merge-queue, runs, config-view)
+                                            merge-queue, runs, config-view, and one panel-<part> op for each part of
+                                            the live panel: status, inbox, runs, runtime, sidebar)
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
-  engine panel [--live]                   the board's status panel as JSON: health, supervisor, preflight, profile,
+  engine panel [--live [--part <name>]]   the board's status panel as JSON: health, supervisor, preflight, profile,
                                             runtime, what waits on the maintainer, runs, capacity, providers;
                                             --live: the live panel from the indexed runs plus the card facts, with
-                                            no run history read (history fields carry the live count, cursor null)
+                                            no run history read (history fields carry the live count, cursor null);
+                                            --part: only one part of the live panel (status, inbox, runs, runtime
+                                            or sidebar), as the board's subscriptions read it
   engine merge-queue [--json]               the Merge Queue from the local record alone (no GitHub,
                                             no run registry): the queue view that status and the panel carry; JSON
                                             null without a record
@@ -338,6 +343,8 @@ Work
   audit [--dry-run] [--fix]                tick tracker checklists, report label problems, sync Status (writes need --fix)
   report [--force] [--dry-run]              notify when what needs the maintainer changed, or the engine stalled
   notify log [--json]                       the notification log, newest first: time, channel, event, repository, issue or PR, text
+  notify emit <event> [--vars <json>] [--ref issue:<n>|pr:<n>] [--key <k>] [--json]
+                                            record one catalog notification, print its channel; the caller delivers a push
   report parse [--pr <n>|--issue <n>] [--role <role>] [--since <iso>] [--run <id>] [--json]
                                             validate an apm-report block (stdin, or the latest trusted apm:report
                                             comment) and print its routing line (a missing v or next is filled in;

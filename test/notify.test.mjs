@@ -6,7 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
-import { NOTIFY_WINDOW_MS, emitNotify, readNotifyLog, report } from "../workflow/lib/notify.mjs";
+import { NOTIFY_WINDOW_MS, emitNotify, readNotifyLog, report, routeNotify } from "../workflow/lib/notify.mjs";
+import { notifyEmit } from "../workflow/lib/notify-command.mjs";
 import { SCHEMA, validateValue } from "../shared/config-schema.mjs";
 import { NOTIFY_EVENTS } from "../shared/notify-events.mjs";
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
@@ -196,4 +197,43 @@ test("emitNotify: the command gets only the expanded title and message", (t) => 
   const { calls, send } = rules(t);
   send("permission.still-waiting", "m", { repo: "o/r", ref: { kind: "issue", number: 5 } });
   assert.deepEqual(calls, [["notify-test", "o/r: #5 implementer is still waiting", "#5 implementer has waited 5m for permission to run: m. It keeps waiting until you answer."]]);
+});
+
+test("routeNotify: records a push without running the command, even with no notify command", (t) => {
+  const dir = tmp(t, "apm-notify-route-");
+  const config = { ...base, notify: [] };
+  const T0 = Date.parse("2026-12-22T10:00:00Z");
+  const vars = { subject: "Fix it" };
+  const ref = { kind: "pr", number: 4 };
+  assert.deepEqual(routeNotify(config, "pr.ready", vars, { dir, now: T0, repo: "o/r", ref, key: "k1" }), { channel: "push", title: "Ready for approval", message: "PR #4 Fix it" });
+  assert.equal(routeNotify(config, "pr.ready", vars, { dir, now: T0 + 1, repo: "o/r", ref, key: "k1" }).channel, null, "the same key collapses");
+  assert.deepEqual(readNotifyLog(dir).map((e) => [e.event, e.channel, e.repo, e.ref]), [["pr.ready", "push", "o/r", ref]]);
+  assert.throws(() => routeNotify(config, "nope", {}, { dir }), /unknown notify event/);
+});
+
+test("routeNotify: a channel from the rules: off records nothing, inbox records, push records", (t) => {
+  const T0 = Date.parse("2026-12-22T10:00:00Z");
+  for (const [event, channel] of [["pr.ready", "off"], ["pr.merged", "inbox"], ["issue.blocked", "push"]]) {
+    const dir = tmp(t, "apm-notify-route-");
+    const config = { ...base, notifications: { ...base.notifications, events: { [event]: { channel } } } };
+    const ref = { kind: event === "issue.blocked" ? "issue" : "pr", number: 9 };
+    assert.equal(routeNotify(config, event, { subject: "T" }, { dir, now: T0, ref }).channel, channel, event);
+    assert.equal(readNotifyLog(dir).length, channel === "off" ? 0 : 1, event);
+  }
+});
+
+test("notify emit: prints the channel, records the entry, and never runs the notify command", (t) => {
+  const dir = tmp(t, "apm-notify-emit-");
+  const marker = path.join(dir, "ran");
+  const config = { ...base, notify: ["touch", marker] };
+  const fail = (m) => { throw new Error(m); };
+  const out = notifyEmit(config, "issue.blocked", { dir, repo: "o/r", vars: JSON.stringify({ subject: "T", needed: "Reply A" }), ref: "issue:5", key: "k", json: true, fail });
+  assert.deepEqual(JSON.parse(out), { channel: "push", title: "Blocked", message: "#5 Reply A" });
+  assert.equal(fs.existsSync(marker), false);
+  assert.equal(notifyEmit(config, "issue.blocked", { dir, repo: "o/r", vars: "{}", ref: "issue:5", key: "k", json: false, fail }), "collapsed");
+  assert.deepEqual(readNotifyLog(dir).map((e) => [e.event, e.ref]), [["issue.blocked", { kind: "issue", number: 5 }]]);
+  assert.throws(() => notifyEmit(config, "pr.ready", { dir, vars: "[1]", fail }), /JSON object/);
+  assert.throws(() => notifyEmit(config, "pr.ready", { dir, vars: "{}", ref: "x:1", fail }), /--ref/);
+  assert.throws(() => notifyEmit(config, "nope", { dir, vars: "{}", fail }), /unknown notify event/);
+  assert.throws(() => notifyEmit(config, undefined, { dir, fail }), /notify emit/);
 });
