@@ -184,7 +184,7 @@ Work
                                             writes nothing; with --json it prints { ok, agent, missing, state, actions, suggestions }
   supervisor mode [idle|copilot|autopilot] [--authorize | --bind-claim] [--json]  show (no mode given; an agent session may) or switch the supervisor's mode, in force at once (no restart, no tick wait).
                                             --bind-claim (autopilot only) binds the chat with the fresh "supervisor claim" as the
-                                            autopilot agent; refused with no fresh claim or from an agent session:
+                                            autopilot agent; refused with no fresh claim, for a claim of an engine-created agent, or from an agent session:
                                             idle: no agent, no event, no cost; copilot: it recommends, on the decision card,
                                             in the report language, and acts on nothing; autopilot: it acts unattended,
                                             approves qualified PRs, pauses itself when quota runs out
