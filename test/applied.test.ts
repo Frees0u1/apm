@@ -229,3 +229,23 @@ test("an issue and a PR with the same number do not share a record", () => {
   a.settlePrs(list(mkPr(2)), T + 10);
   assert.equal(st(a.overlayIssues(issues(mkIssue(1)), T + 20), 1), "Working");
 });
+
+test("an answer that covers one repository leaves the records of another repository in place (AC-3)", () => {
+  const a = createApplied();
+  const other = { repo: "o/other", number: 1 };
+  a.state(ref, null, "Ready", T);
+  a.state(other, null, "Ready", T);
+  // The list of o/r does not hold the other repository's first issue; that is not "gone".
+  a.settleIssues(issues(mkIssue(2)), T + 10, ["o/r"]);
+  const out = a.overlayIssues(issues(mkIssue(1, { repo: "o/other" })), T + 20);
+  assert.equal(st(out, 1), "Ready");
+  // The covered repository's record is settled: its first issue is gone from its answer.
+  assert.equal(st(a.overlayIssues(issues(mkIssue(1)), T + 20), 1), null);
+  // A PR list names the repositories it covers.
+  a.prAct(mkPr(1, { repo: "o/other" }), approve, T);
+  a.settlePrs({ ...list(mkPr(2)), repos: ["o/r"] }, T + 10);
+  assert.equal(col(a.overlayPrs(list(mkPr(1, { repo: "o/other" })), T + 20), 1), "merge");
+  // The repository name matches case-insensitively.
+  a.settleIssues(issues(), T + 30, ["O/OTHER"]);
+  assert.equal(st(a.overlayIssues(issues(mkIssue(1, { repo: "o/other" })), T + 40), 1), null);
+});

@@ -389,8 +389,8 @@ export default function contribute(server: PluginServerContext) {
     version: () => pluginVersion,
   }));
   server.handle(listRepos, async () =>({ repos: await board.listRepos() }));
-  server.handle(boardIssues, async () => {
-    const { items, errors, states, repoStates, blocked, blockedLabels, supervisors } = await board.listIssues();
+  server.handle(boardIssues, async ({ repo }) => {
+    const { items, errors, states, repoStates, blocked, blockedLabels, supervisors } = await board.listIssues(repo);
     return { issues: items, errors, states, repoStates, blocked, blockedLabels, supervisors };
   });
   server.handle(moveIssue, ({ repo, number, to, reason, needed }) => board.moveIssue(repo, number, to, { reason, needed }));
@@ -402,8 +402,8 @@ export default function contribute(server: PluginServerContext) {
     engines.nudge(repo, { refreshGithub: true });
     return res;
   });
-  server.handle(boardPrs, async ({ fresh }) => {
-    const { items, errors, supervisors, repos } = await board.listPrs(fresh);
+  server.handle(boardPrs, async ({ fresh, repo }) => {
+    const { items, errors, supervisors, repos } = await board.listPrs(fresh, repo);
     return { prs: items, repos, errors, supervisors };
   });
   server.handle(boardPrPreview, ({ repo }) => board.prPreview(repo));

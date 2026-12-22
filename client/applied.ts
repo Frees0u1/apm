@@ -91,11 +91,14 @@ export function createApplied() {
     // target column (the server list orders the columns, and a card at the head would jump to the top) until the server settles.
     return [...(rest.filter((x) => x) as T[]), ...moved.sort((a, b) => a.id - b.id).map((m) => m.out)];
   };
-  const settle = (on: "issue" | "pr", items: (Issue | Pr)[], now: number) => {
+  const settle = (on: "issue" | "pr", items: (Issue | Pr)[], now: number, covered?: string[]) => {
     const byKey = new Map(items.map((x) => [itemKey(x), x]));
+    const cover = covered && new Set(covered.map((r) => r.toLowerCase()));
     let any = false;
     for (const [k, s] of stacks) {
       if (s.on !== on) continue;
+      // An answer that does not cover the item's repository says nothing about it: "not in the answer" is not "gone".
+      if (cover && !cover.has(s.item.slice(0, s.item.lastIndexOf("#")).toLowerCase())) continue;
       const x = byKey.get(s.item);
       const live = x ? resolve(s.recs, read(s.field, x), now, (x as Pr).headSha) : [];
       if (live.length === s.recs.length) continue;
@@ -132,8 +135,9 @@ export function createApplied() {
     overlayPrs: <T extends { prs: Pr[] }>(list: T, now = Date.now()): T => (stacks.size ? { ...list, prs: overlay("pr", list.prs, now) } : list),
     // Forgets the writes the server data has caught up with, or that no longer apply (result shown, moved on, head moved,
     // item gone, expired): a later change on the server, such as a dismissed approval, then shows as it is.
-    settleIssues: (list: IssueList, now = Date.now()) => settle("issue", list.issues, now),
-    settlePrs: (list: { prs: Pr[] }, now = Date.now()) => settle("pr", list.prs, now),
+    // `covered`: the repositories the answer covers; the records of any other repository stay. Without it, every record counts.
+    settleIssues: (list: IssueList, now = Date.now(), covered?: string[]) => settle("issue", list.issues, now, covered),
+    settlePrs: (list: { prs: Pr[]; repos?: string[] }, now = Date.now(), covered = list.repos) => settle("pr", list.prs, now, covered),
   };
 }
 
