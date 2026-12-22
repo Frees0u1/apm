@@ -30,8 +30,17 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
       }
     }
     if (want && (paseoAgentId || isAgentSession(env))) return fail("an agent session cannot change supervisor mode; only the maintainer can");
+    const bindClaim = flag("--bind-claim");
+    if (bindClaim && want !== "autopilot") return fail("--bind-claim works only with the mode autopilot");
+    if (bindClaim && flag("--authorize")) return fail("--bind-claim and --authorize exclude each other");
+    let bound = null;
     try {
-      if (want) supervisorMode.setMode(dir, want, { by: option("--by", process.env.USER || null), authorize: flag("--authorize") });
+      const by = option("--by", process.env.USER || null);
+      if (bindClaim) {
+        const r = supervisorMode.bindClaimedAgent(dir, { by });
+        if (!r.ok) return fail(r.error);
+        bound = r;
+      } else if (want) supervisorMode.setMode(dir, want, { by, authorize: flag("--authorize") });
     } catch (e) {
       return fail(e.message);
     }
@@ -39,6 +48,7 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     const record = supervisorMode.readMode(dir);
     const mode = supervisorMode.supervisorModeOf(config, dir);
     if (flag("--json")) return print(JSON.stringify({ mode, source: record ? "runtime" : "config", ...(record ? { by: record.by, at: record.at, authorizedAgentId: record.authorizedAgentId ?? null } : {}) }));
+    if (bound) return print(`supervisor mode: ${mode}; bound to the claiming chat ${bound.agentId}${bound.unchanged ? " (already bound)" : ""}`);
     return print(want ? `supervisor mode: ${mode}; in force now` : `supervisor mode: ${mode} (${record ? `set by ${record.by ?? "unknown"} at ${record.at}` : "from the configuration"})`);
   }
   if (sub === "approve") {

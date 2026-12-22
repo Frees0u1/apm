@@ -11,6 +11,7 @@ import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
 import { stateOf } from "./engine/state/index.mjs";
 import { readJson, writeJson } from "./state.mjs";
+import { activeSession, isEngineAgent } from "./supervisor-session.mjs";
 
 export const SUPERVISOR_MODES = ["idle", "copilot", "autopilot"];
 export const DEFAULT_SUPERVISOR_MODE = "copilot";
@@ -44,6 +45,7 @@ export function setMode(dir, mode, { by = null, now = Date.now(), authorize = fa
     authorizedAgentId: null,
     authorizePending: mode === "autopilot" && Boolean(authorize),
     reauthNotified: false,
+    boundClaim: false,
   };
   writeJson(path.join(dir, MODE_FILE), record);
   try {
@@ -59,7 +61,7 @@ export function bindAuthorizedAgent(dir, agentId, { now = Date.now() } = {}) {
   const cur = readMode(dir);
   // Only the maintainer's pending click authorizes: a click withdrawn while the agent was created leaves no rights.
   if (!cur || cur.mode !== "autopilot" || !cur.authorizePending || !agentId) return null;
-  const next = { ...cur, authorizedAgentId: agentId, authorizePending: false, reauthNotified: false, authorizedAt: new Date(now).toISOString() };
+  const next = { ...cur, authorizedAgentId: agentId, authorizePending: false, reauthNotified: false, boundClaim: false, authorizedAt: new Date(now).toISOString() };
   writeJson(path.join(dir, MODE_FILE), next);
   try {
     stateOf(dir).events.append({ kind: "supervisor.authorized", agentId, by: cur.by ?? null }, now);
@@ -75,7 +77,7 @@ export function bindAuthorizedAgent(dir, agentId, { now = Date.now() } = {}) {
 export function transferAuthorizedAgent(dir, fromId, toId, { now = Date.now(), reason = "rotation" } = {}) {
   const cur = readMode(dir);
   if (!cur || cur.mode !== "autopilot" || cur.authorizePending || !fromId || !toId || cur.authorizedAgentId !== fromId) return null;
-  const next = { ...cur, authorizedAgentId: toId, reauthNotified: false, authorizedAt: new Date(now).toISOString() };
+  const next = { ...cur, authorizedAgentId: toId, reauthNotified: false, boundClaim: false, authorizedAt: new Date(now).toISOString() };
   writeJson(path.join(dir, MODE_FILE), next);
   try {
     stateOf(dir).events.append({ kind: "supervisor.authorized", agentId: toId, by: cur.by ?? null, reason, from: fromId }, now);
@@ -83,6 +85,31 @@ export function transferAuthorizedAgent(dir, fromId, toId, { now = Date.now(), r
     ignore("transferAuthorizedAgent outside an initialized engine state directory: no event appended", e);
   }
   return next;
+}
+
+// The maintainer binds the chat that holds the fresh claim (`apm-flow supervisor claim`) to autopilot. The agent id comes
+// from the claim itself (paseoAgentId), never from the caller. One write replaces any old binding and marks it
+// `boundClaim`, so the engine never adopts, rotates or archives the maintainer's chat. Returns { ok, record } or { ok: false, error }.
+export function bindClaimedAgent(dir, { by = null, now = Date.now() } = {}) {
+  const claim = activeSession(dir, now);
+  const agentId = claim?.paseoAgentId ?? null;
+  if (!claim) return { ok: false, error: "no supervisor claim is fresh; run apm-flow supervisor claim in the chat first" };
+  if (!agentId) return { ok: false, error: "the supervisor claim has no Paseo agent id; claim again from the chat" };
+  if (isEngineAgent(claim, agentId)) return { ok: false, error: "the claim belongs to a supervisor agent the engine created; claim from your own chat" };
+  fs.mkdirSync(dir, { recursive: true });
+  const cur = readMode(dir);
+  if (cur?.mode === "autopilot" && cur.authorizedAgentId === agentId) return { ok: true, unchanged: true, agentId, record: cur };
+  const at = new Date(now).toISOString();
+  const record = { ...(cur ?? {}), mode: "autopilot", by, at, authorizedAgentId: agentId, authorizePending: false, reauthNotified: false, authorizedAt: at, boundClaim: true };
+  writeJson(path.join(dir, MODE_FILE), record);
+  try {
+    const events = stateOf(dir).events;
+    if (cur?.mode !== "autopilot") events.append({ kind: "supervisor.mode", mode: "autopilot", from: cur?.mode ?? null, by }, now);
+    events.append({ kind: "supervisor.authorized", agentId, by, reason: "claim", from: cur?.authorizedAgentId ?? null }, now);
+  } catch (e) {
+    ignore("bindClaimedAgent outside an initialized engine state directory: no event appended", e);
+  }
+  return { ok: true, agentId, record };
 }
 
 // Clears the Autopilot binding and records that the maintainer was told. The engine calls it when autopilot has no bound

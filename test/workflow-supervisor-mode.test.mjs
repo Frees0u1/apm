@@ -9,14 +9,15 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { briefSupervisor, supervisorBrief } from "../workflow/lib/engine/supervisor-agent.mjs";
-import { panelState } from "../workflow/lib/engine/panel.mjs";
+import { livePanelState, panelState } from "../workflow/lib/engine/panel.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { engineHeader } from "../shared/panel.ts";
-import { editSession, readSession } from "../workflow/lib/supervisor-session.mjs";
-import { setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
+import { claimSession, editSession, readSession } from "../workflow/lib/supervisor-session.mjs";
+import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
+import { bindAuthorizedAgent, readMode, setMode, supervisorModeOf } from "../workflow/lib/supervisor-mode.mjs";
 import { needsUser, summarize } from "../workflow/lib/status.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -175,4 +176,100 @@ test("recommend: unauthorized maintainer-only stall answer reopens and keeps one
   decisions.decide(dir, d.id, "retry", { by: "alice", maintainers: ["alice"], now: T0 + 400 });
   const jobs = applyDecision(engine, decisions.readDecision(dir, d.id), { authorized: true, now: T0 + 500 });
   assert.equal(jobs.length, 1);
+});
+
+// ---- Bind this chat: `supervisor mode autopilot --bind-claim` ----
+const bindDir = (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-bind-claim-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+function runMode(dir, rest, { paseoAgentId = null, env = {} } = {}) {
+  const out = { failed: null, printed: [] };
+  runSupervisorCli({
+    sub: "mode", rest, root: dir, dir, paseoAgentId, env,
+    flag: (f) => rest.includes(f), option: (_k, d) => d, fail: (m) => { out.failed = m; },
+    ctx: () => ({ config: base }), print: (s) => out.printed.push(s), errPrint: () => {},
+  });
+  return out;
+}
+
+test("bind-claim: a fresh claim binds its agent in one write, replaces the old binding and records the reason (#1537 AC-1)", (t) => {
+  const dir = bindDir(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  bindAuthorizedAgent(dir, "engine-agent", { now: T0 });
+  assert.equal(readMode(dir).authorizedAgentId, "engine-agent");
+  claimSession(dir, { now: Date.now(), paseoAgentId: "maintainer-chat" });
+  const out = runMode(dir, ["autopilot", "--bind-claim"]);
+  assert.equal(out.failed, null);
+  const rec = readMode(dir);
+  assert.deepEqual([rec.mode, rec.authorizedAgentId, rec.authorizePending, rec.boundClaim], ["autopilot", "maintainer-chat", false, true]);
+  assert.match(out.printed[0], /bound to the claiming chat maintainer-chat/);
+  const ev = filesState(dir).events.read({ kind: "supervisor.authorized" }).at(-1);
+  assert.deepEqual([ev.agentId, ev.reason, ev.from], ["maintainer-chat", "claim", "engine-agent"]);
+  // Binding again is a no-op.
+  assert.match(runMode(dir, ["autopilot", "--bind-claim"]).printed[0], /already bound/);
+  // Any other bind path makes the agent engine-owned again.
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  assert.equal(readMode(dir).boundClaim, false);
+});
+
+test("bind-claim: refused without a fresh claim with an agent id, and the mode file stays as it was (#1537 AC-2)", (t) => {
+  const dir = bindDir(t);
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  const before = fs.readFileSync(path.join(dir, "supervisor-mode.json"), "utf8");
+  assert.match(runMode(dir, ["autopilot", "--bind-claim"]).failed, /no supervisor claim is fresh/);
+  claimSession(dir, { now: Date.now() - 2 * 3600_000, paseoAgentId: "old-chat" });
+  assert.match(runMode(dir, ["autopilot", "--bind-claim"]).failed, /no supervisor claim is fresh/, "a stale claim");
+  claimSession(dir, { now: Date.now(), force: true });
+  assert.match(runMode(dir, ["autopilot", "--bind-claim"]).failed, /no Paseo agent id/);
+  assert.equal(fs.readFileSync(path.join(dir, "supervisor-mode.json"), "utf8"), before);
+});
+
+test("bind-claim: refused from an agent session (#1537 AC-3)", (t) => {
+  const dir = bindDir(t);
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  claimSession(dir, { now: Date.now(), paseoAgentId: "maintainer-chat" });
+  const before = fs.readFileSync(path.join(dir, "supervisor-mode.json"), "utf8");
+  assert.match(runMode(dir, ["autopilot", "--bind-claim"], { paseoAgentId: "maintainer-chat" }).failed, /agent session cannot change supervisor mode/);
+  assert.match(runMode(dir, ["autopilot", "--bind-claim"], { env: { APM_IDENTITY: "app" } }).failed, /agent session cannot change supervisor mode/);
+  assert.equal(fs.readFileSync(path.join(dir, "supervisor-mode.json"), "utf8"), before);
+});
+
+test("bind-claim: needs the mode autopilot and excludes --authorize (#1537 AC-4)", (t) => {
+  const dir = bindDir(t);
+  claimSession(dir, { now: Date.now(), paseoAgentId: "maintainer-chat" });
+  assert.match(runMode(dir, ["copilot", "--bind-claim"]).failed, /only with the mode autopilot/);
+  assert.match(runMode(dir, ["--bind-claim"]).failed, /only with the mode autopilot/);
+  assert.match(runMode(dir, ["autopilot", "--bind-claim", "--authorize"]).failed, /exclude each other/);
+  assert.equal(readMode(dir), null);
+});
+
+test("bind-claim: both panel builders show claim { agentId, bound } (#1537 AC-5)", (t) => {
+  const dir = bindDir(t);
+  const config = { ...base, root: dir };
+  setMode(dir, "autopilot", { by: "alice", now: T0 });
+  assert.equal(panelState({ config, dir, now: Date.now() }).supervisor?.claim, undefined, "no claim, no field");
+  claimSession(dir, { now: Date.now(), paseoAgentId: "maintainer-chat" });
+  for (const build of [panelState, livePanelState]) {
+    assert.deepEqual(build({ config, dir, now: Date.now() }).supervisor.claim, { agentId: "maintainer-chat", bound: false });
+  }
+  runMode(dir, ["autopilot", "--bind-claim"]);
+  for (const build of [panelState, livePanelState]) {
+    assert.deepEqual(build({ config, dir, now: Date.now() }).supervisor.claim, { agentId: "maintainer-chat", bound: true });
+  }
+});
+
+test("bind-claim: a claim held by an engine-created agent is refused and not offered on the panel", (t) => {
+  const dir = bindDir(t);
+  const config = { ...base, root: dir };
+  setMode(dir, "autopilot", { by: "alice", now: T0 });
+  for (const key of ["agent", "previousAgent"]) {
+    claimSession(dir, { now: Date.now(), paseoAgentId: `engine-${key}`, force: true });
+    editSession(dir, (cur) => ({ ...cur, [key]: { agentId: `engine-${key}`, provider: "claude" } }));
+    const before = fs.readFileSync(path.join(dir, "supervisor-mode.json"), "utf8");
+    assert.match(runMode(dir, ["autopilot", "--bind-claim"]).failed, /the engine created/);
+    assert.equal(fs.readFileSync(path.join(dir, "supervisor-mode.json"), "utf8"), before);
+    for (const build of [panelState, livePanelState]) assert.equal(build({ config, dir, now: Date.now() }).supervisor.claim, undefined);
+  }
 });
