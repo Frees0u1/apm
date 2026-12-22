@@ -138,7 +138,7 @@ The current window starts at `--since` (default `30d`) and ends at the current t
 - `afterCutoff`: records at or after the cutoff.
 - `nulled`: fields set to `null` because their value failed the pattern for the field.
 
-**Projection.** The reader keeps an allowlist of fields. A run keeps `run, role, phase, attempt, state, ref{issue,pr}, profile, provider, model, times{admitted,started,ended,reported,updated}, result{status, findings}`. `result.findings` is a count. A merged event keeps `pr, issue, sha, base, at` and the safe relative `files` (at most 200). It adds `origin`, `domain` and `size` with the value `"unknown"`. The reader drops `note`, `result.summary`, `needs`, the text of findings, `title`, `config`, `startedBy` and each absolute path, `~` path or `..` path.
+**Projection.** The reader keeps an allowlist of fields. A run keeps `run, role, phase, attempt, state, ref{issue,pr}, profile, provider, model, times{admitted,started,ended,reported,updated}, result{status, findings, head}`. `result.findings` is a count. `result.head` is the PR head that the report names. It must match the SHA pattern. Any other value becomes `null` and counts in `nulled`. `result.head` is a new field in the same major version, so `v` stays `1`. A merged event keeps `pr, issue, sha, base, at` and the safe relative `files` (at most 200). It adds `origin`, `domain` and `size` with the value `"unknown"`. The reader drops `note`, `result.summary`, `needs`, the text of findings, `title`, `config`, `startedBy` and each absolute path, `~` path or `..` path.
 
 ## Run budget
 
@@ -315,6 +315,48 @@ An `eva.revert` record never confirms a regression. `revertOnly` counts the matu
 **Baseline.** `writeBaseline(storeDir, result, { replace })` stores a result as `quality-baseline.json` in the Eva store, `.apm/eva/`, in one atomic write. It refuses to overwrite a baseline unless the caller passes `replace: true`. A run never replaces the baseline by itself. `readBaseline` returns `null` when there is none and throws for a file that is not a quality result. `compareToBaseline(current, baseline)` compares only results with a window of the same length and the same `maturityDays`. Otherwise it returns `{ comparable: false, reason }`. A comparable result holds the change in each rate, current minus baseline, in total and for each group value. A change is `null` when either rate is `null`.
 
 **Collector.** `qualityCollector({ snapshot, evidenceFile, labels, maturityDays })` returns a collector for [Run budget](#run-budget). It reads the file through `ctx.read` and counts each record with `ctx.take`. A refused read or record makes the status `partial`. The measure then treats the evidence as missing, and the run writes no report that looks complete. The collector writes no file.
+
+## Review outcome samples
+
+[`scripts/eva/review-outcomes.mjs`](../../scripts/eva/review-outcomes.mjs) is an Eva detector. It turns the reviewer and verifier runs of a [delivery snapshot](#delivery-snapshot) into delivery samples. It is offline. It reads only the projected snapshot. The snapshot holds no finding text, summary, comment, transcript or path. The detector reads no file, makes no network call and imports no engine code. It publishes nothing and does not change dispatch or supervisor authority.
+
+**Input.** A snapshot of kind `eva.snapshot` and major version `1`. The detector refuses any other snapshot, a bad `repository` and an invalid window. It uses only runs with the role `reviewer` or `verifier`. `counts.runs` is the number of those runs. A run that is not an object is ignored.
+
+**Classes.** The class comes from `role`, `state`, `result.status` and `result.findings`. The states `reported`, `published` and `recorded` mean that the engine collected a report.
+
+| Role | State | Status | Findings | Class |
+|---|---|---|---|---|
+| reviewer | reported | `reviewed` | more than 0 | `review-findings` |
+| reviewer | reported | `reviewed` | 0 | `review-clean` |
+| reviewer | reported | `failed` | any | `review-failed` |
+| verifier | reported | `pass` | any | `verify-pass` |
+| verifier | reported | `fail` | any | `verify-fail` |
+| verifier | reported | `needs-user` | any | `verify-needs-user` |
+| verifier | reported | `failed` | any | `verify-failed` |
+| either | `no_report` or `lost` | any | any | `report-missing` |
+
+A run in any other state has no report yet or has none to read: it is counted in `excluded` and gives no sample. A run in a reported state with an unknown or missing status is counted in `unclassifiable`. A `reviewed` run with a `findings` count that is not a whole number of 0 or more is also `unclassifiable`. A run with no valid `run` ID, no issue and no PR, or no time is `unclassifiable`. A run ID is valid only when `run:<run>` fits the 64-character ID rule, so a run ID of 61 characters or more is `unclassifiable`. Clean outcomes also give samples, so later metrics have a denominator.
+
+**Revision.** The revision of a sample is `result.head`. A `report-missing` run usually has no head. When it has one (the engine collected a report, sent it back to the agent and then lost the run), the run keeps its own head. Otherwise it takes the head of the newest earlier run on the same PR in the snapshot, from any role. A run with no usable head is counted in `noRevision` and gives no sample.
+
+**Sample fields.** Each sample passes `validateSample` with:
+
+- `source` and `detector.id`: `"review-outcomes"`. `domain` and `size`: `"unknown"`.
+- `class`: the class above.
+- `target`: `{ path: "issues/<issue>", symbol: "<role>" }`. When the run has no issue, the path is `prs/<pr>`. The path is a synthetic key for this source. It is not a file.
+- `evidence`: `run:<run>`, `issue-<n>`, `pr-<n>` and `attempt-<n>`, and `findings-<n>` for a reviewer run that reported a count.
+- `observation`: `{ at, revision }`. `at` is `times.reported`, else `times.ended`, else `times.updated`.
+- `input`: `{ kind: "eva.snapshot", v: 1 }`.
+
+**Dedupe.** The detector keeps one sample for each `(issue or PR, role, class, revision)`. It keeps the earliest `observation.at`. It counts each repeat in `duplicates`. A later failure on a different revision has a different key, so the detector keeps it. The `id` of a sample holds no time and no revision. The history store removes a re-read of the same sample with its own key `(id, at, revision)`.
+
+**Window.** The detector checks the window after the dedupe. It keeps a sample only when `since <= observation.at < until`. It counts the others in `outsideWindow`. So the repeat of an outcome in the next window does not count the outcome again.
+
+**Counts.** `counts` holds only numbers: `runs`, `samples`, `byClass` (one number for each class), `excluded`, `unclassifiable`, `noRevision`, `duplicates` and `outsideWindow`. The detector sorts the samples by `(id, revision)`, so the same input gives the same output.
+
+**Collector.** `reviewOutcomesCollector({ snapshot, repository })` returns a collector for [Run budget](#run-budget). It counts each sample with `ctx.take` and checks `ctx.signal` before each sample. A `maxRecords` limit makes the status `partial`. The result is `{ samples, counts }`.
+
+**Store.** `commitReviewOutcomes(history, samples)` calls `checkpoint("review-outcomes", expect)` and then `commit("review-outcomes", samples, checkpoint)` on a [sample history](#sample-history) store. The input is a snapshot and not a file, so the checkpoint has no `files`. A second commit of the same samples appends nothing.
 
 ## Quality metrics
 

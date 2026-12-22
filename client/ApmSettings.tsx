@@ -4,18 +4,32 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
+import { Platform, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import {
   canStepDown, capacityRows, changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, profileDiff, profileExport,
   profileNew, profileSave, profileUse, runtimeRelease, runtimeWhat, showValue, sourceBadge, stepMin, stepText, stepValue, untilText, valueAt,
   type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
 import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, Press, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
+import { createConfirm, createFlight, focusRowControl, profileChoice, type Confirm, type Flight } from "./apm-config-actions";
+import { cssEscaper, type FocusDoc } from "./focus-opener";
 import { optical, radius, space, type } from "./tokens";
 import { useRequests } from "./Requests";
 import { nowMs, useNow } from "./useNow";
 
 type Edits = Record<string, unknown>;
+// One write at a time per action id (apm-config-actions.ts); the component re-renders when a write starts and ends, and not after it unmounts.
+function useFlight() {
+  const [, bump] = useState(0);
+  const mounted = useRef(true);
+  const [f] = useState<Flight>(createFlight);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  return {
+    busy: (id: string) => f.busy(id),
+    run: (id: string, write: () => Promise<unknown>) => f.run(id, write, () => { if (mounted.current) bump((n) => n + 1); }),
+  };
+}
+const focusDoc = () => (Platform.OS === "web" ? (globalThis as { document?: FocusDoc }).document : undefined);
 // The group of repository facts: read-only here, shown in About.
 export const REPOSITORY_GROUP = "From the repository";
 const KEY = (repo: string) => ["apm", "config", repo];
@@ -71,7 +85,7 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
             didFocus.current = true;
             scroller.current.scrollTo({ y: e.nativeEvent.layout.y + space[2], animated: false });
           } : undefined}>
-            <Profiles view={v} toast={toast} onChanged={refresh} />
+            <Profiles view={v} toast={toast} onChanged={refresh} edits={dirtyCount} onDiscard={clear} />
           </View>
           <OverridesStrip repo={repo} view={v} toast={toast} onChanged={refresh} />
           {groups.map((g) => {
@@ -107,9 +121,9 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
         </View>
       </View>
       <SaveDialog open={review} repo={repo} view={v} edits={edits} toast={toast} onClose={() => setReview(false)} onSaved={() => { clear(); void refresh(); }} />
-      <RowMenu row={menu?.row ?? null} anchor={menu?.anchor ?? null} repo={repo} view={v} toast={toast} onClose={() => setMenu(null)} onChanged={refresh}
+      <RowMenu row={menu?.row ?? null} anchor={menu?.anchor ?? null} repo={repo} view={v} toast={toast} onClose={() => setMenu(null)} onResetDone={(k) => setMenu((m) => (m?.row.key === k ? null : m))} onChanged={refresh}
         onOverride={(r) => { setMenu(null); setOverriding({ row: r }); }} onExplain={(k) => { setMenu(null); setExplaining(k); }}
-        onEdit={() => setMenu(null)} />
+        onEdit={(k) => { setMenu(null); setTimeout(() => focusRowControl(k, focusDoc(), cssEscaper(globalThis)), 0); }} />
       <OverrideDialog row={overriding?.row ?? null} initial={overriding?.initial} repo={repo} toast={toast} onClose={() => setOverriding(null)} onDone={() => { setOverriding(null); void refresh(); }} />
       <ExplainSheet repo={repo} k={explaining} onClose={() => setExplaining(null)} />
     </View>
@@ -117,14 +131,14 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
 }
 
 // Asked before unsaved profile edits are dropped by leaving the page.
-export function DiscardEditsDialog({ leaving, onKeep, onDiscard }: { leaving: { n: number } | null; onKeep(): void; onDiscard(): void }) {
+export function DiscardEditsDialog({ leaving, onKeep, onDiscard, action = "Discard the changes and leave" }: { leaving: { n: number } | null; onKeep(): void; onDiscard(): void; action?: string }) {
   const { c } = useUi();
   return (
     <Sheet title={`Discard ${leaving?.n ?? 0} change${leaving?.n === 1 ? "" : "s"}?`} open={!!leaving} onOpenChange={(o) => { if (!o) onKeep(); }} contentContainerStyle={{ gap: space[3] }}>
       <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>The profile edits on this page are not saved.</Text>
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
         <Btn kind="secondary" label="Keep editing" a11y="Keep editing" onPress={onKeep} />
-        <Btn kind="danger" label="Discard" a11y="Discard the changes and leave" onPress={onDiscard} />
+        <Btn kind="danger" label="Discard" a11y={action ?? "Discard the changes and leave"} onPress={onDiscard} />
       </View>
     </Sheet>
   );
@@ -145,7 +159,7 @@ export function SourceBadge({ source }: { source: Source | "grant" }) {
 
 /* ---------- Profile (9.4.2) ---------- */
 
-function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastApi; onChanged(): void }) {
+function Profiles({ view, toast, onChanged, edits, onDiscard }: { view: ConfigView; toast: ToastApi; onChanged(): void; edits: number; onDiscard(): void }) {
   const { c } = useUi();
   const switchProfile = useRpc(profileUse);
   const diff = useRpc(profileDiff);
@@ -158,6 +172,8 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [drain, setDrain] = useState(false);
+  // The profile chosen while edits were unsaved, held until the discard dialog is answered.
+  const [holding, setHolding] = useState<string | null>(null);
   const locals = view.profiles.filter((p) => p.kind === "local");
   const templates = view.profiles.filter((p) => p.kind === "template");
   const ask = (name: string) => {
@@ -205,7 +221,7 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
         </SettingRow>
       </SettingGroup>
       <Sheet title="Profile" open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
-        {locals.map((p) => <PickRow key={p.name} label={p.name} current={p.active} onPress={() => { setPicking(false); ask(p.name); }} />)}
+        {locals.map((p) => <PickRow key={p.name} label={p.name} current={p.active} onPress={() => { setPicking(false); if (profileChoice(edits) === "ask") setHolding(p.name); else ask(p.name); }} />)}
         {templates.map((p) => <PickRow key={p.name} label={`Create from template ${p.name.replace(/^repo:/, "")}`} current={false} onPress={() => { setPicking(false); setCreating(p.name); }} />)}
         <PickRow label="Suggest the active profile as a template" current={false} disabled={!view.profile} onPress={() => { setPicking(false); void suggest(); }} />
       </Sheet>
@@ -221,6 +237,8 @@ function Profiles({ view, toast, onChanged }: { view: ConfigView; toast: ToastAp
           <Btn kind="accent" label={`Switch to ${switching ?? ""}`} a11y={`Switch to ${switching}`} disabled={busy} onPress={() => void doSwitch()} />
         </View>
       </Sheet>
+      <DiscardEditsDialog leaving={holding ? { n: edits } : null} action="Discard the changes and switch" onKeep={() => setHolding(null)}
+        onDiscard={() => { const name = holding; setHolding(null); onDiscard(); if (name) ask(name); }} />
       <NewProfile open={creating !== false} from={creating || null} view={view} toast={toast} onClose={() => setCreating(false)} onDone={() => { setCreating(false); onChanged(); }} />
       <DiffSheet open={diffing} view={view} onClose={() => setDiffing(false)} />
     </>
@@ -319,6 +337,7 @@ function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: 
   const { c } = useUi();
   const release = useRpc(runtimeRelease);
   const now = useNow();
+  const flight = useFlight();
   const entries: RuntimeEntry[] = Object.entries(view.sources)
     .filter(([, s]) => s.layer === "runtime" && s.id)
     .map(([key, s]) => ({ id: s.id!, kind: "override" as const, at: "", by: s.by ?? "", reason: s.reason, until: s.until, key, value: valueAt(view.config, key) }));
@@ -327,7 +346,8 @@ function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: 
     <SettingGroup title="Overrides">
       {entries.map((e) => (
         <SettingRow key={e.id} label={e.key ?? ""} mono wrapLabel
-          trailing={<Btn kind="quiet" label="Remove" a11y={`Remove the override of ${e.key}`} onPress={() => void release({ repo, id: e.id }).then(() => { toast.show("Override removed", { variant: "success" }); onChanged(); }, (err) => toast.error(msg(err)))} />}>
+          trailing={<Btn kind="quiet" label="Remove" a11y={`Remove the override of ${e.key}`} state={flight.busy(`rm:${e.id}`) ? "busy" : undefined} disabled={flight.busy(`rm:${e.id}`)}
+            onPress={() => void flight.run(`rm:${e.id}`, () => release({ repo, id: e.id })).then((ran) => { if (ran) { toast.show("Override removed", { variant: "success" }); onChanged(); } }, (err) => toast.error(msg(err)))} />}>
           <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{[runtimeWhat(e), untilText(e.until, now), `by ${e.by}`, e.reason].filter(Boolean).join(" · ")}</Text>
         </SettingRow>
       ))}
@@ -409,18 +429,23 @@ function CapacityRow({ row, edit, onEdit, onMenu, onOverride }: { row: ConfigRow
 }
 
 // The row menu: Change in profile, Override for a while, Reset to base, Explain. Wide opens from the ⋯ trigger; compact is a bottom sheet.
-function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; view: ConfigView; toast: ToastApi; onClose(): void; onChanged(): void; onOverride(r: ConfigRow): void; onExplain(k: string): void; onEdit(): void }) {
+function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; view: ConfigView; toast: ToastApi; onClose(): void; onResetDone(key: string): void; onChanged(): void; onOverride(r: ConfigRow): void; onExplain(k: string): void; onEdit(k: string): void }) {
   const { c, compact } = useUi();
   const save = useRpc(profileSave);
   const release = useRpc(runtimeRelease);
+  const flight = useFlight();
   const r = p.row;
+  const resetId = r ? `reset:${r.key}` : "";
   const reset = async () => {
     if (!r) return;
     try {
-      if (r.source.layer === "runtime" && r.source.id) await release({ repo: p.repo, id: r.source.id });
-      else if (r.source.layer === "profile" && p.view.profile) await save({ repo: p.repo, name: p.view.profile, changes: { [r.key]: null } });
+      const ran = await flight.run(resetId, async () => {
+        if (r.source.layer === "runtime" && r.source.id) await release({ repo: p.repo, id: r.source.id });
+        else if (r.source.layer === "profile" && p.view.profile) await save({ repo: p.repo, name: p.view.profile, changes: { [r.key]: null } });
+      });
+      if (!ran) return;
       p.toast.show(`${r.key} reset`, { variant: "success" });
-      p.onClose();
+      p.onResetDone(r.key);
       p.onChanged();
     } catch (e) {
       p.toast.error(msg(e));
@@ -431,9 +456,9 @@ function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; v
     <>
       {r.editable ? (
         <>
-          <PickRow label={`Change in profile${p.view.profile ? ` ${p.view.profile}` : ""}`} current={false} disabled={!p.view.profile} onPress={p.onEdit} />
+          <PickRow label={`Change in profile${p.view.profile ? ` ${p.view.profile}` : ""}`} current={false} disabled={!p.view.profile} onPress={() => p.onEdit(r.key)} />
           <PickRow label="Override for a while…" current={false} onPress={() => p.onOverride(r)} />
-          <PickRow label={r.source.layer === "runtime" ? "Remove the override" : "Reset to base"} current={false} disabled={!resettable} onPress={() => void reset()} />
+          <PickRow label={r.source.layer === "runtime" ? "Remove the override" : "Reset to base"} current={false} disabled={!resettable || flight.busy(resetId)} onPress={() => void reset()} />
         </>
       ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted, padding: space[2] }}>A repository fact: change it in .github/apm.example.yml by PR.</Text>}
       <PickRow label="Explain" current={false} onPress={() => p.onExplain(r.key)} />
@@ -473,17 +498,20 @@ function ExplainSheet({ repo, k, onClose }: { repo: string; k: string | null; on
 function Grants({ repo, view, toast, onChanged }: { repo: string; view: ConfigView; toast: ToastApi; onChanged(): void }) {
   const { c } = useUi();
   const revoke = useRpc(grantRevoke);
+  const flight = useFlight();
   const [sure, setSure] = useState<string | null>(null);
+  const [confirm] = useState<Confirm>(() => createConfirm({ set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }, setSure));
+  useEffect(() => () => confirm.dispose(), [confirm]);
   if (!view.grants.length) return <SettingRow label="Grants"><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>None</Text></SettingRow>;
   return (
     <>
       {view.grants.map((g) => (
         <SettingRow key={g.id} label={`${g.role} may run`} wrapLabel badge={<SourceBadge source="grant" />}
           trailing={<Btn kind={sure === g.id ? "secondary" : "quiet"} label={sure === g.id ? "Confirm revoke" : "Revoke"} a11y={`Revoke ${g.role}: ${g.pattern}`}
+            state={flight.busy(`revoke:${g.id}`) ? "busy" : undefined} disabled={flight.busy(`revoke:${g.id}`)}
             onPress={() => {
-              if (sure !== g.id) return setSure(g.id);
-              setSure(null);
-              void revoke({ repo, id: g.id }).then(() => { toast.show("Grant revoked", { variant: "success" }); onChanged(); }, (e) => toast.error(msg(e)));
+              if (confirm.press(g.id) !== "confirm") return;
+              void flight.run(`revoke:${g.id}`, () => revoke({ repo, id: g.id })).then((ran) => { if (ran) { toast.show("Grant revoked", { variant: "success" }); onChanged(); } }, (e) => toast.error(msg(e)));
             }} />}
           note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{[`by ${g.by}`, g.at.slice(0, 10), g.reason].filter(Boolean).join(" · ")}</Text>}>
           <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{g.pattern}</Text>

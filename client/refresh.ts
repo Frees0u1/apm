@@ -15,7 +15,17 @@ export const LIST_GC_MS = 30 * 60_000;
 // A PR summary (keyed by head) is reused this long when its sheet reopens; a webhook with PR scope invalidates it.
 export const SUMMARY_STALE_MS = 60_000;
 
-export type UserRefresh = { readonly active: boolean; start(): void };
+// What a pull refreshes on a phone. The toolbar Refresh does the same with one key (Screen.tsx): ["apm","config"] for APM,
+// ["apm","docs"] for Docs. The APM pull also reads the webhook status that Recent activity shows.
+export const DOCS_KEY = ["apm", "docs"] as const;
+type Invalidator = { invalidateQueries(f: { queryKey: readonly unknown[] }): Promise<unknown> };
+export const refreshDocs = (qc: Invalidator) => qc.invalidateQueries({ queryKey: DOCS_KEY });
+export const refreshApm = (qc: Invalidator) => Promise.all([
+  qc.invalidateQueries({ queryKey: ["apm", "config"] }),
+  qc.invalidateQueries({ queryKey: ["apm", "webhook-status"] }),
+]);
+
+export type UserRefresh ={ readonly active: boolean; start(): void };
 
 // Pure core, testable in node: `run` starts one refresh; `active` is true from `start` until the latest started
 // refresh settles (success or failure), and nothing is reported after `dispose`.

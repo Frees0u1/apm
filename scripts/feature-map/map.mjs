@@ -48,7 +48,6 @@ export const GROUPS = [
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
   { view: "Review section", file: "ReviewBoard.tsx", component: "ReviewSection", controls: [["Collapse or expand", "{`${open ? \"Collapse\" : \"Expand\"} ${title}, ${items.length}`}"]] },
   { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", "Open PR #"]] },
-  { view: "Merge queue", file: "MergeQueuePanel.tsx", component: "MergeQueuePanel", controls: [["Retry", "Retry Merge queue"]] },
   { view: "For you", file: "ProvidersPanel.tsx", component: "ProvidersPanel", controls: [["Active profile", "Profile "], ["Providers", '{inherited ? `Resume ${target} for ${key}` : `${verb} ${key}`}']] },
   { view: "For you", file: "QuotaMeters.tsx", component: "QuotaMeters", controls: [["Speed gauge", "{label}"]] },
   { view: "Review row", file: "ReviewBoard.tsx", component: "ReviewRowBody", controls: [["Review", "Review PR "], ["Open agent", "Open the agent on PR "], ["Open PR", "Open PR "], ["Open review", "Open review of PR "]] },
@@ -182,7 +181,7 @@ export const GROUPS = [
   { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", controls: [["Back", '{focus === "profile" ? "Back to For you" : "Back to the APM view"}'], ["Discard", "Discard the changes"], ["Review and save", "Review and save the changes"]] },
   {
     view: "Discard edits dialog", file: "ApmSettings.tsx", component: "DiscardEditsDialog", sheets: [["Discard edits dialog", "Discard "]],
-    controls: [["Keep editing", "Keep editing"], ["Discard", "Discard the changes and leave"]],
+    controls: [["Keep editing", "Keep editing"], ["Discard", '{action ?? "Discard the changes and leave"}']],
   },
   {
     view: "Profiles", file: "ApmSettings.tsx", component: "Profiles",
