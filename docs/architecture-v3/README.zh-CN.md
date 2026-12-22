@@ -4,7 +4,7 @@
 
 # APM 架构 v3：单一写入 + 确定性引擎
 
-状态：**草案，待维护者评审**（2026-12-09）。来源：[#271](https://github.com/Frees0u1/apm/issues/271)（单一写入架构报告）、[#272](https://github.com/Frees0u1/apm/issues/272)（挂起决策混乱），以及本机 2026-12-06 至 12-09 的运行记录。定稿后再出英文正文（仓库文档统一用英文），本页作为中文概要保留。
+状态：**已采纳并已实现**（2026-12-09 起草）。这是当前架构，规范性文本见 [workflow/spec/](../../workflow/spec/)，例如 [engine.md](../../workflow/spec/engine.md)、[merge.md](../../workflow/spec/merge.md)、[states.md](../../workflow/spec/states.md)。来源：[#271](https://github.com/Frees0u1/apm/issues/271)（单一写入架构报告）、[#272](https://github.com/Frees0u1/apm/issues/272)（挂起决策混乱），以及本机 2026-12-06 至 12-09 的运行记录。本页是完整的设计记录；[英文页](README.md)是概要。
 
 ## 目录
 
