@@ -168,8 +168,9 @@ export const GROUPS = [
   { view: "Ship belt", file: "ShipBelt.tsx", component: "ShipCrate", controls: [["Open shipped crate", "{`${label}. Open`}"]] },
   {
     view: "Replay bar", file: "AgentsLine.tsx", component: "ReplayBar",
-    controls: [["Range", "Range: "], ["Play or pause", "{p.playing ? \"Pause\" : \"Play\"}"], ["Event", "{label}"], ["Next event", "Next event"], ["Speed", "Speed "], ["Back to now", "Back to now"]],
+    controls: [["Range", "Range: "], ["Play or pause", "{p.playing ? \"Pause\" : \"Play\"}"], ["Event", "{label}"], ["Show log", "Show log: "], ["Next event", "Next event"], ["Speed", "Speed "], ["Back to now", "Back to now"]],
   },
+  { view: "Log sheet", file: "AgentsLine.tsx", component: "LogSheet", sheets: [["Log sheet", "Log"]], controls: [] },
   { view: "Range sheet", file: "AgentsLine.tsx", component: "RangeSheet", sheets: [["Range sheet", "Range"]], controls: [["Range choice", "{c.label}"], ["Task life issue number", "Task life issue number"], ["Show task life", "Show task life"]] },
   {
     view: "Already-running dialog", file: "AlreadyRunningDialog.tsx", component: "AlreadyRunningDialog", sheets: [["Already-running dialog", "Implementer already running"]],

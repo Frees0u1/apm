@@ -451,6 +451,12 @@ export function eventAt(events: readonly ReplayEvent[], at: number): number {
   return i;
 }
 
+// The Log's rows: the last twelve events up to `at`, newest first. The first row is the current event; none before the first event.
+export function logRows<T extends ReplayEvent>(events: readonly T[], at: number): T[] {
+  const i = eventAt(events, at);
+  return events.slice(Math.max(0, i - 11), i + 1).reverse();
+}
+
 // Where each event sits on the scrubber (0..1), now at 1. A gap longer than `cap` takes only `cap` of track and is drawn
 // broken, so a quiet night does not push the day into a corner. `broken[i]` is the segment after event i.
 export function trackStops(events: readonly ReplayEvent[], now: number, cap: number): { x: number[]; broken: boolean[] } {

@@ -37,7 +37,7 @@ const scenarios = list(args.scenarios, "");
 // The agents view is the Agents tab container (agents-harness.tsx) on fake RPCs, one picture per --states entry (default
 // all), named agents-<state>-<size>.png (the line has one theme of its own). It is a page of its own; the board's other
 // views show the tab in their tab bar.
-const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy"];
+const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "replay-log", "busy"];
 const agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join(",")) : [];
 const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");
 if (agentStates.length && args.ref) { console.error("--views agents renders this checkout only; leave out --ref."); process.exit(1); }
@@ -181,6 +181,11 @@ try {
         // From a fresh page (an earlier view may have left Settings or a sheet open); a missing button fails the run.
         await page.reload();
         await page.waitForTimeout(800);
+        // The button sits in the Requests sheet when no sidebar shows it.
+        if (!(await page.getByRole("button", { name: "New request" }).count())) {
+          await page.getByRole("button", { name: /^Requests/ }).first().click({ timeout: 3000 });
+          await page.waitForTimeout(400);
+        }
         await page.getByRole("button", { name: "New request" }).first().click({ timeout: 3000 });
         await page.waitForTimeout(600);
       } else if (view === "request-preview") {
@@ -262,9 +267,14 @@ try {
     await page.waitForTimeout(800);
     for (const text of openText ? openText.split(">") : []) { await page.getByLabel(text.trim()).first().click({ timeout: 3000 }); await page.waitForTimeout(600); }
     // replay: press the tick of the failed verdict, so the picture shows the line as it stood at 09:42.
-    if (state === "replay") {
+    // replay-log: the same time, then (phone only) press the console's event label to open the Log sheet.
+    if (state === "replay" || state === "replay-log") {
       await page.getByRole("button", { name: /verifier failed PR 230/ }).first().click();
       await page.waitForTimeout(1200);
+    }
+    if (state === "replay-log" && s.compact) {
+      await page.getByRole("button", { name: /^Show log/ }).first().click();
+      await page.waitForTimeout(800);
     }
     // brief-*: press a crate or a robot of issue 219, so the picture shows the task brief it opens (brief-replay: at PR 241, read-only).
     if (state === "brief-replay") {

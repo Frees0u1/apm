@@ -691,6 +691,25 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
   const movePos = cardBody.indexOf("accessibilityLabel={`Move #${issue.number}`}");
   const primaryPos = cardBody.indexOf("accessibilityLabel={primaryA11y}");
   assert.ok(agentsPos > 0 && movePos > agentsPos && primaryPos > movePos, "IssueCard renders AgentRow, then Move, then primary button");
+
+  // Busy labels keep the control's width: Move stays a (disabled) button and both labels go through StableLabel.
+  assert.match(cardBody, /<StableLabel idle=\{manualLabel\} busy="Saving…" isBusy=\{p\.togglingManual\} \/>/);
+  assert.match(cardBody, /disabled=\{p\.moving\}/);
+  assert.match(cardBody, /<StableLabel idle="Move" busy="Moving…" isBusy=\{p\.moving\} \/>/);
+  assert.doesNotMatch(cardBody, /<Meta>Moving…<\/Meta>/);
+  assert.match(screenSrc, /function StableLabel[\s\S]*?opacity: 0/);
+
+  // The Blocked sheet does not open the phone keyboard: Reply takes focus on wide only.
+  const blockedMatch = screenSrc.match(/label="Reply"[^\n]*/);
+  assert.ok(blockedMatch, "BlockedSheet renders the Reply input");
+  assert.match(blockedMatch[0], /autoFocus=\{Platform\.OS === "web" && !compact\}/);
+
+  // A run with no issue uses the same time column as the timeline.
+  const briefSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../client/TaskBrief.tsx"), "utf8");
+  const singleRun = briefSrc.match(/function SingleRun[\s\S]*?\n\}\n/);
+  assert.ok(singleRun, "SingleRun exists in client/TaskBrief.tsx");
+  assert.match(singleRun[0], /width: TIME_W/);
+  assert.doesNotMatch(singleRun[0], /width: 44/);
 });
 
 test("already-running Start now dialog: copy, bounded agent readiness polling, early end, and cancellation", async () => {
