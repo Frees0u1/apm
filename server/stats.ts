@@ -3,16 +3,17 @@
 // repository registry that `apm-flow repos` keeps, else a Paseo workspace, resolved to its primary checkout), runs the plugin's own bundled `apm-flow stats --json` there, and caches the result.
 // Every outside call is a dependency, so tests run it with fakes.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { PaseoApi } from "@getpaseo/client";
-import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, type DeliveryStats, type PermissionStats, statsView, type AgentStats, type StatsRun, type StatsWindow } from "../shared/stats.ts";
+import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, supervisorDaySchema, type SupervisorDay, type DeliveryStats, type PermissionStats, statsView, type AgentStats, type StatsRun, type StatsWindow } from "../shared/stats.ts";
 import type { Settings } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
-import { registryPath } from "./apm-paths.mjs";
+import { registryPath, stateBase } from "./apm-paths.mjs";
 import { readTextOrNull } from "./read-text.ts";
 
 type Api = Pick<PaseoApi, "workspaces">;
@@ -26,15 +27,22 @@ export type StatsDeps = {
   registry(): Promise<Record<string, string>>;
   // stdout of `apm-flow stats --json --since <window>` run in cwd; rejects with the message to show.
   run(cwd: string, window: StatsWindow): Promise<string>;
+  // stdout of `apm-flow supervisor summary --json --since <iso>` run in cwd; rejects with the message to show.
+  supervisor(cwd: string, sinceIso: string): Promise<string>;
   titles(repo: string, numbers: number[]): Promise<Record<number, string>>;
   closingIssues(repo: string, pr: number): Promise<number[]>;
   now(): number;
+  // The last finished read of each checkout and window, on disk. Without it, a cold open waits for the CLI.
+  saved?: SavedReads;
 };
 type Found = { path: string; source: "settings" | "registry" | "workspace" } | null;
 type Read = { checkout: string; computedAt: string; since: string | null; runs: StatsRun[]; permissions: PermissionStats | null; delivery: DeliveryStats | null };
 type Result = { status: "ok" } & AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
 
+type SupervisorResult = { status: "ok"; computedAt: string; day: SupervisorDay } | { status: "no-checkout" } | { status: "error"; message: string };
+
 export const STATS_TTL = 2 * 60_000;
+export const SUPERVISOR_TTL = 60_000;
 const TITLE_TTL = 60 * 60_000;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -42,7 +50,7 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 // dropped at once so the next request tries again.
 function cache<T>(ttl: number, now: () => number) {
   const map = new Map<string, { at: number; value: Promise<T>; done: boolean }>();
-  return (key: string, refresh: boolean, load: () => Promise<T>): Promise<T> => {
+  const get = (key: string, refresh: boolean, load: () => Promise<T>): Promise<T> => {
     const hit = map.get(key);
     // A refresh skips a finished read, but joins one still running rather than starting a second.
     if (hit && (!hit.done || (!refresh && now() - hit.at < ttl))) return hit.value;
@@ -52,10 +60,25 @@ function cache<T>(ttl: number, now: () => number) {
     entry.value.then(() => { entry.done = true; entry.at = now(); }, () => { if (map.get(key) === entry) map.delete(key); });
     return entry.value;
   };
+  // fresh: a finished read inside the TTL; running: a read under way; idle: none, or one that has expired.
+  const state = (key: string): "fresh" | "running" | "idle" => {
+    const hit = map.get(key);
+    return !hit ? "idle" : !hit.done ? "running" : now() - hit.at < ttl ? "fresh" : "idle";
+  };
+  return Object.assign(get, { state });
 }
+
+// The last finished read of each checkout and window, kept on disk so a board server that has just started can show it
+// at once. The value is whatever the server wrote; the reader checks it before use.
+type SavedReads = {
+  load(key: string): Promise<unknown>;
+  save(key: string, value: unknown): Promise<void>;
+};
 
 export function createStats(deps: StatsDeps) {
   const reads = cache<Read>(STATS_TTL, deps.now);
+  const backgroundFailed = new Map<string, Error>();
+  const supervisorReads = cache<{ computedAt: string; day: SupervisorDay }>(SUPERVISOR_TTL, deps.now);
   const discovered = cache<Map<string, string>>(STATS_TTL, deps.now);
   const closing = cache<number[]>(STATS_TTL, deps.now);
   // title null: GitHub had no such issue or PR; remembered for STATS_TTL so each request does not ask again.
@@ -97,18 +120,60 @@ export function createStats(deps: StatsDeps) {
     return path ? { path, source: "workspace" } : null;
   }
 
-  async function readStats(checkout: string, window: StatsWindow, refresh: boolean): Promise<Read> {
-    return reads(`${checkout}\0${window}`, refresh, async () => {
+  // The saved read of a checkout and window, or null when there is none, it is damaged, or it is not for this checkout
+  // and window. Nothing unchecked is served.
+  async function savedRead(key: string, checkout: string, window: StatsWindow): Promise<Read | null> {
+    if (!deps.saved) return null;
+    const file = await deps.saved.load(key).catch(() => null) as { checkout?: unknown; window?: unknown; read?: Partial<Read> | null } | null;
+    const r = file?.read;
+    if (!file || file.checkout !== checkout || file.window !== window || !r || r.checkout !== checkout) return null;
+    if (typeof r.computedAt !== "string" || !Array.isArray(r.runs) || !(r.since === null || typeof r.since === "string")) return null;
+    const permissions = r.permissions === null ? null : permissionStatsSchema.safeParse(r.permissions);
+    const delivery = r.delivery === null ? null : deliveryStatsSchema.safeParse(r.delivery);
+    if ((permissions && !permissions.success) || (delivery && !delivery.success)) return null;
+    return { checkout, computedAt: r.computedAt, since: r.since, runs: r.runs, permissions: permissions?.success ? permissions.data : null, delivery: delivery?.success ? delivery.data : null };
+  }
+
+  // A refresh always waits for a fresh read. Any other request that finds no fresh read in memory gets the saved read
+  // at once (stale), while the fresh read runs in the background and replaces it, so a server that has just started
+  // answers before the CLI finishes. With no usable saved read, the request waits for the fresh read.
+  // allowStale is false for a PR's view: it shows counts with no time and no polling, so it waits for fresh figures.
+  async function readStats(checkout: string, window: StatsWindow, refresh: boolean, allowStale: boolean): Promise<{ read: Read; stale: boolean }> {
+    const key = `${checkout}\0${window}`;
+    const load = async (): Promise<Read> => {
+      // A new read replaces an earlier failure that nobody has been told about yet.
+      backgroundFailed.delete(key);
       const out = JSON.parse(await deps.run(checkout, window)) as { since?: string | null; runs?: StatsRun[]; permissions?: unknown; delivery?: unknown };
       if (!Array.isArray(out.runs)) throw new Error("apm-flow stats printed no runs");
       // A shape the schema would refuse (or none, from an older CLI) is left out rather than failing the whole view.
       const permissions = permissionStatsSchema.safeParse(out.permissions);
       const delivery = deliveryStatsSchema.safeParse(out.delivery);
-      return {
+      const read: Read = {
         checkout, computedAt: new Date(deps.now()).toISOString(), since: out.since ?? null, runs: out.runs,
         permissions: permissions.success ? permissions.data : null, delivery: delivery.success ? delivery.data : null,
       };
-    });
+      await deps.saved?.save(key, { checkout, window, read }).catch((e) => ignore("a read that could not be saved is still shown", e));
+      return read;
+    };
+    if (!refresh && reads.state(key) !== "fresh") {
+      // A background read that failed is reported once, to the next request (the client then stops asking and shows the
+      // error over its figures). Without this, a read that always fails would restart on every poll of the client.
+      const failure = backgroundFailed.get(key);
+      if (failure && allowStale) {
+        backgroundFailed.delete(key);
+        throw failure;
+      }
+      const old = allowStale ? await savedRead(key, checkout, window) : null;
+      if (old) {
+        // Only the call that starts the read keeps its failure: a poll that joins a read that a refresh started must not
+        // report the refresh's error a second time. The cache drops a failed read, so the request after the error tries again.
+        const mine = reads.state(key) === "idle";
+        const started = reads(key, false, load);
+        if (mine) started.catch((e) => backgroundFailed.set(key, e as Error));
+        return { read: old, stale: true };
+      }
+    }
+    return { read: await reads(key, refresh, load), stale: false };
   }
 
   // Titles for the issues shown, cached for an hour; one that cannot be read keeps its number only.
@@ -147,8 +212,9 @@ export function createStats(deps: StatsDeps) {
       // A PR's runs are counted over all time, from the same read as the All window.
       const window = input.pr ? "all" : input.window;
       let read: Read;
+      let stale: boolean;
       try {
-        read = await readStats(found.path, window, refresh);
+        ({ read, stale } = await readStats(found.path, window, refresh, !input.pr));
       } catch (e) {
         return { status: "error", message: (e as Error).message };
       }
@@ -161,12 +227,38 @@ export function createStats(deps: StatsDeps) {
           return { status: "error", message: `Couldn't read the issues PR #${input.pr} closes: ${(e as Error).message}` };
         }
         const view = statsView(prRuns(read.runs, input.pr, issues), { offset: 0, limit: 0 });
-        return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: null, ...view, byIssue: { rows: [], total: 0 }, permissions: null, delivery: null };
+        return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: null, ...view, byIssue: { rows: [], total: 0 }, permissions: null, delivery: null, ...(stale ? { stale } : {}) };
       }
       const view = statsView(read.runs, input.issues ?? { offset: 0, limit: STATS_FIRST });
       const names = await titles(input.repo, view.byIssue.rows.flatMap((r) => (r.issue === null ? [] : [r.issue])));
       const rows = view.byIssue.rows.map((r) => ({ ...r, title: r.issue === null ? null : names[r.issue] ?? null }));
-      return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: read.since, ...view, byIssue: { ...view.byIssue, rows }, permissions: read.permissions, delivery: read.delivery };
+      return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: read.since, ...view, byIssue: { ...view.byIssue, rows }, permissions: read.permissions, delivery: read.delivery, ...(stale ? { stale } : {}) };
+    },
+
+    // The supervisor's day: from the board machine's local midnight. The cache key holds the midnight, so a new day misses it.
+    async supervisorSummary(api: Api, input: { repo: string; refresh?: boolean }): Promise<SupervisorResult> {
+      const { repos } = await deps.settings();
+      if (!repos.includes(input.repo)) throw new Error(`${input.repo} is not one of the configured repositories.`);
+      const refresh = !!input.refresh;
+      let found: Found;
+      try {
+        found = await resolve(api, input.repo, refresh);
+      } catch (e) {
+        return { status: "error", message: `Couldn't list the Paseo workspaces: ${(e as Error).message}` };
+      }
+      if (!found) return { status: "no-checkout" };
+      const since = new Date(deps.now()).setHours(0, 0, 0, 0);
+      const sinceIso = new Date(since).toISOString();
+      try {
+        const day = await supervisorReads(`${found.path}\0${sinceIso}`, refresh, async () => {
+          const parsed = supervisorDaySchema.safeParse(JSON.parse(await deps.supervisor(found.path, sinceIso)));
+          if (!parsed.success) throw new Error("apm-flow supervisor summary printed a shape the board does not know. Update the board and apm-flow together.");
+          return { computedAt: new Date(deps.now()).toISOString(), day: parsed.data };
+        });
+        return { status: "ok", ...day };
+      } catch (e) {
+        return { status: "error", message: e instanceof SyntaxError ? "apm-flow supervisor summary printed no JSON." : (e as Error).message };
+      }
     },
 
     // For Settings: where each board repository's statistics come from now.
@@ -246,7 +338,7 @@ export async function locateCli(opts: { url?: unknown; pluginDir?: () => Promise
 // (`engine tick --paseo --json --snapshot-max-age`, `engine broker`, the panel commands, `engine merge-queue --json`, `engine serve --stdio`, `config --view --json`, `model --light`). package.json
 // declares the same number as `apm.engineHost` (test/stats.test.ts keeps the two equal). Bump both when that interface
 // changes, so a board never runs a global CLI that does not speak it.
-export const ENGINE_HOST_PROTOCOL = 4;
+export const ENGINE_HOST_PROTOCOL = 5;
 
 // The engine's CLI: the global apm-flow (`npm i -g`) when it speaks this board's protocol, else the bundled one. With the
 // global one, the engine, the CLI on PATH and the installed skills come from one install, so updating the CLI updates
@@ -295,22 +387,29 @@ export async function locateEngineCli(opts: { npmRoot?: () => Promise<string | n
 
 // Runs the bundled CLI with this process's runtime. Paseo's plugin process may be its Electron helper rather than Node;
 // ELECTRON_RUN_AS_NODE makes it act as Node (Node ignores it). If that runtime cannot start, `node` from PATH is tried.
-export async function runBundled(cwd: string, window: StatsWindow, given?: string | null): Promise<string> {
+export const runBundled = (cwd: string, window: StatsWindow, given?: string | null) =>
+  runCli(cwd, ["stats", "--json", "--since", window], "stats", statsTimeout(window), given, "Try a shorter window.");
+
+// `apm-flow supervisor summary --json --since <iso>`: the supervisor's day, read from the event log.
+export const runSupervisorSummary = (cwd: string, sinceIso: string, given?: string | null) =>
+  runCli(cwd, ["supervisor", "summary", "--json", "--since", sinceIso], "supervisor summary", 30_000, given, "");
+
+async function runCli(cwd: string, rest: string[], name: string, timeout: number, given: string | null | undefined, hint: string): Promise<string> {
   const cli = given ?? (await locateCli());
   if (!cli) throw new Error("Couldn't find the board's bundled apm-flow (bin/apm-flow.mjs): this module has no file URL, and `paseo plugin ls apm` did not name the plugin's directory.");
-  const timeout = statsTimeout(window);
-  const args = [cli, "stats", "--json", "--since", window];
+  const args = [cli, ...rest];
+  const tail = hint ? ` ${hint}` : "";
   const opts = { cwd, timeout, maxBuffer: MAX_BUFFER, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } };
   const attempt = (bin: string) => execFileP(bin, args, opts).then((r) => r.stdout);
   try {
     return await attempt(process.execPath).catch((e: { code?: string }) => (e.code === "ENOENT" || e.code === "EACCES" ? attempt("node") : Promise.reject(e)));
   } catch (e) {
     const err = e as { killed?: boolean; signal?: string; code?: string | number; stderr?: string; message: string };
-    if (err.killed || err.signal === "SIGTERM") throw new Error(`apm-flow stats timed out after ${timeout / 1000} s. Try a shorter window.`);
-    if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new Error("apm-flow stats printed more than 64 MiB. Try a shorter window.");
-    if (err.code === "ENOENT") throw new Error("Couldn't start Node to run apm-flow stats.");
+    if (err.killed || err.signal === "SIGTERM") throw new Error(`apm-flow ${name} timed out after ${timeout / 1000} s.${tail}`);
+    if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw new Error(`apm-flow ${name} printed more than 64 MiB.${tail}`);
+    if (err.code === "ENOENT") throw new Error(`Couldn't start Node to run apm-flow ${name}.`);
     const text = (err.stderr || err.message).trim().split("\n").filter(Boolean).at(-1) ?? err.message;
-    throw new Error(text.replace(/^apm-flow( stats)?:\s*/, "apm-flow stats: "));
+    throw new Error(text.replace(/^apm-flow( (stats|supervisor))?:\s*/, `apm-flow ${name}: `));
   }
 }
 
@@ -324,6 +423,25 @@ export async function primaryOf(dir: string): Promise<string | null> {
     ignore("a directory outside a git checkout has no repository root", e);
     return null;
   }
+}
+
+// The real saved reads: one JSON file per checkout and window under the state base (board-stats/<hash of the key>.json).
+// A write goes to a temporary file and is then renamed, so a reader never sees half a file. `dir` is for tests and the
+// benchmark; the default is the board's state directory.
+export function fileSavedReads(dir: string = join(stateBase(), "board-stats")): SavedReads {
+  const fileOf = (key: string) => join(dir, `${createHash("sha256").update(key).digest("hex")}.json`);
+  return {
+    async load(key) {
+      return JSON.parse(await readFile(fileOf(key), "utf8"));
+    },
+    async save(key, value) {
+      const file = fileOf(key);
+      const tmp = `${file}.${process.pid}.tmp`;
+      await mkdir(dir, { recursive: true });
+      await writeFile(tmp, JSON.stringify(value));
+      await rename(tmp, file);
+    },
+  };
 }
 
 // The registry file `apm-flow repos` keeps (server/apm-paths.mjs registryPath)

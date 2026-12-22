@@ -436,6 +436,9 @@ const NAMED = {
   "git-push agent-branch": (u) => u.kind === "command" && u.cap === "push",
   "gh-read": (u) => u.kind === "command" && u.cap === "gh-read",
   "gh-write": (u) => u.kind === "command" && u.cap === "gh-write",
+  // `apm-flow request file`: the maintainer answers a card that shows the draft (the manifest marks it `ask`).
+  // A line with a substitution is not classified (no `c.apm`), so its words name the command too: it is asked, not left to `needs:command/apm-flow`.
+  "intake-file": (u) => u.kind === "command" && (u.c?.apm?.key === "request file" || (cmdName(u.words[0]) === "apm-flow" && u.words[1] === "request" && u.words[2] === "file")),
   // A web search (a query, no URL: Claude `WebSearch`, agy `search_web`); a page fetch carries a URL and matches no rule.
   "web-search": (u) => u.kind === "fetch" && !u.url && !!u.query,
   // A skill load by exact name from the configured list (broker decide sets u.configured from ctx.skills).
@@ -494,6 +497,8 @@ export const preapprovedTools = (rules) => {
 };
 
 // Forms an agent must not use, denied before anything allows them; each has a hint that says what to do instead.
+// Filing an issue waits for the maintainer in every role, before any `gh-write` rule (a hard deny stopped the workflow from recording what it found).
+const INTAKE_ASK = { match: "intake-file", decision: "ask" };
 const BAD_FORMS = ["echo-exit-code", "inline-script", "shell-c", "heredoc-write"];
 export const DENY_HINTS = {
   "echo-exit-code": "Do not append `; echo exit=$?` after mutating commands: the tool result already carries the exit code. Run the command alone.",
@@ -515,12 +520,12 @@ const FIGMA_FREE = ["whoami", "generate_figma_design", "send_code_to_figma", "cr
 // The read-only Paseo MCP tools. `capture_terminal` is not among them: it can show terminal content.
 const PASEO_READ = ["list_*", "get_*", "inspect_*"].map((t) => `mcp paseo/${t}`);
 export const KIT_RULES = {
-  implementer: [...deny("echo-exit-code", "inline-script outside", "shell-c", "heredoc-write outside"),...allow(...READ, "write worktree", "scratch-media", "figma-upload", "local-command", "tree-files", "git-worktree", "git-push agent-branch", "gh-write", ...FIGMA_FREE), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside")],
-  setup: [...deny(...BAD_FORMS), ...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
-  verifier: [...deny(...BAD_FORMS), ...allow(...READ, "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent", "read-outside")],
-  reviewer: [...deny(...BAD_FORMS), ...allow(...READ, "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],
+  implementer: [...deny("echo-exit-code", "inline-script outside", "shell-c", "heredoc-write outside"), INTAKE_ASK, ...allow(...READ, "write worktree", "scratch-media", "figma-upload", "local-command", "tree-files", "git-worktree", "git-push agent-branch", "gh-write", ...FIGMA_FREE), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree", "read-outside")],
+  setup: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "write worktree", "scratch-media", "local-command", "git-worktree", "git-push agent-branch", "gh-write"), { match: "spawn-agent", decision: "ask" }, { match: "install", decision: "ask" }, ...deny("write outside-worktree")],
+  verifier: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "git-pin-head", "scratch-media"), ...deny("write worktree", "write outside-worktree", "git-worktree", "gh-write", "spawn-agent", "read-outside")],
+  reviewer: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "git-pin-head"), ...deny("write worktree", "write outside-worktree", "git-worktree", "spawn-agent", "read-outside")],
   // The planner only reads: the engine files a split's children from its plan (publisher.mjs).
-  planner: [...deny(...BAD_FORMS), ...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
+  planner: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ), ...deny("gh-write", "write worktree", "write outside-worktree", "spawn-agent", "read-outside")],
   // The supervisor also reads Paseo state (list_*, get_*, inspect_*); control and write tools keep their decision.
-  supervisor: [...deny(...BAD_FORMS), ...allow(...READ, "gh-write"), { match: "git-sync", decision: "allow", beyondPolicy: true }, ...PASEO_READ.map((match) => ({ match, decision: "allow", beyondPolicy: true })), { match: "memory-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
+  supervisor: [...deny(...BAD_FORMS), INTAKE_ASK, ...allow(...READ, "gh-write"), { match: "git-sync", decision: "allow", beyondPolicy: true }, ...PASEO_READ.map((match) => ({ match, decision: "allow", beyondPolicy: true })), { match: "memory-write", decision: "allow", beyondPolicy: true }, ...deny("write worktree", "write outside-worktree", "spawn-agent")],
 };

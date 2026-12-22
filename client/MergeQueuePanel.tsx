@@ -7,7 +7,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Animated, Text, View } from "react-native";
-import { ago, MERGE_STAGE, mergeBadges, mergeApprover, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, mergeQueueGet, queuedRowsShown, shortSha, webhookStatus, type MergeBadge, type MergeEntry, type MergeQueue } from "../shared/contracts";
+import { ago, MERGE_STAGE, mergeBadges, mergeApprover, mergeFacts, mergePanelRows, mergeRowLabel, mergeStepText, mergeTitle, mergeQueueGet, queuedRowsShown, shortSha, type MergeBadge, type MergeEntry, type MergeQueue } from "../shared/contracts";
 import { Group, Row, Title } from "./panel-kit";
 import { RunPresence } from "./run-ui";
 import { InlineError, msg, open, Skeleton, TABULAR, useUi } from "./kit";
@@ -15,6 +15,7 @@ import { exitMs, usePresence, useAnimatedValue } from "./motion";
 import { edgeOn } from "./tint";
 import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
+import { useWebhookStatus } from "./useWebhookStatus";
 
 const gh = (repo: string, n: number) => `https://github.com/${repo}/pull/${n}`;
 type Look = { word: string; icon: string; color: string };
@@ -181,8 +182,7 @@ export function useMergeQueue(repo: string | null | undefined) {
 }
 // Loading and a failed read show; only a successful read without a record leaves the section out.
 export function MergeQueuePanel({ repo }: { repo: string }) {
-  const readHook = useRpc(webhookStatus);
-  const hookQuery = useQuery({ queryKey: ["apm", "webhook-status"], queryFn: () => readHook({}), refetchInterval: 30_000 });
+  const hookQuery = useWebhookStatus();
   const q = useMergeQueue(repo);
   if (!q.data && q.error) {
     return (

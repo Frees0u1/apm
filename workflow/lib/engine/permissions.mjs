@@ -9,6 +9,9 @@ import { engineState, stateOf } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { decide, isNativeQuestion, normalize, patternFor, reportQuestion } from "../broker.mjs";
 import { normalizeDenialShape, sanitizeDenialText } from "../denial-shape.mjs";
+import { parseCommand, simples } from "../parse-cmd.mjs";
+import { draftFacts, draftNoEdit, kitRepo, readPackage, writeIntakeDraft } from "../request.mjs";
+import { repoSlug } from "../state.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,7 +19,7 @@ import path from "node:path";
 import { waitMsOf } from "./asktimeout.mjs";
 import { rolePolicy } from "../policy.mjs";
 import { configuredSkills } from "../skill-names.mjs";
-import { globalNpmRoot, kitReadPaths, readableDirs } from "../skills.mjs";
+import { globalNpmRoot, kitReadPaths, PACKAGE_ROOT, readableDirs } from "../skills.mjs";
 import { npmScriptsContext } from "./npm-scripts.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { listRuns, readRun, transition, updateRun } from "./runs.mjs";
@@ -174,7 +177,13 @@ export function isQuestionAsk(ask) {
 // The text a maintainer Deny sends the agent. A request no rule matched (`needs:<capability>`) also names the capability
 // and the grant pattern, and tells the agent to report it instead of sending a similar request.
 // `supervisor` (a reason) names the Autopilot supervisor and its reason instead of the maintainer.
-export function denialMessage(by, ask, tail, { supervisor = false, reason = null } = {}) {
+// A declined filing (`apm-flow request file`) is not a failure: the message gives the maintainer's note and tells the
+// agent to go on with its work. `note`: what the maintainer wrote with the decline.
+export function denialMessage(by, ask, tail, { supervisor = false, reason = null, note = null } = {}) {
+  if (ask?.held === "intake-file") {
+    const who = supervisor ? `The Autopilot supervisor (${by})` : `The maintainer (${by})`;
+    return `${who} declined filing this issue.${note ? ` Note: ${note}` : ""} Continue your work and do not run \`apm-flow request file\` again for this draft.`;
+  }
   const base = supervisor ? `The Autopilot supervisor (${by}) denied this. Reason: ${reason}. ${tail}` : `The maintainer (${by}) denied this. ${tail}`;
   const m = /^needs:([\w./+-]{1,120})$/.exec(String(ask?.rule ?? ""));
   if (!m) return base;
@@ -184,13 +193,84 @@ export function denialMessage(by, ask, tail, { supervisor = false, reason = null
   return `${base} It needed the capability \`${m[1]}\`.${pattern} Name this capability in your report and do not send a similar request.`;
 }
 
-export function buildAskRecord(q, d, provider, now, existing = null) {
+// The draft a held `apm-flow request file` would file, for the card: read from the draft file the command names, in the
+// run's working directory. `root`: the repository the engine runs for (this repository unless --upstream).
+// Also `file` (the draft file the line names) and `noEdit` (why the maintainer cannot edit it, or null).
+// The `request file` unit of a line, and whether a `cd`, `pushd` or `popd` comes before it: then `--file` names a file in
+// another directory than the one the engine reads.
+const NO_CWD_REASON = "the run has no working directory, so its draft cannot be edited";
+function intakeLine(command) {
+  const units = simples(parseCommand(command));
+  const at = units.findIndex((s) => s.words.includes("request") && s.words.includes("file"));
+  if (at < 0) return { words: command.split(/\s+/), moved: false };
+  return { words: units[at].words, moved: units.slice(0, at).some((s) => ["cd", "pushd", "popd"].includes(s.words[0])) };
+}
+const intakeWords = (command) => intakeLine(command).words;
+
+function intakeDraft(q, provider, where = {}) {
+  return intakeFacts(normalize(q, provider).command ?? "", where);
+}
+
+// `cwd`: the run's own working directory; `root`: the repository, a fallback to read from only, never to write in.
+function intakeFacts(command, { cwd = null, root = null }) {
+  const { words, moved } = intakeLine(command);
+  let kitRepoName = null;
+  try {
+    kitRepoName = kitRepo(readPackage(PACKAGE_ROOT));
+  } catch (e) {
+    ignore("the kit's repository is unknown: an --upstream draft shows no repository", e);
+  }
+  const repo = root ? repoSlug(root) : null;
+  const at = words.indexOf("--file");
+  const file = at >= 0 && at + 1 < words.length ? words[at + 1] : null;
+  if (moved) {
+    const error = "the command changes directory before it files, so its --file is not the file the engine can read";
+    return { repo: words.includes("--upstream") ? kitRepoName : repo, error, file, noEdit: error };
+  }
+  const read = cwd ?? root;
+  return { ...draftFacts(words, { cwd: read, repo, kitRepoName }), file, noEdit: cwd ? draftNoEdit(words, { cwd }) : NO_CWD_REASON };
+}
+
+// How two draft facts are compared: the fields the card shows, in a fixed order.
+const canonDraft = (d) => JSON.stringify(["repo", "title", "type", "labels", "body", "error", "file", "noEdit"].map((k) => d?.[k] ?? null));
+
+// The answer of a held filing: an edit is written into the draft file first, and the card must still show what the
+// file holds now. Throws DRAFT_CHANGED (the card is stale) or INVALID_ANSWER, before anything is sent to the agent.
+// `where`: { cwd, root } of the run. `shown`: the draft the maintainer saw (the board sends it); the ask's own copy
+// stands in for it (the CLI), but the ask's copy moves on after a refusal, so only `shown` pins what the maintainer read.
+// `refresh(facts)` stores the draft the file holds now on the ask.
+function applyIntakeAnswer(ask, answer, draft, shown, where, refresh) {
+  const intake = ask?.held === "intake-file";
+  if (draft != null && (!intake || answer !== "once")) {
+    throw Object.assign(new Error("an edited draft goes only with once, on a held filing"), { code: "INVALID_ANSWER" });
+  }
+  if (!intake || answer === "deny") return;
+  const command = String(ask.subject ?? "");
+  const fresh = intakeFacts(command, where);
+  if (canonDraft(fresh) !== canonDraft(shown ?? ask.draft)) {
+    refresh(fresh);
+    throw Object.assign(new Error("the draft changed since the card was drawn; review it again"), { code: "DRAFT_CHANGED" });
+  }
+  if (draft != null) {
+    // Without the run's own working directory the draft would be read from the repository checkout: never write there.
+    if (fresh.noEdit) throw Object.assign(new Error(fresh.noEdit), { code: "NO_EDIT" });
+    writeIntakeDraft(intakeWords(command), { cwd: where.cwd }, draft);
+    // The card shows the file as it is now, so a retry after a failed delivery is not taken for a change by the agent.
+    refresh(intakeFacts(command, where));
+  }
+}
+
+// `where`: { cwd, root } of the run, to read the draft of a held `request file` (see intakeDraft).
+export function buildAskRecord(q, d, provider, now, existing = null, where = {}) {
   const at = existing?.at ?? new Date(now).toISOString();
+  const intake = d.held === "intake-file";
   const base = {
     subject: d.subject,
     rule: d.rule,
-    pattern: isNativeQuestion(q) ? null : patternFor(q, provider),
+    // A filing is answered once: "Always allow" writes no grant (no pattern).
+    pattern: isNativeQuestion(q) || intake ? null : patternFor(q, provider),
     at,
+    ...(intake ? { held: d.held, draft: intakeDraft(q, provider, where) } : {}),
     ...(existing?.deliveryError ? { deliveryError: existing.deliveryError } : {}),
   };
   if (isNativeQuestion(q)) {
@@ -236,6 +316,16 @@ export function parseAnswersOption(answer, raw) {
     return JSON.parse(raw);
   } catch (e) {
     throw Object.assign(new Error(`invalid --answers JSON: ${String(e?.message || e).split("\n")[0]}`), { code: "INVALID_ANSWER" });
+  }
+}
+
+// `--draft '<json>'` (the edited draft of a held filing) and `--shown '<json>'` (the draft the board showed), or null.
+export function parseDraftOption(raw, name = "--draft") {
+  if (raw == null) return null;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    throw Object.assign(new Error(`invalid ${name} JSON: ${String(e?.message || e).split("\n")[0]}`), { code: "INVALID_DRAFT" });
   }
 }
 
@@ -399,7 +489,7 @@ export async function brokerRequests(engine, r, agent, backend) {
     } else {
       decided[q.id] = "pending";
       // What the maintainer is asked (the board's "Waits on you"), and the grant "Always allow" would write.
-      asked[q.id] = buildAskRecord(q, d, r.provider, engine.now());
+      asked[q.id] = buildAskRecord(q, d, r.provider, engine.now(), null, { cwd: r.cwd, root: engine.config?.root });
       left++;
     }
   }
@@ -526,7 +616,7 @@ export async function brokerBindingRequests(engine, b, agent, backend) {
       }
     } else {
       decided[q.id] = "pending";
-      asked[q.id] = buildAskRecord(q, d, r.provider, engine.now());
+      asked[q.id] = buildAskRecord(q, d, r.provider, engine.now(), null, { cwd: r.cwd, root: engine.config?.root });
       enqueue(engineState(engine), { key: permissionKey(r.run, q.id), kind: "permission", text: permissionSignalText(label(r), q, d), ref: r.ref }, engine.now());
       left++;
     }
@@ -691,7 +781,10 @@ export function notePermission(engine, run, requestId, { by, note }) {
   return { run, request: requestId, note, issue };
 }
 
-export async function answerPermission(engine, run, requestId, answer, { by, backend, answers = null, reason = null, resolutionBy = "maintainer" }) {
+// `shown`: the draft facts the board showed for a held filing; the answer is refused with DRAFT_CHANGED when the file no longer holds them.
+// `draft`: the maintainer's edit of a held filing ({ title, type, labels, body }); written into the run's draft file
+// before the allow goes out (see applyIntakeAnswer).
+export async function answerPermission(engine, run, requestId, answer, { by, backend, answers = null, reason = null, note = null, draft = null, shown = null, resolutionBy = "maintainer" }) {
   if (!PERMISSION_ANSWERS.includes(answer) && answer !== "answer") throw new Error(`answer is one of ${PERMISSION_ANSWERS.join(", ")}, answer`);
   if (resolutionBy === "supervisor" && answer !== "deny" && answer !== "once") {
     throw Object.assign(new Error("the supervisor may only answer deny or once, never always or a question"), { code: "INVALID_ANSWER" });
@@ -749,9 +842,12 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
     if (answer === "answer") {
       throw Object.assign(new Error("ordinary permission requests only accept deny, once, or always"), { code: "INVALID_ANSWER" });
     }
+    applyIntakeAnswer(ask, answer, draft, shown, { cwd: r.cwd ?? null, root: engine.config?.root ?? null }, (fresh) => {
+      updateRun(engineState(engine), run, (cur) => (cur.permissions?.[requestId] === "pending" && cur.asks?.[requestId] ? { asks: { ...cur.asks, [requestId]: { ...cur.asks[requestId], draft: fresh } } } : {}), engine.now());
+    });
     // A script-like command has no pattern (patternFor returns null): "always" is answered once and no grant is written.
     const grant = answer === "always" && ask?.pattern !== null ? alwaysAllow(engine, { run }, { id: requestId }, { by, pattern: ask?.pattern ?? null }) : null;
-    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason }) } : { behavior: "allow" };
+    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason, note }) } : { behavior: "allow" };
     const decision = answer === "deny" ? "deny" : "approve";
     const suspended = Boolean(r.userWaitSuspended);
     if (suspended && !hasFreeRoleSlot(listRuns(engineState(engine)), r.role, engine.config)) {
@@ -822,13 +918,20 @@ export async function answerPermission(engine, run, requestId, answer, { by, bac
     if (answer === "answer") {
       throw Object.assign(new Error("ordinary permission requests only accept deny, once, or always"), { code: "INVALID_ANSWER" });
     }
+    applyIntakeAnswer(ask, answer, draft, shown, { cwd: b.worktree ?? null, root: engine.config?.root ?? null }, (fresh) => {
+      editBinding(engineState(engine), b.issue, (cur, raw) => {
+        if (!raw || cur.permissions?.[requestId] !== "pending" || !cur.asks?.[requestId]) return null;
+        cur.asks = { ...cur.asks, [requestId]: { ...cur.asks[requestId], draft: fresh } };
+        return cur;
+      }, engine.now());
+    });
     let grant = null;
     if (answer === "always" && ask?.pattern !== null) {
       if (!engine.store) throw new Error("no config store to write the grant to");
       const pattern = ask?.pattern || patternFor({ id: requestId }, b.provider ?? b.agent?.provider ?? null);
       grant = engine.store.addGrant({ role: "implementer", pattern, by, reason: `always allowed from bound issue #${b.issue}` });
     }
-    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason }) } : { behavior: "allow" };
+    const response = answer === "deny" ? { behavior: "deny", message: denialMessage(by, ask, "Say so in your report instead of working around it.", { supervisor: resolutionBy === "supervisor", reason, note }) } : { behavior: "allow" };
     await backend.respondToPermission(handle, requestId, response);
     editBinding(engineState(engine), b.issue, (cur, raw) => {
       if (!raw) return null;

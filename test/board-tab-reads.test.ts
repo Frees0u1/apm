@@ -1,0 +1,62 @@
+// Which tab starts which engine read (docs/board.md "Reads by tab"). `npm test` has no DOM, so the board is not mounted:
+// these checks read the client source and the read list of scripts/bench-tabs/reads.mjs, and fail when a tab starts a
+// read the list does not give it, or when a read is started for a repository that is not selected.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { SHELL, TABS } from "../scripts/bench-tabs/reads.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const src = (file: string) => fs.readFileSync(path.join(root, file), "utf8");
+const clientFiles = fs.readdirSync(path.join(root, "client")).filter((f) => /\.tsx?$/.test(f)).map((f) => `client/${f}`);
+const names = (reads: { name: string }[]) => reads.map((r) => r.name).sort();
+const tab = (t: string) => names(TABS.find((x) => x.tab === t)!.reads);
+
+test("the shell keeps the status and the inbox, and no runs or runtime feed", () => {
+  assert.deepEqual(names(SHELL).filter((n) => /Feed$|^engineStatus$|^inbox$/.test(n)), ["engineStatus", "inbox"]);
+});
+
+test("For you, Tasks and Agents open the runs and runtime feeds; Stats, Docs and the settings pages list none", () => {
+  for (const t of ["For you", "Tasks", "Agents"]) assert.ok(tab(t).includes("runsFeed") && tab(t).includes("runtimeFeed"), t);
+  // The APM view subscribes its own two feeds (client/Apm.tsx StatusTab); its list is not part of this change.
+  for (const t of ["Stats", "Docs", "APM config", "About"]) {
+    assert.ok(!tab(t).includes("runsFeed") && !tab(t).includes("runtimeFeed"), t);
+  }
+});
+
+test("the engine feeds are subscribed in client/Apm.tsx (and the APM view's own two) and nowhere else", () => {
+  for (const f of clientFiles) {
+    const subscribes = /\b(engineStatus|inbox|runsFeed|runtimeFeed)\b\s+as never|useSubscription\(\s*(engineStatus|inbox|runsFeed|runtimeFeed)\b/.test(src(f));
+    assert.equal(subscribes, f === "client/Apm.tsx", `${f} subscribes to an engine feed`);
+  }
+});
+
+test("the shell part reads one repository; the tab part mounts only around For you and Tasks", () => {
+  const screen = src("client/Screen.tsx");
+  assert.match(screen, /<RepoEnginesProvider repo=\{repo\}>/);
+  assert.doesNotMatch(screen, /<RepoEnginesProvider repos=/);
+  const tabMounts = screen.match(/<TabEnginesProvider repo=\{repo\}><(\w+)/g)?.map((m) => m.replace(/.*></, "")) ?? [];
+  assert.deepEqual(tabMounts.sort(), ["ReviewBoard", "TaskBoard"]);
+  const engines = src("client/RepoEngines.tsx");
+  assert.equal(engines.match(/useShellEngine\(/g)?.length, 1);
+  assert.equal(engines.match(/useTabEngine\(/g)?.length, 1);
+  // The only other user of the full snapshot is the Agents tab, which is not shared with the shell.
+  const users = clientFiles.filter((f) => /\buseRepoEngineSnapshot\(/.test(src(f)) && f !== "client/Apm.tsx");
+  assert.deepEqual(users, ["client/AgentsTab.tsx"]);
+});
+
+test("the repository title reads no repository's inbox", () => {
+  const title = src("client/RepoTitle.tsx");
+  assert.doesNotMatch(title, /RepoEnginesContext|reviewBadge|inbox/);
+});
+
+test("one webhook status query: one hook, one key, one interval", () => {
+  for (const f of clientFiles) {
+    const s = src(f);
+    if (f !== "client/useWebhookStatus.ts") assert.doesNotMatch(s, /\bwebhookStatus\b/, `${f} reads webhookStatus itself`);
+    if (f !== "client/useWebhookStatus.ts" && f !== "client/refresh.ts") assert.doesNotMatch(s, /["']webhook-status["']/, `${f} names the query key`);
+  }
+  assert.equal(src("client/useWebhookStatus.ts").match(/refetchInterval/g)?.length, 1);
+});

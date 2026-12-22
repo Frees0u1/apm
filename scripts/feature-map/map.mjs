@@ -17,7 +17,7 @@ export const GROUPS = [
   { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", "Refresh"], ["Settings", "Settings"], ["View tabs", "Views"]] },
   {
     view: "Repository title", file: "RepoTitle.tsx", component: "RepoTitle", sheets: [["Repository sheet", "Repository"]],
-    controls: [["Repository", "Repository: "], ["Repository choice", "{n ? `${r}, ${n} waiting for you` : r}"]],
+    controls: [["Repository", "Repository: "], ["Repository choice", "{r}"]],
   },
   { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", "Connect repository"]] },
 
@@ -49,6 +49,8 @@ export const GROUPS = [
   { view: "Review section", file: "ReviewBoard.tsx", component: "ReviewSection", controls: [["Collapse or expand", "{`${open ? \"Collapse\" : \"Expand\"} ${title}, ${items.length}`}"]] },
   { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", "Open PR #"]] },
   { view: "For you", file: "ProvidersPanel.tsx", component: "ProvidersPanel", controls: [["Active profile", "Profile "], ["Providers", '{inherited ? `Resume ${target} for ${key}` : `${verb} ${key}`}']] },
+  { view: "Supervisor today", file: "SupervisorDay.tsx", component: "SupervisorDay", controls: [["Open defect list", "Supervisor today: "]] },
+  { view: "Supervisor defects", file: "SupervisorDay.tsx", component: "DefectsSheet", sheets: [["Defects sheet", "Supervisor defects today"]], controls: [["Open defect issue", "Open issue #"]] },
   { view: "For you", file: "QuotaMeters.tsx", component: "QuotaMeters", controls: [["Speed gauge", "{label}"]] },
   { view: "Review row", file: "ReviewBoard.tsx", component: "ReviewRowBody", controls: [["Review", "Review PR "], ["Open agent", "Open the agent on PR "], ["Open PR", "Open PR "], ["Open review", "Open review of PR "]] },
   {
@@ -81,6 +83,9 @@ export const GROUPS = [
       ["Question option", "{`${item.multiSelect ? \"Toggle\" : \"Select\"} ${opt.label} for ${item.question}`}"],
       ["Custom answer", "Custom answer for "],
       ["Send answer", "Send answer for "],
+      ["Show or hide body", "{st.full ? \"Show less of the body\" : \"Show all of the body\"}"],
+      ["File issue", "File ", 2], ["Edit issue", "Edit "], ["Edit field", "{label}"], ["Cancel edit", "Cancel the edit"],
+      ["Decline issue", "Decline ", 2], ["Cancel decline", "Cancel the decline"],
     ],
   },
 

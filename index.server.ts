@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
-  aboutView, acceptDesign, agentStats, docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
+  aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, grantRevoke, inbox, nonBlockingSet, notifyLog, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, lineEvents, mergeQueueGet, runGet, runHandoff, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
@@ -24,7 +24,7 @@ import { createBoardHooks } from "./server/board-hooks";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
 import { createDocs } from "./server/docs";
-import { createStats, locateEngineCli, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
+import { createStats, fileSavedReads, locateEngineCli, primaryOf, readRepoRegistry, runBundled, runSupervisorSummary } from "./server/stats";
 import { createApmWorker, installedVersionOf } from "./server/apm-worker";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, sidebarHandler, type Part } from "./server/apm";
@@ -82,12 +82,14 @@ export default function contribute(server: PluginServerContext) {
     primaryOf,
     registry: () => readRepoRegistry(),
     run: (cwd, window) => runBundled(cwd, window),
+    supervisor: (cwd, sinceIso) => runSupervisorSummary(cwd, sinceIso),
     titles: issueTitles,
     closingIssues: async (repo, pr) => {
       const out = await gh(["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences", "--jq", "[.closingIssuesReferences[].number]"]);
       return (JSON.parse(out) as number[]).filter((n) => Number.isInteger(n));
     },
     now: Date.now,
+    saved: fileSavedReads(),
   });
   const lightModels = (() => {
     let cached: Map<string, { model: string; thinking: string | null }> | null = null;
@@ -206,6 +208,19 @@ export default function contribute(server: PluginServerContext) {
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     log: (m) => console.warn(m),
   });
+  // One worker per configured repository with a checkout on this host, from board server start until it stops: a board
+  // that opens after a pause reads warm. A settings change adds the worker of a new repository and ends a removed one's.
+  const warmWorkers = async () => {
+    const api = await paseoApi();
+    const checkouts = await Promise.all((await readSettings()).repos.map((repo) => stats.checkout(api, repo)));
+    await worker.warm(checkouts.filter((c): c is string => !!c));
+  };
+  const warmFailed = (e: unknown) => console.warn(`apm worker: warm failed: ${(e as Error).message}`);
+  // One warm at a time, so a settings list read earlier is never applied after a newer one.
+  let warming: Promise<void> = Promise.resolve();
+  const warmNow = () => { warming = warming.then(warmWorkers).catch(warmFailed); };
+  warmNow();
+  const stopWarm = settingsStore.subscribe(warmNow);
   const apm = createApm({
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
     host: (repo) => engines.status().find((r) => r.repo === repo) ?? null,
@@ -264,7 +279,10 @@ export default function contribute(server: PluginServerContext) {
   const discussion = createDiscussion({
     checkRepo,
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
-    read: (repo) => apm.read(repo),
+    read: async (repo) => {
+      const r = await apm.read(repo, "inbox");
+      return { checkout: r.checkout, panel: r.panel ? { decisions: r.panel.decisions ?? [] } : null, error: r.error };
+    },
     settings: readSettings,
     lightModels,
     snapshot: repoSnapshot,
@@ -272,7 +290,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));
   server.handle(discussDecision, ({ repo, id }, { paseo }) => discussion.start(paseo, repo, id));
-  server.handle(permissionRespond, ({ repo, run, request, answer, answers }) => apm.permission(repo, run, request, answer, answers));
+  server.handle(permissionRespond, ({ repo, run, request, answer, answers, note, draft, shown }) => apm.permission(repo, run, request, answer, answers, note, draft, shown));
   server.handle(runRetry, ({ repo, run }) => apm.retry(repo, run));
   server.handle(runCancel, ({ repo, run }) => apm.cancel(repo, run));
   server.handle(runHandoff, ({ repo, run, to }) => apm.handoff(repo, run, to));
@@ -434,6 +452,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(prSummary, ({ repo, number }) => board.summarize(repo, number));
   server.handle(agentStats, (input, { paseo }) => stats.agentStats(paseo, input));
+  server.handle(supervisorSummary, (input, { paseo }) => stats.supervisorSummary(paseo, input));
   // The Docs view: the tracked Markdown files of a configured repository's checkout on this host.
   const docs = createDocs({
     tracked: async (cwd) => (await run("git", ["-C", cwd, "ls-files", "-z", "--", "*.md"], { maxBuffer: 64 * 1024 * 1024, encoding: "buffer" })).stdout,
@@ -476,6 +495,7 @@ export default function contribute(server: PluginServerContext) {
     stopHook();
     stopClose();
     stopPermission();
+    void stopWarm();
     worker.stop();
     // Waits for a running tick (a hot update's quiesce has kept a new one from starting), then closes the connection.
     const ended = engines.stop();

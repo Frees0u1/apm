@@ -243,6 +243,8 @@ test("review: waits that no allowance may settle are refused (invariant text, ou
   const cases = [
     [{ id: "p-inv", name: "Bash", input: { command: "node ./ship.mjs 'echo gh pr merge 992'" } }, /invariant-text/],
     [{ id: "p-out", name: "Bash", input: { command: "touch /elsewhere/file" } }, /escapes-worktree/],
+    // A filing is the maintainer's whatever the role.
+    [{ id: "p-file", name: "Bash", input: { command: "apm-flow request file --file .apm/tmp/draft.json" } }, /intake-file/],
     // The first read of `input` throws, so the broker fails to judge it and returns `broker-error: ...`.
     [{ id: "p-err", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return { command: "git status" }; }, reads: 0 }, /could not judge/],
   ];

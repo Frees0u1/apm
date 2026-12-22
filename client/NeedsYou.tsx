@@ -35,7 +35,15 @@ function RecommendedMark({ rec, marked }: { rec: Rec; marked: boolean }) {
   );
 }
 
-export type NeedsSource = { repo: string; inbox: Inbox | null; error?: string | null };
+// `seed`: the draft the edit form started from; the form is stale when the card's draft is no longer that one.
+type IntakeState = { form: "edit" | "decline" | null; full: boolean; title: string; labels: string; body: string; note: string; seed: string };
+const NO_INTAKE: IntakeState = { form: null, full: false, title: "", labels: "", body: "", note: "", seed: "" };
+const draftSeed = (d: { title?: string | null; type?: string | null; labels?: string[]; body?: string | null }) => JSON.stringify([d.title ?? null, d.type ?? null, d.labels ?? [], d.body ?? null]);
+// The body shows shortened on the card; a toggle shows all of it.
+const BODY_PREVIEW = 280;
+const labelList = (s: string) => s.split(",").map((l) => l.trim()).filter(Boolean);
+
+export type NeedsSource ={ repo: string; inbox: Inbox | null; error?: string | null };
 type NeedsCard = { src: NeedsSource; it: InboxItem };
 
 // Every row has an icon, one sentence and its action. The Needs you heading always shows; All clear shows below it
@@ -73,6 +81,15 @@ export function NeedsYou(p: {
   const [noteFor, setNoteFor] = useKept<{ key: string; option: string } | null>("needs:noteFor", null);
   const [note, setNote] = useKept("needs:note", "");
   useSyncExternalStore(answered.subscribe, answered.version);
+  // A held issue filing's card: which form is open (edit or decline), the edit fields, the decline note and whether the
+  // whole body shows. Kept per card like the other answers.
+  const [intake, setIntake] = useKept<Record<string, IntakeState>>("needs:intake", {});
+  const setIntakeOf = (key: string, patch: Partial<IntakeState> | null) => setIntake((prev) => {
+    const next = { ...prev };
+    if (patch === null) delete next[key];
+    else next[key] = { ...(prev[key] ?? NO_INTAKE), ...patch };
+    return next;
+  });
   const [qSel, setQSel] = useKept<Record<string, Record<string, string[]>>>("needs:qSel", {});
   const [qText, setQText] = useKept<Record<string, Record<string, string>>>("needs:qText", {});
   const [qReset, setQReset] = useKept<Record<string, Record<string, number>>>("needs:qReset", {});
@@ -224,6 +241,75 @@ export function NeedsYou(p: {
                 })} />
               {q.agentId && p.openAgent ? <Btn kind="quiet" label="Open chat" a11y={`Open chat for ${who}`} onPress={() => p.openAgent!(q.agentId!)} /> : null}
             </>)}
+          </Row>
+        );
+      }
+      if (q.held === "intake-file" && q.draft) {
+        const d = q.draft;
+        const st = intake[key] ?? NO_INTAKE;
+        const body = d.body ?? "";
+        const long = body.length > BODY_PREVIEW;
+        const field = (name: string, value: string | null | undefined) => (
+          <View key={name} style={{ flexDirection: "row", gap: space[2] }}>
+            <Text style={{ width: 64, fontSize: type.meta.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{name}</Text>
+            <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{value || "-"}</Text>
+          </View>
+        );
+        const input = (label: string, value: string, onChange: (v: string) => void, multiline = false) => (
+          <TextInput key={`${key}:${label}`} multiline={multiline} defaultValue={value} onChangeText={onChange} accessibilityLabel={label} textAlignVertical="top"
+            style={{ paddingHorizontal: space[2] + optical, paddingVertical: space[2], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize, ...(multiline ? { minHeight: 120 } : {}) }} />
+        );
+        const open = (form: "edit" | "decline") => setIntakeOf(key, form === "edit"
+          ? { form, title: d.title ?? "", labels: (d.labels ?? []).join(", "), body, seed: draftSeed(d) }
+          : { form });
+        const stale = st.form === "edit" && st.seed !== draftSeed(d);
+        const sendEdited = () => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "once", shown: d, draft: { title: st.title, labels: labelList(st.labels), body: st.body } }), "Filed with your edit").then((ok) => { if (ok) setIntakeOf(key, null); });
+        return (
+          <Row key={key} first={i === 0} icon="ShieldQuestion" iconColor={c.statusDanger}
+            title={strong(`${who} asks to file an issue`)}
+            meta={tagged([q.provider, q.model, q.at ? `waiting ${ago(q.at, now).replace(" ago", "")}` : null].filter(Boolean).join(" · "))}>
+            <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
+              {q.supervisor ? <Meta text={`Supervisor: ${q.supervisor.note}`} /> : null}
+              {d.error ? <InlineError text={`The draft could not be read: ${d.error}`} /> : (
+                <View style={{ gap: space[1] }}>
+                  {field("Repository", d.repo)}
+                  {field("Title", d.title)}
+                  {field("Type", d.type)}
+                  {field("Labels", (d.labels ?? []).join(", "))}
+                  {field("Body", st.full || !long ? body : `${body.slice(0, BODY_PREVIEW)}…`)}
+                  {long ? <View style={{ flexDirection: "row" }}><Btn kind="quiet" label={st.full ? "Show less" : "Show all"} a11y={st.full ? "Show less of the body" : "Show all of the body"} expanded={st.full} onPress={() => setIntakeOf(key, { full: !st.full })} /></View> : null}
+                </View>
+              )}
+              {stale ? <InlineError text="The draft changed since you started to edit. Cancel and edit the new draft." /> : null}
+              {st.form === "edit" ? (
+                <View style={{ gap: space[2] }}>
+                  {input("Title", st.title, (v) => setIntakeOf(key, { title: v }))}
+                  {input("Labels, separated by commas", st.labels, (v) => setIntakeOf(key, { labels: v }))}
+                  {input("Body", st.body, (v) => setIntakeOf(key, { body: v }), true)}
+                </View>
+              ) : null}
+              {st.form === "decline" ? input(`Note for the decline (optional)`, st.note, (v) => setIntakeOf(key, { note: v }), true) : null}
+              {!d.error && d.noEdit && st.form !== "decline" ? <Meta text={`Edit is off: ${d.noEdit}`} /> : null}
+            </View>
+            {failure(repo, key)}
+            {actions(st.form === "edit" ? (
+              <>
+                <Btn kind="accent" label="File edited" a11y={`File ${who}'s issue with your edit`} disabled={!!busy || !st.title.trim() || stale} onPress={sendEdited} />
+                <Btn kind="quiet" label="Cancel" a11y="Cancel the edit" onPress={() => setIntakeOf(key, null)} />
+              </>
+            ) : st.form === "decline" ? (
+              <>
+                <Btn kind="danger" label="Send decline" a11y={`Decline ${who}'s issue`} disabled={!!busy}
+                  onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "deny", ...(st.note.trim() ? { note: st.note.trim() } : {}) }), "Declined").then((ok) => { if (ok) setIntakeOf(key, null); })} />
+                <Btn kind="quiet" label="Cancel" a11y="Cancel the decline" onPress={() => setIntakeOf(key, null)} />
+              </>
+            ) : (
+              <>
+                <Btn kind="accent" label="File" a11y={`File ${who}'s issue as it is`} disabled={!!busy || !!d.error} onPress={() => void send(repo, key, () => respond({ repo, run: q.run, request: q.request, answer: "once", shown: d }), "Filed")} />
+                <Btn kind="secondary" label="Edit" a11y={`Edit ${who}'s issue before filing`} disabled={!!busy || !!d.error || !!d.noEdit} onPress={() => open("edit")} />
+                <Btn kind="danger" label="Decline" a11y={`Decline ${who}'s issue`} disabled={!!busy} onPress={() => open("decline")} />
+              </>
+            ))}
           </Row>
         );
       }

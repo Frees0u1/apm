@@ -80,6 +80,8 @@ export const agentStatsOk = z.object({
   permissions: permissionStatsSchema.nullable(),
   // null: the CLI printed none (an older one, or --since all), and always for a PR's view.
   delivery: deliveryStatsSchema.nullable(),
+  // true: the last saved read, shown while a fresh one is read (the board server has just started). computedAt is the saved read's time.
+  stale: z.boolean().optional(),
 });
 export type AgentStats = z.infer<typeof agentStatsOk>;
 
@@ -95,6 +97,28 @@ export const agentStats = defineRpc({
   }),
   output: z.discriminatedUnion("status", [
     agentStatsOk,
+    z.object({ status: z.literal("no-checkout") }),
+    z.object({ status: z.literal("error"), message: z.string() }),
+  ]),
+});
+
+// The supervisor's day (`apm-flow supervisor summary --json`, supervisorDay in workflow/lib/stats.mjs): counts of the supervisor's
+// swaps and its permission and code decisions, and the process-defect issues it filed, each once.
+export const supervisorDaySchema = z.object({
+  since: z.string().nullable(),
+  swaps: z.number(),
+  permissions: z.object({ approved: z.number(), escalated: z.number() }),
+  code: z.object({ approved: z.number(), escalated: z.number() }),
+  defects: z.array(z.object({ issue: z.number().int(), title: z.string(), at: z.union([z.string(), z.number()]).nullable().optional() })),
+});
+export type SupervisorDay = z.infer<typeof supervisorDaySchema>;
+
+// The summary of the board machine's local day for one repository, from the repository's checkout on this host.
+export const supervisorSummary = defineRpc({
+  name: "apm.supervisor.summary",
+  input: z.object({ repo: z.string(), refresh: z.boolean().optional() }),
+  output: z.discriminatedUnion("status", [
+    z.object({ status: z.literal("ok"), computedAt: z.string(), day: supervisorDaySchema }),
     z.object({ status: z.literal("no-checkout") }),
     z.object({ status: z.literal("error"), message: z.string() }),
   ]),

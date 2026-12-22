@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, FALLBACK_MS, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
+import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
@@ -31,8 +32,27 @@ const panel = (over: Partial<Panel> & { live?: boolean } = {}): Panel => ({
   capacity: [{ role: "implementer", active: 1, max: 3 }], providers: [{ name: "codebuddy", allowed: true, running: [], pause: null, quota: null }], queue: 0, queued: [], signals: 0, promotions: [], relays: [], narrative: null, outbox: [], watch: { at: null, digest: null, facts: [] }, models: [], ...over,
 });
 
-// A `read` that prints what the one-shot fallback would, through the given fake CLI.
-const readVia = (cli: ApmDeps["cli"]): ApmDeps["read"] => async (checkout, op, args) => JSON.parse(await cli(checkout, fallbackArgs(op, args)));
+// The part of a live panel that `engine panel --live --part <name>` prints (workflow/lib/engine/panel.mjs), cut from a full
+// fixture. The fixtures hold whole panels; the engine side's slicing has its own tests (test/workflow-engine-panel.test.mjs).
+function partJson(op: string, p: Panel): unknown {
+  const live = p.runs.filter((r) => ["queued", "starting", "running", "waiting"].includes(r.state)).length;
+  const pick = (keys: string[]) => Object.fromEntries(keys.filter((k) => k in p).map((k) => [k, (p as Record<string, unknown>)[k]]));
+  if (op === "panel-status") return { ...pick(["at", "health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisor", "nonBlocking", "preflight", "profile", "runtime", "narrative", "outbox", "watch", "models", "decisions", "permissions", "mergeQueue", "attention", "capacity", "providers", "queue"]), liveRuns: live };
+  if (op === "panel-inbox") return pick(["at", "decisions", "permissions", "noVerdict", "mergeQueue"]);
+  if (op === "panel-runs") return pick(["at", "runs", "runsTotal", "runsMore", "runsCursor", "queued"]);
+  if (op === "panel-runtime") return pick(["at", "runtime", "runtimeError"]);
+  return {
+    at: p.at, stale: p.stale, paused: p.runtime.some((e) => e.kind === "pause" && !e.provider && !e.expired), supervisorMode: panelSupervisorMode(p), supervisorOnline: Boolean(p.supervisor?.online),
+    decisions: p.decisions.length, supervisorDecisions: p.decisions.filter((d) => d.notifySupervisor !== false).length, toApprove: p.toApprove.length, runs: live, day: p.day,
+  };
+}
+
+// A `read` that prints what the one-shot fallback would, through the given fake CLI. A fake that answers with a whole
+// panel is cut into the part the op asks for.
+const readVia = (cli: ApmDeps["cli"]): ApmDeps["read"] => async (checkout, op, args) => {
+  const json = JSON.parse(await cli(checkout, fallbackArgs(op, args)));
+  return op.startsWith("panel-") && op !== "panel-live" && json && typeof json === "object" && "runs" in json && "toApprove" in json ? partJson(op, json) : json;
+};
 
 function fakes(over: Partial<ApmDeps> = {}) {
   const calls: { checkout: string; args: string[] }[] = [];
@@ -44,7 +64,8 @@ function fakes(over: Partial<ApmDeps> = {}) {
     host: () => ({ checkout: "/src/widgets", running: false, lastTick: NOW - 12_000, error: null }),
     cli: async (checkout, args) => {
       calls.push({ checkout, args });
-      const key = args.filter((a, i) => !(a === "--by" || args[i - 1] === "--by")).join(" ");
+      // `--part <name>` prints a part of the live panel: the fake holds the whole panel and `readVia` cuts the part.
+      const key = args.filter((a, i) => !(a === "--by" || args[i - 1] === "--by" || a === "--part" || args[i - 1] === "--part")).join(" ");
       return key in outputs ? JSON.stringify(outputs[key]) : "done";
     },
     // The worker's stand-in: the same JSON the one-shot fallback would print, through the fake CLI.
@@ -172,7 +193,7 @@ test("apm server: a subscription pushes its part now, after a write, and stops w
   const ctl = new AbortController();
   await apm.watch("acme/widgets", "status", (e) => void pushed.push(e), ctl.signal);
   await apm.watch("acme/widgets", "inbox", (e) => void inboxPushed.push(e), ctl.signal);
-  assert.equal(f.calls.filter((c) => c.args[1] === "panel").length, 1, "both parts share one read");
+  assert.deepEqual(f.calls.filter((c) => c.args[1] === "panel").map((c) => c.args.join(" ")), ["engine panel --live --part status --json", "engine panel --live --part inbox --json"], "each part reads only its own part, once");
   const s = pushed[0] as EngineStatus;
   assert.deepEqual([s.panel?.profile.name, s.counts.runs, s.counts.waits], ["codebuddy-only", 1, 0]);
   f.outputs["engine panel --live --json"] = panel({ live: true, decisions: [{ id: "d-1", kind: "stalled", question: "Retry?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds" }], ref: { pr: 137 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] });
@@ -242,12 +263,12 @@ test("apm server: changed(repo) immediately pushes updated state to all panel an
 test("apm server: a panel whose output only differs in its read time is not parsed again; a changed one is (#656)", async () => {
   const f = fakes();
   const apm = createApm(f.deps);
-  const first = await apm.read("acme/widgets", true);
+  const first = await apm.read("acme/widgets", "status", true);
   f.outputs["engine panel --live --json"] = panel({ live: true, at: iso(-5000) });
-  const same = await apm.read("acme/widgets", true);
+  const same = await apm.read("acme/widgets", "status", true);
   assert.equal(same.panel, first.panel, "the parsed panel is reused");
   f.outputs["engine panel --live --json"] = panel({ live: true, at: iso(-9000), queue: 3 });
-  const changed = await apm.read("acme/widgets", true);
+  const changed = await apm.read("acme/widgets", "status", true);
   assert.notEqual(changed.panel, first.panel);
   assert.equal(changed.panel?.queue, 3);
 });
@@ -287,12 +308,12 @@ test("apm server: mergeQueue reads engine merge-queue alone while the full panel
   const calls: string[] = [];
   const heldCli: ApmDeps["cli"] = (checkout, args) => { calls.push(args.join(" ")); return args[1] === "panel" ? held : inner(checkout, args); };
   const apm = createApm({ ...f.deps, cli: heldCli, read: readVia(heldCli) });
-  void apm.read("acme/widgets");
+  void apm.read("acme/widgets", "status");
   const queue = { v: 2, at: null, snapshotAt: null, paused: null, prs: [{ pr: 7, stage: "next", why: "x", head: "abc", approvedHead: "abc", needsYou: false, position: 1 }], holds: [], merged: [] };
   f.outputs["engine merge-queue --json"] = queue;
   const got = await apm.mergeQueue("acme/widgets");
   assert.deepEqual(got.mergeQueue?.prs.map((e) => e.pr), [7]);
-  assert.deepEqual(calls, ["engine panel --live --json", "engine merge-queue --json"]);
+  assert.deepEqual(calls, ["engine panel --live --part status --json", "engine merge-queue --json"]);
   // JSON null is no record; a body the schema refuses and an unknown repository reject, the section shows the error.
   f.outputs["engine merge-queue --json"] = null;
   assert.deepEqual(await apm.mergeQueue("acme/widgets"), { mergeQueue: null });
@@ -332,7 +353,7 @@ test("apm server: a CLI error of engine line reaches the caller (#1030)", async 
 
 test("apm server: an unreadable panel is an error the header shows; no checkout means not set up", async () => {
   const f = fakes({ cli: async () => Promise.reject(Object.assign(new Error("config: profile fast is invalid\nmore"), { stdout: "" })) });
-  const r = await createApm(f.deps).read("acme/widgets");
+  const r = await createApm(f.deps).read("acme/widgets", "status");
   assert.deepEqual([r.panel, r.error], [null, "config: profile fast is invalid"]);
   const status = partOf("acme/empty", "status", { checkout: null, panel: null, error: null }, null, NOW) as EngineStatus;
   assert.equal(engineHeader(status, NOW).state, "unset");
@@ -364,7 +385,7 @@ test("apm server: setSupervisorMode writes the runtime switch via CLI with --by 
   // Status feed must forward supervisorMode in status.panel so the UI switch reflects live state.
   const idleCli: ApmDeps["cli"] = async () => JSON.stringify({ ...panel(), supervisorMode: "idle" });
   const apm = createApm({ ...f.deps, cli: idleCli, read: readVia(idleCli) });
-  const got = await apm.read("acme/widgets", true);
+  const got = await apm.read("acme/widgets", "status", true);
   assert.equal(got.panel?.supervisorMode, "idle");
   const pushed: unknown[] = [];
   const ac = new AbortController();
@@ -846,7 +867,7 @@ test("apm server: startWork returns alreadyRunning metadata when admit refuses s
           stdout: JSON.stringify({ ok: false, reasons: ["already running: #191 implementer (run r9)"] }),
         });
       }
-      if (cmd === "engine panel --live --json") {
+      if (cmd === "engine panel --live --part runs --json") {
         return JSON.stringify(panel({ live: true, runs: runActive ? [run({ run: "r9", ref: { issue: 191, pr: null }, state: "running", agentId: "agent-9" })] : [] }));
       }
       return "unexpected";
@@ -999,25 +1020,49 @@ test("native question asks parse in askSchema (and pre-upgrade asks stay compati
   ]);
 });
 
+test("a held intake ask carries its draft; permission passes the decline note and the edited draft to the engine", async () => {
+  const held = {
+    run: "r3", request: "q-file", role: "planner", provider: "claude", model: null,
+    ref: { issue: 712, pr: null }, agentId: "a4", subject: "apm-flow request file --file d.json", rule: "rule:intake-file", pattern: null, at: iso(0),
+    held: "intake-file",
+    draft: { repo: "acme/widgets", title: "T", type: "Bug", labels: ["Area:Kit"], body: "B", file: "d.json", noEdit: null },
+  };
+  const parsed = panelSchema.parse(panel({ permissions: [held, { ...held, request: "q-bad", draft: { repo: "acme/widgets", error: "ENOENT", file: "d.json", noEdit: "ENOENT" } }] }));
+  assert.equal(parsed.permissions[0].draft?.noEdit, null);
+  assert.equal(parsed.permissions[1].draft?.error, "ENOENT");
+
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await apm.permission("acme/widgets", "r3", "q-file", "deny", undefined, "Not now");
+  await apm.permission("acme/widgets", "r3", "q-file", "once", undefined, undefined, { title: "New", labels: ["Area:Kit"], body: "B2" }, parsed.permissions[0].draft!);
+  assert.deepEqual(f.calls.map((c) => c.args), [
+    ["engine", "permission", "r3", "q-file", "deny", "--note", "Not now", "--by", "alice"],
+    ["engine", "permission", "r3", "q-file", "once", "--draft", JSON.stringify({ title: "New", labels: ["Area:Kit"], body: "B2" }), "--shown", JSON.stringify(parsed.permissions[0].draft), "--by", "alice"],
+  ]);
+});
+
 /* ---------- The rich sidebar ---------- */
 
 const DAY = NOW - 6 * 3600_000;
 const hostOf = (running: boolean, error: string | null = null) => ({ checkout: "/src/widgets", running, lastTick: NOW, error });
 const decision = (id: string) => ({ id, kind: "stalled", question: "Retry?", facts: null, options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds" }], ref: { pr: 137 }, run: null, at: iso(0), maintainerOnly: false, recommendation: null });
 
+// The sidebar's read of a repository (`panel-sidebar`), cut from a whole panel fixture.
+const side = (checkout: string, p: Panel) => ({ checkout, panel: null, side: partJson("panel-sidebar", p) as LiveSidebar, error: null });
+
 test("sidebarOf: totals the repositories and counts today from dayStart", () => {
   const a = panel({ decisions: [decision("d-1"), decision("d-2")], toApprove: [{ pr: 1, title: null, head: null }], runs: [run(), run({ run: "r2", state: "done" })], day: { opened: [DAY - 1, DAY, NOW - 1000], merged: [DAY - 5, NOW - 2000] } });
   const b = panel({ supervisorMode: "autopilot", decisions: [decision("d-3")], toApprove: [{ pr: 2, title: null, head: null }, { pr: 3, title: null, head: null }], runs: [run({ run: "r3" })], day: { opened: [NOW - 5], merged: [] }, runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", drain: false, hard: true }] });
   const s = sidebarOf([
-    { repo: "acme/widgets", read: { checkout: "/x", panel: a, error: null }, host: hostOf(false) },
-    { repo: "acme/gadgets", read: { checkout: "/y", panel: b, error: null }, host: hostOf(false) },
+    { repo: "acme/widgets", read: side("/x", a), host: hostOf(false) },
+    { repo: "acme/gadgets", read: side("/y", b), host: hostOf(false) },
   ], DAY);
   assert.deepEqual(s, { repos: 2, engine: { running: 1, stopped: 1, error: 0 }, supervisor: { idle: 0, copilot: 1, autopilot: 1, offline: 0 }, decisions: 3, toApprove: 3, running: 2, todayOpened: 3, todayMerged: 1, errors: [] });
 });
 
 test("sidebarOf: an engine is on unless an all-provider pause is set (host.running is only true during a tick); a stale panel is an error", () => {
   const pause = (over: object) => ({ id: "pause-1", kind: "pause" as const, at: iso(0), by: "alice", ...over });
-  const state = (p: Panel) => sidebarOf([{ repo: "acme/widgets", read: { checkout: "/x", panel: p, error: null }, host: hostOf(false) }], DAY).engine;
+  const state = (p: Panel) => sidebarOf([{ repo: "acme/widgets", read: side("/x", p), host: hostOf(false) }], DAY).engine;
   assert.deepEqual(state(panel()), { running: 1, stopped: 0, error: 0 });
   assert.deepEqual(state(panel({ runtime: [pause({ drain: false, hard: true })] })), { running: 0, stopped: 1, error: 0 });
   assert.deepEqual(state(panel({ runtime: [pause({ expired: true })] })), { running: 1, stopped: 0, error: 0 }, "an expired pause is over");
@@ -1028,14 +1073,14 @@ test("sidebarOf: an engine is on unless an all-provider pause is set (host.runni
 test("sidebarOf: a repository whose panel read failed is an engine error and the others still count", () => {
   const ok = panel({ decisions: [decision("d-1")], day: { opened: [NOW], merged: [NOW] } });
   const s = sidebarOf([
-    { repo: "acme/widgets", read: { checkout: "/x", panel: ok, error: null }, host: hostOf(true) },
-    { repo: "acme/broken", read: { checkout: "/y", panel: null, error: "engine panel failed" }, host: hostOf(true) },
+    { repo: "acme/widgets", read: side("/x", ok), host: hostOf(true) },
+    { repo: "acme/broken", read: { checkout: "/y", panel: null, side: null, error: "engine panel failed" }, host: hostOf(true) },
   ], DAY);
   assert.deepEqual([s.engine, s.decisions, s.todayOpened, s.todayMerged, s.errors], [{ running: 1, stopped: 0, error: 1 }, 1, 1, 1, [{ repo: "acme/broken", message: "engine panel failed" }]]);
 });
 
 test("sidebarOf: a supervisor is offline only when its mode needs an agent now", () => {
-  const sup = (over: Partial<Panel>) => Object.entries(sidebarOf([{ repo: "acme/widgets", read: { checkout: "/x", panel: panel(over), error: null }, host: hostOf(false) }], DAY).supervisor).find(([, n]) => n)?.[0];
+  const sup = (over: Partial<Panel>) => Object.entries(sidebarOf([{ repo: "acme/widgets", read: side("/x", panel(over)), host: hostOf(false) }], DAY).supervisor).find(([, n]) => n)?.[0];
   assert.equal(sup({ supervisorMode: "idle", supervisor: null }), "idle");
   assert.equal(sup({ supervisorMode: "autopilot" }), "autopilot");
   assert.equal(sup({ supervisorMode: "autopilot", supervisor: null }), "offline");
@@ -1136,7 +1181,7 @@ test("watchSidebar: a write to one repository reads only that repository again",
   ctl.abort();
 });
 
-test("watchSidebar: shares the panel read with the board, pushes only a changed summary, and runs nothing but engine panel", async () => {
+test("watchSidebar: reads only the sidebar part, never the whole live panel, pushes only a changed summary, and runs nothing but engine panel", async () => {
   const f = fakes();
   const apm = createApm(f.deps);
   const pushed: unknown[] = [];
@@ -1144,8 +1189,7 @@ test("watchSidebar: shares the panel read with the board, pushes only a changed 
   const ctl = new AbortController();
   await apm.watch("acme/widgets", "status", (e) => void statusPushed.push(e), ctl.signal);
   await apm.watchSidebar(["acme/widgets"], DAY, (e) => void pushed.push(e), ctl.signal);
-  assert.equal(f.calls.length, 1, "one engine panel read serves both");
-  assert.deepEqual(f.calls[0].args, ["engine", "panel", "--live", "--json"]);
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), ["engine panel --live --part status --json", "engine panel --live --part sidebar --json"], "each reads only its own part");
   assert.equal(pushed.length, 1);
   f.timers[f.timers.length - 1]();
   await new Promise((res) => setTimeout(res, 10));
@@ -1157,7 +1201,7 @@ test("watchSidebar: shares the panel read with the board, pushes only a changed 
   ctl.abort();
 });
 
-test("board reads: board open and APM open share one live panel read per repository, with no history or attention read (#1304)", async () => {
+test("board reads: board open and APM open read each part of the live panel once per repository, never the whole panel, with no history or attention read (#1304, #1559)", async () => {
   const f = fakes();
   const apm = createApm(f.deps);
   const ctl = new AbortController();
@@ -1170,8 +1214,7 @@ test("board reads: board open and APM open share one live panel read per reposit
   await apm.watch("acme/widgets", "runs", push, ctl.signal);
   await apm.watch("acme/widgets", "runtime", push, ctl.signal);
   assert.equal(pushed.length, 5);
-  assert.equal(f.calls.length, 1, "one shared read serves the sidebar and all four subscriptions");
-  assert.deepEqual(f.calls[0].args, ["engine", "panel", "--live", "--json"]);
+  assert.deepEqual(f.calls.map((c) => c.args.join(" ")), ["sidebar", "status", "inbox", "runs", "runtime"].map((part) => `engine panel --live --part ${part} --json`), "one read for each part");
   assert.ok(!f.calls.some((c) => c.args[1] === "runs"), "no history page and no attention page at open");
   ctl.abort();
 });
@@ -1212,8 +1255,8 @@ test("live panel parity: the shared feed and the sidebar keep their counts on th
   assert.deepEqual(liveRuns, { repo: "acme/widgets", runs: liveRows, runsTotal: liveRows.length, runsMore: 0, runsCursor: null, queued, error: null });
   assert.deepEqual(fullRuns.runs, [...liveRows, ...historyRows]);
   assert.deepEqual(liveRuns.queued, fullRuns.queued, "queued jobs stay equal");
-  const fullSide = sidebarOf([{ repo: "acme/widgets", read: { checkout: "/x", panel: full, error: null }, host }], DAY);
-  const liveSide = sidebarOf([{ repo: "acme/widgets", read: { checkout: "/x", panel: live, error: null }, host }], DAY);
+  const fullSide = sidebarOf([{ repo: "acme/widgets", read: side("/x", full), host }], DAY);
+  const liveSide = sidebarOf([{ repo: "acme/widgets", read: side("/x", live), host }], DAY);
   assert.deepEqual([liveSide.engine, liveSide.decisions, liveSide.toApprove, liveSide.running, liveSide.todayOpened, liveSide.todayMerged],
     [fullSide.engine, fullSide.decisions, fullSide.toApprove, fullSide.running, fullSide.todayOpened, fullSide.todayMerged],
     "the sidebar keeps engine, decisions, toApprove, running, opened-today and merged-today");
@@ -1288,7 +1331,7 @@ test("apm server: a new subscription gets the last good read while the fresh rea
 test("apm server: a last read older than 10 minutes, and a failed read, are not pushed first (#950)", async () => {
   const h = held();
   const apm = createApm(h.deps);
-  await apm.read("acme/widgets", true);
+  await apm.read("acme/widgets", "status", true);
   h.clockAt.now += LAST_READ_MAX_MS + 1;
   let release = h.hold();
   const got: unknown[] = [];
@@ -1304,7 +1347,7 @@ test("apm server: a last read older than 10 minutes, and a failed read, are not 
   const h2 = held();
   h2.failing(true);
   const apm2 = createApm(h2.deps);
-  assert.ok((await apm2.read("acme/widgets", true)).error);
+  assert.ok((await apm2.read("acme/widgets", "status", true)).error);
   h2.failing(false);
   h2.clockAt.now += 4_000;
   release = h2.hold();
@@ -1320,9 +1363,9 @@ test("apm server: a last read older than 10 minutes, and a failed read, are not 
 test("apm server: a failed read does not replace the last good read (#950)", async () => {
   const h = held();
   const apm = createApm(h.deps);
-  await apm.read("acme/widgets", true);
+  await apm.read("acme/widgets", "status", true);
   h.failing(true);
-  assert.ok((await apm.read("acme/widgets", true)).error);
+  assert.ok((await apm.read("acme/widgets", "status", true)).error);
   h.failing(false);
   h.clockAt.now += 4_000;
   const release = h.hold();
@@ -1339,7 +1382,7 @@ test("apm server: a failed read does not replace the last good read (#950)", asy
 test("apm server: after a write no last read from before it is pushed, including a read that was running during it (#950)", async () => {
   const h = held();
   const apm = createApm(h.deps);
-  await apm.read("acme/widgets", true);
+  await apm.read("acme/widgets", "status", true);
   await apm.decide("acme/widgets", "d-0", "retry");
   h.clockAt.now += 4_000;
   let release = h.hold();
@@ -1356,7 +1399,7 @@ test("apm server: after a write no last read from before it is pushed, including
   const h2 = held();
   const apm2 = createApm(h2.deps);
   release = h2.hold();
-  const running = apm2.read("acme/widgets", true);
+  const running = apm2.read("acme/widgets", "status", true);
   await settle();
   await apm2.retry("acme/widgets", "r1"); // the write ends while the read is still held
   release();
@@ -1375,8 +1418,8 @@ test("apm server: after a write no last read from before it is pushed, including
 test("watchSidebar: pushes the last reads at once when every repository has one, and waits for the fresh reads when one has none (#950)", async () => {
   const h = held();
   const apm = createApm({ ...h.deps, checkoutOf: async (repo) => `/src/${repo.split("/")[1]}` });
-  await apm.read("acme/widgets", true);
-  await apm.read("acme/gadgets", true);
+  await apm.read("acme/widgets", "sidebar", true);
+  await apm.read("acme/gadgets", "sidebar", true);
   h.clockAt.now += 4_000;
   let release = h.hold();
   const got: unknown[] = [];
@@ -1694,4 +1737,55 @@ test("apm server: config() is one config-view read and no CLI run (#1489)", asyn
   assert.deepEqual(reads, [["/src/widgets", "config-view"]]);
   assert.deepEqual(f.calls, []);
   assert.deepEqual([view.repo, view.profile, view.revision, view.file], ["acme/widgets", "fast", "r1", "profiles/fast.yml"]);
+});
+
+test("apm server: a write drops the last good read of every part, and a read that started before the write is last good for no part (#1559)", async () => {
+  const f = fakes();
+  let hold: (() => void) | null = null;
+  const gate = () => new Promise<void>((resolve) => { hold = resolve; });
+  let pending: Promise<void> | null = null;
+  const apm = createApm({ ...f.deps, read: async (checkout, op, args) => { if (pending) await pending; return readVia(f.deps.cli)(checkout, op, args); } });
+  // Every part has a last good read.
+  for (const part of ["status", "inbox", "runs", "runtime", "sidebar"] as const) await apm.read("acme/widgets", part, true);
+  await apm.retry("acme/widgets", "r1");
+  const seen: string[] = [];
+  const ctl = new AbortController();
+  pending = gate();
+  void apm.watch("acme/widgets", "inbox", () => void seen.push("inbox"), ctl.signal);
+  void apm.watchSidebar(["acme/widgets"], DAY, () => void seen.push("sidebar"), ctl.signal);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(seen, [], "no part pushes an old read after the write");
+  hold!();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(seen.sort(), ["inbox", "sidebar"], "the fresh reads follow");
+  ctl.abort();
+  // A read that starts before a write and ends after it is last good for no part.
+  const apm2 = createApm({ ...f.deps, read: async (checkout, op, args) => { await pending; return readVia(f.deps.cli)(checkout, op, args); } });
+  pending = gate();
+  const running = apm2.read("acme/widgets", "runtime", true);
+  await apm2.retry("acme/widgets", "r1");
+  hold!();
+  await running;
+  const got: unknown[] = [];
+  const ctl2 = new AbortController();
+  pending = gate();
+  void apm2.watch("acme/widgets", "runtime", (e) => void got.push(e), ctl2.signal);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(got.length, 0, "the read from before the write is not the last read");
+  hold!();
+  ctl2.abort();
+});
+
+test("apm server: each part's cache is its own: a read of one part is not served to another, and equal output of a part is not parsed again (#1559)", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  const status = await apm.read("acme/widgets", "status");
+  const inbox = await apm.read("acme/widgets", "inbox");
+  assert.notEqual(status, inbox);
+  assert.deepEqual(f.calls.map((c) => c.args[4]), ["status", "inbox"]);
+  assert.equal(await apm.read("acme/widgets", "inbox"), inbox, "inside the TTL the part's own read is shared");
+  assert.equal(f.calls.length, 2);
+  const sidebar = await apm.read("acme/widgets", "sidebar");
+  assert.equal(sidebar.panel, null);
+  assert.equal(sidebar.side?.supervisorMode, "copilot");
 });

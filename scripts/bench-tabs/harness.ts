@@ -88,9 +88,12 @@ export async function openSession(t: Target): Promise<Session> {
     primaryOf: statsMod.primaryOf,
     registry: () => statsMod.readRepoRegistry(),
     run: (cwd: string, window: string) => statsMod.runBundled(cwd, window, t.cli),
+    supervisor: (cwd: string, sinceIso: string) => need<(cwd: string, sinceIso: string, cli?: string | null) => Promise<string>>(statsMod, "runSupervisorSummary", "server/stats.ts")(cwd, sinceIso, t.cli),
     titles: async () => ({}),
     closingIssues: async () => [],
     now: Date.now,
+    // The saved read the board keeps (a ref before it has none, and its Stats open waits for the CLI).
+    ...(typeof statsMod.fileSavedReads === "function" ? { saved: statsMod.fileSavedReads() } : {}),
   });
   // No Paseo workspaces: the settings entry above answers first.
   const paseo = { workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }) } };
@@ -171,6 +174,11 @@ export async function openSession(t: Target): Promise<Session> {
       if (r.status === "no-checkout") throw new Error("no checkout for the stats read");
     },
     statsCheckouts: async () => { await stats.checkouts(paseo); },
+    supervisorSummary: async () => {
+      const r = await stats.supervisorSummary(paseo, { repo: t.repo }) as { status: string; message: string };
+      if (r.status === "error") throw new Error(r.message);
+      if (r.status === "no-checkout") throw new Error("no checkout for the supervisor summary read");
+    },
     // index.server.ts docsCheckout: the checkout is found, then checked against the repository.
     docsList: async () => {
       const checkout = (await docs.checkout(await checkoutOf(), t.repo)) as string | null;

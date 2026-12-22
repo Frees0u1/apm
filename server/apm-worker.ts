@@ -1,7 +1,7 @@
 // The board's warm read worker: one `apm-flow engine serve --stdio` child per checkout answers the panel's poll reads
 // (live panel, merge queue, run pages, config view), so a poll starts no process (docs/design.md section 9). The child
-// is the same CLI that `runCli` runs (`locateEngineCli`), started on the first read and ended after an idle time or on
-// `stop()`. When it fails, the request gets one restart, then one one-shot `runCli` run of the matching CLI arguments.
+// is the same CLI that `runCli` runs (`locateEngineCli`), started by `warm` at board server start (or on the first
+// read) and ended only on `stop()`, a failure, a CLI change or removal from the `warm` list: no idle stop. When it fails, the request gets one restart, then one one-shot `runCli` run of the matching CLI arguments.
 // Writes never come here. Every dependency is injected so test/apm-worker.test.ts drives it with fake streams.
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -10,17 +10,18 @@ import type { Readable, Writable } from "node:stream";
 import { ignore } from "../shared/ignore.mjs";
 import { isLoadFailure } from "./engine-host.ts";
 
-export type WorkerOp = "panel-live" | "merge-queue" | "runs" | "config-view";
+type PanelPartOp = "panel-status" | "panel-inbox" | "panel-runs" | "panel-runtime" | "panel-sidebar";
+export type WorkerOp = "panel-live" | PanelPartOp | "merge-queue" | "runs" | "config-view";
 export type RunsArgs = { all?: boolean; attention?: boolean; since?: string; before?: string; limit?: number };
 export type ReadArgs = RunsArgs | Record<string, never>;
 
 export const REQUEST_TIMEOUT_MS = 60_000;
-export const IDLE_MS = 5 * 60_000;
 const STDERR_KEEP = 4096;
 
 // The CLI arguments that print the same JSON as the worker op: the one-shot fallback.
 export function fallbackArgs(op: WorkerOp, args: ReadArgs = {}): string[] {
   if (op === "panel-live") return ["engine", "panel", "--live", "--json"];
+  if (op.startsWith("panel-")) return ["engine", "panel", "--live", "--part", op.slice("panel-".length), "--json"];
   if (op === "merge-queue") return ["engine", "merge-queue", "--json"];
   if (op === "config-view") return ["config", "--view", "--json"];
   const a = args as RunsArgs;
@@ -70,7 +71,6 @@ export type ApmWorkerDeps = {
   execPath?: string;
   env?: Record<string, string | undefined>;
   requestTimeoutMs?: number;
-  idleMs?: number;
 };
 
 type Pending = { resolve(json: unknown): void; reject(e: Error): void; timer: unknown };
@@ -79,7 +79,6 @@ type Worker = {
   cli: string;
   version: string | null;
   pending: Map<number, Pending>;
-  idle: unknown;
   dead: boolean;
   stderr: string;
   hello: Promise<void> | null;
@@ -92,24 +91,18 @@ class WorkerReply extends Error {}
 
 export function createApmWorker(deps: ApmWorkerDeps) {
   const timeoutMs = deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
-  const idleMs = deps.idleMs ?? IDLE_MS;
   const workers = new Map<string, Worker>();
   // Unique for this client, so no reply can match a request of an earlier worker.
   let nextId = 0;
   let stopped = false;
+  // The checkouts of the newest `warm` call, or null before the first one (reads alone start workers then).
+  let wanted: Set<string> | null = null;
   let runtime = deps.execPath ?? process.execPath;
-
-  const arm = (w: Worker) => {
-    if (w.idle) deps.clearTimer(w.idle);
-    w.idle = w.pending.size ? null : deps.setTimer(() => drop(w, new WorkerGone("worker idle")), idleMs);
-  };
 
   // Ends the worker: settles every request waiting on it, ends its stdin and kills it.
   function drop(w: Worker, why: Error) {
     if (w.dead) return;
     w.dead = true;
-    if (w.idle) deps.clearTimer(w.idle);
-    w.idle = null;
     for (const [checkout, x] of workers) if (x === w) workers.delete(checkout);
     for (const p of w.pending.values()) {
       deps.clearTimer(p.timer);
@@ -135,7 +128,6 @@ export function createApmWorker(deps: ApmWorkerDeps) {
         drop(w, new Error("worker stopped: a request timed out"));
       }, timeoutMs);
       w.pending.set(id, { resolve, reject, timer });
-      if (w.idle) { deps.clearTimer(w.idle); w.idle = null; }
       try {
         w.child.stdin.write(`${JSON.stringify({ id, op, args })}\n`);
       } catch (e) {
@@ -147,7 +139,7 @@ export function createApmWorker(deps: ApmWorkerDeps) {
   function start(checkout: string, cli: string): Worker {
     const env = { ...(deps.env ?? process.env), ELECTRON_RUN_AS_NODE: "1" };
     const child = deps.spawn(runtime, [cli, "engine", "serve", "--stdio"], { cwd: checkout, env });
-    const w: Worker = { child, cli, version: null, pending: new Map(), idle: null, dead: false, stderr: "", hello: null };
+    const w: Worker = { child, cli, version: null, pending: new Map(), dead: false, stderr: "", hello: null };
     workers.set(checkout, w);
     const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
     rl.on("line", (line) => {
@@ -165,7 +157,6 @@ export function createApmWorker(deps: ApmWorkerDeps) {
       deps.clearTimer(p.timer);
       if (reply.ok) p.resolve(reply.json);
       else p.reject(new WorkerReply(String(reply.error ?? "apm-flow engine serve failed")));
-      arm(w);
     });
     child.stderr?.on("data", (d: Buffer | string) => { w.stderr = (w.stderr + String(d)).slice(-STDERR_KEEP); });
     child.on("error", (e) => {
@@ -181,7 +172,6 @@ export function createApmWorker(deps: ApmWorkerDeps) {
       const why = isLoadFailure({ code: code ?? undefined, stderr: w.stderr }) ? "the package is being reinstalled" : `exited (${code ?? signal})`;
       drop(w, new WorkerGone(`worker ${why}`));
     });
-    arm(w);
     return w;
   }
 
@@ -208,6 +198,25 @@ export function createApmWorker(deps: ApmWorkerDeps) {
   }
 
   return {
+    // Starts a worker for each checkout ahead of the first read and ends the worker of any checkout not listed.
+    // A failure is logged and never thrown: the next read starts the worker again or takes the one-shot run.
+    async warm(checkouts: string[]): Promise<void> {
+      if (stopped) return;
+      // The newest list wins: a start that an older, slower call finishes later is ended below.
+      const keep = (wanted = new Set(checkouts));
+      for (const [checkout, w] of [...workers]) {
+        if (!keep.has(checkout)) drop(w, new WorkerGone("repository no longer configured"));
+      }
+      await Promise.all(checkouts.map(async (checkout) => {
+        try {
+          const w = await workerFor(checkout);
+          if (wanted && !wanted.has(checkout)) drop(w, new WorkerGone("repository no longer configured"));
+          await w.hello;
+        } catch (e) {
+          deps.log(`apm worker: warm start failed for a repository: ${(e as Error).message}`);
+        }
+      }));
+    },
     async read(checkout: string, op: WorkerOp, args: ReadArgs = {}): Promise<unknown> {
       if (!stopped) {
         for (let attempt = 0; attempt < 2; attempt++) {

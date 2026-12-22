@@ -63,7 +63,7 @@ function fakeRepo({ failCreate = false, dropType = false, failReadback = false }
 
 test("examples.md and the fixture list the same cases", () => {
   assert.deepEqual(Object.keys(DRAFTS).sort(), Object.keys(fixture.cases).sort());
-  assert.equal(Object.keys(DRAFTS).length, 7);
+  assert.equal(Object.keys(DRAFTS).length, 8);
 });
 
 for (const [id, c] of Object.entries(fixture.cases)) {
