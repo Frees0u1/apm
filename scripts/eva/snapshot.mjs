@@ -1,6 +1,6 @@
-// Eva delivery snapshot: an offline, read-only, bounded read of the engine's run records and `merged` events for one
-// fixed UTC window, written as one versioned JSON document (workflow/spec/report.md, "Delivery snapshot").
-// It imports no engine code: it never migrates, locks or writes the state directory.
+// Eva delivery snapshot: an offline, read-only, bounded read of the engine's run records, decision records and
+// allowlisted events for one fixed UTC window, written as one versioned JSON document (workflow/spec/report.md,
+// "Delivery snapshot"). It imports no engine code: it never migrates, locks or writes the state directory.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -16,11 +16,32 @@ const EVENT_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const LEGACY_EVENTS = ["events.1.jsonl", "events.jsonl"];
 // The field patterns are shared with the sample format (scripts/eva/sample.mjs).
 export const ID = /^[\w.:-]{1,64}$/;
+export const KEY = /^(?!\/)(?![A-Za-z]:)(?!.*:\/)(?!.*\.\.)[\w.:/@-]{1,120}$/;
 const MODEL = /^(?!\/)(?![A-Za-z]:)(?!.*:\/)(?!.*\.\.)[\w.:/-]{1,64}$/;
 export const SHA = /^[0-9a-f]{7,40}$/;
 export const REPO = /^[\w.-]{1,64}\/[\w.-]{1,100}$/;
 export const SAFE_PATH = /^(?![/~])(?!.*(^|\/)\.\.(\/|$))[\w.@+/-]{1,200}$/;
 const MAX_FILES_PER_PR = 200;
+const MAX_IDS_PER_EVENT = 200;
+
+export const INTERVENTION_EVENT_KINDS = [
+  "decision",
+  "decision.answer",
+  "decision.reopened",
+  "decision.applied",
+  "decision.dismissed",
+  "permission",
+  "permission.answer",
+  "permission.resolved",
+  "permission.timeout",
+  "stall",
+  "stall.cleared",
+  "stall.resolved",
+  "run.retry",
+];
+const INTERVENTION_EVENT_SET = new Set(INTERVENTION_EVENT_KINDS);
+const RESOLUTION_EXACT = new Set(["broker", "paseo", "waiting", "vanished", "archived", "covered"]);
+const DECISION_STATUSES = new Set(["open", "answered", "applied", "dismissed", "superseded"]);
 
 const isObject = (v) => v && typeof v === "object" && !Array.isArray(v);
 const posInt = (v) => (Number.isSafeInteger(v) && v > 0 ? v : null);
@@ -166,14 +187,191 @@ function readRuns(dir, win, b, cov) {
     .map((p) => p.out);
 }
 
+function classifyResolution(v) {
+  if (v == null) return null;
+  if (typeof v !== "string") return "other";
+  if (/^maintainer:(deny|once|always|answer)$/.test(v)) return "maintainer";
+  if (/^supervisor:(deny|once|always|answer)$/.test(v)) return "supervisor";
+  if (RESOLUTION_EXACT.has(v)) return v;
+  return "other";
+}
+
+function classifyReason(v) {
+  if (v == null) return null;
+  if (typeof v !== "string") return "other";
+  const s = v.toLowerCase();
+  if (/\bby\s+hand\b/.test(s)) return "manual-retry";
+  if (/\b(retry|retried)\b/.test(s)) {
+    if (/\bby\s+engine\b/.test(s)) return "auto";
+    if (/\bby\s+\S/.test(s)) return "manual-retry";
+    return "retry";
+  }
+  if (/\bmoved\s+to\b.*\bby\s+\S/.test(s)) {
+    return /\bby\s+engine\b/.test(s) ? "auto" : "manual-retry";
+  }
+  if (/\b(maintainer|human|reply)\b/.test(s)) return "maintainer";
+  if (/\b(supervisor)\b/.test(s)) return "supervisor";
+  if (/\b(quota)\b/.test(s)) return "quota";
+  if (/\b(session|provider|reconciled|compare|update-branch|usable|new head|auto)\b/.test(s)) return "auto";
+  if (/\b(closed|merged|superseded|given up|skipped|drop|gone|lifted|dismissed)\b/.test(s)) return "closed";
+  if (/\b(orphan)\b/.test(s)) return "orphan";
+  if (/\b(timeout|timed out)\b/.test(s)) return "timeout";
+  if (/\b(no report|report)\b/.test(s)) return "no-report";
+  if (/\b(merge|conflict)\b/.test(s)) return "merge";
+  return "other";
+}
+
+function classifyActor(ans) {
+  if (!isObject(ans)) return "unknown";
+  if (ans.fromAgent === true) return "agent";
+  if (typeof ans.by === "string") {
+    const by = ans.by.trim();
+    if (by === "engine") return "engine";
+    if (by.length > 0) return "person";
+  }
+  return "unknown";
+}
+
+function allowlistIds(raw, cov) {
+  const out = [];
+  for (const x of raw) {
+    if (typeof x === "string" && ID.test(x)) {
+      if (out.length < MAX_IDS_PER_EVENT) out.push(x);
+      else cov.truncated++;
+    } else cov.nulled++;
+  }
+  return [...new Set(out)].sort();
+}
+
+function projectEvent(rec, cov) {
+  const at = parseInstant(rec.at);
+  if (at == null || typeof rec.kind !== "string" || !INTERVENTION_EVENT_SET.has(rec.kind)) return null;
+  const ids = rec.kind === "decision.dismissed" && Array.isArray(rec.ids) ? allowlistIds(rec.ids, cov) : null;
+  const supersedes = rec.kind === "decision" && Array.isArray(rec.supersedes) ? allowlistIds(rec.supersedes, cov) : null;
+  const rawOption = rec.option ?? rec.answer ?? (rec.kind === "permission" && rec.decision === "pending" ? "pending" : null);
+  return {
+    atMs: at,
+    out: {
+      kind: rec.kind,
+      at: new Date(at).toISOString(),
+      id: field(cov, rec.id ?? rec.request, ID),
+      ...(ids ? { ids } : {}),
+      ...(supersedes ? { supersedes } : {}),
+      key: field(cov, rec.key, KEY),
+      run: field(cov, rec.run, ID),
+      issue: posInt(rec.issue),
+      pr: posInt(rec.pr),
+      target: field(cov, rec.target, ID),
+      decisionKind: field(cov, rec.decisionKind, ID),
+      option: field(cov, rawOption, ID),
+      resolutionClass: classifyResolution(rec.resolution),
+      reasonClass: classifyReason(rec.why ?? rec.reason),
+    },
+  };
+}
+
+function projectDecision(rec, win, cov) {
+  const id = typeof rec.id === "string" && ID.test(rec.id) ? rec.id : null;
+  const at = parseInstant(rec.at);
+  if (!id || at == null) return null;
+  if (at >= win.until) return { afterCutoff: true };
+  let status = typeof rec.status === "string" && DECISION_STATUSES.has(rec.status) ? rec.status : null;
+  if (rec.status != null && status == null) cov.nulled++;
+  const rawClosed = rec.closedAt ?? rec.dismissed?.at ?? null;
+  const closedMs = rawClosed != null ? parseInstant(rawClosed) : null;
+  if (rawClosed != null && closedMs == null) cov.nulled++;
+  const rawAns = isObject(rec.answer) ? rec.answer : null;
+  const ansMs = rawAns?.at != null ? parseInstant(rawAns.at) : null;
+  if (rawAns?.at != null && ansMs == null) cov.nulled++;
+
+  // Clamp post-cutoff answers and closures so nothing after `until` leaks into the snapshot.
+  const closedInWindow = closedMs != null && closedMs < win.until;
+  const ansInWindow = rawAns != null && (ansMs == null || ansMs < win.until);
+  if (!ansInWindow && (status === "answered" || status === "applied")) status = "open";
+  if (!closedInWindow && (status === "dismissed" || status === "superseded")) status = "open";
+
+  const answer = ansInWindow
+    ? {
+      option: field(cov, rawAns.option, ID),
+      at: ansMs != null ? new Date(ansMs).toISOString() : null,
+      actor: classifyActor(rawAns),
+    }
+    : null;
+  const closedAt = closedInWindow ? new Date(closedMs).toISOString() : null;
+  const supersededBy = closedInWindow ? field(cov, rec.supersededBy, ID) : null;
+  const sortStamp = closedAt ?? answer?.at ?? new Date(at).toISOString();
+  return {
+    afterCutoff: false,
+    atMs: at,
+    closedMs: closedInWindow ? closedMs : null,
+    ansMs: ansInWindow ? ansMs : null,
+    sortStamp,
+    out: {
+      id,
+      kind: field(cov, rec.kind, ID),
+      key: field(cov, rec.key, KEY),
+      target: field(cov, rec.target, ID),
+      ref: { issue: posInt(rec.ref?.issue), pr: posInt(rec.ref?.pr) },
+      status,
+      at: new Date(at).toISOString(),
+      closedAt,
+      supersededBy,
+      answer,
+    },
+  };
+}
+
+function readDecisions(dir, win, b, cov) {
+  const root = path.join(dir, "decisions");
+  const names = list(root);
+  if (!names) {
+    cov.missing++;
+    return [];
+  }
+  const files = names.filter((n) => n.endsWith(".json")).map((n) => path.join(root, n));
+  const lookback = win.since - (win.until - win.since);
+  const by = new Map();
+  for (const file of files) {
+    const text = b.read(file, cov);
+    if (text == null) continue;
+    if (!b.take(cov)) break;
+    let rec;
+    try {
+      rec = JSON.parse(text);
+    } catch {
+      cov.invalid++;
+      continue;
+    }
+    const p = isObject(rec) ? projectDecision(rec, win, cov) : null;
+    if (!p) {
+      cov.invalid++;
+      continue;
+    }
+    if (p.afterCutoff) {
+      cov.afterCutoff++;
+      continue;
+    }
+    const inRange = p.atMs >= lookback
+      || (p.closedMs != null && p.closedMs >= win.since)
+      || (p.ansMs != null && p.ansMs >= win.since)
+      || p.out.status === "open";
+    if (!inRange) continue;
+    const old = by.get(p.out.id);
+    if (!old || p.sortStamp > old.sortStamp) by.set(p.out.id, p);
+  }
+  return [...by.values()]
+    .sort((x, y) => x.atMs - y.atMs || (x.out.id < y.out.id ? -1 : x.out.id > y.out.id ? 1 : 0))
+    .map((p) => p.out);
+}
+
 function readEvents(dir, win, b, cov) {
   const root = path.join(dir, "events");
   const names = list(root);
-  // The pre-day layout files are read in place, never migrated; the (pr, sha) dedupe covers a line that is in both layouts.
+  // The pre-day layout files are read in place, never migrated; dedupe covers a line that is in both layouts.
   const legacy = LEGACY_EVENTS.filter((n) => fs.existsSync(path.join(dir, n)));
   if (!names && !legacy.length) {
     cov.missing++;
-    return [];
+    return { merged: [], events: [] };
   }
   const lo = dayOf(win.since);
   const hi = dayOf(win.until);
@@ -182,7 +380,8 @@ function readEvents(dir, win, b, cov) {
     const m = EVENT_FILE.exec(n);
     if (m && m[1] >= lo && m[1] <= hi) files.push(path.join(root, n));
   }
-  const by = new Map();
+  const byMerged = new Map();
+  const byEvent = new Map();
   outer: for (const file of files) {
     const text = b.read(file, cov);
     if (text == null) continue;
@@ -199,10 +398,27 @@ function readEvents(dir, win, b, cov) {
         cov.invalid++;
         continue;
       }
-      if (ev.kind !== "merged") continue;
-      // At the limit the rest of this file is left; each later file is counted as truncated by the budget.
+      if (ev.kind === "merged") {
+        // At the limit the rest of this file is left; each later file is counted as truncated by the budget.
+        if (!b.take(cov)) continue outer;
+        const p = projectMerged(ev, cov);
+        if (!p) {
+          cov.invalid++;
+          continue;
+        }
+        if (p.atMs >= win.until) {
+          cov.afterCutoff++;
+          continue;
+        }
+        if (p.atMs < win.since) continue;
+        byMerged.set(`${p.out.pr}\0${p.out.sha}`, p);
+        continue;
+      }
+      if (!INTERVENTION_EVENT_SET.has(ev.kind)) continue;
+      // Routine broker auto-approve/deny permission events are skipped; keep pending asks and broker resolutions.
+      if (ev.kind === "permission" && ev.decision !== "pending" && ev.resolution !== "broker") continue;
       if (!b.take(cov)) continue outer;
-      const p = projectMerged(ev, cov);
+      const p = projectEvent(ev, cov);
       if (!p) {
         cov.invalid++;
         continue;
@@ -212,12 +428,17 @@ function readEvents(dir, win, b, cov) {
         continue;
       }
       if (p.atMs < win.since) continue;
-      by.set(`${p.out.pr}\0${p.out.sha}`, p);
+      const key = JSON.stringify(p.out);
+      byEvent.set(key, { atMs: p.atMs, key, out: p.out });
     }
   }
-  return [...by.values()]
+  const merged = [...byMerged.values()]
     .sort((x, y) => x.atMs - y.atMs || x.out.pr - y.out.pr || String(x.out.sha).localeCompare(String(y.out.sha)))
     .map((p) => p.out);
+  const events = [...byEvent.values()]
+    .sort((x, y) => x.atMs - y.atMs || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0))
+    .map((p) => p.out);
+  return { merged, events };
 }
 
 // Reads `dir` (the engine state directory) and returns the snapshot. `since` and `until` are ISO instants or ms; both
@@ -234,8 +455,10 @@ export function readSnapshot(dir, { since, until, limits = {}, repo = null, budg
   if (budget) for (const k of SNAPSHOT_LIMITS) lim[k] = budget.limits[k];
   const runCov = newCoverage();
   const eventCov = newCoverage();
+  const decCov = newCoverage();
   const runs = readRuns(dir, win, b, runCov);
-  const merged = readEvents(dir, win, b, eventCov);
+  const { merged, events } = readEvents(dir, win, b, eventCov);
+  const decisions = readDecisions(dir, win, b, decCov);
   const snapshot = {
     v: SNAPSHOT_VERSION,
     kind: "eva.snapshot",
@@ -244,13 +467,19 @@ export function readSnapshot(dir, { since, until, limits = {}, repo = null, budg
     window: { since: new Date(s).toISOString(), until: new Date(u).toISOString() },
     cutoff: new Date(u).toISOString(),
     limits: { maxBytes: lim.maxBytes, maxFileBytes: lim.maxFileBytes, maxRecords: lim.maxRecords },
-    inputs: { runs: { recordVersion: 2 }, events: { kind: "merged" } },
-    coverage: { runs: runCov, events: eventCov },
+    inputs: {
+      runs: { recordVersion: 2 },
+      events: { kinds: ["merged", ...INTERVENTION_EVENT_KINDS] },
+      decisions: { recordVersion: 1 },
+    },
+    coverage: { runs: runCov, events: eventCov, decisions: decCov },
     runs,
     merged,
+    events,
+    decisions,
   };
   // The revision names the content: the same input always gives the same revision.
-  snapshot.revision = crypto.createHash("sha256").update(JSON.stringify([snapshot.window, runs, merged])).digest("hex").slice(0, 16);
+  snapshot.revision = crypto.createHash("sha256").update(JSON.stringify([snapshot.window, runs, merged, events, decisions])).digest("hex").slice(0, 16);
   return snapshot;
 }
 

@@ -72,7 +72,7 @@ Paths and process ids are normalized for deterministic output. `test/workflow-en
 
 ### Delivery snapshot
 
-`npm run eva:snapshot` reads the engine state directory and prints one JSON snapshot to stdout. The command is offline and read-only. It reads the run records and the `merged` events of one fixed UTC window. It makes no GitHub call. It never migrates or writes the state directory. Later Eva scripts read the snapshot and do not read the engine state.
+`npm run eva:snapshot` reads the engine state directory and prints one JSON snapshot to stdout. The command is offline and read-only. It reads the run records, the decision records, the `merged` events and the allowlisted intervention events of one fixed UTC window. It makes no GitHub call. It never migrates or writes the state directory. Later Eva scripts read the snapshot and do not read the engine state.
 
 ```sh
 npm run eva:snapshot -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z > .apm/tmp/snapshot.json
@@ -83,7 +83,7 @@ npm run eva:snapshot -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00
 - `--max-bytes`, `--max-file-bytes` and `--max-records` set the read limits. The reader checks the size of a file before it reads the file.
 - `--repo <owner/name>` sets the `repo` field. The default is `null`.
 
-The `coverage` object counts `missing`, `invalid`, `truncated` and `afterCutoff` input for runs and for events. The snapshot contains no free text and no absolute path. [Delivery snapshot](../workflow/spec/report.md#delivery-snapshot) gives the format. `test/eva-snapshot.test.mjs` tests the reader.
+The `coverage` object counts `missing`, `invalid`, `truncated` and `afterCutoff` input for runs, events and decisions. The snapshot contains no free text and no absolute path. [Delivery snapshot](../workflow/spec/report.md#delivery-snapshot) gives the format. `test/eva-snapshot.test.mjs` tests the reader.
 
 ### Run budget
 
@@ -137,6 +137,10 @@ If the two SHAs differ, or the file is missing, the detector reports the functio
 ### ESLint suppression samples
 
 `scripts/eva/eslint-suppressions.mjs` reads `eslint-suppressions.json` at a pinned git revision and checks each entry with the repository ESLint config in isolation. It exports `scanSuppressions` and `createCollector` for `runCollectors`. It emits `active-violation` and `obsolete-suppression` samples in the shared format and records failed checks by reason code. It is offline, writes no tracked files and has no new command. [ESLint suppression samples](../workflow/spec/report.md#eslint-suppression-samples) gives the input, classes, reason codes and isolation rules. `test/eva-eslint-suppressions.test.mjs` tests the module with isolated git fixtures.
+
+### Intervention and recovery
+
+`scripts/eva/intervention.mjs` measures human-decision load and automatic recovery from one delivery snapshot. It exports `measureIntervention`, `interventionCollector`, `DETECTOR_ID`, `DETECTOR_VERSION` and `DEFAULT_HORIZON_MS`. It is a library and has no command. It runs offline under `runCollectors` with a shared budget, imports no engine code and writes nothing outside the Eva store. [Intervention and recovery](../workflow/spec/report.md#intervention-and-recovery) defines admitted issues, distinct decisions, outcome buckets, observation horizon, recovery duration and recurrence. `test/eva-intervention.test.mjs` tests the module.
 
 ### Layout and CI
 
