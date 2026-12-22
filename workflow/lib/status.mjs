@@ -1,6 +1,6 @@
 // One scan of the repository's workflow state, shared by `status`, `pool`, the scheduled report and the engine's GitHub
 // signals. Zero LLM tokens.
-import { backlogCandidates, backlogTypeExclusions, blockedReply, hasManualLabel, isEpic, isMaintainer, isSignalItem, issueFromBranch, phaseOf, queueOrder, resumeSignal, typeReasonText, userSignal } from "./protocol.mjs";
+import { backlogCandidates, backlogTypeExclusions, blockedReply, hasManualLabel, isEpic, isMaintainer, isSignalItem, issueFromBranch, phaseOf, STATES, queueOrder, resumeSignal, typeReasonText, userSignal } from "./protocol.mjs";
 import { providerNames } from "./providers.mjs";
 import { ciState } from "./engine/snapshot.mjs";
 import { filedChildren } from "./engine/publisher.mjs";
@@ -107,7 +107,23 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
   const linked = new Set(rawPrs.map((p) => issueFromBranch(config.branchPrefix, p.headRefName)).filter(Boolean));
   const backlogExcluded = (config.issueTypes?.length ? backlogTypeExclusions(issues, { open, skip: new Set(deferredIssues(config.root, { issues })), linked, dependsPattern: config.dependsPattern, catalog: config.labels, issueTypes: config.issueTypes, exclude: config.dispatch.backlog.exclude, trust: config, labeler: () => null }) : [])
     .map((e) => ({ number: e.issue.number, title: e.issue.title, priority: e.priority, reason: e.reason, type: e.type, remedy: e.remedy, detail: typeReasonText({ reason: e.reason, type: e.type }, config.issueTypes) }));
-  return { prs, blocked, ready, ranks, waiting, waitingOn, open, unanswered, backlogExcluded };
+  return { prs, blocked, ready, ranks, waiting, waitingOn, open, unanswered, backlogExcluded, epics: epicsOf(issues) };
+}
+
+// The open epics with their items, from the bodies and labels the open list already carries (no read). An item that is
+// not open counts as closed, as the tracker sweep ticks it. A split item shows how many of its own children are closed.
+const checklist = (body) => [...String(body || "").matchAll(/^\s*[-*] \[([ xX])\] #(\d+)\b\s*(.*?)\s*<!-- apm:child \S+ -->/gm)].map((m) => ({ number: Number(m[2]), title: m[3], ticked: m[1] !== " " }));
+export function epicsOf(issues) {
+  const byNumber = new Map(issues.map((i) => [i.number, i]));
+  return issues.filter(isEpic).map((epic) => {
+    const items = checklist(epic.body).map((line) => {
+      const item = byNumber.get(line.number);
+      if (!item) return { number: line.number, title: line.title, state: "closed", breakdown: null };
+      const kids = checklist(item.body);
+      return { number: item.number, title: item.title, state: names(item).find((n) => STATES.includes(n)) ?? "open", breakdown: kids.length ? { done: kids.filter((k) => k.ticked).length, total: kids.length } : null };
+    });
+    return { number: epic.number, title: epic.title, done: items.filter((i) => i.state === "closed").length, total: items.length, items };
+  });
 }
 
 // The supervisor's summary: what needs whom. queue: the merge queue record (engine/merge-queue.mjs); with it, a PR is under
@@ -177,6 +193,7 @@ export function summarize(s, { queue = null, runs = [], queued = [], bindings = 
     dependencyWait: s.waiting,
     dependencyWaitOn: s.waitingOn ?? s.waiting.map((number) => ({ number, on: [] })),
     backlogExcluded: s.backlogExcluded ?? [],
+    epics: s.epics ?? [],
   };
 }
 
@@ -202,6 +219,11 @@ export function formatSummary(sum) {
   for (const n of sum.nextUp) if (n.rank) lines.push(`  ${n.rank}. #${n.number} ${n.why}`);
   if (sum.backlogExcluded?.length) lines.push(`Backlog excluded  ${sum.backlogExcluded.map((e) => `#${e.number} (${e.priority}): ${e.detail ?? e.reason}; ${e.remedy}`).join(", ")}`);
   if (sum.dependencyWait.length) lines.push(`Waiting on dependencies  ${(sum.dependencyWaitOn ?? sum.dependencyWait.map((number) => ({ number, on: [] }))).map((w) => `#${w.number}${w.on.length ? ` (waiting on ${w.on.map((n) => `#${n}`).join(", ")})` : ""}`).join(", ")}`);
+  // Last, so the notification preview stays what it was.
+  for (const e of sum.epics ?? []) {
+    lines.push(`Epics        #${e.number} ${e.title} ${e.done}/${e.total} items`);
+    for (const it of e.items) lines.push(`  #${it.number} ${it.title}: ${it.state}${it.breakdown ? `, ${it.breakdown.done}/${it.breakdown.total} children` : ""}`);
+  }
   return lines.join("\n");
 }
 

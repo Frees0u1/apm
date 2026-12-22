@@ -384,6 +384,17 @@ export const issueSchema = z.object({
   manual: z.boolean().default(false),
   // A Blocked task-breakdown parent (a planner's split): how many of its engine-filed children are closed. Null otherwise.
   breakdown: z.object({ done: z.number().int().min(0), total: z.number().int().min(1) }).nullable().default(null),
+  // An open Epic (the Epic label): its items and how many are closed, each item with its state and its own children's progress.
+  epic: z.object({
+    done: z.number().int().min(0),
+    total: z.number().int().min(0), // 0: a hand-filed epic whose body has no tracker checklist
+    items: z.array(z.object({
+      number: z.number(),
+      title: z.string(),
+      state: z.string(), // the item's state label, or "closed"
+      breakdown: z.object({ done: z.number().int().min(0), total: z.number().int().min(1) }).nullable(),
+    })),
+  }).nullable().default(null),
 });
 export type Issue = z.infer<typeof issueSchema>;
 
@@ -392,6 +403,27 @@ export type Issue = z.infer<typeof issueSchema>;
 export function breakdownOf(body: string | null | undefined): Issue["breakdown"] {
   const lines = [...String(body ?? "").matchAll(/^\s*[-*] \[([ xX])\] #\d+\b.*<!-- apm:child \S+ -->/gm)];
   return lines.length ? { done: lines.filter((m) => m[1] !== " ").length, total: lines.length } : null;
+}
+
+// An epic's items from its tracker checklist. open: the open issues by number; an item not in it counts as closed
+// (the tracker sweep ticks a deleted item the same way). done: the closed items.
+const epicLines = (body: string | null | undefined) => [...String(body ?? "").matchAll(/^\s*[-*] \[[ xX]\] #(\d+)\b\s*(.*?)\s*<!-- apm:child \S+ -->/gm)];
+// Mode label of a tracker above split items: the engine starts no workers on it (workflow/lib/protocol.mjs EPIC_LABEL).
+export const EPIC_LABEL = "Epic";
+export const epicItemNumbers = (body: string | null | undefined): number[] => epicLines(body).map((m) => Number(m[1]));
+// Call it for an issue with the Epic label only: the label makes the epic, so a body with no checklist gives no items.
+export function epicOf(
+  body: string | null | undefined,
+  open: ReadonlyMap<number, { title: string; state: string | null; breakdown: Issue["breakdown"] }>,
+): NonNullable<Issue["epic"]> {
+  const items = epicLines(body).map((m) => {
+    const n = Number(m[1]);
+    const o = open.get(n);
+    return o
+      ? { number: n, title: o.title, state: o.state ?? "open", breakdown: o.breakdown }
+      : { number: n, title: m[2], state: "closed", breakdown: null };
+  });
+  return { done: items.filter((i) => i.state === "closed").length, total: items.length, items };
 }
 
 // review: waits on me (a code review, or a design review on a draft); revise: the verifier failed its head, so it
