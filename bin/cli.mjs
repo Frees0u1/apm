@@ -379,46 +379,6 @@ async function identityCommand(sub) {
 
 const readStdin = () => fs.readFileSync(0, "utf8");
 
-// report parse and report template. Parsing only reads: the engine collects every worker's report, records it on the
-// run and publishes it (workflow/spec/engine.md, "Delivery"). Exit 0 valid, 1 invalid.
-async function reportCommand(sub) {
-  const [{ ctx }, envelope] = await Promise.all([kit(), lib("report")]);
-  const pr = option("--pr");
-  const issue = option("--issue");
-  const target = pr || issue;
-  if (target && !/^\d+$/.test(target)) fail("--pr and --issue take a number");
-  if (sub === "template") {
-    try {
-      return console.log(envelope.reportTemplate(option("--role"), option("--status"), { issue: issue ? Number(issue) : null, pr: pr ? Number(pr) : null, head: option("--head") ?? null }));
-    } catch (e) {
-      fail(`report template --role <role> --status <status> [--issue <n>] [--pr <n>] [--head <sha>]: ${e.message}`);
-    }
-  }
-  const json = flag("--json");
-  const role = option("--role") ?? null;
-  const since = option("--since") ?? null;
-  if (since != null && Number.isNaN(Date.parse(since))) fail("--since takes an ISO time such as 2026-01-31T12:00:00Z");
-  const run = option("--run") ?? null;
-  if (run != null && !envelope.RUN_ID.test(run)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
-  let text;
-  if (target) {
-    const { config, gh } = ctx();
-    let items = gh.issueItems(Number(target));
-    // An issue's report may be on its agent PR.
-    if (issue) {
-      const prs = gh.json("pr", "list", "--head", `${config.branchPrefix}${issue}`, "--state", "all", "--json", "number") || [];
-      for (const p of prs) items = items.concat(gh.issueItems(p.number));
-    }
-    text = envelope.selectReport(items, config, { role, since, run });
-  } else text = readStdin();
-  const { report: r, errors } = envelope.extractReport(text, { lenient: true });
-  if (!r) {
-    console.log(`invalid report · ${errors.join("; ")}`);
-    return process.exit(1);
-  }
-  console.log(json ? JSON.stringify({ ...r, action: envelope.routeOf(r).action }) : envelope.formatLine(r));
-}
-
 async function main() {
   if (COMMANDS.includes(argv[0]) && !["help", "version"].includes(argv[0])) await checkArgs(argv[0], argv.slice(1));
   const [cmd, sub, ...rest] = argv;
@@ -657,9 +617,9 @@ async function main() {
     }
 
     case "profile": {
-      const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
+      const [{ v2ctx, byLogin, primaryRoot, statePath }, v2, { pinnedTo }] = await Promise.all([kit(), lib("config/commands"), lib("engine/control")]);
       const { store, primary, root } = v2ctx();
-      const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary };
+      const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary, pinned: (dropped) => pinnedTo(statePath(primaryRoot(root)), dropped) };
       return emit(cmd, () => v2.profileCommand(store, sub, argv.slice(2), opts));
     }
 
@@ -1366,16 +1326,16 @@ async function main() {
       }
     }
     case "pr-label": {
-      const [{ ctx }, { prLabel }, ident] = await Promise.all([kit(), lib("ops"), lib("identity")]);
+      const [{ ctx, stateDir, primaryRoot }, { prLabel }, ident, { listRuns: listEngineRuns }] = await Promise.all([kit(), lib("ops"), lib("identity"), lib("engine/runs")]);
       const { gh, config } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("pr-label <pr> <state|none>");
-      return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0], config, { worker: ident.hasAgentMarkers(process.env) && process.env.APM_ROLE !== "supervisor" })}`);
+      return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0], config, { worker: ident.blockedWorker(process.env, () => listEngineRuns(stateDir(primaryRoot(config.root)))) })}`);
     }
     case "issue-state": {
-      const [{ ctx, repoRoot, configStore }, { issueState }, { heldReason }, ident] = await Promise.all([kit(), lib("ops"), lib("engine/work"), lib("identity")]);
+      const [{ ctx, repoRoot, configStore, stateDir, primaryRoot }, { issueState }, { heldReason }, ident, { listRuns: listEngineRuns }] = await Promise.all([kit(), lib("ops"), lib("engine/work"), lib("identity"), lib("engine/runs")]);
       const { config, gh } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("issue-state <issue> <state>");
-      return console.log(`#${sub}: ${issueState(gh, Number(sub), rest[0], { held: rest[0] === "Working" ? heldReason(configStore(repoRoot()), gh, config, Number(sub)) : null, worker: ident.hasAgentMarkers(process.env) && process.env.APM_ROLE !== "supervisor" })}`); // a hold or pause refuses the claim
+      return console.log(`#${sub}: ${issueState(gh, Number(sub), rest[0], { held: rest[0] === "Working" ? heldReason(configStore(repoRoot()), gh, config, Number(sub)) : null, worker: ident.blockedWorker(process.env, () => listEngineRuns(stateDir(primaryRoot(config.root)))) })}`); // a hold or pause refuses the claim
     }
     case "ci": {
       const [{ ctx }, ci] = await Promise.all([kit(), lib("ci")]);
@@ -1403,12 +1363,25 @@ async function main() {
       return audit(config, gh, { dryRun: flag("--dry-run"), fix: flag("--fix"), dir: stateDir(primaryRoot(config.root)) }).forEach((l) => console.log(l));
     }
     case "report": {
-      if (["parse", "template"].includes(sub)) return reportCommand(sub);
+      if (["parse", "template"].includes(sub)) {
+        const [{ reportCommand }, envelope] = await Promise.all([lib("report-command"), lib("report")]);
+        const { out, code } = await reportCommand(sub, { kit, envelope, option, flag, fail, readStdin });
+        console.log(out);
+        return process.exit(code);
+      }
       if (sub && !sub.startsWith("-")) fail(await usage(cmd));
       const [{ ctx }, { report }] = await Promise.all([kit(), lib("notify")]);
       const { config, gh } = ctx();
       const msg = report(config, gh, { force: flag("--force"), dryRun: flag("--dry-run") });
       return msg && console.log(msg);
+    }
+    case "notify": {
+      if (sub !== "log") fail(await usage(cmd));
+      const [{ ctx, stateDir, primaryRoot }, { readNotifyLog }] = await Promise.all([kit(), lib("notify")]);
+      const entries = readNotifyLog(stateDir(primaryRoot(ctx().config.root)));
+      if (flag("--json")) return console.log(JSON.stringify(entries, null, 2));
+      const refOf = (e) => (e.ref ? `${e.ref.kind === "pr" ? "PR " : ""}#${e.ref.number}` : "-");
+      return entries.forEach((e) => console.log(`${new Date(e.at).toISOString()}  ${e.channel.padEnd(5)}  ${e.event}  ${e.repo ?? "-"}  ${refOf(e)}  ${e.title}: ${e.message}`));
     }
     case "quota": {
       const [{ ctx, stateDir, primaryRoot, configStore, loadConfig, setPersonal }, { resolveProvider, roleProviders }, { formatQuota, readUsage }, { recoveryProviderStatus }] = await Promise.all([kit(), lib("providers"), lib("engine/quota"), lib("engine/recovery")]);
@@ -1477,8 +1450,17 @@ async function main() {
       return;
     }
     case "request": {
-      const [{ repoRoot, repoSlug, makeGh }, requestCli] = await Promise.all([kit(), lib("request")]);
-      return requestCli.runRequestCli({ sub, root: repoRoot(), flag, option, options, positional, fail, makeGh, repoSlug, log: console.log });
+      const [{ repoRoot, repoSlug, makeGh }, requestCli, skills] = await Promise.all([kit(), lib("request"), lib("skills")]);
+      // --upstream files on the kit's repository and needs no local one: outside a repository gh runs in the current directory.
+      const rootFor = (upstream) => {
+        if (!upstream) return repoRoot();
+        try {
+          return repoRoot();
+        } catch {
+          return process.cwd();
+        }
+      };
+      return requestCli.runRequestCli({ sub, rootFor, kit: { packageRoot: skills.PACKAGE_ROOT, version: skills.VERSION }, flag, option, options, positional, fail, makeGh, repoSlug, log: console.log });
     }
     case "review": {
       if (sub !== "plan") fail("review plan [--base <ref>] [--json]");
@@ -1665,44 +1647,6 @@ async function main() {
       const problems = checkMemory(out.text);
       console.log(`added to ${rel}${problems.length ? `\nnow over the limit, prune it: ${problems.join("; ")}` : ""}`);
       return process.exit(problems.length ? 1 : 0);
-    }
-
-    case "feedback": {
-      // Options first: they may come before the kind, and what is left after the kind is the text.
-      const [feedback, skills] = await Promise.all([lib("feedback"), lib("skills")]);
-      const title = option("--title");
-      const bodyFile = option("--body-file");
-      const noEnv = flag("--no-env");
-      const dryRun = flag("--dry-run");
-      const kind = argv[1];
-      const usageLine = "feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--no-env] [--dry-run] [--] [<text>...]";
-      if (!Object.hasOwn(feedback.KINDS, kind ?? "")) fail(`${usageLine}\nkind is one of ${Object.keys(feedback.KINDS).join(", ")}`);
-      let text = positional(2).join(" ");
-      if (bodyFile) {
-        let fromFile;
-        try {
-          fromFile = bodyFile === "-" ? readStdin() : fs.readFileSync(bodyFile, "utf8");
-        } catch (e) {
-          fail(`${usageLine}\ncannot read --body-file ${bodyFile}: ${e.code || e.message}`);
-        }
-        text = [text, fromFile].filter((t) => t.trim()).join("\n\n");
-      }
-      let issue, repo;
-      try {
-        issue = feedback.feedbackIssue({ kind, title, text, env: noEnv ? null : feedback.environment(skills.VERSION) });
-        repo = feedback.kitRepo(feedback.readPackage(skills.PACKAGE_ROOT));
-      } catch (e) {
-        fail(`${usageLine}\n${e.message}`);
-      }
-      if (dryRun) return console.log(`${feedback.formatPreview(repo, issue)}\n\n(dry run: nothing was filed)`);
-      try {
-        return console.log(`filed ${feedback.fileFeedback(repo, issue)}`);
-      } catch (e) {
-        // Never e.message: it holds the whole command line, body included.
-        const why = (e.stderr || "").toString().trim() || (e.signal ? `gh was stopped by ${e.signal}` : `gh exited with status ${e.status ?? "unknown"}`);
-        console.error(`could not file the issue on ${repo}: ${why}\nCheck \`gh auth status\`, or retry with --dry-run and file it by hand.`);
-        return process.exit(1);
-      }
     }
 
     case "lint": {

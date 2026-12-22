@@ -84,12 +84,16 @@ export function editBinding(state, issue, fn, now = Date.now()) {
 
 // Why admission did not send the binding's waiting events: `refusal` { kind, reasons, selfClearing, at }, written by
 // dispatchTurns only when the reasons change, removed when a turn begins or the inbox empties (editBinding).
-export function setRefusal(state, issue, { kind, reasons, selfClearing }, now = Date.now()) {
+// `pinWait`: the pinned provider whose own pause or quota refused the turn. Its `since` survives a change of the reasons'
+// words (a pause's `until`), so the wait the quota-handoff card times is not restarted; it ends with the refusal.
+export function setRefusal(state, issue, { kind, reasons, selfClearing, pinWait = null }, now = Date.now()) {
   return editBinding(state, issue, (b, cur) => {
     const next = { kind, reasons, selfClearing: Boolean(selfClearing) };
     const old = cur?.refusal;
-    if (!cur || (old && old.kind === kind && old.selfClearing === next.selfClearing && JSON.stringify(old.reasons) === JSON.stringify(reasons))) return null;
-    b.refusal = { ...next, at: new Date(now).toISOString() };
+    const same = (old?.pinWait?.provider ?? null) === pinWait;
+    if (!cur || (old && same && old.kind === kind && old.selfClearing === next.selfClearing && JSON.stringify(old.reasons) === JSON.stringify(reasons))) return null;
+    const at = new Date(now).toISOString();
+    b.refusal = { ...next, at, ...(pinWait ? { pinWait: { provider: pinWait, since: same ? old.pinWait.since : at } } : {}) };
     return b;
   }, now);
 }

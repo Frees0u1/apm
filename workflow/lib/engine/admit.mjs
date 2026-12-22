@@ -9,7 +9,7 @@
 // clears by itself (a quota refusal, a pause that is the engine's quota pause or has an end time) and notes[] what the
 // caller should know without refusing (a fallback provider, a thinking level mapped down).
 import { ignore } from "../../../shared/ignore.mjs";
-import { hasManualLabel, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
+import { hasManualLabel, isEpic, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { allParticipatingProviders, resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
 import { conditionMet } from "../config/runtime.mjs";
@@ -119,6 +119,7 @@ export function admit(job, ctx) {
   if (!force) {
     if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
     else if (hasManualLabel(ctx.pr)) reasons.push(`manual: #${ctx.pr.number ?? job.pr} is managed manually`);
+    if (STARTS_WORK.includes(role) && isEpic(ctx.issue)) reasons.push(`epic: #${ctx.issue.number ?? job.issue} is an epic: its items are the work`);
     if (isNewWork(job) && job.issue && ctx.openDecision) reasons.push(`waiting on maintainer: decision ${ctx.openDecision.id} (${ctx.openDecision.kind})`);
     if (STARTS_WORK.includes(role) && job.issue && ctx.pendingPause) reasons.push(`pause pending: #${job.issue}`);
   }
@@ -158,12 +159,21 @@ export function admit(job, ctx) {
   let provider = null;
   // Why the engine chose the provider (a balancer pick, a fallback, a reviewer kept apart); null for a named or pinned one.
   let providerReason = null;
+  let pinWait = null;
   if (job.provider) {
     if (!allowed.includes(job.provider) && !force && !job.pinned) reasons.push(`provider policy: ${job.provider} is not among ${role}'s providers (${allowed.join(", ")})`);
     else if (job.pinned && !force && !providerEnabled(config, ctx, job.provider)) reasons.push(`provider policy: ${parseTarget(job.provider).provider} is not in the active profile; its remaining work waits until it is, or until the maintainer lets it finish (apm-flow profile drain ${parseTarget(job.provider).provider}) or hands it off`);
-    if (pauseOf(job.provider)) refuse(`paused: ${job.provider} (${pauseOf(job.provider)})`, pauseClears(job.provider));
+    // A pinned turn refused for its own provider's pause or quota waits in place; pinWait lets the queue time the wait
+    // (a quota-handoff card opens after a while).
+    if (pauseOf(job.provider)) {
+      refuse(`paused: ${job.provider} (${pauseOf(job.provider)})`, pauseClears(job.provider));
+      if (job.pinned) pinWait = { provider: job.provider };
+    }
     const st = statusOf(job.provider);
-    if (!st.available) refuse(`quota: ${job.provider} unavailable (${st.detail})`, true);
+    if (!st.available) {
+      refuse(`quota: ${job.provider} unavailable (${st.detail})`, true);
+      if (job.pinned) pinWait = { provider: job.provider };
+    }
     provider = job.provider;
   } else {
     const checked = allowed.map((t) => ({ t, st: pauseOf(t) ? { available: false, detail: `paused (${pauseOf(t)})`, clears: pauseClears(t) } : { ...statusOf(t), clears: true } }));
@@ -216,7 +226,7 @@ export function admit(job, ctx) {
   // The role's policy (with the profile's override); the mode comes from the policy compiler.
   const rp = rolePolicy(config, role);
   const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(rp.caps) };
-  return { ok: reasons.length === 0, provider, providerReason, model: model || null, thinking: thinking || null, permission, reasons, selfClearing: reasons.length > 0 && clearing.length === reasons.length, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
+  return { ok: reasons.length === 0, provider, providerReason, model: model || null, thinking: thinking || null, permission, reasons, selfClearing: reasons.length > 0 && clearing.length === reasons.length, pinWait, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
 }
 
 // Whether pinned work (a bound implementer's turn, a suspended run) may run on target: the active profile uses its

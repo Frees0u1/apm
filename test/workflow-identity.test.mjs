@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { appChecks, botRecommendation, runDoctor } from "../workflow/lib/doctor.mjs";
-import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, hasAgentMarkers, humanGhEnv, isAgentSession, resolveGhLogin, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR, writePathEnv } from "../workflow/lib/identity.mjs";
+import { appFacts, browserPrompt, findDownloadedKey, GH_HELPER_RE, gitUsesGh, blockedWorker, hasAgentMarkers, isEngineRun, humanGhEnv, isAgentSession, resolveGhLogin, isWrapperDir, nextIdentityStep, paseoLaunchPath, permissionLines, defaultAppName, missingPermissions, newAppUrl, requiredPermissions, updatePaseoConfigWrapper, upsertShellWrapper, WRAPPER_DIR, writePathEnv } from "../workflow/lib/identity.mjs";
 import { updateLocalSettings } from "../workflow/lib/engine/confine.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -461,4 +461,20 @@ test("resolveGhLogin asks gh as the person: wrapper bypassed, bot tokens dropped
   for (const bad of ["", "app[bot]", "[]", "not a login", "-x"]) assert.equal(resolveGhLogin({ ...base, exec: exec(bad) }), null, JSON.stringify(bad));
   assert.equal(resolveGhLogin({ ...base, exec: exec("alice", 1) }), null, "gh signed out");
   assert.equal(resolveGhLogin({ ...base, exec: () => { throw new Error("no gh"); } }), null);
+});
+
+test("isEngineRun and blockedWorker tell an engine run from a person's agent session (#1571)", () => {
+  const runs = [{ backend: { agentId: "a1" } }, { backend: null }, {}];
+  assert.equal(isEngineRun({ PASEO_AGENT_ID: "a1" }, runs), true);
+  assert.equal(isEngineRun({ PASEO_AGENT_ID: "zz" }, runs), false);
+  assert.equal(isEngineRun({ CLAUDECODE: "1" }, runs), false);
+  assert.equal(isEngineRun({ PASEO_AGENT_ID: "a1" }, []), false);
+
+  let reads = 0;
+  const read = () => (reads++, runs);
+  assert.equal(blockedWorker({ CLAUDECODE: "1" }, read), false);
+  assert.equal(reads, 0, "no state read without PASEO_AGENT_ID");
+  assert.equal(blockedWorker({ PASEO_AGENT_ID: "a1" }, read), true);
+  assert.equal(blockedWorker({ PASEO_AGENT_ID: "a1", APM_ROLE: "supervisor" }, read), false);
+  assert.equal(blockedWorker({ PASEO_AGENT_ID: "a1" }, () => { throw new Error("unreadable"); }), true, "fails closed");
 });

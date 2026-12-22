@@ -23,6 +23,7 @@ import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
 import { unexplainedBlocked } from "./engine/blocked.mjs";
+import { trackerProblems } from "./engine/trackers.mjs";
 import { COMMENTS as SNAPSHOT_COMMENTS } from "./engine/snapshot.mjs";
 import { patternFor } from "./broker.mjs";
 import { explain } from "./explain.mjs";
@@ -369,6 +370,7 @@ function repoChecks(config, p, { offline, root, slug, read, dir, now }) {
       const drift = live.ok ? labelDrift(JSON.parse(live.out).flat(), config.labels) : ["cannot list labels"];
       add(check("labels", !drift.length, drift.length ? drift.slice(0, 3).join("; ") : `${config.labels.length} labels in sync`, "apm-flow labels sync"));
       add(blockedCheck(config, p, { dir, root, slug, now }));
+      add(trackerDepthCheck(p));
     }
   }
   return results;
@@ -618,6 +620,19 @@ function withBlockedEvidence(p, issue) {
   const deps = read(`repos/{owner}/{repo}/issues/${issue.number}/dependencies/blocked_by`);
   if (deps) out.blockedBy = deps.map((d) => d.number);
   return out;
+}
+
+// Trackers must stay two levels deep (epic, split item, PR-sized child): a nested epic or a third level is a warning.
+export function trackerDepthCheck(p) {
+  const id = "trackers.depth";
+  try {
+    const issues = p.run("gh", ["api", "repos/{owner}/{repo}/issues?state=open&per_page=100", "--paginate", "--slurp"]);
+    if (!issues.ok) return check(id, true, "not checked: cannot list the open issues");
+    const found = trackerProblems(JSON.parse(issues.out).flat().filter((i) => !i.pull_request));
+    return check(id, !found.length, found.length ? found.slice(0, 3).join("; ") : "trackers are at most two levels deep", "file the items under one epic and one split level; no epic inside an epic", "warn");
+  } catch (e) {
+    return check(id, true, `not checked: ${String(e.message).split("\n")[0]}`);
+  }
 }
 
 // Open Blocked issues the engine has no record for (engine/blocked.mjs): the engine opens a card for each; until it is

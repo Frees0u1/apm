@@ -15,13 +15,36 @@ test("catalog: seven frozen events with unique ids and valid fields", () => {
   assert.equal(new Set(NOTIFY_EVENTS.map((e) => e.id)).size, NOTIFY_EVENTS.length);
   for (const e of NOTIFY_EVENTS) {
     assert.ok(Object.isFrozen(e));
-    assert.deepEqual(Object.keys(e).sort(), ["category", "channel", "id", "needsYou", "severity"]);
+    assert.deepEqual(Object.keys(e).sort(), ["category", "channel", "id", "needsYou", "severity", "template"]);
+    assert.equal(typeof e.template, "function", e.id);
     assert.match(e.id, /^[a-z]+\.[a-z-]+$/);
     assert.ok(["high", "normal", "info"].includes(e.severity), e.id);
     assert.equal(typeof e.needsYou, "boolean");
     assert.equal(e.channel, "push");
   }
   assert.equal(notifyEvent("nope"), null);
+});
+
+test("templates: each event renders a title and a message, and shows the ref when given", () => {
+  const vars = { summary: "S", subject: "git push", msg: "stuck item", what: "PR review", why: "waits", run: "run1", role: "implementer", waitMin: 5, repo: "o/r" };
+  for (const e of NOTIFY_EVENTS) {
+    const bare = e.template({ ...vars, ref: null });
+    assert.ok(bare.title && bare.message, e.id);
+    if (e.category === "report" || e.id === "engine.stalled" || e.id === "supervisor.reauth-needed") continue;
+    const pr = e.template({ ...vars, ref: { kind: "pr", number: 12 } });
+    assert.match(`${pr.title} ${pr.message}`, /PR #12/, e.id);
+    const issue = e.template({ ...vars, ref: { kind: "issue", number: 9 } });
+    assert.match(`${issue.title} ${issue.message}`, /#9/, e.id);
+    assert.doesNotMatch(`${issue.title} ${issue.message}`, /PR #9/, e.id);
+  }
+  // The strings the callers built before the templates existed.
+  const t = (id, v) => notifyEvent(id).template({ ...vars, ...v });
+  assert.deepEqual(t("permission.waiting", { ref: { kind: "pr", number: 3 } }), { title: "o/r: PR #3 implementer is waiting", message: "PR #3 implementer has waited 5m for permission to run: git push" });
+  assert.deepEqual(t("supervisor.escalate", { ref: null }), { title: "o/r: supervisor could not finish PR review", message: "stuck item waits; check Paseo." });
+  assert.deepEqual(t("report.needs-you", {}), { title: "APM needs you", message: "S" });
+  // A stall push while a decision waits keeps the "needs you" title, as report() gave it before the templates.
+  assert.deepEqual(t("engine.stalled", { needs: true }), { title: "APM needs you", message: "S" });
+  assert.deepEqual(t("engine.stalled", { needs: false }), { title: "APM status", message: "S" });
 });
 
 test("spec: the table in workflow/spec/notify.md equals the catalog", () => {
@@ -31,14 +54,14 @@ test("spec: the table in workflow/spec/notify.md equals the catalog", () => {
 });
 
 test("emitNotify: unknown id throws, empty config is silent, a failing command does not throw", () => {
-  assert.throws(() => notifyModule.emitNotify(config, "nope", { title: "t", message: "m" }), /unknown notify event/);
+  assert.throws(() => notifyModule.emitNotify(config, "nope", {}), /unknown notify event/);
   const calls = [];
-  assert.equal(notifyModule.emitNotify({ notify: [] }, "report.status", { title: "t", message: "m" }, { run: (...a) => calls.push(a) }), false);
+  assert.equal(notifyModule.emitNotify({ notify: [] }, "report.status", { summary: "m" }, { run: (...a) => calls.push(a) }), false);
   assert.equal(calls.length, 0);
-  assert.equal(notifyModule.emitNotify(config, "report.status", { title: "t", message: "m" }, { run: () => { throw new Error("boom"); } }), false);
+  assert.equal(notifyModule.emitNotify(config, "report.status", { summary: "m" }, { run: () => { throw new Error("boom"); } }), false);
   const seen = [];
-  assert.equal(notifyModule.emitNotify(config, "permission.waiting", { title: "T", message: "M" }, { run: (cmd, args) => seen.push([cmd, ...args]) }), true);
-  assert.deepEqual(seen, [["notify-test", "T", "M"]]);
+  assert.equal(notifyModule.emitNotify(config, "permission.waiting", { run: "r1", role: "implementer", waitMin: 5, subject: "git push" }, { repo: "o/r", run: (cmd, args) => seen.push([cmd, ...args]) }), true);
+  assert.deepEqual(seen, [["notify-test", "o/r: r1 implementer is waiting", "r1 implementer has waited 5m for permission to run: git push"]]);
 });
 
 test("single path: sendNotify is not exported and no file outside notify.mjs calls it", () => {

@@ -74,6 +74,8 @@ export const MANIFEST = {
   audit: e(["gh-write"], SUPERVISOR),
   // Workers never post their own report: the engine collects and publishes it. `report` alone is the scheduled notice.
   report: e(["state", "gh-read"], NONE, { parse: read, template: read }),
+  // `notify log` reads the notification log of the repository: for the maintainer, so no agent policy changes.
+  notify: e(["read"], NONE),
   quota: e(["read"], ALL, { set: admin }),
   corrections: e(["read", "gh-read"], ALL),
   artifacts: e(["read", "gh-read"], ALL),
@@ -82,7 +84,6 @@ export const MANIFEST = {
   "agy-settings": e(["state"], NONE),
   state: read,
   stats: read,
-  feedback: e(["gh-write"], NONE),
   lint: read,
 };
 

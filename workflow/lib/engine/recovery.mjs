@@ -159,7 +159,8 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
   const usageData = readUsage(engineState(engine));
   const usage = engine.providerStatus ?? usageProviderStatus(engine.config, usageData, now);
   const rejections = engineState(engine).doc(FILE).get({});
-  const probes = listRuns(engineState(engine)).filter((run) =>
+  // Active, ended-with-probe and suspended runs are all indexed: no archive or day folder is read.
+  const probes = engineState(engine).runs.indexed().filter((run) =>
     ((isActive(run) || run.state === "ended") && run.quotaProbe) ||
     (run.state === "suspended" && run.suspension?.intent),
   );
