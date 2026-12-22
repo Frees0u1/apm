@@ -1,6 +1,6 @@
 # Notifications
 
-The kit sends every push notification through one function, `emitNotify` (`workflow/lib/notify.mjs`). No other module calls the internal sender. Each notification belongs to one event in the catalog (`shared/notify-events.mjs`, `NOTIFY_EVENTS`).
+The kit sends every push notification through one function, `emitNotify` (`workflow/lib/notify.mjs`). No other module calls the internal sender. The board records its own notices with `notify emit` ([section 2.3](#23-emit-command)) and delivers the push itself. Each notification belongs to one event in the catalog (`shared/notify-events.mjs`, `NOTIFY_EVENTS`).
 
 ## 1. Catalog
 
@@ -13,6 +13,9 @@ The kit sends every push notification through one function, `emitNotify` (`workf
 | `permission.still-waiting` | permission wait reaches `permissions.askTimeoutFatal` | permission | high | true |
 | `supervisor.escalate` | autopilot supervisor escalates a stuck item | supervisor | high | true |
 | `supervisor.reauth-needed` | autopilot rights are lost | supervisor | high | true |
+| `pr.ready` | board, when a PR becomes ready for approval | board | high | true |
+| `pr.merged` | board, when a PR is merged | board | info | false |
+| `issue.blocked` | board, when an issue becomes blocked | board | high | true |
 
 Every event has the default channel `push`. The `notifications` key of the config changes the channel ([section 3](#3-channels-and-rules)).
 
@@ -42,14 +45,32 @@ Each event in `NOTIFY_EVENTS` has a `template` function. The function takes the 
 | `permission.waiting`, `permission.still-waiting` | `run`, `role`, `waitMin`, `subject` |
 | `supervisor.escalate` | `what`, `why`, `msg` |
 | `supervisor.reauth-needed` | none |
+| `pr.ready`, `pr.merged` | `subject` (the PR title) |
+| `issue.blocked` | `subject` (the issue title), `needed` (the first line of what the issue needs, optional) |
 
 The title of `engine.stalled` is "APM needs you" when `needs` is true, and "APM status" in all other cases.
+
+The titles of the board events are "Ready for approval", "Merged" and "Blocked". The message is the ref text and `subject`. For `issue.blocked`, the message is the ref text and `needed` when `needed` is set.
 
 When `ref` is set, the text shows `#<n>` for an issue or `PR #<n>` for a PR. The permission events show the run id when `ref` is null. The `supervisor.escalate` event shows `msg` when `ref` is null.
 
 ### 2.2 Log command
 
 `apm-flow notify log [--json]` prints the log, newest first. Each line shows the time, channel, event, repository, issue or PR, and text. With `--json`, the command prints an array of the log entries. An entry from before `repo` and `ref` existed shows both as null.
+
+### 2.3 Emit command
+
+`apm-flow notify emit <event> [--vars <json>] [--ref issue:<n>|pr:<n>] [--key <k>] [--json]` records one notification. It is for a sender that delivers the push itself: the board. The maintainer and the board run it. No agent runs it.
+
+- `<event>` is an id of the catalog. An unknown id is an error.
+- `--vars` is a JSON object for the template. `--ref` sets the `ref` of the log entry and the template.
+- `--key` is the merge key. The default is the title and message.
+- The command uses `routeNotify` (`workflow/lib/notify.mjs`). `routeNotify` is the record step of `emitNotify`: it picks the channel with the rules in section 3, claims the key and writes the log. `emitNotify` runs the same step, and then the `notify` command.
+- The command never runs the `notify` command. It records a `push` also when the `notify` command is empty, because the caller delivers the push.
+- The command prints the channel: `off`, `inbox` or `push`. It prints `collapsed` when the merge window skipped the key. With `--json`, it prints `{ channel, title, message }`, and `channel` is null for a skipped key.
+- `off` and a skipped key write no log entry.
+
+The board runs the command in the checkout of the repository for each notice. It sends the Paseo notice only for the channel `push`. The notice opens the screen `apm` with the parameters `repo` and `notifications`. `notifications` is a value that is new for each notice. If the command fails, the board logs the error and sends the notice, because a notice is best effort.
 
 ## 3. Channels and rules
 
@@ -66,7 +87,7 @@ When `ref` is set, the text shows `#<n>` for an issue or `PR #<n>` for a PR. The
 3. Quiet hours: inside `notifications.quietHours` (`from` and `to` as `HH:MM` in machine local time), a `push` becomes `inbox`. A window with `from` later than `to` crosses midnight.
 4. The rate limit: when `notifications.rateLimit` (`max` and `per`) is set and the log holds `max` pushes inside `per`, a `push` becomes `inbox`. The check runs under the state lock.
 
-Quiet hours and the rate limit never drop a notification. The notification goes to the inbox. An inbox entry does not block a later push of the same key: the push goes out when quiet hours end or the rate limit allows it, and then the key collapses as usual.
+Quiet hours and the rate limit never drop a notification. The notification goes to the inbox. An inbox entry does not block a later push of the same key: the push goes out when quiet hours end or the rate limit allows it, and then the key collapses as usual. This holds for a sender that tries the same key again. The board does not: it notices each change once. A board notice that quiet hours or the rate limit turned into `inbox` stays an inbox entry, and the board sends no push for it later. The pushes of the board count toward `notifications.rateLimit` in the same way as the pushes of the kit.
 
 The state document `notify` keeps each key with its own expiry (`until`) and the channel it took. A call with a short merge window never removes the keys of another call.
 
