@@ -14,7 +14,7 @@ function tmp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "eva-ci-rec-"));
 }
 
-function makeSnap({ ciEvents = [], runs = [], merged = [], revision = "rev0000000000001" } = {}) {
+function makeSnap({ ciEvents = [], implementerEvents = [], runs = [], merged = [], revision = "rev0000000000001" } = {}) {
   return {
     v: 1,
     kind: "eva.snapshot",
@@ -25,16 +25,18 @@ function makeSnap({ ciEvents = [], runs = [], merged = [], revision = "rev000000
     runs,
     merged,
     ciEvents,
+    implementerEvents,
   };
 }
 
 const ciEv = (issue, pr, at, head, failures) => ({ at, issue, pr, head, failures });
-const runRec = (run, issue, pr, phase, admitted, { role = "implementer", started = admitted, ended = null, status = "awaiting-approval" } = {}) => ({
+const otherEv = (issue, pr, at, event) => ({ at, issue, pr, event });
+const runRec = (run, issue, pr, phase, admitted, { role = "implementer", state = "recorded", started = admitted, ended = null, status = "awaiting-approval" } = {}) => ({
   run,
   role,
   phase,
   attempt: 1,
-  state: "recorded",
+  state,
   ref: { issue, pr },
   profile: "claude",
   provider: "claude",
@@ -62,8 +64,8 @@ test("AC-2: classifies initial-failure, rerun, repair, subsequent-success and un
       runRec("r4", 3, 103, "ci-fix", "2026-12-11T09:05:00Z", { ended: "2026-12-11T09:20:00Z" }),
     ],
     merged: [
-      mergeRec(1, 101, "2026-12-10T10:30:00Z", "aaaaaaa2"),
-      mergeRec(2, 102, "2026-12-10T12:00:00Z", "bbbbbbb1"),
+      mergeRec(1, 101, "2026-12-10T10:30:00Z", "m1111111"),
+      mergeRec(2, 102, "2026-12-10T12:00:00Z", "m2222222"),
     ],
   });
 
@@ -290,6 +292,117 @@ test("sequential terminal ci-fix runs without ended timestamps do not false-over
   });
   assert.equal(res.complete, false);
   assert.equal(res.collectors[0].status, "partial");
+});
+
+test("reviewer fixes: null merge sha, lookback-only chains, requeued turns, combined turns and superseded stale heads", () => {
+  // 1. Null merge sha still classifies as subsequent-success, never unresolved.
+  const nullShaOut = traceCiRecovery(
+    makeSnap({
+      ciEvents: [ciEv(40, 440, "2026-12-10T10:00:00Z", "4040401", "f400000000000001")],
+      runs: [runRec("r40", 40, 440, "ci-fix", "2026-12-10T10:05:00Z", { ended: "2026-12-10T10:10:00Z" })],
+      merged: [mergeRec(40, 440, "2026-12-10T10:20:00Z", null)],
+    }),
+  );
+  assert.equal(nullShaOut.chains.length, 1);
+  assert.equal(nullShaOut.chains[0].outcome, "subsequent-success");
+  assert.equal(nullShaOut.chains[0].mergedSha, null);
+
+  // 2. Lookback-only chain (before window.since with no in-window merge) counts in coverage.outOfWindow, not unresolved;
+  //    lookback chain that merges inside [since, until) still counts as subsequent-success.
+  const lookbackOut = traceCiRecovery(
+    makeSnap({
+      ciEvents: [
+        ciEv(41, 441, "2026-12-08T10:00:00Z", "4141411", "f410000000000001"),
+        ciEv(42, 442, "2026-12-09T22:00:00Z", "4242421", "f420000000000001"),
+      ],
+      runs: [
+        runRec("r41", 41, 441, "ci-fix", "2026-12-08T10:05:00Z", { ended: "2026-12-08T10:15:00Z" }),
+        runRec("r42", 42, 442, "ci-fix", "2026-12-09T22:05:00Z", { ended: "2026-12-09T22:20:00Z" }),
+      ],
+      merged: [mergeRec(42, 442, "2026-12-10T01:00:00Z", "m4242422")],
+    }),
+  );
+  assert.equal(lookbackOut.coverage.outOfWindow, 1);
+  assert.equal(lookbackOut.summary.outcomes.unresolved, 0);
+  assert.equal(lookbackOut.summary.outcomes["subsequent-success"], 1);
+  assert.equal(lookbackOut.chains.length, 1);
+  assert.equal(lookbackOut.chains[0].issue, 42);
+
+  // 3. Requeued ci-fix turn (lost/failed followed by retry run) attaches as requeued retry, not missing-ci-event.
+  const requeueOut = traceCiRecovery(
+    makeSnap({
+      ciEvents: [ciEv(43, 443, "2026-12-10T10:00:00Z", "4343431", "f430000000000001")],
+      runs: [
+        runRec("r43a", 43, 443, "ci-fix", "2026-12-10T10:05:00Z", { state: "lost", ended: "2026-12-10T10:07:00Z", status: null }),
+        runRec("r43b", 43, 443, "ci-fix", "2026-12-10T10:10:00Z", { state: "recorded", ended: "2026-12-10T10:20:00Z" }),
+      ],
+      merged: [mergeRec(43, 443, "2026-12-10T10:30:00Z", "m4343432")],
+    }),
+  );
+  assert.equal(requeueOut.coverage.ambiguous, 0);
+  assert.equal(requeueOut.chains.length, 1);
+  assert.equal(requeueOut.chains[0].attempts, 1);
+  assert.equal(requeueOut.chains[0].requeued, 1);
+  assert.deepEqual(
+    requeueOut.chains[0].steps.filter((s) => s.kind === "repair").map((s) => [s.run, Boolean(s.requeued)]),
+    [
+      ["r43a", false],
+      ["r43b", true],
+    ],
+  );
+
+  // 4. Combined turn (ci-fix + revise queued for one turn) is marked ambiguous combined-turn and never attributed to CI,
+  //    while an earlier implement event does not falsely trigger combined-turn.
+  const combinedOut = traceCiRecovery(
+    makeSnap({
+      ciEvents: [
+        ciEv(44, 444, "2026-12-10T10:00:00Z", "4444441", "f440000000000001"),
+        ciEv(45, 445, "2026-12-10T11:05:00Z", "4545451", "f450000000000001"),
+        ciEv(47, 447, "2026-12-10T12:00:00Z", "4747471", "f470000000000001"),
+      ],
+      implementerEvents: [
+        otherEv(44, 444, "2026-12-10T10:02:00Z", "revise"),
+        otherEv(45, 445, "2026-12-10T11:00:00Z", "review-fix"),
+        otherEv(47, null, "2026-12-10T09:00:00Z", "implement"),
+      ],
+      runs: [
+        runRec("r44", 44, 444, "ci-fix", "2026-12-10T10:05:00Z", { ended: "2026-12-10T10:15:00Z" }),
+        runRec("r45", 45, 445, "ci-fix", "2026-12-10T11:10:00Z", { ended: "2026-12-10T11:20:00Z" }),
+        runRec("r47", 47, 447, "ci-fix", "2026-12-10T12:05:00Z", { ended: "2026-12-10T12:15:00Z" }),
+      ],
+      merged: [
+        mergeRec(44, 444, "2026-12-10T10:30:00Z", "m4444442"),
+        mergeRec(45, 445, "2026-12-10T11:30:00Z", "m4545452"),
+        mergeRec(47, 447, "2026-12-10T12:30:00Z", "m4747472"),
+      ],
+    }),
+  );
+  assert.equal(combinedOut.summary.chains, 1);
+  assert.equal(combinedOut.summary.affectedIssues, 1);
+  assert.equal(combinedOut.chains[0].issue, 47);
+  assert.deepEqual(combinedOut.coverage.ambiguousByReason, { "combined-turn": 2 });
+
+  // 5. Stale event E1 on head A during active revise R1 followed by E2 on head B and ci-fix R2:
+  //    E1 is stale-head, and E2 cleanly matches R2 as a real repair.
+  const staleSupersededOut = traceCiRecovery(
+    makeSnap({
+      ciEvents: [
+        ciEv(46, 446, "2026-12-10T04:05:00Z", "aaaaaaa1", "f460000000000001"),
+        ciEv(46, 446, "2026-12-10T04:15:00Z", "bbbbbbb2", "f460000000000002"),
+      ],
+      runs: [
+        runRec("r46rev", 46, 446, "revise", "2026-12-10T04:00:00Z", { ended: "2026-12-10T04:10:00Z" }),
+        runRec("r46fix", 46, 446, "ci-fix", "2026-12-10T04:20:00Z", { ended: "2026-12-10T04:30:00Z" }),
+      ],
+      merged: [mergeRec(46, 446, "2026-12-10T04:40:00Z", "m4646463")],
+    }),
+  );
+  assert.deepEqual(staleSupersededOut.coverage.ambiguousByReason, { "stale-head": 1 });
+  assert.equal(staleSupersededOut.chains.length, 1);
+  assert.equal(staleSupersededOut.chains[0].outcome, "subsequent-success");
+  assert.equal(staleSupersededOut.chains[0].attempts, 1);
+  assert.equal(staleSupersededOut.chains[0].steps[0].head, "bbbbbbb2");
+  assert.equal(staleSupersededOut.chains[0].steps[1].run, "r46fix");
 });
 
 test("AC-6: module is offline, imports no engine code and writes no file", () => {

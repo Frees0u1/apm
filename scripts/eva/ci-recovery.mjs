@@ -11,6 +11,9 @@ const safeId = (v) => (typeof v === "string" && ID.test(v) ? v : null);
 const safeSha = (v) => (typeof v === "string" && SHA.test(v) ? v : null);
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
+const ACTIVE_RUN_STATES = new Set(["queued", "starting", "running", "waiting"]);
+const REQUEUE_STATES = new Set(["failed", "lost", "no_report", "cancelled"]);
+
 function median(values) {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -47,7 +50,20 @@ function normalizeEvent(raw) {
   };
 }
 
-const ACTIVE_RUN_STATES = new Set(["queued", "starting", "running", "waiting"]);
+function normalizeOtherEvent(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const atMs = parseInstant(raw.at);
+  const issue = posInt(raw.issue);
+  const event = safeId(raw.event);
+  if (atMs == null || issue == null || event == null || event === "ci-fix") return null;
+  return {
+    atMs,
+    at: new Date(atMs).toISOString(),
+    issue,
+    pr: posInt(raw.pr),
+    event,
+  };
+}
 
 function normalizeRun(raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -109,7 +125,9 @@ function detectOverlappingCiFixRuns(ciFixRuns) {
   return overlapping;
 }
 
-function runTrace(rawCiEvents, rawRuns, rawMerged, meta) {
+const isRequeueable = (r) => REQUEUE_STATES.has(r.state) || r.status === "failed";
+
+function runTrace(rawCiEvents, rawOtherEvents, rawRuns, rawMerged, meta) {
   const nonCiWork = { revise: 0, reviewFix: 0, reviewer: 0, verifier: 0 };
   const coverage = {
     eventsRead: 0,
@@ -117,8 +135,11 @@ function runTrace(rawCiEvents, rawRuns, rawMerged, meta) {
     matched: 0,
     ambiguous: 0,
     ambiguousByReason: {},
+    outOfWindow: 0,
     unknown: 0,
   };
+
+  const windowSinceMs = meta.window?.since != null ? parseInstant(meta.window.since) : null;
 
   const eventsByIssue = new Map();
   for (const raw of rawCiEvents) {
@@ -130,6 +151,14 @@ function runTrace(rawCiEvents, rawRuns, rawMerged, meta) {
     coverage.eventsRead++;
     if (!eventsByIssue.has(ev.issue)) eventsByIssue.set(ev.issue, []);
     eventsByIssue.get(ev.issue).push(ev);
+  }
+
+  const otherEventsByIssue = new Map();
+  for (const raw of rawOtherEvents) {
+    const ev = normalizeOtherEvent(raw);
+    if (!ev) continue;
+    if (!otherEventsByIssue.has(ev.issue)) otherEventsByIssue.set(ev.issue, []);
+    otherEventsByIssue.get(ev.issue).push(ev);
   }
 
   const impRunsByIssue = new Map();
@@ -187,6 +216,7 @@ function runTrace(rawCiEvents, rawRuns, rawMerged, meta) {
     const events = (eventsByIssue.get(issue) ?? []).sort(
       (a, b) => a.atMs - b.atMs || cmpStr(a.head, b.head) || cmpStr(a.failures, b.failures),
     );
+    const otherEvents = (otherEventsByIssue.get(issue) ?? []).sort((a, b) => a.atMs - b.atMs || cmpStr(a.event, b.event));
     const impRuns = (impRunsByIssue.get(issue) ?? []).sort((a, b) => a.admittedMs - b.admittedMs || cmpStr(a.run, b.run));
     const knownPrs = new Set();
     for (const ev of events) if (ev.pr != null) knownPrs.add(ev.pr);
@@ -196,10 +226,20 @@ function runTrace(rawCiEvents, rawRuns, rawMerged, meta) {
     const overlappingCiFix = detectOverlappingCiFixRuns(impRuns.filter((r) => r.phase === "ci-fix"));
     const consumedRuns = new Set();
 
+    const findActiveRevise = (ev) =>
+      impRuns.find(
+        (r) =>
+          (r.phase === "revise" || r.phase === "review-fix") &&
+          r.admittedMs < ev.atMs &&
+          (r.endedMs == null || r.endedMs >= ev.atMs),
+      ) ?? null;
+
     // Map each event to the first implementer run admitted at or after it (before the next merge for its PR).
+    // An event superseded by a later ci-fix event on a different head before that run starts is stale-head.
     const groupsByRun = new Map();
     const ungrouped = [];
-    for (const ev of events) {
+    for (let idx = 0; idx < events.length; idx++) {
+      const ev = events[idx];
       const nextMerge = issueMerges.find((m) => m.atMs > ev.atMs && (ev.pr == null || m.pr === ev.pr)) ?? null;
       const nextRun =
         impRuns.find(
@@ -209,6 +249,28 @@ function runTrace(rawCiEvents, rawRuns, rawMerged, meta) {
             (ev.pr == null || r.pr == null || r.pr === ev.pr),
         ) ?? null;
       if (nextRun) {
+        const superseded = events.some(
+          (later, j) =>
+            j > idx &&
+            later.head !== ev.head &&
+            later.atMs <= nextRun.admittedMs &&
+            (ev.pr == null || later.pr == null || later.pr === ev.pr),
+        );
+        if (superseded) {
+          const activeRevise = findActiveRevise(ev);
+          pushAmbiguous(
+            makeAmbiguous("stale-head", {
+              issue,
+              pr: ev.pr ?? activeRevise?.pr ?? null,
+              at: ev.at,
+              head: ev.head,
+              failures: ev.failures,
+              run: activeRevise?.run ?? null,
+              phase: activeRevise?.phase ?? null,
+            }),
+          );
+          continue;
+        }
         if (!groupsByRun.has(nextRun.run)) groupsByRun.set(nextRun.run, { run: nextRun, events: [] });
         groupsByRun.get(nextRun.run).events.push(ev);
       } else {
@@ -250,10 +312,49 @@ function runTrace(rawCiEvents, rawRuns, rawMerged, meta) {
               phase: run.phase,
             }),
           );
-        } else {
-          matchedPairs.push({ ev, run });
-          coverage.matched++;
+          continue;
         }
+        // Check for a revise or review-fix implementer.event queued for the same turn (ci-fix outranks both in PRIORITY).
+        const runIdx = impRuns.indexOf(run);
+        const prevRunAdmittedMs = runIdx > 0 ? impRuns[runIdx - 1].admittedMs : -Infinity;
+        const combined = otherEvents.some(
+          (oe) =>
+            (oe.event === "revise" || oe.event === "review-fix") &&
+            oe.atMs > prevRunAdmittedMs &&
+            oe.atMs <= run.admittedMs &&
+            (ev.pr == null || oe.pr == null || oe.pr === ev.pr),
+        );
+        if (combined) {
+          pushAmbiguous(
+            makeAmbiguous("combined-turn", {
+              issue,
+              pr: ev.pr ?? run.pr,
+              at: ev.at,
+              head: ev.head,
+              failures: ev.failures,
+              run: run.run,
+              phase: run.phase,
+            }),
+          );
+          continue;
+        }
+        // Attach any requeued ci-fix retry runs that follow a failed/lost/cancelled turn before the next ci-fix event or merge.
+        const nextEvAfter = events.find((e) => e.atMs > ev.atMs && (ev.pr == null || e.pr == null || e.pr === ev.pr)) ?? null;
+        const nextMergeAfter = issueMerges.find((m) => m.atMs > ev.atMs && (ev.pr == null || m.pr === ev.pr)) ?? null;
+        const boundMs = Math.min(nextEvAfter?.atMs ?? Infinity, nextMergeAfter?.atMs ?? Infinity);
+        const retries = [];
+        let lastTurn = run;
+        for (let k = runIdx + 1; k < impRuns.length; k++) {
+          const cand = impRuns[k];
+          if (cand.admittedMs >= boundMs) break;
+          if (cand.phase !== "ci-fix" || consumedRuns.has(cand.run) || overlappingCiFix.has(cand.run)) break;
+          if (ev.pr != null && cand.pr != null && cand.pr !== ev.pr) continue;
+          if (!isRequeueable(lastTurn)) break;
+          consumedRuns.add(cand.run);
+          retries.push(cand);
+          lastTurn = cand;
+        }
+        matchedPairs.push({ ev, run, retries });
       } else if (run.phase === "revise" || run.phase === "review-fix") {
         pushAmbiguous(
           makeAmbiguous("stale-head", {
@@ -282,13 +383,7 @@ function runTrace(rawCiEvents, rawRuns, rawMerged, meta) {
     }
 
     for (const ev of ungrouped) {
-      const activeRevise =
-        impRuns.find(
-          (r) =>
-            (r.phase === "revise" || r.phase === "review-fix") &&
-            r.admittedMs < ev.atMs &&
-            (r.endedMs == null || r.endedMs >= ev.atMs),
-        ) ?? null;
+      const activeRevise = findActiveRevise(ev);
       if (activeRevise) {
         pushAmbiguous(
           makeAmbiguous("stale-head", {
@@ -354,10 +449,20 @@ function runTrace(rawCiEvents, rawRuns, rawMerged, meta) {
     }
 
     for (const ch of issueChains) {
+      const firstAtMs = ch.pairs[0].ev.atMs;
+      const mergedSuccess = Boolean(ch.merge);
+      // A chain that started in the lookback period and has no in-window merge cannot be judged unresolved because
+      // snapshot.merged drops merges earlier than window.since.
+      if (windowSinceMs != null && firstAtMs < windowSinceMs && !mergedSuccess) {
+        coverage.outOfWindow++;
+        continue;
+      }
+
       const steps = [];
       let lastHead = null;
       let reruns = 0;
-      for (const { ev, run } of ch.pairs) {
+      let requeued = 0;
+      for (const { ev, run, retries } of ch.pairs) {
         const eventKind = lastHead !== null && ev.head === lastHead ? "rerun" : "initial-failure";
         if (eventKind === "rerun") {
           reruns++;
@@ -366,13 +471,16 @@ function runTrace(rawCiEvents, rawRuns, rawMerged, meta) {
           initialFailureCount++;
         }
         lastHead = ev.head;
+        coverage.matched++;
         steps.push({ kind: eventKind, at: ev.at, head: ev.head, failures: ev.failures });
         steps.push({ kind: "repair", run: run.run, at: run.at, ended: run.ended, status: run.status });
+        for (const retry of retries) {
+          requeued++;
+          steps.push({ kind: "repair", run: retry.run, at: retry.at, ended: retry.ended, status: retry.status, requeued: true });
+        }
         repairCount++;
       }
 
-      const firstAtMs = ch.pairs[0].ev.atMs;
-      const mergedSuccess = Boolean(ch.merge?.sha && (ch.merge.sha !== lastHead || reruns > 0));
       const outcome = mergedSuccess ? "subsequent-success" : "unresolved";
       const resolvedAt = mergedSuccess ? ch.merge.at : null;
       const elapsedMs = mergedSuccess ? Math.max(0, ch.merge.atMs - firstAtMs) : null;
@@ -389,6 +497,7 @@ function runTrace(rawCiEvents, rawRuns, rawMerged, meta) {
         elapsedMs,
         attempts: ch.pairs.length,
         reruns,
+        requeued,
         mergedSha,
         steps,
       });
@@ -479,9 +588,10 @@ function extractMeta(snapshot) {
 export function traceCiRecovery(snapshot) {
   const meta = extractMeta(snapshot);
   const ciEvents = Array.isArray(snapshot.ciEvents) ? snapshot.ciEvents : [];
+  const otherEvents = Array.isArray(snapshot.implementerEvents) ? snapshot.implementerEvents : [];
   const runs = Array.isArray(snapshot.runs) ? snapshot.runs : [];
   const merged = Array.isArray(snapshot.merged) ? snapshot.merged : [];
-  return runTrace(ciEvents, runs, merged, meta);
+  return runTrace(ciEvents, otherEvents, runs, merged, meta);
 }
 
 // Eva collector for runCollectors (scripts/eva/run.mjs). Charges one take() per snapshot record read and honors ctx.signal.
@@ -511,9 +621,10 @@ export function ciRecoveryCollector({ snapshot } = {}) {
         return out;
       };
       const ciEvents = takeAll(snapshot.ciEvents);
+      const otherEvents = takeAll(snapshot.implementerEvents);
       const runs = takeAll(snapshot.runs);
       const merged = takeAll(snapshot.merged);
-      return runTrace(ciEvents, runs, merged, meta);
+      return runTrace(ciEvents, otherEvents, runs, merged, meta);
     },
   };
 }

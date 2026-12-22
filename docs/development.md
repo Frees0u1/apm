@@ -72,7 +72,7 @@ Paths and process ids are normalized for deterministic output. `test/workflow-en
 
 ### Delivery snapshot
 
-`npm run eva:snapshot` reads the engine state directory and prints one JSON snapshot to stdout. The command is offline and read-only. It reads the run records, the `merged` events and the `implementer.event` `ci-fix` records of one fixed UTC window. It makes no GitHub call. It never migrates or writes the state directory. Later Eva scripts read the snapshot and do not read the engine state.
+`npm run eva:snapshot` reads the engine state directory and prints one JSON snapshot to stdout. The command is offline and read-only. It reads the run records, the `merged` events and the `implementer.event` records of one fixed UTC window. It makes no GitHub call. It never migrates or writes the state directory. Later Eva scripts read the snapshot and do not read the engine state.
 
 ```sh
 npm run eva:snapshot -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z > .apm/tmp/snapshot.json

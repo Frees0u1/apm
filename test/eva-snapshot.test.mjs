@@ -55,10 +55,11 @@ test("shape: version, window, cutoff, limits, unknown origin/domain/size", () =>
   assert.equal(s.kind, "eva.snapshot");
   assert.deepEqual(s.window, { since: "2026-12-10T00:00:00.000Z", until: "2026-12-12T00:00:00.000Z" });
   assert.equal(s.cutoff, s.window.until);
-  assert.deepEqual(s.inputs, { runs: { recordVersion: 2 }, events: { kinds: ["merged", "implementer.event:ci-fix"] } });
+  assert.deepEqual(s.inputs, { runs: { recordVersion: 2 }, events: { kinds: ["merged", "implementer.event"] } });
   assert.equal(s.runs.length, 1);
   assert.equal(s.merged.length, 1);
   assert.deepEqual(s.ciEvents, []);
+  assert.deepEqual(s.implementerEvents, []);
   assert.equal(s.merged[0].origin, "unknown");
   assert.equal(s.merged[0].domain, "unknown");
   assert.equal(s.merged[0].size, "unknown");
@@ -244,8 +245,8 @@ test("ciEvents: projection, lookback, dedupe, sort, revision inclusion and priva
     "2026-12-10",
     // Duplicate (issue, head, failures) with later timestamp: earlier timestamp wins.
     ciEvent(2, 11, "2026-12-10T05:00:00Z", "2222222", `${checkSecret}@2026-12-08T00:00:00Z`),
-    // Non-ci-fix implementer.event is ignored.
-    JSON.stringify({ at: "2026-12-10T06:00:00Z", kind: "implementer.event", event: "revise", issue: 2, pr: 11, head: "2222222", key: "revise:1" }),
+    // Non-ci-fix implementer.event is projected into implementerEvents with identifiers only.
+    JSON.stringify({ at: "2026-12-10T06:00:00Z", kind: "implementer.event", event: "revise", issue: 2, pr: 11, head: "2222222", key: "revise:1", text: "SECRET maintainer note", preview: "SECRET preview" }),
     // Old event without key or head projects to null and counts as invalid.
     JSON.stringify({ at: "2026-12-10T07:00:00Z", kind: "implementer.event", event: "ci-fix", issue: 3, pr: 12 }),
     // Event with bad head and bad key counts in nulled and invalid.
@@ -263,12 +264,14 @@ test("ciEvents: projection, lookback, dedupe, sort, revision inclusion and priva
   assert.equal(s.ciEvents[0].head, "2222222");
   assert.match(s.ciEvents[0].failures, /^[0-9a-f]{16}$/);
   assert.equal(s.ciEvents[1].issue, 5);
+  assert.equal(s.implementerEvents.length, 1);
+  assert.deepEqual(s.implementerEvents[0], { at: "2026-12-10T06:00:00.000Z", issue: 2, pr: 11, event: "revise" });
   assert.equal(s.coverage.events.invalid, 2);
   assert.ok(s.coverage.events.nulled >= 2);
   assert.equal(s.coverage.events.afterCutoff, 1);
 
   const raw = JSON.stringify(s);
-  for (const leaked of [checkSecret, "private-check-name", "SECRET", "ghp_", "/Users/alice", "ci-fix:2222222", "rollup-failure", "dropped"]) {
+  for (const leaked of [checkSecret, "private-check-name", "SECRET", "ghp_", "/Users/alice", "ci-fix:2222222", "revise:1", "rollup-failure", "dropped"]) {
     assert.ok(!raw.includes(leaked), `must not leak ${leaked}`);
   }
 

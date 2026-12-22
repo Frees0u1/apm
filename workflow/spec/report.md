@@ -113,20 +113,20 @@ The current window starts at `--since` (default `30d`) and ends at the current t
 
 ## Delivery snapshot
 
-`npm run eva:snapshot` ([`scripts/eva/snapshot.mjs`](../../scripts/eva/snapshot.mjs)) reads the run records, the `merged` events and the `implementer.event` `ci-fix` records of one fixed UTC window from the engine state directory. It writes one JSON document to stdout. Later Eva scripts read this document and not the engine state. The reader is offline and read-only. It makes no GitHub call. It does not migrate, lock or write the state directory. It imports no engine code.
+`npm run eva:snapshot` ([`scripts/eva/snapshot.mjs`](../../scripts/eva/snapshot.mjs)) reads the run records, the `merged` events and the `implementer.event` records of one fixed UTC window from the engine state directory. It writes one JSON document to stdout. Later Eva scripts read this document and not the engine state. The reader is offline and read-only. It makes no GitHub call. It does not migrate, lock or write the state directory. It imports no engine code.
 
-**Format.** `{ v, kind, repo, revision, window, cutoff, limits, inputs, coverage, runs, merged, ciEvents }`.
+**Format.** `{ v, kind, repo, revision, window, cutoff, limits, inputs, coverage, runs, merged, ciEvents, implementerEvents }`.
 
-- `v` is `1`. `kind` is `"eva.snapshot"`. `revision` is a hash of the window and the records (`runs`, `merged` and `ciEvents`). The same input gives the same revision. Adding `ciEvents` changes `revision` within major version `1`.
+- `v` is `1`. `kind` is `"eva.snapshot"`. `revision` is a hash of the window and the records (`runs`, `merged`, `ciEvents` and `implementerEvents`). The same input gives the same revision. Adding `ciEvents` and `implementerEvents` changes `revision` within major version `1`.
 - `window` is `{ since, until }`. It is half open: `[since, until)`, in UTC. `cutoff` equals `until`. The command requires both. Nothing defaults to the current time.
-- `inputs` names the input versions: run records version `2` and event kinds `merged` and `implementer.event:ci-fix`.
-- `runs`, `merged` and `ciEvents` are arrays. Runs are sorted by `(times.admitted, run)`. Merged events are sorted by `(at, pr, sha)`. `ciEvents` is sorted by `(at, issue, head, failures)`. The output is deterministic.
+- `inputs` names the input versions: run records version `2` and event kinds `merged` and `implementer.event`.
+- `runs`, `merged`, `ciEvents` and `implementerEvents` are arrays. Runs are sorted by `(times.admitted, run)`. Merged events are sorted by `(at, pr, sha)`. `ciEvents` is sorted by `(at, issue, head, failures)`. `implementerEvents` is sorted by `(at, issue, event)`. The output is deterministic.
 
 **Version rule.** A reader rejects an unknown major `v`. A new field in the same major version is compatible. A reader ignores a field it does not know.
 
-**Window.** A `merged` event is in the window when `since <= at < until`. A run is in the window when `times.admitted < until` and `times.admitted >= since - (until - since)`. A `ci-fix` event uses the same lookback as runs (`since - (until - since) <= at < until`). The lookback of one window length lets the runs and CI failures of a PR that merged in the window match it, as in the delivery metrics above. A record at or after `until` is dropped and counted in `afterCutoff`.
+**Window.** A `merged` event is in the window when `since <= at < until`. A run is in the window when `times.admitted < until` and `times.admitted >= since - (until - since)`. `ciEvents` and `implementerEvents` use the same lookback as runs (`since - (until - since) <= at < until`). The lookback of one window length lets the runs and CI failures of a PR that merged in the window match it, as in the delivery metrics above. A record at or after `until` is dropped and counted in `afterCutoff`.
 
-**Input.** Events come from `events/<YYYY-MM-DD>.jsonl` for the UTC days of the window and lookback, and the legacy `events.1.jsonl` and `events.jsonl` files when they exist. The reader reads the legacy files in place and does not migrate them. Runs come from `runs/<YYYY-MM-DD>/*.json` and from the legacy flat `runs/*.json` and `runs/_migrating/*.json` files. Runs are deduplicated by `run`, and the record with the newer `times.updated` stays. Merged events are deduplicated by `(pr, sha)`. `ci-fix` events are deduplicated by `(issue, head, failures)`, and the record with the earlier `at` stays.
+**Input.** Events come from `events/<YYYY-MM-DD>.jsonl` for the UTC days of the window and lookback, and the legacy `events.1.jsonl` and `events.jsonl` files when they exist. The reader reads the legacy files in place and does not migrate them. Runs come from `runs/<YYYY-MM-DD>/*.json` and from the legacy flat `runs/*.json` and `runs/_migrating/*.json` files. Runs are deduplicated by `run`, and the record with the newer `times.updated` stays. Merged events are deduplicated by `(pr, sha)`. `ci-fix` events are deduplicated by `(issue, head, failures)`, and the record with the earlier `at` stays. Other `implementer.event` records are deduplicated by `(issue, event, at)`.
 
 **Limits.** `limits` gives `maxBytes` (all files), `maxFileBytes` (one file) and `maxRecords` (all records). The reader checks the size of a file with a stat before it reads the file. It does not open a file that exceeds a limit. It stops taking records when `maxRecords` is reached.
 
@@ -138,7 +138,7 @@ The current window starts at `--since` (default `30d`) and ends at the current t
 - `afterCutoff`: records at or after the cutoff.
 - `nulled`: fields set to `null` because their value failed the pattern for the field.
 
-**Projection.** The reader keeps an allowlist of fields. A run keeps `run, role, phase, attempt, state, ref{issue,pr}, profile, provider, model, times{admitted,started,ended,reported,updated}, result{status, findings}`. `result.findings` is a count. A merged event keeps `pr, issue, sha, base, at` and the safe relative `files` (at most 200). It adds `origin`, `domain` and `size` with the value `"unknown"`. A `ci-fix` event keeps only `at`, `issue`, `pr`, `head` and `failures`. `failures` is a 16-character SHA-256 hash of the failure-set suffix of the event `key`. The reader drops the raw `key`, check names, `text`, `preview`, `note`, `result.summary`, `needs`, the text of findings, `title`, `config`, `startedBy` and each absolute path, `~` path or `..` path. A `ci-fix` event without a valid `at`, `issue`, `head` or `key` projects to `null` and counts in `invalid` (and in `nulled` when a present field fails its pattern).
+**Projection.** The reader keeps an allowlist of fields. A run keeps `run, role, phase, attempt, state, ref{issue,pr}, profile, provider, model, times{admitted,started,ended,reported,updated}, result{status, findings}`. `result.findings` is a count. A merged event keeps `pr, issue, sha, base, at` and the safe relative `files` (at most 200). It adds `origin`, `domain` and `size` with the value `"unknown"`. A `ci-fix` event keeps only `at`, `issue`, `pr`, `head` and `failures`. `failures` is a 16-character SHA-256 hash of the failure-set suffix of the event `key`. Every other `implementer.event` record goes into `implementerEvents` and keeps only `at`, `issue`, `pr` and `event`. The reader drops the raw `key`, check names, `text`, `preview`, `note`, `result.summary`, `needs`, the text of findings, `title`, `config`, `startedBy` and each absolute path, `~` path or `..` path. A `ci-fix` event without a valid `at`, `issue`, `head` or `key` projects to `null` and counts in `invalid` (and in `nulled` when a present field fails its pattern).
 
 ## Run budget
 
@@ -290,20 +290,21 @@ A complex function with only covered branches gives no sample. A complex functio
 
 - `initial-failure`: the first red head of a chain, or a new failed head after a code change.
 - `rerun`: a new failure set on the same head, with no code change.
-- `repair`: a `ci-fix` implementer run that starts at or after the event, on that issue, before the next event or merge.
-- `subsequent-success`: a `merged` event for the PR whose `sha` differs from the last failed head, or equals it after a `rerun`.
-- `unresolved`: a chain with no matching `subsequent-success` merge before the cutoff.
+- `repair`: a `ci-fix` implementer run that starts at or after the event, on that issue, before the next event or merge. Subsequent `ci-fix` runs after a failed, lost, `no_report` or cancelled turn before the next event or merge attach to the same repair with `requeued: true` and count in `requeued`.
+- `subsequent-success`: a `merged` event for the PR after the last failure in the chain (including when `sha` is `null`, because `merged.sha` is the merge commit, not the PR head).
+- `unresolved`: a chain that starts at or after `window.since` and has no matching `subsequent-success` merge before the cutoff. A chain that starts before `window.since` and has no in-window merge counts in `coverage.outOfWindow`, not as `unresolved`.
 
 **Ambiguous matches.** These cases are recorded in `ambiguous` with a reason ID and are never attributed to CI:
 
-- `multiple-events-one-turn`: two or more `ci-fix` events precede the same implementer turn.
+- `multiple-events-one-turn`: two or more `ci-fix` events on the same head precede the same implementer turn.
+- `combined-turn`: a non-`ci-fix` `implementer.event` (such as `revise` or `review-fix`) arrived for the same turn as a `ci-fix` event.
 - `other-phase-turn`: a `ci-fix` event precedes a turn of another phase (such as `sync-main`, which outranks `ci-fix`).
-- `stale-head`: a `revise` or `review-fix` turn overlaps the event or runs next with no `ci-fix` turn.
+- `stale-head`: a `revise` or `review-fix` turn overlaps the event or runs next with no `ci-fix` turn, or a later `ci-fix` event on a different head arrives before the next turn starts.
 - `missing-ci-run`: a `ci-fix` event has no matching implementer run.
-- `missing-ci-event`: a `ci-fix` run has no matching `ci-fix` event.
+- `missing-ci-event`: a `ci-fix` run has no matching `ci-fix` event and is not a requeued retry of a matched turn.
 - `overlapping-repair`: two `ci-fix` runs on the same issue overlap in time.
 
-**Metrics and non-CI work.** `summary` reports distinct `affectedIssues` and `affectedPrs`, chain counts by outcome, `events`, `repairs`, `repeatedChains`, `attempts` (`total`, `max`, `median`) and `elapsedMs` from first failure to success (`count`, `median`, `p90`). An empty denominator gives `null`, never `0` or `NaN`. `nonCiWork` counts `revise`, `review-fix`, `reviewer` and `verifier` runs separately and never as CI rework. `coverage` reports `eventsRead`, `runsRead`, `matched`, `ambiguous`, `ambiguousByReason` and `unknown` (malformed or incomplete `ciEvents`, never counted as failures).
+**Metrics and non-CI work.** `summary` reports distinct `affectedIssues` and `affectedPrs`, chain counts by outcome, `events`, `repairs`, `repeatedChains`, `attempts` (`total`, `max`, `median`) and `elapsedMs` from first failure to success (`count`, `median`, `p90`). An empty denominator gives `null`, never `0` or `NaN`. `nonCiWork` counts `revise`, `review-fix`, `reviewer` and `verifier` runs separately and never as CI rework. `coverage` reports `eventsRead`, `runsRead`, `matched`, `ambiguous`, `ambiguousByReason`, `outOfWindow` and `unknown` (malformed or incomplete `ciEvents`, never counted as failures).
 
 **Collector and limits.** `ciRecoveryCollector({ snapshot })` returns a collector for [Run budget](#run-budget). It charges `ctx.take()` for each snapshot record it reads and honors `ctx.signal`. Budget truncation marks the collector `partial`, so the harness writes `incomplete.json` instead of `report.json`. Output holds only IDs, numbers, SHAs, hashes and UTC timestamps, with no free text and no file paths. Results stay in collector output and `report.json`, not in sample history, because a CI chain has no file target.
 
