@@ -14,10 +14,11 @@ export const STATION_LABEL: Record<Station, string> = { plan: "Plan", implement:
 
 // The factory floor: dark steel, a hazard yellow for what needs you, kraft crates.
 export const FACTORY = {
-  floor: "#14161a", floorAlt: "#181b20", panel: "#1e2126", plate: "#2a2f36", edge: "#3a4049", text: "#eceef1", muted: "#9aa1ab",
-  belt: "#0b0c0e", tread: "#2e333a", roller: "#4a5059", steel: "#6b727c",
-  hazard: "#f2b705", ok: "#3ddc84", warn: "#ffb020", danger: "#ff5a4f", merge: "#b38cff", mergeEdge: "#7650c4",
-  crate: "#b8854e", crateEdge: "#8c6238", crateInk: "#2a1d10", sticker: "#efe6d2", visor: "#0e1114",
+  floor: "#13151a", floorAlt: "#171a20", panel: "#1d2127", plate: "#282d35", edge: "#3b414b", text: "#eef0f3", muted: "#a3aab4",
+  belt: "#0a0b0d", tread: "#343a42", roller: "#4c525c", steel: "#6e7580",
+  hazard: "#f2b705", ok: "#3ddc84", warn: "#ffb020", danger: "#ff6a5f", merge: "#b794ff", mergeEdge: "#6a42c0",
+  crate: "#b8854e", crateEdge: "#7a5330", crateInk: "#2a1d10", sticker: "#efe6d2", visor: "#0e1114",
+  robotEdge: "rgba(0,0,0,0.35)", robotInk: "#ffffff",
 };
 
 /* ---------- Geometry ---------- */

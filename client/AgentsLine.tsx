@@ -726,7 +726,7 @@ function Robot({ agent: a, size: s, icon }: { agent: CardAgent; size: number; ic
       </View>
       <View style={{ width: s, height: headH }}>
         {[-3, s - 2].map((left) => <View key={left} style={{ position: "absolute", left, top: headH * 0.35, width: 5, height: 5, borderRadius: 2.5, backgroundColor: F.steel, borderWidth: 1, borderColor: F.belt }} />)}
-        <View style={{ width: s, height: headH, backgroundColor: fill, borderWidth: 1, borderColor: "rgba(0,0,0,0.35)", alignItems: "center", justifyContent: "center", ...providerRadius(a.provider, headH) }}>
+        <View style={{ width: s, height: headH, backgroundColor: fill, borderWidth: 1, borderColor: F.robotEdge, alignItems: "center", justifyContent: "center", ...providerRadius(a.provider, headH) }}>
           <View style={{ width: visorW, height: visorH, borderRadius: visorH * 0.35, backgroundColor: F.visor, alignItems: "center", overflow: "hidden" }}>
             <View style={{ width: visorH, height: visorH }}>{vendorIcon(a.provider, true)
               ? <View style={{ width: visorH, height: visorH, alignItems: "center", justifyContent: "center" }}><VendorMark vendor={a.provider} size={Math.round(visorH * 0.72)} dark /></View>
@@ -735,8 +735,8 @@ function Robot({ agent: a, size: s, icon }: { agent: CardAgent; size: number; ic
         </View>
       </View>
       <View style={{ width: Math.round(0.3 * s), height: 2, backgroundColor: F.steel }} />
-      <View style={{ width: Math.round(0.64 * s), height: bodyH, borderRadius: 3, backgroundColor: fill, borderWidth: 1, borderColor: "rgba(0,0,0,0.35)", alignItems: "center", justifyContent: "center" }}>
-        <Icon name={icon ?? ROLE_ICON[a.role]} size={Math.max(8,Math.round(0.32 * s))} color="#fff" />
+      <View style={{ width: Math.round(0.64 * s), height: bodyH, borderRadius: 3, backgroundColor: fill, borderWidth: 1, borderColor: F.robotEdge, alignItems: "center", justifyContent: "center" }}>
+        <Icon name={icon ?? ROLE_ICON[a.role]} size={Math.max(8,Math.round(0.32 * s))} color={F.robotInk} />
       </View>
     </View>
   );
