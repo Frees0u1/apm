@@ -23,7 +23,7 @@ export const MANIFEST = {
   config: read,
   repos: read,
   mcp: read,
-  profile: e(["read"], ALL, { use: admin, drain: admin, new: admin, set: admin, unset: admin, edit: admin, save: admin }),
+  profile: e(["read"], ALL, { use: admin, drain: admin, "drop-provider": admin, new: admin, set: admin, unset: admin, edit: admin, save: admin }),
   override: e(["read"], ALL, { add: admin, rm: admin }),
   pause: e(["state"], SUPERVISOR),
   resume: admin,
@@ -74,6 +74,8 @@ export const MANIFEST = {
   audit: e(["gh-write"], SUPERVISOR),
   // Workers never post their own report: the engine collects and publishes it. `report` alone is the scheduled notice.
   report: e(["state", "gh-read"], NONE, { parse: read, template: read }),
+  // `notify log` reads the notification log of the repository: for the maintainer, so no agent policy changes.
+  notify: e(["read"], NONE),
   quota: e(["read"], ALL, { set: admin }),
   corrections: e(["read", "gh-read"], ALL),
   artifacts: e(["read", "gh-read"], ALL),

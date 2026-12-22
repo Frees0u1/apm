@@ -610,6 +610,29 @@ test("Slice 4: single-run pool probing and multi-provider isolation", async (t) 
   assert.deepEqual(t4.resumed, [{ run: sibling, to: "running" }]);
 });
 
+test("recovery probe gate (#1558): an active probe run and an intent-bearing suspended run each block a second probe, read from the run index", async (t) => {
+  const { recoveryProviderStatus } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine } = setup(t, { issues: [] });
+  const gate = () => recoveryProviderStatus(engine, engine.now())("claude");
+  assert.notEqual(gate().detail, "waiting for the quota recovery probe");
+  const make = (id, issue) => {
+    const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue, role: "implementer", run: id }, engine.now()), engine.now());
+    const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, prompt: "work" });
+    runs.transition(dir, r.run, "starting", {}, engine.now());
+    runs.transition(dir, r.run, "running", { backend: h }, engine.now());
+    return r.run;
+  };
+  const running = make("probe1", 12);
+  runs.updateRun(dir, running, { quotaProbe: "claude" }, engine.now());
+  assert.equal(gate().detail, "waiting for the quota recovery probe", "an active probe run");
+  assert.equal(recoveryProviderStatus(engine, engine.now())("claude", { resumeRun: running }).detail === "waiting for the quota recovery probe", false, "the probe run itself is not blocked");
+  runs.updateRun(dir, running, { quotaProbe: null }, engine.now());
+  assert.notEqual(gate().detail, "waiting for the quota recovery probe", "no probe left");
+  const other = make("susp1", 13);
+  runs.updateRun(dir, other, { state: "suspended", suspension: { pool: "claude", intent: { id: "msg-1", at: new Date(engine.now()).toISOString() } } }, engine.now());
+  assert.equal(gate().detail, "waiting for the quota recovery probe", "a suspended run with a resume intent");
+});
+
 test("Slice 4: a quota probe that never ends expires after 20 minutes and clears the claim", async (t) => {
   const { expireQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
   const { dir, mem, engine, advance } = setup(t, { issues: [] });
@@ -1170,6 +1193,155 @@ test("a failed quota probe neither restarts the 2-hour clock nor dismisses the o
 test("no card opens when no other provider of the role has quota", async (t) => {
   const { dir, engine, advance } = await mixedSuspended(t);
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["agy:gemini"] } };
+  advance(121 * 60_000);
+  await tick(engine);
+  assert.deepEqual(handoffCards(dir), []);
+});
+
+// A bound implementer whose turn waits in the inbox (its run ended) while its pinned provider is paused but still in the profile.
+async function pausedPin(t) {
+  const ctx = setup(t, { issues: [issue(12, ["Ready"])] });
+  const { dir, engine } = ctx;
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
+  const run = (await tick(engine)).started[0].run;
+  runs.transition(dir, run, "cancelled", { note: "turn over" }, engine.now());
+  implementers.editBinding(filesState(dir), 12, (b) => Object.assign(b, { turn: null }), engine.now());
+  const store = attachStore(t, engine);
+  store.addRuntime({ kind: "pause", provider: "agy:gemini", reason: "weekly quota", by: "alice" });
+  implementers.postEvent(filesState(dir), 12, { key: "sync:1", kind: "sync-main", source: "engine", text: "merge main" }, engine.now());
+  return { ...ctx, store };
+}
+
+test("a pinned turn waiting on a paused provider that is still in the profile opens one card after 2 hours; a Move answer re-pins and the turn starts there (#1518)", async (t) => {
+  const { dir, engine, advance } = await pausedPin(t);
+  await tick(engine);
+  assert.match(implementers.refusalText(implementers.readBinding(filesState(dir), 12)), /paused: agy:gemini/);
+  advance(110 * 60_000);
+  await tick(engine);
+  assert.deepEqual(handoffCards(dir), [], "before 2 hours");
+  advance(11 * 60_000);
+  await tick(engine);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  assert.equal(handoffCards(dir).length, 1, "one card, however many ticks");
+  assert.match(card.key, /^quota-handoff:issue-12@agy:gemini:\d{4}-/);
+  assert.equal(card.target, "issue-12");
+  assert.equal(card.run, null);
+  assert.equal(card.maintainerOnly, true);
+  assert.deepEqual(card.options.map((o) => o.id), ["model-1", "wait"]);
+  assert.equal(card.status, "open", "the card is not dismissed by the next tick");
+  assert.throws(() => decisions.decide(dir, card.id, "model-1", { by: "bot", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  decisions.decide(dir, card.id, "model-1", { by: "alice", maintainers: ["alice"] });
+  const started = [];
+  for (let n = 0; n < 3; n++) started.push(...(await tick(engine)).started);
+  assert.equal(implementers.readBinding(filesState(dir), 12).provider, "claude");
+  assert.equal(decisions.readDecision(dir, card.id).answer.applied.what, "repin:claude");
+  const next = started.find((s) => s.job.role === "implementer");
+  assert.ok(next, "the waiting turn starts on the new provider");
+  assert.equal(runs.readRun(dir, next.run).provider, "claude");
+});
+
+test("the issue card is dismissed when the pause lifts, and a wait answer opens no second card (#1518)", async (t) => {
+  const first = await pausedPin(t);
+  await tick(first.engine);
+  first.advance(121 * 60_000);
+  await tick(first.engine);
+  const [card] = handoffCards(first.dir);
+  assert.ok(card);
+  first.store.removeRuntime((e) => e.kind === "pause", { by: "alice" });
+  const started = [];
+  for (let n = 0; n < 3; n++) started.push(...(await tick(first.engine)).started);
+  assert.ok(started.some((s) => s.job.role === "implementer"), "the turn started on its own provider");
+  assert.equal(decisions.readDecision(first.dir, card.id).status, "dismissed");
+
+  const second = await pausedPin(t);
+  await tick(second.engine);
+  second.advance(121 * 60_000);
+  await tick(second.engine);
+  const [open] = handoffCards(second.dir);
+  decisions.decide(second.dir, open.id, "wait", { by: "alice", maintainers: ["alice"] });
+  await tick(second.engine);
+  second.advance(3600_000);
+  await tick(second.engine);
+  assert.equal(handoffCards(second.dir).length, 1, "a wait answer opens no second card");
+});
+
+test("a later pause of the same provider on the same issue opens its own card (#1518)", async (t) => {
+  const { dir, engine, advance, store } = await pausedPin(t);
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  const [first] = handoffCards(dir);
+  store.removeRuntime((e) => e.kind === "pause", { by: "alice" });
+  await tick(engine);
+  await tick(engine);
+  assert.equal(decisions.readDecision(dir, first.id).status, "dismissed");
+  // The turn ran and ended; a new event waits while the provider is paused again.
+  const run = runs.listRuns(dir).find((r) => r.role === "implementer" && runs.isActive(r));
+  if (run) runs.transition(dir, run.run, "cancelled", { note: "turn over" }, engine.now());
+  implementers.editBinding(filesState(dir), 12, (b) => Object.assign(b, { turn: null }), engine.now());
+  store.addRuntime({ kind: "pause", provider: "agy:gemini", reason: "weekly quota", by: "alice" });
+  implementers.postEvent(filesState(dir), 12, { key: "sync:2", kind: "sync-main", source: "engine", text: "merge main again" }, engine.now());
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  assert.equal(handoffCards(dir).filter((d) => d.status === "open").length, 1, "the second wait gets a card of its own");
+});
+
+test("an answer is moot when the turn started on the pinned provider before it was applied (#1518)", async (t) => {
+  const { dir, engine, advance, store } = await pausedPin(t);
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  decisions.decide(dir, card.id, "model-1", { by: "alice", maintainers: ["alice"] });
+  // The turn is under way on the pinned provider by the time the step reads the answer.
+  implementers.editBinding(filesState(dir), 12, (b) => Object.assign(b, { turn: { run: "r-x", kind: "sync-main" } }), engine.now());
+  store.removeRuntime((e) => e.kind === "pause", { by: "alice" });
+  await tick(engine);
+  assert.equal(implementers.readBinding(filesState(dir), 12).provider, "agy:gemini", "not re-pinned");
+  assert.equal(decisions.readDecision(dir, card.id).answer.applied.what, "ignored:moved");
+});
+
+test("a detached suspended implementer run of the issue keeps the run card only: no second, issue card for the same wait (#1518)", async (t) => {
+  const { dir, mem, engine, advance } = await mixedSuspended(t);
+  // The suspended run is no longer the current turn, and a new event waits while the provider is paused.
+  implementers.editBinding(filesState(dir), 12, (b) => Object.assign(b, { turn: null }), engine.now());
+  attachStore(t, engine).addRuntime({ kind: "pause", provider: "agy:gemini", reason: "weekly quota", by: "alice" });
+  implementers.postEvent(filesState(dir), 12, { key: "sync:3", kind: "sync-main", source: "engine", text: "merge main" }, engine.now());
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  await tick(engine);
+  void mem;
+  assert.equal(handoffCards(dir).length, 1);
+  assert.ok(handoffCards(dir)[0].run, "the one card is the run's");
+});
+
+test("a paused alternative is not offered; no card opens when every other provider is paused too (#1518)", async (t) => {
+  const { dir, engine, advance, store } = await pausedPin(t);
+  store.addRuntime({ kind: "pause", provider: "claude", reason: "away", by: "alice" });
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  assert.deepEqual(handoffCards(dir), []);
+});
+
+test("the issue card offers only the alternative that is not paused (#1518)", async (t) => {
+  const { dir, engine, advance, store } = await pausedPin(t);
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["agy:gemini", "claude", "codex"] } };
+  store.addRuntime({ kind: "pause", provider: "claude", reason: "away", by: "alice" });
+  await tick(engine);
+  advance(121 * 60_000);
+  await tick(engine);
+  const [card] = handoffCards(dir);
+  assert.deepEqual(card.options.map((o) => o.label), ["Move to codex", "Wait for agy:gemini"]);
+});
+
+test("no issue card opens while no other provider has quota (#1518)", async (t) => {
+  const { dir, engine, advance } = await pausedPin(t);
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["agy:gemini"] } };
+  await tick(engine);
   advance(121 * 60_000);
   await tick(engine);
   assert.deepEqual(handoffCards(dir), []);

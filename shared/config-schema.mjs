@@ -20,7 +20,9 @@ export const SCHEDULE_JOBS = ["report", "audit"];
 export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
 export const MANUAL_LABEL = "Manual";
 export const MANUAL_LABEL_DEF = { name: MANUAL_LABEL, group: "mode", color: "5319E7", description: "Maintainer-managed lifecycle; APM engine starts no workers" };
-export const RUNTIME_KINDS = ["override", "pause", "hold", "defer", "rule", "unattended-allow", "drain"];
+export const EPIC_LABEL = "Epic";
+export const EPIC_LABEL_DEF = { name: EPIC_LABEL, group: "mode", color: "3E4B9E", description: "Tracker above split items; the engine starts no workers on it" };
+export const RUNTIME_KINDS =["override", "pause", "hold", "defer", "rule", "unattended-allow", "drain"];
 // Permission policies and capabilities (the kit's lists and the compiler: workflow/lib/policy.mjs).
 export const RULE_DECISIONS = ["allow", "ask", "deny"];
 export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "supervisor"];
@@ -407,7 +409,7 @@ export function coherence(config) {
       for (const t of Array.isArray(v) ? v : [v]) {
         if (typeof t !== "string") continue;
         if (parseOnly.has(base(t))) errors.push(`dispatch.roles.${role}: "${t}" is parseOnly and never receives work`);
-        else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`dispatch.roles.${role}: "${t}" is not in dispatch.providers (${d.providers.join(", ")})`);
+        else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`dispatch.roles.${role}: "${t}" is not in dispatch.providers (${d.providers.join(", ")}; apm-flow profile drop-provider <provider> removes a provider everywhere)`);
       }
   // A check becomes a pre-allowed command prefix: it must be one plain command (the pattern of agysettings.mjs commandValueWarnings).
   if (config?.checks !== undefined && !isObj(config.checks)) errors.push("checks: must be a mapping of name to command");
@@ -454,7 +456,7 @@ export function coherence(config) {
   if (Array.isArray(rp))
     for (const t of rp) {
       if (parseOnly.has(base(t))) errors.push(`review.providers: "${t}" is parseOnly and never receives work`);
-      else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`review.providers: "${t}" is not in dispatch.providers (${d.providers.join(", ")})`);
+      else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`review.providers: "${t}" is not in dispatch.providers (${d.providers.join(", ")}; apm-flow profile drop-provider <provider> removes a provider everywhere)`);
     }
   return errors;
 }

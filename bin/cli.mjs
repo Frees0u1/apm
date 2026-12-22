@@ -379,46 +379,6 @@ async function identityCommand(sub) {
 
 const readStdin = () => fs.readFileSync(0, "utf8");
 
-// report parse and report template. Parsing only reads: the engine collects every worker's report, records it on the
-// run and publishes it (workflow/spec/engine.md, "Delivery"). Exit 0 valid, 1 invalid.
-async function reportCommand(sub) {
-  const [{ ctx }, envelope] = await Promise.all([kit(), lib("report")]);
-  const pr = option("--pr");
-  const issue = option("--issue");
-  const target = pr || issue;
-  if (target && !/^\d+$/.test(target)) fail("--pr and --issue take a number");
-  if (sub === "template") {
-    try {
-      return console.log(envelope.reportTemplate(option("--role"), option("--status"), { issue: issue ? Number(issue) : null, pr: pr ? Number(pr) : null, head: option("--head") ?? null }));
-    } catch (e) {
-      fail(`report template --role <role> --status <status> [--issue <n>] [--pr <n>] [--head <sha>]: ${e.message}`);
-    }
-  }
-  const json = flag("--json");
-  const role = option("--role") ?? null;
-  const since = option("--since") ?? null;
-  if (since != null && Number.isNaN(Date.parse(since))) fail("--since takes an ISO time such as 2026-01-31T12:00:00Z");
-  const run = option("--run") ?? null;
-  if (run != null && !envelope.RUN_ID.test(run)) fail("--run takes a run id: 1-64 letters, digits, . : _ -");
-  let text;
-  if (target) {
-    const { config, gh } = ctx();
-    let items = gh.issueItems(Number(target));
-    // An issue's report may be on its agent PR.
-    if (issue) {
-      const prs = gh.json("pr", "list", "--head", `${config.branchPrefix}${issue}`, "--state", "all", "--json", "number") || [];
-      for (const p of prs) items = items.concat(gh.issueItems(p.number));
-    }
-    text = envelope.selectReport(items, config, { role, since, run });
-  } else text = readStdin();
-  const { report: r, errors } = envelope.extractReport(text, { lenient: true });
-  if (!r) {
-    console.log(`invalid report · ${errors.join("; ")}`);
-    return process.exit(1);
-  }
-  console.log(json ? JSON.stringify({ ...r, action: envelope.routeOf(r).action }) : envelope.formatLine(r));
-}
-
 async function main() {
   if (COMMANDS.includes(argv[0]) && !["help", "version"].includes(argv[0])) await checkArgs(argv[0], argv.slice(1));
   const [cmd, sub, ...rest] = argv;
@@ -657,9 +617,9 @@ async function main() {
     }
 
     case "profile": {
-      const [{ v2ctx, byLogin }, v2] = await Promise.all([kit(), lib("config/commands")]);
+      const [{ v2ctx, byLogin, primaryRoot, statePath }, v2, { pinnedTo }] = await Promise.all([kit(), lib("config/commands"), lib("engine/control")]);
       const { store, primary, root } = v2ctx();
-      const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary };
+      const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary, pinned: (dropped) => pinnedTo(statePath(primaryRoot(root)), dropped) };
       return emit(cmd, () => v2.profileCommand(store, sub, argv.slice(2), opts));
     }
 
@@ -1158,7 +1118,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | serve --stdio | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | serve --stdio | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
       // Reads load only the config and state helpers; a sub-command that does more loads the rest in its own branch.
       const [{ repoRoot, primaryRoot, loadConfig, configStore }, { stateDir, statePath }] = await Promise.all([lib("config"), lib("state")]);
       if (sub === "non-blocking") {
@@ -1250,11 +1210,11 @@ async function main() {
           throw e;
         }
       }
+      if (sub === "handoff" && (flagIndex("--issue") >= 0 || flagIndex("--from") >= 0)) return console.log(await (await lib("engine/cli")).runHandoffCli({ issue: option("--issue", null), from: option("--from", null), to: option("--to", null), yes: flag("--yes"), json: flag("--json"), runId: positional(2)[0], engine: { dir, config: loadConfig(repoRoot()), store: configStore(repoRoot()), now: () => Date.now() }, by: (await kit()).byLogin(repoRoot()), fail }));
       if (sub === "cancel" || sub === "permission" || sub === "handoff") {
         // Both act on the run's agent, over the engine's own Paseo connection.
         const [{ byLogin }, { cancelRun, handOffRun }, { paseoBackend, connectEngine }, { answerSupervisorPermission }, { answerPermission, formatPermissionAnswer, parseAnswersOption, resolvePermissionTarget }, { readRun }] = await Promise.all([kit(), lib("engine/control"), lib("engine/backends/paseo"), lib("engine/supervisor-agent"), lib("engine/permissions"), lib("engine/runs")]);
-        const root = repoRoot();
-        const by = byLogin(root);
+        const root = repoRoot(), by = byLogin(root);
         const [id, request, answer] = positional(2);
         if (!id || (sub === "permission" && (!request || !answer))) fail(usageLine);
         if (sub === "permission" && (id === "supervisor" || id === "overseer")) {
@@ -1366,16 +1326,16 @@ async function main() {
       }
     }
     case "pr-label": {
-      const [{ ctx }, { prLabel }, ident] = await Promise.all([kit(), lib("ops"), lib("identity")]);
+      const [{ ctx, stateDir, primaryRoot }, { prLabel }, ident, { listRuns: listEngineRuns }] = await Promise.all([kit(), lib("ops"), lib("identity"), lib("engine/runs")]);
       const { gh, config } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("pr-label <pr> <state|none>");
-      return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0], config, { worker: ident.hasAgentMarkers(process.env) && process.env.APM_ROLE !== "supervisor" })}`);
+      return console.log(`PR #${sub}: ${prLabel(gh, Number(sub), rest[0], config, { worker: ident.blockedWorker(process.env, () => listEngineRuns(stateDir(primaryRoot(config.root)))) })}`);
     }
     case "issue-state": {
-      const [{ ctx, repoRoot, configStore }, { issueState }, { heldReason }, ident] = await Promise.all([kit(), lib("ops"), lib("engine/work"), lib("identity")]);
+      const [{ ctx, repoRoot, configStore, stateDir, primaryRoot }, { issueState }, { heldReason }, ident, { listRuns: listEngineRuns }] = await Promise.all([kit(), lib("ops"), lib("engine/work"), lib("identity"), lib("engine/runs")]);
       const { config, gh } = ctx();
       if (!/^\d+$/.test(sub || "") || !rest[0]) fail("issue-state <issue> <state>");
-      return console.log(`#${sub}: ${issueState(gh, Number(sub), rest[0], { held: rest[0] === "Working" ? heldReason(configStore(repoRoot()), gh, config, Number(sub)) : null, worker: ident.hasAgentMarkers(process.env) && process.env.APM_ROLE !== "supervisor" })}`); // a hold or pause refuses the claim
+      return console.log(`#${sub}: ${issueState(gh, Number(sub), rest[0], { held: rest[0] === "Working" ? heldReason(configStore(repoRoot()), gh, config, Number(sub)) : null, worker: ident.blockedWorker(process.env, () => listEngineRuns(stateDir(primaryRoot(config.root)))) })}`); // a hold or pause refuses the claim
     }
     case "ci": {
       const [{ ctx }, ci] = await Promise.all([kit(), lib("ci")]);
@@ -1403,12 +1363,25 @@ async function main() {
       return audit(config, gh, { dryRun: flag("--dry-run"), fix: flag("--fix"), dir: stateDir(primaryRoot(config.root)) }).forEach((l) => console.log(l));
     }
     case "report": {
-      if (["parse", "template"].includes(sub)) return reportCommand(sub);
+      if (["parse", "template"].includes(sub)) {
+        const [{ reportCommand }, envelope] = await Promise.all([lib("report-command"), lib("report")]);
+        const { out, code } = await reportCommand(sub, { kit, envelope, option, flag, fail, readStdin });
+        console.log(out);
+        return process.exit(code);
+      }
       if (sub && !sub.startsWith("-")) fail(await usage(cmd));
       const [{ ctx }, { report }] = await Promise.all([kit(), lib("notify")]);
       const { config, gh } = ctx();
       const msg = report(config, gh, { force: flag("--force"), dryRun: flag("--dry-run") });
       return msg && console.log(msg);
+    }
+    case "notify": {
+      if (sub !== "log") fail(await usage(cmd));
+      const [{ ctx, stateDir, primaryRoot }, { readNotifyLog }] = await Promise.all([kit(), lib("notify")]);
+      const entries = readNotifyLog(stateDir(primaryRoot(ctx().config.root)));
+      if (flag("--json")) return console.log(JSON.stringify(entries, null, 2));
+      const refOf = (e) => (e.ref ? `${e.ref.kind === "pr" ? "PR " : ""}#${e.ref.number}` : "-");
+      return entries.forEach((e) => console.log(`${new Date(e.at).toISOString()}  ${e.channel.padEnd(5)}  ${e.event}  ${e.repo ?? "-"}  ${refOf(e)}  ${e.title}: ${e.message}`));
     }
     case "quota": {
       const [{ ctx, stateDir, primaryRoot, configStore, loadConfig, setPersonal }, { resolveProvider, roleProviders }, { formatQuota, readUsage }, { recoveryProviderStatus }] = await Promise.all([kit(), lib("providers"), lib("engine/quota"), lib("engine/recovery")]);

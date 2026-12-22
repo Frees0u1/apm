@@ -1,7 +1,7 @@
 // The trackers of a merged or closed child (spec: workflow/spec/merge.md section 3; engine.md, the trackers step).
 import { engineState } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
-import { hasManualLabel, marker, STATES } from "../protocol.mjs";
+import { hasManualLabel, isEpic, marker, STATES } from "../protocol.mjs";
 import { filedChildren } from "./publisher.mjs";
 
 
@@ -11,9 +11,29 @@ import { filedChildren } from "./publisher.mjs";
 //
 // The close cascades: a tracker that closes may itself be a child of a tracker (`Part of` its own body), which is
 // checked the same way, up to TRACKER_DEPTH levels. The checklist ticks every closed child, not only the merged one.
-export const TRACKER_DEPTH = 5;
+// Two levels: an epic (label Epic), its split item (a tracker), and the PR-sized child of that item.
+export const TRACKER_DEPTH = 2;
 const issueRead = (gh, n) => gh.json("api", `repos/{owner}/{repo}/issues/${n}`);
 const partOf = (body) => Number(/^Part of #(\d+)\.?\s*$/m.exec(body || "")?.[1]) || null;
+
+// The open issues that break the two-level shape, as text lines for `apm-flow doctor`: an epic whose `apm:child` list
+// names an epic (nested epics), and a tracker whose own parent is already a child of another tracker (a third level).
+export function trackerProblems(issues) {
+  const byNumber = new Map((issues || []).map((i) => [i.number, i]));
+  const out = [];
+  for (const i of issues || []) {
+    const kids = Object.values(filedChildren(i.body));
+    if (!kids.length) continue;
+    if (isEpic(i)) {
+      for (const n of kids) if (isEpic(byNumber.get(n))) out.push(`#${i.number}: epic lists epic #${n} as an item (nested epics)`);
+    }
+    const parent = byNumber.get(partOf(i.body));
+    // A level counts only when the cascade reaches it: the grandparent is open and lists the parent as an engine-filed child.
+    const grand = parent && byNumber.get(partOf(parent.body));
+    if (grand && Object.values(filedChildren(grand.body)).includes(parent.number)) out.push(`#${i.number}: tracker is a third level (under #${parent.number}, under #${grand.number})`);
+  }
+  return out;
+}
 
 // One tracker: ticks the box of every child that is closed (`isClosed(n)`; `known` is a child known closed) and, when
 // every filed child is closed, comments, closes it and clears its state. Returns { closed, ticked }. A tracker that is

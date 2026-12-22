@@ -32,6 +32,10 @@ Setup
                                             pinned work on a dropped provider waits, unless --drain lets it finish
   profile drain <provider> [--yes]          let a provider outside the profile finish its remaining work (no new
                                             work); without --yes it only says what it would do
+  profile drop-provider <provider> [<profile>]
+                                            remove a provider from a profile everywhere (dispatch.provider,
+                                            dispatch.providers, dispatch.roles, review.providers) in one validated
+                                            write; prints the command that restores the old values
   profile new <name> [--from repo:<template>|<local>] [--force]
                                             create a local profile: empty, or a copy of a template or another profile
   profile set <name> <key> <value> | unset <name> <key>
@@ -281,7 +285,7 @@ Work
                                             runtime, what waits on the maintainer, runs, capacity, providers;
                                             --live: the live panel from the indexed runs plus the card facts, with
                                             no run history read (history fields carry the live count, cursor null)
-  engine merge-queue [--json]               the Merge Queue from the local record and merged events alone (no GitHub,
+  engine merge-queue [--json]               the Merge Queue from the local record alone (no GitHub,
                                             no run registry): the queue view that status and the panel carry; JSON
                                             null without a record
   engine run <id> [--json]                one run and its events
@@ -293,6 +297,9 @@ Work
   engine handoff <run> [--to <provider>] [--json] [--by <login>]
                                             hand a run waiting for quota to another provider of the profile (default:
                                             the first with quota); an implementer's issue is re-pinned there
+  engine handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <login>]
+                                            list the issues pinned to a provider that cannot take work and why; with
+                                            --yes, re-pin them to another provider of the profile
   engine permission <run> <request> deny|once|always [--by <login>]
                                             answer a permission request the broker left to the maintainer; always
                                             writes a grant applied under every profile
@@ -323,6 +330,7 @@ Work
                                             checkout, it first waits until the PR's head is your HEAD (or --head)
   audit [--dry-run] [--fix]                tick tracker checklists, report label problems, sync Status (writes need --fix)
   report [--force] [--dry-run]              notify when what needs the maintainer changed, or the engine stalled
+  notify log [--json]                       the notification log, newest first: time, channel, event, repository, issue or PR, text
   report parse [--pr <n>|--issue <n>] [--role <role>] [--since <iso>] [--run <id>] [--json]
                                             validate an apm-report block (stdin, or the latest trusted apm:report
                                             comment) and print its routing line (a missing v or next is filled in;

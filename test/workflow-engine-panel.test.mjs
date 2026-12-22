@@ -18,7 +18,7 @@ import { answerPermission, brokerRequests } from "../workflow/lib/engine/permiss
 import { allSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { createRun, listRuns, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { markOpened, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
-import { attentionRunRows, runRows } from "../workflow/lib/engine/reads.mjs";
+import { attentionRunRows, readQueueView, runRows } from "../workflow/lib/engine/reads.mjs";
 import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
@@ -542,14 +542,13 @@ test("panel: relays are the relayed implementer events of the last 24 h, newest 
 test("panel: mergeQueue is the record plus the 2 most recent merges; null without a record (#409)", (t) => {
   const { dir, store, config } = setup(t);
   assert.equal(panelState({ config, dir, store, now: T0 }).mergeQueue, null);
-  writeJson(path.join(dir, "merge-queue.json"), { v: 1, at: new Date(T0).toISOString(), snapshotAt: new Date(T0 - 5000).toISOString(), paused: null, prs: [{ pr: 30, stage: "next" }] });
-  appendEvent(dir, { kind: "merged", pr: 28, issue: 10, sha: "d".repeat(40) }, T0 - 60_000);
-  appendEvent(dir, { kind: "merged", pr: 27, issue: 9, sha: "e".repeat(40) }, T0 - 30 * 60_000);
+  const merged = (pr, issue, at) => ({ pr, issue, title: null, sha: "d".repeat(40), at: new Date(at).toISOString() });
+  writeJson(path.join(dir, "merge-queue.json"), { v: 2, at: new Date(T0).toISOString(), snapshotAt: new Date(T0 - 5000).toISOString(), paused: null, prs: [{ pr: 30, stage: "next" }], recentMerged: [merged(28, 10, T0 - 60_000), merged(27, 9, T0 - 30 * 60_000)] });
   const q = panelState({ config, dir, store, now: T0 }).mergeQueue;
+  assert.equal("recentMerged" in q, false, "recentMerged stays internal to merge-queue.json");
   assert.equal(q.snapshotAt, new Date(T0 - 5000).toISOString());
   assert.deepEqual(q.prs.map((e) => e.pr), [30]);
   assert.deepEqual(q.merged.map((m) => [m.pr, m.issue]), [[28, 10], [27, 9]], "the 2 newest merges, newest first, even past 15 minutes");
-  appendEvent(dir, { kind: "merged", pr: 26, issue: 8, sha: "f".repeat(40) }, T0 - 5 * 86_400_000);
   assert.deepEqual(panelState({ config, dir, store, now: T0 }).mergeQueue.merged.map((m) => m.pr), [28, 27]);
 });
 
@@ -1010,4 +1009,31 @@ test("live panel: day.merged comes from merge-queue.json dayMerged without readi
   const p = livePanelState({ config, dir, store, now: T0 });
   assert.deepEqual(p.day.merged, [fresh], "only finite timestamps within LOCAL_DAY_MS are returned");
   assert.equal("dayMerged" in (p.mergeQueue ?? {}), false, "dayMerged stays internal to merge-queue.json");
+});
+
+test("live panel and merge-queue read: no run archive, no ended-run day folder and no event log is opened (#1558)", (t) => {
+  const { dir, store, config, engine } = setup(t);
+  startedRun(dir, "live1", T0 - 1000, "running");
+  const old = T0 - 5 * 86_400_000;
+  for (let i = 0; i < 20; i++) {
+    const id = `old${i}`;
+    createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 100 + i, run: id }, old), old);
+    transition(dir, id, "starting", {}, old);
+    transition(dir, id, "cancelled", { routed: { next: "none" } }, old);
+  }
+  for (let i = 0; i < 200; i++) appendEvent(dir, { kind: "merged", pr: 1000 + i, issue: 1, sha: "a".repeat(40) }, T0 - i * 3_600_000);
+  engine.state.doc("merge-queue").set({ v: 2, at: new Date(T0).toISOString(), snapshotAt: null, paused: null, prs: [], holds: [], recentMerged: [] });
+  const opened = [];
+  for (const name of ["readFileSync", "openSync", "readdirSync", "statSync"]) {
+    const real = fs[name];
+    t.mock.method(fs, name, (...args) => {
+      opened.push(String(args[0]));
+      return real.apply(fs, args);
+    });
+  }
+  livePanelState({ config, dir, store, now: T0 });
+  readQueueView(dir, T0);
+  assert.ok(opened.some((p) => p.endsWith("merge-queue.json")), "the spy sees the record read");
+  const forbidden = opened.filter((p) => !p.endsWith("live1.json") && /[\\/](events|archive)[\\/]|events\.jsonl|[\\/]runs[\\/]\d{4}-\d\d-\d\d/.test(p));
+  assert.deepEqual(forbidden, []);
 });
