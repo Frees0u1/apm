@@ -60,6 +60,7 @@ function harness(over: Over = {}) {
   const sent: string[] = [];
   const opened: Record<string, string>[] = [];
   const recorded: Notice[] = [];
+  const bodies: string[] = [];
   const reads: number[] = [];
   const logs: string[] = [];
   let state = snap();
@@ -68,11 +69,12 @@ function harness(over: Over = {}) {
     enabled: async () => enabled,
     read: over.read ? async () => { reads.push(1); return over.read!(); } : async () => { reads.push(1); return state; },
     merged: async (_r, n) => (over.merged ? over.merged(n) : true),
-    record: async (_r, n) => { recorded.push(n); return over.record ? over.record(n) : "push"; },
-    notify: async (n) => { sent.push(n.title + " " + n.key); opened.push(n.open.params); },
+    // The log holds the message "logged: <body>", so a test can tell it from the local body.
+    record: async (_r, n) => { recorded.push(n); return { channel: over.record ? await over.record(n) : "push", title: n.title, message: `logged: ${n.body}` }; },
+    notify: async (n) => { sent.push(n.title + " " + n.key); opened.push(n.open.params); bodies.push(n.body); },
     log: (m) => { logs.push(m); },
   });
-  return { notices, sent, opened, recorded, logs, reads, set: (s: Snapshot) => { state = s; }, enable: (v: boolean) => { enabled = v; } };
+  return { notices, sent, opened, bodies, recorded, logs, reads, set: (s: Snapshot) => { state = s; }, enable: (v: boolean) => { enabled = v; } };
 }
 
 // One notice of each board event: PR 1 ready, PR 2 merged (it leaves the list), issue 3 blocked.
@@ -93,6 +95,16 @@ test("channel push: each board event is recorded and sends one notice that opens
     assert.equal(p.repo, R);
   }
   assert.equal(new Set(h.opened.map((p) => p.notifications)).size, 3);
+  // The push carries the text of the log entry, so the push and the history read the same.
+  assert.ok(h.bodies.every((b) => b.startsWith("logged: ")));
+});
+
+test("the local text equals the catalog template, for the push sent when the record fails", async () => {
+  const h = harness({ record: async () => { throw new Error("no checkout"); } });
+  await eachEvent(h);
+  const { notifyEvent } = await import("../shared/notify-events.mjs");
+  const want = h.recorded.map((n) => notifyEvent(n.event)!.template({ ...n.vars, ref: n.ref }).message).sort();
+  assert.deepEqual([...h.bodies].sort(), want);
 });
 
 test("channel inbox or off: the event is recorded by the kit (which writes nothing for off) and no notice is sent", async () => {

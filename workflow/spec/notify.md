@@ -87,7 +87,7 @@ The board runs the command in the checkout of the repository for each notice. It
 3. Quiet hours: inside `notifications.quietHours` (`from` and `to` as `HH:MM` in machine local time), a `push` becomes `inbox`. A window with `from` later than `to` crosses midnight.
 4. The rate limit: when `notifications.rateLimit` (`max` and `per`) is set and the log holds `max` pushes inside `per`, a `push` becomes `inbox`. The check runs under the state lock.
 
-Quiet hours and the rate limit never drop a notification. The notification goes to the inbox. An inbox entry does not block a later push of the same key: the push goes out when quiet hours end or the rate limit allows it, and then the key collapses as usual.
+Quiet hours and the rate limit never drop a notification. The notification goes to the inbox. An inbox entry does not block a later push of the same key: the push goes out when quiet hours end or the rate limit allows it, and then the key collapses as usual. This holds for a sender that tries the same key again. The board does not: it notices each change once. A board notice that quiet hours or the rate limit turned into `inbox` stays an inbox entry, and the board sends no push for it later. The pushes of the board count toward `notifications.rateLimit` in the same way as the pushes of the kit.
 
 The state document `notify` keeps each key with its own expiry (`until`) and the channel it took. A call with a short merge window never removes the keys of another call.
 
