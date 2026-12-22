@@ -407,7 +407,7 @@ export function coherence(config) {
       for (const t of Array.isArray(v) ? v : [v]) {
         if (typeof t !== "string") continue;
         if (parseOnly.has(base(t))) errors.push(`dispatch.roles.${role}: "${t}" is parseOnly and never receives work`);
-        else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`dispatch.roles.${role}: "${t}" is not in dispatch.providers (${d.providers.join(", ")})`);
+        else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`dispatch.roles.${role}: "${t}" is not in dispatch.providers (${d.providers.join(", ")}; apm-flow profile drop-provider <provider> removes a provider everywhere)`);
       }
   // A check becomes a pre-allowed command prefix: it must be one plain command (the pattern of agysettings.mjs commandValueWarnings).
   if (config?.checks !== undefined && !isObj(config.checks)) errors.push("checks: must be a mapping of name to command");
@@ -454,7 +454,7 @@ export function coherence(config) {
   if (Array.isArray(rp))
     for (const t of rp) {
       if (parseOnly.has(base(t))) errors.push(`review.providers: "${t}" is parseOnly and never receives work`);
-      else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`review.providers: "${t}" is not in dispatch.providers (${d.providers.join(", ")})`);
+      else if (Array.isArray(d.providers) && d.providers.length && !inAllowed(t)) errors.push(`review.providers: "${t}" is not in dispatch.providers (${d.providers.join(", ")}; apm-flow profile drop-provider <provider> removes a provider everywhere)`);
     }
   return errors;
 }
