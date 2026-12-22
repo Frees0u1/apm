@@ -1,7 +1,7 @@
 // Measured asking (design 7.6): how long each permission request waits for the maintainer, a notification once it has
 // waited `permissions.askTimeout`, and a second one once it has waited `permissions.askTimeoutFatal`. The run keeps waiting: an ask never ends an agent.
 import { engineState, stateOf } from "./state/index.mjs";
-import { sendNotify } from "../notify.mjs";
+import { emitNotify } from "../notify.mjs";
 import { readMode, supervisorModeOf } from "../supervisor-mode.mjs";
 import { ACTIVE_STATES, listRuns, updateRun } from "./runs.mjs";
 
@@ -33,7 +33,7 @@ export async function askTimeouts(engine) {
       // fatal threshold the maintainer is reminded once more, and the run keeps waiting under Waits on you.
       if (hard && waitMs >= hard && !ask.escalated) {
         updateRun(engineState(engine), r.run, (cur) => ({ asks: { ...(cur.asks || {}), [id]: { ...(cur.asks?.[id] || ask), escalated: new Date(now).toISOString() } } }), now);
-        sendNotify(engine.config, `${engine.repo}: ${what} is still waiting`, `${what} has waited ${Math.round(waitMs / 60000)}m for permission to run: ${ask.subject}. It keeps waiting until you answer.`, { dir: engine.dir, now });
+        emitNotify(engine.config, "permission.still-waiting", { title: `${engine.repo}: ${what} is still waiting`, message: `${what} has waited ${Math.round(waitMs / 60000)}m for permission to run: ${ask.subject}. It keeps waiting until you answer.` }, { dir: engine.dir, now });
         engineState(engine).events.append({ kind: "permission.timeout", run: r.run, request: id, subject: ask.subject, waitMs, resolution: "waiting" }, now);
         out.escalated.push(item);
         continue;
@@ -44,7 +44,7 @@ export async function askTimeouts(engine) {
         // While it cannot act (quiet period, or no authorized agent) nobody escalates, so the soft push stays.
         const supervisorActs = supervisorModeOf(engine.config, engine.dir) === "autopilot" && !engineState(engine).doc("supervisor").get(null)?.quiet && Boolean(readMode(engine.dir)?.authorizedAgentId);
         const pushed = !supervisorActs;
-        if (pushed) sendNotify(engine.config, `${engine.repo}: ${what} is waiting`, `${what} has waited ${Math.round(waitMs / 60000)}m for permission to run: ${ask.subject}`, { dir: engine.dir, now });
+        if (pushed) emitNotify(engine.config, "permission.waiting", { title: `${engine.repo}: ${what} is waiting`, message: `${what} has waited ${Math.round(waitMs / 60000)}m for permission to run: ${ask.subject}` }, { dir: engine.dir, now });
         engineState(engine).events.append({ kind: "permission.notify", run: r.run, request: id, subject: ask.subject, waitMs, ...(pushed ? {} : { pushed: false, reason: "autopilot" }) }, now);
         out.notified.push(item);
       }

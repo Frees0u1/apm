@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
-import { NOTIFY_WINDOW_MS, report, sendNotify } from "../workflow/lib/notify.mjs";
+import { NOTIFY_WINDOW_MS, emitNotify, report } from "../workflow/lib/notify.mjs";
 import { stateDir } from "../workflow/lib/state.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 
@@ -19,25 +19,26 @@ const tmp = (t, prefix) => {
   return dir;
 };
 
-test("sendNotify: the same push inside the window runs the command once, and again after the window", (t) => {
+test("emitNotify: the same push inside the window runs the command once, and again after the window", (t) => {
   const dir = tmp(t, "apm-notify-");
   const config = { ...base, notify: ["notify-test", "{title}", "{message}"] };
   const calls = [];
   const run = (cmd, args) => calls.push([cmd, ...args]);
   const T0 = Date.parse("2026-12-22T10:00:00Z");
-  assert.equal(sendNotify(config, "t", "m", { dir, now: T0, run }), true);
-  assert.equal(sendNotify(config, "t", "m", { dir, now: T0 + NOTIFY_WINDOW_MS - 1, run }), false, "inside the window");
-  assert.equal(sendNotify(config, "t", "other", { dir, now: T0 + 1, run }), true, "another message is another key");
-  assert.equal(sendNotify(config, "t", "m", { dir, now: T0 + NOTIFY_WINDOW_MS, run }), true, "after the window");
+  const send = (message, opts) => emitNotify(config, "report.status", { title: "t", message }, opts);
+  assert.equal(send("m", { dir, now: T0, run }), true);
+  assert.equal(send("m", { dir, now: T0 + NOTIFY_WINDOW_MS - 1, run }), false, "inside the window");
+  assert.equal(send("other", { dir, now: T0 + 1, run }), true, "another message is another key");
+  assert.equal(send("m", { dir, now: T0 + NOTIFY_WINDOW_MS, run }), true, "after the window");
   assert.deepEqual(calls.map((c) => c[2]), ["m", "other", "m"]);
   // Equal text with another key (two stuck requests on one issue) is not a repeat.
-  assert.equal(sendNotify(config, "t", "same", { dir, key: "permission:a", now: T0, run }), true);
-  assert.equal(sendNotify(config, "t", "same", { dir, key: "permission:b", now: T0, run }), true);
-  assert.equal(sendNotify(config, "t", "same", { dir, key: "permission:a", now: T0 + 1, run }), false);
+  assert.equal(send("same", { dir, key: "permission:a", now: T0, run }), true);
+  assert.equal(send("same", { dir, key: "permission:b", now: T0, run }), true);
+  assert.equal(send("same", { dir, key: "permission:a", now: T0 + 1, run }), false);
   calls.length = 3;
   // Without a state directory every call pushes.
-  assert.equal(sendNotify(config, "t", "m", { run }), true);
-  assert.equal(sendNotify(config, "t", "m", { run }), true);
+  assert.equal(send("m", { run }), true);
+  assert.equal(send("m", { run }), true);
   assert.equal(calls.length, 5);
 });
 

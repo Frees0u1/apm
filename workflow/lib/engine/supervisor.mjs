@@ -9,12 +9,12 @@
 //   writes advice on decision cards in `report.language` and reports blockers; takes no action.
 // - autopilot: selects all events (quota pause/resume, idle pool check, permissions, decisions, stalls, PRs ready for
 //   automated approval, blocked issues), tracks delivery leases for permissions and reviews, escalates unresolved items
-//   to the maintainer via `sendNotify`, and can queue a one-time verifier re-run when a passed verifier has a stale
+//   to the maintainer via `emitNotify`, and can queue a one-time verifier re-run when a passed verifier has a stale
 //   `targetHead`.
 import crypto from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { pausedWork } from "../config/runtime.mjs";
-import { sendNotify } from "../notify.mjs";
+import { emitNotify } from "../notify.mjs";
 import { VERDICT_LABELS } from "../protocol.mjs";
 import { allParticipatingTargets } from "../providers.mjs";
 import { awaitsMaintainer } from "../status.mjs";
@@ -491,7 +491,7 @@ export function buildSupervisorPanel(engine, snap, now = engine.now()) {
 }
 
 // Runs one supervisor event evaluation pass inside the engine: selects events, reconciles leases, escalates stuck
-// items to the maintainer via `sendNotify`, and (in autopilot) queues a one-time verifier re-run for stale-target PRs.
+// items to the maintainer via `emitNotify`, and (in autopilot) queues a one-time verifier re-run for stale-target PRs.
 // Returns { state, fresh, alerts, reverified } to feed into `briefSupervisor`.
 // `quiet` is `{ until, reason }` while the supervisor's provider is out of quota or paused, else null. The period is kept
 // in supervisor.json (`quiet: { since, until, reason }`), so a restart does not lose it.
@@ -506,7 +506,7 @@ export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now
     return result.persisted;
   });
   // The ledger key names the event, so two stuck requests on one issue never share a window key.
-  for (const [title, message, key] of notices) sendNotify(engine.config, title, message, { dir: engine.dir, now, ...(key ? { key } : {}) });
+  for (const [id, title, message, key] of notices) emitNotify(engine.config, id, { title, message }, { dir: engine.dir, now, ...(key ? { key } : {}) });
   return result.value;
 }
 
@@ -543,7 +543,7 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
       const ref = event.fact?.pr ? `PR #${event.fact.pr}` : event.fact?.issue ? `#${event.fact.issue}` : event.msg;
       const what = event.kind === "review" ? "PR review" : "permission request";
       const why = busyWait ? "has been waiting while the supervisor was busy" : "is still pending after supervisor retries";
-      notices.push([`${engine.repo}: supervisor could not finish ${what}`, `${ref} ${why}; check Paseo.`, `${event.key}:${busyWait ? "busy" : "retries"}`]);
+      notices.push(["supervisor.escalate", `${engine.repo}: supervisor could not finish ${what}`, `${ref} ${why}; check Paseo.`, `${event.key}:${busyWait ? "busy" : "retries"}`]);
       st.events.append({ kind: "supervisor.escalate", key: event.key, eventKind: event.kind, ref: event.fact ?? null, reason: busyWait ? "busy" : "retries" }, now);
       escalated.push(event.key);
     }
