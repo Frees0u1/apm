@@ -42,8 +42,15 @@ const configErrors = (workflows: PromiseSettledResult<RepoWorkflow>[]) =>
 
 // Every repository's states in order of first appearance, and each one's own; the board orders the columns
 // (shared/contracts.ts boardColumns).
-export async function listIssues() {
-  const repos = await reposOf();
+// The repositories a list read covers: all configured ones, or with `repo` only that one (matched case-insensitively,
+// in the configured spelling). A repository that is not configured is not read: the answer covers none.
+async function scopeRepos(repo?: string): Promise<string[]> {
+  const all = await reposOf();
+  return repo === undefined ? all : all.filter((r) => r.toLowerCase() === repo.toLowerCase());
+}
+
+export async function listIssues(repo?: string) {
+  const repos = await scopeRepos(repo);
   const workflows = await Promise.allSettled(repos.map(listWorkflow));
   const merged = mergeRepos(repos, await Promise.allSettled(repos.map(async (repo, i) => {
     const w = workflows[i];
@@ -183,11 +190,11 @@ export function warmListReads(): void {
 
 // Columns: to review / revise / working / pending merge, from the state and verdict labels, the draft flag and my
 // approval (logic.ts prColumn).
-export async function listPrs(fresh = false) {
+export async function listPrs(fresh = false, repo?: string) {
   // The login and the configs are read together; both come from the caches when warm. A Retry reads each config again.
   if (fresh) clearWorkflowCache();
   const readWorkflow = fresh ? repoWorkflow : listWorkflow;
-  const reposRead = reposOf();
+  const reposRead = scopeRepos(repo);
   const meRead = cachedLogin();
   const workflowsRead = reposRead.then((repos) => Promise.allSettled(repos.map(readWorkflow)));
   const [repos, me, workflows] = await Promise.all([reposRead, meRead, workflowsRead]);
