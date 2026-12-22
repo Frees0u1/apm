@@ -3,6 +3,7 @@
 import path from "node:path";
 import { parseCommand, simples, subEnd } from "./parse-cmd.mjs";
 import { neverFollow } from "./broker-vars.mjs";
+import { isInside } from "./paths.mjs";
 
 const SHELL_PATH = /^(?:\/(?:usr\/)?bin\/)?(?:sh|bash|zsh)$/;
 // Unwrap a plain single-string `<shell> -c` / `-lc` wrapper (sh, bash, zsh, with or without /bin/ or /usr/bin/).
@@ -14,11 +15,6 @@ export function unwrapShellC(command) {
   return tree.words[2];
 }
 
-export const inside = (file, dir) => {
-  if (!dir) return false;
-  const rel = path.relative(dir, file);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-};
 // A glob with a path component that starts with `.` and holds a glob character can match `..`.
 export const dotGlob = (w) => w.split("/").some((c) => c.startsWith(".") && /[*?[]/.test(c));
 
@@ -257,7 +253,7 @@ export function expandLoop(command, ctx = {}, opts = {}) {
   const globOk = (w, at = cwd) => {
     if (!/[*?]/.test(w)) return true;
     if (dotGlob(w) || w.split("/").includes("..")) return false;
-    if (ctx.worktree && !path.isAbsolute(w) && at && inside(at, ctx.worktree)) return inside(path.resolve(at, w), ctx.worktree);
+    if (ctx.worktree && !path.isAbsolute(w) && at && isInside(at, ctx.worktree)) return isInside(path.resolve(at, w), ctx.worktree);
     const target = path.isAbsolute(w) ? path.resolve(w) : at ? path.resolve(at, w) : null;
     return !!target && !!opts.readable?.(target);
   };

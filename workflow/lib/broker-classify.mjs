@@ -12,7 +12,8 @@ import { lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
 import { optionCommands, plainTiming, runs, withoutNodeProfiling, withoutWrappers } from "./rules.mjs";
-import { dotGlob, expandLoop, inDoubleQuotes, inside } from "./shell-loop.mjs";
+import { isInside } from "./paths.mjs";
+import { dotGlob, expandLoop, inDoubleQuotes } from "./shell-loop.mjs";
 
 // Commands by capability, matched on the whole command line (first words). `find` is not here: -delete and -exec make
 // it a write or an execution.
@@ -29,8 +30,9 @@ const CLASSIFIERS = [
   [/^git branch( (-a|-r|-v|-vv|--list|--show-current|--all|--remotes|--verbose|--contains \S+|--merged( \S+)?))*$/, "read"],
   [/^git tag( (-l|--list|-n\d*|--sort=\S+|\S+\*))*$/, "read"],
   [/^git worktree list\b/, "read"],
-  // Image size and format of a screenshot (`sips -g pixelWidth file.png`); the editing flags (-s, -c, -z, --out) are not here.
-  [/^sips( -g \S+)+( \S+)+$/, "read"],
+  // Image size and format of a screenshot (`sips -g pixelWidth file.png`); the editing flags (-s, -c, -z, --out) are not here:
+  // no key or file operand starts with `-`.
+  [/^sips( -g [^\s-]\S*)+( [^\s-]\S*)+$/, "read"],
   // Read forms only: `git remote add|remove|set-url` and a `git config` that sets a value stay unclassified.
   [/^git remote( -v| --verbose| show\b| get-url\b|$)/, "read"],
   [/^git config (--get|--get-all|--get-regexp|--list|-l)\b/, "read"],
@@ -92,8 +94,8 @@ export function classify(req, ctx = {}) {
   if (req.kind === "edit") {
     if (!req.path) return null;
     const file = path.resolve(ctx.worktree || "/", req.path);
-    if (inside(file, ctx.worktree)) return { cap: "write" };
-    if (inside(file, ctx.repo)) return { cap: "primary" };
+    if (isInside(file, ctx.worktree)) return { cap: "write" };
+    if (isInside(file, ctx.repo)) return { cap: "primary" };
     return null;
   }
   if (req.kind !== "command") return null;

@@ -3,6 +3,7 @@
 // an agent can still reach the person's own gh login.
 import { spawnSync } from "node:child_process";
 import { ignore } from "../../shared/ignore.mjs";
+import { xdgConfigBase } from "../../server/apm-paths.mjs";
 import { createSign } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -197,7 +198,7 @@ export function shellHasWrapper(files = defaultShellProfiles(), wrapperDir = WRA
 }
 const home = () => process.env.HOME || os.homedir();
 // Per repository: client-id and app.pem, written by the person who created the App.
-export const appDir = (slug) => path.join(process.env.XDG_CONFIG_HOME || path.join(home(), ".config"), "apm", "app", slug.replace("/", "-"));
+export const appDir = (slug) => path.join(xdgConfigBase(), "apm", "app", slug.replace("/", "-"));
 const cacheFile = (slug) => path.join(process.env.XDG_CACHE_HOME || path.join(home(), ".cache"), "apm", "app", `${slug.replace("/", "-")}.json`);
 
 const b64url = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");

@@ -6,12 +6,16 @@ import { sedPrint as sedPrintOf } from "./broker-sed.mjs";
 import { LOADER_ENV } from "./broker-vars.mjs";
 import { HARMLESS_EDITOR, PROGRAM_ENV } from "./rules.mjs";
 import { ownTaskDirs, ownTaskIn } from "./task-dir.mjs";
-import { dotGlob, inside } from "./shell-loop.mjs";
+import { isInside } from "./paths.mjs";
+import { dotGlob } from "./shell-loop.mjs";
 
-// sort writes with -o / --output.
-const SORT_WRITE = /^sort\b.*\s-o\S*|^file\b.*\s(?:-[A-Za-z]*f\b|--files-from)/;
-// Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre (runs a program).
-const READ_UNSAFE = /\s(--output\b|--files0-from\b|--files-from\b|--no-index\b|--pre\b|--pre-glob\b|--ext-diff\b|--textconv\b)/;
+// sort writes with -o / --output, runs a program with --compress-program and writes temporary files with -T. Short flags
+// may be bundled (`-no x`, `-nT/tmp`) and long ones abbreviated (`--o`, `--compress`, `--te`).
+const SORT_WRITE = /^sort\b.*\s(?:-[A-Za-z]*[oT]|--(?:o|co|te))|^file\b.*\s(?:-[A-Za-z]*f\b|--files-from)/;
+// Read commands that write or run something: git's --output / --no-index (reads any file), rg --pre and --hostname-bin
+// (run a program), and git grep's -O / --open-files-in-pager (runs a program; `-O` is anchored to git grep because
+// `ls -O` is a plain read).
+const READ_UNSAFE = /\s(--output\b|--files0-from\b|--files-from\b|--no-index\b|--pre\b|--pre-glob\b|--hostname-bin\b|--ext-diff\b|--textconv\b)|^git grep\b.*\s(?:-[A-Za-z0-9]*O|--op)/;
 
 // Whether a word (quotes removed) holds something the shell expands: a backtick, or a `$` before a name, a digit, a
 // special parameter, `{` or `(`. A `$` before anything else stays literal (`grep "^$"`, `sed 's/x$//'`).
@@ -32,13 +36,13 @@ export const ownProjectDir = (ctx) => (ctx.worktree && ctx.home ? path.join(ctx.
 export function inMemoryDir(word, ctx, cwd) {
   if (!ctx.memoryDir || !ctx.realpath || !word || expands(word) || /[*?[~]/.test(word) || word.split("/").includes("..")) return false;
   const file = path.isAbsolute(word) ? path.resolve(word) : cwd ? path.resolve(cwd, word) : null;
-  if (!file || !inside(file, ctx.memoryDir) || file === path.resolve(ctx.memoryDir)) return false;
+  if (!file || !isInside(file, ctx.memoryDir) || file === path.resolve(ctx.memoryDir)) return false;
   const root = ctx.realpath(ctx.memoryDir);
   const real = ctx.realpath(file);
   // A name that does not resolve but exists is a dangling symlink: a write through it would create its target.
   if (real === null && ctx.lexists?.(file) !== false) return false;
   const parent = real ?? ctx.realpath(path.dirname(file));
-  return !!root && !!parent && inside(parent, root);
+  return !!root && !!parent && isInside(parent, root);
 }
 // The run's own background task output directory (task-dir.mjs) is readable too, read-only like ctx.readOnly.
 // ctx.readOnly: directories a read may name but a script may not run from, a path may not be loaded from (NODE_PATH) and
@@ -46,17 +50,17 @@ export function inMemoryDir(word, ctx, cwd) {
 // caller's disk check; without it nothing there is readable), must resolve to a file inside the same directory.
 // ctx.worktrees (the supervisor's recorded run worktrees) are checked the same way: another agent's worktree may hold a symlink to a credential.
 const readableIn = (file, p, ctx) => [...(ctx.readOnly || []), ...(ctx.worktrees || []), ...(ctx.memoryDir ? [ctx.memoryDir] : [])].some((d) => {
-  if (!inside(file, d) || !ctx.realpath || p.split("/").includes("..")) return false;
+  if (!isInside(file, d) || !ctx.realpath || p.split("/").includes("..")) return false;
   const real = ctx.realpath(file);
   const root = ctx.realpath(d);
-  return !!real && !!root && inside(real, root);
+  return !!real && !!root && isInside(real, root);
 });
 // The built-in skills directories hold third-party content (plugins), which may hold symlinks to anywhere: like
 // ctx.readOnly, a path there has no `..` and resolves, by ctx.realpath, to a file inside the directory's real path.
 const skillsIn = (file, p, ctx) => (ctx.readable || []).some((r) => {
-  if (!r.checked || !inside(file, r.dirs[0]) || !ctx.realpath || p.split("/").includes("..")) return false;
+  if (!r.checked || !isInside(file, r.dirs[0]) || !ctx.realpath || p.split("/").includes("..")) return false;
   const real = ctx.realpath(file);
-  return !!real && inside(real, r.dirs.at(-1));
+  return !!real && isInside(real, r.dirs.at(-1));
 });
 // `~` and `~/x` are the home directory (ctx.home), as the shell expands them; `~user` is not. Returns the path with the
 // home directory written in, or null for a `~` form that is not known.
@@ -87,7 +91,7 @@ const readable = (p, ctx, { readOnly = true } = {}) => {
   const full = withHome(p, ctx);
   const file = full === null ? null : absoluteOf(full, ctx);
   if (!file) return false;
-  return dirs.some((d) => inside(file, d)) || (readOnly && inReadOnly(file, p, ctx));
+  return dirs.some((d) => isInside(file, d)) || (readOnly && inReadOnly(file, p, ctx));
 };
 // The readable entry ({ entry, source, dirs }) that makes `p` readable, or null (for `permissions explain`).
 export const readableMatch = (p, ctx) => {
@@ -95,7 +99,7 @@ export const readableMatch = (p, ctx) => {
   const full = withHome(p, ctx);
   if (full === null) return null;
   const file = path.resolve(ctx.worktree || ctx.repo || ctx.state || "/", full);
-  return ctx.readable.find((r) => r.dirs.some((d) => inside(file, d))) ?? null;
+  return ctx.readable.find((r) => r.dirs.some((d) => isInside(file, d))) ?? null;
 };
 export const readableEntry = (p, ctx) => readableMatch(p, ctx)?.entry ?? null;
 export { pathWords };
@@ -154,7 +158,7 @@ const inTree = (w, ctx) => {
   const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
   if (!ctx.worktree || !base || w.includes("~") || expands(w) || dotGlob(w)) return false;
   const file = path.resolve(base, w);
-  return inside(file, ctx.worktree) && !inGitDir(file, ctx);
+  return isInside(file, ctx.worktree) && !inGitDir(file, ctx);
 };
 
 export { ARITH, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inScratch, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
@@ -167,7 +171,7 @@ export { ARITH, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands
 const inScratch = (value, ctx) => {
   const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
   if (!ctx.worktree || !base || ctx.leaves || !value || value.startsWith("/") || value.includes("~") || expands(value) || value.split("/").includes("..")) return false;
-  return inside(path.resolve(base, value), path.join(ctx.worktree, ".apm", "tmp"));
+  return isInside(path.resolve(base, value), path.join(ctx.worktree, ".apm", "tmp"));
 };
 // Where git, gh and apm-flow keep state, cache and data: a scratch directory when it is in `.apm/tmp`. XDG_CONFIG_HOME
 // stays a loader variable: git and gh read programs (`core.fsmonitor`, aliases) from the config it names.
@@ -180,5 +184,5 @@ const dataEnv = (e, ctx) => {
   if (e.name === "NODE_PATH") return value.split(":").every((d) => d !== "" && readable(d, ctx, { readOnly: false }));
   if (expands(value)) return false;
   const pathLike = /^[/.]/.test(value) || value.includes("~") || value.split("/").includes("..");
-  return !pathLike || value === "/dev/null" || (!!ctx.worktree && !value.includes("~") && inside(path.resolve(ctx.worktree, value), ctx.worktree));
+  return !pathLike || value === "/dev/null" || (!!ctx.worktree && !value.includes("~") && isInside(path.resolve(ctx.worktree, value), ctx.worktree));
 };

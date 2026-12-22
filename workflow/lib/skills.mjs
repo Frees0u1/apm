@@ -11,6 +11,7 @@ import { KIT_ROOT } from "./config.mjs";
 import { buildCommit } from "./devversion.mjs";
 import { STATE_VERSION } from "./engine/state/version.mjs";
 import { MANIFEST } from "./manifest.mjs";
+import { isInside } from "./paths.mjs";
 import { providerNames, resolveProvider } from "./providers.mjs";
 import { providerFor } from "./providers/index.mjs";
 
@@ -180,10 +181,6 @@ export function kitReadPaths(config, providerName) {
 // Secrets under the home directory: a `permissions.readable` entry may not be, hold or lie inside one of them. Tier 0
 // matches the text of a command; this list also guards a path that reaches one through a symlink or a recursive search.
 const CREDENTIAL_HOME_PATHS = [".ssh", ".gnupg", ".aws", ".netrc", ".config/gh", ".config/apm", ".config/gcloud", ".paseo", ".codex", ".claude/.credentials.json", ".docker/config.json", ".kube"];
-const within = (file, dir) => {
-  const rel = path.relative(dir, file);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-};
 const realOr = (p) => {
   try {
     return fs.realpathSync(p);
@@ -200,12 +197,12 @@ const forms = (p) => [...new Set([path.resolve(p), realOr(p)])];
 export function readableProblem(abs, home) {
   const mine = forms(abs);
   if (mine.some((p) => p === path.parse(p).root)) return "the whole filesystem";
-  if (mine.some((p) => forms(home).some((h) => within(h, p)))) return "the home directory or an ancestor";
+  if (mine.some((p) => forms(home).some((h) => isInside(h, p)))) return "the home directory or an ancestor";
   const worktrees = forms(path.join(home, ".paseo", "worktrees"));
   for (const c of CREDENTIAL_HOME_PATHS) {
     for (const cred of forms(path.join(home, c))) {
-      if (mine.some((p) => within(cred, p))) return "contains credentials";
-      if (mine.some((p) => within(p, cred)) && !(c === ".paseo" && mine.some((p) => worktrees.some((w) => within(p, w))))) return "inside a credential directory";
+      if (mine.some((p) => isInside(cred, p))) return "contains credentials";
+      if (mine.some((p) => isInside(p, cred)) && !(c === ".paseo" && mine.some((p) => worktrees.some((w) => isInside(p, w))))) return "inside a credential directory";
     }
   }
   return null;
@@ -260,8 +257,8 @@ export function readableDirs(config, home = process.env.HOME || "") {
     const entry = out[before];
     const real = entry.dirs.at(-1);
     // A plugin's skills directory must stay inside its own version directory.
-    const plugin = within(dir, path.join(home, ".claude", "plugins", "cache"));
-    if (path.basename(real) !== "skills" || (plugin && !within(real, realOr(path.dirname(dir))))) out.pop();
+    const plugin = isInside(dir, path.join(home, ".claude", "plugins", "cache"));
+    if (path.basename(real) !== "skills" || (plugin && !isInside(real, realOr(path.dirname(dir))))) out.pop();
     else entry.checked = true;
   }
   for (const entry of config?.permissions?.readable || []) add(entry, entry === "~" ? home : entry.startsWith("~/") ? path.join(home, entry.slice(2)) : entry, SOURCE_CONFIG);
