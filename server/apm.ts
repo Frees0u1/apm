@@ -46,6 +46,9 @@ export const READ_TTL_MS = 3_000;
 // A new subscription gets the last good read first only when it ended at most this long ago.
 export const LAST_READ_MAX_MS = 600_000;
 export const PUSH_MS = 10_000;
+// A repository that the engine host on this machine serves already pushes after every tick and every write, so its
+// subscriptions need only a slow fallback read.
+export const FALLBACK_MS = 60_000;
 
 import { ZodError } from "zod";
 
@@ -210,7 +213,7 @@ export function createApm(deps: ApmDeps) {
     }
   };
 
-  // A subscription: pushes the part now, every PUSH_MS, and right after a write to the repository, until aborted.
+  // A subscription: pushes the part now, every PUSH_MS (FALLBACK_MS when the engine host serves the repository), and right after a write to the repository, until aborted.
   async function watch(repo: string, part: Part, push: (event: unknown) => Promise<void> | void, signal: AbortSignal) {
     await deps.checkRepo(repo);
     let timer: unknown = null;
@@ -227,7 +230,7 @@ export function createApm(deps: ApmDeps) {
       await emit(await read(repo, fresh), deps.now());
     };
     const loop = () => {
-      timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), PUSH_MS);
+      timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), deps.host(repo) ? FALLBACK_MS : PUSH_MS);
     };
     const onChange = () => void send(true);
     const set = listeners.get(repo) ?? new Set();
@@ -296,7 +299,7 @@ export function createApm(deps: ApmDeps) {
       await emit(await Promise.all(repos.map(async (repo) => ({ repo, read: await read(repo, fresh), host: deps.host(repo) }))));
     };
     const loop = () => {
-      timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), PUSH_MS);
+      timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), repos.every((repo) => deps.host(repo)) ? FALLBACK_MS : PUSH_MS);
     };
     // changed(repo) already dropped that repository's cached read, so only it is read again.
     const onChange = () => void send();
@@ -530,6 +533,8 @@ export function createApm(deps: ApmDeps) {
     // agent and binds a fresh maintainer-authorized Autopilot agent.
     setSupervisorMode: (repo: string, mode: "idle" | "copilot" | "autopilot") =>
       write(repo, ["supervisor", "mode", mode, ...(mode === "autopilot" ? ["--authorize"] : [])]),
+    // Gives autopilot rights to the chat that holds the fresh supervisor claim; the CLI reads that chat's id itself.
+    bindSupervisorClaim: (repo: string) => write(repo, ["supervisor", "mode", "autopilot", "--bind-claim"]),
     // Non-blocking mode switch and wait threshold (1m..5h): validated before spawning the CLI so invalid/out-of-range
     // inputs fail fast with the same message as the UI.
     async setNonBlocking(repo: string, { enabled, wait }: { enabled?: boolean; wait?: number | string }) {

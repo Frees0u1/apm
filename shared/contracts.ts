@@ -286,6 +286,7 @@ export const workHandback = defineRpc({ name: "apm.work.handback", input: repoIn
 // "Start supervisor": ticks the engine, which creates the supervisor agent while a decision is open.
 export const supervisorStart = defineRpc({ name: "apm.supervisor.start", input: repoIn, output: ok });
 // The supervisor's mode switch (idle, copilot, autopilot): written to the runtime state, in force at once.
+export const supervisorBindClaim = defineRpc({ name: "apm.supervisor.bind-claim", input: repoIn, output: ok });
 export const supervisorMode = defineRpc({ name: "apm.supervisor.mode", input: repoIn.extend({ mode: z.enum(["idle", "copilot", "autopilot"]) }), output: ok });
 // Non-blocking mode switch and wait threshold (1m..5h): written to runtime state, in force at once.
 export const nonBlockingSet = defineRpc({
@@ -488,7 +489,8 @@ export const repoWorkflows = defineRpc({ name: "apm.workflows", input: z.object(
 // file could not be read is missing); blocked: the blocked label when any repository has one.
 export const boardIssues = defineRpc({
   name: "apm.issues",
-  input: z.object({}),
+  // repo: read only that configured repository; without it, every configured repository.
+  input: z.object({ repo: z.string().optional() }),
   output: z.object({
     issues: z.array(issueSchema), errors: repoErrors, states: z.array(z.string()),
     repoStates: z.record(z.string(), z.array(z.string())), blocked: z.string().nullable(),
@@ -520,7 +522,8 @@ export const toggleManual = defineRpc({
 // fresh: the config is read again from GitHub (a Retry), not taken from the board's config cache.
 export const boardPrs = defineRpc({
   name: "apm.prs",
-  input: z.object({ fresh: z.boolean().optional() }),
+  // repo: read only that configured repository; without it, every configured repository.
+  input: z.object({ fresh: z.boolean().optional(), repo: z.string().optional() }),
   output: z.object({
     prs: z.array(prSchema),
     // The repositories the answer covers (an answer older than a newly added repository does not).

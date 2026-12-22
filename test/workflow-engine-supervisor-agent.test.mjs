@@ -15,15 +15,16 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { handoffTargets } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
-import { BRIEF_RETRY_BASE_MS, BRIEF_RETRY_MAX, briefSupervisor, brokerSupervisor, supervisorBrief, supervisorChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { BRIEF_RETRY_BASE_MS, BRIEF_RETRY_MAX, briefSupervisor, brokerSupervisor, findSupervisor, supervisorBrief, supervisorChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readHealth, tick } from "../workflow/lib/engine/tick.mjs";
 import { claimSession, editSession, readSession, releaseSession } from "../workflow/lib/supervisor-session.mjs";
-import { bindAuthorizedAgent, readMode, setMode, transferAuthorizedAgent } from "../workflow/lib/supervisor-mode.mjs";
+import { bindAuthorizedAgent, bindClaimedAgent, isAuthorizedAgent, readMode, setMode, transferAuthorizedAgent } from "../workflow/lib/supervisor-mode.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { kitDefaults } from "../shared/config-schema.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -495,6 +496,66 @@ test("supervisor: its requests are read by the provider it runs on after a fallb
   assert.deepEqual(answers, [["q1", "allow"]]);
 });
 
+test("supervisor: an autopilot brief to an agent with no rights carries no approval duties and names the fix (#1514 AC-1)", () => {
+  const base = { repo: "acme/widgets", mode: "autopilot" };
+  const rightless = supervisorBrief({ ...base, authorized: false });
+  assert.doesNotMatch(rightless, /qualified PR approvals/);
+  assert.match(rightless, /no autopilot rights/);
+  assert.match(rightless, /Create new supervisor/);
+  assert.match(rightless, /--authorize/);
+  assert.match(supervisorBrief({ ...base }), /qualified PR approvals/, "the authorized agent keeps the duties");
+});
+
+test("supervisor: gated commands are approved for the bound agent in plain form and refused with their cause otherwise (#1514 AC-2, AC-3)", async (t) => {
+  const { dir, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  bindAuthorizedAgent(dir, "bound", { now: T0 });
+  let n = 0;
+  const run = async (agentId, command) => {
+    const out = [];
+    const backend = { respondToPermission: async (h, id, response) => out.push(response) };
+    const request = { id: `q${n++}`, name: "Bash", kind: "tool", input: { command } };
+    await brokerSupervisor(engine, { handle: { agentId }, view: { labels: { "apm.role": "supervisor" }, requests: [request] } }, backend);
+    const ev = engine.state.events.read({ kind: "permission" }).filter((e) => e.request === request.id);
+    return { response: out[0], rule: ev[0]?.rule };
+  };
+  const approve = "apm-flow supervisor approve 12 --head abc123 --reason ok";
+  const answer = "apm-flow supervisor answer r1 q1 allow --reason x";
+  for (const command of [approve, answer]) {
+    const ok = await run("bound", command);
+    assert.equal(ok.response.behavior, "allow", command);
+    assert.equal(ok.rule, "autopilot-authorized");
+    const other = await run("other", command);
+    assert.equal(other.response.behavior, "deny", command);
+    assert.equal(other.rule, "autopilot-unauthorized");
+    assert.match(other.response.message, /agent other/);
+    assert.match(other.response.message, /authorized agent is bound/);
+    assert.match(other.response.message, /--authorize/);
+  }
+  for (const command of [`cd x && ${approve}`, `${approve} | tail`, `${answer} && echo`]) {
+    const chained = await run("bound", command);
+    assert.equal(chained.response.behavior, "deny", command);
+    assert.equal(chained.rule, "autopilot-shell-meta");
+    assert.match(chained.response.message, /own shell call/);
+    assert.equal((await run("other", command)).rule, "autopilot-unauthorized");
+  }
+  // The other forms the manifest reads as the same command get the same refusals (review 1).
+  for (const command of ["node bin/apm-flow.mjs supervisor approve 12 --head abc123", "npx apm-flow supervisor answer r1 q1 allow --reason x"]) {
+    assert.equal((await run("other", command)).rule, "autopilot-unauthorized", command);
+    const form = await run("bound", command);
+    assert.equal(form.rule, "autopilot-form", command);
+    assert.match(form.response.message, /Start the line with `apm-flow`/);
+  }
+  // A reason with a metacharacter is refused for the bound agent, and the message says the reason counts (review 2).
+  const reason = await run("bound", `${answer} --reason "read-only (gh pr view)"`);
+  assert.equal(reason.rule, "autopilot-shell-meta");
+  assert.match(reason.response.message, /--reason text too/);
+  // A quoted mention is no gated command: it keeps the usual decision, not an autopilot refusal (review 3).
+  for (const command of [`git log --grep="apm-flow supervisor approve"`, `apm-flow decide recommend d1 A --why "ready (apm-flow supervisor approve 12 --head abc)"`]) {
+    for (const agent of ["bound", "other"]) assert.doesNotMatch((await run(agent, command)).rule ?? "", /^autopilot-/, `${agent}: ${command}`);
+  }
+});
+
 test("quotaRejection: parses resetsAtMs and ISO resets-at timestamp from 429 errors", async () => {
   const { quotaRejection } = await import("../workflow/lib/engine/recovery.mjs");
   const now = Date.parse("2026-12-14T10:50:00Z");
@@ -910,18 +971,117 @@ test("supervisor: a refused session write after a rotation's create keeps the bi
   assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0);
 });
 
-test("supervisor: in autopilot an agent with no authorization is never rotated (#1064 review 3)", async (t) => {
+test("supervisor: in autopilot an agent with no authorization is never rotated, briefed or bound (#1064 review 3, #1536 AC-2, AC-3)", async (t) => {
   const { dir, mem, engine } = setup(t);
   withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
   ask(dir, "run:r1:lost");
   const first = await briefSupervisor(engine);
   idle(mem, first.agentId);
+  const sentBefore = mem.sent.length;
   setMode(dir, "autopilot", { by: "alice", now: T0 });
   ask(dir, "run:r2:lost");
-  const next = await briefSupervisor(engine);
-  assert.deepEqual([next.created, next.agentId], [false, first.agentId]);
+  for (let i = 0; i < 3; i++) assert.deepEqual(await briefSupervisor(engine), { waiting: null, needsReauth: true });
   assert.equal(mem.agents.get(first.agentId).archived, false);
   assert.equal(supervisors(mem).length, 1, "no new agent without the maintainer's click");
+  assert.equal(mem.sent.length, sentBefore, "the labelled agent gets no brief");
+  assert.equal(readMode(dir).authorizedAgentId, null);
+  assert.equal(panelState({ config: engine.config, dir, store: engine.store, now: T0 }).supervisor.needsAuthorization, true);
+});
+
+test("supervisor: the archived bound agent is continued by one forked successor that takes the rights (#1536 AC-1, AC-2, AC-5, AC-9)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  const stranger = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "stranger" });
+  idle(mem, stranger.agentId);
+  mem.agents.get(first.agentId).archived = true;
+  ask(dir, "run:r2:lost");
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.notEqual(next.agentId, stranger.agentId);
+  assert.equal(next.handoff.hasContext, true);
+  assert.equal(readMode(dir).authorizedAgentId, next.agentId);
+  const authorized = engine.state.events.read({ kind: "supervisor.authorized" }).at(-1);
+  assert.deepEqual([authorized.agentId, authorized.reason, authorized.from], [next.agentId, "continuation", first.agentId]);
+  assert.equal(engine.state.events.read({ kind: "supervisor.handoff" }).at(-1).reason, "original gone");
+  assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0);
+  assert.equal(mem.sent.filter((m) => m.agentId === stranger.agentId).length, 0, "the stranger is never briefed");
+  assert.equal(isAuthorizedAgent(dir, stranger.agentId), false);
+  const found = await findSupervisor(engine, mem, T0);
+  assert.equal(found.handle.agentId, next.agentId);
+  // The bound agent is gone while the stranger lives: the stranger is still not found.
+  mem.agents.get(next.agentId).archived = true;
+  assert.equal(await findSupervisor(engine, mem, T0), null);
+});
+
+test("supervisor: a continuation whose session write was refused reuses the same successor on retry (#1536 AC-5)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  mem.agents.get(first.agentId).archived = true;
+  ask(dir, "run:r2:lost");
+  // A crash after the create and before the transfer: the successor exists under the continuation key, the binding
+  // still names the archived agent.
+  const orphan = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "successor", idempotencyKey: `apm-supervisor:acme/widgets:after:${first.agentId}` });
+  assert.equal(readMode(dir).authorizedAgentId, first.agentId);
+  const retried = await briefSupervisor(engine);
+  assert.equal(retried.agentId, orphan.agentId, "the same key gives the same successor");
+  assert.deepEqual(supervisors(mem).filter((a) => !a.archived).map((a) => a.handle.agentId), [orphan.agentId]);
+  assert.equal(readMode(dir).authorizedAgentId, orphan.agentId);
+});
+
+test("supervisor: a bound successor whose session write was refused is recorded on the next tick (#1536 review 1)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  mem.agents.get(first.agentId).archived = true;
+  ask(dir, "run:r2:lost");
+  // The session lock becomes busy once the successor exists: the rights move, the record is refused.
+  const create = mem.create;
+  const mutex = path.join(dir, "supervisor.claiming");
+  mem.create = (...args) => { const h = create(...args); fs.writeFileSync(mutex, `${T0} 1 busy`); return h; };
+  assert.deepEqual(await briefSupervisor(engine), { waiting: null });
+  mem.create = create;
+  fs.rmSync(mutex);
+  const successor = readMode(dir).authorizedAgentId;
+  assert.notEqual(successor, first.agentId);
+  assert.equal(readSession(dir).agent.agentId, first.agentId, "the record still names the archived agent");
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).agent.agentId, successor, "the successor is recorded as the engine's agent");
+});
+
+test("supervisor: kit-default rotation limits rotate the autopilot-bound agent at 20 briefs (#1536 AC-4)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  engine.config = { ...engine.config, supervisor: kitDefaults().supervisor };
+  assert.deepEqual([engine.config.supervisor.rotateAfterBriefs, engine.config.supervisor.rotateAfterHours], [20, 12]);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r0:lost");
+  const first = await briefSupervisor(engine);
+  editSession(dir, (cur) => ({ ...cur, agent: { ...cur.agent, briefs: 20 } }), T0);
+  idle(mem, first.agentId);
+  ask(dir, "run:r1:lost");
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.notEqual(next.agentId, first.agentId);
+  const authorized = engine.state.events.read({ kind: "supervisor.authorized" }).at(-1);
+  assert.deepEqual([authorized.agentId, authorized.reason], [next.agentId, "rotation"]);
+});
+
+test("supervisor: kit-default rotation limits rotate the autopilot-bound agent at 12 hours (#1536 AC-4)", async (t) => {
+  const { dir, mem, engine, advance } = setup(t);
+  engine.config = { ...engine.config, supervisor: kitDefaults().supervisor };
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r0:lost");
+  const first = await briefSupervisor(engine);
+  idle(mem, first.agentId);
+  advance(13 * 3600_000);
+  ask(dir, "run:r1:lost");
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.equal(engine.state.events.read({ kind: "supervisor.authorized" }).at(-1).reason, "rotation");
 });
 
 test("transferAuthorizedAgent: moves the binding only from the named agent, in autopilot, with no click pending (#1064 AC-6)", (t) => {
@@ -932,9 +1092,14 @@ test("transferAuthorizedAgent: moves the binding only from the named agent, in a
   assert.equal(transferAuthorizedAgent(dir, "other", "a2", { now: T0 }), null, "the binding names another agent");
   assert.equal(readMode(dir).authorizedAgentId, "a1");
   assert.equal(transferAuthorizedAgent(dir, "a1", "a2", { now: T0 }).authorizedAgentId, "a2");
+  assert.equal(transferAuthorizedAgent(dir, "a2", "a3", { now: T0, reason: "continuation" }).authorizedAgentId, "a3");
+  const reasons = engine_events(dir).filter((e) => e.kind === "supervisor.authorized").map((e) => e.reason);
+  assert.deepEqual(reasons.slice(-2), ["rotation", "continuation"], "rotation is the default reason");
   setMode(dir, "copilot", { by: "alice", now: T0 });
-  assert.equal(transferAuthorizedAgent(dir, "a2", "a3", { now: T0 }), null, "not autopilot");
+  assert.equal(transferAuthorizedAgent(dir, "a3", "a4", { now: T0 }), null, "not autopilot");
 });
+
+const engine_events = (dir) => filesState(dir).events.read({});
 
 // A backend that refuses a request key it holds with another body, as Paseo does, and never lists the held request.
 function strictKeys(mem) {
@@ -1322,4 +1487,40 @@ test("supervisor brief queue: a stale sessionKey never blocks the briefs after i
   assert.ok(!(both.briefed ?? []).includes(dA.id), "the stale brief is not delivered under the new session");
   const aEntry = (readSession(dir).briefQueue ?? []).find((q) => (q.ids ?? []).includes(dA.id));
   assert.equal(aEntry?.attempts, 1, "the skipped try is not counted again");
+});
+
+test("supervisor: a chat bound with --bind-claim is briefed and never recorded, rotated or archived by the engine (#1537 AC-6)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
+  const chat = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "a maintainer's chat" });
+  idle(mem, chat.agentId);
+  claimSession(dir, { now: T0, paseoAgentId: chat.agentId });
+  setMode(dir, "autopilot", { by: "alice", now: T0 });
+  assert.equal(bindClaimedAgent(dir, { by: "alice", now: T0 }).ok, true);
+  for (const key of ["run:r1:lost", "run:r2:lost", "run:r3:lost"]) {
+    ask(dir, key);
+    const r = await briefSupervisor(engine);
+    assert.deepEqual([r.created, r.agentId], [false, chat.agentId], "the bound chat is briefed");
+    idle(mem, chat.agentId);
+  }
+  assert.equal(readSession(dir).agent, undefined, "the engine never records the maintainer's chat as its own agent");
+  assert.equal(readSession(dir).previousAgent, undefined, "no rotation");
+  assert.equal(mem.agents.get(chat.agentId).archived, false);
+  assert.equal(readMode(dir).authorizedAgentId, chat.agentId);
+  assert.equal(supervisors(mem).length, 0, "no engine supervisor agent was created");
+});
+
+test("supervisor: a bound claim chat is briefed while the old engine agent's provider is paused and the claim is stale", async (t) => {
+  const { dir, mem, engine, store, advance, now } = setup(t);
+  const chat = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "a maintainer's chat" });
+  idle(mem, chat.agentId);
+  claimSession(dir, { now: now(), paseoAgentId: chat.agentId });
+  editSession(dir, (cur) => ({ ...cur, agent: { kind: "memory", agentId: "engine-old", provider: "claude", at: new Date(T0).toISOString(), briefs: 1 } }), T0);
+  setMode(dir, "autopilot", { by: "alice", now: T0 });
+  assert.equal(bindClaimedAgent(dir, { by: "alice", now: now() }).ok, true);
+  advance(2 * 3600_000);
+  store.addRuntime({ kind: "pause", provider: "claude", reason: "quota", by: "engine" });
+  ask(dir, "run:r1:lost", now());
+  const r = await briefSupervisor(engine);
+  assert.deepEqual([r.created, r.agentId], [false, chat.agentId], "the quota of the old engine agent does not silence the bound chat");
 });

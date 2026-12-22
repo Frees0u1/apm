@@ -6,35 +6,87 @@ import path from "node:path";
 import { openDecisions } from "./engine/decisions.mjs";
 import { readMergeQueue } from "./engine/merge-queue.mjs";
 import { filesState, stateOf } from "./engine/state/index.mjs";
+import { notifyEvent } from "../../shared/notify-events.mjs";
 import { engineStale, readHealth, readQueue } from "./engine/tick.mjs";
 import { listBindings } from "./engine/implementers.mjs";
 import { readReview } from "./engine/reviews.mjs";
 import { listRuns } from "./engine/runs.mjs";
+import { durationMs } from "./engine/asktimeout.mjs";
 import { expandCommand } from "./providers.mjs";
 import { readJson, stateDir, writeJson } from "./state.mjs";
 import { supervisorModeOf } from "./supervisor-mode.mjs";
 import { formatSummary, needsUser, scan, summarize } from "./status.mjs";
 
-// Equal pushes inside this window collapse into one.
+// Equal pushes inside this window collapse into one, unless `notifications.mergeWindow` says another.
 export const NOTIFY_WINDOW_MS = 30 * 60_000;
+// The inbox log keeps this many newest entries.
+const LOG_MAX = 200;
 
-// Records `key` in the `notify` state doc under the state lock. Returns false when the same key was sent inside the window.
-function claimWindow(dir, key, now, windowMs) {
-  let fresh = true;
-  stateOf(dir).doc("notify").update((cur) => {
-    const sent = Object.fromEntries(Object.entries(cur?.sent ?? {}).filter(([, at]) => now - at < windowMs));
-    fresh = !(key in sent);
-    return { v: 1, sent: fresh ? { ...sent, [key]: now } : sent };
-  });
-  return fresh;
+const minutesOfDay = (at) => {
+  const d = new Date(at);
+  return d.getHours() * 60 + d.getMinutes();
+};
+const clock = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+
+// True when `now` (machine local time) is inside quiet hours. A window with from > to crosses midnight; from = to is empty.
+const inQuietHours = (quiet, now) => {
+  if (!quiet) return false;
+  const [from, to, m] = [clock(quiet.from), clock(quiet.to), minutesOfDay(now)];
+  return from <= to ? m >= from && m < to : m >= from || m < to;
+};
+
+// The channel an event takes before the rate limit: the event's own, then the override for the supervisor mode, then
+// quiet hours (a push becomes inbox). Pure: the caller passes the mode and the time.
+export function resolveChannel(config, ev, { mode = null, now = Date.now() } = {}) {
+  const rule = config.notifications?.events?.[ev.id];
+  let channel = rule?.modes?.[mode]?.channel ?? rule?.channel ?? ev.channel;
+  if (channel === "push" && inQuietHours(config.notifications?.quietHours, now)) channel = "inbox";
+  return channel;
 }
 
-// With `dir`, a push whose key (default: title and message) was sent inside `windowMs` is skipped. The process starts after
-// the lock is released. Without `dir`, every call pushes.
-export const sendNotify = (config, title, message, { dir = null, key = `${title}\n${message}`, windowMs = NOTIFY_WINDOW_MS, now = Date.now(), run = execFileSync } = {}) => {
-  if (!config.notify.length) return false;
+const windowOf = (config, ev) => durationMs(config.notifications?.events?.[ev.id]?.mergeWindow ?? config.notifications?.mergeWindow) ?? NOTIFY_WINDOW_MS;
+
+// `sent` maps a key to { until, channel }: each entry expires at its own time, so a short window of one call never drops the
+// keys of another. An entry from before this shape is a bare send time: it lives for the default window as a push.
+const liveEntry = (e) => (typeof e === "number" ? { until: e + NOTIFY_WINDOW_MS, channel: "push" } : e);
+
+// Under the state lock of the `notify` doc: collapses an equal key inside its window (null), turns a push over the rate
+// limit into inbox, and appends the entry to the bounded log. A key recorded as inbox (quiet hours, rate limit) does not
+// block a later push of the same key: quiet hours and the rate limit delay a notification, they never drop it.
+// Returns the channel to act on, or null when collapsed.
+function claim(dir, ev, channel, { key, title, message, now, windowMs, rateLimit }) {
+  let result = null;
+  stateOf(dir).doc("notify").update((cur) => {
+    const sent = Object.fromEntries(Object.entries(cur?.sent ?? {}).map(([k, e]) => [k, liveEntry(e)]).filter(([, e]) => e.until > now));
+    const log = cur?.log ?? [];
+    const prior = sent[key];
+    if (prior && !(prior.channel === "inbox" && channel === "push")) return { v: 1, sent, log };
+    let final = channel;
+    const per = rateLimit ? durationMs(rateLimit.per) : null;
+    if (final === "push" && per && log.filter((e) => e.channel === "push" && now - e.at < per).length >= rateLimit.max) final = "inbox";
+    result = final;
+    return { v: 1, sent: { ...sent, [key]: { until: now + windowMs, channel: final } }, log: [...log, { at: now, event: ev.id, channel: final, title, message }].slice(-LOG_MAX) };
+  });
+  return result;
+}
+
+// The only way to send a notification. `eventId` names an entry of the catalog (shared/notify-events.mjs); an unknown id is a
+// programming error and throws. The channel comes from `config.notifications` (resolveChannel): `off` sends nothing, `inbox`
+// records the notification, `push` records it and runs the `notify` command. Returns true when it was pushed or recorded.
+// With `dir`, an equal key (default: title and message) inside the merge window is skipped, and the supervisor mode, the
+// rate limit and the log apply. Without `dir`, every call pushes and nothing is recorded. The process starts after the
+// lock is released. `opts`: dir, key, windowMs (wins over the config), now, run.
+export const emitNotify = (config, eventId, { title, message }, { dir = null, key = `${title}\n${message}`, windowMs, now = Date.now(), run = execFileSync } = {}) => {
+  const ev = notifyEvent(eventId);
+  if (!ev) throw new Error(`unknown notify event: ${eventId}`);
   try {
-    if (dir && !claimWindow(dir, key, now, windowMs)) return false;
+    let channel = resolveChannel(config, ev, { mode: dir ? supervisorModeOf(config, dir) : null, now });
+    if (channel === "off" || (channel === "push" && !config.notify?.length)) return false;
+    if (dir) {
+      channel = claim(dir, ev, channel, { key, title, message, now, windowMs: windowMs ?? windowOf(config, ev), rateLimit: config.notifications?.rateLimit });
+      if (!channel) return false;
+    }
+    if (channel === "inbox") return Boolean(dir);
     const [cmd, ...args] = expandCommand(config.notify, { title, message });
     run(cmd, args, { stdio: "ignore" });
     return true;
@@ -55,7 +107,8 @@ export function report(config, gh, { force = false, dryRun = false, now = Date.n
   const decisions = autopilot ? sum.decisions.filter((d) => d.maintainerOnly) : sum.decisions;
   const key = JSON.stringify([autopilot ? [] : sum.toAct, sum.awaitingReview.map((p) => p.number), sum.blocked.map((b) => b.number), sum.unanswered, decisions.map((d) => d.id)]);
   const lines = [];
-  if ((force || key !== last.key) && (force || now - last.at >= 10 * 60_000) && (force || needsUser(sum) || (!autopilot && sum.toAct.length))) lines.push(formatSummary(sum));
+  const sentSummary = (force || key !== last.key) && (force || now - last.at >= 10 * 60_000) && (force || needsUser(sum) || (!autopilot && sum.toAct.length));
+  if (sentSummary) lines.push(formatSummary(sum));
   // The engine host ticks every repository; a stale engine.json with ready work means it stopped.
   const health = readHealth(dir);
   const stalled = sum.readyQueue > 0 && engineStale(health, now);
@@ -63,7 +116,9 @@ export function report(config, gh, { force = false, dryRun = false, now = Date.n
   if (!lines.length) return null;
   const message = lines.join("\n");
   if (!dryRun) {
-    sendNotify(config, needsUser(sum) ? "APM needs you" : "APM status", message.split("\n").slice(0, sum.decisions.length ? 4 : 3).join(" / "));
+    const needs = needsUser(sum);
+    const eventId = !sentSummary ? "engine.stalled" : needs ? "report.needs-you" : "report.status";
+    emitNotify(config, eventId, { title: needs ? "APM needs you" : "APM status", message: message.split("\n").slice(0, sum.decisions.length ? 4 : 3).join(" / ") }, { dir, now, windowMs: 0 });
     writeJson(file, { key, at: now, stallAt: stalled ? now : last.stallAt || 0 });
   }
   return message;

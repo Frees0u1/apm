@@ -8,7 +8,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   aboutView, acceptDesign, agentStats, docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
-  sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, grantRevoke, inbox, nonBlockingSet, overrideAdd, supervisorStart, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
+  sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, grantRevoke, inbox, nonBlockingSet, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, runCancel, lineAt, lineBrief, lineChanged, lineEvents, mergeQueueGet, runGet, runHandoff, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus,
 } from "./shared/contracts";
 import * as board from "./server/board";
@@ -277,7 +277,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(workHandbackCheck, ({ repo, number }) => apm.handbackCheck(repo, number));
   server.handle(workHandback, ({ repo, number, agent, anyway }) => apm.handback(repo, number, { agent, anyway }));
   server.handle(supervisorStart, ({ repo }) => apm.startSupervisor(repo));
-  server.handle(supervisorMode, ({ repo, mode }) => apm.setSupervisorMode(repo, mode));
+  server.handle(supervisorBindClaim, ({ repo }) => apm.bindSupervisorClaim(repo));
+  server.handle(supervisorMode,({ repo, mode }) => apm.setSupervisorMode(repo, mode));
   server.handle(nonBlockingSet, ({ repo, enabled, wait }) => apm.setNonBlocking(repo, { enabled, wait }));
   server.handle(runtimeRelease, ({ repo, id }) => apm.release(repo, id));
   server.handle(runtimeExtend, ({ repo, id, for: f }) => apm.extend(repo, id, f));
@@ -389,8 +390,8 @@ export default function contribute(server: PluginServerContext) {
     version: () => pluginVersion,
   }));
   server.handle(listRepos, async () =>({ repos: await board.listRepos() }));
-  server.handle(boardIssues, async () => {
-    const { items, errors, states, repoStates, blocked, blockedLabels, supervisors } = await board.listIssues();
+  server.handle(boardIssues, async ({ repo }) => {
+    const { items, errors, states, repoStates, blocked, blockedLabels, supervisors } = await board.listIssues(repo);
     return { issues: items, errors, states, repoStates, blocked, blockedLabels, supervisors };
   });
   server.handle(moveIssue, ({ repo, number, to, reason, needed }) => board.moveIssue(repo, number, to, { reason, needed }));
@@ -402,8 +403,8 @@ export default function contribute(server: PluginServerContext) {
     engines.nudge(repo, { refreshGithub: true });
     return res;
   });
-  server.handle(boardPrs, async ({ fresh }) => {
-    const { items, errors, supervisors, repos } = await board.listPrs(fresh);
+  server.handle(boardPrs, async ({ fresh, repo }) => {
+    const { items, errors, supervisors, repos } = await board.listPrs(fresh, repo);
     return { prs: items, repos, errors, supervisors };
   });
   server.handle(boardPrPreview, ({ repo }) => board.prPreview(repo));

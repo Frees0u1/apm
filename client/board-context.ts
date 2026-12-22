@@ -17,16 +17,17 @@ export function useIssues() {
   const repo = useContext(ReposContext)[0] ?? "";
   // Scoped to the selected repository after the overlay, so a pending change of another repository never shows here.
   const select = useCallback(<T extends IssueList & Parameters<typeof scopeIssues>[0]>(d: T) => { void version; return scopeIssues(applied.overlayIssues(d), repo); }, [version, repo]); // a new select re-runs when a record is added or dropped or the repository changes
-  const q = useQuery({ queryKey: ["apm", "issues"], queryFn: () => list({}), refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, select });
+  // Keyed by repository: the server reads only the selected one, and each repository keeps its own cache entry.
+  const q = useQuery({ queryKey: ["apm", "issues", repo], queryFn: () => list({ repo }), refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, select });
   const qc = useQueryClient();
   useEffect(() => {
-    const raw = qc.getQueryData<IssueList>(["apm", "issues"]);
-    if (raw) applied.settleIssues(raw);
-  }, [qc, q.dataUpdatedAt]);
+    const raw = qc.getQueryData<IssueList>(["apm", "issues", repo]);
+    if (raw) applied.settleIssues(raw, Date.now(), [repo]);
+  }, [qc, repo, q.dataUpdatedAt]);
   return q;
 }
 // ApmScreen sits outside LiveContext, so it passes the interval (the same one useIssues reads from the context).
-export function usePrs(enabled: boolean, ms: number) {
+export function usePrs(enabled: boolean, ms: number, repo: string) {
   const list = useRpc(boardPrs);
   // A Retry reads the config again on the server; the flag lasts for that one fetch.
   const fresh = useRef(false);
@@ -34,15 +35,15 @@ export function usePrs(enabled: boolean, ms: number) {
   const version = useSyncExternalStore(applied.subscribe, applied.version);
   const select = useCallback((d: PrList) => applied.overlayPrs(d), [version]); // eslint-disable-line react-hooks/exhaustive-deps -- re-selects when a record is added or dropped
   const q = useQuery({
-    queryKey: ["apm", "prs"],
-    queryFn: () => { const f = fresh.current; fresh.current = false; return list(f ? { fresh: true } : {}); },
+    queryKey: ["apm", "prs", repo],
+    queryFn: () => { const f = fresh.current; fresh.current = false; return list(f ? { fresh: true, repo } : { repo }); },
     refetchInterval: ms, staleTime: LIST_STALE_MS, gcTime: LIST_GC_MS, enabled, select,
   });
   const qc = useQueryClient();
   useEffect(() => {
-    const raw = qc.getQueryData<PrList>(["apm", "prs"]);
-    if (raw) applied.settlePrs(raw);
-  }, [qc, q.dataUpdatedAt]);
+    const raw = qc.getQueryData<PrList>(["apm", "prs", repo]);
+    if (raw) applied.settlePrs(raw, Date.now(), [repo]);
+  }, [qc, repo, q.dataUpdatedAt]);
   const { refetch } = q;
   const retry = useCallback(() => { fresh.current = true; return refetch(); }, [refetch]);
   return { ...q, retry };

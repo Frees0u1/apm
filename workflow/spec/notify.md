@@ -1,0 +1,54 @@
+# Notifications
+
+The kit sends every push notification through one function, `emitNotify` (`workflow/lib/notify.mjs`). No other module calls the internal sender. Each notification belongs to one event in the catalog (`shared/notify-events.mjs`, `NOTIFY_EVENTS`).
+
+## 1. Catalog
+
+| id | sender | category | severity | needsYou |
+|---|---|---|---|---|
+| `report.needs-you` | report, when the maintainer must act | report | high | true |
+| `report.status` | report, in all other cases | report | info | false |
+| `engine.stalled` | report, when the stall line is the only line | engine | high | true |
+| `permission.waiting` | permission wait reaches `permissions.askTimeout` | permission | normal | true |
+| `permission.still-waiting` | permission wait reaches `permissions.askTimeoutFatal` | permission | high | true |
+| `supervisor.escalate` | autopilot supervisor escalates a stuck item | supervisor | high | true |
+| `supervisor.reauth-needed` | autopilot rights are lost | supervisor | high | true |
+
+Every event has the default channel `push`. The `notifications` key of the config changes the channel ([section 3](#3-channels-and-rules)).
+
+## 2. Emit rule
+
+`emitNotify(config, eventId, { title, message }, opts)` sends one notification.
+
+- An unknown `eventId` throws. The cause is a programming error.
+- The channel comes from the rules in section 3.
+- A `push` with an empty `notify` command does nothing.
+- A failing `notify` command does not stop the caller.
+- `opts` is `dir`, `key`, `windowMs`, `now` and `run`.
+- With `dir`, a notification whose key went out inside the merge window is skipped. The key is the title and message, unless the caller gives `key`. The merge window is `opts.windowMs`, else `notifications.events.<id>.mergeWindow`, else `notifications.mergeWindow`, else `NOTIFY_WINDOW_MS` (30 minutes). The report passes `windowMs: 0`, because it has its own 10-minute throttle.
+- Without `dir`, every call pushes. No mode, rate limit or log applies. The autopilot rules are in [supervisor.md](supervisor.md).
+
+A test keeps the table in section 1 equal to `NOTIFY_EVENTS`.
+
+## 3. Channels and rules
+
+| channel | effect |
+|---|---|
+| `push` | Records the notification in the log and runs the `notify` command. |
+| `inbox` | Records the notification in the log. The `notify` command does not run. |
+| `off` | Sends nothing and records nothing. |
+
+`resolveChannel` and `emitNotify` pick the channel in this order:
+
+1. The channel of the event: `notifications.events.<id>.channel`. The default is `push`.
+2. The mode override: `notifications.events.<id>.modes.<mode>.channel` for the live supervisor mode ([supervisor.md](supervisor.md)). It wins over step 1.
+3. Quiet hours: inside `notifications.quietHours` (`from` and `to` as `HH:MM` in machine local time), a `push` becomes `inbox`. A window with `from` later than `to` crosses midnight.
+4. The rate limit: when `notifications.rateLimit` (`max` and `per`) is set and the log holds `max` pushes inside `per`, a `push` becomes `inbox`. The check runs under the state lock.
+
+Quiet hours and the rate limit never drop a notification. The notification goes to the inbox. An inbox entry does not block a later push of the same key: the push goes out when quiet hours end or the rate limit allows it, and then the key collapses as usual.
+
+The state document `notify` keeps each key with its own expiry (`until`) and the channel it took. A call with a short merge window never removes the keys of another call.
+
+The log is the `log` list of the state document `notify`. Each entry has `at`, `event`, `channel`, `title` and `message`. The log keeps the newest 200 entries. A notification that the merge window skips is not recorded.
+
+With no `notifications` key, every event has the channel `push` and a merge window of 30 minutes.

@@ -70,6 +70,7 @@ const DEFAULTS = {
   stats: { prices: {} },
   providers: {},
   notify: [],
+  notifications: { events: {}, quietHours: null, mergeWindow: "30m", rateLimit: null },
   labels: [],
 };
 

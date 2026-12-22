@@ -207,16 +207,6 @@ export function explain(resolved, key) {
   return { key: k, value: getIn(resolved.config, k), leaves: Object.fromEntries(leaves) };
 }
 
-// The winning source of every leaf, as "layer[:profile][ until ...]" badges keyed by dotted path.
-export function sourceBadges(resolved) {
-  const out = {};
-  for (const [k, chain] of resolved.sources) {
-    const s = chain.at(-1);
-    if (s.replaced) continue;
-    out[k] = badge(s);
-  }
-  return out;
-}
 export const badge = (s) => (s.layer === "runtime" ? `override${s.until ? ` until ${s.until}` : ""}` : s.layer === "profile" ? `profile:${s.profile}` : s.layer);
 
 // Checks the layers a maintainer writes, each on its own (for apm-flow config check): every profile, every

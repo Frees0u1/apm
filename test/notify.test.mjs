@@ -6,7 +6,10 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
-import { NOTIFY_WINDOW_MS, report, sendNotify } from "../workflow/lib/notify.mjs";
+import { NOTIFY_WINDOW_MS, emitNotify, report } from "../workflow/lib/notify.mjs";
+import { SCHEMA, validateValue } from "../shared/config-schema.mjs";
+import { NOTIFY_EVENTS } from "../shared/notify-events.mjs";
+import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { stateDir } from "../workflow/lib/state.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 
@@ -19,25 +22,26 @@ const tmp = (t, prefix) => {
   return dir;
 };
 
-test("sendNotify: the same push inside the window runs the command once, and again after the window", (t) => {
+test("emitNotify: the same push inside the window runs the command once, and again after the window", (t) => {
   const dir = tmp(t, "apm-notify-");
   const config = { ...base, notify: ["notify-test", "{title}", "{message}"] };
   const calls = [];
   const run = (cmd, args) => calls.push([cmd, ...args]);
   const T0 = Date.parse("2026-12-22T10:00:00Z");
-  assert.equal(sendNotify(config, "t", "m", { dir, now: T0, run }), true);
-  assert.equal(sendNotify(config, "t", "m", { dir, now: T0 + NOTIFY_WINDOW_MS - 1, run }), false, "inside the window");
-  assert.equal(sendNotify(config, "t", "other", { dir, now: T0 + 1, run }), true, "another message is another key");
-  assert.equal(sendNotify(config, "t", "m", { dir, now: T0 + NOTIFY_WINDOW_MS, run }), true, "after the window");
+  const send = (message, opts) => emitNotify(config, "report.status", { title: "t", message }, opts);
+  assert.equal(send("m", { dir, now: T0, run }), true);
+  assert.equal(send("m", { dir, now: T0 + NOTIFY_WINDOW_MS - 1, run }), false, "inside the window");
+  assert.equal(send("other", { dir, now: T0 + 1, run }), true, "another message is another key");
+  assert.equal(send("m", { dir, now: T0 + NOTIFY_WINDOW_MS, run }), true, "after the window");
   assert.deepEqual(calls.map((c) => c[2]), ["m", "other", "m"]);
   // Equal text with another key (two stuck requests on one issue) is not a repeat.
-  assert.equal(sendNotify(config, "t", "same", { dir, key: "permission:a", now: T0, run }), true);
-  assert.equal(sendNotify(config, "t", "same", { dir, key: "permission:b", now: T0, run }), true);
-  assert.equal(sendNotify(config, "t", "same", { dir, key: "permission:a", now: T0 + 1, run }), false);
+  assert.equal(send("same", { dir, key: "permission:a", now: T0, run }), true);
+  assert.equal(send("same", { dir, key: "permission:b", now: T0, run }), true);
+  assert.equal(send("same", { dir, key: "permission:a", now: T0 + 1, run }), false);
   calls.length = 3;
   // Without a state directory every call pushes.
-  assert.equal(sendNotify(config, "t", "m", { run }), true);
-  assert.equal(sendNotify(config, "t", "m", { run }), true);
+  assert.equal(send("m", { run }), true);
+  assert.equal(send("m", { run }), true);
   assert.equal(calls.length, 5);
 });
 
@@ -54,4 +58,121 @@ test("report: in autopilot only a maintainer-only decision pushes; copilot is un
   assert.match(report(config, gh, { dryRun: true }) ?? "", /APM|decision|Question/i, "a maintainer-only decision pushes");
   setMode(dir, "copilot");
   assert.ok(report(config, gh, { dryRun: true }), "copilot keeps its behavior");
+});
+
+// Rules from `notifications`: channel, mode, quiet hours, merge window, rate limit.
+const rules = (t, notifications = {}) => {
+  const dir = tmp(t, "apm-notify-rules-");
+  const config = { ...base, notify: ["notify-test", "{title}", "{message}"], notifications: { ...base.notifications, ...notifications } };
+  const calls = [];
+  const run = (cmd, args) => calls.push([cmd, ...args]);
+  const send = (id, message, opts = {}) => emitNotify(config, id, { title: "t", message }, { dir, run, ...opts });
+  const log = () => stateOf(dir).doc("notify").get(null)?.log ?? [];
+  return { dir, calls, send, log };
+};
+
+test("emitNotify: off sends nothing, inbox records without the command, push runs it and records it", (t) => {
+  const { calls, send, log } = rules(t, { events: { "report.status": { channel: "off" }, "permission.waiting": { channel: "inbox" } } });
+  assert.equal(send("report.status", "a"), false);
+  assert.equal(send("permission.waiting", "b"), true);
+  assert.equal(calls.length, 0);
+  assert.equal(send("engine.stalled", "c"), true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(log().map((e) => [e.event, e.channel]), [["permission.waiting", "inbox"], ["engine.stalled", "push"]]);
+});
+
+test("emitNotify: a mode override wins over the event channel", (t) => {
+  const { dir, calls, send, log } = rules(t, { events: { "permission.waiting": { channel: "push", modes: { autopilot: { channel: "inbox" } } } } });
+  setMode(dir, "copilot");
+  send("permission.waiting", "a");
+  assert.equal(calls.length, 1, "copilot pushes");
+  setMode(dir, "autopilot");
+  send("permission.waiting", "b");
+  assert.equal(calls.length, 1, "autopilot only records");
+  assert.equal(log().at(-1).channel, "inbox");
+});
+
+test("emitNotify: quiet hours (also across midnight) turn a push into inbox", (t) => {
+  const { calls, send, log } = rules(t, { quietHours: { from: "22:00", to: "07:00" } });
+  assert.equal(send("report.status", "night", { now: new Date(2026, 11, 22, 23, 30).getTime() }), true);
+  assert.equal(send("report.status", "early", { now: new Date(2026, 11, 23, 6, 59).getTime() }), true);
+  assert.equal(calls.length, 0);
+  assert.equal(send("report.status", "day", { now: new Date(2026, 11, 23, 7, 0).getTime() }), true);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(log().map((e) => e.channel), ["inbox", "inbox", "push"]);
+  const same = rules(t, { quietHours: { from: "08:00", to: "18:00" } });
+  assert.equal(same.send("report.status", "x", { now: new Date(2026, 11, 22, 12, 0).getTime() }), true);
+  assert.equal(same.calls.length, 0, "a same-day window");
+});
+
+test("emitNotify: over the rate limit a push becomes inbox", (t) => {
+  const { calls, send, log } = rules(t, { rateLimit: { max: 2, per: "1h" } });
+  const T0 = Date.parse("2026-12-22T10:00:00Z");
+  for (const [i, m] of ["a", "b", "c"].entries()) send("report.status", m, { now: T0 + i });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(log().map((e) => e.channel), ["push", "push", "inbox"]);
+  send("report.status", "d", { now: T0 + 3_600_001 });
+  assert.equal(calls.length, 3, "the limit counts a sliding window");
+});
+
+test("emitNotify: notifications.mergeWindow, global and per event, replaces the 30-minute window", (t) => {
+  const { calls, send } = rules(t, { mergeWindow: "1m", events: { "report.needs-you": { mergeWindow: "2h" } } });
+  const T0 = Date.parse("2026-12-22T10:00:00Z");
+  send("report.status", "m", { now: T0 });
+  send("report.status", "m", { now: T0 + 59_000 });
+  send("report.status", "m", { now: T0 + 60_000 });
+  assert.equal(calls.length, 2, "the global window");
+  send("report.needs-you", "n", { now: T0 });
+  send("report.needs-you", "n", { now: T0 + 60 * 60_000 });
+  assert.equal(calls.length, 3, "the event window");
+});
+
+test("emitNotify: with no notifications config every event pushes with a 30-minute window", (t) => {
+  const dir = tmp(t, "apm-notify-default-");
+  const config = { ...base, notify: ["notify-test", "{title}", "{message}"] };
+  assert.deepEqual(base.notifications, { events: {}, quietHours: null, mergeWindow: "30m", rateLimit: null });
+  const calls = [];
+  const run = (cmd, args) => calls.push([cmd, ...args]);
+  const T0 = Date.parse("2026-12-22T10:00:00Z");
+  for (const e of NOTIFY_EVENTS) {
+    assert.equal(emitNotify(config, e.id, { title: "t", message: e.id }, { dir, run, now: T0 }), true, e.id);
+    assert.equal(emitNotify(config, e.id, { title: "t", message: e.id }, { dir, run, now: T0 + NOTIFY_WINDOW_MS - 1 }), false, e.id);
+    assert.equal(emitNotify(config, e.id, { title: "t", message: e.id }, { dir, run, now: T0 + NOTIFY_WINDOW_MS }), true, e.id);
+  }
+});
+
+test("notifications: an unknown event id or a bad value is a validation error", () => {
+  const bad = (n) => validateValue(n, SCHEMA.fields.notifications, ["notifications"]).errors;
+  assert.deepEqual(bad({ events: { "report.status": { channel: "push" } } }), []);
+  assert.match(bad({ events: { "report.nope": { channel: "push" } } }).join("\n"), /notifications\.events\.report\.nope/);
+  assert.ok(bad({ events: { "report.status": { channel: "loud" } } }).length);
+  assert.ok(bad({ events: { "report.status": { modes: { night: { channel: "off" } } } } }).length);
+  assert.ok(bad({ quietHours: { from: "25:00", to: "07:00" } }).length);
+  assert.ok(bad({ rateLimit: { max: 0, per: "1h" } }).length);
+  assert.ok(bad({ mergeWindow: "soon" }).length);
+});
+
+test("emitNotify: a call with a short window does not drop the keys of another call", (t) => {
+  const { calls, send } = rules(t);
+  const T0 = Date.parse("2026-12-22T10:00:00Z");
+  send("permission.still-waiting", "m", { now: T0 });
+  send("report.status", "r", { now: T0 + 60_000, windowMs: 0 });
+  send("permission.still-waiting", "m", { now: T0 + 120_000 });
+  assert.equal(calls.length, 2, "the 30-minute key survives the report call; only the report pushed again");
+  assert.deepEqual(calls.map((c) => c[2]), ["m", "r"]);
+  const short = rules(t, { events: { "report.status": { mergeWindow: "1m" } } });
+  short.send("engine.stalled", "s", { now: T0 });
+  short.send("report.status", "x", { now: T0 + 10 * 60_000 });
+  short.send("engine.stalled", "s", { now: T0 + 11 * 60_000 });
+  assert.equal(short.calls.length, 2, "a 1m event window leaves the 30m key of another event");
+});
+
+test("emitNotify: a push demoted to inbox by quiet hours still pushes later in the window", (t) => {
+  const { calls, send, log } = rules(t, { quietHours: { from: "22:00", to: "07:00" } });
+  assert.equal(send("supervisor.escalate", "stuck", { now: new Date(2026, 11, 23, 6, 55).getTime() }), true);
+  assert.equal(calls.length, 0);
+  assert.equal(send("supervisor.escalate", "stuck", { now: new Date(2026, 11, 23, 7, 5).getTime() }), true);
+  assert.equal(calls.length, 1, "the push goes out after quiet hours end");
+  assert.equal(send("supervisor.escalate", "stuck", { now: new Date(2026, 11, 23, 7, 6).getTime() }), false, "now it collapses");
+  assert.deepEqual(log().map((e) => e.channel), ["inbox", "push"]);
 });

@@ -9,8 +9,9 @@
 // Lists replace on merge unless the node is marked `additive` (then the layers' items are concatenated, deduplicated)
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
-export const LAYERS = ["kit", "repo", "profile", "runtime"];
-export const KNOWN_PROVIDERS = ["claude", "codex", "agy", "codebuddy", "opencode", "muse"];
+import { NOTIFY_EVENT_IDS } from "./notify-events.mjs";
+
+export const KNOWN_PROVIDERS =["claude", "codex", "agy", "codebuddy", "opencode", "muse"];
 export const DISPATCH_ROLES = ["implementer", "planner", "verifier", "reviewer", "setup"];
 export const MODEL_ROLES = ["verifier", "reviewer", "planner", "setup"];
 export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
@@ -25,6 +26,11 @@ export const RULE_DECISIONS = ["allow", "ask", "deny"];
 export const RULE_ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "supervisor"];
 export const POLICY_NAMES = ["read", "review", "implement", "setup", "supervisor"];
 export const CAPABILITY_NAMES = ["read", "test", "write", "git", "push", "gh-read", "gh-write", "state", "primary", "install", "paseo-plugin", "admin"];
+
+const NOTIFY_CHANNELS = ["push", "inbox", "off"];
+const SUPERVISOR_MODE_NAMES = ["idle", "copilot", "autopilot"];
+const DURATION_PATTERN = "^\\d+(\\.\\d+)?(s|m|h|d)$";
+const CLOCK_PATTERN = "^([01]\\d|2[0-3]):[0-5]\\d$";
 
 // Review slices by domain; the first domain whose globs match a file takes it (workflow/lib/review.mjs).
 export const DEFAULT_DOMAINS = [
@@ -158,6 +164,22 @@ export const SCHEMA = obj({
   stats: obj({ prices: map(obj({ input: num({ min: 0 }), output: num({ min: 0 }), cacheRead: num({ min: 0 }), cacheWrite: num({ min: 0 }), cacheWrite1h: num({ min: 0 }) }), { default: {} }) }, { scope: "policy" }),
   providers: map(providerBlock, { scope: "policy", default: {} }),
   notify: list(str(), { scope: "policy", default: [] }),
+  notifications: obj(
+    {
+      events: map(
+        obj({
+          channel: oneOf(NOTIFY_CHANNELS, { doc: "where this event goes: push runs the notify command, inbox only records it, off drops it (default: the catalog's channel, push)" }),
+          modes: map(obj({ channel: oneOf(NOTIFY_CHANNELS) }, { required: ["channel"] }), { keys: SUPERVISOR_MODE_NAMES, doc: "a channel for this event while the supervisor is in that mode; it wins over channel" }),
+          mergeWindow: str({ pattern: DURATION_PATTERN, doc: "equal notifications of this event inside this duration collapse into one (default: notifications.mergeWindow)" }),
+        }),
+        { keys: NOTIFY_EVENT_IDS, default: {}, doc: "rules for each event of the catalog (workflow/spec/notify.md)" },
+      ),
+      quietHours: union([obj({ from: str({ pattern: CLOCK_PATTERN }), to: str({ pattern: CLOCK_PATTERN }) }, { required: ["from", "to"] }), node("null")], { default: null, doc: "between from and to (HH:MM, machine local time, may cross midnight) a push goes to the inbox (null = no quiet hours)" }),
+      mergeWindow: str({ default: "30m", pattern: DURATION_PATTERN, doc: "equal notifications inside this duration collapse into one (30s, 30m, 1h)" }),
+      rateLimit: union([obj({ max: int({ min: 1 }), per: str({ pattern: DURATION_PATTERN }) }, { required: ["max", "per"] }), node("null")], { default: null, doc: "at most max pushes in each per duration; more go to the inbox (null = no limit)" }),
+    },
+    { scope: "policy", doc: "which notifications push, which only go to the inbox and which stay off (workflow/spec/notify.md)" },
+  ),
   engine: obj({
     intervalSeconds: int({ default: 30, min: 5 }),
     cleanupArchivesPerTick: int({ default: 3, min: 1, doc: "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick" }),

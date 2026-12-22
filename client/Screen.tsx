@@ -149,8 +149,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     if (lastChangeVersion.current !== null && event.version > lastChangeVersion.current) merger.push(webhookScopes(event.events));
     lastChangeVersion.current = event.version;
   });
-  const allPrs = usePrs(configured, live ? LIVE_REFRESH_MS : REFRESH_MS);
-  // The selected repository's pull requests (client/repo-scope.ts); the cache keeps every repository's.
+  const allPrs = usePrs(configured, live ? LIVE_REFRESH_MS : REFRESH_MS, repo);
+  // The selected repository's pull requests (client/repo-scope.ts); the cache keeps one entry per repository, and the
+  // scope stays as a guard for an answer that arrives late for another repository.
   const scoped = useMemo(() => (allPrs.data ? scopePrs(allPrs.data, repo) : undefined), [allPrs.data, repo]);
   const preview = usePrPreview(repo);
   // Retry on For you runs the failed reads again: the login, the full list (with a fresh config read) and the preview.

@@ -52,12 +52,6 @@ export function verifierRefusalText(where, pr) {
 // Whether two paths name the same place (a worktree against `git worktree list`'s entry).
 export const samePath = (a, b) => path.resolve(a) === path.resolve(b);
 
-export const ensureDir = (dir, sub) => {
-  const p = path.join(dir, sub);
-  fs.mkdirSync(p, { recursive: true });
-  return p;
-};
-
 // A file name for any key (run ids, signal keys, decision ids): safe on every file system, reversible, and distinct on
 // a case-insensitive one (APFS, NTFS): capitals are percent-encoded, so `ready:A` and `ready:a` never share a file.
 const hex = (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`;

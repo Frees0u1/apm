@@ -2,7 +2,7 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, inboxCount, LAST_READ_MAX_MS, partOf, refusalOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
+import { createApm, FALLBACK_MS, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
 import { createLineReader } from "../server/line.ts";
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
@@ -1631,6 +1631,33 @@ test("apm server: setNonBlocking validates 1m..5h, forwards --on/--off/--wait/--
   }, null, NOW) as EngineStatus;
   assert.equal(st.panel?.nonBlocking?.enabled, true);
   assert.equal(st.panel?.nonBlocking?.waitMinutes, 15);
+});
+
+test("apm server: a repository the engine host serves waits FALLBACK_MS between panel reads, others PUSH_MS (AC-4)", async () => {
+  const delays: number[] = [];
+  const served = { checkout: "/src/widgets", running: false, lastTick: NOW - 12_000, error: null };
+  const f = fakes({
+    host: (repo) => (repo === "acme/widgets" ? served : null),
+    setTimer: (fn, ms) => (delays.push(ms), f.timers.push(fn), f.timers.length),
+  });
+  const apm = createApm(f.deps);
+  const ctl = new AbortController();
+  await apm.watch("acme/widgets", "status", () => {}, ctl.signal);
+  await apm.watch("acme/empty", "status", () => {}, ctl.signal);
+  assert.deepEqual(delays, [FALLBACK_MS, PUSH_MS]);
+  // The sidebar uses the slow timer only when every repository it watches has a host.
+  delays.length = 0;
+  await apm.watchSidebar(["acme/widgets"], NOW - 3600_000, () => {}, ctl.signal);
+  await apm.watchSidebar(["acme/widgets", "acme/empty"], NOW - 3600_000, () => {}, ctl.signal);
+  assert.deepEqual(delays, [FALLBACK_MS, PUSH_MS]);
+  // changed(repo) still pushes at once, with no timer fired.
+  const events: unknown[] = [];
+  await apm.watch("acme/widgets", "status", (e) => void events.push(e), ctl.signal);
+  f.outputs["engine panel --live --json"] = panel({ live: true, queue: 4 });
+  apm.changed("acme/widgets");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(events.length, 2);
+  ctl.abort();
 });
 
 test("apm server: config() is one config-view read and no CLI run (#1489)", async () => {

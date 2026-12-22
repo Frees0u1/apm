@@ -52,11 +52,9 @@ export function activeSession(dir, now = Date.now()) {
   return lock?.id && now - Date.parse(lock.seen) < STALE_MS ? lock : null;
 }
 
-// The current claim as written, fresh or stale, or null: the id a holder's refresh must match.
-export function currentClaim(dir) {
-  const lock = readSession(dir);
-  return lock?.id ? lock : null;
-}
+// True when `agentId` is a supervisor agent the engine created (the recorded one or the rotated one). Such an agent also
+// runs `supervisor start`, so a fresh claim can name it; it is not a maintainer's chat.
+export const isEngineAgent = (lock, agentId) => Boolean(agentId) && (lock?.agent?.agentId === agentId || lock?.previousAgent?.agentId === agentId);
 
 // Read-modify-write of supervisor-session.json under the claim mutex. edit(current) returns the new content, or undefined to
 // leave it. Returns { ok, value } or { ok: false, busy: true }.
