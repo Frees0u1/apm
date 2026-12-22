@@ -218,7 +218,7 @@ test("broker: read means the worktree, the repository and the APM state, nothing
   }
   // A program a read option runs, or a file it writes: git grep -O, sips editing flags, sort -T / --compress-program, rg --hostname-bin.
   for (const cmd of [
-    "git grep -Ovim foo", "git grep -O foo", "git grep -nOvim foo", "git grep --open-files-in-pager=vim foo",
+    "git grep -Ovim foo", "git grep -O foo", "git grep -nOvim foo", "git grep -3Ovim foo", "git grep -n3Ovim foo","git grep --open-files-in-pager=vim foo",
     "sips -g pixelWidth -s format png --out .apm/tmp/b.png .apm/tmp/a.png", "sips -g pixelWidth .apm/tmp/a.png --out .apm/tmp/b.png", "sips -g pixelWidth -s format jpeg .apm/tmp/a.png", "sips -g -s format png .apm/tmp/a.png",
     "sort --compress-program=sh a.md", "sort --compress=sh a.md", "sort -T /tmp a.md", "sort -nT/tmp a.md", "sort -no out a.md", "sort --temporary-directory=/tmp a.md",
     "rg --hostname-bin=sh x",
