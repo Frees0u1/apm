@@ -1772,3 +1772,28 @@ test("merge queue (#1558): recentMerged from the tick rebuild and from recordMer
   assert.deepEqual(viaRecord.map((m) => m.pr), [3, 2], "newest first; PR 1 is outside the window and not among the 2 newest");
   assert.deepEqual(recordMergeQueue(engine, snapOf([]), { now }).recentMerged, viaRecord);
 });
+
+test("merge queue (#1558): the tick fills a short tail from the previous record and scans the history only without one", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const now = Date.parse("2026-12-06T12:00:00Z");
+  engine.now = () => now;
+  const day = 86_400_000;
+  const ev = (pr, ago) => engine.state.events.append({ kind: "merged", pr, issue: pr + 100, title: `t${pr}`, base: "main", sha: String(pr).repeat(40).slice(0, 40), files: [] }, now - ago);
+  ev(1, 3 * day);
+  ev(2, 2 * day);
+  // A previous record without the field (an older engine) takes the history scan once.
+  engine.state.doc("merge-queue").set({ v: 2, at: new Date(now).toISOString(), snapshotAt: null, paused: null, prs: [], holds: [], recent: [] });
+  assert.deepEqual(recordMergeQueue(engine, snapOf([]), { now }).recentMerged.map((m) => m.pr), [2, 1]);
+  // With the field, the tick reads only the 15-minute window and the 26 h of dayMerged: never a longer one.
+  const since = engine.state.events.since.bind(engine.state.events);
+  const windows = [];
+  engine.state.events.since = (from, kinds) => {
+    windows.push(now - from);
+    return since(from, kinds);
+  };
+  ev(3, 5 * 60_000);
+  assert.deepEqual(recordMergeQueue(engine, snapOf([]), { now }).recentMerged.map((m) => m.pr), [3, 2], "one merge in the window, one from the previous record");
+  assert.equal(Math.max(...windows) <= 26 * 3600_000, true, `no scan longer than a day: ${windows}`);
+  // The same merge in the window and in the previous record counts once.
+  assert.deepEqual(recordMergeQueue(engine, snapOf([]), { now }).recentMerged.map((m) => m.pr), [3, 2]);
+});

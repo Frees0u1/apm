@@ -285,7 +285,7 @@ Work
                                             runtime, what waits on the maintainer, runs, capacity, providers;
                                             --live: the live panel from the indexed runs plus the card facts, with
                                             no run history read (history fields carry the live count, cursor null)
-  engine merge-queue [--json]               the Merge Queue from the local record and merged events alone (no GitHub,
+  engine merge-queue [--json]               the Merge Queue from the local record alone (no GitHub,
                                             no run registry): the queue view that status and the panel carry; JSON
                                             null without a record
   engine run <id> [--json]                one run and its events

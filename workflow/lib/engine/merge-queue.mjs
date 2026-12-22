@@ -270,7 +270,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     else holds.push({ ...entry, code });
   }
   const dayMerged = engine.state.events.since(now - LOCAL_DAY_MS, ["merged"]).map((e) => Date.parse(e.at)).filter(Number.isFinite);
-  return { v: 2, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: fifo(entries), holds, recent: recentRemovals(engine.state, now), dayMerged, recentMerged: recentMergedRecord(engine.state, now) };
+  return { v: 2, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: fifo(entries), holds, recent: recentRemovals(engine.state, now), dayMerged, recentMerged: recentMergedRecord(engine.state, now, prevQueue?.recentMerged) };
 }
 
 // When a PR joined the queue: the time it had in the previous record while it stays queued; a PR new to a v2 record
@@ -373,13 +373,18 @@ export function recentMerges(state, now = Date.now(), n = 2) {
 }
 
 // The record's `recentMerged`: every merge of the last RECENT_MERGES_MS and at least the 2 newest, newest first. The view
-// reads it, so it reads no event log. The tick rebuilds it from the events; `recordMerged` adds each new merge.
+// reads it, so it reads no event log. The tick rebuilds it from the events of the window; with fewer than 2 merges in the
+// window it fills the tail from the previous record's list, so the tick never scans the history. Only a previous record
+// without the field (an older engine) takes the full `recentMerges` scan, once. `recordMerged` adds each new merge.
 const TAIL_MIN = 2;
-function recentMergedRecord(state, now) {
-  const inWindow = mergedSince(state, now);
-  return inWindow.length >= TAIL_MIN
-    ? inWindow.reverse().map(mergedEntry)
-    : recentMerges(state, now, TAIL_MIN);
+function recentMergedRecord(state, now, prevList) {
+  const inWindow = mergedSince(state, now).reverse().map(mergedEntry);
+  if (inWindow.length >= TAIL_MIN) return inWindow;
+  if (!Array.isArray(prevList)) return recentMerges(state, now, TAIL_MIN);
+  const key = (e) => `${e.pr}@${e.sha}`;
+  const seen = new Set(inWindow.map(key));
+  const fill = prevList.filter((e) => !seen.has(key(e)));
+  return [...inWindow, ...fill].slice(0, TAIL_MIN);
 }
 const mergedEntry = (e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at });
 // The record's list with one new merge in front: the entries older than the window stay only inside the 2 newest.
