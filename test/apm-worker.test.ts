@@ -272,6 +272,7 @@ test("apm worker: the fallback takes JSON from a failed run's stdout (config --v
 
 test("apm worker: the fallback arguments match each worker op", () => {
   assert.deepEqual(fallbackArgs("panel-live"), ["engine", "panel", "--live", "--json"]);
+  for (const part of ["status", "inbox", "runs", "runtime", "sidebar"] as const) assert.deepEqual(fallbackArgs(`panel-${part}`), ["engine", "panel", "--live", "--part", part, "--json"]);
   assert.deepEqual(fallbackArgs("merge-queue"), ["engine", "merge-queue", "--json"]);
   assert.deepEqual(fallbackArgs("config-view"), ["config", "--view", "--json"]);
   assert.deepEqual(fallbackArgs("runs", { all: true, since: "24h", before: "f49", limit: 50 }), ["engine", "runs", "--rows", "--json", "--all", "--since", "24h", "--before", "f49", "--limit", "50"]);

@@ -150,10 +150,11 @@ export const pausedLine = (e: Pick<RuntimeEntry, "by" | "reason" | "closing" | "
 
 // The primary button for an issue card, or null when the repository or the card's state is outside the kit's workflow.
 export function issuePrimaryAction(
-  issue: Pick<Issue, "repo" | "number" | "state" | "blocker"> & { breakdown?: Issue["breakdown"] },
+  issue: Pick<Issue, "repo" | "number" | "state" | "blocker"> & { breakdown?: Issue["breakdown"]; epic?: Issue["epic"] },
   states: readonly string[],
   engine?: RepoEngineSnapshot | null,
 ): PrimaryAction | null {
+  if (issue.epic) return null; // an epic only tracks its items: the engine never promotes it
   if (!isKitWorkflow(states)) return null;
   if (issue.state !== null && !(KIT_STATES as readonly string[]).includes(issue.state)) return null;
   if (closingWorkFor(engine?.runtime, issue.number)) return null;

@@ -40,66 +40,13 @@ import { issueSize, isSplit, sizeLabel, sizesOf, extractPlan, planOptions } from
 import { COMMENT_MAX, commentBody } from "./comment-body.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { stopAgent } from "./stop.mjs";
+import { fileChildren, filedChildren } from "../children.mjs";
 
 // The states that approve an issue as work: a split's children are filed in the parent's.
 const APPROVED = ["Ready", "Backlog"];
 const labelsOf = (i) => (i?.labels || []).map((l) => l.name ?? l);
-const CHILD_LINE = /^\s*[-*] \[[ xX]\] #(\d+)\b.*<!-- apm:child (\S+) -->/gm;
-// The children already filed for a parent, from its tracker checklist: { key: number }.
-export const filedChildren = (body) => Object.fromEntries([...String(body || "").matchAll(CHILD_LINE)].map((m) => [m[2], Number(m[1])]));
-// Files a split's children in order (each depends only on earlier ones) and keeps the parent's tracker checklist,
-// `- [ ] #<n> <title> <!-- apm:child <key> -->`, up to date after each, so a publish that stops halfway resumes
-// without filing twice. Returns [{ key, issue, state }] for the children filed now.
-function fileChildren(g, config, parent, number, children, state) {
-  const sizes = sizesOf(config);
-  const inherited = labelsOf(parent).filter((l) => /^(?:Priority|Area):/.test(l));
-  const nums = filedChildren(parent.body);
-  let body = String(parent.body || "").replace(/\s+$/, "");
-  const out = [];
-  // GitHub's REST relations take an issue's id, not its number.
-  const ids = new Map();
-  const idOf = (n) => {
-    if (!ids.has(n)) ids.set(n, g.json("api", `repos/{owner}/{repo}/issues/${n}`)?.id ?? null);
-    return ids.get(n);
-  };
-  for (const c of children || []) {
-    if (nums[c.key]) continue;
-    const deps = c.dependsOn.map((d) => (typeof d === "number" ? d : nums[d])).filter(Boolean);
-    const text = [c.body.trim(), `Part of #${number}.`, ...deps.map((n) => `Depends on #${n}`)].join("\n\n");
-    const labels = [state, sizeLabel(c.size, sizes), ...inherited].filter(Boolean);
-    const made = g.json("api", "-X", "POST", "repos/{owner}/{repo}/issues", "-f", `title=${c.title}`, "-f", `body=${text}`, ...labels.flatMap((l) => ["-f", `labels[]=${l}`]));
-    if (!made?.number) throw new Error(`filing child ${c.key} of #${number} returned no issue`);
-    nums[c.key] = made.number;
-    if (made.id) ids.set(made.number, made.id);
-    // The native relations (the board, GitHub's own views and admission read them first): a sub-issue of the parent,
-    // blocked by each dependency. Best effort: the body's lines above still carry both.
-    const relations = [];
-    try {
-      g.gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${number}/sub_issues`, "-F", `sub_issue_id=${idOf(made.number)}`);
-    } catch (e) {
-      relations.push(`sub-issue: ${String(e?.stderr || e?.message || e).split("\n")[0]}`);
-    }
-    for (const d of deps) {
-      try {
-        g.gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${made.number}/dependencies/blocked_by`, "-F", `issue_id=${idOf(d)}`);
-      } catch (e) {
-        relations.push(`blocked by #${d}: ${String(e?.stderr || e?.message || e).split("\n")[0]}`);
-      }
-    }
-    if (c.type) {
-      try {
-        g.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${made.number}`, "-f", `type=${c.type}`);
-      } catch (e) {
-        ignore("a repository without issue types", e);
-      }
-    }
-    if (!/^#{1,6} Children\s*$/m.test(body)) body += "\n\n## Children\n";
-    body += `\n- [ ] #${made.number} ${c.title} <!-- apm:child ${c.key} -->`;
-    g.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${number}`, "-f", `body=${body}`);
-    out.push({ key: c.key, issue: made.number, state, ...(relations.length ? { relationErrors: relations } : {}) });
-  }
-  return out;
-}
+// The child filer lives in ../children.mjs (shared with `apm-flow request file`); its importers keep this path.
+export { filedChildren };
 
 // Moves a split parent to Blocked with the reason `task breakdown`: the engine's blocker comment first (once), then the
 // label, so a failure between the two leaves the parent in its state and a re-publish retries.

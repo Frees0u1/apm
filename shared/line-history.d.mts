@@ -3,6 +3,8 @@ export type LineSource = {
   events(filter?: { since?: string | number | null; run?: string | null; kind?: string | null }): Record<string, unknown>[];
   runs(): Record<string, unknown>[];
   range(): { from: string | null; to: string };
+  // True when the events and runs never change under this source: the reads keep its fold (the projection source).
+  immutable?: boolean;
   snapshot?(): { issues?: { number: number; title?: string }[]; prs?: { number: number; title?: string }[] } | null;
   // The retained review record of one PR ({ planned, why }), or null when it is missing or unreadable. The fold reads it
   // only for a `review.planned` event without its own reason, to tell a recorded zero-reviewer plan from an unknown one.

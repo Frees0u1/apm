@@ -10,10 +10,10 @@ import { configStore, loadConfig, primaryRoot } from "../config.mjs";
 import { configView } from "../config/commands.mjs";
 import { assertKitIntact } from "../kit-intact.mjs";
 import { stateDir, statePath } from "../state.mjs";
-import { livePanelState } from "./panel.mjs";
+import { LIVE_PARTS, livePanelState } from "./panel.mjs";
 import { engineRead, readQueueView } from "./reads.mjs";
 
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 
 // The keys `runs` accepts, and the `engine runs --rows` flag or option each one stands for.
 const RUN_FLAGS = { all: "--all", attention: "--attention" };
@@ -28,6 +28,7 @@ const defaults = () => ({
   stateDir,
   statePath,
   livePanelState,
+  liveParts: LIVE_PARTS,
   readQueueView,
   engineRead,
   configView,
@@ -46,9 +47,13 @@ function runsShim(args) {
   return { flag: (f) => flags.has(f), option: (f, fallback = null) => options.get(f) ?? fallback, positional: () => [] };
 }
 
+const panelInput = (d, root) => ({ config: d.loadConfig(root), dir: d.stateDir(d.primaryRoot(root)), store: d.configStore(root) });
+
 const OPS = {
   hello: (_args, { d }) => ({ protocol: PROTOCOL, version: d.version }),
-  "panel-live": (_args, { d, root }) => d.livePanelState({ config: d.loadConfig(root), dir: d.stateDir(d.primaryRoot(root)), store: d.configStore(root) }),
+  "panel-live": (_args, { d, root }) => d.livePanelState(panelInput(d, root)),
+  // One part of the live panel (panel.mjs `LIVE_PARTS`): the same JSON as `engine panel --live --part <name>`.
+  ...Object.fromEntries(Object.keys(LIVE_PARTS).map((part) => [`panel-${part}`, (_args, { d, root }) => d.liveParts[part](panelInput(d, root))])),
   "merge-queue": (_args, { d, root }) => d.readQueueView(d.statePath(d.primaryRoot(root))),
   runs: (args, { d, root }) => {
     const shim = runsShim(args);
