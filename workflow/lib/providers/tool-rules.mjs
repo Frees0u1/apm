@@ -10,13 +10,18 @@ import { GUARDED } from "../rules.mjs";
 import { configuredSkills, skillAllowOverridden } from "../skill-names.mjs";
 import { bash, checkCommands, hasOption, ruleLists } from "./common.mjs";
 
+// A prefix rule cannot see options, and the provider runs an allowed command without asking the broker. So a read
+// prefix stays only when its command has no option that writes a file, runs a program or prints the environment.
+// Left out, for the broker to judge: git diff, log, show, diff-tree (--output, --ext-diff, --textconv), git ls-remote
+// (--upload-pack) and every gh read (--jq, --template, --web). A deny rule cannot close the gap: git accepts a unique
+// prefix of a long option, an option can follow any argument, and :* is only a trailing wildcard.
 const TOOL_RULES = {
-  read: ["Read", "Grep", "Glob", "LS", ...bash("git status", "git diff", "git log", "git show", "git rev-parse", "git merge-base", "git ls-files", "git ls-remote", "git diff-tree")],
+  read: ["Read", "Grep", "Glob", "LS", ...bash("git status", "git rev-parse", "git merge-base", "git ls-files")],
   test: bash("{test}", "{setup}"),
   write: ["Edit(/{worktree}/**)"],
   git: bash("git add", "git commit", "git fetch", "git pull", "git merge", "git rebase", "git cherry-pick", "git stash", "git checkout", "git switch", "git reset", "git restore", "git rm", "git mv", "git branch", "git worktree"),
   push: bash("git push"),
-  "gh-read": bash("gh pr view", "gh pr diff", "gh pr checks", "gh pr list", "gh issue view", "gh issue list", "gh run view", "gh run list", "gh repo view"),
+  "gh-read": [],
   // `gh issue|pr create|edit` and `apm-flow issue-state|pr-label` are left to the broker (BROKER_JUDGED_APM): a prefix
   // rule cannot tell a label that approves work (Ready, Backlog: Tier 0 approve-work-maintainer-only) or sets Blocked
   // (Tier 0 blocked-engine-only) from any other.
