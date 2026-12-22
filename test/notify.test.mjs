@@ -151,3 +151,28 @@ test("notifications: an unknown event id or a bad value is a validation error", 
   assert.ok(bad({ rateLimit: { max: 0, per: "1h" } }).length);
   assert.ok(bad({ mergeWindow: "soon" }).length);
 });
+
+test("emitNotify: a call with a short window does not drop the keys of another call", (t) => {
+  const { calls, send } = rules(t);
+  const T0 = Date.parse("2026-12-22T10:00:00Z");
+  send("permission.still-waiting", "m", { now: T0 });
+  send("report.status", "r", { now: T0 + 60_000, windowMs: 0 });
+  send("permission.still-waiting", "m", { now: T0 + 120_000 });
+  assert.equal(calls.length, 2, "the 30-minute key survives the report call; only the report pushed again");
+  assert.deepEqual(calls.map((c) => c[2]), ["m", "r"]);
+  const short = rules(t, { events: { "report.status": { mergeWindow: "1m" } } });
+  short.send("engine.stalled", "s", { now: T0 });
+  short.send("report.status", "x", { now: T0 + 10 * 60_000 });
+  short.send("engine.stalled", "s", { now: T0 + 11 * 60_000 });
+  assert.equal(short.calls.length, 2, "a 1m event window leaves the 30m key of another event");
+});
+
+test("emitNotify: a push demoted to inbox by quiet hours still pushes later in the window", (t) => {
+  const { calls, send, log } = rules(t, { quietHours: { from: "22:00", to: "07:00" } });
+  assert.equal(send("supervisor.escalate", "stuck", { now: new Date(2026, 11, 23, 6, 55).getTime() }), true);
+  assert.equal(calls.length, 0);
+  assert.equal(send("supervisor.escalate", "stuck", { now: new Date(2026, 11, 23, 7, 5).getTime() }), true);
+  assert.equal(calls.length, 1, "the push goes out after quiet hours end");
+  assert.equal(send("supervisor.escalate", "stuck", { now: new Date(2026, 11, 23, 7, 6).getTime() }), false, "now it collapses");
+  assert.deepEqual(log().map((e) => e.channel), ["inbox", "push"]);
+});

@@ -45,7 +45,9 @@ A test keeps the table in section 1 equal to `NOTIFY_EVENTS`.
 3. Quiet hours: inside `notifications.quietHours` (`from` and `to` as `HH:MM` in machine local time), a `push` becomes `inbox`. A window with `from` later than `to` crosses midnight.
 4. The rate limit: when `notifications.rateLimit` (`max` and `per`) is set and the log holds `max` pushes inside `per`, a `push` becomes `inbox`. The check runs under the state lock.
 
-Quiet hours and the rate limit never drop a notification. The notification goes to the inbox.
+Quiet hours and the rate limit never drop a notification. The notification goes to the inbox. An inbox entry does not block a later push of the same key: the push goes out when quiet hours end or the rate limit allows it, and then the key collapses as usual.
+
+The state document `notify` keeps each key with its own expiry (`until`) and the channel it took. A call with a short merge window never removes the keys of another call.
 
 The log is the `log` list of the state document `notify`. Each entry has `at`, `event`, `channel`, `title` and `message`. The log keeps the newest 200 entries. A notification that the merge window skips is not recorded.
 

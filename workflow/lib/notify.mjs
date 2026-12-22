@@ -46,19 +46,26 @@ export function resolveChannel(config, ev, { mode = null, now = Date.now() } = {
 
 const windowOf = (config, ev) => durationMs(config.notifications?.events?.[ev.id]?.mergeWindow ?? config.notifications?.mergeWindow) ?? NOTIFY_WINDOW_MS;
 
-// Under the state lock of the `notify` doc: collapses an equal key inside the window (false), turns a push over the rate
-// limit into inbox, and appends the entry to the bounded log. Returns the channel to act on, or null when collapsed.
+// `sent` maps a key to { until, channel }: each entry expires at its own time, so a short window of one call never drops the
+// keys of another. An entry from before this shape is a bare send time: it lives for the default window as a push.
+const liveEntry = (e) => (typeof e === "number" ? { until: e + NOTIFY_WINDOW_MS, channel: "push" } : e);
+
+// Under the state lock of the `notify` doc: collapses an equal key inside its window (null), turns a push over the rate
+// limit into inbox, and appends the entry to the bounded log. A key recorded as inbox (quiet hours, rate limit) does not
+// block a later push of the same key: quiet hours and the rate limit delay a notification, they never drop it.
+// Returns the channel to act on, or null when collapsed.
 function claim(dir, ev, channel, { key, title, message, now, windowMs, rateLimit }) {
   let result = null;
   stateOf(dir).doc("notify").update((cur) => {
-    const sent = Object.fromEntries(Object.entries(cur?.sent ?? {}).filter(([, at]) => now - at < windowMs));
+    const sent = Object.fromEntries(Object.entries(cur?.sent ?? {}).map(([k, e]) => [k, liveEntry(e)]).filter(([, e]) => e.until > now));
     const log = cur?.log ?? [];
-    if (key in sent) return { v: 1, sent, log };
+    const prior = sent[key];
+    if (prior && !(prior.channel === "inbox" && channel === "push")) return { v: 1, sent, log };
     let final = channel;
     const per = rateLimit ? durationMs(rateLimit.per) : null;
     if (final === "push" && per && log.filter((e) => e.channel === "push" && now - e.at < per).length >= rateLimit.max) final = "inbox";
     result = final;
-    return { v: 1, sent: { ...sent, [key]: now }, log: [...log, { at: now, event: ev.id, channel: final, title, message }].slice(-LOG_MAX) };
+    return { v: 1, sent: { ...sent, [key]: { until: now + windowMs, channel: final } }, log: [...log, { at: now, event: ev.id, channel: final, title, message }].slice(-LOG_MAX) };
   });
   return result;
 }
