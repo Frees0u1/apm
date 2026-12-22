@@ -270,7 +270,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     else holds.push({ ...entry, code });
   }
   const dayMerged = engine.state.events.since(now - LOCAL_DAY_MS, ["merged"]).map((e) => Date.parse(e.at)).filter(Number.isFinite);
-  return { v: 2, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: fifo(entries), holds, recent: recentRemovals(engine.state, now), dayMerged };
+  return { v: 2, at: new Date(now).toISOString(), snapshotAt: snap?.at ?? null, paused: pause, prs: fifo(entries), holds, recent: recentRemovals(engine.state, now), dayMerged, recentMerged: recentMergedRecord(engine.state, now) };
 }
 
 // When a PR joined the queue: the time it had in the previous record while it stays queued; a PR new to a v2 record
@@ -372,15 +372,35 @@ export function recentMerges(state, now = Date.now(), n = 2) {
   return events.slice(-n).reverse().map((e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at }));
 }
 
+// The record's `recentMerged`: every merge of the last RECENT_MERGES_MS and at least the 2 newest, newest first. The view
+// reads it, so it reads no event log. The tick rebuilds it from the events; `recordMerged` adds each new merge.
+const TAIL_MIN = 2;
+function recentMergedRecord(state, now) {
+  const inWindow = mergedSince(state, now);
+  return inWindow.length >= TAIL_MIN
+    ? inWindow.reverse().map(mergedEntry)
+    : recentMerges(state, now, TAIL_MIN);
+}
+const mergedEntry = (e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at });
+// The record's list with one new merge in front: the entries older than the window stay only inside the 2 newest.
+export function addRecentMerged(list, entry, now) {
+  const kept = [entry, ...(Array.isArray(list) ? list : [])];
+  return kept.filter((e, i) => i < TAIL_MIN || Date.parse(e.at) >= now - RECENT_MERGES_MS);
+}
+
 // What the panel and `apm-flow status` show: the record from the last tick, without the PRs that merged in the last
-// RECENT_MERGES_MS (the record keeps a merged PR as `merging` until a later snapshot shows it closed), plus the live
-// `merged` tail. The merge step and the queue events read the raw record, not this view. Null without a record.
+// RECENT_MERGES_MS (the record keeps a merged PR as `merging` until a later snapshot shows it closed), plus the `merged`
+// tail. Both come from the record's `recentMerged`, with no event read. A record from an older engine has no such field
+// and shows an empty tail until the next tick. The merge step and the queue events read the raw record, not this view.
+// Null without a record.
 export function queueView(state, now = Date.now()) {
   const queue = readMergeQueue(state);
   if (!queue) return null;
-  const merged = new Set(mergedSince(state, now).map((e) => e.pr));
-  const prs = merged.size ? fifo((queue.prs || []).filter((e) => !merged.has(e.pr))) : queue.prs;
-  return { ...queue, prs, merged: recentMerges(state, now) };
+  const { recentMerged, ...rest } = queue;
+  const list = Array.isArray(recentMerged) ? recentMerged : [];
+  const merged = new Set(list.filter((e) => Date.parse(e.at) >= now - RECENT_MERGES_MS).map((e) => e.pr));
+  const prs = merged.size ? fifo((rest.prs || []).filter((e) => !merged.has(e.pr))) : rest.prs;
+  return { ...rest, prs, merged: list.slice(0, TAIL_MIN) };
 }
 
 // The status text of the record (+ its `merged` tail): the section `apm-flow status` prints.

@@ -14,7 +14,7 @@ import { fill } from "../workflow/lib/engine/queue.mjs";
 import { decide, markApplied, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { duplicateOf, prLink } from "../workflow/lib/engine/link.mjs";
 import { approvalOf, MERGE_ATTEMPTS, mergeFailure, mergeGate, mergeNow, mergeStep, readMerge, readMerges, recordMerged, retryMerge, SYNC_ATTEMPTS } from "../workflow/lib/engine/merge.mjs";
-import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, queueView, readMergeQueue, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
+import { formatMergeQueue, HOLDS, latestApproval, mergeQueue, queueView, readMergeQueue, RECENT_MERGES_MS, recentMerges, recordMergeQueue } from "../workflow/lib/engine/merge-queue.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { CHECKS_GRACE_MS, ciState, markHeadsSeen } from "../workflow/lib/engine/snapshot.mjs";
@@ -714,8 +714,10 @@ test("merge queue (#1161): the read view lists a PR that merged only under merge
   const entry = (pr, position, at) => ({ pr, position, stage: pr === 5 ? "merging" : "next", enqueuedAt: new Date(at).toISOString() });
   const record = { v: 2, at: new Date(now).toISOString(), snapshotAt: null, paused: null, prs: [entry(5, 1, now - 3000), entry(6, 2, now - 2000), entry(7, 3, now - 1000)], holds: [], recent: [] };
   state.doc("merge-queue").set(record);
-  // The merge landed after the record was written: PR 5 is still "merging" in the record.
-  appendEvent(dir, { kind: "merged", pr: 5, issue: 1, sha: "a".repeat(40) }, now - 30_000);
+  // A record from an older engine has no `recentMerged`: nothing is hidden and the tail is empty.
+  assert.deepEqual(queueView(state, now).merged, []);
+  // The merge landed after the record was written: PR 5 is still "merging" in the record. recordMerged adds it.
+  state.doc("merge-queue").set({ ...record, recentMerged: [{ pr: 5, issue: 1, title: null, sha: "a".repeat(40), at: new Date(now - 30_000).toISOString() }] });
   const view = queueView(state, now);
   assert.deepEqual(view.prs.map((e) => [e.pr, e.position]), [[6, 1], [7, 2]]);
   assert.deepEqual(view.merged.map((m) => m.pr), [5]);
@@ -1735,4 +1737,38 @@ test("merge queue (#1342): recordMergeQueue and recordMerged maintain 26 h dayMe
   assert.deepEqual(readMergeQueue(engine.state).dayMerged, [recent, now], "recordMerged appends now");
   assert.equal(recordMerged(engine, { pr: 3, issue: 12, facts: { sha: "3".repeat(40), base: "main", title: "x", files: [] } }), false);
   assert.deepEqual(readMergeQueue(engine.state).dayMerged, [recent, now], "deduplicated (pr, sha) is not added twice");
+});
+
+test("merge queue (#1558): recentMerged from the tick rebuild and from recordMerged agree, and the record view equals the event view", (t) => {
+  const { engine } = engineFor(t, fakeGh());
+  const now = Date.parse("2026-12-06T12:00:00Z");
+  engine.now = () => now;
+  const min = 60_000;
+  const facts = (n) => ({ sha: String(n).repeat(40).slice(0, 40), base: "main", title: `t${n}`, files: [] });
+  // Fixtures of 0, 1, 2 and 3 merges, inside and outside the 15-minute window.
+  const cases = [[], [[1, 5]], [[1, 5], [2, 60 * 24 * 3]], [[1, 5], [2, 7], [3, 20]], [[1, 5], [2, 7], [3, 9]]];
+  for (const merges of cases) {
+    const { engine: e2 } = engineFor(t, fakeGh());
+    e2.now = () => now;
+    const state = e2.state;
+    for (const [pr, ago] of merges) state.events.append({ kind: "merged", pr, issue: pr + 100, title: `t${pr}`, base: "main", sha: facts(pr).sha, files: [] }, now - ago * min);
+    const rebuilt = recordMergeQueue(e2, snapOf([]), { now }).recentMerged;
+    const byEvents = { tail: recentMerges(state, now), window: new Set(state.events.since(now - RECENT_MERGES_MS, ["merged"]).map((e) => e.pr)) };
+    state.doc("merge-queue").set({ v: 2, at: new Date(now).toISOString(), snapshotAt: null, paused: null, prs: [{ pr: 1, stage: "merging", enqueuedAt: "a" }, { pr: 9, stage: "next", enqueuedAt: "b" }], holds: [], recent: [], recentMerged: rebuilt });
+    const view = queueView(state, now);
+    assert.deepEqual(view.merged, byEvents.tail, `tail for ${JSON.stringify(merges)}`);
+    assert.deepEqual(view.prs.map((e) => e.pr), [1, 9].filter((p) => !byEvents.window.has(p)), `prs for ${JSON.stringify(merges)}`);
+    assert.equal("recentMerged" in view, false);
+  }
+  // The tick rebuild and recordMerged give the same list for the same merges.
+  engine.state.events.append({ kind: "merged", pr: 1, issue: 101, title: "t1", base: "main", sha: facts(1).sha, files: [] }, now - 30 * min);
+  recordMergeQueue(engine, snapOf([]), { now });
+  for (const [pr, ago] of [[2, 10], [3, 5]]) {
+    engine.now = () => now - ago * min;
+    recordMerged(engine, { pr, issue: pr + 100, facts: facts(pr) });
+  }
+  engine.now = () => now;
+  const viaRecord = readMergeQueue(engine.state).recentMerged;
+  assert.deepEqual(viaRecord.map((m) => m.pr), [3, 2], "newest first; PR 1 is outside the window and not among the 2 newest");
+  assert.deepEqual(recordMergeQueue(engine, snapOf([]), { now }).recentMerged, viaRecord);
 });
