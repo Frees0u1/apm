@@ -1192,10 +1192,10 @@ async function main() {
       const { ENGINE_READS, engineRead } = await lib("engine/reads");
       if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
-        const { livePanelState, panelState } = await lib("engine/panel");
+        const { panelOutput } = await lib("engine/panel");
         const root = repoRoot();
         const input = { config: loadConfig(root), dir: stateDir(primaryRoot(root)), store: configStore(root) };
-        return console.log(JSON.stringify(flag("--live") ? livePanelState(input) : panelState(input)));
+        try { return console.log(JSON.stringify(panelOutput(input, { live: flag("--live"), part: option("--part", null) }))); } catch (e) { if (!e.usage) throw e; fail(e.message); }
       }
       if (sub === "retry") {
         const [{ byLogin }, { retryRun }] = await Promise.all([kit(), lib("engine/control")]);

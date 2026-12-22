@@ -75,7 +75,7 @@ export const FLAGS = {
   "engine line": { "--at": true, "--events": false, "--brief": false, "--since": true, "--issue": true, "--since-merge": true, "--json": false },
   "engine ack": { "--by": true },
   "engine serve": { "--stdio": false },
-  "engine panel": { "--json": false, "--live": false }, "engine run": { "--json": false },
+  "engine panel": { "--json": false, "--live": false, "--part": true }, "engine run": { "--json": false },
   "engine retry": { "--by": true },
   "engine cancel": { "--by": true },
   "engine handoff": { "--by": true, "--to": true, "--json": false, "--issue": true, "--from": true, "--yes": false },

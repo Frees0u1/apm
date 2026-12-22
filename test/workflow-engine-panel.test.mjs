@@ -11,7 +11,7 @@ import { kitDefaults } from "../shared/config-schema.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
 import { recommend, requestDecision } from "../workflow/lib/engine/decisions.mjs";
-import { livePanelState, liveRunSet, panelState, slimRun } from "../workflow/lib/engine/panel.mjs";
+import { LIVE_PARTS, liveInboxPart, livePanelState, liveRunsPart, liveRunSet, liveRuntimePart, liveSidebarPart, liveStatusPart, panelState, slimRun } from "../workflow/lib/engine/panel.mjs";
 import { compactRun } from "../workflow/lib/engine/card-facts.mjs";
 import { usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
@@ -797,6 +797,61 @@ test("live panel: live rows, capacity, queue, queued, attention, decisions, perm
   assert.deepEqual(live.noVerdict, full.noVerdict);
   assert.deepEqual(live.toApprove, full.toApprove);
   assert.deepEqual(live.providers.map((p) => p.running), full.providers.map((p) => p.running));
+});
+
+// A live panel with runs, a pause and a decision: the parts read from it.
+function partsFixture(t) {
+  const fx = setup(t);
+  const { dir, store, config, engine } = fx;
+  startedRun(dir, "live1", T0 - 1000, "running");
+  startedRun(dir, "live2", T0 - 2000, "running");
+  startedRun(dir, "lost3", T0 - 3000, "lost");
+  engine.state.doc("card-facts").set({ v: 1, at: new Date(T0).toISOString(), runs: [compactRun(engine.state.runs.get("lost3"))] });
+  store.addRuntime({ kind: "pause", reason: "test", by: "alice" });
+  requestDecision(dir, { kind: "stalled", key: "k1", question: "PR #137 stalled.", options: [{ id: "retry", label: "Retry the merge", effect: "the back-off starts over" }, { id: "hold", label: "Hold PR #137", effect: "a runtime hold" }], ref: { pr: 137 } }, T0);
+  return { ...fx, input: { config, dir, store, now: T0 } };
+}
+
+test("live panel parts: each part equals its slice of the whole live panel, and the whole panel keeps its fields (#1559)", (t) => {
+  const { input } = partsFixture(t);
+  const whole = livePanelState(input);
+  const strip = (v) => JSON.parse(JSON.stringify(v));
+  const slice = (keys) => Object.fromEntries(keys.map((k) => [k, whole[k]]));
+  const head = { v: 1, live: true, at: whole.at };
+  const statusKeys = ["health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisor", "preflight", "nonBlocking", "profile", "runtime", "narrative", "outbox", "watch", "models", "decisions", "permissions", "mergeQueue", "attention", "capacity", "providers", "queue"];
+  assert.deepEqual(strip(liveStatusPart(input)), strip({ ...head, ...slice(statusKeys), liveRuns: 2 }));
+  assert.deepEqual(strip(liveInboxPart(input)), strip({ ...head, ...slice(["decisions", "permissions", "noVerdict", "mergeQueue"]) }));
+  assert.deepEqual(strip(liveRunsPart(input)), strip({ ...head, ...slice(["runs", "runsTotal", "runsMore", "runsCursor", "queued"]) }));
+  assert.deepEqual(strip(liveRuntimePart(input)), strip({ ...head, ...slice(["runtime", "runtimeError"]) }));
+  assert.deepEqual(strip(liveSidebarPart(input)), strip({
+    ...head, stale: whole.stale, paused: whole.runtime.some((e) => e.kind === "pause" && !e.provider && !e.expired), supervisorMode: whole.supervisorMode, supervisorOnline: Boolean(whole.supervisor?.online),
+    decisions: whole.decisions.length, supervisorDecisions: whole.decisions.filter((d) => d.notifySupervisor).length, toApprove: whole.toApprove.length, runs: 2, day: whole.day,
+  }));
+  assert.equal(liveSidebarPart(input).paused, true, "the fixture's all-provider pause shows");
+  assert.equal(whole.decisions.length, 1);
+  assert.deepEqual(Object.keys(whole), ["v", "live", "at", "health", "stale", "alerts", "supervisorMode", "supervisorDeadLetters", "supervisor", "preflight", "nonBlocking", "profile", "runtime", "runtimeError", "paused", "narrative", "outbox", "watch", "stalls", "models", "decisions", "permissions", "noVerdict", "toApprove", "mergeQueue", "runs", "day", "runsTotal", "runsMore", "runsCursor", "attention", "capacity", "providers", "queue", "queued", "signals", "promotions", "relays"], "the whole live panel keeps its fields in their order");
+});
+
+test("live panel parts: the sidebar and inbox parts read no provider usage and the sidebar builds no run rows, no runtime list and no models (#1559)", (t) => {
+  const { dir, input } = partsFixture(t);
+  writeJson(path.join(dir, "usage.json"), { v: 1, at: new Date(T0).toISOString(), providers: {} });
+  writeJson(path.join(dir, "usage-history.json"), { v: 1, providers: {} });
+  const read = fs.readFileSync;
+  const usageReads = [];
+  t.mock.method(fs, "readFileSync", (file, ...rest) => {
+    if (/usage(-history)?\.json$/.test(String(file))) usageReads.push(path.basename(String(file)));
+    return read(file, ...rest);
+  });
+  const side = liveSidebarPart(input);
+  liveInboxPart(input);
+  liveRunsPart(input);
+  liveRuntimePart(input);
+  assert.deepEqual(usageReads, [], "no usage read: providers are not computed");
+  assert.deepEqual(Object.keys(side).filter((k) => ["runs", "runtime", "models", "providers"].includes(k)), ["runs"]);
+  assert.equal(typeof side.runs, "number", "the sidebar counts the live runs and holds no row");
+  liveStatusPart(input);
+  assert.ok(usageReads.includes("usage.json"), "the status part computes the providers");
+  assert.equal(LIVE_PARTS.sidebar, liveSidebarPart);
 });
 
 test("attention rows: only attention runs, admitted then run id order, with restart on an unknown cursor (#1303)", (t) => {
