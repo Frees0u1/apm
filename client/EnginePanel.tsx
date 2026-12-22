@@ -9,7 +9,7 @@ import {
 } from "../shared/contracts";
 import type { Act } from "./act";
 import { EngineControlSheet, useControlForm } from "./EngineControl";
-import { plural, rateLimitText, type Health, type StoppedRun } from "./engine-text";
+import { foldedRows, plural, rateLimitText, type FoldKey, type StoppedRun } from "./engine-text";
 import { Btn, IconButton, MONO, Sheet, Skeleton, useUi } from "./kit";
 import { Group, Row, Title } from "./panel-kit";
 import { SupervisorModeSwitch } from "./SupervisorMode";
@@ -88,16 +88,28 @@ function EngineBody(p: Props & { data: EngineStatus }) {
 }
 
 function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engineHeader>; now: number; actions: ReactNode }) {
-  const { c } = useUi();
+  const { c, compact } = useUi();
   const setMode = useRpc(supervisorMode);
   const panel = p.data.panel;
   const reason = panel?.supervisor?.providerReason;
   const quiet = panel?.supervisor?.quiet;
+  const [open, setOpen] = useState(false);
+  const health = panel?.health;
+  const rate = rateLimitText(health, p.now);
+  const folded = foldedRows(compact, { host: !!health?.host, github: !!rate, profile: !!panel?.profile, provider: !!reason }, !!rate?.limited);
+  const at = (k: FoldKey, row: ReactNode) => (folded.includes(k) ? null : row);
+  const inFold = (k: FoldKey, row: ReactNode) => (folded.includes(k) ? row : null);
+  const hostRow = health?.host ? <Row key="host" icon="Server" title="Host" meta={health.host} /> : null;
+  const githubRow = rate ? <Row key="github" icon="Github" vendor="github" title="GitHub" meta={rate.text} metaColor={rate.limited ? c.statusDanger : undefined} /> : null;
+  const profileRow = panel?.profile ? <ProfileRow key="profile" profile={panel.profile} onPress={p.onSettings} /> : null;
+  const providerRow = reason ? <Row key="provider" icon="Shuffle" title="Supervisor provider" meta={`${panel?.supervisor?.provider ?? ""} · ${reason}`} /> : null;
+  const names = { host: "Host", github: "GitHub", profile: "Profile", provider: "Supervisor provider" } as const;
   return (
     <Group>
       <Row first icon="Info" title={<Text selectable style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{p.h.line}</Text>} />
-      <HealthRows health={panel?.health} now={p.now} />
-      {panel?.profile ? <ProfileRow profile={panel.profile} onPress={p.onSettings} /> : null}
+      {at("host", hostRow)}
+      {at("github", githubRow)}
+      {at("profile", profileRow)}
       {p.h.state !== "unset" ? (
         <Row icon="Bot" title="Supervisor">
           <SupervisorModeSwitch mode={panelSupervisorMode(panel)} disabled={!!p.a.busy} onSelect={(m) => void p.a.act(`supervisor:${m}`, () => setMode({ repo: p.repo, mode: m }))} />
@@ -105,20 +117,13 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
       ) : null}
       {(panel?.supervisorDeadLetters ?? 0) > 0 ? <Row icon="TriangleAlert" title={`${panel?.supervisorDeadLetters} dead ${panel?.supervisorDeadLetters === 1 ? "letter" : "letters"}`} /> : null}
       {quiet ? <Row icon="Clock" title={quiet.until ? `Quiet until ${new Date(quiet.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Quiet"} meta={`supervisor ${quiet.reason}`} /> : null}
-      {reason ? <Row icon="Shuffle" title="Supervisor provider" meta={`${panel?.supervisor?.provider ?? ""} · ${reason}`} /> : null}
+      {at("provider", providerRow)}
+      {folded.length ? (
+        <Row expanded={open} onPress={() => setOpen((v) => !v)} label={`Details, ${folded.map((k) => names[k]).join(", ")}`} icon="ChevronDown" title="Details" />
+      ) : null}
+      {open ? <>{inFold("host", hostRow)}{inFold("github", githubRow)}{inFold("profile", profileRow)}{inFold("provider", providerRow)}</> : null}
       {p.actions}
     </Group>
-  );
-}
-
-function HealthRows({ health, now }: { health: Health | undefined; now: number }) {
-  const { c } = useUi();
-  const rate = rateLimitText(health, now);
-  return (
-    <>
-      {health?.host ? <Row icon="Server" title="Host" meta={health.host} /> : null}
-      {rate ? <Row icon="Github" vendor="github" title="GitHub" meta={rate.text} metaColor={rate.limited ? c.statusDanger : undefined} /> : null}
-    </>
   );
 }
 
