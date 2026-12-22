@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { FEATURES } from "../scripts/feature-map/map.mjs";
 import { renderMap } from "../scripts/feature-map/render.mjs";
-import { scanClient } from "../scripts/feature-map/scan.mjs";
+import { matchOf, scanClient } from "../scripts/feature-map/scan.mjs";
 
 const root = join(import.meta.dirname, "..");
 const key = (file, component, kind, match) => `${file} ${component} ${kind}: ${match}`;
@@ -31,6 +31,11 @@ test("every client view and control is in the feature map", () => {
 test("every feature map entry matches a client site", () => {
   const stale = [...mapped].filter(([k, n]) => (found.get(k) ?? 0) < n).map(([k, n]) => `${k} (${n} in the map, ${found.get(k) ?? 0} in the client)`);
   assert.deepEqual(stale, [], `feature map entries without a client site:\n  ${stale.join("\n  ")}\nRemove or update them in scripts/feature-map/map.mjs, then run \`node scripts/feature-map/render.mjs\`.`);
+});
+
+test("a prop inside another prop's value does not name the tag (a Sheet footer's button)", () => {
+  assert.equal(matchOf(' title="Save" footer={<Btn label="Cancel" a11y="Cancel" />} open'), "Save");
+  assert.equal(matchOf(' footer={<Btn label="Cancel" />} title={`Save ${n}`}'), "Save ");
 });
 
 test("feature names are unique", () => {
