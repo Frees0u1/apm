@@ -1,5 +1,6 @@
 import YAML from "yaml";
 import type { Format, FormatSection } from "../shared/contracts.ts";
+import { ignore } from "../shared/ignore.mjs";
 import { gh } from "./gh.ts";
 
 // The kit's issue forms (workflow/templates/github/ISSUE_TEMPLATE), bundled with the board for repositories without
@@ -68,7 +69,8 @@ export function parseForm(text: string, file: string): Format | null {
   let doc: Raw | null;
   try {
     doc = obj(YAML.parse(text));
-  } catch {
+  } catch (e) {
+    ignore("text that is not YAML is not a format", e);
     return null;
   }
   if (!doc || !Array.isArray(doc.body)) return null;
