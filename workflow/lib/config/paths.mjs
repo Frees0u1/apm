@@ -7,15 +7,11 @@
 //     backup/               copies written by apm-flow migrate
 // The key is owner/repo from origin, so every clone and worktree of a repository shares one set. APM_CONFIG_HOME
 // replaces the whole base (tests point it at a temporary directory).
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { configHome, stateDirOf } from "../../../server/apm-paths.mjs";
 
-export function configHome(env = process.env) {
-  if (env.APM_CONFIG_HOME) return path.resolve(env.APM_CONFIG_HOME);
-  const xdg = env.XDG_CONFIG_HOME || path.join(env.HOME || os.homedir(), ".config");
-  return path.join(xdg, "apm");
-}
+export { configHome, stateDirOf };
 
 // owner/repo -> its directory; a repository without a remote is local/<name>, as repoSlug gives it.
 export function repoConfigDir(slug, env = process.env) {
@@ -23,12 +19,6 @@ export function repoConfigDir(slug, env = process.env) {
   const name = rest.join("/");
   if (!owner || !name || [owner, name].some((p) => p === "." || p === ".." || /[\\]/.test(p) || p.includes("/"))) throw new Error(`not a repository slug: ${JSON.stringify(slug)}`);
   return path.join(configHome(env), "repos", owner, name);
-}
-
-// The state directory (operational data, the event log), as workflow/lib/state.mjs computes it.
-export function stateDirOf(slug, env = process.env) {
-  const base = env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local", "state");
-  return path.join(base, "apm", String(slug).replace("/", "-"));
 }
 
 export const PROFILE_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
