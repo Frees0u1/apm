@@ -495,6 +495,66 @@ test("supervisor: its requests are read by the provider it runs on after a fallb
   assert.deepEqual(answers, [["q1", "allow"]]);
 });
 
+test("supervisor: an autopilot brief to an agent with no rights carries no approval duties and names the fix (#1514 AC-1)", () => {
+  const base = { repo: "acme/widgets", mode: "autopilot" };
+  const rightless = supervisorBrief({ ...base, authorized: false });
+  assert.doesNotMatch(rightless, /qualified PR approvals/);
+  assert.match(rightless, /no autopilot rights/);
+  assert.match(rightless, /Create new supervisor/);
+  assert.match(rightless, /--authorize/);
+  assert.match(supervisorBrief({ ...base }), /qualified PR approvals/, "the authorized agent keeps the duties");
+});
+
+test("supervisor: gated commands are approved for the bound agent in plain form and refused with their cause otherwise (#1514 AC-2, AC-3)", async (t) => {
+  const { dir, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  bindAuthorizedAgent(dir, "bound", { now: T0 });
+  let n = 0;
+  const run = async (agentId, command) => {
+    const out = [];
+    const backend = { respondToPermission: async (h, id, response) => out.push(response) };
+    const request = { id: `q${n++}`, name: "Bash", kind: "tool", input: { command } };
+    await brokerSupervisor(engine, { handle: { agentId }, view: { labels: { "apm.role": "supervisor" }, requests: [request] } }, backend);
+    const ev = engine.state.events.read({ kind: "permission" }).filter((e) => e.request === request.id);
+    return { response: out[0], rule: ev[0]?.rule };
+  };
+  const approve = "apm-flow supervisor approve 12 --head abc123 --reason ok";
+  const answer = "apm-flow supervisor answer r1 q1 allow --reason x";
+  for (const command of [approve, answer]) {
+    const ok = await run("bound", command);
+    assert.equal(ok.response.behavior, "allow", command);
+    assert.equal(ok.rule, "autopilot-authorized");
+    const other = await run("other", command);
+    assert.equal(other.response.behavior, "deny", command);
+    assert.equal(other.rule, "autopilot-unauthorized");
+    assert.match(other.response.message, /agent other/);
+    assert.match(other.response.message, /authorized agent is bound/);
+    assert.match(other.response.message, /--authorize/);
+  }
+  for (const command of [`cd x && ${approve}`, `${approve} | tail`, `${answer} && echo`]) {
+    const chained = await run("bound", command);
+    assert.equal(chained.response.behavior, "deny", command);
+    assert.equal(chained.rule, "autopilot-shell-meta");
+    assert.match(chained.response.message, /own shell call/);
+    assert.equal((await run("other", command)).rule, "autopilot-unauthorized");
+  }
+  // The other forms the manifest reads as the same command get the same refusals (review 1).
+  for (const command of ["node bin/apm-flow.mjs supervisor approve 12 --head abc123", "npx apm-flow supervisor answer r1 q1 allow --reason x"]) {
+    assert.equal((await run("other", command)).rule, "autopilot-unauthorized", command);
+    const form = await run("bound", command);
+    assert.equal(form.rule, "autopilot-form", command);
+    assert.match(form.response.message, /Start the line with `apm-flow`/);
+  }
+  // A reason with a metacharacter is refused for the bound agent, and the message says the reason counts (review 2).
+  const reason = await run("bound", `${answer} --reason "read-only (gh pr view)"`);
+  assert.equal(reason.rule, "autopilot-shell-meta");
+  assert.match(reason.response.message, /--reason text too/);
+  // A quoted mention is no gated command: it keeps the usual decision, not an autopilot refusal (review 3).
+  for (const command of [`git log --grep="apm-flow supervisor approve"`, `apm-flow decide recommend d1 A --why "ready (apm-flow supervisor approve 12 --head abc)"`]) {
+    for (const agent of ["bound", "other"]) assert.doesNotMatch((await run(agent, command)).rule ?? "", /^autopilot-/, `${agent}: ${command}`);
+  }
+});
+
 test("quotaRejection: parses resetsAtMs and ISO resets-at timestamp from 429 errors", async () => {
   const { quotaRejection } = await import("../workflow/lib/engine/recovery.mjs");
   const now = Date.parse("2026-12-14T10:50:00Z");
