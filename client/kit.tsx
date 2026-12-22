@@ -374,13 +374,18 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
   const webProps = web ? ({ onKeyDown } as object) : {};
   // On compact the row scrolls sideways when the tabs are wider than the screen; the chosen tab is centered in view.
   const scroller = useRef<{ scrollTo(o: { x: number; animated: boolean }): void } | null>(null);
-  const viewW = useRef(0);
+  const [viewW, setViewW] = useState(0);
+  const centered = useRef("");
   const sx = span?.x;
   const sw = span?.w;
+  // Only a new choice or a new view width scrolls: a tab that grows (a count appears) must not pull the row back from where the user swiped.
   useEffect(() => {
-    if (!compact || sx === undefined || sw === undefined || viewW.current === 0) return;
-    scroller.current?.scrollTo({ x: Math.max(0, sx + sw / 2 - viewW.current / 2), animated: !reduced("translate", reduceMotion) });
-  }, [sx, sw, compact, reduceMotion]);
+    if (!compact) { centered.current = ""; return; }
+    const key = `${p.value}|${viewW}`;
+    if (sx === undefined || sw === undefined || viewW === 0 || centered.current === key) return;
+    centered.current = key;
+    scroller.current?.scrollTo({ x: Math.max(0, sx + sw / 2 - viewW / 2), animated: !reduced("translate", reduceMotion) });
+  }, [p.value, sx, sw, viewW, compact, reduceMotion]);
   const row = (
     <View accessibilityRole="tablist" accessibilityLabel={p.a11y} {...webProps} style={{ flexDirection: "row", alignItems: "stretch" }}>
       {p.options.map((o, i) => {
@@ -405,7 +410,8 @@ export function Tabs<T extends string>(p: { options: { value: T; label: string; 
   );
   if (!compact) return row;
   return (
-    <ScrollView ref={scroller as never} horizontal showsHorizontalScrollIndicator={false} onLayout={(e) => { viewW.current = e.nativeEvent.layout.width; }}>
+    // The 2 px padding leaves room for the focus ring (the scroll view clips it); the -2 px margin keeps the toolbar's size.
+    <ScrollView ref={scroller as never} horizontal showsHorizontalScrollIndicator={false} style={{ margin: -optical }} contentContainerStyle={{ padding: optical }} onLayout={(e) => setViewW(e.nativeEvent.layout.width)}>
       {row}
     </ScrollView>
   );
