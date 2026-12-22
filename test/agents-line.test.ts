@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, laneTops, markBlock, markTop, mergeRuns, pileTop, PILE_BACK, wrapsOnShip, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type OwnMarks, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { contrast, parse } from "../client/tint.ts";
 import { shipBrief } from "../client/task-brief.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
-import { visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
+import { AGENT_COLORS, visibleAgents, type AgentStatus, type CardAgent } from "../shared/agents.ts";
 
 const agent = (id: string, status: AgentStatus = "running"): CardAgent =>
   ({ id, name: id, role: "implementer", provider: "claude", model: null, status, since: null, open: "self" });
@@ -592,8 +594,67 @@ test("the marks and labels of one lane never overlap and stay inside the lane, p
 test("the ship belt crates are clearly smaller than before and Merge has its own purple", () => {
   assert.ok(shipCrateSize(true).w <= 56 && shipCrateSize(true).h <= 30);
   assert.ok(shipCrateSize(false).w <= 66 && shipCrateSize(false).h <= 34);
-  const others = [FACTORY.ok, FACTORY.warn, FACTORY.danger, FACTORY.hazard];
-  assert.ok(!others.includes(FACTORY.merge));
+});
+
+// The hue of a color in degrees, and the shortest distance between two hues on the wheel.
+function hueOf(hex: string): number {
+  const [r, g, b] = parse(hex)!.map((x) => x / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  const h = d === 0 ? 0 : max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+const hueGap = (a: string, b: string) => { const d = Math.abs(hueOf(a) - hueOf(b)); return Math.min(d, 360 - d); };
+const ratio = (a: string, b: string) => contrast(parse(a)!, parse(b)!);
+
+// The surfaces the Agents tab draws on: the floor and its alternate band, the panel, the plate and the belt.
+const SURFACES = ["floor", "floorAlt", "panel", "plate", "belt"] as const;
+
+test("the factory text reads at 4.5:1 on every surface it is drawn on", () => {
+  for (const s of SURFACES) for (const t of ["text", "muted"] as const) {
+    assert.ok(ratio(FACTORY[t], FACTORY[s]) >= 4.5, `${t} on ${s}: ${ratio(FACTORY[t], FACTORY[s]).toFixed(2)}`);
+  }
+  for (const s of ["crate", "sticker"] as const) {
+    assert.ok(ratio(FACTORY.crateInk, FACTORY[s]) >= 4.5, `crateInk on ${s}: ${ratio(FACTORY.crateInk, FACTORY[s]).toFixed(2)}`);
+  }
+  // The merged crate's label, and the "You" tag and kit accent text on the hazard fill.
+  assert.ok(ratio(FACTORY.crateInk, FACTORY.merge) >= 4.5, "crateInk on merge");
+  assert.ok(ratio(FACTORY.floor, FACTORY.hazard) >= 4.5, "floor on hazard");
+});
+
+test("the robot icon reads at 3:1 on every robot fill", () => {
+  for (const [provider, roles] of Object.entries(AGENT_COLORS)) for (const [role, fill] of Object.entries(roles)) {
+    assert.ok(ratio(FACTORY.robotInk, fill) >= 3, `robotInk on ${provider} ${role}: ${ratio(FACTORY.robotInk, fill).toFixed(2)}`);
+  }
+});
+
+test("the factory stamps, marks and the merge tone read at 3:1 on every surface", () => {
+  for (const s of SURFACES) for (const t of ["hazard", "ok", "warn", "danger", "merge"] as const) {
+    assert.ok(ratio(FACTORY[t], FACTORY[s]) >= 3, `${t} on ${s}: ${ratio(FACTORY[t], FACTORY[s]).toFixed(2)}`);
+  }
+});
+
+test("the crate edges read against their fills and the crate reads on the belt", () => {
+  assert.ok(ratio(FACTORY.mergeEdge, FACTORY.merge) >= 2, "merge outline on the merge crate");
+  assert.ok(ratio(FACTORY.mergeEdge, FACTORY.crate) >= 2, "merge ribbon on a crate");
+  assert.ok(ratio(FACTORY.crateEdge, FACTORY.crate) >= 2, "crate edge on a crate");
+  assert.ok(ratio(FACTORY.crate, FACTORY.belt) >= 3 && ratio(FACTORY.merge, FACTORY.belt) >= 3, "crates on the belt");
+});
+
+test("Merge is a purple at least 40 degrees of hue from warn, hazard and danger, and not the ok green", () => {
+  for (const f of [FACTORY.merge, FACTORY.mergeEdge]) {
+    const h = hueOf(f);
+    assert.ok(h >= 255 && h <= 285, `merge hue ${h.toFixed(0)}`);
+    for (const o of [FACTORY.warn, FACTORY.hazard, FACTORY.danger, FACTORY.ok]) assert.ok(hueGap(f, o) >= 40, `${f} vs ${o}: ${hueGap(f, o).toFixed(0)}`);
+  }
+});
+
+test("the robot outline and ink come from FACTORY", () => {
+  assert.match(FACTORY.robotEdge, /^rgba\(/);
+  assert.ok(parse(FACTORY.robotInk));
+  for (const file of ["../client/AgentsLine.tsx", "../client/ShipBelt.tsx"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.deepEqual(source.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g), null, `${file} draws a color that is not in FACTORY`);
+  }
 });
 
 test("rework draws a loop from merge to implement only with a recorded hand-back", () => {
