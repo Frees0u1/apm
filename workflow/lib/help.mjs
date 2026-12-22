@@ -123,12 +123,16 @@ Setup
   skills install|update|uninstall|list --provider <name> [--scope user|project] [--force]
   labels sync [--prune] [--dry-run]         make GitHub labels match the config
   labels check [--json]                     labels and every issue against the rules
-  request check [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--json]
-                                            validate an intake draft against the repository config; exits 1 on errors
-  request file [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--request-id <id>] [--since <ISO>] [--json]
-                                            maintainer only: validate, create the intake issue once (a retry with the
-                                            same --request-id finds it by its marker), read it back; exits 1 on any
-                                            error or difference and prints the recovery actions
+  request check [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--upstream [--no-env]] [--json]
+                                            validate an intake draft against the repository config (--upstream: the
+                                            config of apm-flow's own repository); exits 1 on errors. Only Triage or
+                                            Backlog, priority and area labels pass
+  request file [--file <path|->] [--title <t>] [--body <b>] [--type <t>] [--state <s>] [--label <l>]... [--request-id <id>] [--since <ISO>] [--upstream [--no-env]] [--json]
+                                            validate, create the intake issue once (a retry with the same
+                                            --request-id finds it by its marker), read it back; exits 1 on any
+                                            error or difference and prints the recovery actions. --upstream files on
+                                            apm-flow's own repository (APM_FEEDBACK_REPO for forks) with the version
+                                            facts (not with --no-env); a readback difference is a note, exit 0
   request verify <n> [--file <path|->] [--type <t>] [--state <s>] [--priority <p>] [--parent <n>] [--milestone <m>] [--project <p>]... [--depends-on <n>]... [--json]
                                             read issue #<n> back from GitHub and report differences between requested
                                             and observed metadata; exits 1 on any difference
@@ -214,6 +218,9 @@ Work
                                             is stuck and why, what the maintainer needs to do (the board's APM panel)
   supervisor ack <id...> [--reason <text>]  record that a briefed event is handled; the engine never briefs an acked
                                             event again (an unknown or acked id is no error)
+  supervisor defect <issue> --title <text>  record a process-defect issue the supervisor filed (the summary counts an issue once)
+  supervisor summary [--json] [--since <iso>]
+                                            the supervisor's work since then (default 1d): swaps, permissions, code, defects
   supervisor dead-letters [--json]          the supervisor events nobody acked within the delivery window, newest first
   supervisor watch [--json]            what the engine sees now: stalls, slow turns, quota waits, idle work,
                                             unanswered decisions, red CI with no turn, no-report rates, merges
@@ -334,6 +341,8 @@ Work
   audit [--dry-run] [--fix]                tick tracker checklists, report label problems, sync Status (writes need --fix)
   report [--force] [--dry-run]              notify when what needs the maintainer changed, or the engine stalled
   notify log [--json]                       the notification log, newest first: time, channel, event, repository, issue or PR, text
+  notify emit <event> [--vars <json>] [--ref issue:<n>|pr:<n>] [--key <k>] [--json]
+                                            record one catalog notification, print its channel; the caller delivers a push
   report parse [--pr <n>|--issue <n>] [--role <role>] [--since <iso>] [--run <id>] [--json]
                                             validate an apm-report block (stdin, or the latest trusted apm:report
                                             comment) and print its routing line (a missing v or next is filled in;
@@ -374,9 +383,6 @@ Work
                                             share of handovers no verifier ran on
 
 Maintenance
-  feedback <bug|feature|feedback> --title <title> [--body-file <path|->] [--no-env] [--dry-run] [--] [<text>...]
-                                            file a public issue on apm-flow's own repository (not this one),
-                                            in Triage, with versions unless --no-env; --dry-run only prints it
   lint                                      lint the kit's own skills and agents
   version`;
 
