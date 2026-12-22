@@ -134,8 +134,8 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
         </View>
         {body}
         {sources[0] ? <MergeQueuePanel repo={sources[0].repo} /> : null}
-        {sources[0] ? <SupervisorDay repo={sources[0].repo} /> : null}
         {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
+        {sources[0] ? <SupervisorDay repo={sources[0].repo} /> : null}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed} onClose={() => setSel(null)} /> : null}
     </AgentsProvider>
