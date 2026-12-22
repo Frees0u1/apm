@@ -455,3 +455,54 @@ test("stats server: a failed fresh read keeps the saved file, and the next reque
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(mem.saves, [KEY]);
 });
+
+test("stats server: an unreported background failure is dropped when a later read succeeds (review finding 1)", async () => {
+  const mem = memorySaved(new Map([[KEY, savedFile()]]));
+  let fail = true;
+  const { stats, api, calls, tick } = fake({ saved: mem.saved, run: async (cwd, window) => {
+    calls.run.push(`${cwd} ${window}`);
+    if (fail) throw new Error("boom");
+    return JSON.stringify({ since: null, runs: [run({ issue: 1 })] });
+  } });
+  await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  await new Promise((r) => setImmediate(r));
+  // The user refreshes before any poll reports the failure; that read works.
+  fail = false;
+  const r = await stats.agentStats(api, { repo: "acme/widgets", window: "7d", refresh: true });
+  assert.equal(r.status === "ok" && r.stale, undefined);
+  tick(STATS_TTL + 1);
+  const next = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(next.status === "ok" && next.stale, true, "the saved figures, not the old error");
+});
+
+test("stats server: a poll that joins a refresh's read does not keep the refresh's failure (review finding 2)", async () => {
+  const mem = memorySaved(new Map([[KEY, savedFile()]]));
+  let release!: () => void;
+  const gate = new Promise<void>((res) => { release = res; });
+  const { stats, api, calls } = fake({ saved: mem.saved, run: async (cwd, window) => {
+    calls.run.push(`${cwd} ${window}`);
+    await gate;
+    throw new Error("boom");
+  } });
+  const refresh = stats.agentStats(api, { repo: "acme/widgets", window: "7d", refresh: true });
+  await new Promise((r) => setImmediate(r));
+  const poll = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(poll.status === "ok" && poll.stale, true);
+  release();
+  assert.deepEqual(await refresh, { status: "error", message: "boom" });
+  await new Promise((r) => setImmediate(r));
+  // The Retry is a plain request: it starts a read, and is not answered with the refresh's error.
+  const retry = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(retry.status === "ok" && retry.stale, true);
+  assert.equal(calls.run.length, 2);
+});
+
+test("stats server: a PR's view never gets the saved read (review finding 3)", async () => {
+  const file = { ...savedFile(), window: "all" };
+  const mem = memorySaved(new Map([["/work/acme\u0000all", file]]));
+  const { stats, api, calls } = fake({ saved: mem.saved });
+  const r = await stats.agentStats(api, { repo: "acme/widgets", window: "7d", pr: 8 });
+  assert.equal(r.status === "ok" && r.stale, undefined);
+  assert.equal(calls.run.length, 1);
+  assert.equal(r.status === "ok" && r.totals.runs, 2, "the fresh runs of PR 8 and its issue 1, not the saved one");
+});

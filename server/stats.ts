@@ -131,9 +131,12 @@ export function createStats(deps: StatsDeps) {
   // A refresh always waits for a fresh read. Any other request that finds no fresh read in memory gets the saved read
   // at once (stale), while the fresh read runs in the background and replaces it, so a server that has just started
   // answers before the CLI finishes. With no usable saved read, the request waits for the fresh read.
-  async function readStats(checkout: string, window: StatsWindow, refresh: boolean): Promise<{ read: Read; stale: boolean }> {
+  // allowStale is false for a PR's view: it shows counts with no time and no polling, so it waits for fresh figures.
+  async function readStats(checkout: string, window: StatsWindow, refresh: boolean, allowStale: boolean): Promise<{ read: Read; stale: boolean }> {
     const key = `${checkout}\0${window}`;
     const load = async (): Promise<Read> => {
+      // A new read replaces an earlier failure that nobody has been told about yet.
+      backgroundFailed.delete(key);
       const out = JSON.parse(await deps.run(checkout, window)) as { since?: string | null; runs?: StatsRun[]; permissions?: unknown; delivery?: unknown };
       if (!Array.isArray(out.runs)) throw new Error("apm-flow stats printed no runs");
       // A shape the schema would refuse (or none, from an older CLI) is left out rather than failing the whole view.
@@ -150,14 +153,17 @@ export function createStats(deps: StatsDeps) {
       // A background read that failed is reported once, to the next request (the client then stops asking and shows the
       // error over its figures). Without this, a read that always fails would restart on every poll of the client.
       const failure = backgroundFailed.get(key);
-      if (failure) {
+      if (failure && allowStale) {
         backgroundFailed.delete(key);
         throw failure;
       }
-      const old = await savedRead(key, checkout, window);
+      const old = allowStale ? await savedRead(key, checkout, window) : null;
       if (old) {
-        // The cache drops a failed read, so the request after the reported error tries again.
-        reads(key, false, load).catch((e) => backgroundFailed.set(key, e as Error));
+        // Only the call that starts the read keeps its failure: a poll that joins a read that a refresh started must not
+        // report the refresh's error a second time. The cache drops a failed read, so the request after the error tries again.
+        const mine = reads.state(key) === "idle";
+        const started = reads(key, false, load);
+        if (mine) started.catch((e) => backgroundFailed.set(key, e as Error));
         return { read: old, stale: true };
       }
     }
@@ -202,7 +208,7 @@ export function createStats(deps: StatsDeps) {
       let read: Read;
       let stale: boolean;
       try {
-        ({ read, stale } = await readStats(found.path, window, refresh));
+        ({ read, stale } = await readStats(found.path, window, refresh, !input.pr));
       } catch (e) {
         return { status: "error", message: (e as Error).message };
       }
