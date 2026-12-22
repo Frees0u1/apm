@@ -3,7 +3,7 @@
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
-export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy", "brief-crate", "brief-robot", "brief-replay"] as const;
+export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy", "brief-crate", "brief-robot", "brief-replay", "replay-log"] as const;
 export type AgentsState = (typeof AGENT_STATES)[number];
 
 // A fixed day, so every screenshot reads the same times.
