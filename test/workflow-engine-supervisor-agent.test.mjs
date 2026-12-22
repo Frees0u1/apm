@@ -538,6 +538,9 @@ test("supervisor: gated commands are approved for the bound agent in plain form 
     assert.match(chained.response.message, /own shell call/);
     assert.equal((await run("other", command)).rule, "autopilot-unauthorized");
   }
+  // A quoted mention is no gated command: it keeps the usual decision, not an autopilot refusal.
+  const mention = await run("bound", `git log --grep="apm-flow supervisor approve"`);
+  assert.doesNotMatch(mention.rule ?? "", /^autopilot-/);
 });
 
 test("quotaRejection: parses resetsAtMs and ISO resets-at timestamp from 429 errors", async () => {

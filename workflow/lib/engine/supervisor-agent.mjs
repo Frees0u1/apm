@@ -294,7 +294,8 @@ export async function brokerSupervisor(engine, found, backend) {
     return !hasShellMeta(cmd) && /^apm-flow(?:\.mjs)?\s+supervisor\s+(?:approve|allow|answer)\b/.test(cmd);
   };
   // A line that names a gated command anywhere (also after `cd x &&` or in a pipe): in autopilot it is refused with its own cause.
-  const namesGated = (req) => /\bapm-flow(?:\.mjs)?\s+supervisor\s+(?:approve|allow|answer)\b/.test(cmdOf(req));
+  // Only where a command can start (line start, or after `&&`, `;`, `|`, `(`, a backtick or a line break), so a quoted mention in a grep keeps its usual decision.
+  const namesGated = (req) => /(?:^|[;&|(`\n])\s*apm-flow(?:\.mjs)?\s+supervisor\s+(?:approve|allow|answer)\b/.test(cmdOf(req));
   const autopilotDeny = (q) => {
     if (supMode !== "autopilot" || !namesGated(q)) return null;
     const bound = readMode(engine.dir)?.authorizedAgentId ?? null;
