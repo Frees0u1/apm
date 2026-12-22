@@ -14,8 +14,11 @@ export const DEFAULT_SCRATCH_ROOT = ".apm/tmp/eva";
 
 const newCov = () => ({ files: 0, records: 0, bytes: 0, missing: 0, invalid: 0, truncated: 0, afterCutoff: 0, nulled: 0 });
 
-// collectors: [{ id, version, run(ctx) }]. ctx: { signal, read(file), readFrom(file, from, expectHead), take(), scratch(rel, data), coverage }.
+// collectors: [{ id, version, dependsOn?, run(ctx) }]. ctx: { signal, read(file), readFrom(file, from, expectHead), take(), scratch(rel, data), coverage, results }.
+// `dependsOn` lists the ids of earlier collectors. The collector starts after they finish, and `ctx.results[id]` holds each result.
+// A dependency that does not end `ok` leaves the collector `notStarted` with the reason `dependency:<id>`.
 // Returns { complete, reason?, collectors: [{ id, version, status, reason?, coverage }], files }.
+// With `write: false` the harness writes no report file: it returns `report` (complete run) or `incomplete`, and the caller commits them.
 export async function runCollectors({
   snapshot,
   collectors,
@@ -26,6 +29,7 @@ export async function runCollectors({
   signal = null,
   runId = crypto.randomBytes(6).toString("hex"),
   now = Date.now,
+  write = true,
   io: ioOverride = {},
 } = {}) {
   // The file operations of the report write; tests replace them to fail a write or to check the order.
@@ -33,6 +37,11 @@ export async function runCollectors({
   if (!snapshot || typeof snapshot.revision !== "string") throw new Error("a snapshot is required");
   const ids = collectors.map((c) => c.id);
   if (new Set(ids).size !== ids.length) throw new Error("collector ids must be unique");
+  collectors.forEach((c, i) => {
+    for (const d of c.dependsOn ?? []) {
+      if (!ids.slice(0, i).includes(d)) throw new Error(`collector ${c.id} depends on ${d}, which must be listed before it`);
+    }
+  });
   const b = budget ?? createBudget(resolveLimits(limits), now);
   const lim = b.limits;
   const store = path.resolve(storeDir);
@@ -47,6 +56,7 @@ export async function runCollectors({
   const rows = collectors.map((c) => ({ id: c.id, version: c.version ?? 1, status: "notStarted", reason: "notStarted", coverage: newCov(), result: null }));
   const controllers = new Set(); // only the workers this run made
   const running = new Set();
+  const settled = new Map(); // collector id -> promise that resolves once its row is final
   const abortAll = (reason, except = null) => {
     for (const w of controllers) if (w !== except && !w.signal.aborted) w.abort(reason);
   };
@@ -75,9 +85,11 @@ export async function runCollectors({
       // The worker that spent the limit finishes with what it has (coverage marks it partial); the others stop.
       if (spent && spent !== "maxElapsedMs") abortAll(`budget:${spent}`, ctl);
     };
+    const results = Object.fromEntries((c.dependsOn ?? []).map((d) => [d, rows.find((r) => r.id === d).result]));
     const ctx = {
       signal: ctl.signal,
       coverage: cov,
+      results,
       read(file) {
         alive();
         const text = b.read(file, cov);
@@ -131,6 +143,7 @@ export async function runCollectors({
       }
     });
     running.add(p);
+    settled.set(c.id, p);
   }
 
   try {
@@ -140,6 +153,16 @@ export async function runCollectors({
           for (let j = i; j < collectors.length; j++) rows[j].reason = "cancelled";
           i = collectors.length;
           break;
+        }
+        const deps = collectors[i].dependsOn ?? [];
+        if (deps.length > 0) {
+          await Promise.all(deps.map((d) => settled.get(d)));
+          if (signal?.aborted) continue; // the abort check above marks the rest cancelled
+          const bad = deps.find((d) => rows.find((r) => r.id === d).status !== "ok");
+          if (bad) {
+            rows[i].reason = `dependency:${bad}`;
+            break;
+          }
         }
         const slot = deadlineHit ? { ok: false, reason: "maxElapsedMs" } : b.admit();
         if (slot.ok) {
@@ -165,8 +188,9 @@ export async function runCollectors({
   let complete = rows.every((r) => r.status === "ok");
   let reason = null;
   let text = null;
+  let report = null;
   if (complete) {
-    const report = {
+    report = {
       v: REPORT_VERSION,
       kind: "eva.report",
       snapshot: snapshot.revision,
@@ -174,24 +198,28 @@ export async function runCollectors({
       collectors: rows.map((r) => ({ id: r.id, version: r.version, result: r.result })),
     };
     text = `${JSON.stringify(report, null, 2)}\n`;
-    if (!b.outputFits(Buffer.byteLength(text))) {
+    if (write && !b.outputFits(Buffer.byteLength(text))) {
       complete = false;
       reason = "budget:maxOutputBytes";
     }
   }
+  const incomplete = complete
+    ? null
+    : { v: REPORT_VERSION, kind: "eva.incomplete", snapshot: snapshot.revision, coverage: { complete: false, ...(reason ? { reason } : {}), collectors: outRows } };
   const files = [];
   try {
-    if (complete) {
-      atomicWrite(store, "report.json", text, io);
-      files.push("report.json");
-      fs.rmSync(guardWrite(store, path.join(store, "incomplete.json")), { force: true });
-    } else {
-      const inc = { v: REPORT_VERSION, kind: "eva.incomplete", snapshot: snapshot.revision, coverage: { complete: false, ...(reason ? { reason } : {}), collectors: outRows } };
-      atomicWrite(store, "incomplete.json", `${JSON.stringify(inc, null, 2)}\n`, io);
-      files.push("incomplete.json");
+    if (write) {
+      if (complete) {
+        atomicWrite(store, "report.json", text, io);
+        files.push("report.json");
+        fs.rmSync(guardWrite(store, path.join(store, "incomplete.json")), { force: true });
+      } else {
+        atomicWrite(store, "incomplete.json", `${JSON.stringify(incomplete, null, 2)}\n`, io);
+        files.push("incomplete.json");
+      }
     }
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
-  return { complete, ...(reason ? { reason } : {}), collectors: outRows, files };
+  return { complete, ...(reason ? { reason } : {}), collectors: outRows, files, ...(!write ? { report, incomplete } : {}) };
 }

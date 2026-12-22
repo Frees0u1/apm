@@ -253,3 +253,27 @@ test("the collector reads the evidence under the shared budget and leaves a trun
   const few = await runCollectors({ ...opts, limits: { maxRecords: 1 }, collectors: [qualityCollector({ snapshot: base(), evidenceFile: file })] });
   assert.equal(few.collectors[0].status, "partial");
 });
+
+test("exposes additive per-issue outcomes, merge PRs and regression status", () => {
+  const m1 = at(UNTIL, -10);
+  const q = measureQuality({
+    snapshot: base(),
+    evidence: evidence(ev("eva.regression", 11, at(m1, 3), { coveredUntil: UNTIL })),
+  });
+  assert.equal(q.issues.length, 6);
+  const byIssue = new Map(q.issues.map((x) => [x.issue, x]));
+  assert.deepEqual(byIssue.get(1), {
+    issue: 1,
+    outcome: "firstPass",
+    prs: [11],
+    regression: "confirmed",
+    merges: [{ pr: 11, at: m1, status: "confirmed", revertOnly: false }],
+  });
+  assert.equal(byIssue.get(2).outcome, "rework");
+  assert.deepEqual(byIssue.get(2).prs, [22]);
+  assert.equal(byIssue.get(2).regression, "clean");
+  assert.equal(byIssue.get(3).outcome, "blocked");
+  assert.deepEqual(byIssue.get(3).prs, []);
+  assert.equal(byIssue.get(3).regression, null);
+  assert.equal(byIssue.get(5).regression, "immature");
+});

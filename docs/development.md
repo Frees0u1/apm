@@ -89,7 +89,7 @@ The `coverage` object counts `missing`, `invalid`, `truncated` and `afterCutoff`
 
 `scripts/eva/run.mjs` exports `runCollectors`. It runs in-process Eva collectors under one budget. The budget limits time (`maxElapsedMs`), concurrency (`maxConcurrency`), bytes, records and output size (`maxOutputBytes`). Pass the same budget to `readSnapshot` and to `runCollectors` to share it. The harness checks the budget before it starts each worker. It aborts only the workers it started. It writes only to `.apm/eva/` and to `.apm/tmp/eva/<run>/`. It removes the scratch directory at the end.
 
-A complete run replaces `.apm/eva/report.json` in one atomic rename. An incomplete run keeps the old `report.json` and writes `.apm/eva/incomplete.json` with `coverage.complete: false` and a reason for each collector. The run is offline and has no new command. [Run budget](../workflow/spec/report.md#run-budget) gives the details. `test/eva-run.test.mjs` tests the harness with fixtures in a temporary directory.
+A complete run replaces `.apm/eva/report.json` in one atomic rename. An incomplete run keeps the old `report.json` and writes `.apm/eva/incomplete.json` with `coverage.complete: false` and a reason for each collector. A collector can list `dependsOn` ids of earlier collectors. It starts after they end and reads their results in `ctx.results`. The run is offline and has no command of its own: [Offline report](#offline-report) uses it. [Run budget](../workflow/spec/report.md#run-budget) gives the details. `test/eva-run.test.mjs` tests the harness with fixtures in a temporary directory.
 
 ### Delivery sample
 
@@ -147,6 +147,64 @@ If the two SHAs differ, or the file is missing, the detector reports the functio
 `scripts/eva/ci-recovery.mjs` traces local CI failures through rework and recovery from an Eva snapshot. It exports `traceCiRecovery`, `ciRecoveryCollector`, `COLLECTOR_ID` and `CI_RECOVERY_VERSION`. It is a library and has no command. It makes no network call, imports no engine code and writes no file.
 
 Pass a snapshot from `readSnapshot` to `traceCiRecovery(snapshot)`, or run `ciRecoveryCollector({ snapshot })` under `runCollectors`. The tracer separates `initial-failure`, `rerun`, `repair`, `subsequent-success` and `unresolved` chains, marks unclear matches as `ambiguous` with a reason ID, and counts `revise`, `review-fix`, `reviewer` and `verifier` runs separately. [CI recovery](../workflow/spec/report.md#ci-recovery) gives the classes, matching rules and limits. `test/eva-ci-recovery.test.mjs` tests the module.
+
+### Failure ranking
+
+`scripts/eva/failures.mjs` ranks recurring delivery failures from one Eva snapshot. It exports `rankFailures`, `failuresCollector`, `COLLECTOR_ID` and `FAILURES_VERSION`. It is a library and has no command. It runs offline, imports no engine code and makes no network call.
+
+`rankFailures` reuses `measureQuality`, `measureIntervention`, `extractReviewOutcomes` and `traceCiRecovery` on the same snapshot. It ranks quality failures first, repeated human intervention second and delay third. It requires three distinct issues for a recurring candidate, marks unknown causes and overlapping waits, and compares available supervisor watch signals. [Failure ranking](../workflow/spec/report.md#failure-ranking) gives the candidate shape, ranking rules and budget limits. `test/eva-failures.test.mjs` tests the module.
+
+`scripts/eva/proposals.mjs` selects local repair proposals from ranked failures and repository samples. It exports `selectProposals`, `proposalsCollector`, `proposalKey`, `evidenceFingerprint`, `COLLECTOR_ID`, `PROPOSALS_VERSION`, `PROPOSALS_KIND`, `SLOT_LIMIT`, `TEMPLATES` and `EXCLUSION_REASONS`. It is a library and has no command. It runs offline, publishes nothing, imports no engine code and writes no file.
+
+`selectProposals` keys each candidate by repository, detector, class and target. It removes duplicates, open work and unchanged rejections. It simulates a two-slot `P3` budget with human work first. Each excluded candidate has a reason ID. [Repair proposals](../workflow/spec/report.md#repair-proposals) gives the key, fingerprint, qualification, template and budget rules. `test/eva-proposals.test.mjs` tests the module.
+
+### Offline report
+
+`npm run eva:report` runs the whole Phase 1 chain in one local command. It reads one snapshot of the engine state directory. It runs the five sample sources: ESLint suppressions, doc links, coverage gaps, review and verifier outcomes, and CI recovery. It then measures quality and intervention, ranks failures and selects local repair proposals. The command is offline. It makes no network call and no GitHub call. It never writes the engine state directory. It publishes nothing. It does not change supervisor authority or dispatch.
+
+```sh
+npm run eva:report -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z --repo owner/name --lcov .apm/tmp/lcov.info
+```
+
+- `--since` and `--until` are required, as for `eva:snapshot`. The command never uses the current time. Each sample gets `--until` as its observation time, so the same window gives the same samples.
+- `--repo <owner/name>` names the repository in the samples. The default is `local/repo`.
+- `--root <dir>` is the git repository to scan. The default is the current directory. `--revision <ref>` is the commit to scan. The default is `HEAD`.
+- `--state-dir <dir>` names the engine state directory. The default is the state directory of the current repository. The command only reads it.
+- `--lcov <file>` is a coverage file that you made first. The command runs no test and no coverage tool. Without the file, coverage gaps are `unknown`.
+- `--evidence <file>` is a regression evidence file for quality and failure ranking.
+- `--open-work <file>` and `--decisions <file>` are local JSON arrays for repair proposals. Their shapes are in [Repair proposals](../workflow/spec/report.md#repair-proposals).
+- `--store-dir <dir>` is the output directory. The default is `.apm/eva/`. The sample history is in its `history/` directory.
+- `--max-bytes`, `--max-file-bytes`, `--max-records`, `--max-elapsed-ms`, `--max-concurrency` and `--max-output-bytes` set the shared budget.
+
+A complete run writes `.apm/eva/report.json`, then `.apm/eva/summary.md`. Both files give the same counts, because the summary is made from the JSON. An incomplete run writes `.apm/eva/incomplete.json` with the reason. It keeps the last complete pair. The command exits with code 1 in that case. A run is incomplete after a cancel (Ctrl-C), an exhausted budget, a failed write or a failed history commit.
+
+The merged deliveries are counted by origin: `human`, `generated`, `unknown` and `other`. The snapshot writes `unknown` today, and the summary shows it as `unknown`. Harvested samples are counted apart, for each source. The summary shows this layout:
+
+```text
+# Eva offline report
+
+- repository: owner/name
+- window: 2026-12-01T00:00:00.000Z to 2026-12-08T00:00:00.000Z
+- complete: true
+
+## Merged deliveries by origin
+
+| human | generated | unknown | other | total |
+|---|---|---|---|---|
+| 0 | 0 | 12 | 0 | 12 |
+
+## Harvested samples
+
+| Source | Samples | Retained in history |
+|---|---|---|
+| eslint-suppressions | 2 | 2 |
+| doc-links | 1 | 1 |
+| all | 3 | 3 |
+```
+
+The command keeps each sample in the history store. A rerun with the same window stores no sample twice. A run that stops during the history commit leaves the sources that it already committed. The next run gives the same `report.json` as a fresh run with an empty history.
+
+To clean up, delete `.apm/eva/` for everything, or delete `.apm/eva/history/` for the samples only. Git ignores both. The next run builds them again from the inputs that are available. [Offline report](../workflow/spec/report.md#offline-report) gives the file formats and the commit order. `test/eva-report.test.mjs` tests the command with fixtures in a temporary directory.
 
 ### Layout and CI
 

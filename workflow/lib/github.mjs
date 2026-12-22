@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { assertPublicText, privateContent } from "../../server/github-privacy.mjs";
 import { checkGhWrite } from "../../server/gh-write-privacy.mjs";
@@ -23,26 +24,38 @@ export function formatGhError(args, err) {
 }
 
 export function makeGh(root, { env } = {}) {
+  // The privacy check reads files from `root`, where gh runs.
+  const readFile = (name) => {
+    const file = path.resolve(root, name);
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw new Error("unsupported file");
+    return fs.readFileSync(file);
+  };
   const gh = (...args) => {
-    checkGhWrite(args, { readFile: (name) => {
-      const file = path.resolve(root, name);
-      const stat = fs.statSync(file);
-      if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw new Error("unsupported file");
-      return fs.readFileSync(file);
-    } });
+    checkGhWrite(args, { readFile });
     try {
       return execFileSync("gh", args, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) }).trim();
     } catch (err) {
       throw formatGhError(args, err);
     }
   };
-  // Runs gh with `input` on stdin (for `--input -`); the payload gets the same privacy check as a file.
+  // Runs gh with `input` as the `--input -` payload. The payload goes to gh as a private temporary file, not on
+  // stdin: the agent gh wrapper runs the privacy guard as a separate process that sees argv only, so it can check
+  // a file but not a stream. The same file gets the in-process check here.
   const ghInput = (args, input) => {
-    checkGhWrite(args, { input });
+    const dir = fs.mkdtempSync(path.resolve(os.tmpdir(), "apm-gh-input-"));
     try {
-      return execFileSync("gh", args, { cwd: root, encoding: "utf8", input, maxBuffer: 64 << 20, stdio: ["pipe", "pipe", "pipe"], ...(env ? { env } : {}) }).trim();
-    } catch (err) {
-      throw formatGhError(args, err);
+      const file = path.join(dir, "payload.json");
+      fs.writeFileSync(file, input, { mode: 0o600 });
+      const fileArgs = args.map((a, i) => (a === "-" && args[i - 1] === "--input") ? file : a === "--input=-" ? `--input=${file}` : a);
+      checkGhWrite(fileArgs, { readFile });
+      try {
+        return execFileSync("gh", fileArgs, { cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}) }).trim();
+      } catch (err) {
+        throw formatGhError(args, err);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   };
   const json = (...args) => JSON.parse(gh(...args) || "null");

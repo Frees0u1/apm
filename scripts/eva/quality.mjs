@@ -196,7 +196,7 @@ export function measureQuality({ snapshot, evidence = null, labels = null, matur
     });
     const given = isObject(labels?.[c.issue]) ? labels[c.issue] : {};
     const label = Object.fromEntries(DIMENSIONS.map((d) => [d, labelOf(labelCov, d, given[d] ?? mine.map((m) => m[d]).find((v) => v != null && v !== "unknown"))]));
-    entries.push({ outcome, merges, label });
+    entries.push({ issue: c.issue, outcome, merges, label });
   }
 
   // Each record is placed once. Only a regression record inside [merge.at, merge.at + maturityDays) of a mature cohort merge
@@ -229,6 +229,25 @@ export function measureQuality({ snapshot, evidence = null, labels = null, matur
   }
 
   const whole = tally(entries);
+  const issues = entries.map((e) => {
+    const statuses = e.merges.map((m) => m.status);
+    const regression = statuses.includes("confirmed")
+      ? "confirmed"
+      : statuses.length === 0
+        ? null
+        : statuses.includes("missing")
+          ? "missing"
+          : statuses.includes("immature")
+            ? "immature"
+            : "clean";
+    return {
+      issue: e.issue,
+      outcome: e.outcome,
+      prs: e.merges.map((m) => m.pr),
+      regression,
+      merges: e.merges.map((m) => ({ pr: m.pr, at: iso(m.at), status: m.status, revertOnly: m.revertOnly })),
+    };
+  });
   const groups = {};
   for (const d of DIMENSIONS) {
     const values = {};
@@ -248,6 +267,7 @@ export function measureQuality({ snapshot, evidence = null, labels = null, matur
     rates: whole.rates,
     denominators: whole.denominators,
     groups,
+    issues,
     coverage: {
       snapshot: snapshot.coverage ?? null,
       evidence: evidence ? { ...evidence.coverage, coveredUntil: coveredUntil == null ? null : iso(coveredUntil) } : null,

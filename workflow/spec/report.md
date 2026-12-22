@@ -144,7 +144,9 @@ The current window starts at `--since` (default `30d`) and ends at the current t
 
 [`scripts/eva/run.mjs`](../../scripts/eva/run.mjs) runs Eva collectors under one shared budget ([`scripts/eva/budget.mjs`](../../scripts/eva/budget.mjs)). The run is offline. It makes no network call and no GitHub call. It runs outside the engine tick. It imports no engine code. It publishes nothing. It does not change dispatch, provider quotas or supervisor authority.
 
-**Collector.** A collector is `{ id, version, run(ctx) }`. It runs in the same process. `ctx` gives `signal` (an AbortSignal that belongs to this worker), `read(file)`, `readFrom(file, from, expectHead)`, `take()`, `coverage` and `scratch(path, data)`. `readFrom` reads the bytes of a file from a byte offset and charges only those bytes. The `id` of each collector is unique in a run.
+**Collector.** A collector is `{ id, version, dependsOn?, run(ctx) }`. It runs in the same process. `ctx` gives `signal` (an AbortSignal that belongs to this worker), `read(file)`, `readFrom(file, from, expectHead)`, `take()`, `coverage`, `scratch(path, data)` and `results`. `readFrom` reads the bytes of a file from a byte offset and charges only those bytes. The `id` of each collector is unique in a run.
+
+**Dependency.** `dependsOn` lists the ids of collectors that come earlier in the list. A listed id that is unknown or later in the list is refused. The harness starts the collector after each dependency ended. `ctx.results[id]` holds the result of each dependency. A dependency that does not end `ok` leaves the collector `notStarted` with the reason `dependency:<id>`. A dependency never makes the dependent collector run when the run is cancelled: the reason is then `cancelled`.
 
 **Limits.** One budget gives `maxBytes`, `maxFileBytes`, `maxRecords`, `maxElapsedMs`, `maxConcurrency` and `maxOutputBytes`. The snapshot read and all collectors use the same budget when the caller passes it to `readSnapshot` and to `runCollectors`. A limit is a non-negative integer.
 
@@ -155,8 +157,9 @@ The current window starts at `--since` (default `30d`) and ends at the current t
 **Files.** The default store is `.apm/eva/`. The default scratch directory is `.apm/tmp/eva/<run>/`. Git ignores both. A write guard refuses each path that resolves outside the store or the scratch directory. This includes `..` paths and symlink escapes. The guard also refuses a path that exists but does not resolve, such as a dangling symlink. The run id has 1 to 64 letters, digits, `_` or `-`. The harness refuses a scratch directory that already exists. The harness removes its own scratch directory at the end of the run.
 
 - A complete run writes `report.json`: `{ v, kind: "eva.report", snapshot, coverage, collectors }`. The write is atomic: the harness writes a temporary file in the same directory, flushes it and renames it. A failed write removes the temporary file. The run also removes an old `incomplete.json`.
-- An incomplete run leaves `report.json` unchanged. It writes `incomplete.json`: `{ v, kind: "eva.incomplete", snapshot, coverage }`. `coverage.complete` is `false`. `coverage.collectors` gives a `status` and a `reason` for each collector. A status is `ok`, `partial`, `cancelled`, `error` or `notStarted`. A reason is `budget:<limit>`, `budget:truncated`, `cancelled`, `error` or `notStarted`. A report over `maxOutputBytes` is also incomplete. Its `coverage.reason` is `budget:maxOutputBytes`.
+- An incomplete run leaves `report.json` unchanged. It writes `incomplete.json`: `{ v, kind: "eva.incomplete", snapshot, coverage }`. `coverage.complete` is `false`. `coverage.collectors` gives a `status` and a `reason` for each collector. A status is `ok`, `partial`, `cancelled`, `error` or `notStarted`. A reason is `budget:<limit>`, `budget:truncated`, `cancelled`, `error`, `notStarted` or `dependency:<id>`. A report over `maxOutputBytes` is also incomplete. Its `coverage.reason` is `budget:maxOutputBytes`.
 - The files hold no error text and no absolute path.
+- With `write: false` the harness writes no report file. It returns `report` (a complete run) or `incomplete`, and the caller commits them. [Offline report](#offline-report) does this.
 
 ## Delivery sample
 
@@ -284,7 +287,7 @@ A complex function with only covered branches gives no sample. A complex functio
 
 ## Delivery quality
 
-[`scripts/eva/quality.mjs`](../../scripts/eva/quality.mjs) measures what happened to the work of a fixed cohort. It reads one [delivery snapshot](#delivery-snapshot) and an optional local file of regression evidence. It is offline. It makes no network call and no GitHub call. It imports no engine code and runs outside the engine tick. It publishes nothing and does not change dispatch or supervisor authority. It is a library and has no command. The result is `{ v: 1, kind: "eva.quality", snapshot, window, cutoff, maturityDays, cohort, outcomes, regressions, rates, denominators, groups, coverage, exclusions }`.
+[`scripts/eva/quality.mjs`](../../scripts/eva/quality.mjs) measures what happened to the work of a fixed cohort. It reads one [delivery snapshot](#delivery-snapshot) and an optional local file of regression evidence. It is offline. It makes no network call and no GitHub call. It imports no engine code and runs outside the engine tick. It publishes nothing and does not change dispatch or supervisor authority. It is a library and has no command. The result is `{ v: 1, kind: "eva.quality", snapshot, window, cutoff, maturityDays, cohort, outcomes, regressions, rates, denominators, groups, issues, coverage, exclusions }`. `issues` lists each cohort issue with `{ issue, outcome, prs, regression, merges }`, sorted by issue number.
 
 **Cohort.** The cohort is the set of issues whose first visible implementer run was admitted in `[since, until)`. The outcomes are as of the `cutoff`, which is `until`. The snapshot has runs from one window before `since` only. An issue whose first visible implementer run is not an `implement` run probably began before that reach. The measure leaves it out and counts it in `exclusions.lookbackEdge`. `exclusions.mergedWithoutIssue` and `exclusions.mergedOutsideCohort` count the merges in the window that no cohort issue owns.
 
@@ -406,7 +409,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Recurrence.** A recovered failure enters the `repeatedFailures` denominator only when `recoveredAt + horizonMs <= until`. Recovered failures with `recoveredAt + horizonMs > until` go to `repeatedFailures.immature`. A recurrence-mature recovered failure counts in `repeatedFailures.count` when another failure of the same `(issue, failureClass)` starts within `horizonMs` after `recoveredAt` and before `until`. `failureClass` is `stall:<key>` for a stall and `run:<role>` for a run failure. A stall that clears and reopens under its key counts as a repeat.
 
-**Denominators and quantiles.** Every rate is `{ count, denominator, rate }`. An empty denominator gives `rate: null`, never `0` or `NaN`. `durationMs` gives `{ count, median, p90 }`, with `null` when `count` is `0`.
+**Denominators and quantiles.** Every rate is `{ count, denominator, rate }`. An empty denominator gives `rate: null`, never `0` or `NaN`. `durationMs` gives `{ count, median, p90 }`, with `null` when `count` is `0`. `decisions.admittedIssueIds` lists the admitted issue numbers in ascending order. `decisions.entries` lists each attributed or unattributed decision and permission entry with `{ kind, id, issue, outcome, at, run }`. `recovery.episodes` lists each failure episode with `{ kind, issue, failureClass, outcome, startAt, endedAt, recoveredAt, run, repeated }`, where `run` holds run IDs only and `endedAt` records the clear time of a `stall.cleared` or `stall.resolved` event.
 
 **Collector.** `interventionCollector({ snapshot, horizonMs })` returns a collector for [Run budget](#run-budget). It charges each processed snapshot record through `ctx.take()` and checks `ctx.signal`, so the shared budget applies.
 
@@ -435,6 +438,92 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 **Metrics and non-CI work.** `summary` reports distinct `affectedIssues` and `affectedPrs`, chain counts by outcome, `events`, `repairs`, `repeatedChains`, `attempts` (`total`, `max`, `median`) and `elapsedMs` from first failure to success (`count`, `median`, `p90`). An empty denominator gives `null`, never `0` or `NaN`. `nonCiWork` counts `revise`, `review-fix`, `reviewer` and `verifier` runs separately and never as CI rework. `coverage` reports `eventsRead`, `runsRead`, `matched`, `ambiguous`, `ambiguousByReason`, `outOfWindow` and `unknown` (malformed or incomplete `ciEvents`, never counted as failures).
 
 **Collector and limits.** `ciRecoveryCollector({ snapshot })` returns a collector for [Run budget](#run-budget). It charges `ctx.take()` for each snapshot record it reads and honors `ctx.signal`. Budget truncation marks the collector `partial`, so the harness writes `incomplete.json` instead of `report.json`. Output holds only IDs, numbers, SHAs, hashes and UTC timestamps, with no free text and no file paths. Results stay in collector output and `report.json`, not in sample history, because a CI chain has no file target.
+
+## Failure ranking
+
+[`scripts/eva/failures.mjs`](../../scripts/eva/failures.mjs) ranks recurring delivery failures with traceable evidence from one [delivery snapshot](#delivery-snapshot). It exports `rankFailures(snapshot, options)`, `failuresCollector(options)`, `COLLECTOR_ID`, `FAILURES_VERSION`, `FAILURES_KIND`, `MAX_EVIDENCE` and `RECURRING_MIN_ISSUES`. The module is pure and offline. It makes no network call, imports no engine code and writes no file. It does not change supervisor authority, dispatch, the engine tick or `watch.json`.
+
+**Sources.** `rankFailures` reuses `measureQuality`, `measureIntervention`, `extractReviewOutcomes` and `traceCiRecovery` on the same snapshot. Every incident collapses to one `(issue, class)` key. Retries, duplicate events and repeated runs on the same issue and class add evidence IDs but never add a second affected issue. Top-level `affectedIssues` counts distinct issues across all classes, so one incident with multiple signals counts once.
+
+**Candidates and tiers.** Each candidate is `{ class, tier, affected, exposed, rate: { count, denominator, rate }, recurring, cause, evidence, overlaps }`.
+
+- `quality` tier: `regression`, `verify-fail`, `review-findings`, `rework`, `report-missing`, `verify-failed` and `review-failed`.
+- `intervention` tier: `human-intervention`, `intervention-unknown-actor`, `unrecovered-failure`, `repeated-failure` and `unknown-failure-outcome`.
+- `delay` tier: `ci-unresolved`, `ci-repeated`, `ci-rerun`, `stall-delay` and `open-decision-wait`.
+
+`exposed` is the number of issues that could show the class (evaluated regression issues, merged cohort issues, reviewed or verified issues, admitted issues or CI-exposed issues). A missing or zero denominator gives `rate.rate: null`, never `0` or `NaN`. `recurring` is `true` only when `affected >= 3` (`RECURRING_MIN_ISSUES`). Evidence IDs are deduplicated, sorted and capped at `100` (`MAX_EVIDENCE`).
+
+**Ranking order.** Candidates sort by tier (`quality`, then `intervention`, then `delay`), then `recurring` (`true` first), then `affected` descending, then `rate.rate` descending (with `null` last) and finally `class` ascending. Two calls on the same snapshot produce byte-identical output.
+
+**Unknown causes and overlapping waits.** A candidate without an attributable cause (such as `report-missing`, a `verify-fail` with no head or `unknown-failure-outcome`) has `cause: "unknown"` and counts in `coverage.unknownCause`. For delay classes, overlapping wait intervals on the same issue across distinct wait families (CI, stall, open decision) appear in `overlaps` as `{ issue, withClass, overlapMs }`. Top-level `delay` reports `{ mergedMs, overlapMs, overlappingIssues }` using interval union per issue, so overlapping waits are never summed twice.
+
+**Watch signals.** `watchSignals` lists every fact kind from [Supervisor section 3](supervisor.md#3-the-watch). Signals derivable from the snapshot (`ci-red`, `decision`, `merged`, `no-report`, `permission`, `stall`) have `{ kind, available: true, source, count }`. Unavailable signals (`conflict`, `design-wait`, `idle`, `quota-wait`, `slow-turn`, `upgraded`) have `{ kind, available: false, reason }`.
+
+**Collector and limits.** `failuresCollector({ snapshot, evidence, horizonMs, maturityDays, repository })` returns a collector for [Run budget](#run-budget). It charges `ctx.take()` for each snapshot record it reads and honors `ctx.signal`. A `maxRecords` limit marks the collector `partial`, so `runCollectors` writes `incomplete.json` and keeps the previous `report.json`. Output holds only IDs, numbers, SHAs and UTC timestamps, with no free text and no file paths. Ranked candidates stay in collector output and are not stored in sample history.
+
+## Repair proposals
+
+[`scripts/eva/proposals.mjs`](../../scripts/eva/proposals.mjs) selects local repair proposals from [ranked failures](#failure-ranking) and from repository samples. It exports `selectProposals(input)`, `proposalsCollector(options)`, `proposalKey`, `evidenceFingerprint`, `COLLECTOR_ID`, `PROPOSALS_VERSION`, `PROPOSALS_KIND` (`"eva.proposals"`), `SLOT_LIMIT` (2), `TEMPLATES` and `EXCLUSION_REASONS`. The module is pure and offline. It publishes nothing, makes no network call, imports no engine code and writes no file. It does not change supervisor authority, dispatch, the engine tick or `watch.json`.
+
+**Input.** `{ repository, failures, sources, openWork, decisions, slots }`.
+
+- `failures` is the result of `rankFailures`, or `null`.
+- `sources` is a list of `{ id, complete, status?, samples, unknown? }`. There is one entry for each detector result: `doc-links`, `eslint-suppressions` and `coverage-gaps`. Each sample must pass `validateSample`. A sample that does not pass, or that has another repository, is counted in `counts.invalid` and is never a candidate.
+- `openWork` is a local list of `{ key, origin: "human" | "generated", priority }`.
+- `decisions` is a local list of earlier rejections `{ key, fingerprint }`.
+
+**Key.** The key is a hash of `repository`, `detector.id`, `class`, `target.path` and `target.symbol`. For a sample it equals `sampleId`. For a failure candidate, the detector is `failures` and the target symbol is the failure class. The key holds no revision, no time and no line number. When several records have the same key, the first record in the fixed order is the candidate. Each other record is excluded as `duplicate`, and its evidence IDs join the candidate.
+
+**Fingerprint.** The fingerprint is a hash of the sorted, unique evidence IDs of the candidate. Evidence IDs that hash the revision are removed: `sha:` (failures), `check:` (doc-links) and `chk-` (ESLint suppressions). A new revision alone does not change the fingerprint. A rejection suppresses a candidate when the key and the fingerprint are the same. Changed evidence makes the candidate eligible again.
+
+**Qualification.** A failure candidate qualifies only when `recurring` is `true`. A repository sample qualifies on its own, because it is a reproducible check with a clean control. A candidate that fails a check gets the first reason in this list:
+
+1. `incomplete-scan`: the source has `complete` other than `true`, or a `status` other than `ok`. The source gives no proposal. Its `unknown` counts appear in `coverage.sources` and never become candidates.
+2. `duplicate`: the key is already a candidate.
+3. `unknown-evidence`: the failure has `cause: "unknown"`, or the candidate has no evidence ID.
+4. `no-template`: the class is not in `TEMPLATES`.
+5. `not-recurring`: a failure candidate with `recurring: false`.
+6. `open-work`: `openWork` has the key.
+7. `rejected-unchanged`: `decisions` has the key with the same fingerprint.
+8. `capacity`: the candidate qualifies, but no free slot is left.
+
+**Template table.** `TEMPLATES` gives `hypothesis`, `acceptance`, `risk` and `rollback` as fixed ID strings for each class. It holds no free text and no repository text. The classes are `missing-local-target`, `active-violation`, `obsolete-suppression`, `complex-uncovered-branch` and the failure classes that have an attributed cause: `regression`, `rework`, `verify-fail`, `review-findings`, `human-intervention`, `unrecovered-failure`, `repeated-failure`, `stall-delay`, `open-decision-wait`, `ci-unresolved`, `ci-repeated` and `ci-rerun`.
+
+**Budget.** `slots` is 2 by default. Open `P3` work takes slots first: human work, then generated work. Work with another priority takes no slot. The free slots go to the eligible candidates in a fixed order: failure candidates in ranking order, then samples by class and key. The other eligible candidates are excluded as `capacity`. With full capacity, no proposal is selected. `budget` is `{ slots, human, generated, free, selected }`.
+
+**Output.** `{ v, kind, repository, budget, proposals, exclusions, counts, coverage }`.
+
+- A proposal is `{ key, detector, class, target, revision, evidence, fingerprint, hypothesis, acceptance, risk, rollback }`.
+- An exclusion is `{ key, reason, class, detector }`. Each reason is in `EXCLUSION_REASONS`.
+- `counts` is `{ candidates, selected, excluded, byReason, invalid }`. It reconciles: `candidates` equals `selected` plus `excluded`, and `excluded` equals the sum of `byReason`.
+- The output holds only IDs, numbers, SHAs, safe relative paths from validated samples and UTC timestamps. Every list has a fixed sort, so the same input gives byte-identical output.
+
+**Collector.** `proposalsCollector(options)` takes the same input as `selectProposals` and returns a collector for [Run budget](#run-budget). It calls `ctx.take()` once for each input record (failure candidate, sample, open-work entry and decision) and honors `ctx.signal`. A `maxRecords` limit marks the collector `partial`, so the harness keeps the previous `report.json`. [Offline report](#offline-report) connects the collectors into one run. It declares `dependsOn` for `failures`, `doc-links`, `eslint-suppressions` and `coverage-gaps`, and builds `failures` and `sources` from `ctx.results`. A source is complete when its result says so: `doc-links` reads `complete`, `eslint-suppressions` needs a revision and no failed check, and `coverage-gaps` is always complete (its `unknown` counts stay in the coverage).
+
+## Offline report
+
+[`scripts/eva/report.mjs`](../../scripts/eva/report.mjs) runs the Phase 1 chain in one local command, `npm run eva:report`. It exports `generateReport`, `renderSummary` and `main`. The command is offline. It makes no network call and no GitHub call. It imports no engine module. It never writes the engine state directory. It publishes nothing. It does not change supervisor authority, dispatch, the engine tick or `watch.json`. It runs no test and no coverage tool: the caller gives the lcov file.
+
+**Chain.** The command makes one budget ([Run budget](#run-budget)) and reads one snapshot with it. It then runs these collectors in this order with `runCollectors`: `eslint-suppressions`, `doc-links`, `coverage-gaps`, `review-outcomes`, `ci-recovery`, `quality`, `intervention`, `failures` and `proposals`. `--since` and `--until` are required. Each sample gets the `until` instant as its `observation.at`, so one window gives one set of samples.
+
+**Files.** The default directory is `.apm/eva/`. Git ignores it.
+
+- `report.json` is the harness report plus `window`, `repository`, `revision` (the scanned commit), `snapshotCoverage`, `deliveries`, `samples` and `history`. `deliveries.byOrigin` counts the `merged` entries of the snapshot as `human`, `generated`, `unknown` and `other`. The snapshot writes `unknown`, and the report keeps `unknown`: it never counts an unknown origin as human. `samples.harvested.bySource` counts the samples of each source apart from the deliveries. `history.retained` is the number of samples that the history store holds for each source.
+- `summary.md` is made only from the parsed `report.json`. It shows the window, the coverage of each collector, the deliveries by origin, the harvested samples, the quality and intervention counts (cohort, outcomes, denominators, exclusions), the CI recovery summary, the failure candidates, and the proposals with the exclusions by reason. Every count is the same number as in the JSON. A list is shown by its length.
+- `incomplete.json` is `{ v, kind: "eva.incomplete", snapshot, coverage }`. `coverage.reason` is one of `cancelled`, `budget:<limit>`, `budget:truncated`, `budget:maxOutputBytes`, `write:failed` or `history:failed`, or the reason of the first collector that did not end `ok`. A snapshot with truncated input is `budget:truncated` too.
+
+**Commit order.** A run is complete when every collector ended `ok` and the snapshot is not truncated. Then the command does these steps in this order:
+
+1. For each sample source (`eslint-suppressions`, `doc-links`, `coverage-gaps`, `review-outcomes`), the command commits the samples to the history store and then its checkpoint ([Sample history](#sample-history)). The store drops a sample that it already has. A failed commit writes `incomplete.json` with `history:failed` and ends the run with an error. The sources that were committed stay.
+2. The command writes `report.json` atomically.
+3. The command writes `summary.md` atomically. When this write fails, the command puts the previous `report.json` back (or removes the new one when there was none), writes `incomplete.json` with `write:failed` and ends with an error.
+4. The command removes an old `incomplete.json`.
+
+An incomplete run (a cancel, an exhausted budget, a collector that did not end `ok`) leaves `report.json` and `summary.md` byte for byte as they were. It writes `incomplete.json` and exits with code 1.
+
+**Resume.** A run that stops after it committed some sources and a rerun over the same window give the same `report.json` as a fresh run with an empty history. A repeat of a complete run adds no sample. The report holds no value that depends on the earlier state of the history, except `history.retained`, which counts the retained samples of each source.
+
+**Local inputs.** `--open-work` and `--decisions` are JSON arrays that have the shapes of [Repair proposals](#repair-proposals). `--evidence` is the regression evidence file of [Delivery quality](#delivery-quality). `--lcov` is the coverage file of [Coverage gaps](#coverage-gaps), and its revision is the scanned commit. A file over 8 MiB, a file over `maxFileBytes` (the evidence file), a missing file or a file that is not valid JSON is refused. The error names the input and never the path. The budget limits of the run also apply to the git blobs that `eslint-suppressions` and `doc-links` read.
 
 ## Quality metrics
 
