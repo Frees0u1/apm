@@ -9,18 +9,22 @@ import {
   type Geometry, type ShipItem,
 } from "./agents-line";
 import { MONO, Press, TABULAR, useUi } from "./kit";
-import { reduced, springTo, useAnimatedValue } from "./motion";
+import { exitMs, FEELS, reduced, springTo, useAnimatedValue } from "./motion";
 
 const F = FACTORY;
 const SLAT = 10;
 const SHIP_ENTER_DELAY_MS = 100;
+// A belt crate whose lane hands it off enters after the lane's crate has wrapped (`snap`), dropped (`flow`, the slowest drop:
+// a crate that ships from more than one row up) and faded out (the exit of `glide`).
+const SHIP_HANDOFF_MS = FEELS.snap.ms + FEELS.flow.ms + exitMs("glide");
 
 /* eslint-disable apm/no-style-literal -- the drawn factory scene (belt slats, sealed kraft crates): sized to the drawing, not to the UI scale */
 
 export function ShipBelt({
-  g, ships, tread, freshShips, first, backward, onShip,
+  g, ships, tread, freshShips, handoff, first, backward, onShip,
 }: {
-  g: Geometry; ships: readonly ShipItem[]; tread: Animated.Value; freshShips: ReadonlySet<number>;
+  // `handoff`: the issues whose lane wraps and drops its crate, so their belt crate enters after it.
+  g: Geometry; ships: readonly ShipItem[]; tread: Animated.Value; freshShips: ReadonlySet<number>; handoff: ReadonlySet<number>;
   first: boolean; backward: boolean; onShip(item: ShipItem): void;
 }) {
   const { reduceMotion } = useUi();
@@ -30,6 +34,7 @@ export function ShipBelt({
   const trackW = Math.max(beltW, viewW);
   const landAtOnce = !shipAnimates({ first, backward, reduceMotion }) || reduced("translate", reduceMotion);
   const slat = tread.interpolate({ inputRange: [0, 1], outputRange: [0, SLAT] });
+  const delayMs = ships.some((s) => freshShips.has(s.pr) && s.issue != null && handoff.has(s.issue)) ? SHIP_HANDOFF_MS : freshShips.size > 0 ? SHIP_ENTER_DELAY_MS : 0;
   const size = shipCrateSize(g.compact);
   const crateTop = Math.max(2, Math.round((g.binH - 2 - size.h) / 2));
 
@@ -60,7 +65,7 @@ export function ShipBelt({
               size={size}
               compact={g.compact}
               isFresh={freshShips.has(ship.pr)}
-              hasFresh={freshShips.size > 0}
+              delayMs={delayMs}
               landAtOnce={landAtOnce}
               onShip={onShip}
             />
@@ -86,10 +91,10 @@ export function ShipBelt({
 }
 
 function ShipCrate({
-  ship, slotX, top, size, compact, isFresh, hasFresh, landAtOnce, onShip,
+  ship, slotX, top, size, compact, isFresh, delayMs, landAtOnce, onShip,
 }: {
   ship: ShipItem; slotX: number; top: number; size: { w: number; h: number }; compact: boolean;
-  isFresh: boolean; hasFresh: boolean; landAtOnce: boolean; onShip(item: ShipItem): void;
+  isFresh: boolean; delayMs: number; landAtOnce: boolean; onShip(item: ShipItem): void;
 }) {
   const { reduceMotion } = useUi();
   const noScale = reduced("scale", reduceMotion);
@@ -111,7 +116,7 @@ function ShipCrate({
       if (noScale) sealScale.setValue(target.sealScale);
       else springTo(sealScale, target.sealScale, "pop");
     };
-    const timer = hasFresh ? setTimeout(run, SHIP_ENTER_DELAY_MS) : null;
+    const timer = delayMs > 0 ? setTimeout(run, delayMs) : null;
     if (!timer) run();
     return () => {
       if (timer) clearTimeout(timer);
@@ -119,7 +124,7 @@ function ShipCrate({
       opacity.stopAnimation();
       sealScale.stopAnimation();
     };
-  }, [slotX, hasFresh, landAtOnce, noScale, x, opacity, sealScale]);
+  }, [slotX, delayMs, landAtOnce, noScale, x, opacity, sealScale]);
 
   const box = (
     <View
