@@ -7,7 +7,7 @@ import test from "node:test";
 import { configHome, repoConfigDir } from "../workflow/lib/config/paths.mjs";
 import { actor, ConfigStore, grantCovers, isExpired, parseUntil, withLock } from "../workflow/lib/config/store.mjs";
 import { badge, explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
-import { isBelow, joinKey, splitKey } from "../shared/config-schema.mjs";
+import { isBelow, joinKey, SCHEMA, splitKey, validateValue } from "../shared/config-schema.mjs";
 import { NOTIFY_EVENT_IDS } from "../shared/notify-events.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { conditionMet, deferredIssues, dispatchPause } from "../workflow/lib/config/runtime.mjs";
@@ -266,6 +266,9 @@ test("keys: a dotted event id is addressed in brackets and reads back", () => {
   assert.deepEqual(splitKey('notifications.events."pr.ready".channel'), ["notifications", "events", "pr.ready", "channel"]);
   assert.deepEqual(splitKey("dispatch.capacity.implementer"), ["dispatch", "capacity", "implementer"]);
   assert.deepEqual(splitKey("a[0].b"), ["a[0]", "b"]);
+  assert.equal(joinKey(["review", "providers[1]"]), "review.providers[1]");
+  assert.deepEqual(splitKey(joinKey(["rules[0]", "match"])), ["rules[0]", "match"]);
+  assert.match(validateValue({ providers: ["claude", 3] }, SCHEMA.fields.review, ["review"]).errors.join("\n"), /review\.providers\[1\]: /);
   assert.equal(joinKey(["dispatch", "capacity", "implementer"]), "dispatch.capacity.implementer");
   for (const id of NOTIFY_EVENT_IDS) {
     const parts = ["notifications", "events", id, "channel"];

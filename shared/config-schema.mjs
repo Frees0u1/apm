@@ -261,8 +261,8 @@ export function splitKey(key) {
   }
   return parts;
 }
-// The printed form: a part with a dot, a bracket or a quote is written ["…"], so splitKey reads it back.
-export const joinKey = (parts) => parts.map((p, i) => (/[.[\]"]/.test(p) ? `["${p}"]` : i ? `.${p}` : p)).join("");
+// The printed form: a part with a dot or a quote is written ["…"], so splitKey reads it back. A list index such as providers[1] stays plain.
+export const joinKey = (parts) => parts.map((p, i) => (/[."]/.test(p) ? `["${p}"]` : i ? `.${p}` : p)).join("");
 // True when child is a key below parent (compared by parts, so the printed form does not matter).
 export function isBelow(child, parent) {
   const c = splitKey(child);
