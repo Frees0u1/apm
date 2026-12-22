@@ -69,3 +69,37 @@ test("mutex: the lock is removed when fn throws", () => {
   assert.throws(() => withMutex(d, NOW, () => { throw new Error("boom"); }, NAME), /boom/);
   assert.equal(fs.existsSync(lockFile(d)), false);
 });
+
+// Wraps fs.writeFileSync (withMutex uses the default fs object): `onWrite(flag, original, args)` may replace one write.
+function wrapWrite(t, onWrite) {
+  const original = fs.writeFileSync;
+  t.mock.method(fs, "writeFileSync", (...args) => onWrite(args[2]?.flag, original, args));
+}
+
+test("mutex: two holders that take over the same stale lock: the one overwritten reads it back and is busy", (t) => {
+  const d = dir();
+  const other = `${NOW} 2 bbbb`;
+  fs.writeFileSync(lockFile(d), `${NOW - STALE} 1 aaaa`);
+  wrapWrite(t, (flag, original, args) => {
+    original(...args);
+    // The other process rewrites the stale lock right after ours.
+    if (flag === "w") original(lockFile(d), other);
+  });
+  let ran = false;
+  assert.deepEqual(withMutex(d, NOW, () => (ran = true), NAME), { ok: false, busy: true });
+  assert.equal(ran, false);
+  assert.equal(fs.readFileSync(lockFile(d), "utf8"), other, "the other holder's lock is untouched");
+});
+
+test("mutex: a lock released between the failed create and the read is created on the second try", (t) => {
+  const d = dir();
+  let creates = 0;
+  wrapWrite(t, (flag, original, args) => {
+    // The first exclusive create fails as if a holder had the file, which is gone again when we read.
+    if (flag === "wx" && creates++ === 0) throw Object.assign(new Error("exists"), { code: "EEXIST" });
+    return original(...args);
+  });
+  assert.equal(withMutex(d, NOW, () => "ran", NAME), "ran");
+  assert.equal(creates, 2);
+  assert.equal(fs.existsSync(lockFile(d)), false);
+});
