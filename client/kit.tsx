@@ -252,7 +252,7 @@ export function LoadError({ what, error, onRetry }: { what: string; error: unkno
   return signedOut(error) ? <GhBanner toast={toast} onRetry={onRetry} /> : <Banner text={`Couldn't load ${what}`} detail={msg(error)} onRetry={onRetry} />;
 }
 
-export function InlineError({ text, onRetry }: { text: string; onRetry?(): void }) {
+export function InlineError({ text, onRetry, retryLabel }: { text: string; onRetry?(): void; retryLabel?: string }) {
   const { c, reduceMotion } = useUi();
   const enter = useEnter(true, { appear: true, reduceMotion });
   return (
@@ -260,7 +260,7 @@ export function InlineError({ text, onRetry }: { text: string; onRetry?(): void 
       <Icon name="AlertCircle" size={14} color={c.statusDanger} />
       <Text style={{ flexShrink: 1, fontSize: type.meta.fontSize, color: c.statusDanger }}>{text}</Text>
       {onRetry ? (
-        <Press accessibilityRole="button" accessibilityLabel="Retry" onPress={onRetry} hitSlop={10} hover={false}>
+        <Press accessibilityRole="button" accessibilityLabel={retryLabel ?? "Retry"} onPress={onRetry} hitSlop={10} hover={false}>
           <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.statusDanger, textDecorationLine: "underline" }}>Retry</Text>
         </Press>
       ) : null}

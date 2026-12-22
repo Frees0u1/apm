@@ -78,7 +78,7 @@ function statsFixture() {
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both),
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings),
 // repos also gives the second repository its own queue (the first answers late: isolation on a switch),
-// queue-held (the engine feeds never answer, the Merge queue still shows), queue-error (its first read fails; Retry recovers), queue-empty (no record: no section).
+// queue-held (the engine feeds never answer, the Merge queue still shows), queue-error (its first read fails; Retry recovers), queue-empty (no record: no section), queue-paused (a long pause reason and a held row), providers-none (no provider tile: the empty line).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
 const top3 = scenario === "providers-top3" || scenario === "providers-top3-paused-pool";
 const noProfile = scenario === "providers-no-profile";
@@ -354,6 +354,7 @@ const quotaPauses = scenario === "provider-countdown" ? [
   { id: "quota-agy", kind: "pause" as const, provider: "agy:gemini", at: ago(minute), by: "engine", reason: "quota: session limit", until: providers[1].quota.windows[0].resetsAt },
 ] : [];
 const shownProviders = providers.filter(({ name }) => {
+  if (scenario === "providers-none") return false;
   if (noProfile) return name === "claude";
   return !top3 || name !== "codebuddy";
 }).map((provider) => {
@@ -521,7 +522,9 @@ const docText = (path: string) => [
 
 // The Merge queue's own local read (`apm.merge-queue.get`; a string name so a `--ref` run still builds against a base without it).
 // queue-held: the full panel never answers, the queue still shows. queue-error: the first read fails, Retry recovers.
-out["apm.merge-queue.get"] = { mergeQueue: scenario === "queue-empty" ? null : mergeQueue };
+// queue-paused: the queue is paused with a long reason and one held row.
+const pausedQueue = { ...mergeQueue, paused: "main is red: the Release workflow failed on the last merge; fix main, then resume the queue", prs: [entry(67, "held", "a runtime hold on the PR or its issue", { position: 1, enqueuedAt: ago(4 * minute), clears: "the maintainer lifts the hold" })] };
+out["apm.merge-queue.get"] = { mergeQueue: scenario === "queue-empty" ? null : scenario === "queue-paused" ? pausedQueue : mergeQueue };
 let queueReads = 0;
 
 export const fixtureFor = (method: string, input?: unknown): unknown => {
