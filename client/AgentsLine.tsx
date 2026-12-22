@@ -168,7 +168,15 @@ const TARGET = 44;
 const reach = (v: number, h = 0) => ({ paddingVertical: v, paddingHorizontal: h, marginVertical: -v, marginHorizontal: -h });
 const reachTo = (drawn: number) => Math.max(0, Math.ceil((TARGET - drawn) / 2));
 // The drawn height of a robot of head width `s` (antenna, head, neck, body).
-const robotH = (s: number) => 10 + Math.round(0.78 * s) + 2 + Math.round(0.4 * s);
+// A crate stands CRATE_FLOOR px above the foot of its row (crateTop in agents-line.ts), and the lane clips below the Merge row.
+// So the crate grows down by that room only, and up by the rest. The riders row (zIndex 1) stays above the upward part.
+const CRATE_FLOOR = 6;
+const crateReach = (drawn: number) => {
+  const down = Math.min(CRATE_FLOOR, Math.max(0, TARGET - drawn));
+  const up = Math.max(0, TARGET - drawn - down);
+  return { paddingTop: up, paddingBottom: down, marginTop: -up, marginBottom: -down };
+};
+const robotH =(s: number) => 10 + Math.round(0.78 * s) + 2 + Math.round(0.4 * s);
 
 function Rivets() {
   return (
@@ -299,13 +307,14 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
   // until the next press.
   const [full, setFull] = useState(false);
   const short = g.compact && !full;
-  const headReach = reachTo(g.headH);
+  // The head cell sits at the top of the scroll content, so it grows downward only. `zIndex: 1` keeps the grown part above the first plate.
+  const headReach = Math.max(0, TARGET - g.headH);
   const plates = (
     <View style={{ width: g.compact && full ? FULL_SIDE : g.side, backgroundColor: F.plate, borderRightWidth: 2, borderColor: F.edge, ...(g.compact ? { position: "absolute", left: 0, top: 0, bottom: 0 } : null) }}>
       {g.compact ? (
         // Only the head cell is the button, so each plate below keeps its own accessible label.
         <Press accessibilityRole="button" accessibilityLabel={full ? "Stations, full names. Press to shorten" : "Stations. Press for full names"} onPress={() => setFull((f) => !f)} hover={false} dim={false}
-          style={{ height: g.headH + 2 * headReach, marginVertical: -headReach, justifyContent: "flex-end", paddingHorizontal: short ? 4 : space[2], paddingTop: headReach, paddingBottom: 3 + headReach }}>
+          style={{ height: g.headH + headReach, marginBottom: -headReach, zIndex: 1, justifyContent: "flex-end", paddingHorizontal: short ? 4 : space[2], paddingBottom: 3 + headReach }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 2 }}>
             <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 9, fontWeight: "800", color: F.muted, letterSpacing: 0.2 }}>{short ? "STN" : "STATION"}</Text>
             <Icon name={short ? "ChevronsRight" : "ChevronsLeft"} size={10} color={F.muted} />
@@ -393,7 +402,7 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
   return (
     <Animated.View pointerEvents={leaving ? "none" : "box-none"} style={{ position: "absolute", left: 0, top: 0, width: g.laneW, height: seamY, zIndex: leaving ? 2 : 1, opacity, transform: [{ translateX: ax }] }}>
       {/* The head opens the same task brief as the crate. Its label holds the idle text, which the button hides from the reader. */}
-      <Press accessibilityRole="button" accessibilityLabel={[`#${c.issue} ${c.title}`, idleText(c), "Open task brief"].filter(Boolean).join(". ")} onPress={onCrate} hover={false} dim={false}
+      <Press accessibilityRole="button" accessibilityLabel={[[`#${c.issue}`, c.title].filter(Boolean).join(" "), idleText(c), "Open task brief"].filter(Boolean).join(". ")} onPress={onCrate} hover={false} dim={false}
         style={{ height: g.headH, paddingHorizontal: 6, justifyContent: "center", borderRightWidth: 1, borderColor: F.edge }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {urgent ? <Lamp color={F.hazard} size={6} glow /> : null}
@@ -546,7 +555,7 @@ function CrateRider({ g, crate: c, y, freshRobots, onRobot, onCrate }: { g: Geom
         {c.waitsOnYou && !now.length ? <HoldTag /> : null}
       </View>
       <Press accessibilityRole="button" accessibilityLabel={`${label}. Open`} title={`#${c.issue} ${c.title}`} onPress={onCrate} hover={false}
-        style={g.compact ? { paddingBottom: reachTo(g.crateH) * 2, marginBottom: -reachTo(g.crateH) * 2 } : undefined}>
+        style={g.compact ? crateReach(g.crateH) : undefined}>
         <CrateBox g={g} label={`#${c.issue}`} sub={c.prs.length ? `${c.prs[c.prs.length - 1]}${c.prs.length > 1 ? ` +${c.prs.length - 1}` : ""}` : null} />
       </Press>
       {hidden.length ? <Chip text={`+${hidden.length}`} style={{ position: "absolute", right: -6, top: riderH - 10 }} /> : null}
