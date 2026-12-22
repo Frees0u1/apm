@@ -3,7 +3,7 @@
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
-export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy", "brief-crate", "brief-robot", "brief-replay", "replay-log"] as const;
+export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stopped", "stale", "replay", "busy", "brief-crate", "brief-robot", "brief-replay", "replay-log"] as const;
 export type AgentsState = (typeof AGENT_STATES)[number];
 
 // A fixed day, so every screenshot reads the same times.
@@ -159,6 +159,23 @@ export function agentsFixture(state: AgentsState): { data: LineData | null; load
       repo: [agent("run-s1", "setup", "claude", "running", "opus")] },
       loading: false, error: null,
     };
+    // Crates stopped on stations with every mark at once (design 10.3): a crowded Implement crate (two robots and +N, a
+    // second visit, paused), a held crate at Approval with a robot, a rejected approval with a robot, a skipped review with a
+    // robot, a merging crate with rework and a robot, and a lane with no agent.
+    case "stopped": {
+      const trail = (...s: Stamp[]) => [ok("plan", t(6, 10)), ...s];
+      const crew = [agent("run-i300", "implementer", "claude", "running", "opus"), agent("run-i300b", "implementer", "codex", "attention", "gpt-5"), agent("run-i300c", "reviewer", "agy", "idle")];
+      const stopped: Crate[] = [
+        crate(300, "Crowded: two robots and more", "implement", t(13, 0), crew, [250, 251], trail(ok("implement", t(7, 0), 250), fail("review", t(7, 30), 250)), { paused: true }),
+        crate(301, "Held for approval", "approval", t(13, 5), [agent("run-v301", "verifier", "claude", "running", "sonnet")], [252], trail(ok("implement", t(7, 0), 252), ok("review", t(7, 20), 252), ok("verify", t(7, 40), 252)), { waitsOnYou: true }),
+        crate(302, "Rejected approval", "approval", t(13, 6), [agent("run-v302", "verifier", "agy", "running")], [253], trail(ok("implement", t(7, 0), 253), ok("review", t(7, 20), 253), ok("verify", t(7, 40), 253)), { waitsOnYou: true, approval: { state: "Human rejected", by: "octocat", actor: "human", pr: 253, head: "e", at: new Date(t(7, 58)).toISOString() } }),
+        crate(303, "Review skipped", "review", t(13, 7), [agent("run-r303", "reviewer", "codex", "running", "gpt-5")], [254], trail(ok("implement", t(7, 0), 254)), { reviewSkip: { pr: 254, at: t(7, 5), reason: "implementer self-review is enough" } }),
+        crate(304, "Merging with rework", "merge", t(13, 8), [agent("run-m304", "implementer", "claude", "running", "opus")], [255], trail(ok("implement", t(7, 0), 255), ok("review", t(7, 20), 255), ok("verify", t(7, 40), 255)),
+          { approval: { state: "Supervisor approved", by: "bot", actor: "supervisor", pr: 255, head: "f", at: new Date(t(7, 55)).toISOString() }, merge: { pr: 255, head: "f", since: t(8, 5) }, rework: { pr: 255, at: t(8, 8) } }),
+        crate(305, "No agent yet", "verify", t(13, 9), [], [256], trail(ok("implement", t(7, 0), 256)), { idle: { status: "Waiting for dispatch", reason: "Runtime hold: release freeze", tone: "warn" } }),
+      ];
+      return { data: { ...live, crates: stopped }, loading: false, error: null };
+    }
     case "many": {
       // 26 backlog items nobody works on yet: they fold into the queue lane.
       const extra = Array.from({ length: 26 }, (_, n) => {
