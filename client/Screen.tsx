@@ -21,6 +21,7 @@ import { boardGate, loginHeld, loginState, type ConfigData } from "./login";
 import { LIST_GC_MS, LIVE_REFRESH_MS, REFRESH_MS, useUserRefresh } from "./refresh";
 import { AgentsTab } from "./AgentsTab";
 import { DocsView } from "./Docs";
+import { NotificationsView } from "./NotificationsView";
 import { refreshStats, StatsView } from "./Stats";
 import { OpenRequests, RequestsIndicator, RequestsProvider } from "./Requests";
 import { reviewBadge } from "./format";
@@ -59,7 +60,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const c = ui.c;
   const [view, setView] = useState<BoardView>("reviews");
   // Settings (host preferences) and the APM configuration page of the selected repository replace the view while open (docs/design.md 9.1): null when closed.
-  const [panel, setPanel] = useState<"settings" | "apm-config" | null>(null);
+  const [panel, setPanel] = useState<"settings" | "apm-config" | "notifications" | null>(null);
   const [configFocus, setConfigFocus] = useState<"profile">();
   const rememberApmOpener = useFocusReturn(panel === "apm-config");
   // Full screen of the Agents tab (docs/design.md 10.2): the Toolbar is not drawn. Any move to another view or page ends it.
@@ -112,6 +113,11 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     rememberApmOpener();
     setConfigFocus("profile");
     setPanel("apm-config");
+  });
+  // The notifications page of the selected repository (a board notice names it with `notifications` and `repo`; Settings links to it).
+  const openNotifications = (name?: string) => guard(() => {
+    if (name && !select(name)) return;
+    setPanel("notifications");
   });
   const openApm = (name?: string, runId?: string) => guard(() => {
     select(name);
@@ -196,8 +202,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   useEffect(() => {
     // The repositories come with the settings: until they are read, a repository named by the params cannot be matched, so the command waits.
     if (!configured) return;
-    // A board notice carries `notifications` (a nonce) and `repo`, no `issue`: until the notifications page lands, it shows the board of that repository (select).
+    // A board notice carries `notifications` (a nonce) and `repo`, no `issue`: it opens the notifications page of that repository.
     if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
+    else if (params?.notifications && params.repo) openNotifications(params.repo);
     else guard(() => { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), stats: () => { setView("stats"); closeSettings(); } } as Record<string, () => void>)[params?.view ?? ""]?.(); });
     // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
@@ -226,7 +233,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         onFiled={(row) => { if (row.number && row.repo.toLowerCase() === repo.toLowerCase()) showIssue(row.repo, row.number); }}>
         <RepoEnginesProvider repos={repos}>
         <OpenRequests signal={compose} />
-        {full ? null : <Toolbar view={settingsOpen ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen}
+        {full ? null : <Toolbar view={panel === "settings" || panel === "notifications" ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen}
           onView={(v) => guard(() => { setView(v); closeSettings(); })} onSettings={() => guard(() => setPanel(settingsOpen ? null : "settings"))} />}
         <DiscardEditsDialog leaving={leaving} onKeep={() => setLeaving(null)} onDiscard={discardAndGo} />
         <HighlightContext.Provider value={highlight}>
@@ -236,7 +243,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           <FocusPrContext.Provider value={focusValue}>
           <OpenNeedsContext.Provider value={needsValue}>
           <Animated.View style={[{ flex: 1 }, enter]}>
-          {panel === "settings" ? <SettingsView data={data} onRetry={retry} repo={repo} onStats={() => guard(() => { setView("stats"); closeSettings(); })} />
+          {panel === "settings" ? <SettingsView data={data} onRetry={retry} repo={repo} onStats={() => guard(() => { setView("stats"); closeSettings(); })} onNotifications={() => openNotifications()} />
+            : panel === "notifications" ? <NotificationsView key={repo} repo={repo} onBack={() => setPanel("settings")} onShowIssue={showIssue} />
             // The page of one repository: a switch remounts it, and the guard has asked about its edits before that.
             : panel === "apm-config" ? <ApmConfigPage key={repo} repo={repo} focus={configFocus} onBack={() => guard(closeSettings)} onDirty={reportDirty} />
             // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.

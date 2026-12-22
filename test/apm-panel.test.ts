@@ -7,7 +7,7 @@ import { fallbackArgs } from "../server/apm-worker.ts";
 import { createLineReader } from "../server/line.ts";
 import { localDayStart, sidebarView } from "../client/sidebarView.ts";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
-import { configExplain, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
+import { configExplain, notifyLog, profileDiff, queuedJobsFor, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
   decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
@@ -756,6 +756,24 @@ test("panel view: config rows are grouped, badges name their source, values pars
   assert.equal(overrideUntil("2h", "", NOW), "2h");
   const t = new Date(overrideUntil("tomorrow", "", NOW));
   assert.deepEqual([t.getHours(), t.getMinutes(), t.getDate()], [9, 0, new Date(NOW + 86_400_000).getDate()]);
+});
+
+test("apm server: notifyLog runs `notify log --json` in the checkout and parses entries with and without a ref", async () => {
+  const f = fakes();
+  const entries = [
+    { at: NOW - 1000, channel: "push", event: "pr.ready", repo: "acme/widgets", ref: { kind: "pr", number: 7 }, title: "Ready for approval", message: "PR #7 Fix it" },
+    { at: NOW - 9000, channel: "inbox", event: "report.status", repo: null, ref: null, title: "APM status", message: "all quiet" },
+  ];
+  f.outputs["notify log --json"] = entries;
+  const apm = createApm(f.deps);
+  assert.deepEqual(await apm.notifyLog("acme/widgets"), { entries });
+  assert.deepEqual(f.calls.map((c) => [c.checkout, c.args.join(" ")]), [["/src/widgets", "notify log --json"]]);
+  assert.deepEqual(notifyLog.output.parse({ entries }).entries[1].ref, null);
+  f.outputs["notify log --json"] = [];
+  assert.deepEqual(await apm.notifyLog("acme/widgets"), { entries: [] });
+  await assert.rejects(apm.notifyLog("acme/other"), /not one of the configured/);
+  f.outputs["notify log --json"] = [{ at: "yesterday" }];
+  await assert.rejects(apm.notifyLog("acme/widgets"));
 });
 
 test("RPC contracts: profileDiff and configExplain accept JSON-omitted undefined values", () => {

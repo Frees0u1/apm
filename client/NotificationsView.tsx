@@ -1,0 +1,71 @@
+import { useRpc } from "@getpaseo/plugin/client";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
+import { Text, View } from "react-native";
+import { configGet, notifyLog, type NotifyLogEntry } from "../shared/contracts";
+import { age } from "./format";
+import { Banner, Btn, msg, Press, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
+import { channelOf, hasModeRule, NOTIFY_ROWS } from "./notifications";
+import { optical, radius, space, type } from "./tokens";
+
+const CONFIG_KEY = (repo: string) => ["apm", "config", repo];
+const LOG_KEY = (repo: string) => ["apm", "notify-log", repo];
+
+// The notifications page of one repository (docs/board.md): the channel of each catalog event, then the notification log, newest first.
+// Read only: the log is read when the page opens and on Retry. The channels change in the profile (APM settings).
+export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string; onBack(): void; onShowIssue(repo: string, number: number): void }) {
+  const { c, compact } = useUi();
+  const readConfig = useRpc(configGet);
+  const readLog = useRpc(notifyLog);
+  const config = useQuery({ queryKey: CONFIG_KEY(repo), queryFn: () => readConfig({ repo }) });
+  const log = useQuery({ queryKey: LOG_KEY(repo), queryFn: () => readLog({ repo }), gcTime: 0 });
+  const pad = compact ? space[3] : space[6];
+  const view = config.data;
+  const muted = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
+  return (
+    <View style={{ flex: 1 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
+        <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+            <Btn kind="quiet" icon="ChevronLeft" label="Back" a11y="Back from Notifications" onPress={onBack} />
+            <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>Notifications</Text>
+          </View>
+          <SettingGroup title="Events">
+            {config.error && !view ? <View style={{ padding: space[3] }}><Banner text={`Couldn't read the run settings of ${repo}: ${msg(config.error)}`} onRetry={() => void config.refetch()} /></View>
+              : !view ? <View style={{ padding: space[3] }}><Skeleton h={52} /></View>
+              : NOTIFY_ROWS.map((row) => (
+                <SettingRow key={row.id} label={row.id} inline mono wrapLabel
+                  note={hasModeRule(view.config, row.id) ? <Text style={muted}>A mode rule can win over this</Text> : null}>
+                  <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{channelOf(view.config, row.id)}</Text>
+                </SettingRow>
+              ))}
+          </SettingGroup>
+          <SettingGroup title="History">
+            {log.isLoading ? <View style={{ padding: space[3] }}><Skeleton h={52} /></View>
+              : log.error ? <View style={{ padding: space[3] }}><Banner text={`Couldn't read the notification log: ${msg(log.error)}`} onRetry={() => void log.refetch()} /></View>
+              : !log.data?.entries.length ? <View style={{ padding: space[4] }}><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>No notifications yet.</Text></View>
+              : log.data.entries.map((e, i) => <LogRow key={`${e.at}:${e.event}:${i}`} entry={e} repo={repo} onShowIssue={onShowIssue} />)}
+          </SettingGroup>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+function LogRow({ entry: e, repo, onShowIssue }: { entry: NotifyLogEntry; repo: string; onShowIssue(repo: string, number: number): void }) {
+  const { c } = useUi();
+  const ref = e.ref;
+  const body = (
+    <View style={{ gap: optical,paddingHorizontal: space[4], paddingVertical: space[3] }}>
+      <View style={{ flexDirection: "row", gap: space[2], alignItems: "baseline" }}>
+        <Text style={{ flex: 1, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground }}>{e.title}</Text>
+        <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{age(new Date(e.at).toISOString())} ago</Text>
+      </View>
+      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{e.event}{e.channel === "push" ? "" : ` · ${e.channel}`}</Text>
+      <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{e.message}</Text>
+    </View>
+  );
+  if (!ref) return body;
+  const label = `Show ${ref.kind === "pr" ? "PR " : ""}#${ref.number} on the board`;
+  return <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => onShowIssue(e.repo ?? repo, ref.number)} style={{ borderRadius: radius.panel }}>{body}</Press>;
+}

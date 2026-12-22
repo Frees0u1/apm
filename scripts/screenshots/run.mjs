@@ -2,7 +2,7 @@
 // Renders client/ (the real ApmScreen on react-native-web, fixture data, no Paseo) in the installed Chrome and writes one
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
-// Views: tasks, reviews, apm, stats, docs, stats-checkout (Stats with the checkout editor open), apm-config (the APM configuration page), settings, settings-about, settings-live (the Live updates flow), request (the New request sheet), review-sheet*, agents, sidebar.
+// Views: tasks, reviews, apm, stats, docs, stats-checkout (Stats with the checkout editor open), apm-config (the APM configuration page), settings, settings-about, settings-live (the Live updates flow), settings-notifications (the notifications page), request (the New request sheet), review-sheet*, agents, sidebar.
 // --motion reduce opens every page with the system "reduce motion" setting on (Playwright reducedMotion, the media query the client's
 // useReduceMotion reads), so translate and scale must land at once and only fades remain. Without it motion is as shipped.
 // --frames press,view,sheet,move,count records one interaction as a numbered frame sequence instead of one picture per view:
@@ -59,7 +59,7 @@ const badFrames = FRAMES.filter((n) => !FRAME_NAMES.includes(n));
 if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; use ${FRAME_NAMES.join(",")}.`); process.exit(1); }
 const reduce = args.motion === "reduce";
 const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise"];
-const SETTINGS = new Set(["settings", "settings-about", "settings-live"]);
+const SETTINGS = new Set(["settings", "settings-about", "settings-live", "settings-notifications"]);
 
 // The code to render: this checkout, or the client and shared code of a ref extracted next to a copy of this script.
 fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
@@ -245,6 +245,8 @@ try {
           await page.waitForTimeout(300);
         }
         if (view === "settings-live") { await page.getByLabel("Set up live updates").first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
+        // A base without the notifications page keeps showing Settings, so Before and After share the entry point.
+        if (view === "settings-notifications") { await page.getByLabel(/^Open the notifications of /).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(600); }
         if (view === "settings-about") { await page.getByLabel("Open About").first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
       } else await page.getByText(LABEL[view], { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
       for (const text of openText ? openText.split(">") : []) { await page.getByLabel(text.trim()).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }

@@ -115,13 +115,22 @@ const out = {
     secretSet: false,
     text: "APM board diagnostics",
   }),
+  // The notifications page: the log newest first (one entry from an older run has no repo and no ref).
+  "apm.notify.log": {
+    entries: [
+      { at: Date.now() - 4 * 60_000, channel: "push", event: "pr.ready", repo: REPO, ref: { kind: "pr", number: 214 }, title: "Ready for approval", message: "PR #214 Board: notifications page with history" },
+      { at: Date.now() - 52 * 60_000, channel: "push", event: "issue.blocked", repo: REPO, ref: { kind: "issue", number: 198 }, title: "Blocked", message: "#198 Which provider should take the retry?" },
+      { at: Date.now() - 180 * 60_000, channel: "inbox", event: "pr.merged", repo: REPO, ref: { kind: "pr", number: 207 }, title: "Merged", message: "PR #207 Settings: one place for the Live updates flow" },
+      { at: Date.now() - 1560 * 60_000, channel: "push", event: "report.status", repo: null, ref: null, title: "APM status", message: "2 PRs to approve, 1 issue blocked" },
+    ],
+  },
   // The Docs view. Method names are strings, so a --ref run still builds against a base without the RPC.
   "apm.docs.list": { status: "ok", files: ["README.md", "CONTRIBUTING.md", "docs/board.md", "docs/design.md", "docs/running-agents.md", "workflow/spec/states.md", "workflow/spec/merge.md"] },
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
   [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
     repo: REPO, profile: activeProfile, revision: "r1", warnings: [], errors: [], file: `profiles/${activeProfile}.yml`,
-    config: { dispatch: { capacity: { implementer: 2, planner: 1, verifier: 2 }, maxOpenIssues: null, provider: top3 ? "codex" : "claude", ...(top3 ? { providers: ["codex", "claude", "agy:gemini"] } : {}), permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"] },
+    config: { dispatch: { capacity: { implementer: 2, planner: 1, verifier: 2 }, maxOpenIssues: null, provider: top3 ? "codex" : "claude", ...(top3 ? { providers: ["codex", "claude", "agy:gemini"] } : {}), permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"], notifications: { events: { "pr.merged": { channel: "inbox" }, "report.status": { channel: "off" }, "engine.stalled": { channel: "push", modes: { autopilot: "inbox" } } } } },
     sources: {
       "dispatch.capacity.implementer": { layer: "runtime", id: "o1", by: "maintainer", reason: "land one at a time", until: "2026-12-11T18:00:00Z" },
       "dispatch.capacity.planner": { layer: "profile", profile: activeProfile }, "dispatch.capacity.verifier": { layer: "kit" }, "dispatch.maxOpenIssues": { layer: "kit" },

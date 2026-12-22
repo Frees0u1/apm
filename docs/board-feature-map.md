@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-105 views, 313 sites.
+107 views, 316 sites.
 
 ## Board
 
@@ -895,8 +895,25 @@ Component `BoardSettings` in `client/SettingsView.tsx`.
 |---|---|
 | Settings › Rich sidebar | control |
 | Settings › Notifications | control |
+| Settings › Open the notification events | control |
 | Settings › Discard | control |
 | Settings › Save | control |
+
+## Notifications
+
+Component `NotificationsView` in `client/NotificationsView.tsx`.
+
+| Name | Kind |
+|---|---|
+| Notifications › Back | control |
+
+## Notifications
+
+Component `LogRow` in `client/NotificationsView.tsx`.
+
+| Name | Kind |
+|---|---|
+| Notifications › Show the card of an entry | control |
 
 ## GitHub settings
 

@@ -403,6 +403,14 @@ export const grantSchema = z.object({ id: z.string(), role: z.string(), pattern:
 export type Grant = z.infer<typeof grantSchema>;
 export const profileEntrySchema = z.object({ name: z.string(), kind: z.enum(["local", "template"]), active: z.boolean(), file: z.string() });
 export type ProfileEntry = z.infer<typeof profileEntrySchema>;
+// One entry of the notification log (`apm-flow notify log --json`), newest first. `at` is epoch milliseconds; `repo` and `ref` are null on an older entry.
+export const notifyLogEntrySchema = z.object({
+  at: z.number(), channel: z.string(), event: z.string(), repo: z.string().nullable(),
+  ref: z.object({ kind: z.enum(["issue", "pr"]), number: z.number() }).nullable(),
+  title: z.string(), message: z.string(),
+});
+export type NotifyLogEntry = z.infer<typeof notifyLogEntrySchema>;
+export const notifyLogSchema = z.array(notifyLogEntrySchema);
 export const configViewSchema = z.object({
   repo: z.string(), profile: z.string().nullable(), revision: z.string(), config: z.record(z.string(), z.unknown()),
   sources: z.record(z.string(), sourceSchema), warnings: z.array(z.string()), errors: z.array(z.string()),
