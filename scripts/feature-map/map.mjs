@@ -276,7 +276,7 @@ export const GROUPS = [
   { view: "Docs file list", file: "Docs.tsx", component: "FileList", controls: [["Open file", "Open "]] },
   {
     view: "Stats checkout", file: "Stats.tsx", component: "CheckoutRow",
-    controls: [["Choose checkout", "Choose checkout"], ["Checkout path", "Checkout path of "], ["Save", "Save the checkout path"], ["Use found", "Clear the path and use the checkout found"], ["Cancel", "Cancel"]],
+    controls: [["Change", "Change checkout"], ["Checkout path", "Checkout path of "], ["Save", "Save the checkout path"], ["Use found", "Clear the path and use the checkout found"], ["Cancel", "Cancel"]],
   },
 ];
 

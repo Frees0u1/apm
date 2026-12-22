@@ -52,7 +52,7 @@ const WINDOW_OPTIONS: { value: StatsWindow; label: string }[] = [
 export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: StatsWindow): void }) {
   const { c, compact } = useUi();
   const [choosing, setChoosing] = useState(false);
-  // Opening the editor replaces the Choose checkout button; closing it returns focus to the button.
+  // Opening the editor replaces the Change button on the checkout row (or Choose checkout in the empty state); closing it returns focus to that button.
   const remember = useFocusReturn(choosing);
   const fetch = useRpc(agentStats);
   const repo = p.repo;
@@ -382,10 +382,10 @@ export function PrAgents({ data }: { data: Result | undefined }) {
 
 /* ---------- The checkout in use (8.6) ---------- */
 
-// Which checkout the figures come from and how it was found, with Choose checkout to set, change or clear the path. The path is
+// One line: which checkout the figures come from (the source sentence is in the accessible label only), with Change to set, change or clear the path. The path is
 // checked first (`checkCheckouts`), then saved alone: only `statsCheckouts` is patched, so an open Settings form is untouched.
 function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: boolean; onEditing(on: boolean): void }) {
-  const { c, compact } = useUi();
+  const { c } = useUi();
   const qc = useQueryClient();
   const store = useSettings(apmSettings);
   const fetch = useRpc(statsCheckouts);
@@ -419,16 +419,14 @@ function CheckoutRow({ repo, editing, onEditing }: { repo: string; editing: bool
       setBusy(false);
     }
   };
-  const muted = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
   return (
     <View style={{ gap: space[2] }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], flexWrap: "wrap" }}>
-        <View accessible accessibilityLabel={`Checkout of ${repo}: ${found?.path ?? "none"}. ${checkoutSourceText(found)}`} style={{ flex: 1, minWidth: compact ? "100%" : 240, gap: optical }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+        <View accessible accessibilityLabel={`Checkout of ${repo}: ${found?.path ?? "none"}. ${checkoutSourceText(found)}`} style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[2] }}>
           <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Checkout</Text>
-          <Text selectable numberOfLines={1} style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: found?.path ? c.foreground : c.foregroundMuted }}>{found?.path ?? (q.isLoading ? "Looking for a checkout…" : "No checkout")}</Text>
-          {found ? <Text style={muted}>{checkoutSourceText(found)}</Text> : null}
+          <Text selectable numberOfLines={1} ellipsizeMode="head" style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: type.meta.fontSize, color: found?.path ? c.foreground : c.foregroundMuted }}>{found?.path ?? (q.isLoading ? "Looking for a checkout…" : "No checkout")}</Text>
         </View>
-        {editing ? null : <Btn kind="secondary" label="Choose checkout" a11y="Choose checkout" onPress={open} />}
+        {editing ? null : <Btn kind="quiet" label="Change" a11y="Change checkout" onPress={open} />}
       </View>
       {editing ? (
         <View style={{ gap: space[2] }}>
