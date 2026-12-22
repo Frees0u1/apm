@@ -21,7 +21,8 @@ import { covers, isNativeQuestion, normalize, reportQuestion } from "./broker-re
 import { ownTaskDirs } from "./task-dir.mjs";
 import { allows } from "./manifest.mjs";
 import { simples, stripGitGlobals } from "./parse-cmd.mjs";
-import { inside, unwrapShellC, expandLoop } from "./shell-loop.mjs";
+import { isInside } from "./paths.mjs";
+import { unwrapShellC, expandLoop } from "./shell-loop.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
 import { providerInfoQuery } from "./read-queries.mjs";
 import { needsRule } from "./needs-rule.mjs";
@@ -81,7 +82,7 @@ function lastCd(part, idx, { bad, cwd, cands, dirsOf }, ctx) {
 function isMedia(words, bad, partCtx, scratch) {
   const args = words.slice(1).filter((w) => !w.startsWith("-"));
   if (bad || !scratch || args.length === 0) return false;
-  const inScratch = (w) => !w.includes("~") && !expands(w) && inside(path.resolve(partCtx.cwd || partCtx.worktree, w), scratch);
+  const inScratch = (w) => !w.includes("~") && !expands(w) && isInside(path.resolve(partCtx.cwd || partCtx.worktree, w), scratch);
   if (["mkdir", "rm"].includes(words[0])) return args.every(inScratch);
   return ["cp", "mv"].includes(words[0]) && inScratch(args.at(-1)) && args.slice(0, -1).every((w) => (words[0] === "mv" ? inTree(w, partCtx) : readable(w, partCtx)));
 }
@@ -204,7 +205,7 @@ function editUnit(req, ctx) {
   const c = classify(req, ctx);
   // An absolute path only: a relative one is not placed in the memory directory by accident.
   const memory = !!req.path && path.isAbsolute(req.path) && inMemoryDir(req.path, ctx, null);
-  return { kind: "edit", path: req.path, inWorktree: !!file && inside(file, ctx.worktree), escapes: !c, c, cap: c?.cap, memory };
+  return { kind: "edit", path: req.path, inWorktree: !!file && isInside(file, ctx.worktree), escapes: !c, c, cap: c?.cap, memory };
 }
 
 // The units a request is judged as: one per simple command of a shell line, else the request itself. A unit carries

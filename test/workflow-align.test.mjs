@@ -156,6 +156,8 @@ test("headless access: detected from the providers' own settings files", async (
   assert.deepEqual(HEADLESS_ACCESS.codex(files({ "config.toml": '[sandbox_workspace_write]\nwritable_roots = ["/r/.git"]\nnetwork_access = true\n' })), []);
   assert.deepEqual(HEADLESS_ACCESS.codex(files({ "config.toml": "[sandbox_workspace_write] # note\nnetwork_access = true\n" })), []);
   assert.equal(HEADLESS_ACCESS.codex(files({ "config.toml": "[sandbox_workspace_write]\nwritable_roots = []\n[other]\nnetwork_access = true\n" })).length, 1);
+  // An invalid config.toml reports the gap and does not throw.
+  assert.equal(HEADLESS_ACCESS.codex(files({ "config.toml": "[sandbox_workspace_write\nnetwork_access = true\n" })).length, 1);
   // Codex CLI 0.173.0 has no `exec --full-auto`; the default uses the explicit sandbox flag.
   assert.deepEqual(PROVIDERS.codex.command.slice(0, 4), ["codex", "exec", "--sandbox", "workspace-write"]);
   // Muse: writes outside the worktree are the gap until the local profile lifts the sandbox.
