@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { decide } from "../workflow/lib/broker.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
-import { answerPermission, brokerRequests, buildAskRecord, denialMessage } from "../workflow/lib/engine/permissions.mjs";
+import { answerPermission, brokerRequests, buildAskRecord, denialMessage, parseDraftOption } from "../workflow/lib/engine/permissions.mjs";
 import { createRun, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { rolePolicy, compile, POLICY_ROLES } from "../workflow/lib/policy.mjs";
 import { draftFacts } from "../workflow/lib/request.mjs";
@@ -95,7 +95,7 @@ test("intake ask: the card carries the draft; Always allow writes no grant; a de
   const ask = cur.asks["perm-1"];
   assert.equal(ask.held, "intake-file");
   assert.equal(ask.pattern, null);
-  assert.deepEqual(ask.draft, { repo: "local/" + path.basename(dir), title: "Overridden", type: "Bug", labels: ["Area:Kit", "Priority:P1"], body: "Body" });
+  assert.deepEqual(ask.draft, { repo: "local/" + path.basename(dir), title: "Overridden", type: "Bug", labels: ["Area:Kit", "Priority:P1"], body: "Body", file: ".apm/tmp/draft.json", noEdit: "the command sets --title, which is put over the draft file; edit the file instead" });
   assert.equal(responses.length, 0, "the run waits");
   const res = await answerPermission(engine, run, "perm-1", "deny", { by: "alice", backend, note: "Not now: file it by hand." });
   assert.equal(res.answer, "deny");
@@ -138,5 +138,116 @@ test("intake ask: buildAskRecord of another request has no draft and keeps its p
   assert.equal(rec.held, undefined);
   assert.equal(rec.draft, undefined);
   assert.equal(rec.pattern, "npm pack *");
+});
+
+// A work directory with a draft file, and a run that waits on `command`.
+async function held(t, command, { draft = { title: "T", body: "B", type: "Bug", labels: ["Area:Kit"], state: "Triage" }, link = null } = {}) {
+  const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-intake-edit-")));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(work, ".apm", "tmp"), { recursive: true });
+  const file = path.join(work, ".apm", "tmp", "draft.json");
+  if (link) fs.symlinkSync(link, file);
+  else fs.writeFileSync(file, JSON.stringify(draft));
+  const s = setup(t, { cwd: work });
+  await brokerRequests(s.engine, readRun(s.dir, s.run), { requests: [bash(command, "perm-e")] }, s.backend);
+  return { ...s, work, file, read: () => JSON.parse(fs.readFileSync(file, "utf8")) };
+}
+
+test("intake edit: the edit goes into the draft file, other keys stay, then the agent gets allow", async (t) => {
+  const h = await held(t, FILE);
+  assert.equal(readRun(h.dir, h.run).asks["perm-e"].draft.noEdit, null);
+  const res = await answerPermission(h.engine, h.run, "perm-e", "once", { by: "alice", backend: h.backend, draft: { title: "New title", labels: ["Priority:P1"], body: "New body" } });
+  assert.equal(res.answer, "once");
+  assert.deepEqual(h.read(), { title: "New title", body: "New body", type: "Bug", labels: ["Priority:P1"], state: "Triage" });
+  assert.deepEqual(h.responses.map((r) => r.response), [{ behavior: "allow" }]);
+  assert.equal(readRun(h.dir, h.run).permissions["perm-e"], "approve");
+});
+
+test("intake edit: refused, with nothing written, for every line or answer that is not an editable filing", async (t) => {
+  const edit = { title: "X" };
+  const cases = [
+    [FILE + " --title Over", "once", "NO_EDIT"],
+    [FILE + " --body Over", "once", "NO_EDIT"],
+    [FILE + " --type Bug", "once", "NO_EDIT"],
+    [FILE + " --label A", "once", "NO_EDIT"],
+    ["apm-flow request file --file .apm/tmp/draft.json --note $HOME", "once", "NO_EDIT"],
+    ["apm-flow request file --title T", "once", "NO_EDIT"],
+    ["apm-flow request file --file ../outside.json", "once", "NO_EDIT"],
+    [FILE, "deny", "INVALID_ANSWER"],
+    [FILE, "always", "INVALID_ANSWER"],
+  ];
+  for (const [command, answer, code] of cases) {
+    const h = await held(t, command);
+    const before = fs.readFileSync(h.file, "utf8");
+    await assert.rejects(answerPermission(h.engine, h.run, "perm-e", answer, { by: "alice", backend: h.backend, draft: edit }), { code }, `${answer}: ${command}`);
+    assert.equal(fs.readFileSync(h.file, "utf8"), before, command);
+    assert.equal(h.responses.length, 0, command);
+    assert.equal(readRun(h.dir, h.run).permissions["perm-e"], "pending", command);
+  }
+});
+
+test("intake edit: a draft file that is a symlink out of the work directory is not written", async (t) => {
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "apm-intake-out-"));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  const target = path.join(outside, "target.json");
+  fs.writeFileSync(target, JSON.stringify({ title: "Outside" }));
+  const h = await held(t, FILE, { link: target });
+  const ask = readRun(h.dir, h.run).asks["perm-e"];
+  assert.match(ask.draft.error, /outside the working directory/);
+  assert.match(ask.draft.noEdit, /outside the working directory/);
+  await assert.rejects(answerPermission(h.engine, h.run, "perm-e", "once", { by: "alice", backend: h.backend, draft: { title: "X" } }), { code: "NO_EDIT" });
+  assert.equal(JSON.parse(fs.readFileSync(target, "utf8")).title, "Outside");
+});
+
+test("intake edit: an edit that is not a title, type, labels and body object is refused", async (t) => {
+  for (const bad of [{ title: 1 }, { labels: "a" }, { body: null }, { state: "Ready" }, [1]]) {
+    const h = await held(t, FILE);
+    await assert.rejects(answerPermission(h.engine, h.run, "perm-e", "once", { by: "alice", backend: h.backend, draft: bad }), { code: "INVALID_DRAFT" }, JSON.stringify(bad));
+    assert.equal(h.read().title, "T");
+    assert.equal(h.responses.length, 0);
+  }
+});
+
+test("intake edit: a draft that changed after the card was drawn is DRAFT_CHANGED, nothing is sent, and the card refreshes", async (t) => {
+  const h = await held(t, FILE);
+  for (const [draft, title] of [[null, "Changed by the agent"], [{ title: "Mine" }, "Changed again"]]) {
+    fs.writeFileSync(h.file, JSON.stringify({ title, body: "B" }));
+    await assert.rejects(answerPermission(h.engine, h.run, "perm-e", "once", { by: "alice", backend: h.backend, draft }), { code: "DRAFT_CHANGED" });
+    assert.equal(h.responses.length, 0);
+    assert.equal(h.read().title, title);
+    assert.equal(readRun(h.dir, h.run).asks["perm-e"].draft.title, title);
+  }
+  // The refreshed card is current, so the next answer goes through.
+  await answerPermission(h.engine, h.run, "perm-e", "once", { by: "alice", backend: h.backend, draft: { title: "Mine" } });
+  assert.equal(h.read().title, "Mine");
+  assert.deepEqual(h.responses.map((r) => r.response), [{ behavior: "allow" }]);
+});
+
+test("intake edit: a decline needs no draft check and gives the note", async (t) => {
+  const h = await held(t, FILE);
+  fs.writeFileSync(h.file, JSON.stringify({ title: "Changed" }));
+  await answerPermission(h.engine, h.run, "perm-e", "deny", { by: "alice", backend: h.backend, note: "Later." });
+  assert.match(h.responses[0].response.message, /Note: Later\./);
+  assert.notEqual(readRun(h.dir, h.run).state, "failed");
+});
+
+test("intake edit: a draft on a non-intake ask is refused", async (t) => {
+  const s = setup(t);
+  await brokerRequests(s.engine, readRun(s.dir, s.run), { requests: [bash("npm pack react", "perm-n")] }, s.backend);
+  await assert.rejects(answerPermission(s.engine, s.run, "perm-n", "once", { by: "alice", backend: s.backend, draft: { title: "X" } }), { code: "INVALID_ANSWER" });
+  assert.equal(s.responses.length, 0);
+});
+
+test("intake edit: the engine permission usage line names --draft, and the option parses to an object or INVALID_DRAFT", () => {
+  assert.match(fs.readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8"), /permission <run\|supervisor> <request> deny\|once\|always \[--by <who>\] \[--note <text>\] \[--draft '<json>'/);
+  assert.equal(parseDraftOption(null), null);
+  assert.deepEqual(parseDraftOption('{"title":"T"}'), { title: "T" });
+  assert.throws(() => parseDraftOption("{"), { code: "INVALID_DRAFT" });
+});
+
+test("intake edit: writeIntakeDraft keeps a file of the limit and refuses a larger edit", async (t) => {
+  const h = await held(t, FILE);
+  await assert.rejects(answerPermission(h.engine, h.run, "perm-e", "once", { by: "alice", backend: h.backend, draft: { body: "x".repeat(300 * 1024) } }), { code: "INVALID_DRAFT" });
+  assert.equal(h.read().body, "B");
 });
 

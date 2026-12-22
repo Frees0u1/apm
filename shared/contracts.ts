@@ -4,7 +4,7 @@ import { progressSchema } from "./progress.ts";
 import { AGENT_ROLES } from "./agents.ts";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema, lineEventsSchema } from "./agents-line.ts";
-import { attentionPageSchema, configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, mergeQueueSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
+import { attentionPageSchema, configViewSchema, engineStatusSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema,mergeQueueSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema } from "./panel.ts";
 import { intakeSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
 export * from "./request.ts";
@@ -248,6 +248,8 @@ export const permissionRespond = defineRpc({
     request: z.string(),
     answer: z.enum(["deny", "once", "always", "answer"]),
     answers: z.record(z.string(), z.string()).optional(),
+    note: z.string().optional(),
+    draft: intakeDraftEditSchema.optional(),
   }),
   output: ok,
 });

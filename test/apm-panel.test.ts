@@ -1002,6 +1002,27 @@ test("native question asks parse in askSchema (and pre-upgrade asks stay compati
   ]);
 });
 
+test("a held intake ask carries its draft; permission passes the decline note and the edited draft to the engine", async () => {
+  const held = {
+    run: "r3", request: "q-file", role: "planner", provider: "claude", model: null,
+    ref: { issue: 712, pr: null }, agentId: "a4", subject: "apm-flow request file --file d.json", rule: "rule:intake-file", pattern: null, at: iso(0),
+    held: "intake-file",
+    draft: { repo: "acme/widgets", title: "T", type: "Bug", labels: ["Area:Kit"], body: "B", file: "d.json", noEdit: null },
+  };
+  const parsed = panelSchema.parse(panel({ permissions: [held, { ...held, request: "q-bad", draft: { repo: "acme/widgets", error: "ENOENT", file: "d.json", noEdit: "ENOENT" } }] }));
+  assert.equal(parsed.permissions[0].draft?.noEdit, null);
+  assert.equal(parsed.permissions[1].draft?.error, "ENOENT");
+
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await apm.permission("acme/widgets", "r3", "q-file", "deny", undefined, "Not now");
+  await apm.permission("acme/widgets", "r3", "q-file", "once", undefined, undefined, { title: "New", labels: ["Area:Kit"], body: "B2" });
+  assert.deepEqual(f.calls.map((c) => c.args), [
+    ["engine", "permission", "r3", "q-file", "deny", "--note", "Not now", "--by", "alice"],
+    ["engine", "permission", "r3", "q-file", "once", "--draft", JSON.stringify({ title: "New", labels: ["Area:Kit"], body: "B2" }), "--by", "alice"],
+  ]);
+});
+
 /* ---------- The rich sidebar ---------- */
 
 const DAY = NOW - 6 * 3600_000;

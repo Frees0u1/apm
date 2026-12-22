@@ -276,7 +276,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(decideRpc, ({ repo, id, option, note }) => apm.decide(repo, id, option, note));
   server.handle(discussDecision, ({ repo, id }, { paseo }) => discussion.start(paseo, repo, id));
-  server.handle(permissionRespond, ({ repo, run, request, answer, answers }) => apm.permission(repo, run, request, answer, answers));
+  server.handle(permissionRespond, ({ repo, run, request, answer, answers, note, draft }) => apm.permission(repo, run, request, answer, answers, note, draft));
   server.handle(runRetry, ({ repo, run }) => apm.retry(repo, run));
   server.handle(runCancel, ({ repo, run }) => apm.cancel(repo, run));
   server.handle(runHandoff, ({ repo, run, to }) => apm.handoff(repo, run, to));
