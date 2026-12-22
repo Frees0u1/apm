@@ -358,3 +358,42 @@ test("the harness writes only inside its two roots", async () => {
   assert.equal(hashTree(work), before);
   assert.deepEqual(fs.readdirSync(tmp).sort(), ["scratch", "store", "work"]);
 });
+
+test("a dependent collector starts after its dependencies and reads their results", async () => {
+  let order = "";
+  const slow = { id: "a", run: async () => (await new Promise((r) => setTimeout(r, 20)), (order += "a"), { n: 1 }) };
+  const dep = {
+    id: "b",
+    dependsOn: ["a"],
+    run: async (ctx) => {
+      order += "b";
+      return { seen: ctx.results.a };
+    },
+  };
+  const r = await run([slow, dep]);
+  assert.equal(r.complete, true);
+  assert.equal(order, "ab");
+  assert.deepEqual(JSON.parse(fs.readFileSync(reportPath(), "utf8")).collectors[1].result, { seen: { n: 1 } });
+});
+
+test("a dependency that is not ok leaves the dependent notStarted with the reason dependency:<id>", async () => {
+  let started = false;
+  const bad = { id: "a", run: async () => { throw new Error("x"); } };
+  const dep = { id: "b", dependsOn: ["a"], run: async () => (started = true) };
+  const r = await run([bad, dep]);
+  assert.equal(started, false);
+  assert.equal(r.complete, false);
+  assert.deepEqual(r.collectors.map((c) => [c.id, c.status, c.reason]), [["a", "error", "error"], ["b", "notStarted", "dependency:a"]]);
+});
+
+test("a dependency that is listed after the dependent is refused", async () => {
+  await assert.rejects(run([{ id: "b", dependsOn: ["a"], run: async () => 1 }, ok("a")]), /must be listed before/);
+});
+
+test("write: false writes no report file and returns the report", async () => {
+  const r = await run([ok("a")], { write: false });
+  assert.equal(r.complete, true);
+  assert.deepEqual(r.files, []);
+  assert.equal(r.report.collectors[0].id, "a");
+  assert.equal(fs.existsSync(reportPath()), false);
+});

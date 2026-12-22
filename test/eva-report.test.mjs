@@ -1,0 +1,314 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { privateContent } from "../server/github-privacy.mjs";
+import { ORIGINS, generateReport, main, renderSummary } from "../scripts/eva/report.mjs";
+
+const SINCE = "2026-12-10T00:00:00Z";
+const UNTIL = "2026-12-12T00:00:00Z";
+const REPO = "owner/fixture";
+const HEAD40 = "a".repeat(40);
+const SCRIPTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "eva");
+
+let tmp;
+let netCalls;
+let savedFetch;
+
+beforeEach(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "eva-report-"));
+  netCalls = 0;
+  savedFetch = globalThis.fetch;
+  globalThis.fetch = () => {
+    netCalls++;
+    throw new Error("network is not allowed in this test");
+  };
+});
+
+afterEach(() => {
+  globalThis.fetch = savedFetch;
+  fs.rmSync(tmp, { recursive: true, force: true });
+  assert.equal(netCalls, 0);
+});
+
+const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+function put(root, files) {
+  for (const [rel, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), text);
+  }
+}
+function commitAll(dir) {
+  git(dir, ["init", "-q"]);
+  git(dir, ["add", "-A"]);
+  git(dir, ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "initial"]);
+}
+function hashTree(dir) {
+  const h = crypto.createHash("sha256");
+  const walk = (d) => {
+    for (const n of fs.readdirSync(d).sort()) {
+      const p = path.join(d, n);
+      if (fs.statSync(p).isDirectory()) walk(p);
+      else h.update(path.relative(dir, p)).update(fs.readFileSync(p));
+    }
+  };
+  walk(dir);
+  return h.digest("hex");
+}
+
+const ifs = (n) => Array.from({ length: n }, (_, i) => `  if (a === ${i}) return ${i};`).join("\n");
+const complex = (name) => `export function ${name}(a) {\n${ifs(10)}\n  return 0;\n}\n`;
+const lcov = (file, miss) => {
+  const rows = [`SF:${file}`];
+  for (let l = 2; l <= 11; l++) rows.push(`BRDA:${l},0,0,1`, `BRDA:${l},0,1,${miss.includes(l) ? "-" : 1}`);
+  rows.push("end_of_record");
+  return `${rows.join("\n")}\n`;
+};
+
+// A repository with one positive case and one clean control for each repository source.
+function makeRepo({ positive = true } = {}) {
+  const dir = path.join(tmp, positive ? "repo" : "clean-repo");
+  put(dir, {
+    "eslint.config.mjs": 'export default [{ files: ["**/*.mjs"], rules: { "no-empty": "error" } }];\n',
+    "eslint-suppressions.json": `${JSON.stringify(positive ? { "src/violation.mjs": { "no-empty": { count: 1 } }, "src/clean.mjs": { "no-empty": { count: 1 } } } : {})}\n`,
+    "src/violation.mjs": "if (globalThis.ok) {}\n",
+    "src/clean.mjs": "export const value = 42;\n",
+    "docs/a.md": positive ? "[good](b.md) and [bad](missing.md)\n" : "[good](b.md)\n",
+    "docs/b.md": "# b\n",
+    "scripts/gap.mjs": complex("gap"),
+    "scripts/covered.mjs": complex("covered"),
+  });
+  commitAll(dir);
+  const file = path.join(tmp, positive ? "lcov.info" : "clean-lcov.info");
+  fs.writeFileSync(file, positive ? `${lcov("scripts/gap.mjs", [5])}${lcov("scripts/covered.mjs", [])}` : lcov("scripts/covered.mjs", []));
+  return { dir, lcov: file };
+}
+
+const runRec = (id, role, state, result, at, phase = role === "implementer" ? "implement" : role) => ({
+  run: id,
+  role,
+  phase,
+  attempt: 1,
+  state,
+  ref: { issue: 5, pr: 7 },
+  profile: "claude",
+  provider: "claude",
+  model: "claude-x",
+  times: { admitted: at, reported: at, ended: at, updated: at },
+  ...(result ? { result } : {}),
+});
+
+// An engine state directory with one reviewer finding, one verifier failure, one merged PR and one CI failure.
+function makeState({ empty = false } = {}) {
+  const dir = path.join(tmp, empty ? "empty-state" : "state");
+  fs.mkdirSync(dir, { recursive: true });
+  if (empty) return dir;
+  const files = {
+    "runs/2026-12-10/r1.json": runRec("r1", "implementer", "done", null, "2026-12-10T07:00:00Z"),
+    "runs/2026-12-10/r2.json": runRec("r2", "reviewer", "reported", { status: "reviewed", findings: 2, head: HEAD40 }, "2026-12-10T08:00:00Z"),
+    "runs/2026-12-10/r3.json": runRec("r3", "verifier", "reported", { status: "fail", head: HEAD40 }, "2026-12-10T09:00:00Z"),
+    "runs/2026-12-10/r4.json": runRec("r4", "implementer", "recorded", { status: "awaiting-approval" }, "2026-12-10T06:30:00Z", "ci-fix"),
+  };
+  for (const [rel, rec] of Object.entries(files)) put(dir, { [rel]: JSON.stringify(rec) });
+  const lines = [
+    { at: "2026-12-10T10:00:00Z", kind: "merged", pr: 7, issue: 5, sha: "abcdef1234567", base: "main", files: ["src/a.mjs"] },
+    { at: "2026-12-10T06:00:00Z", kind: "implementer.event", event: "ci-fix", issue: 5, pr: 7, head: "abcdef1234567", key: "ci-fix:abcdef1234567:1001,1002", source: "ci" },
+  ];
+  put(dir, { "events/2026-12-10.jsonl": `${lines.map((l) => JSON.stringify(l)).join("\n")}\n` });
+  return dir;
+}
+
+const gen = (over = {}) => {
+  const repo = over.repo ?? makeRepo();
+  return generateReport({
+    since: SINCE,
+    until: UNTIL,
+    stateDir: over.stateDir ?? makeState(),
+    repository: REPO,
+    root: repo.dir,
+    storeDir: over.storeDir ?? path.join(tmp, "store"),
+    scratchRoot: path.join(tmp, "scratch"),
+    lcov: repo.lcov,
+    ...over.rest,
+  });
+};
+const store = (name = "store") => path.join(tmp, name);
+const read = (rel, s = store()) => fs.readFileSync(path.join(s, rel), "utf8");
+const result = (report, id) => report.collectors.find((c) => c.id === id).result;
+
+test("AC-1, AC-2, AC-3: one run writes report.json and summary.md with the five sources and every count in step", async () => {
+  const r = await gen();
+  assert.equal(r.complete, true);
+  assert.deepEqual(fs.readdirSync(store()).sort(), ["history", "report.json", "summary.md"]);
+  const report = JSON.parse(read("report.json"));
+  assert.equal(read("summary.md"), renderSummary(report));
+  assert.equal(report.coverage.complete, true);
+  assert.deepEqual(
+    report.coverage.collectors.map((c) => [c.id, c.status]),
+    ["eslint-suppressions", "doc-links", "coverage-gaps", "review-outcomes", "ci-recovery", "quality", "intervention", "failures", "proposals"].map((id) => [id, "ok"]),
+  );
+
+  // All five sources give a positive result.
+  assert.deepEqual(result(report, "eslint-suppressions").counts, { active: 1, obsolete: 1, failed: 0 });
+  assert.equal(result(report, "doc-links").samples.length, 1);
+  assert.equal(result(report, "coverage-gaps").samples.length, 1);
+  assert.equal(result(report, "review-outcomes").samples.length, 2);
+  assert.ok(result(report, "ci-recovery").summary.chains >= 1);
+  assert.deepEqual(report.samples.harvested.bySource, { "eslint-suppressions": 2, "doc-links": 1, "coverage-gaps": 1, "review-outcomes": 2 });
+  assert.equal(report.samples.harvested.total, 6);
+  assert.deepEqual(report.history.retained, report.samples.harvested.bySource);
+
+  // The origin of a merged delivery is unknown today and is never counted as human.
+  assert.deepEqual(report.deliveries.byOrigin, { human: 0, generated: 0, unknown: 1, other: 0, total: 1 });
+  assert.deepEqual(ORIGINS, ["human", "generated", "unknown", "other"]);
+
+  // Quality, intervention, failures and proposals results are in the report, and the summary shows their counts.
+  const summary = read("summary.md");
+  const counts = result(report, "proposals").counts;
+  assert.match(summary, new RegExp(`- candidates: ${counts.candidates}\\n- selected: ${counts.selected}\\n- excluded: ${counts.excluded}\\n- invalid: ${counts.invalid}\\n`));
+  assert.equal(counts.candidates, counts.selected + counts.excluded);
+  for (const c of report.coverage.collectors) assert.ok(summary.includes(`| ${c.id} | ${c.status} | ${c.coverage.records} | ${c.coverage.files} | ${c.coverage.bytes} |`));
+  assert.match(summary, /## Merged deliveries by origin\n\n\| human \| generated \| unknown \| other \| total \|\n\|---\|---\|---\|---\|---\|\n\| 0 \| 0 \| 1 \| 0 \| 1 \|/);
+  assert.equal(result(report, "failures").candidates.length, summary.match(/^\| [\w-]+ \| [\w-]+ \| \d+ \| (true|false) \| [\w-]+ \|$/gm).length);
+  assert.ok(result(report, "quality").denominators);
+  assert.ok(result(report, "intervention").decisions);
+});
+
+test("AC-3: empty inputs and clean controls give zero findings", async () => {
+  const r = await gen({ repo: makeRepo({ positive: false }), stateDir: makeState({ empty: true }) });
+  assert.equal(r.complete, true);
+  const report = JSON.parse(read("report.json"));
+  assert.equal(report.samples.harvested.total, 0);
+  assert.deepEqual(result(report, "eslint-suppressions").counts, { active: 0, obsolete: 0, failed: 0 });
+  assert.equal(result(report, "failures").candidates.length, 0);
+  assert.equal(result(report, "proposals").counts.selected, 0);
+  assert.deepEqual(report.deliveries.byOrigin, { human: 0, generated: 0, unknown: 0, other: 0, total: 0 });
+});
+
+test("AC-4: a failed write keeps the previous report.json and summary.md and names the reason", async () => {
+  const repo = makeRepo();
+  const stateDir = makeState();
+  await gen({ repo, stateDir });
+  const before = { report: read("report.json"), summary: read("summary.md") };
+  const later = (extra) => generateReport({ since: SINCE, until: "2026-12-12T12:00:00Z", stateDir, repository: REPO, root: repo.dir, storeDir: store(), scratchRoot: path.join(tmp, "scratch"), lcov: repo.lcov, ...extra });
+  const failOn = (name) => ({ rename: (from, to) => (to.endsWith(name) ? (() => { throw new Error("disk"); })() : fs.renameSync(from, to)) });
+  for (const name of ["summary.md", "report.json"]) {
+    await assert.rejects(later({ io: failOn(name) }), /disk/);
+    assert.equal(read("report.json"), before.report, name);
+    assert.equal(read("summary.md"), before.summary, name);
+    assert.equal(JSON.parse(read("incomplete.json")).coverage.reason, "write:failed");
+  }
+  assert.deepEqual(fs.readdirSync(store()).filter((n) => n.endsWith(".tmp")), []);
+  // A later good run replaces the pair and removes incomplete.json.
+  const ok = await later({});
+  assert.equal(ok.complete, true);
+  assert.notEqual(read("report.json"), before.report);
+  assert.equal(fs.existsSync(path.join(store(), "incomplete.json")), false);
+});
+
+test("AC-4: an outer abort and each exhausted budget keep the previous pair and write incomplete.json", async () => {
+  const repo = makeRepo();
+  const stateDir = makeState();
+  await gen({ repo, stateDir });
+  const before = { report: read("report.json"), summary: read("summary.md") };
+  const ctl = new AbortController();
+  ctl.abort("cancelled");
+  const cases = [
+    [{ signal: ctl.signal }, "cancelled"],
+    [{ limits: { maxRecords: 3 } }, /^budget:/],
+    [{ limits: { maxOutputBytes: 200 } }, "budget:maxOutputBytes"],
+    [{ limits: { maxElapsedMs: 0 } }, /^budget:/],
+  ];
+  for (const [rest, reason] of cases) {
+    const r = await gen({ repo, stateDir, rest });
+    assert.equal(r.complete, false, JSON.stringify(rest));
+    const inc = JSON.parse(read("incomplete.json"));
+    assert.equal(inc.coverage.complete, false);
+    if (typeof reason === "string") assert.equal(inc.coverage.reason, reason);
+    else assert.match(inc.coverage.reason, reason);
+    assert.equal(read("report.json"), before.report);
+    assert.equal(read("summary.md"), before.summary);
+  }
+});
+
+test("AC-5: a run interrupted while it commits resumes to the same report as a fresh run, and a repeat adds no samples", async () => {
+  const repo = makeRepo();
+  const stateDir = makeState();
+  // The first run fails when it commits the second source; the first source is already committed.
+  const failing = { rename: (from, to) => (to.endsWith(path.join("checkpoints", "doc-links.json")) ? (() => { throw new Error("disk"); })() : fs.renameSync(from, to)) };
+  await assert.rejects(gen({ repo, stateDir, rest: { historyIo: failing } }), /disk/);
+  assert.equal(fs.existsSync(path.join(store(), "report.json")), false);
+  assert.equal(JSON.parse(read("incomplete.json")).coverage.reason, "history:failed");
+  assert.ok(fs.existsSync(path.join(store(), "history", "checkpoints", "eslint-suppressions.json")));
+
+  const resumed = await gen({ repo, stateDir });
+  assert.equal(resumed.complete, true);
+  const fresh = await gen({ repo, stateDir, storeDir: store("fresh") });
+  assert.equal(fresh.complete, true);
+  assert.equal(read("report.json"), read("report.json", store("fresh")));
+  assert.equal(read("summary.md"), read("summary.md", store("fresh")));
+
+  const samples = hashTree(path.join(store(), "history", "samples"));
+  const again = await gen({ repo, stateDir });
+  assert.equal(again.complete, true);
+  assert.equal(hashTree(path.join(store(), "history", "samples")), samples);
+  assert.equal(read("report.json"), read("report.json", store("fresh")));
+  for (const c of Object.values(again.committed)) assert.equal(c.appended, 0);
+});
+
+test("AC-6: the run writes no engine state, publishes no private text, and the module graph has no network or engine import", async () => {
+  const stateDir = makeState();
+  const before = hashTree(stateDir);
+  const repo = makeRepo();
+  const status = git(repo.dir, ["status", "--porcelain"]);
+  await gen({ repo, stateDir });
+  assert.equal(hashTree(stateDir), before);
+  assert.equal(git(repo.dir, ["status", "--porcelain"]), status);
+  for (const f of ["report.json", "summary.md"]) {
+    const text = read(f);
+    assert.deepEqual(privateContent(text), [], f);
+    assert.equal(text.includes(tmp), false, f);
+    assert.doesNotMatch(text, /(^|[\s"(])\/(Users|home|tmp|var)\//, f);
+  }
+
+  const banned = new Set(["node:http", "node:https", "node:http2", "node:net", "node:dgram", "node:tls", "node:dns"]);
+  const seen = new Set();
+  const walk = (file) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const src = fs.readFileSync(file, "utf8");
+    for (const m of src.matchAll(/^(?:import|export)\s[^;]*?from\s+["']([^"']+)["']|^import\s+["']([^"']+)["']/gm)) {
+      const spec = m[1] ?? m[2];
+      assert.equal(banned.has(spec), false, `${path.relative(SCRIPTS, file)} imports ${spec}`);
+      if (spec.startsWith(".")) {
+        const target = path.resolve(path.dirname(file), spec);
+        // quality.mjs reads one pure statistics module of workflow/lib; the walk checks that module's imports too.
+        const rel = path.relative(path.resolve(SCRIPTS, "..", ".."), target).split(path.sep).join("/");
+        if (rel !== "workflow/lib/delivery-stats.mjs") assert.doesNotMatch(rel, /^workflow\/lib/, `${file} imports engine code`);
+        walk(target);
+      }
+    }
+  };
+  walk(path.join(SCRIPTS, "report.mjs"));
+  assert.ok(seen.size > 10);
+});
+
+test("main parses the options, prints the file names and refuses a missing window or an unknown flag", async () => {
+  const repo = makeRepo();
+  const stateDir = makeState();
+  let out = "";
+  const sink = { write: (s) => (out += s) };
+  const args = ["--since", SINCE, "--until", UNTIL, "--state-dir", stateDir, "--repo", REPO, "--root", repo.dir, "--store-dir", store(), "--lcov", repo.lcov];
+  const r = await main(args, { out: sink });
+  assert.equal(r.complete, true);
+  assert.match(out, /report: .*report\.json\nsummary: .*summary\.md\n/);
+  await assert.rejects(main(["--since", SINCE], { out: sink }), /--since and --until are required/);
+  await assert.rejects(main([...args, "--bogus", "1"], { out: sink }), /usage/);
+  const bad = await main([...args, "--max-output-bytes", "10"], { out: sink });
+  assert.equal(bad.complete, false);
+  assert.match(out, /incomplete \(budget:maxOutputBytes\)/);
+});
