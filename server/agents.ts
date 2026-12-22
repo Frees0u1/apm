@@ -3,8 +3,8 @@
 // Read-only. A missing or unreadable file means no agents, never an error on the board.
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { stateBase } from "./apm-paths.mjs";
 import { itemAgents, runsLedger, type LedgerAgent } from "../shared/agents.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { STATE_VERSION } from "../shared/state-version.mjs";
@@ -13,8 +13,7 @@ import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../shared/card-facts.
 import type { Raw as ProgressRaw } from "../shared/progress.ts";
 import type { MergeQueueEntryLike, QueuedJobLike, RunLike } from "../shared/review-placement.d.mts";
 
-export const stateBase = (env: NodeJS.ProcessEnv = process.env) =>
-  path.join(env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local", "state"), "apm");
+export { stateBase };
 
 // The kit names the directory from the origin remote's spelling; the board's may differ in case.
 export function stateDirOf(repo: string, base = stateBase()): string | null {
