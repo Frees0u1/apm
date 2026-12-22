@@ -243,6 +243,27 @@ test("an incomplete run commits nothing to the history, also when only the snaps
   assert.equal(fs.existsSync(path.join(store(), "history", "checkpoints")), false);
 });
 
+test("the run limits reach the eslint-suppressions and doc-links collectors", async () => {
+  // Only the two git blobs are over the limit: the other collectors read nothing that large.
+  const dir = path.join(tmp, "big-blobs");
+  put(dir, {
+    "eslint.config.mjs": 'export default [{ files: ["**/*.mjs"], rules: {} }];\n',
+    "eslint-suppressions.json": `{"src/a.mjs":{"no-empty":{"count":1}}}${" ".repeat(2000)}\n`,
+    "docs/a.md": `[b](b.md)\n${"x".repeat(2000)}\n`,
+    "docs/b.md": "# b\n",
+  });
+  commitAll(dir);
+  const r = await gen({ repo: { dir, lcov: null }, stateDir: makeState({ empty: true }), rest: { limits: { maxFileBytes: 1000 } } });
+  assert.equal(r.complete, false);
+  const statuses = Object.fromEntries(JSON.parse(read("incomplete.json")).coverage.collectors.map((c) => [c.id, c.status]));
+  assert.equal(statuses["eslint-suppressions"], "partial");
+  assert.equal(statuses["doc-links"], "partial");
+  assert.equal(statuses["coverage-gaps"], "ok");
+  // With the default limits the same repository gives a complete run.
+  const ok = await gen({ repo: { dir, lcov: null }, stateDir: makeState({ empty: true }) });
+  assert.equal(ok.complete, true);
+});
+
 test("the evidence file is read with a size bound and the errors name no path", async () => {
   const repo = makeRepo();
   const stateDir = makeState();
