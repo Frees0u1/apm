@@ -53,16 +53,21 @@ test("serve: each op answers the same JSON as its one-shot command (AC-1, AC-4, 
     { id: 5, op: "runs", args: { before: "v5", limit: 5 } },
     { id: 6, op: "runs", args: { attention: true } },
     { id: 7, op: "config-view" },
+    ...["status", "inbox", "runs", "runtime", "sidebar"].map((part, i) => ({ id: 8 + i, op: `panel-${part}` })),
   ];
   const r = cli(["engine", "serve", "--stdio"], requests.map((q) => JSON.stringify(q)).join("\n") + "\n");
   assert.equal(r.status, 0, r.stderr);
   const replies = lines(r.stdout);
   assert.deepEqual(replies.map((x) => [x.id, x.ok]), requests.map((q) => [q.id, true]));
   const by = Object.fromEntries(replies.map((x) => [x.id, x.json]));
-  assert.equal(by[1].protocol, 4);
+  assert.equal(by[1].protocol, 5);
   assert.equal(by[1].version, cli(["version"]).stdout.trim());
   const strip = (v) => JSON.parse(JSON.stringify(v, (k, x) => (k === "at" ? undefined : x)));
   assert.deepEqual(strip(by[2]), strip(one("engine", "panel", "--live", "--json")));
+  // Each part op answers what `engine panel --live --part <name> --json` prints.
+  ["status", "inbox", "runs", "runtime", "sidebar"].forEach((part, i) => assert.deepEqual(strip(by[8 + i]), strip(one("engine", "panel", "--live", "--part", part, "--json")), part));
+  assert.equal(cli(["engine", "panel", "--part", "status"]).status, 2, "--part needs --live");
+  assert.equal(cli(["engine", "panel", "--live", "--part", "nope"]).status, 2, "an unknown part");
   assert.deepEqual(by[3], one("engine", "merge-queue", "--json"));
   assert.deepEqual(by[4], one("engine", "runs", "--rows", "--limit", "1", "--json"));
   assert.deepEqual(by[5], one("engine", "runs", "--rows", "--before", "v5", "--limit", "5", "--json"));
@@ -75,7 +80,7 @@ test("serve: each op answers the same JSON as its one-shot command (AC-1, AC-4, 
 test("serve: a bad line gets an ok:false reply and the worker goes on (AC-2)", () => {
   const deps = { version: "9.9.9" };
   const ask = (line) => handleRequest(line, { root: "/unused", deps });
-  assert.deepEqual(ask('{"id":1,"op":"hello"}'), { id: 1, ok: true, json: { protocol: 4, version: "9.9.9" } });
+  assert.deepEqual(ask('{"id":1,"op":"hello"}'), { id: 1, ok: true, json: { protocol: 5, version: "9.9.9" } });
   assert.deepEqual(ask("not json"), { id: null, ok: false, error: "not JSON" });
   assert.deepEqual(ask('{"id":2}'), { id: 2, ok: false, error: "op is required" });
   assert.deepEqual(ask('{"id":3,"op":"nope"}'), { id: 3, ok: false, error: "unknown op nope" });
@@ -86,7 +91,7 @@ test("serve: a bad line gets an ok:false reply and the worker goes on (AC-2)", (
   assert.match(badKey.error, /unknown arg state/);
   assert.match(ask('{"id":8,"op":"runs","args":{"toString":"x"}}').error, /unknown arg toString/);
   assert.match(ask('{"id":9,"op":"constructor"}').error, /unknown op/);
-  for (const op of ["hello", "panel-live", "merge-queue", "config-view"]) assert.deepEqual(ask(`{"id":10,"op":"${op}","args":{"foo":true}}`), { id: 10, ok: false, error: `${op}: unknown arg foo` });
+  for (const op of ["hello", "panel-live", "panel-status", "panel-inbox", "panel-runs", "panel-runtime", "panel-sidebar", "merge-queue", "config-view"]) assert.deepEqual(ask(`{"id":10,"op":"${op}","args":{"foo":true}}`), { id: 10, ok: false, error: `${op}: unknown arg foo` });
   assert.equal(ask('{"id":11,"op":"hello","args":{}}').ok, true);
   assert.equal(ask("[1]").ok, false);
   assert.equal(ask('{"id":7,"op":"hello"}').ok, true);

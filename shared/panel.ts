@@ -391,6 +391,23 @@ export type AttentionPage = z.infer<typeof attentionPageSchema>;
 // `mergeQueue` is the raw record without the merged tail.
 export const livePanelSchema = panelSchema.extend({ live: z.literal(true).optional() });
 export type LivePanel = z.infer<typeof livePanelSchema>;
+// The parts of the live panel (`engine panel --live --part <name>`, the `panel-<name>` ops of `engine serve`): the fields
+// of `livePanelState` that one subscription reads. `liveRuns` counts the live runs (the status part carries no run rows).
+export const liveStatusSchema = panelSchema.pick({ at: true, health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, nonBlocking: true, preflight: true, profile: true, runtime: true, narrative: true, outbox: true, watch: true, models: true, decisions: true, permissions: true, mergeQueue: true, attention: true, capacity: true, providers: true, queue: true }).extend({ liveRuns: z.number() });
+export const liveInboxSchema = panelSchema.pick({ at: true, decisions: true, permissions: true, noVerdict: true, mergeQueue: true });
+export const liveRunsSchema = panelSchema.pick({ at: true, runs: true, runsTotal: true, runsMore: true, runsCursor: true, queued: true });
+export const liveRuntimeSchema = panelSchema.pick({ at: true, runtime: true, runtimeError: true });
+// What the sidebar totals for one repository. `paused`: an unexpired all-provider pause. `supervisorDecisions`: the open
+// decisions routed to the supervisor. `runs`: the live runs.
+export const liveSidebarSchema = z.object({
+  at: z.string(), stale: z.boolean().nullable(), paused: z.boolean(), supervisorMode: z.enum(["idle", "copilot", "autopilot"]), supervisorOnline: z.boolean(),
+  decisions: z.number(), supervisorDecisions: z.number(), toApprove: z.number(), runs: z.number(), day: panelSchema.shape.day,
+});
+export type LiveStatus = z.infer<typeof liveStatusSchema>;
+export type LiveInbox = z.infer<typeof liveInboxSchema>;
+export type LiveRuns = z.infer<typeof liveRunsSchema>;
+export type LiveRuntime = z.infer<typeof liveRuntimeSchema>;
+export type LiveSidebar = z.infer<typeof liveSidebarSchema>;
 export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(runtimeEntrySchema), error: z.string().nullable() });
 
 // One link of a value's chain (`config --sources`, `config explain`): the layer and what qualifies it.
