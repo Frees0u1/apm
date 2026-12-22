@@ -25,7 +25,7 @@ const out = path.resolve(root, args.out ?? ".apm/tmp/shots");
 const views = list(args.views, "tasks,reviews");
 const themes = list(args.themes, "light,dark");
 const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { width: 390, height: 844, compact: true },
-  "phone-320": { width: 320, height: 640, compact: true }, "phone-375": { width: 375, height: 812, compact: true } };
+  "phone-320": { width: 320, height: 640, compact: true }, "phone-360": { width: 360, height: 800, compact: true }, "phone-375": { width: 375, height: 812, compact: true } };
 const wanted = list(args.sizes, "wide,phone");
 // --height <px> renders taller than the default so a lower panel is in the picture; --open <text> clicks the first control whose
 // accessible name contains the text (a row that opens a sheet) and the files get a -open suffix; "a > b" presses a, then b.
@@ -215,6 +215,8 @@ try {
         await page.getByText(view === "apm-config" ? LABEL.apm : LABEL.stats, { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
         await page.waitForTimeout(400);
         const opener = view === "apm-config" ? page.getByLabel(/^Profile .*\. Open (Settings|the APM configuration)$/) : page.getByRole("button", { name: /^(Change|Choose) checkout$/ });
+        // On a phone the Profile row sits under the closed Details row.
+        if (view === "apm-config" && !(await opener.count())) { await page.getByLabel(/^Details, /).first().click({ timeout: 3000 }).catch(() => {}); await page.waitForTimeout(300); }
         if (await opener.count()) await opener.first().click({ timeout: 3000 });
         else {
           await page.getByLabel("Settings", { exact: true }).first().click({ timeout: 3000 }).catch(() => {});

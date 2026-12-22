@@ -16,7 +16,7 @@ const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 const runsOf = (runs, e) => runs.filter((r) => (e.pr != null && r.ref?.pr === e.pr) || (e.issue && r.ref?.issue === e.issue && r.ref?.pr == null));
 
 // One merged PR as numbers. cycleMs is null when no implementer run has a start time (it is left out of the median).
-function prFacts(runs, e) {
+export function prFacts(runs, e) {
   const mine = runsOf(runs, e);
   const impl = mine.filter((r) => r.role === "implementer");
   const at = ms(e.at);
@@ -28,6 +28,9 @@ function prFacts(runs, e) {
   const profile = first?.profile ?? "(none)";
   return { key: e.issue ?? e.pr, at, day: dayOf(at), cycleMs, firstPass, findings, profile, revise: impl.filter((r) => r.phase === "revise").length };
 }
+
+// First pass for Eva (scripts/eva/quality.mjs): no verifier fail and no revise round.
+export const isFirstPass = (f) => f.firstPass && f.revise === 0;
 
 function summarize(facts) {
   const n = facts.length;

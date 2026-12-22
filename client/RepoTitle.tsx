@@ -8,7 +8,7 @@ import { RepoEnginesContext } from "./RepoEngines";
 import { useRequests } from "./Requests";
 import { optical, radius, space, type } from "./tokens";
 
-// The brand mark, then the title. On a phone a failed request adds a worded pill beside the Status button: the mark then gives its
+// The brand mark, then the title. On a phone a failed request adds a worded pill beside the Outbox, Requests and Settings buttons: the mark then gives its
 // room to the name, and under 360 px the name is shown without its owner (its accessible name keeps both). The title names the repository the Board shows. With several repositories it is a button that opens the list; each row
 // counts the items waiting for you there, and a dot on the title says another repository has some (docs/design.md 2.1).
 export function RepoTitle(p: { repos: string[]; repo: string; onRepo(repo: string): void }) {

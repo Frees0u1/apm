@@ -282,6 +282,40 @@ A complex function with only covered branches gives no sample. A complex functio
 
 **Collector.** `coverageGapsCollector(options)` returns a collector for [Run budget](#run-budget). It reads every file through `ctx.read` and counts each sample with `ctx.take`, so the shared budget applies. A `maxFileBytes` or `maxRecords` limit makes the status `partial`. The run is then incomplete, and the harness writes no report that looks complete. The result is `{ samples, unknown, excluded }`.
 
+## Delivery quality
+
+[`scripts/eva/quality.mjs`](../../scripts/eva/quality.mjs) measures what happened to the work of a fixed cohort. It reads one [delivery snapshot](#delivery-snapshot) and an optional local file of regression evidence. It is offline. It makes no network call and no GitHub call. It imports no engine code and runs outside the engine tick. It publishes nothing and does not change dispatch or supervisor authority. It is a library and has no command. The result is `{ v: 1, kind: "eva.quality", snapshot, window, cutoff, maturityDays, cohort, outcomes, regressions, rates, denominators, groups, coverage, exclusions }`.
+
+**Cohort.** The cohort is the set of issues whose first visible implementer run was admitted in `[since, until)`. The outcomes are as of the `cutoff`, which is `until`. The snapshot has runs from one window before `since` only. An issue whose first visible implementer run is not an `implement` run probably began before that reach. The measure leaves it out and counts it in `exclusions.lookbackEdge`. `exclusions.mergedWithoutIssue` and `exclusions.mergedOutsideCohort` count the merges in the window that no cohort issue owns.
+
+**Outcomes.** Each cohort issue has exactly one outcome:
+
+- `firstPass`: merged, with no verifier `fail` run and no `revise` implementer run. The rule is `isFirstPass` in `workflow/lib/delivery-stats.mjs`.
+- `rework`: merged, with at least one of those two.
+- `blocked`: not merged, and the newest run is `suspended` or reported `needs-user`.
+- `open`: not merged, and any run is live (a run that reported `failed` is not live), or the newest run is recorded with another status.
+- `abandoned`: not merged, no run is live, and the newest run ended as `failed`, `cancelled`, `lost` or `no_report`, or was recorded with the report status `failed`.
+- `unknown`: not merged, and the newest run has a state that the measure does not know.
+
+An issue with more than one merge uses its earliest merge. The measure never infers success. `rates` give `firstPass` and `rework` as a share of the merged issues, `blocked` and `abandoned` as a share of the cohort, and `regression` as `confirmed / (confirmed + clean)`. `denominators` gives each divisor. A rate with a divisor of 0 is `null`.
+
+**Regression evidence.** The caller gives a JSONL file. Each line is `{ "v": 1, "kind": "eva.regression" | "eva.revert", "pr": <integer>, "evidence": <ID>, "at": <ISO instant with time zone>, "coveredUntil": <ISO instant> }`. `coveredUntil` is optional. A line with another key, a bad value or a free-text field is invalid and is counted. A repeated (`kind`, `pr`, `evidence`) counts once. `coveredUntil` says that the file is complete up to that instant. The latest value in the file counts. A caller that gives no `coveredUntil` makes no claim of completeness. A file with an invalid line also makes no claim, because the dropped line can hold a regression. Each mature merge without a record is then `missing`.
+
+**Regressions.** A merge is mature when `merge.at + maturityDays <= cutoff`. The default is 7 days. Each merge of a cohort issue has one status:
+
+- `immature`: not yet mature. Its evidence is not scored.
+- `confirmed`: mature, with an `eva.regression` record whose `at` is in `[merge.at, merge.at + maturityDays)`.
+- `clean`: mature, with no such record, and `coveredUntil` is at or after `merge.at + maturityDays`.
+- `missing`: mature, with no such record, and no evidence file, no `coveredUntil`, or a `coveredUntil` that is too early. Missing evidence is never `clean`.
+
+An `eva.revert` record never confirms a regression. `revertOnly` counts the mature merges that have a revert record and no confirmed regression. Record counters: `unattributed` (the PR is not a cohort merge, or `at` is outside its window), `unscored` (the record belongs to an immature merge) and `afterCutoff` (`at` is at or after the cutoff). All intervals are half-open.
+
+**Groups.** `groups.origin`, `groups.size` and `groups.domain` each hold `{ coverage, exclusions, values }`. The label of an issue comes from the optional `labels` map `{ <issue>: { origin, size, domain } }`, then from the `merged` fields of the snapshot. A missing label, a label of `unknown` and an invalid label go to the value `unknown`. `coverage` counts `labeled`, `unknown` and `invalid` issues. Each entry in `values` has the same counts, `rates` and `denominators` as the whole result. `exclusions` is the cohort exclusion count, which applies to every group.
+
+**Baseline.** `writeBaseline(storeDir, result, { replace })` stores a result as `quality-baseline.json` in the Eva store, `.apm/eva/`, in one atomic write. It refuses to overwrite a baseline unless the caller passes `replace: true`. A run never replaces the baseline by itself. `readBaseline` returns `null` when there is none and throws for a file that is not a quality result. `compareToBaseline(current, baseline)` compares only results with a window of the same length and the same `maturityDays`. Otherwise it returns `{ comparable: false, reason }`. A comparable result holds the change in each rate, current minus baseline, in total and for each group value. A change is `null` when either rate is `null`.
+
+**Collector.** `qualityCollector({ snapshot, evidenceFile, labels, maturityDays })` returns a collector for [Run budget](#run-budget). It reads the file through `ctx.read` and counts each record with `ctx.take`. A refused read or record makes the status `partial`. The measure then treats the evidence as missing, and the run writes no report that looks complete. The collector writes no file.
+
 ## Review outcome samples
 
 [`scripts/eva/review-outcomes.mjs`](../../scripts/eva/review-outcomes.mjs) is an Eva detector. It turns the reviewer and verifier runs of a [delivery snapshot](#delivery-snapshot) into delivery samples. It is offline. It reads only the projected snapshot. The snapshot holds no finding text, summary, comment, transcript or path. The detector reads no file, makes no network call and imports no engine code. It publishes nothing and does not change dispatch or supervisor authority.
@@ -323,6 +357,30 @@ A run in any other state has no report yet or has none to read: it is counted in
 **Collector.** `reviewOutcomesCollector({ snapshot, repository })` returns a collector for [Run budget](#run-budget). It counts each sample with `ctx.take` and checks `ctx.signal` before each sample. A `maxRecords` limit makes the status `partial`. The result is `{ samples, counts }`.
 
 **Store.** `commitReviewOutcomes(history, samples)` calls `checkpoint("review-outcomes", expect)` and then `commit("review-outcomes", samples, checkpoint)` on a [sample history](#sample-history) store. The input is a snapshot and not a file, so the checkpoint has no `files`. A second commit of the same samples appends nothing.
+
+## ESLint suppression samples
+
+[`scripts/eva/eslint-suppressions.mjs`](../../scripts/eva/eslint-suppressions.mjs) reads `eslint-suppressions.json` at a pinned git revision and emits delivery samples. It exports `scanSuppressions` and `createCollector`. The module runs offline under the shared run budget. It never installs packages, runs `npm` or `npx`, or modifies tracked files.
+
+**Input.** The collector resolves `revision` to a full 40-character SHA. It reads `<sha>:eslint-suppressions.json` and each target file with `git cat-file` through `execFileSync` with argument arrays and no shell. Each target path must match `SAFE_PATH` and the canonical-path rule before git reads it. The collector checks each blob size with `git cat-file -s` against `maxFileBytes` before it reads the blob. An empty suppression file (`{}`) produces zero samples and zero failed checks.
+
+**Classes.** The collector lints each file in memory with the ESLint Node API (`new ESLint({ cwd, overrideConfigFile, fix: false, cache: false })` and `lintText`). It applies no suppressions and counts only messages whose `ruleId` matches the entry.
+
+- `active-violation`: the rule reports one or more messages.
+- `obsolete-suppression`: the rule reports zero messages.
+
+Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-suppressions"`. `input` is `{ kind: "eslint.suppressions", v: 1 }`. `target.symbol` encodes the rule ID reversibly (`/` becomes `:`, leading `@` becomes `$`). `evidence` holds a deterministic check ID hashed from the revision, path and rule. `observation.revision` equals the pinned SHA.
+
+**Failed checks.** Any other outcome becomes a failed check `{ check, path, rule, reason }` and produces no sample. A failed check holds no error text, no absolute path and no private text. Reason codes:
+
+- `stale-revision`: the revision does not resolve, or `eslint.config.mjs` or `eslint/**` in the checkout differs from the pinned revision. A file with type-aware parsing (`parserOptions.projectService` or `parserOptions.project`) also fails with `stale-revision` when the checkout differs from the pinned revision or has untracked files. The collector lints no stale entry.
+- `rule-unavailable`: the rule is undefined, disabled or absent from the config for the file.
+- `file-missing`: the file is absent at the pinned revision.
+- `parse-error`: ESLint reports a fatal parse error for the file.
+- `too-large`: the blob exceeds `maxFileBytes`.
+- `bad-entry`: the entry has an unsafe path, an invalid shape, private content or an unencodable rule ID.
+
+**Isolation and budget.** Each entry costs one `take()`. Entries beyond `maxRecords` or after an abort count as `truncated`, so the collector finishes as `partial` instead of `ok`. The scan writes nothing to the worktree, the index, refs or `eslint-suppressions.json`.
 
 ## Intervention and recovery
 
