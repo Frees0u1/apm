@@ -543,7 +543,7 @@ export function livePanelState({ config, dir, state = filesState(dir), store = n
   });
   const queue = readMergeQueue(st);
   const dayMerged = (Array.isArray(queue?.dayMerged) ? queue.dayMerged : []).filter((t) => Number.isFinite(t) && t >= now - LOCAL_DAY_MS);
-  const wireQueue = queue && "dayMerged" in queue ? (({ dayMerged: _, ...rest }) => rest)(queue) : queue;
+  const wireQueue = queue && ("dayMerged" in queue || "recentMerged" in queue) ? (({ dayMerged: _, recentMerged: __, ...rest }) => rest)(queue) : queue;
   const bindingByIssue = new Map(bindings.map((b) => [b.issue, b]));
   const toApprove = (snap?.prs || [])
     .filter((p) => {
