@@ -134,6 +134,10 @@ If the two SHAs differ, or the file is missing, the detector reports the functio
 
 `scripts/eva/review-outcomes.mjs` turns the reviewer and verifier runs of a delivery snapshot into samples. It exports `extractReviewOutcomes`, `reviewOutcomesCollector` and `commitReviewOutcomes`. It is a library and has no command. It reads only the snapshot, so no finding text or path reaches a sample. Each sample keeps the issue, the revision, the role, the outcome class and the evidence IDs. It tells reviewer findings, verifier failures and missing reports apart, and counts runs that it cannot classify. [Review outcome samples](../workflow/spec/report.md#review-outcome-samples) gives the classes, the dedupe rule and the counts. `test/eva-review-outcomes.test.mjs` tests the module.
 
+### ESLint suppression samples
+
+`scripts/eva/eslint-suppressions.mjs` reads `eslint-suppressions.json` at a pinned git revision and checks each entry with the repository ESLint config in isolation. It exports `scanSuppressions` and `createCollector` for `runCollectors`. It emits `active-violation` and `obsolete-suppression` samples in the shared format and records failed checks by reason code. It is offline, writes no tracked files and has no new command. [ESLint suppression samples](../workflow/spec/report.md#eslint-suppression-samples) gives the input, classes, reason codes and isolation rules. `test/eva-eslint-suppressions.test.mjs` tests the module with isolated git fixtures.
+
 ### Layout and CI
 
 Repository layout:
