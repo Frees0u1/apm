@@ -18,6 +18,18 @@ function write(dir, rel, text) {
 const run = (id, admitted, extra = {}) => ({ run: id, role: "implementer", phase: "implement", attempt: 1, state: "done", ref: { issue: 5, pr: 7 }, profile: "claude", provider: "claude", model: "claude-x", times: { admitted, updated: admitted }, ...extra });
 const putRun = (dir, rec, flat = false) => write(dir, flat ? `runs/${rec.run}.json` : `runs/${rec.times.admitted.slice(0, 10)}/${rec.run}.json`, JSON.stringify(rec));
 const merged = (pr, at, extra = {}) => JSON.stringify({ at, kind: "merged", pr, issue: 5, sha: "abcdef1234567", base: "main", files: ["src/a.mjs"], ...extra });
+const ciEvent = (issue, pr, at, head = "abcdef1234567", failurePart = "1001,1002", extra = {}) =>
+  JSON.stringify({
+    at,
+    kind: "implementer.event",
+    event: "ci-fix",
+    issue,
+    pr,
+    head,
+    key: `ci-fix:${head}:${failurePart}`,
+    source: "ci",
+    ...extra,
+  });
 const putEvents = (dir, day, ...lines) => write(dir, `events/${day}.jsonl`, `${lines.join("\n")}\n`);
 const snap = (dir, limits) => readSnapshot(dir, { since: SINCE, until: UNTIL, limits });
 
@@ -45,13 +57,15 @@ test("shape: version, window, cutoff, limits, unknown origin/domain/size", () =>
   assert.equal(s.cutoff, s.window.until);
   assert.deepEqual(s.inputs, {
     runs: { recordVersion: 2 },
-    events: { kinds: ["merged", ...INTERVENTION_EVENT_KINDS] },
+    events: { kinds: ["merged", "implementer.event", ...INTERVENTION_EVENT_KINDS] },
     decisions: { recordVersion: 1 },
   });
   assert.deepEqual(s.events, []);
   assert.deepEqual(s.decisions, []);
   assert.equal(s.runs.length, 1);
   assert.equal(s.merged.length, 1);
+  assert.deepEqual(s.ciEvents, []);
+  assert.deepEqual(s.implementerEvents, []);
   assert.equal(s.merged[0].origin, "unknown");
   assert.equal(s.merged[0].domain, "unknown");
   assert.equal(s.merged[0].size, "unknown");
@@ -229,6 +243,62 @@ test("CLI prints one snapshot on stdout from --state-dir", async () => {
   assert.equal(s.kind, "eva.snapshot");
   assert.equal(s.limits.maxRecords, 10);
   assert.equal(s.merged.length, 1);
+});
+
+test("ciEvents: projection, lookback, dedupe, sort, revision inclusion and privacy", () => {
+  const dir = tmp();
+  const checkSecret = "private-check-name-SECRET-ghp_1234567890123456789012";
+  // Lookback for [2026-12-10, 2026-12-12) is 2 days -> starts at 2026-12-08T00:00:00Z.
+  putEvents(dir, "2026-12-07", ciEvent(1, 10, "2026-12-07T23:59:59Z", "1111111"));
+  putEvents(
+    dir,
+    "2026-12-08",
+    ciEvent(2, 11, "2026-12-08T00:00:00Z", "2222222", `${checkSecret}@2026-12-08T00:00:00Z`, {
+      text: "CI failed on /Users/alice/repo",
+      preview: "SECRET preview",
+      extra: "dropped",
+    }),
+  );
+  putEvents(
+    dir,
+    "2026-12-10",
+    // Duplicate (issue, head, failures) with later timestamp: earlier timestamp wins.
+    ciEvent(2, 11, "2026-12-10T05:00:00Z", "2222222", `${checkSecret}@2026-12-08T00:00:00Z`),
+    // Non-ci-fix implementer.event is projected into implementerEvents with identifiers only.
+    JSON.stringify({ at: "2026-12-10T06:00:00Z", kind: "implementer.event", event: "revise", issue: 2, pr: 11, head: "2222222", key: "revise:1", text: "SECRET maintainer note", preview: "SECRET preview" }),
+    // Old event without key or head projects to null and counts as invalid.
+    JSON.stringify({ at: "2026-12-10T07:00:00Z", kind: "implementer.event", event: "ci-fix", issue: 3, pr: 12 }),
+    // Event with bad head and bad key counts in nulled and invalid.
+    JSON.stringify({ at: "2026-12-10T08:00:00Z", kind: "implementer.event", event: "ci-fix", issue: 4, pr: 13, head: "/Users/alice", key: "bad-key" }),
+    ciEvent(5, 14, "2026-12-10T09:00:00Z", "5555555", "rollup-failure"),
+  );
+  putEvents(dir, "2026-12-12", ciEvent(6, 15, "2026-12-12T00:00:00Z", "6666666", "999"));
+
+  const s = snap(dir);
+  assert.equal(s.ciEvents.length, 2);
+  assert.deepEqual(Object.keys(s.ciEvents[0]).sort(), ["at", "failures", "head", "issue", "pr"]);
+  assert.equal(s.ciEvents[0].issue, 2);
+  assert.equal(s.ciEvents[0].pr, 11);
+  assert.equal(s.ciEvents[0].at, "2026-12-08T00:00:00.000Z");
+  assert.equal(s.ciEvents[0].head, "2222222");
+  assert.match(s.ciEvents[0].failures, /^[0-9a-f]{16}$/);
+  assert.equal(s.ciEvents[1].issue, 5);
+  assert.equal(s.implementerEvents.length, 1);
+  assert.deepEqual(s.implementerEvents[0], { at: "2026-12-10T06:00:00.000Z", issue: 2, pr: 11, event: "revise" });
+  assert.equal(s.coverage.events.invalid, 2);
+  assert.ok(s.coverage.events.nulled >= 2);
+  assert.equal(s.coverage.events.afterCutoff, 1);
+
+  const raw = JSON.stringify(s);
+  for (const leaked of [checkSecret, "private-check-name", "SECRET", "ghp_", "/Users/alice", "ci-fix:2222222", "revise:1", "rollup-failure", "dropped"]) {
+    assert.ok(!raw.includes(leaked), `must not leak ${leaked}`);
+  }
+
+  // Changing ciEvents changes snapshot.revision.
+  const dir2 = tmp();
+  putEvents(dir2, "2026-12-10", ciEvent(5, 14, "2026-12-10T09:00:00Z", "5555555", "rollup-failure"));
+  const s2 = snap(dir2);
+  assert.notEqual(s2.revision, s.revision);
 });
 
 test("events and decisions: allowlisted projection, actor classes, cutoff clamp and revision", () => {
