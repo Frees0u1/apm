@@ -46,6 +46,7 @@ Sources: [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) and
 | Lint in CI | `apm-flow lint` (`npm run lint:skills`) checks names, descriptions, compatibility length, metadata types, the 500-line limit, `TOTAL_LINES_LIMIT`, relative links, `CLI_COMMANDS` existence, absence of APM-repo-specific paths or commands (`client/`, `npm run screenshots`), and executable scripts. CI runs it on every PR. |
 | Setup as a skill, preflight as a command | `apm-setup` is idempotent and finishes when `apm-flow doctor` passes. Operational skills and engine preflight run doctor first and stop with "run apm-setup" on failure. |
 | Small skills, details in specs | Skills cite `workflow/spec/*.md` instead of restating the protocol. |
+| Skills in the kit | `apm-plan-issue`, `apm-work-issue`, `apm-polish-pr`, `apm-setup`, `apm-supervisor` and `apm-request` (the user's intake helper, with worked cases in `references/examples.md` that `test/request-skill-examples.test.mjs` runs). A new skill folder adds a `Skill(<name>)` line to every role's allow list, so refresh `test/fixtures/permissions-snapshot.json` and `test/fixtures/engine-trace.jsonl`, and raise `TOTAL_LINES_LIMIT` by the new `SKILL.md` line count only. |
 | Changelog | Summarize notable skill, agent, and protocol changes when preparing an explicitly requested formal release ([CONTRIBUTING.md](../CONTRIBUTING.md#release)). |
 
 ### Practices not adopted

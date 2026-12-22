@@ -1,4 +1,5 @@
 // Stands in for "@getpaseo/plugin/client/ui" in the screenshot build: plain react-native-web pieces that keep the layout.
+import * as lucide from "lucide-react";
 import { icons } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -36,7 +37,8 @@ export function Icon({ name, icon, size = 16, color = "#888" }: IconIn) {
   if (spec && typeof spec === "object" && "svg" in spec) {
     return <img alt="" width={size} height={size} src={`data:image/svg+xml;utf8,${encodeURIComponent(spec.svg)}`} style={{ display: "block" }} />;
   }
-  const Lucide = typeof spec === "string" ? (icons as Record<string, ComponentType<{ size: number; color: string }>>)[spec] : undefined;
+  // `icons` lists the canonical names only; a renamed icon (TriangleAlert) is an alias that only the named exports carry.
+  const Lucide = typeof spec === "string" ? (icons as Record<string, ComponentType<{ size: number; color: string }>>)[spec] ?? (lucide as Record<string, unknown>)[spec] as ComponentType<{ size: number; color: string }> | undefined : undefined;
   return Lucide ? <Lucide size={size} color={color} /> : null;
 }
 

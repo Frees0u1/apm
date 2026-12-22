@@ -3,7 +3,7 @@
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
-export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy", "brief-crate", "brief-robot", "brief-replay"] as const;
+export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stale", "replay", "busy", "brief-crate", "brief-robot", "brief-replay", "replay-log"] as const;
 export type AgentsState = (typeof AGENT_STATES)[number];
 
 // A fixed day, so every screenshot reads the same times.
@@ -39,6 +39,7 @@ const liveCrates: Crate[] = [
   crate(215, "Stats: cost per model", "verify", t(13, 40), [agent("run-v215", "verifier", "claude", "running", "sonnet")], [238], [ok("plan", t(11, 5)), ok("implement", t(13, 30), 238), ok("review", t(13, 35), 238)]),
   crate(212, "Webhook retries back off", "review", t(14, 2), [agent("run-r212", "reviewer", "codex", "attention", "gpt-5")], [230, 236], trail212),
   crate(221, "CLI: doctor hints", "review", t(13, 20), [agent("run-r221", "reviewer", "claude", "running", "opus")], [242], [ok("plan", t(10, 10)), ok("implement", t(12, 30), 242)]),
+  crate(225, "Agents: review findings", "implement", t(13, 45), [agent("run-i225", "implementer", "claude", "running", "opus")], [246], [ok("plan", t(12, 0)), ok("implement", t(12, 40), 246), fail("review", t(13, 10), 246)]),
   c220,
   c222,
   c223,

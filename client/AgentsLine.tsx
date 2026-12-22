@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, hasIdleHead, idleText, lanes, liveLanes, lineGeometry, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
+  approvalText, bandTop, crateTop, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, idleText, lanes, liveLanes, lineGeometry, logRows, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -73,7 +73,11 @@ export function AgentsLine(p: LineProps) {
   // The supervisor's profile sheet lives here, so the Escape key below knows when a sheet of the tab is open.
   const [profile, setProfile] = useState(false);
   const requests = useRequests();
-  const sheetOpen = !!target || profile || p.replay.rangeOpen || !!requests?.sheetOpen;
+  // The phone's Log sheet (the console's event label opens it in replay); it closes when replay returns to live.
+  const [logOpen, setLogOpen] = useState(false);
+  if (live && logOpen) setLogOpen(false);
+  const logShown = logOpen && ui.compact;
+  const sheetOpen = !!target || profile || logShown ||p.replay.rangeOpen || !!requests?.sheetOpen;
   const { full, onFull } = p;
   useEffect(() => {
     if (!full || !onFull || Platform.OS !== "web") return;
@@ -84,14 +88,16 @@ export function AgentsLine(p: LineProps) {
   return (
     <>
       <UiContext.Provider value={factory}>
-        <Line {...p} onRobot={onRobot} onCrate={onCrate} onShip={onShip} profile={profile} onProfile={setProfile} />
+        <Line {...p} onRobot={onRobot} onCrate={onCrate} onShip={onShip} profile={profile} onProfile={setProfile} logOpen={logOpen} onLogOpen={setLogOpen} />
       </UiContext.Provider>
       <TaskBrief repo={p.brief.repo} target={target} readOnly={!live} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={live ? p.openAgent : undefined} onClose={() => setTarget(null)} />
+      {/* Like the task brief, the Log sheet is the host's: it sits outside the line's theme. */}
+      <LogSheet events={p.replay.events} at={p.replay.at} open={logShown && !live} onOpenChange={setLogOpen} />
     </>
   );
 }
 
-function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void; profile: boolean; onProfile(open: boolean): void }) {
+function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void; profile: boolean; onProfile(open: boolean): void; logOpen: boolean; onLogOpen(open: boolean): void }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   const live = p.replay.live;
@@ -136,7 +142,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
           {compact ? null : <Log events={p.replay.events} at={p.replay.at} />}
         </View>
       </ScrollView>
-      <ReplayBar {...p.replay} onScrub={onScrub} onPlay={onPlay} onNext={onNext} onNow={onNow} />
+      <ReplayBar {...p.replay} onScrub={onScrub} onPlay={onPlay} onNext={onNext} onNow={onNow} logOpen={p.logOpen} onLogOpen={p.onLogOpen} />
     </View>
   );
 }
@@ -211,7 +217,7 @@ function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { s
 function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; profile: boolean; onProfile(open: boolean): void; openAgent?: (agentId: string) => void; onRobot(a: CardAgent, c: Crate | null): void; loading: boolean; error: boolean }) {
   const { compact } = useUi();
   const tone: Tone = error ? "danger" : head?.tone ?? "muted";
-  const word = error ? "No records" : loading ? "Starting" : head?.word ?? "Idle";
+  const word = error ? "No records" : loading ? "Loading" : head?.word ?? "Idle";
   const facts = head?.facts.join(" · ") ?? "";
   return (
     <View accessibilityLabel={`Engine, ${word}${facts ? `, ${facts}` : ""}`} style={{ marginHorizontal: space[4], marginBottom: space[2], paddingVertical: compact ? space[1] : space[2], paddingHorizontal: space[3], borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge,
@@ -424,7 +430,7 @@ function Lane({ g, crate: c, x, tread, fresh, onRobot, onCrate }: { g: Geometry;
         <Animated.View style={{ position: "absolute", left: 0, right: 0, top: 0, height: trackH, backgroundColor: F.ok, opacity: 0.28, transformOrigin: "50% 0%", transform: [{ scaleY: lit }] }} />
       </View>
       <View pointerEvents="none" style={{ position: "absolute", left: trackLeft - 2, top: trackTop + trackH - 1, width: g.track + 4, height: 4, borderRadius: 2, backgroundColor: F.roller }} />
-      {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} />)}
+      {handBacks(c).map((h, n) => <HandBack key={n} g={g} from={h.from} to={h.to} tone={handBackTone(h.from)} />)}
       {reworkLoop(c) ? <HandBack key="rework" g={g} from="merge" to="implement" /> : null}
       {reworkLoop(c) ? <ReworkMark key="rework-text" g={g} /> : null}
       {STATIONS.map((s) => {
@@ -460,13 +466,14 @@ function StampMark({ g, stamp: t, visits, fresh }: { g: Geometry; stamp: Stamp; 
     springTo(scale, 1, "pop");
     springTo(opacity, 1, "snap");
   }, [fresh, scale, opacity]);
-  const color = t.outcome === "done" ? F.ok : F.danger;
+  const style = stampStyle(t);
+  const color = toneColor(style.tone);
   const size = g.compact ? 20 : 24;
   return (
-    <Animated.View pointerEvents="none" accessibilityLabel={`${STATION_LABEL[t.station]} ${t.outcome === "done" ? "done" : "failed"}${t.pr ? `, PR ${t.pr}` : ""}`}
+    <Animated.View pointerEvents="none" accessibilityLabel={`${STATION_LABEL[t.station]} ${style.label}${t.pr ? `, PR ${t.pr}` : ""}`}
       style={{ position: "absolute", left: 0, width: g.laneW, top: stampTop(g, t.station), alignItems: "center", gap: 2, opacity, transform: [{ scale }] }}>
       <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: color, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
-        <Icon name={t.outcome === "done" ? "Check" : "X"} size={12} color={color} />
+        <Icon name={style.icon} size={12} color={color} />
       </View>
       {t.pr ? <Text style={{ fontSize: 9, lineHeight: 11, fontWeight: "700", color: F.muted, fontFamily: MONO, backgroundColor: F.floor, paddingHorizontal: 2 }}>{t.pr}</Text> : null}
       {visits > 1 ? <Text style={{ position: "absolute", left: g.laneW / 2 + size / 2 + 2, top: 4, fontSize: 9, fontWeight: "800", color: F.muted, fontFamily: MONO }}>×{visits}</Text> : null}
@@ -522,15 +529,17 @@ function MergeMark({ g }: { g: Geometry }) {
   );
 }
 
-// A hand-back: a red loop on the lane's left from the station that failed the item up to the station it went back to.
-function HandBack({ g, from, to }: { g: Geometry; from: Station; to: Station }) {
+// A hand-back: a loop on the lane's left from the station that sent the item back up to the station it went back to.
+// Red for a failure, amber for review findings.
+function HandBack({ g, from, to, tone = "danger" }: { g: Geometry; from: Station; to: Station; tone?: "warn" | "danger" }) {
+  const color = toneColor(tone);
   const top = bandTop(g, STATIONS.indexOf(to)) + g.bandH / 2;
   const bottom = stampTop(g, from) + (g.compact ? 11 : 12);
   const w = (g.laneW - g.crateW) / 2 - 2;
   return (
-    <View pointerEvents="none" style={{ position: "absolute", left: 2, top, width: w, height: bottom - top, borderLeftWidth: 2, borderTopWidth: 2, borderBottomWidth: 2, borderColor: F.danger, borderTopLeftRadius: 4, borderBottomLeftRadius: 4 }}>
+    <View pointerEvents="none" style={{ position: "absolute", left: 2, top, width: w, height: bottom - top, borderLeftWidth: 2, borderTopWidth: 2, borderBottomWidth: 2, borderColor: color, borderTopLeftRadius: 4, borderBottomLeftRadius: 4 }}>
       <View style={{ position: "absolute", left: -7, top: (bottom - top) / 2 - 7, width: 12, height: 12, borderRadius: 6, backgroundColor: F.floor, alignItems: "center", justifyContent: "center" }}>
-        <Icon name="ChevronUp" size={10} color={F.danger} />
+        <Icon name="ChevronUp" size={10} color={color} />
       </View>
     </View>
   );
@@ -704,28 +713,50 @@ function Robot({ agent: a, size: s, icon }: { agent: CardAgent; size: number; ic
 
 /* ---------- The log (wide) and the replay console ---------- */
 
-// Wide only, beside the line: the last events up to the shown time, newest first, the current one marked; the phone
-// reads it in the console.
+// The rows of the Log, wide and phone: the last events up to the shown time, newest first, the current one marked.
+// In the sheet (`host`) the text takes the host theme, because the sheet is the host's and not the factory's.
+function LogRows({ events, at, host }: { events: ReplayEvent[]; at: number; host?: boolean }) {
+  const { c } = useUi();
+  const ink = host ? c.foreground : F.text;
+  const dim = host ? c.foregroundMuted : F.muted;
+  const rows = logRows(events, at);
+  return rows.length ? (
+    <>
+      {rows.map((e, n) => (
+        <View key={`${e.at}-${n}`} style={{ flexDirection: "row", gap: space[2], paddingLeft: space[2], borderLeftWidth: 2, borderColor: n === 0 ? F.hazard : "transparent" }}>
+          <Text style={{ fontSize: type.meta.fontSize, color: dim, fontFamily: MONO }}>{e.clock}</Text>
+          <Text numberOfLines={2} style={{ flex: 1, fontSize: type.meta.fontSize, color: n === 0 ? ink : dim }}>{e.what}</Text>
+        </View>
+      ))}
+    </>
+  ) : <Text style={{ fontSize: type.meta.fontSize, color: dim }}>No events yet</Text>;
+}
+
+// Wide only, beside the line; the phone reads the same rows in the Log sheet.
 function Log({ events, at }: { events: ReplayEvent[]; at: number }) {
-  const i = eventAt(events, at);
-  const rows = events.slice(Math.max(0, i - 11), i + 1).reverse();
   return (
     <View style={{ width: LOG_W, alignSelf: "flex-start", borderRadius: radius.card, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge, paddingVertical: space[2], paddingHorizontal: space[3], gap: space[1] }}>
       <Rivets />
       <Text style={{ fontSize: type.caption.fontSize, fontWeight: "800", color: F.muted, letterSpacing: 1, marginBottom: optical }}>LOG</Text>
-      {rows.length ? rows.map((e, n) => (
-        <View key={`${e.at}-${n}`} style={{ flexDirection: "row", gap: space[2], paddingLeft: space[2], borderLeftWidth: 2, borderColor: n === 0 ? F.hazard : "transparent" }}>
-          <Text style={{ fontSize: type.meta.fontSize, color: F.muted, fontFamily: MONO }}>{e.clock}</Text>
-          <Text numberOfLines={2} style={{ flex: 1, fontSize: type.meta.fontSize, color: n === 0 ? F.text : F.muted }}>{e.what}</Text>
-        </View>
-      )) : <Text style={{ fontSize: type.meta.fontSize, color: F.muted }}>No events yet</Text>}
+      <LogRows events={events} at={at} />
     </View>
+  );
+}
+
+// The phone's Log: the console's event label opens it in replay.
+function LogSheet({ events, at, open, onOpenChange }: { events: ReplayEvent[]; at: number; open: boolean; onOpenChange(open: boolean): void }) {
+  return (
+    <Sheet title="Log" open={open} onOpenChange={onOpenChange}>
+      <View style={{ gap: space[1], paddingHorizontal: space[4], paddingBottom: space[3] }}>
+        <LogRows events={events} at={at} host />
+      </View>
+    </Sheet>
   );
 }
 
 // The console under the line: play or pause, the track (one tick per event, a broken line over a long quiet gap,
 // now at the right end), next event, speed and Now. The knob and the played part move by transform only.
-function ReplayBar(p: ReplayProps) {
+function ReplayBar(p: ReplayProps & { logOpen: boolean; onLogOpen(open: boolean): void }) {
   const { compact, reduceMotion } = useUi();
   const [width, setWidth] = useState(0);
   // The track's fraction (0..1) while a finger drags the knob; the frame is read when it lifts.
@@ -768,9 +799,14 @@ function ReplayBar(p: ReplayProps) {
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Btn kind="secondary" label={p.range} iconRight="ChevronDown" a11y={`Range: ${p.range}`} onPress={() => p.onRangeOpen(true)} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ textAlign: "right", fontSize: type.meta.fontSize, color: showLive ? F.muted : F.text, fontFamily: MONO }}>
-            {showLive ? "Now" : event ? `${event.clock} · ${event.what}` : "Start"}
-          </Text>
+          {(() => {
+            const label = showLive ? "Now" : event ? `${event.clock} · ${event.what}` : "Start";
+            const text = <Text numberOfLines={compact ? 2 : 1} style={{ textAlign: "right", fontSize: type.meta.fontSize, color: showLive ? F.muted : F.text, fontFamily: MONO }}>{label}</Text>;
+            // On a phone in replay the label opens the Log sheet; live and wide keep plain text.
+            return compact && !live ? (
+              <Press accessibilityRole="button" accessibilityLabel={`Show log: ${label}`} title="Show log" onPress={() => p.onLogOpen(true)} hover={false} hitSlop={8}>{text}</Press>
+            ) : text;
+          })()}
         </View>
       </View>
       {p.notice ? (
@@ -830,7 +866,6 @@ function RangeSheet(p: ReplayProps) {
   return (
     <Sheet title="Range" open={p.rangeOpen} onOpenChange={onOpenChange}>
       <View>
-        <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1, paddingHorizontal: space[4], paddingVertical: space[1] }}>RANGE</Text>
         {p.choices.map((c) => (
           <PickRow key={c.key} label={c.label} sub={c.sub} current={c.key === p.rangeKey} onPress={() => p.onPick(c.key)} />
         ))}
