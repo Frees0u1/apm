@@ -7,6 +7,8 @@ import { allowWorkerGated, answerPermissionGated, approvePrGated } from "./super
 import { checkpoint, supervisorStart } from "./engine/session.mjs";
 import { ackSupervisorEvents } from "./engine/supervisor.mjs";
 import { stateOf } from "./engine/state/index.mjs";
+import { parseSince, supervisorDay, SUPERVISOR_LOOKBACK_MS } from "./stats.mjs";
+import { readEvents } from "./engine/store.mjs";
 import { readNarrative, readWatch, writeNarrative } from "./engine/watch.mjs";
 
 function readConfigSafe(ctx) {
@@ -125,6 +127,35 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
       return fail(e.message);
     }
   }
+  if (sub === "defect") {
+    // `defect <issue> --title <t>`: record a process-defect issue once per UTC day.
+    const issue = Number(rest[0]);
+    const title = option("--title", "").trim();
+    if (!Number.isInteger(issue) || issue < 1 || !title) return fail("supervisor defect <issue> --title <text>");
+    const events = stateOf(dir).events;
+    const now = Date.now();
+    const day = new Date(now).toISOString().slice(0, 10);
+    if (events.read({ kind: "supervisor.defect" }).some((e) => e.issue === issue && String(e.at).slice(0, 10) === day)) return print(`defect #${issue} is already recorded today`);
+    events.append({ kind: "supervisor.defect", issue, title, by: paseoAgentId ? `supervisor:${paseoAgentId}` : (process.env.USER || null) }, now);
+    return print(`defect #${issue} recorded`);
+  }
+  if (sub === "summary") {
+    let since;
+    try {
+      since = parseSince(option("--since", "1d"));
+    } catch (e) {
+      return fail(e.message);
+    }
+    const s = supervisorDay(readEvents(dir, { since: since ? since - SUPERVISOR_LOOKBACK_MS : null }), { since });
+    if (flag("--json")) return print(JSON.stringify(s, null, 2));
+    return print([
+      `since ${s.since ?? "the start"}`,
+      `swaps: ${s.swaps}`,
+      `permissions: ${s.permissions.approved} approved, ${s.permissions.escalated} escalated`,
+      `code: ${s.code.approved} approved, ${s.code.escalated} escalated`,
+      `defects: ${s.defects.length ? s.defects.map((d) => `#${d.issue} ${d.title}`).join("; ") : "none"}`,
+    ].join("\n"));
+  }
   if (sub === "ack") {
     // `ack <id...> [--reason <t>]`: an event that was handled is never briefed again. Always exits 0: an id that is acked
     // already, or that the ledger does not know, is no error.
@@ -147,5 +178,5 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
     if (flag("--json")) return print(JSON.stringify({ ...w, narrative: readNarrative(dir) }, null, 2));
     return print(w.facts.length ? w.facts.map((f) => `- ${f.text}`).join("\n") : `nothing stuck${w.at ? ` (as of ${w.at})` : " (the engine has not ticked yet)"}`);
   }
-  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny|ask --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | ack <id...> [--reason <t>] | say --now <t> --stuck <t> --needs <t> | dead-letters [--json] | watch [--json]");
+  return fail("supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny|ask --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | ack <id...> [--reason <t>] | say --now <t> --stuck <t> --needs <t> | defect <issue> --title <t> | summary [--json] [--since <iso>] | dead-letters [--json] | watch [--json]");
 }

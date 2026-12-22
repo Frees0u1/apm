@@ -208,6 +208,9 @@ Work
                                             is stuck and why, what the maintainer needs to do (the board's APM panel)
   supervisor ack <id...> [--reason <text>]  record that a briefed event is handled; the engine never briefs an acked
                                             event again (an unknown or acked id is no error)
+  supervisor defect <issue> --title <text>  record a process-defect issue the supervisor filed (once per issue per UTC day)
+  supervisor summary [--json] [--since <iso>]
+                                            the supervisor's work since then (default 1d): swaps, permissions, code, defects
   supervisor dead-letters [--json]          the supervisor events nobody acked within the delivery window, newest first
   supervisor watch [--json]            what the engine sees now: stalls, slow turns, quota waits, idle work,
                                             unanswered decisions, red CI with no turn, no-report rates, merges
