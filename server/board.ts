@@ -115,8 +115,11 @@ async function repoIssues(repo: string, config: Workflow, live = false): Promise
       i.blocker = hit && { body: hit.body, author: hit.author?.login ?? "ghost", createdAt: hit.createdAt, url: hit.url };
     }));
     // An epic's items come from the bodies the snapshot already holds: no read.
-    const open = new Map(issues.map((i) => [i.number, { title: i.title, state: i.state, breakdown: breakdownOf(byNum.get(i.number)?.body) }]));
-    for (const i of issues) if (byNum.get(i.number)?.labels.some((l) => l.name === EPIC_LABEL)) i.epic = epicOf(byNum.get(i.number)?.body, open);
+    const epics = issues.filter((i) => byNum.get(i.number)?.labels.some((l) => l.name === EPIC_LABEL));
+    if (epics.length) {
+      const open = new Map(issues.map((i) => [i.number, { title: i.title, state: i.state, breakdown: breakdownOf(byNum.get(i.number)?.body) }]));
+      for (const i of epics) i.epic = epicOf(byNum.get(i.number)?.body, open);
+    }
     return issues;
   }
   const raw = await ghIssues<RawIssue[]>(["issue", "list", "-R", repo, "--state", "open", "--limit", "200"]);
