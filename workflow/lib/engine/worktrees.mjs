@@ -49,7 +49,6 @@ const real = (p) => {
 };
 // Whether two folders are the same one, and whether `dir` is `root` or below it (real paths: /var and /private/var).
 export const sameFolder = (a, b) => Boolean(a && b) && real(a) === real(b);
-export const inside = (dir, root) => Boolean(dir && root) && (real(dir) === real(root) || real(dir).startsWith(real(root) + path.sep));
 
 // Why a bound external session cannot take a turn: it works in the primary checkout, or its folder is not the linked
 // worktree that holds the issue's branch. Null when it can.

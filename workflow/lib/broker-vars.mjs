@@ -1,6 +1,7 @@
 // Plain shell assignments the permission broker follows, and the URL words of a skill script's line.
 // Pure helpers: broker.mjs passes in what it knows (the worktree, home, the variables followed so far).
 import path from "node:path";
+import { isInside } from "./paths.mjs";
 import { PROGRAM_ENV } from "./rules.mjs";
 
 // Variables that change how code is loaded or which program runs: a `NAME=value` in front of a command never keeps the
@@ -112,6 +113,6 @@ export function fileUrlInTree(word, worktree) {
   let file;
   try { file = decodeURIComponent(rest.slice(2)); } catch { return false; }
   if (/[\0\\]/.test(file) || !path.isAbsolute(file)) return false;
-  const rel = path.relative(worktree, path.resolve(file));
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel) && rel.split(path.sep)[0].toLowerCase() !== ".git";
+  const abs = path.resolve(file);
+  return isInside(abs, worktree, { strict: true }) && path.relative(worktree, abs).split(path.sep)[0].toLowerCase() !== ".git";
 }

@@ -6,7 +6,7 @@ import { sedScripts } from "./broker-sed.mjs";
 import { fileUrlInTree, isUrlWord } from "./broker-vars.mjs";
 import { fileReads, fileWrites } from "./parse-cmd.mjs";
 import { withoutWrappers } from "./rules.mjs";
-import { inside } from "./shell-loop.mjs";
+import { isInside } from "./paths.mjs";
 
 // A local command: one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
 // such as `python3 - <<'EOF'`, `node .apm/tmp/fix.mjs`, `sed -i`, `cp a b` or `cat >> file <<'EOF'`. It is local when it is
@@ -48,11 +48,11 @@ const kitScript = (w, ctx) => {
   // A skills directory only: the kit's own package (also a kit read path) holds apm-flow and its scripts, judged elsewhere.
   if (!p || !p.split(path.sep).includes("skills")) return false;
   const dirs = [...(ctx.kit || []), ...(ctx.readable || []).filter((r) => r.checked).map((r) => r.dirs[0])];
-  if (!dirs.some((d) => inside(p, d))) return false;
+  if (!dirs.some((d) => isInside(p, d))) return false;
   const real = ctx.realpath(p);
   return !!real && real.split(path.sep).includes("skills") && dirs.some((d) => {
     const root = ctx.realpath(d);
-    return !!root && inside(real, root);
+    return !!root && isInside(real, root);
   });
 };
 // A word that is the argument of an interpreter's `-c`/`-e`, or the program of `awk`/`jq`, is code, not a path: the
@@ -84,7 +84,7 @@ function placeWords(part, words, ctx) {
   // `$PWD` is the worktree while no part of the line changes directory (ctx.staysPut, from unitsOf), and after a `cd` the
   // directory the line is in at this part (ctx.cwd), when it is known and lies in the worktree.
   const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
-  const pwd = ctx.staysPut ? ctx.worktree : "cwd" in ctx && base && inside(base, ctx.worktree) && !inGitDir(base, ctx) ? base : null;
+  const pwd = ctx.staysPut ? ctx.worktree : "cwd" in ctx && base && isInside(base, ctx.worktree) && !inGitDir(base, ctx) ? base : null;
   const placed = pwd ? words.map((w, i) => (literal[i] ? w : w.replace(/\$\{PWD\}|\$PWD(?![A-Za-z0-9_])/g, pwd))) : words;
   return { words: placed, literal, base };
 }
@@ -92,7 +92,7 @@ function placeWords(part, words, ctx) {
 // The worktree's `.git` is not part of the tree here: a write into it changes the repository, not the work. A
 // quoted word is not globbed either, so a `.*` in a sed script is text. A relative path is taken from the directory
 // the line is in at this part (ctx.cwd).
-const treeOf = (ctx, base) => (w, lit = false) => (lit ? w === "/dev/null" || (!w.includes("~") && !!base && inside(path.resolve(base, w), ctx.worktree) && !inGitDir(path.resolve(base, w), ctx)) : inTree(w, ctx));
+const treeOf = (ctx, base) => (w, lit = false) => (lit ? w === "/dev/null" || (!w.includes("~") && !!base && isInside(path.resolve(base, w), ctx.worktree) && !inGitDir(path.resolve(base, w), ctx)) : inTree(w, ctx));
 
 // Whether one word of a local command stays in the tree: no `~`, no expansion, a path in the tree, and the value of
 // `key=value` or `--opt=value` is a path too (`of=/etc/hosts`, `DESTDIR=/`).

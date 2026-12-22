@@ -17,13 +17,13 @@ import { readKept, safeToRemove } from "./engine/cleanup.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { fileKey } from "./engine/store.mjs";
 import { readSnapshot, snapshotAge } from "./engine/snapshot.mjs";
+import { isInside } from "./paths.mjs";
 import { issueFromBranch } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 
 export const ORPHAN_GRACE_MS = 10 * 60_000;
 const SNAPSHOT_MAX_AGE_MS = 10 * 60_000;
 const LEGACY = /^agent-issue-(\d+)$/;
-const inside = (p, root) => p === root || p.startsWith(root + path.sep);
 const firstLine = (e) => String(e?.message || e).split("\n")[0];
 export const requestsDir = (home = os.homedir()) => path.join(home, ".cache", "apm", "requests");
 
@@ -144,15 +144,15 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
     const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1] ?? null;
     if (branch) held.add(branch);
     const p = real(wt);
-    const owner = inside(p, checkouts) ? ofRun(p) : {};
+    const owner = isInside(p, checkouts) ? ofRun(p) : {};
     const issue = (branch ? issueOf(prefix, branch) : null) ?? owner.issue ?? null;
     const gone = /^prunable/m.test(block) || !fs.existsSync(wt);
-    if (issue == null && !inside(p, checkouts)) {
+    if (issue == null && !isInside(p, checkouts)) {
       notApm.push({ kind: "worktree", path: wt, branch, why: "not on an APM branch and not a run checkout" });
       continue;
     }
     // A maintainer's worktree next to the checkout must not make the shared parent folder APM's.
-    if (issue != null && !inside(root, path.dirname(p))) apmParents.add(path.dirname(p));
+    if (issue != null && !isInside(root, path.dirname(p))) apmParents.add(path.dirname(p));
     const item = { kind: "worktree", path: wt, branch, issue, ...(owner.run ? { run: owner.run } : {}), prunable: gone, ...(gone ? {} : { sizeKb: sizeKb(run, wt) }) };
     const claimed = isClaimed({ issue, branch, path: wt, run: owner.run }, claims);
     known.set(p, !claimed);
@@ -213,7 +213,7 @@ export function findOrphans({ config, dir, run, now = Date.now(), repo = repoSlu
   }
 
   // 5. Workspaces and projects inside APM's roots.
-  const scoped = (p) => p && [...apmParents].some((r) => inside(p, r));
+  const scoped = (p) => p && [...apmParents].some((r) => isInside(p, r));
   const over = (kind, rows) => {
     if (rows == null) {
       unavailable.push(`Paseo ${kind}s`);
