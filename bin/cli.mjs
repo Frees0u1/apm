@@ -1118,7 +1118,7 @@ async function main() {
       }
     }
     case "engine": {
-      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | serve --stdio | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>]";
+      const usageLine = "engine broker --paseo [--agent <id>] [--json] | tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json] | quiesce [--for <dur>] [--reason <text>] [--wait [--timeout <dur>]] | quiesce --off | non-blocking [--on|--off] [--wait <duration|minutes>] [--by <who>] [--json] | status [--json] | panel [--live] [--json] | runs [--all] [--state <s,...>] [--json] [--rows [--attention] [--since <ISO|24h>] [--before <run>] [--limit <n>]] | asks [--json] | serve --stdio | run <id> [--json] | signals [--all] [--json] | line --at <ISO> [--json] | line --events [--since <ISO>] [--issue <n>] [--since-merge <pr>] [--json] | line --brief --issue <n> [--json] | project | ack <key>... [--by <who>] | cancel <run> [--by <who>] | retry <run> [--by <who>] | handoff <run> [--to <provider>] [--json] [--by <who>] | handoff --issue <n> | --from <provider> [--to <provider>] [--yes] [--json] [--by <who>] | permission <run|supervisor> <request> deny|once|always [--by <who>] [--note <text>]";
       // Reads load only the config and state helpers; a sub-command that does more loads the rest in its own branch.
       const [{ repoRoot, primaryRoot, loadConfig, configStore }, { stateDir, statePath }] = await Promise.all([lib("config"), lib("state")]);
       if (sub === "non-blocking") {
@@ -1192,10 +1192,10 @@ async function main() {
       const { ENGINE_READS, engineRead } = await lib("engine/reads");
       if (!sub || ENGINE_READS.includes(sub)) return emit("engine", () => engineRead(sub, dir, { flag, option, positional }, usageLine));
       if (sub === "panel") {
-        const { livePanelState, panelState } = await lib("engine/panel");
+        const { panelOutput } = await lib("engine/panel");
         const root = repoRoot();
         const input = { config: loadConfig(root), dir: stateDir(primaryRoot(root)), store: configStore(root) };
-        return console.log(JSON.stringify(flag("--live") ? livePanelState(input) : panelState(input)));
+        try { return console.log(JSON.stringify(panelOutput(input, { live: flag("--live"), part: option("--part", null) }))); } catch (e) { if (!e.usage) throw e; fail(e.message); }
       }
       if (sub === "retry") {
         const [{ byLogin }, { retryRun }] = await Promise.all([kit(), lib("engine/control")]);
@@ -1221,7 +1221,7 @@ async function main() {
           const paseo = await paseoOrFail();
           try {
             const engine = { dir, config: loadConfig(root), store: configStore(root), now: () => Date.now() };
-            const res = await answerSupervisorPermission(engine, request, answer, { by, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }), answers: parseAnswersOption(answer, option("--answers", "")) });
+            const res = await answerSupervisorPermission(engine, request, answer, { by, backend: paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }), answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null) });
             return console.log(formatPermissionAnswer(res, "the supervisor"));
           } catch (e) {
             if (["NOT_PENDING", "INVALID_ANSWER"].includes(e.code)) fail(e.message);
@@ -1255,7 +1255,7 @@ async function main() {
             return console.log(`run ${id} cancelled${next.note && next.note.includes("failed") ? ` (${next.note})` : ""}`);
           }
           if (!backend) fail(`run ${id} has no Paseo agent to answer`);
-          const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")) });
+          const res = await answerPermission(engine, id, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null) });
           return console.log(formatPermissionAnswer(res, `run ${id}`));
         } catch (e) {
           if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER"].includes(e.code)) fail(e.message);

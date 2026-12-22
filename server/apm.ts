@@ -14,7 +14,7 @@ import type { LineChanged, SidebarSummary } from "../shared/contracts.ts";
 import type { createLineReader } from "./line.ts";
 import type { ReadArgs, WorkerOp } from "./apm-worker.ts";
 import { lineAtSchema, lineBriefSchema, lineEventsSchema } from "../shared/agents-line.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, livePanelSchema, mergeQueueSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type Panel } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, handbackCheckSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergeQueueSchema, panelSupervisorMode, parseNonBlockingWait, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type HostState, type Inbox, type LiveSidebar, type Panel } from "../shared/panel.ts";
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -38,10 +38,17 @@ export type ApmDeps = {
   line: ReturnType<typeof createLineReader>;
 };
 
-type Read = { checkout: string | null; panel: Panel | null; error: string | null };
+// What one part read holds: the fields of the live panel that part carries (`panel`, for status, inbox, runs and runtime;
+// the status part adds `liveRuns`), or the sidebar's totals (`side`).
+type PartPanel = Partial<Panel> & { liveRuns?: number };
+type Read = { checkout: string | null; panel: PartPanel | null; side?: LiveSidebar | null; error: string | null };
 export type Part = "status" | "inbox" | "runs" | "runtime";
+type ReadPart = Part | "sidebar";
+const READ_PARTS: ReadPart[] = ["status", "inbox", "runs", "runtime", "sidebar"];
+// The schema of each part read: the CLI's `engine panel --live --part <name>` output.
+const PART_SCHEMAS: Record<ReadPart, z.ZodType<unknown>> = { status: liveStatusSchema, inbox: liveInboxSchema, runs: liveRunsSchema, runtime: liveRuntimeSchema, sidebar: liveSidebarSchema };
 
-// A panel read is shared by the four subscriptions for this long; they push again every PUSH_MS while open.
+// A part read is shared by the subscriptions of that part for this long; they push again every PUSH_MS while open.
 export const READ_TTL_MS = 3_000;
 // A new subscription gets the last good read first only when it ended at most this long ago.
 export const LAST_READ_MAX_MS = 600_000;
@@ -50,7 +57,7 @@ export const PUSH_MS = 10_000;
 // subscriptions need only a slow fallback read.
 export const FALLBACK_MS = 60_000;
 
-import { ZodError } from "zod";
+import { ZodError, type z } from "zod";
 
 const firstLine = (e: unknown) => {
   if (e instanceof ZodError && e.issues.length > 0) {
@@ -94,43 +101,45 @@ export function inboxCount(p: Pick<Panel, "decisions" | "permissions" | "mergeQu
 // The part of a read each subscription pushes.
 export function partOf(repo: string, part: Part, r: Read, host: HostState | null, now: number) {
   const p = r.panel;
+  const decisions = p?.decisions ?? [];
   if (part === "inbox") return { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, error: r.error } satisfies Inbox;
   if (part === "runs") return { repo, runs: p?.runs ?? [], runsTotal: p?.runsTotal ?? 0, runsMore: p?.runsMore ?? 0, runsCursor: p?.runsCursor ?? null, queued: p?.queued ?? [], error: r.error };
   if (part === "runtime") return { repo, entries: p?.runtime ?? [], error: r.error ?? p?.runtimeError ?? null };
   const status: EngineStatus = {
     repo, at: new Date(now).toISOString(), host: host ?? (r.checkout ? { checkout: r.checkout, running: false, lastTick: null, error: null } : null), error: r.error,
-    panel: p ? { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } : null,
+    panel: p ? { health: p.health, stale: p.stale, alerts: p.alerts, supervisorMode: panelSupervisorMode(p), supervisorDeadLetters: p.supervisorDeadLetters ?? 0, supervisor: p.supervisor ?? p.overseer ?? null, nonBlocking: p.nonBlocking, preflight: p.preflight, profile: p.profile, providers: p.providers, capacity: p.capacity, attention: p.attention, queue: p.queue, narrative: p.narrative ?? null, outbox: p.outbox ?? [], watch: p.watch, models: p.models ?? [] } as EngineStatus["panel"] : null,
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
-    openDecisions: p?.decisions.filter((d) => (d.notifySupervisor ?? d.notifyOverseer) !== false).length ?? 0,
-    counts: { runs: (p?.runs ?? []).filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length, waits: p ? inboxCount(p) : 0 },
+    openDecisions: decisions.filter((d) => (d.notifySupervisor ?? d.notifyOverseer) !== false).length,
+    counts: { runs: p?.liveRuns ?? (p?.runs ?? []).filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length, waits: p ? inboxCount({ decisions, permissions: p.permissions ?? [], mergeQueue: p.mergeQueue ?? null }) : 0 },
   };
   return status;
 }
 
-// The rich sidebar's summary: the repositories' reads totalled. "Today" counts the 24 h panel's times at or after dayStart.
-// A repository whose panel could not be read counts as an engine error and adds nothing else; the others still count.
+// The rich sidebar's summary: the repositories' sidebar reads (`panel-sidebar`) totalled. "Today" counts the 24 h panel's
+// times at or after dayStart. A repository whose read failed counts as an engine error and adds nothing else; the others
+// still count.
 export function sidebarOf(items: { repo: string; read: Read; host: HostState | null }[], dayStart: number): SidebarSummary {
   const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 0, offline: 0 }, decisions: 0, toApprove: 0, running: 0, todayOpened: 0, todayMerged: 0, errors: [] };
   for (const { repo, read: r, host } of items) {
-    const p = r.panel;
+    const s = r.side ?? null;
     // On unless the panel shows an all-provider pause (the board's "off"); host.running is only true during a tick.
-    const message = r.error ?? host?.error ?? (p?.stale ? "no tick for three intervals" : null);
+    const message = r.error ?? host?.error ?? (s?.stale ? "no tick for three intervals" : null);
     if (message) {
       out.engine.error++;
       out.errors.push({ repo, message });
-    } else if (p && !p.runtime.some((e) => e.kind === "pause" && !e.provider && !e.expired)) out.engine.running++;
+    } else if (s && !s.paused) out.engine.running++;
     else out.engine.stopped++;
-    if (!p) continue;
-    const mode = panelSupervisorMode(p);
+    if (!s) continue;
+    const mode = s.supervisorMode;
     // As the engine header says it: copilot needs its agent only when a decision waits for it.
-    const needed = mode === "autopilot" || (mode === "copilot" && p.decisions.some((d) => (d.notifySupervisor ?? d.notifyOverseer) !== false));
-    out.supervisor[needed && !(p.supervisor ?? p.overseer)?.online ? "offline" : mode]++;
-    out.decisions += p.decisions.length;
-    out.toApprove += p.toApprove.length;
-    out.running += p.runs.filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length;
-    out.todayOpened += p.day.opened.filter((t) => t >= dayStart).length;
-    out.todayMerged += p.day.merged.filter((t) => t >= dayStart).length;
+    const needed = mode === "autopilot" || (mode === "copilot" && s.supervisorDecisions > 0);
+    out.supervisor[needed && !s.supervisorOnline ? "offline" : mode]++;
+    out.decisions += s.decisions;
+    out.toApprove += s.toApprove;
+    out.running += s.runs;
+    out.todayOpened += s.day.opened.filter((t) => t >= dayStart).length;
+    out.todayMerged += s.day.merged.filter((t) => t >= dayStart).length;
   }
   return out;
 }
@@ -148,66 +157,72 @@ export function sidebarHandler(repos: () => Promise<string[]>, watch: ReturnType
 }
 
 export function createApm(deps: ApmDeps) {
+  // One cache entry for each (repository, part): the key is `<repository>\n<part>`.
+  const keyOf = (repo: string, part: ReadPart) => `${repo}\n${part}`;
   const reads = new Map<string, { at: number; value: Promise<Read>; done: boolean }>();
   const listeners = new Map<string, Set<() => void>>();
 
-  // The last good read per repository (no error), with the time it ended. A new subscription gets it at once while the fresh
-  // read runs. A write drops it and bumps the repository's write count, so a read that started before the write never
-  // becomes the last read when it ends after it.
+  // The last good read per (repository, part) (no error), with the time it ended. A new subscription gets it at once while
+  // the fresh read runs. A write drops every part of the repository and bumps the repository's write count, so a read that
+  // started before the write never becomes the last read when it ends after it.
   const lastGood = new Map<string, { at: number; value: Read }>();
   const writes = new Map<string, number>();
   const drop = (repo: string) => {
     writes.set(repo, (writes.get(repo) ?? 0) + 1);
-    lastGood.delete(repo);
+    for (const part of READ_PARTS) lastGood.delete(keyOf(repo, part));
   };
-  const usable = (repo: string): { at: number; value: Read } | null => {
-    const hit = lastGood.get(repo);
+  const usable = (repo: string, part: ReadPart): { at: number; value: Read } | null => {
+    const hit = lastGood.get(keyOf(repo, part));
     return hit && deps.now() - hit.at <= LAST_READ_MAX_MS ? hit : null;
   };
 
-  function read(repo: string, fresh = false): Promise<Read> {
-    const hit = reads.get(repo);
+  function read(repo: string, part: ReadPart, fresh = false): Promise<Read> {
+    const key = keyOf(repo, part);
+    const hit = reads.get(key);
     if (hit && (!hit.done || (!fresh && deps.now() - hit.at < READ_TTL_MS))) return hit.value;
-    const entry = { at: deps.now(), done: false, value: load(repo) };
+    const entry = { at: deps.now(), done: false, value: load(repo, part) };
     const before = writes.get(repo) ?? 0;
-    reads.set(repo, entry);
+    reads.set(key, entry);
     void entry.value.then((r) => {
       entry.done = true;
       entry.at = deps.now();
-      if (!r.error && (writes.get(repo) ?? 0) === before) lastGood.set(repo, { at: entry.at, value: r });
+      if (!r.error && (writes.get(repo) ?? 0) === before) lastGood.set(key, { at: entry.at, value: r });
     });
     return entry.value;
   }
-  // The last panel output per repository: byte-equal output is not parsed again.
-  const lastOut = new Map<string, { out: string; panel: Panel }>();
-  async function load(repo: string): Promise<Read> {
+  // The last output per (repository, part): byte-equal output is not parsed again.
+  const lastOut = new Map<string, { out: string; read: Read }>();
+  async function load(repo: string, part: ReadPart): Promise<Read> {
     let checkout: string | null = null;
     try {
       checkout = await deps.checkoutOf(repo);
       if (!checkout) return { checkout: null, panel: null, error: null };
-      // The live panel only: Engine data and live rows with no run history read. Attention rows and history pages
-      // arrive on demand through `apm.attention.page` and `apm.runs.page`.
-      const json = await deps.read(checkout, "panel-live");
-      // The panel's own read time (`at`, its first key) differs on every read: it is no change.
+      // Only this part of the live panel: the engine computes no other part. Attention rows and history pages arrive on
+      // demand through `apm.attention.page` and `apm.runs.page`.
+      const json = await deps.read(checkout, `panel-${part}`);
+      // The part's own read time (`at`, its first key) differs on every read: it is no change.
       const out = JSON.stringify(json).replace(/"at":"[^"]*"/, "");
-      const prior = lastOut.get(repo);
-      if (prior?.out === out) return { checkout, panel: prior.panel, error: null };
-      const panel = livePanelSchema.parse(json);
-      lastOut.set(repo, { out, panel });
-      return { checkout, panel, error: null };
+      const key = keyOf(repo, part);
+      const prior = lastOut.get(key);
+      if (prior?.out === out) return { ...prior.read, checkout };
+      const parsed = PART_SCHEMAS[part].parse(json);
+      const result: Read = part === "sidebar" ? { checkout, panel: null, side: parsed as LiveSidebar, error: null } : { checkout, panel: parsed as PartPanel, error: null };
+      lastOut.set(key, { out, read: result });
+      return result;
     } catch (e) {
-      return { checkout, panel: null, error: firstLine(e) };
+      return { checkout, panel: null, side: null, error: firstLine(e) };
     }
   }
   const changed = (repo: string) => {
     const want = repo.toLowerCase();
     const keys = new Set<string>([repo]);
-    for (const k of reads.keys()) if (k.toLowerCase() === want) keys.add(k);
-    for (const k of lastGood.keys()) if (k.toLowerCase() === want) keys.add(k);
+    const repoOf = (key: string) => key.split("\n")[0];
+    for (const k of reads.keys()) if (repoOf(k).toLowerCase() === want) keys.add(repoOf(k));
+    for (const k of lastGood.keys()) if (repoOf(k).toLowerCase() === want) keys.add(repoOf(k));
     for (const k of writes.keys()) if (k.toLowerCase() === want) keys.add(k);
     for (const k of listeners.keys()) if (k.toLowerCase() === want) keys.add(k);
     for (const k of keys) {
-      reads.delete(k);
+      for (const part of READ_PARTS) reads.delete(keyOf(k, part));
       drop(k);
       for (const fn of listeners.get(k) ?? []) fn();
     }
@@ -227,7 +242,7 @@ export function createApm(deps: ApmDeps) {
     };
     const send = async (fresh = false) => {
       if (signal.aborted) return;
-      await emit(await read(repo, fresh), deps.now());
+      await emit(await read(repo, part, fresh), deps.now());
     };
     const loop = () => {
       timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), deps.host(repo) ? FALLBACK_MS : PUSH_MS);
@@ -241,7 +256,7 @@ export function createApm(deps: ApmDeps) {
       if (timer) deps.clearTimer(timer);
     });
     // The last good read first, with its own time; the fresh read follows.
-    const prior = usable(repo);
+    const prior = usable(repo, part);
     if (prior) await emit(prior.value, prior.at);
     await send();
     loop();
@@ -296,7 +311,7 @@ export function createApm(deps: ApmDeps) {
     };
     const send = async (fresh = false) => {
       if (signal.aborted) return;
-      await emit(await Promise.all(repos.map(async (repo) => ({ repo, read: await read(repo, fresh), host: deps.host(repo) }))));
+      await emit(await Promise.all(repos.map(async (repo) => ({ repo, read: await read(repo, "sidebar", fresh), host: deps.host(repo) }))));
     };
     const loop = () => {
       timer = deps.setTimer(() => void send().finally(() => { if (!signal.aborted) loop(); }), repos.every((repo) => deps.host(repo)) ? FALLBACK_MS : PUSH_MS);
@@ -314,7 +329,7 @@ export function createApm(deps: ApmDeps) {
       if (timer) deps.clearTimer(timer);
     });
     // The last good reads first, only when every repository has a usable one; otherwise wait for the fresh reads.
-    const priors = repos.map((repo) => ({ repo, prior: usable(repo) }));
+    const priors = repos.map((repo) => ({ repo, prior: usable(repo, "sidebar") }));
     if (priors.every((p) => p.prior)) await emit(priors.map((p) => ({ repo: p.repo, read: p.prior!.value, host: deps.host(p.repo) })));
     await send();
     loop();
@@ -397,8 +412,8 @@ export function createApm(deps: ApmDeps) {
     },
 
     decide: (repo: string, id: string, option: string, note?: string) => write(repo, ["decide", id, option, ...(note ? ["--note", note] : [])]),
-    permission: (repo: string, run: string, request: string, answer: "deny" | "once" | "always" | "answer", answers?: Record<string, string>) =>
-      write(repo, ["engine", "permission", run, request, answer, ...(answer === "answer" ? ["--answers", JSON.stringify(answers ?? {})] : [])]),
+    permission: (repo: string, run: string, request: string, answer: "deny" | "once" | "always" | "answer", answers?: Record<string, string>, note?: string) =>
+      write(repo, ["engine", "permission", run, request, answer, ...(answer === "answer" ? ["--answers", JSON.stringify(answers ?? {})] : []), ...(note ? ["--note", note] : [])]),
     retry: (repo: string, run: string) => write(repo, ["engine", "retry", run]),
     cancel: (repo: string, run: string) => write(repo, ["engine", "cancel", run]),
     handoff: (repo: string, run: string, to?: string) => write(repo, ["engine", "handoff", run, ...(to ? ["--to", to] : [])]),
@@ -462,8 +477,8 @@ export function createApm(deps: ApmDeps) {
         const reasons = Array.isArray(admitted?.reasons) ? admitted.reasons : [];
         if (reasons.length === 1 && /^already running:/i.test(reasons[0])) {
           const parsedRunId = reasons[0].match(/\(run ([^)]+)\)\s*$/)?.[1] ?? null;
-          reads.delete(repo);
-          const panelRead = await read(repo, true);
+          reads.delete(keyOf(repo, "runs"));
+          const panelRead = await read(repo, "runs", true);
           const panelRuns = panelRead.panel?.runs ?? [];
           const hit =
             (parsedRunId ? panelRuns.find((r) => r.run === parsedRunId) : undefined) ??
@@ -511,7 +526,7 @@ export function createApm(deps: ApmDeps) {
     // otherwise nudges the engine to start the supervisor at its next tick.
     async startSupervisor(repo: string) {
       await deps.checkRepo(repo);
-      const snap = await read(repo);
+      const snap = await read(repo, "status");
       const waitingQuota = snap.panel?.supervisor?.waiting === "quota";
       if (snap.panel?.supervisorMode === "autopilot") {
         const res = await write(repo, ["supervisor", "mode", "autopilot", "--authorize"]);

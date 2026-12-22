@@ -288,12 +288,15 @@ Work
   engine asks [--json]                      pending permission requests of every run and of the supervisor
   engine serve --stdio                      one read-only worker for the board's poll reads: JSON requests {id, op, args}
                                             on stdin, one JSON reply per line on stdout (ops: hello, panel-live,
-                                            merge-queue, runs, config-view)
+                                            merge-queue, runs, config-view, and one panel-<part> op for each part of
+                                            the live panel: status, inbox, runs, runtime, sidebar)
   engine signals [--all] [--json]           pending signals in the durable queue (--all: acked ones too)
-  engine panel [--live]                   the board's status panel as JSON: health, supervisor, preflight, profile,
+  engine panel [--live [--part <name>]]   the board's status panel as JSON: health, supervisor, preflight, profile,
                                             runtime, what waits on the maintainer, runs, capacity, providers;
                                             --live: the live panel from the indexed runs plus the card facts, with
-                                            no run history read (history fields carry the live count, cursor null)
+                                            no run history read (history fields carry the live count, cursor null);
+                                            --part: only one part of the live panel (status, inbox, runs, runtime
+                                            or sidebar), as the board's subscriptions read it
   engine merge-queue [--json]               the Merge Queue from the local record alone (no GitHub,
                                             no run registry): the queue view that status and the panel carry; JSON
                                             null without a record

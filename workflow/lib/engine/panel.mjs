@@ -3,6 +3,7 @@
 // what waits on the maintainer (decisions, pending permission requests, PRs without a verdict, PRs to approve), runs,
 // recent relayed instructions (relays), capacity and providers (with the usage Paseo reported, usage.json, and the quota gate admission applies). Files only:
 // no GitHub call, no Paseo connection, so the board can ask often.
+import { ignore } from "../../../shared/ignore.mjs";
 import { activeSession, isEngineAgent, readSession } from "../supervisor-session.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { VERDICT_LABELS, issueFromBranch } from "../protocol.mjs";
@@ -472,80 +473,125 @@ export function liveRunSet(state, now = Date.now()) {
   return [...merged.values()];
 }
 
-// The live panel's read model: the same Engine data, live rows, queue jobs,
-// capacity and action counts as `panelState`, but built from `liveRunSet`
-// only. It opens no run day folder and reads no event: `day.merged` is
-// populated from `merge-queue.json`'s `dayMerged`, `promotions` and `relays`
-// are empty, `models` covers the live set only,
-// `mergeQueue` is the raw record without the merged tail or `dayMerged`, and the history
-// fields carry the live count with a null cursor (`runsMore: 0`).
-export function livePanelState({ config, dir, state = filesState(dir), store = null, now = Date.now() }) {
+const once = (fn) => {
+  let done = false;
+  let value;
+  return () => (done ? value : (done = true, (value = fn())));
+};
+
+// The live panel's readers. Each one reads its facts on first use and keeps them, so a part builder pays only for the
+// facts it asks for and `livePanelState` (all of them) reads each fact once.
+function liveReads({ config, dir, state = filesState(dir), store = null, now = Date.now() }) {
   const st = stateOf(state?.runs ? state : dir);
-  const health = readHealth(dir);
-  const lock = readSession(dir);
-  const online = activeSession(dir, now);
-  const preflight = st.doc("preflight").get();
-  const snap = readSnapshot(dir);
-  const runtime = runtimeEntries(store, now, snap);
-  const live = runtime.entries.filter((e) => !e.expired);
-  const runs = liveRunSet(st, now);
-  const queued = readQueue(dir);
-
-  const supMode = supervisorModeOf(config, dir);
-  const authorizePending = supMode === "autopilot" && Boolean(readMode(dir)?.authorizePending);
-  const needsAuthorization = supMode === "autopilot" && !authorizePending && !readMode(dir)?.authorizedAgentId;
-  const hasSupervisorAgent = Boolean(online || lock?.agent?.agentId);
-  const supWaiting = !hasSupervisorAgent && supMode !== "idle"
-    && !supervisorCandidates(config).some((t) => supervisorAvailability({ config, store, dir, now: () => now }, now)(t))
-    ? "quota"
-    : null;
-  const previousAgentId = lock?.previousAgent?.agentId ?? null;
-  const supervisorDoc = st.doc("supervisor").get();
-  const quiet = supMode === "idle" ? null : supervisorDoc?.quiet ?? null;
-  const supervisorDeadLetters = new Set(st.deadLetters.list().map((d) => d.id).filter((id) => {
-    const item = supervisorDoc?.ledger?.[id];
-    return item?.dead && !item.acked;
-  })).size;
-  const decisionTitle = (d) => {
-    if (d.title) return d.title;
-    if (d.ref?.issue) {
-      const issue = snap?.issues?.find((i) => i.number === d.ref.issue);
-      if (issue?.title) return issue.title;
-    }
-    if (d.ref?.pr) {
-      const pr = snap?.prs?.find((p) => p.number === d.ref.pr);
-      if (pr?.title) return pr.title;
-    }
-    return null;
-  };
-  const decisions = showDecisions(openDecisions(st), supMode).map((d) => ({
-    id: d.id, kind: d.kind, title: decisionTitle(d), question: refusedNote(d), refused: refusedReason(d), facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run,
-    at: d.at,
-    agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
-    maintainerOnly: Boolean(d.maintainerOnly), notifySupervisor: (d.notifySupervisor ?? d.notifyOverseer) !== false, recommendation: d.recommendation ?? null,
-    context: {
-      role: d.context?.role ?? null,
-      ...(d.context?.shape !== undefined ? { shape: d.context.shape } : {}),
-      ...(d.context?.pattern !== undefined ? { pattern: d.context.pattern } : {}),
-      ...(d.context?.count !== undefined ? { count: d.context.count } : {}),
-      ...(d.context?.rule !== undefined ? { rule: d.context.rule } : {}),
-    },
-  }));
-
-  const bindings = listBindings(st);
-  const permissions = pendingPermissions(runs, lock, bindings);
-
-  const noVerdict = pendingReviewJobs({ config, gh: null, merges: readMerges(st) }, snap, runs, []).map((j) => {
-    const pr = snap?.prs?.find((p) => p.number === j.pr);
+  const c = { st, now };
+  c.health = once(() => readHealth(dir));
+  c.lock = once(() => readSession(dir));
+  c.online = once(() => activeSession(dir, now));
+  c.snap = once(() => readSnapshot(dir));
+  c.runtime = once(() => runtimeEntries(store, now, c.snap()));
+  c.live = once(() => c.runtime().entries.filter((e) => !e.expired));
+  c.runs = once(() => liveRunSet(st, now));
+  c.queued = once(() => readQueue(dir));
+  c.supMode = once(() => supervisorModeOf(config, dir));
+  c.stale = once(() => (c.health() ? engineStale(c.health(), now) : null));
+  // The supervisor facts that need no quota read.
+  c.supFacts = once(() => {
+    const lock = c.lock();
+    const supMode = c.supMode();
+    const authorizePending = supMode === "autopilot" && Boolean(readMode(dir)?.authorizePending);
+    const needsAuthorization = supMode === "autopilot" && !authorizePending && !readMode(dir)?.authorizedAgentId;
+    const hasSupervisorAgent = Boolean(c.online() || lock?.agent?.agentId);
+    const quiet = supMode === "idle" ? null : st.doc("supervisor").get()?.quiet ?? null;
+    const staleBrief = supervisorStale({ lock, supMode, quiet, now });
+    return { authorizePending, needsAuthorization, hasSupervisorAgent, quiet, staleBrief, shown: Boolean(lock || authorizePending || needsAuthorization || quiet || staleBrief) };
+  });
+  // `supervisor()?.online` without the quota check that `waiting` needs: a supervisor block that shows holds the agent flag.
+  c.supervisorOnline = once(() => c.supFacts().shown && c.supFacts().hasSupervisorAgent);
+  c.supervisor = once(() => {
+    const lock = c.lock();
+    const online = c.online();
+    const supMode = c.supMode();
+    const { authorizePending, needsAuthorization, hasSupervisorAgent, quiet, staleBrief, shown } = c.supFacts();
+    const supWaiting = !hasSupervisorAgent && supMode !== "idle"
+      && !supervisorCandidates(config).some((t) => supervisorAvailability({ config, store, dir, now: () => now }, now)(t))
+      ? "quota"
+      : null;
+    const previousAgentId = lock?.previousAgent?.agentId ?? null;
+    return (shown || supWaiting) ? {
+      id: lock?.id ?? null, host: lock?.host ?? null, since: lock?.since ?? null, seen: lock?.seen ?? null,
+      agentId: (online ? online.paseoAgentId : null) || lock?.agent?.agentId || null,
+      online: hasSupervisorAgent,
+      ...(authorizePending ? { authorizePending: true } : {}),
+      ...(needsAuthorization ? { needsAuthorization: true } : {}),
+      ...(supWaiting ? { waiting: supWaiting } : {}),
+      ...(quiet ? { quiet: { until: quiet.until ?? null, reason: quiet.reason } } : {}),
+      ...(staleBrief ? { stale: staleBrief } : {}),
+      ...(previousAgentId ? { previousAgentId } : {}),
+      ...claimField(dir, online),
+      ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
+    } : null;
+  });
+  c.supervisorDeadLetters = once(() => {
+    const supervisorDoc = st.doc("supervisor").get();
+    return new Set(st.deadLetters.list().map((d) => d.id).filter((id) => {
+      const item = supervisorDoc?.ledger?.[id];
+      return item?.dead && !item.acked;
+    })).size;
+  });
+  c.decisions = once(() => {
+    const snap = c.snap();
+    const runs = c.runs();
+    const decisionTitle = (d) => {
+      if (d.title) return d.title;
+      if (d.ref?.issue) {
+        const issue = snap?.issues?.find((i) => i.number === d.ref.issue);
+        if (issue?.title) return issue.title;
+      }
+      if (d.ref?.pr) {
+        const pr = snap?.prs?.find((p) => p.number === d.ref.pr);
+        if (pr?.title) return pr.title;
+      }
+      return null;
+    };
+    return showDecisions(openDecisions(st), c.supMode()).map((d) => ({
+      id: d.id, kind: d.kind, title: decisionTitle(d), question: refusedNote(d), refused: refusedReason(d), facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run,
+      at: d.at,
+      agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
+      maintainerOnly: Boolean(d.maintainerOnly), notifySupervisor: (d.notifySupervisor ?? d.notifyOverseer) !== false, recommendation: d.recommendation ?? null,
+      context: {
+        role: d.context?.role ?? null,
+        ...(d.context?.shape !== undefined ? { shape: d.context.shape } : {}),
+        ...(d.context?.pattern !== undefined ? { pattern: d.context.pattern } : {}),
+        ...(d.context?.count !== undefined ? { count: d.context.count } : {}),
+        ...(d.context?.rule !== undefined ? { rule: d.context.rule } : {}),
+      },
+    }));
+  });
+  c.bindings = once(() => listBindings(st));
+  c.permissions = once(() => pendingPermissions(c.runs(), c.lock(), c.bindings()));
+  c.noVerdict = once(() => pendingReviewJobs({ config, gh: null, merges: readMerges(st) }, c.snap(), c.runs(), []).map((j) => {
+    const pr = c.snap()?.prs?.find((p) => p.number === j.pr);
     const gate = reviewHold(st, j.pr, j.issue ?? null);
     const refusal = gate ? null : queuedRefusal(dir, { role: "verifier", pr: j.pr });
     return { pr: j.pr, issue: j.issue ?? null, title: pr?.title ?? null, since: pr?.updated_at ?? null, waiting: gate ? gate.why : verifierRefusalText(dir, j.pr), selfClearing: Boolean(gate ? gate.selfClearing : refusal?.selfClearing) };
+  }));
+  c.mergeRecord = once(() => readMergeQueue(st));
+  c.dayMerged = once(() => (Array.isArray(c.mergeRecord()?.dayMerged) ? c.mergeRecord().dayMerged : []).filter((t) => Number.isFinite(t) && t >= now - LOCAL_DAY_MS));
+  c.mergeQueue = once(() => {
+    const queue = c.mergeRecord();
+    return queue && ("dayMerged" in queue || "recentMerged" in queue) ? (({ dayMerged: _, recentMerged: __, ...rest }) => rest)(queue) : queue;
   });
-  const queue = readMergeQueue(st);
-  const dayMerged = (Array.isArray(queue?.dayMerged) ? queue.dayMerged : []).filter((t) => Number.isFinite(t) && t >= now - LOCAL_DAY_MS);
-  const wireQueue = queue && ("dayMerged" in queue || "recentMerged" in queue) ? (({ dayMerged: _, recentMerged: __, ...rest }) => rest)(queue) : queue;
-  const bindingByIssue = new Map(bindings.map((b) => [b.issue, b]));
-  const toApprove = (snap?.prs || [])
+  c.day = once(() => ({
+    opened: Object.values(c.snap()?.opened ?? {}).filter((t) => t >= now - LOCAL_DAY_MS),
+    merged: c.dayMerged(),
+  }));
+  c.toApprove = once(() => {
+    const snap = c.snap();
+    const queue = c.mergeRecord();
+    const runs = c.runs();
+    const queued = c.queued();
+    const bindingByIssue = new Map(c.bindings().map((b) => [b.issue, b]));
+    return (snap?.prs || [])
     .filter((p) => {
       const labels = names(p);
       if (p.isDraft || labels.includes("Working")) return false;
@@ -576,75 +622,178 @@ export function livePanelState({ config, dir, state = filesState(dir), store = n
       return placed.readyForReview;
     })
     .map((p) => ({ pr: p.number, title: p.title ?? null, head: p.headRefOid ? p.headRefOid.slice(0, 7) : null }));
+  });
+  c.capacity = once(() => {
+    const active = activeByRole(c.runs());
+    return [...new Set([...CAPACITY_ROLES, ...Object.keys(active)])].map((role) => ({ role, active: active[role] || 0, max: capacityFor(config, role) }));
+  });
+  c.preflight = once(() => {
+    const preflight = st.doc("preflight").get();
+    const versionCheck = engineVersionCheck(c.health());
+    const cachedFailed = (preflight?.results || []).filter((x) => !x.ok && x.id !== "engine.version" && x.id !== "engine").map((x) => ({ id: x.id, level: x.level ?? "error", detail: x.detail ?? "", fix: x.fix ?? null, command: x.command ?? null }));
+    const liveFailed = versionCheck && !versionCheck.ok
+      ? [{ id: versionCheck.id, level: versionCheck.level ?? "error", detail: versionCheck.detail ?? "", fix: versionCheck.fix ?? null, command: versionCheck.command ?? null }]
+      : [];
+    return preflight
+      ? { at: preflight.at ?? null, failed: [...cachedFailed, ...liveFailed] }
+      : liveFailed.length
+        ? { at: new Date(now).toISOString(), failed: liveFailed }
+        : null;
+  });
+  c.profile = once(() => ({ name: store?.active() ?? null, overrides: c.live().filter((e) => e.kind === "override").length }));
+  c.providers = once(() => providers(config, dir, c.runs(), c.live().filter((e) => e.kind === "pause"), now));
+  c.liveRuns = once(() => c.runs().filter(isActive).length);
+  // An unexpired all-provider pause, from the pause entries alone: no entry list, no hold titles (the runtime part builds those).
+  c.paused = once(() => {
+    if (!store) return false;
+    try {
+      return store.runtime({ includeExpired: true }).some((e) => e.kind === "pause" && !e.provider && !(typeof e.until === "string" && Date.parse(e.until) <= now));
+    } catch (e) {
+      ignore("an unreadable runtime file: runtimeEntries reports it, and no pause shows", e);
+      return false;
+    }
+  });
+  c.head = once(() => ({ v: 1, live: true, at: new Date(now).toISOString() }));
+  c.nonBlocking = once(() => nonBlockingState(st, config));
+  c.attention = once(() => attentionRuns(c.runs()).length);
+  c.models = once(() => reportRates(c.runs(), now));
+  c.alerts = once(() => engineAlerts(c.health(), now));
+  return c;
+}
 
-  const active = activeByRole(runs);
-  const capacity = [...new Set([...CAPACITY_ROLES, ...Object.keys(active)])].map((role) => ({ role, active: active[role] || 0, max: capacityFor(config, role) }));
-  const shownRuns = [...runs].sort(newestFirst);
-
-  const versionCheck = engineVersionCheck(health);
-  const cachedFailed = (preflight?.results || []).filter((c) => !c.ok && c.id !== "engine.version" && c.id !== "engine").map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
-  const liveFailed = versionCheck && !versionCheck.ok
-    ? [{ id: versionCheck.id, level: versionCheck.level ?? "error", detail: versionCheck.detail ?? "", fix: versionCheck.fix ?? null, command: versionCheck.command ?? null }]
-    : [];
-  const panelPreflight = preflight
-    ? { at: preflight.at ?? null, failed: [...cachedFailed, ...liveFailed] }
-    : liveFailed.length
-      ? { at: new Date(now).toISOString(), failed: liveFailed }
-      : null;
-  const staleBrief = supervisorStale({ lock, supMode, quiet, now });
-
+// The live panel's read model for one part (`engine panel --live --part <name>`, the `panel-<name>` ops of `engine serve`).
+// Each part holds the fields of `livePanelState` that one board subscription reads, with the same values, and computes
+// only those. The status part adds `liveRuns`, the count of live runs.
+export function liveStatusPart(input) {
+  const c = liveReads(input);
   return {
-    v: 1,
-    live: true,
-    at: new Date(now).toISOString(),
-    health,
-    stale: health ? engineStale(health, now) : null,
-    alerts: engineAlerts(health, now),
-    supervisorMode: supMode,
-    supervisorDeadLetters,
-    supervisor: (lock || authorizePending || supWaiting || needsAuthorization || quiet || staleBrief) ? {
-      id: lock?.id ?? null, host: lock?.host ?? null, since: lock?.since ?? null, seen: lock?.seen ?? null,
-      agentId: (online ? online.paseoAgentId : null) || lock?.agent?.agentId || null,
-      online: hasSupervisorAgent,
-      ...(authorizePending ? { authorizePending: true } : {}),
-      ...(needsAuthorization ? { needsAuthorization: true } : {}),
-      ...(supWaiting ? { waiting: supWaiting } : {}),
-      ...(quiet ? { quiet: { until: quiet.until ?? null, reason: quiet.reason } } : {}),
-      ...(staleBrief ? { stale: staleBrief } : {}),
-      ...(previousAgentId ? { previousAgentId } : {}),
-      ...claimField(dir, online),
-      ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
-    } : null,
-    preflight: panelPreflight,
-    nonBlocking: nonBlockingState(st, config),
-    profile: { name: store?.active() ?? null, overrides: live.filter((e) => e.kind === "override").length },
-    runtime: runtime.entries,
-    runtimeError: runtime.error,
+    ...c.head(),
+    health: c.health(),
+    stale: c.stale(),
+    alerts: c.alerts(),
+    supervisorMode: c.supMode(),
+    supervisorDeadLetters: c.supervisorDeadLetters(),
+    supervisor: c.supervisor(),
+    preflight: c.preflight(),
+    nonBlocking: c.nonBlocking(),
+    profile: c.profile(),
+    runtime: c.runtime().entries,
+    narrative: readNarrative(input.dir),
+    outbox: readOutbox(input.dir),
+    watch: readWatch(input.dir),
+    models: c.models(),
+    decisions: c.decisions(),
+    permissions: c.permissions(),
+    mergeQueue: c.mergeQueue(),
+    liveRuns: c.liveRuns(),
+    attention: c.attention(),
+    capacity: c.capacity(),
+    providers: c.providers(),
+    queue: c.queued().length,
+  };
+}
+
+export function liveInboxPart(input) {
+  const c = liveReads(input);
+  return { ...c.head(), decisions: c.decisions(), permissions: c.permissions(), noVerdict: c.noVerdict(), mergeQueue: c.mergeQueue() };
+}
+
+export function liveRunsPart(input) {
+  const c = liveReads(input);
+  const shownRuns = [...c.runs()].sort(newestFirst);
+  return {
+    ...c.head(),
+    runs: shownRuns.map((r) => slimRun(r, { config: input.config, dir: input.dir, now: () => c.now }, c.snap())),
+    runsTotal: shownRuns.length,
+    runsMore: 0,
+    runsCursor: null,
+    queued: queuedList(input.dir),
+  };
+}
+
+export function liveRuntimePart(input) {
+  const c = liveReads(input);
+  return { ...c.head(), runtime: c.runtime().entries, runtimeError: c.runtime().error };
+}
+
+// What the board's sidebar totals for one repository: no run rows, no models, no providers and no runtime list. It
+// reads the live run set (the index and the card facts) for its counts. `paused`: an unexpired all-provider pause.
+// `supervisorDecisions`: the open decisions routed to the supervisor.
+export function liveSidebarPart(input) {
+  const c = liveReads(input);
+  const decisions = c.decisions();
+  return {
+    ...c.head(),
+    stale: c.stale(),
+    paused: c.paused(),
+    supervisorMode: c.supMode(),
+    supervisorOnline: c.supervisorOnline(),
+    decisions: decisions.length,
+    supervisorDecisions: decisions.filter((d) => d.notifySupervisor).length,
+    toApprove: c.toApprove().length,
+    runs: c.liveRuns(),
+    day: c.day(),
+  };
+}
+
+export const LIVE_PARTS = { status: liveStatusPart, inbox: liveInboxPart, runs: liveRunsPart, runtime: liveRuntimePart, sidebar: liveSidebarPart };
+
+// What `engine panel` prints: the full panel, the live panel (`live`) or one part of the live panel (`part`, which needs
+// `live`). A wrong `--part` throws an error with `usage` set, for the command to report.
+export function panelOutput(input, { live, part }) {
+  const usage = (message) => Object.assign(new Error(message), { usage: true });
+  if (part !== null && !live) throw usage("engine panel: --part needs --live");
+  if (part !== null && !Object.hasOwn(LIVE_PARTS, part)) throw usage(`engine panel: --part is one of ${Object.keys(LIVE_PARTS).join(", ")}`);
+  if (part !== null) return LIVE_PARTS[part](input);
+  return live ? livePanelState(input) : panelState(input);
+}
+
+// The live panel's read model: the same Engine data, live rows, queue jobs,
+// capacity and action counts as `panelState`, but built from `liveRunSet`
+// only. It opens no run day folder and reads no event: `day.merged` is
+// populated from `merge-queue.json`'s `dayMerged`, `promotions` and `relays`
+// are empty, `models` covers the live set only,
+// `mergeQueue` is the raw record without the merged tail or `dayMerged`, and the history
+// fields carry the live count with a null cursor (`runsMore: 0`).
+export function livePanelState(input) {
+  const c = liveReads(input);
+  const { config, dir, store = null } = input;
+  const shownRuns = [...c.runs()].sort(newestFirst);
+  return {
+    ...c.head(),
+    health: c.health(),
+    stale: c.stale(),
+    alerts: c.alerts(),
+    supervisorMode: c.supMode(),
+    supervisorDeadLetters: c.supervisorDeadLetters(),
+    supervisor: c.supervisor(),
+    preflight: c.preflight(),
+    nonBlocking: c.nonBlocking(),
+    profile: c.profile(),
+    runtime: c.runtime().entries,
+    runtimeError: c.runtime().error,
     paused: pausedWork(store),
     narrative: readNarrative(dir),
     outbox: readOutbox(dir),
     watch: readWatch(dir),
-    stalls: readStalls(st),
-    models: reportRates(runs, now),
-    decisions,
-    permissions,
-    noVerdict,
-    toApprove,
-    mergeQueue: wireQueue,
-    runs: shownRuns.map((r) => slimRun(r, { config, dir, now: () => now }, snap)),
-    day: {
-      opened: Object.values(snap?.opened ?? {}).filter((t) => t >= now - LOCAL_DAY_MS),
-      merged: dayMerged,
-    },
+    stalls: readStalls(c.st),
+    models: c.models(),
+    decisions: c.decisions(),
+    permissions: c.permissions(),
+    noVerdict: c.noVerdict(),
+    toApprove: c.toApprove(),
+    mergeQueue: c.mergeQueue(),
+    runs: shownRuns.map((r) => slimRun(r, { config, dir, now: () => c.now }, c.snap())),
+    day: c.day(),
     runsTotal: shownRuns.length,
     runsMore: 0,
     runsCursor: null,
-    attention: attentionRuns(runs).length,
-    capacity,
-    providers: providers(config, dir, runs, live.filter((e) => e.kind === "pause"), now),
-    queue: queued.length,
+    attention: c.attention(),
+    capacity: c.capacity(),
+    providers: c.providers(),
+    queue: c.queued().length,
     queued: queuedList(dir),
-    signals: pendingSignals(st).length,
+    signals: pendingSignals(c.st).length,
     promotions: [],
     relays: [],
   };

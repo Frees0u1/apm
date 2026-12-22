@@ -265,7 +265,10 @@ export default function contribute(server: PluginServerContext) {
   const discussion = createDiscussion({
     checkRepo,
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
-    read: (repo) => apm.read(repo),
+    read: async (repo) => {
+      const r = await apm.read(repo, "inbox");
+      return { checkout: r.checkout, panel: r.panel ? { decisions: r.panel.decisions ?? [] } : null, error: r.error };
+    },
     settings: readSettings,
     lightModels,
     snapshot: repoSnapshot,

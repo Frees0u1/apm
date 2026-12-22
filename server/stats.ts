@@ -338,7 +338,7 @@ export async function locateCli(opts: { url?: unknown; pluginDir?: () => Promise
 // (`engine tick --paseo --json --snapshot-max-age`, `engine broker`, the panel commands, `engine merge-queue --json`, `engine serve --stdio`, `config --view --json`, `model --light`). package.json
 // declares the same number as `apm.engineHost` (test/stats.test.ts keeps the two equal). Bump both when that interface
 // changes, so a board never runs a global CLI that does not speak it.
-export const ENGINE_HOST_PROTOCOL = 4;
+export const ENGINE_HOST_PROTOCOL = 5;
 
 // The engine's CLI: the global apm-flow (`npm i -g`) when it speaks this board's protocol, else the bundled one. With the
 // global one, the engine, the CLI on PATH and the installed skills come from one install, so updating the CLI updates

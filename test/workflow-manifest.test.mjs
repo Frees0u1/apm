@@ -61,6 +61,15 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   assert.ok(apmRules("supervisor").deny.includes("work close"));
   assert.deepEqual(lookup("work", "close").roles, []);
   for (const r of RUN_ROLES) assert.ok(!apmRules(r).allow.includes("work"), r);
+  // `request file` is an ask for every role: no deny (a deny in every list reaches the primary checkout), no allow
+  // that covers it (the whole `request` command is not allowed, its other sub-commands are one by one).
+  assert.equal(lookup("request", "file").ask, true);
+  for (const r of [...RUN_ROLES, "supervisor"]) {
+    const { allow, deny, ask } = apmRules(r);
+    assert.deepEqual(ask, ["request file"], r);
+    assert.ok(!deny.includes("request file") && !allow.includes("request") && !allow.includes("request file"), r);
+    assert.ok(allow.includes("request check") && allow.includes("request verify"), r);
+  }
   // `identity token` prints an installation token: no role runs it. The gh and git wrappers run it as their own subprocess.
   assert.deepEqual(lookup("identity", "token").roles, []);
   for (const r of [...RUN_ROLES, "supervisor"]) {
