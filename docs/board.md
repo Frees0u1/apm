@@ -42,7 +42,7 @@ In **Requests**, a failed request has **Clear**, **Edit** and **Retry**. **Clear
 
 Press the toolbar's **APM** segment to open the APM panel ([design.md section 9](design.md#9-the-apm-panel-architecture-v2)). It shows one repository at a time with:
 
-- **Engine:** State, last tick, host, GitHub rate limit, active profile, **Supervisor** mode switch (`idle`, `copilot`, `autopilot`), on/off menu (**Finish in-flight (no new work)**, **Drain**, **Stop now** with live-agent confirmation, **Resume**), plus **Retry now**, **Start supervisor**, and **Open supervisor**. When the balancer picked the provider of the supervisor agent the engine created, or the engine fell back to another provider (the balancer can be off), a **Supervisor provider** row shows the provider and the reason. When the last tick took longer than `engine.slowTickSeconds`, the header line names it, for example `last tick took 41 s (limit 30 s)`. The engine state does not change. Engine errors and failed preflight checks appear as banners above the columns.
+- **Engine:** State, last tick, host, GitHub rate limit, active profile, **Supervisor** mode switch (`idle`, `copilot`, `autopilot`), on/off menu (**No new work**, **Drain**, **Stop now** with live-agent confirmation, **Resume**), plus **Retry now**, **Start supervisor**, and **Open supervisor**. When the balancer picked the provider of the supervisor agent the engine created, or the engine fell back to another provider (the balancer can be off), a **Supervisor provider** row shows the provider and the reason. When the last tick took longer than `engine.slowTickSeconds`, the header line names it, for example `last tick took 41 s (limit 30 s)`. The engine state does not change. Engine errors and failed preflight checks appear as banners above the columns.
 - **Outside-APM PRs handed back but blocked:** A PR on a non-agent branch in `PendingReview` with a merge conflict or red checks appears under **Needs you** with who acts (nobody syncs or fixes it for you) and a decision card: "I'll update the branch" or "Close the PR".
 - **A merged stage waiting for acceptance:** An issue in `PendingReview` with no PR and nothing running, whose stage PR merged with `Refs #n`, gets a decision card: **Accept, start the next stage** (moves it to `Ready`; a planner plans the next stage), **Keep waiting** (asks again in 7 days) or **Close the issue**.
 - **A handed-back PR with no agent:** When a PR that APM never started an implementer for (for example one you wrote in Manual mode and handed back) gets a verifier fail, red CI, conflict or feedback, no agent starts. A decision card lists the waiting events: **Start a new agent** (a new agent takes them on its next turn) or **I do it myself** (adds `Manual` and drops the events). `apm-flow start implementer` starts an agent without a card.
@@ -238,7 +238,7 @@ Each station has a plate with one word, for example **Running**, **Quota wait** 
 
 The tab shows these states:
 
-- **Loading**: the first read is not finished.
+- **Loading**: the first read is not finished. The booth shows **Loading**.
 - **Error**: no line could be read. The banner gives the cause, and **Retry** reads again.
 - **Failed refresh**: the line that was read last stays on screen, and the banner shows over it.
 - **Empty**: the line shows **No work on the line**.
@@ -246,11 +246,12 @@ The tab shows these states:
 - **Many items (replay)**: when the lanes do not fit, the items that have no robot and do not wait for you fold into one queue lane.
 - **Live line**: no lane folds. The lanes scroll sideways. An item with no robot keeps its lane. Its head shows **Waiting for dispatch** and the reason: a hold, a pause, a deferral, the refusal of admission, a pause or quota wait of the engine at its station, or a wait for you. An item that waits in the queue or under a hold and has no run yet also gets a lane, at its station (Plan for a hold).
 
-The Log (wide screens) and the track show the events of the range. The range starts as Last day. The console under the line replays the history:
+The Log (beside the line on wide screens, in a sheet on a phone) and the track show the events of the range. The range starts as Last day. The console under the line replays the history:
 
 - **Range** opens a sheet with three presets (**Last day**, **Last week**, **Last month**) and **Task life** (an issue number field with **Show task life**). A new range loads its events and shows the line at its first event. An unknown issue number, or an issue with no retained events, shows `No recorded activity for issue #N.` below the range button. When the history keeps only a limited number of days, a range that starts earlier adds `Earlier history is missing.`
 - **The track** has one tick for each event. Ticks less than 8 px apart share one tick. A shared tick jumps to its last event. Press a tick, or drag the knob and lift your finger, to show the line at that event. While you drag, only the knob and the label move.
 - **Play** steps from event to event. One event takes 1.6 s at 1×. The speed button cycles 1×, 5×, 10×, 30× and 60×. Replay starts at 10×. The speed stays the same while the page is open, also after you switch tab or repository. A speed change while Play runs applies at the next step. **Next event** jumps one event. At the last event, Play goes back to live on Last day and stops on another range.
+- **The event label** above the track names the event at the knob. On a phone it wraps to two lines. In replay, press it to open the **Log** sheet. The sheet lists the last twelve events up to the shown time, newest first. The current event has a yellow edge. Wide screens show the Log beside the line and do not need the sheet.
 - **Replay** is shown in the title row as `Replay · 09:42`. **Now** (wide screens) or the × of that tag goes back to live and stops Play.
 
 A frame read takes seconds. The tab runs one read at a time. The line shows the newest frame that loaded, so at 10× and faster some frames do not show. The knob, the label and the Log keep the pace. A failed frame read keeps the frame on screen under the banner. **Retry** reads again. The live line keeps updating while you replay.

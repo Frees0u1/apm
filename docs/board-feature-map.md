@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-103 views, 308 sites.
+104 views, 310 sites.
 
 ## Board
 
@@ -438,7 +438,7 @@ Component `MenuStep` in `client/EngineControl.tsx`.
 
 | Name | Kind |
 |---|---|
-| Engine control › Finish in-flight | control |
+| Engine control › No new work | control |
 | Engine control › Drain | control |
 | Engine control › Stop now | control |
 | Engine control › Resume | control |
@@ -676,9 +676,18 @@ Component `ReplayBar` in `client/AgentsLine.tsx`.
 | Replay bar › Range | control |
 | Replay bar › Play or pause | control |
 | Replay bar › Event | control |
+| Replay bar › Show log | control |
 | Replay bar › Next event | control |
 | Replay bar › Speed | control |
 | Replay bar › Back to now | control |
+
+## Log sheet
+
+Component `LogSheet` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Log sheet | view |
 
 ## Range sheet
 
