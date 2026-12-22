@@ -14,8 +14,15 @@ export const SINGLE_VALUE_GROUPS = ["priority"];
 // The request's hidden marker. Any copy in the agent's title or body is removed first, and the lookup reads only
 // the body's last line, so a pasted or echoed marker cannot pass for another request (6.4 step 5).
 const MARKER_ANY = /<!--\s*apm:request\b[\s\S]*?-->/g;
+export const REQUEST_ID = /^[A-Za-z0-9-]+$/;
 export const requestMarker = (id) => `<!-- apm:request ${id} -->`;
 export const stripMarkers = (s) => s.replace(MARKER_ANY, "");
+// The body with any existing marker removed and the marker for `id` on its last line.
+export function appendRequestMarker(body, id) {
+  if (!REQUEST_ID.test(id ?? "")) throw new Error(`invalid request id "${id}" (letters, digits and hyphens only)`);
+  const text = stripMarkers(body ?? "").trimEnd();
+  return `${text}${text ? "\n\n" : ""}${requestMarker(id)}`;
+}
 export function markerOf(body) {
   const last = (body ?? "").trimEnd().split("\n").at(-1)?.trim() ?? "";
   return /^<!-- apm:request ([A-Za-z0-9-]+) -->$/.exec(last)?.[1] ?? null;
