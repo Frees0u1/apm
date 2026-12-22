@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
-import { NOTIFY_WINDOW_MS, emitNotify, report } from "../workflow/lib/notify.mjs";
+import { NOTIFY_WINDOW_MS, emitNotify, readNotifyLog, report } from "../workflow/lib/notify.mjs";
 import { SCHEMA, validateValue } from "../shared/config-schema.mjs";
 import { NOTIFY_EVENTS } from "../shared/notify-events.mjs";
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
@@ -28,7 +28,7 @@ test("emitNotify: the same push inside the window runs the command once, and aga
   const calls = [];
   const run = (cmd, args) => calls.push([cmd, ...args]);
   const T0 = Date.parse("2026-12-22T10:00:00Z");
-  const send = (message, opts) => emitNotify(config, "report.status", { title: "t", message }, opts);
+  const send = (message, opts) => emitNotify(config, "report.status", { summary: message }, opts);
   assert.equal(send("m", { dir, now: T0, run }), true);
   assert.equal(send("m", { dir, now: T0 + NOTIFY_WINDOW_MS - 1, run }), false, "inside the window");
   assert.equal(send("other", { dir, now: T0 + 1, run }), true, "another message is another key");
@@ -60,13 +60,16 @@ test("report: in autopilot only a maintainer-only decision pushes; copilot is un
   assert.ok(report(config, gh, { dryRun: true }), "copilot keeps its behavior");
 });
 
+// Variables for any event: `text` lands in the message of every template, so equal text is an equal key.
+const varsOf = (text) => ({ summary: text, subject: text, msg: text, what: "PR review", why: "waits", run: "run1", role: "implementer", waitMin: 5 });
+
 // Rules from `notifications`: channel, mode, quiet hours, merge window, rate limit.
 const rules = (t, notifications = {}) => {
   const dir = tmp(t, "apm-notify-rules-");
   const config = { ...base, notify: ["notify-test", "{title}", "{message}"], notifications: { ...base.notifications, ...notifications } };
   const calls = [];
   const run = (cmd, args) => calls.push([cmd, ...args]);
-  const send = (id, message, opts = {}) => emitNotify(config, id, { title: "t", message }, { dir, run, ...opts });
+  const send = (id, message, opts = {}) => emitNotify(config, id, varsOf(message), { dir, run, ...opts });
   const log = () => stateOf(dir).doc("notify").get(null)?.log ?? [];
   return { dir, calls, send, log };
 };
@@ -135,9 +138,9 @@ test("emitNotify: with no notifications config every event pushes with a 30-minu
   const run = (cmd, args) => calls.push([cmd, ...args]);
   const T0 = Date.parse("2026-12-22T10:00:00Z");
   for (const e of NOTIFY_EVENTS) {
-    assert.equal(emitNotify(config, e.id, { title: "t", message: e.id }, { dir, run, now: T0 }), true, e.id);
-    assert.equal(emitNotify(config, e.id, { title: "t", message: e.id }, { dir, run, now: T0 + NOTIFY_WINDOW_MS - 1 }), false, e.id);
-    assert.equal(emitNotify(config, e.id, { title: "t", message: e.id }, { dir, run, now: T0 + NOTIFY_WINDOW_MS }), true, e.id);
+    assert.equal(emitNotify(config, e.id, varsOf(e.id), { dir, run, now: T0 }), true, e.id);
+    assert.equal(emitNotify(config, e.id, varsOf(e.id), { dir, run, now: T0 + NOTIFY_WINDOW_MS - 1 }), false, e.id);
+    assert.equal(emitNotify(config, e.id, varsOf(e.id), { dir, run, now: T0 + NOTIFY_WINDOW_MS }), true, e.id);
   }
 });
 
@@ -159,7 +162,8 @@ test("emitNotify: a call with a short window does not drop the keys of another c
   send("report.status", "r", { now: T0 + 60_000, windowMs: 0 });
   send("permission.still-waiting", "m", { now: T0 + 120_000 });
   assert.equal(calls.length, 2, "the 30-minute key survives the report call; only the report pushed again");
-  assert.deepEqual(calls.map((c) => c[2]), ["m", "r"]);
+  assert.match(calls[0][2], /permission to run: m\./);
+  assert.equal(calls[1][2], "r");
   const short = rules(t, { events: { "report.status": { mergeWindow: "1m" } } });
   short.send("engine.stalled", "s", { now: T0 });
   short.send("report.status", "x", { now: T0 + 10 * 60_000 });
@@ -175,4 +179,21 @@ test("emitNotify: a push demoted to inbox by quiet hours still pushes later in t
   assert.equal(calls.length, 1, "the push goes out after quiet hours end");
   assert.equal(send("supervisor.escalate", "stuck", { now: new Date(2026, 11, 23, 7, 6).getTime() }), false, "now it collapses");
   assert.deepEqual(log().map((e) => e.channel), ["inbox", "push"]);
+});
+
+test("emitNotify: the log records repo and ref, and readNotifyLog reads old and new entries newest first", (t) => {
+  const { dir, send } = rules(t);
+  const T0 = Date.parse("2026-12-22T10:00:00Z");
+  // An entry from before `repo` and `ref` existed.
+  stateOf(dir).doc("notify").update(() => ({ v: 1, sent: {}, log: [{ at: T0 - 1, event: "report.status", channel: "push", title: "old", message: "old" }] }));
+  send("permission.waiting", "a", { now: T0, repo: "o/r", ref: { kind: "pr", number: 7 } });
+  send("report.status", "b", { now: T0 + 1 });
+  const entries = readNotifyLog(dir);
+  assert.deepEqual(entries.map((e) => [e.title, e.repo, e.ref]), [["APM status", null, null], ["o/r: PR #7 implementer is waiting", "o/r", { kind: "pr", number: 7 }], ["old", null, null]]);
+});
+
+test("emitNotify: the command gets only the expanded title and message", (t) => {
+  const { calls, send } = rules(t);
+  send("permission.still-waiting", "m", { repo: "o/r", ref: { kind: "issue", number: 5 } });
+  assert.deepEqual(calls, [["notify-test", "o/r: #5 implementer is still waiting", "#5 implementer has waited 5m for permission to run: m. It keeps waiting until you answer."]]);
 });
