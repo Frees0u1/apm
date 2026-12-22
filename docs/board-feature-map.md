@@ -498,6 +498,7 @@ Component `RunButtons` in `client/TaskBrief.tsx`.
 | Task brief › Retry | control |
 | Task brief › Open agent | control |
 | Task brief › Confirm cancel | control |
+| Task brief › Keep run | control |
 | Task brief › Cancel | control |
 
 ## Runs
@@ -1026,7 +1027,7 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 
 | Name | Kind |
 |---|---|
-| Stats checkout › Choose checkout | control |
+| Stats checkout › Change | control |
 | Stats checkout › Checkout path | control |
 | Stats checkout › Save | control |
 | Stats checkout › Use found | control |

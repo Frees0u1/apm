@@ -4,6 +4,13 @@ export type DocsGroup = { dir: string; title: string; files: { path: string; nam
 
 const FIRST = ["", "docs", "workflow/spec"];
 
+// The banner for a failed read. The path shows on the line above it, and the server refusal starts with "Can't read <path>: ",
+// so that lead-in is cut and the banner gives the reason only.
+export function readErrorText(path: string, error: string): string {
+  const lead = `Can't read ${path}: `;
+  return `Couldn't read this file: ${error.startsWith(lead) ? error.slice(lead.length) : error}`;
+}
+
 export function groupDocs(paths: readonly string[]): DocsGroup[] {
   const byDir = new Map<string, DocsGroup["files"]>();
   for (const path of [...paths].sort()) {
