@@ -3,7 +3,7 @@ import { Icon, Markdown, TextInput, useToast } from "@getpaseo/plugin/client/ui"
 import { type QueryClient, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
-import { boardColumns, canMoveTo, DEFAULT_STATES, columnOf, commentIssue, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, LIVE_RUN_STATES, closingWorkFor, pausedWorkFor, workControls, moveIssue, startWork, toggleManual, workPause, workResume, workingRunForIssue, type Issue, type Pr } from "../shared/contracts";
+import { boardColumns, canMoveTo, DEFAULT_STATES, columnOf, commentIssue, dropTarget, issuePrimaryAction, issueStage, keyOf, linkedPrForIssue, LIVE_RUN_STATES, closingWorkFor, issueSheetActions, pausedWorkFor, workControls, moveIssue, startWork, toggleManual, workPause, workResume, workingRunForIssue, type Issue, type Pr } from "../shared/contracts";
 import { applied } from "./applied";
 import { type AlreadyRunningTarget } from "./startWorkFlow";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
@@ -60,6 +60,10 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   // The Move sheet reads the issue from the latest data, so its rows follow a refresh while it is open.
   const [pickingKey, setPicking] = useState<string | null>(null);
   const picking = useLastValue(q.data?.issues.find((i) => keyOf(i) === pickingKey) ?? null); // kept while the Move sheet fades out
+  const engines = useContext(RepoEnginesContext);
+  const sheetActions = picking
+    ? issueSheetActions(workControls(picking, statesOf(picking), engines.get(picking.repo.toLowerCase()) ?? null, linkedPrForIssue(prs, picking.repo, picking.number) !== null), !!picking.manual)
+    : [];
   // An issue gone from a refresh closes the sheet for good, so it does not reopen when the issue comes back.
   if (pickingKey && q.data && !q.data.issues.some((i) => keyOf(i) === pickingKey)) setPicking(null);
   const [reveal, setReveal] = useState<{ col: string } | undefined>();
@@ -191,18 +195,31 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
         }))}
         render={(i: Issue) => (
           <IssueCard issue={i} icon={{ shape: stateShape(i.state === null ? null : columnOf(i.state, statesOf(i)), blockedLabels), family: i.state === null ? null : families.get(columnOf(i.state, statesOf(i))) ?? null, label: i.state === null ? "No state" : columnTitle(columnOf(i.state, statesOf(i))) }} states={statesOf(i)} stage={issueStage(i.state, statesOf(i))} working={i.state !== null && columnOf(i.state, statesOf(i)) === "Working"} blocked={!!blocked && i.state === blocked}
-            hasPr={linkedPrForIssue(prs, i.repo, i.number) !== null} pausing={pausing.includes(keyOf(i))} onPause={() => workWrite(i, "Pause")} onResume={() => workWrite(i, "Resume")} onCloseWork={() => setClosing({ repo: i.repo, issue: i.number })}
-            moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} togglingManual={togglingManual.includes(keyOf(i))} prs={prs} openAgent={openAgent}
+            pausing={pausing.includes(keyOf(i))} onResume={() => workWrite(i, "Resume")}
+            moving={moving.includes(keyOf(i))} starting={starting.includes(keyOf(i))} prs={prs} openAgent={openAgent}
             onMove={() => setPicking(keyOf(i))} onReady={() => moveTo(keyOf(i), "Ready")} onStart={() => startMut.mutate({ repo: i.repo, issue: i.number, from: i.state })}
-            onToggleManual={() => i.manual ? handBack.begin({ repo: i.repo, number: i.number, kind: "issue" }) : manualMut.mutate({ repo: i.repo, number: i.number, manual: true })} onOpenBlocked={() => setDetail(keyOf(i))} onOpenReview={onOpenReview}
+            onOpenBlocked={() => setDetail(keyOf(i))} onOpenReview={onOpenReview}
             onDragStart={() => setDrag({ key: keyOf(i), repo: i.repo, from: i.state, states: statesOf(i) })} onDragEnd={() => { setDrag(null); setHover(null); }} />
         )}
       />
-      <Sheet title={picking ? `Move #${picking.number}` : "Move"} open={!!pickingKey} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
+      <Sheet title={picking ? `#${picking.number}` : "Move"} open={!!pickingKey} onOpenChange={(o) => { if (!o) setPicking(null); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
           {/* Every column in board order; the card's state is checked, and steps the state machine forbids are disabled. */}
           {picking ? cols.map((s) => (
             <PickRow key={s} label={columnTitle(s)} current={picking.state === s} disabled={!pickingKey || !canMoveTo(picking.state, s, statesOf(picking))}
               onPress={() => { const k = keyOf(picking); setPicking(null); setReveal({ col: s }); moveTo(k, s); }} />
+          )) : null}
+          {/* Then the work actions the card used to carry. The engine comes from this component: the sheet's portal host has no RepoEnginesContext. */}
+          {picking ? sheetActions.map((a) => (
+            <PickRow key={a.kind} label={a.label} current={false} a11y={`${a.label} #${picking.number}`}
+              disabled={((a.kind === "pause" || a.kind === "resume") && pausing.includes(keyOf(picking))) || ((a.kind === "manual" || a.kind === "hand-back") && togglingManual.includes(keyOf(picking)))}
+              onPress={() => {
+                setPicking(null);
+                if (a.kind === "pause") workWrite(picking, "Pause");
+                else if (a.kind === "resume") workWrite(picking, "Resume");
+                else if (a.kind === "close") setClosing({ repo: picking.repo, issue: picking.number });
+                else if (a.kind === "hand-back") handBack.begin({ repo: picking.repo, number: picking.number, kind: "issue" });
+                else manualMut.mutate({ repo: picking.repo, number: picking.number, manual: true });
+              }} />
           )) : null}
       </Sheet>
       <BlockedSheet issue={q.data?.issues.find((i) => keyOf(i) === detail) ?? null} onClose={() => setDetail(null)} />
@@ -283,10 +300,10 @@ export function Multiline({ label, initial, onChange, hideLabel, mono, minHeight
 }
 
 function IssueCard(p: {
-  issue: Issue; icon: { shape: StateShape; family: Family | null; label: string }; states: string[]; stage: string | null; working: boolean; blocked: boolean; moving: boolean; starting: boolean; togglingManual: boolean;
-  prs: Pr[]; openAgent?: (agentId: string) => void; hasPr: boolean; pausing: boolean;
-  onPause(): void; onResume(): void; onCloseWork(): void;
-  onMove(): void; onReady(): void; onStart(): void; onToggleManual(): void; onOpenBlocked(): void; onOpenReview(pr: Pr | null): void; onDragStart(): void; onDragEnd(): void;
+  issue: Issue; icon: { shape: StateShape; family: Family | null; label: string }; states: string[]; stage: string | null; working: boolean; blocked: boolean; moving: boolean; starting: boolean;
+  prs: Pr[]; openAgent?: (agentId: string) => void; pausing: boolean;
+  onResume(): void;
+  onMove(): void; onReady(): void; onStart(): void; onOpenBlocked(): void; onOpenReview(pr: Pr | null): void; onDragStart(): void; onDragEnd(): void;
 }) {
   const { c, compact, multi } = useUi();
   const { issue, stage } = p;
@@ -295,7 +312,6 @@ function IssueCard(p: {
   const engine = useContext(RepoEnginesContext).get(issue.repo.toLowerCase()) ?? null;
   const liveAgentId = useLiveAgentId(issue);
   const action = issuePrimaryAction(issue, p.states, engine);
-  const controls = workControls(issue, p.states, engine, p.hasPr);
   const paused = pausedWorkFor(engine?.runtime, issue.number) ?? closingWorkFor(engine?.runtime, issue.number);
   const disabledReason = action?.kind === "start" ? action.disabledReason : null;
   const waiting = useIssueWaiting(issue, paused, disabledReason, p.blocked);
@@ -342,9 +358,8 @@ function IssueCard(p: {
         return;
     }
   };
-  const manualLabel = issue.manual ? "Hand back" : "Take over";
-  const manualTitle = issue.manual ? "Hand back to APM" : "Take over manually";
-  const quiet = { height: 24, paddingHorizontal: space[2], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] } as const;
+  // 32 high on compact. The gap between footer controls is at least 8, so Move and the primary action use hitSlop 4 (2 on compact) and their hit areas never overlap.
+  const quiet = { height: compact ? 32 : 24, paddingHorizontal: space[2], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] } as const;
   return (
     <Draggable id={keyOf(issue)} onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card board outlined={highlight === keyOf(issue)}>
@@ -358,34 +373,17 @@ function IssueCard(p: {
           <Meta shrink label={`${refOf(issue, multi)}, updated ${age(issue.updatedAt)} ago`}>#{issue.number}</Meta>
           {stage ? <Chip label={stage} /> : null}
           <WaitingChip waiting={waiting} />
-          {controls.pause ? (
-            <Press accessibilityRole="button" accessibilityLabel={`Pause #${issue.number}`} title="Pause" disabled={p.pausing} onPress={p.onPause} hitSlop={compact ? 10 : 6} style={{ ...quiet, paddingHorizontal: space[1] }}>
-              <Icon name="Pause" size={14} color={c.foregroundMuted} />
-            </Press>
-          ) : null}
-          {controls.close ? (
-            <Press accessibilityRole="button" accessibilityLabel={`Close #${issue.number}`} title="Close" onPress={p.onCloseWork} hitSlop={compact ? 10 : 6} style={{ ...quiet, paddingHorizontal: space[1] }}>
-              <Icon name="X" size={14} color={c.foregroundMuted} />
-            </Press>
-          ) : null}
           <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? space[2] + optical : space[2], marginLeft: "auto" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
-            <Press accessibilityRole="button" accessibilityLabel={`${manualTitle} #${issue.number}`} disabled={p.togglingManual} onPress={p.onToggleManual}
-              title={manualTitle}
-              hitSlop={compact ? 10 : 6}
-              style={quiet}>
-              <Icon name="Hand" size={12} color={c.foregroundMuted} />
-              <StableLabel idle={manualLabel} busy="Saving…" isBusy={p.togglingManual} />
-            </Press>
             <Press accessibilityRole="button" accessibilityLabel={`Move #${issue.number}`} disabled={p.moving} onPress={p.onMove}
-              hitSlop={compact ? 10 : 6}
+              hitSlop={compact ? 2 : 4}
               style={{ ...quiet, gap: optical }}>
               <StableLabel idle="Move" busy="Moving…" isBusy={p.moving} />
               <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
             </Press>
             {action && primaryLabel ? (
               <Press accessibilityRole="button" accessibilityLabel={primaryA11y} accessibilityState={{ disabled: primaryDisabled }}
-                disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 6 : 4}
+                disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 2 : 4}
                 title={disabledReason ?? undefined}
                 style={{
                   height: compact ? 32 : 24, paddingHorizontal: compact ? space[3] : space[2] + optical, borderRadius: radius.control, flexDirection: "row", alignItems: "center", justifyContent: "center",
