@@ -147,14 +147,6 @@ Component `PrPreviewList` in `client/ReviewBoard.tsx`.
 |---|---|
 | PR preview › Open PR on GitHub | control |
 
-## Merge queue
-
-Component `MergeQueuePanel` in `client/MergeQueuePanel.tsx`.
-
-| Name | Kind |
-|---|---|
-| Merge queue › Retry | control |
-
 ## For you
 
 Component `ProvidersPanel` in `client/ProvidersPanel.tsx`.
@@ -641,6 +633,14 @@ Component `Rider` in `client/AgentsLine.tsx`.
 | Name | Kind |
 |---|---|
 | Crate rider › Open robot | control |
+
+## Lane head
+
+Component `Lane` in `client/AgentsLine.tsx`.
+
+| Name | Kind |
+|---|---|
+| Lane head › Open task brief | control |
 
 ## Queue lane
 

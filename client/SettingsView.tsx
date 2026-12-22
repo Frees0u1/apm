@@ -1,8 +1,8 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, Text, View, type TextInput as NativeTextInput } from "react-native";
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, checkRepos, listRepos, repoName, requestProviders, settingsSchema, type Settings } from "../shared/contracts";
 import { useFocusReturn } from "./useFocusReturn";
 import { useEnter } from "./motion";
@@ -92,9 +92,12 @@ export function SettingsView({ data, onRetry, repo, onStats }: { data: ConfigDat
   // About and the Live updates flow (docs/design.md 2.4.2) replace the form while open; it stays mounted, so a draft survives. Back returns focus to the opener.
   const [about, setAbout] = useState(false); const [live, setLive] = useState(false);
   const away = about || live; const remember = useFocusReturn(away);
+  // About's Fix in Settings: close About, then scroll to the GitHub group and focus it (no return to the About button).
+  const [showGitHub, setShowGitHub] = useState(false);
+  const fixGitHub = () => { remember.skip(); setAbout(false); setShowGitHub(true); };
   return (
     <View style={{ flex: 1 }}>
-      {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} /></View> : null}
+      {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onFixGitHub={fixGitHub} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} /></View> : null}
       {live ? <View style={{ flex: 1 }}><LiveUpdatesFlow data={data} pad={pad} onBack={() => setLive(false)} /></View> : null}
       <View style={{ flex: away ? 0 : 1, display: away ? "none" : "flex" }}>
       <View style={{ width: "100%", maxWidth: 760 + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
@@ -103,7 +106,7 @@ export function SettingsView({ data, onRetry, repo, onStats }: { data: ConfigDat
           <Btn kind="quiet" icon="Info" label="About" a11y="Open About" onPress={() => { remember(); setAbout(true); }} />
         </View>
       </View>
-      <View style={{ flex: 1 }}><BoardSettings data={data} onRetry={onRetry} pad={pad} onLive={() => { remember(); setLive(true); }} /></View>
+      <View style={{ flex: 1 }}><BoardSettings data={data} onRetry={onRetry} pad={pad} showGitHub={showGitHub} onShownGitHub={() => setShowGitHub(false)} onLive={() => { remember(); setLive(true); }} /></View>
       </View>
     </View>
   );
@@ -111,8 +114,21 @@ export function SettingsView({ data, onRetry, repo, onStats }: { data: ConfigDat
 
 // Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
 // Save is off until something differs from what is saved; it shows Saving, then Saved, and the pane stays open.
-function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRetry(): void; pad: number; onLive(): void }) {
+function BoardSettings({ data, onRetry, pad, onLive, showGitHub, onShownGitHub }: { data: ConfigData; onRetry(): void; pad: number; onLive(): void; showGitHub: boolean; onShownGitHub(): void }) {
   const { c } = useUi();
+  // The GitHub groups' wrapper: its layout offset to scroll to and its element to focus (web), once Settings shows again.
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const githubBox = useRef<View>(null);
+  const githubY = useRef(0);
+  useEffect(() => {
+    if (!showGitHub) return;
+    const frame = requestAnimationFrame(() => {
+      scroller.current?.scrollTo({ y: githubY.current, animated: false });
+      if (Platform.OS === "web") (githubBox.current as unknown as { focus?(o?: { preventScroll: boolean }): void } | null)?.focus?.({ preventScroll: true });
+      onShownGitHub();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [showGitHub, onShownGitHub]);
   const qc = useQueryClient();
   const toast = useToast();
   const save = useSaveSettings(data);
@@ -178,7 +194,7 @@ function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRet
   };
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
+      <ScrollView ref={scroller} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
         <View style={{ width: "100%", maxWidth: 760, alignSelf: "center", gap: space[6] }}>
           {data.error ? <Banner text={data.error} onRetry={onRetry} /> : null}
           <SettingGroup title="Repositories">
@@ -199,9 +215,13 @@ function BoardSettings({ data, onRetry, pad, onLive }: { data: ConfigData; onRet
             </SettingRow>
           </SettingGroup>
           <RequestSettings value={requests} onChange={setRequests} />
-          <GitHubGroup data={data} ghUser={ghUser} ghPath={ghPath} gen={gen} errors={errors}
-            onUser={(v) => { setGhUser(v); setErrors((e) => ({ ...e, ghUser: undefined })); }}
-            onPath={(v) => { setGhPath(v); setErrors((e) => ({ ...e, ghPath: undefined })); }} onRetry={onRetry} />
+          <View ref={githubBox} tabIndex={-1} role="group" accessibilityLabel="GitHub settings"
+            // Settings is display:none while About is open and measures 0 x 0 then: keep the last real offset.
+            onLayout={(e) => { if (e.nativeEvent.layout.height > 0) githubY.current = e.nativeEvent.layout.y; }} style={{ gap: space[6] }}>
+            <GitHubGroup data={data} ghUser={ghUser} ghPath={ghPath} gen={gen} errors={errors}
+              onUser={(v) => { setGhUser(v); setErrors((e) => ({ ...e, ghUser: undefined })); }}
+              onPath={(v) => { setGhPath(v); setErrors((e) => ({ ...e, ghPath: undefined })); }} onRetry={onRetry} />
+          </View>
         </View>
       </ScrollView>
       <View style={{ borderTopWidth: 1, borderColor: c.border, backgroundColor: c.surface1, paddingHorizontal: pad, paddingVertical: space[3] }}>

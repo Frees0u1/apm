@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { cssEscaper, noteOpener, refocusIfLost, resolveOpener, type Focusable, type FocusDoc } from "../client/focus-opener.ts";
+import { cssEscaper, noteOpener, refocusIfLost, resolveOpener, returnTarget, type Focusable, type FocusDoc } from "../client/focus-opener.ts";
 
 const el = (label: string | null, isConnected?: boolean): Focusable => ({ focus() {}, isConnected, getAttribute: (n) => (n === "aria-label" ? label : null) });
 const docWith = (active: Focusable | null, found: Record<string, Focusable> = {}): FocusDoc => ({
@@ -53,6 +53,14 @@ test("resolveOpener: the name goes through the escape function before the query"
   const d: FocusDoc = { activeElement: null, querySelector: (s) => { queries.push(s); return null; } };
   resolveOpener({ el: el('a"b', false), label: 'a"b' }, d, (s) => s.replace(/"/g, '\\"'));
   assert.deepEqual(queries, ['[aria-label="a\\"b"]']);
+});
+
+test("returnTarget: a skipped close returns nothing; the default close returns the opener (#1419)", () => {
+  const button = el("Open About", true);
+  const o = { el: button, label: "Open About" };
+  assert.equal(returnTarget(o, true, docWith(null), esc), null);
+  assert.equal(returnTarget(o, false, docWith(null), esc), button);
+  assert.equal(returnTarget(null, false, docWith(null), esc), null);
 });
 
 test("cssEscaper: without a CSS global it does not throw and escapes quotes and backslashes", () => {
