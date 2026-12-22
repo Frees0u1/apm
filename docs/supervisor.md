@@ -4,7 +4,7 @@ The **supervisor** is your repository's standby advisor and unattended operator.
 
 ## Modes
 
-Switch modes live at any time from the **APM panel (Engine → Supervisor)** or `apm-flow supervisor mode <idle|copilot|autopilot> [--authorize]`. The change takes effect immediately with no restart.
+Switch modes live at any time from the **APM panel (Engine → Supervisor)** or `apm-flow supervisor mode <idle|copilot|autopilot> [--authorize | --bind-claim]`. The change takes effect immediately with no restart.
 
 - **Idle**: Does nothing. No event reaches an agent (zero cost). Use this mode while you work with APM directly.
 - **Copilot**: Advises only. The supervisor listens to APM events and signals, writes advice onto each decision card in `report.language`, and takes no action.
@@ -59,6 +59,7 @@ If a brief fails because the quota ran out, the engine acks its events with the 
 Use `apm-flow supervisor <subcommand>` to inspect and operate the supervisor:
 
 - `apm-flow supervisor status` (default when no subcommand is given): show the current mode, active claim, and supervisor state.
+- `apm-flow supervisor mode autopilot --bind-claim`: give Autopilot rights to your own chat. First run `apm-flow supervisor claim` in that chat. While the claim is fresh and the chat is not bound, the board shows **Bind this chat** in the engine banners. The button runs this command. The command reads the agent id from the claim, so you type no id. It replaces the old binding in one write and appends `supervisor.authorized` with `reason: "claim"`. The engine briefs the bound chat. It never creates, rotates or archives that chat. The command refuses when no claim is fresh, when the claim has no agent id, and when an agent session runs it. It also refuses with another mode and with `--authorize`.
 - `apm-flow supervisor mode <idle|copilot|autopilot> [--authorize]`: switch the live mode (pass `--authorize` when enabling `autopilot` from the CLI so the engine can create a bound Autopilot agent). Without a mode, `apm-flow supervisor mode [--json]` only reads the current mode; an agent session may run it, but cannot switch the mode.
 - `apm-flow supervisor start`: start and claim the supervisor session for the repository, printing health, preflight issues, quota, active rules, open decisions, and live runs.
 - `apm-flow supervisor claim` / `apm-flow supervisor release`: claim or release the repository's supervisor session.

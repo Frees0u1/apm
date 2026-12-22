@@ -286,6 +286,7 @@ export const workHandback = defineRpc({ name: "apm.work.handback", input: repoIn
 // "Start supervisor": ticks the engine, which creates the supervisor agent while a decision is open.
 export const supervisorStart = defineRpc({ name: "apm.supervisor.start", input: repoIn, output: ok });
 // The supervisor's mode switch (idle, copilot, autopilot): written to the runtime state, in force at once.
+export const supervisorBindClaim = defineRpc({ name: "apm.supervisor.bind-claim", input: repoIn, output: ok });
 export const supervisorMode = defineRpc({ name: "apm.supervisor.mode", input: repoIn.extend({ mode: z.enum(["idle", "copilot", "autopilot"]) }), output: ok });
 // Non-blocking mode switch and wait threshold (1m..5h): written to runtime state, in force at once.
 export const nonBlockingSet = defineRpc({

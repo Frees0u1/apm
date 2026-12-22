@@ -22,7 +22,7 @@ import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engin
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readHealth, tick } from "../workflow/lib/engine/tick.mjs";
 import { claimSession, editSession, readSession, releaseSession } from "../workflow/lib/supervisor-session.mjs";
-import { bindAuthorizedAgent, isAuthorizedAgent, readMode, setMode, transferAuthorizedAgent } from "../workflow/lib/supervisor-mode.mjs";
+import { bindAuthorizedAgent, bindClaimedAgent, isAuthorizedAgent, readMode, setMode, transferAuthorizedAgent } from "../workflow/lib/supervisor-mode.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { kitDefaults } from "../shared/config-schema.mjs";
 
@@ -1487,4 +1487,25 @@ test("supervisor brief queue: a stale sessionKey never blocks the briefs after i
   assert.ok(!(both.briefed ?? []).includes(dA.id), "the stale brief is not delivered under the new session");
   const aEntry = (readSession(dir).briefQueue ?? []).find((q) => (q.ids ?? []).includes(dA.id));
   assert.equal(aEntry?.attempts, 1, "the skipped try is not counted again");
+});
+
+test("supervisor: a chat bound with --bind-claim is briefed and never recorded, rotated or archived by the engine (#1537 AC-6)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
+  const chat = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "a maintainer's chat" });
+  idle(mem, chat.agentId);
+  claimSession(dir, { now: T0, paseoAgentId: chat.agentId });
+  setMode(dir, "autopilot", { by: "alice", now: T0 });
+  assert.equal(bindClaimedAgent(dir, { by: "alice", now: T0 }).ok, true);
+  for (const key of ["run:r1:lost", "run:r2:lost", "run:r3:lost"]) {
+    ask(dir, key);
+    const r = await briefSupervisor(engine);
+    assert.deepEqual([r.created, r.agentId], [false, chat.agentId], "the bound chat is briefed");
+    idle(mem, chat.agentId);
+  }
+  assert.equal(readSession(dir).agent, undefined, "the engine never records the maintainer's chat as its own agent");
+  assert.equal(readSession(dir).previousAgent, undefined, "no rotation");
+  assert.equal(mem.agents.get(chat.agentId).archived, false);
+  assert.equal(readMode(dir).authorizedAgentId, chat.agentId);
+  assert.equal(supervisors(mem).length, 0, "no engine supervisor agent was created");
 });
