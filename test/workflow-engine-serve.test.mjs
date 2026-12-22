@@ -84,6 +84,10 @@ test("serve: a bad line gets an ok:false reply and the worker goes on (AC-2)", (
   const badKey = ask('{"id":6,"op":"runs","args":{"state":"x"}}');
   assert.equal(badKey.ok, false);
   assert.match(badKey.error, /unknown arg state/);
+  assert.match(ask('{"id":8,"op":"runs","args":{"toString":"x"}}').error, /unknown arg toString/);
+  assert.match(ask('{"id":9,"op":"constructor"}').error, /unknown op/);
+  for (const op of ["hello", "panel-live", "merge-queue", "config-view"]) assert.deepEqual(ask(`{"id":10,"op":"${op}","args":{"foo":true}}`), { id: 10, ok: false, error: `${op}: unknown arg foo` });
+  assert.equal(ask('{"id":11,"op":"hello","args":{}}').ok, true);
   assert.equal(ask("[1]").ok, false);
   assert.equal(ask('{"id":7,"op":"hello"}').ok, true);
 });

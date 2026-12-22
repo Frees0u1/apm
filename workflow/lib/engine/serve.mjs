@@ -35,7 +35,7 @@ const defaults = () => ({
 
 // A fresh flag/option/positional view of `args` for one `engineRead` call; `--rows` is always on.
 function runsShim(args) {
-  const unknown = Object.keys(args).filter((k) => !(k in RUN_FLAGS) && !(k in RUN_OPTIONS));
+  const unknown = Object.keys(args).filter((k) => !Object.hasOwn(RUN_FLAGS, k) && !Object.hasOwn(RUN_OPTIONS, k));
   if (unknown.length) throw bad(`runs: unknown arg ${unknown.join(", ")}`);
   const flags = new Set(["--rows", "--json"]);
   for (const [k, f] of Object.entries(RUN_FLAGS)) if (args[k] === true) flags.add(f);
@@ -75,6 +75,8 @@ export function handleRequest(line, { root, deps = {} }) {
     const args = req.args ?? {};
     if (!args || typeof args !== "object" || Array.isArray(args)) throw bad("args must be an object");
     if (!Object.hasOwn(OPS, req.op)) throw bad(`unknown op ${req.op}`);
+    // Only `runs` takes args; any key on another op is an unknown key.
+    if (req.op !== "runs" && Object.keys(args).length) throw bad(`${req.op}: unknown arg ${Object.keys(args).join(", ")}`);
     return { id, ok: true, json: OPS[req.op](args, { d, root }) };
   } catch (e) {
     return { id, ok: false, error: String(e?.message || e).split("\n")[0] };
