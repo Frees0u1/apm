@@ -330,7 +330,7 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
     context: { role: "implementer", shape: "git fetch", pattern: "git fetch *", count: 3, rule: "policy:default-deny" },
     options: [
       { id: "allow", label: "Allow", effect: "Add this permission grant" },
-      { id: "ignore", label: "Ignore", effect: "Close and suppress reopening for 24h" },
+      { id: "ignore", label: "Ignore", effect: "Close; do not ask again for this shape" },
     ],
     recommendation: null,
   }, {

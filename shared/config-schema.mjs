@@ -225,10 +225,10 @@ export const SCHEMA = obj({
       policies: map(list(oneOf(CAPABILITY_NAMES)), { keys: POLICY_NAMES, default: {}, doc: "replace a role policy's capability list (workflow/spec/permissions.md)" }),
       repeatedDenials: obj(
         {
-          threshold: int({ default: 2, min: 1, doc: "identical non-Tier-0 broker denials for the same role and shape within the window before opening one rule-gap decision card" }),
-          window: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "24h", doc: "rolling window for repeated-denial detection and Ignore suppression (30s, 5m, 24h, 7d; null = disable)" }),
+          threshold: int({ default: 2, min: 1, doc: "identical policy: or needs: broker denials for the same role and shape within the window before opening one rule-gap decision card" }),
+          window: union([str({ pattern: "^\\d+(\\.\\d+)?(s|m|h|d)$" }), node("null")], { default: "24h", doc: "rolling window in which repeated denials count (30s, 5m, 24h, 7d; null = disable). An Ignore answer holds past it" }),
         },
-        { doc: "detect repeated identical non-Tier-0 broker denials and raise one rule-gap decision card per (role, shape)" },
+        { doc: "detect repeated identical policy: or needs: broker denials (not deliberate kit, configured or manifest denies) and raise one rule-gap decision card per (role, shape)" },
       ),
     },
     { scope: "policy" },

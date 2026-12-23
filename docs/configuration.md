@@ -228,7 +228,7 @@ Configure role rules and timeouts in your local profile or in `.github/apm.examp
 - `permissions.readable`: lists extra directories every role may read. The skills directories of the built-in providers and of installed Claude plugins are always readable, with no entry.
 - `permissions.askTimeout` (default `5m`): notifies you once about an unanswered permission request. In `autopilot` it sends no push while the supervisor can act, because the supervisor settles routine requests first.
 - `permissions.askTimeoutFatal` (default `60m`): notifies you a second time while the run keeps waiting.
-- `permissions.repeatedDenials` (`threshold`, default `2`; `window`, default `"24h"` or `null` to disable): opens one maintainer-only `rule-gap` decision card with **Allow** and **Ignore** when the same role hits the same non-Tier-0 denial repeatedly.
+- `permissions.repeatedDenials` (`threshold`, default `2`; `window`, default `"24h"` or `null` to disable): opens one maintainer-only `rule-gap` decision card with **Allow** and **Ignore** when the same role hits the same rule-gap denial repeatedly. A rule-gap denial is a `policy:` or `needs:` denial: the role's policy lacks the capability, or nothing classified the command. A deny by a kit rule (for example `read-outside` or `heredoc-write outside`), by your own rule or by the `apm-flow` manifest opens no card, because its message already tells the agent what to do. **Ignore** stops all new cards for that role and shape. To allow the shape later, run `apm-flow permissions grant`.
 
 ### Notifications (`notify`)
 

@@ -203,8 +203,8 @@ describe("openRuleGapDecisions & applyDecision", () => {
   });
 });
 
-// #1700: only denials that no rule chose on purpose count, and one Ignore answer holds from its answer time.
-describe("rule gaps: deliberate denials and Ignore (#1700)", () => {
+// Only denials that no rule chose on purpose count, and one Ignore answer holds from its answer time.
+describe("rule gaps: deliberate denials and Ignore", () => {
   let seq = 0;
   const deny = (engine, role, rule, subject, at, extra = {}) => {
     seq += 1;
