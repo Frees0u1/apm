@@ -178,6 +178,7 @@ export function selectProposals({ repository, failures = null, sources = [], ope
       .filter((s) => isObject(s) && typeof s.id === "string" && ID.test(s.id) && Object.hasOwn(SUB_TEMPLATES, `${c.class}:${s.id}`) && posInts(s.issues).length >= RECURRING_MIN_ISSUES)
       .sort((a, b) => posInts(b.issues).length - posInts(a.issues).length || cmpStr(a.id, b.id));
     const own = posInts(c.issues);
+    const classIssues = own.length > 0 ? own : posInts(issueNumbers(groupEvidence(evidence).issues));
     const classKey = proposalKey({ repository, detector: FAILURES_DETECTOR, class: c.class, symbol: c.class });
     for (const sub of subs.length ? subs : [null]) {
       const symbol = sub ? `${c.class}:${sub.id}` : c.class;
@@ -193,7 +194,7 @@ export function selectProposals({ repository, failures = null, sources = [], ope
         symbol,
         kind: sub ? "repair" : "diagnosis",
         templateKey: symbol,
-        issues: sub ? posInts(sub.issues) : own.length ? own : posInts(issueNumbers(groupEvidence(evidence).issues)),
+        issues: sub ? posInts(sub.issues) : classIssues,
         evidence: subEvidence,
         recurring: c.recurring === true,
         cause: c.cause === "unknown" ? "unknown" : "attributed",
