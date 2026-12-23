@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-110 views, 331 sites.
+115 views, 331 sites.
 
 ## Board
 
@@ -251,34 +251,71 @@ Component `Pills` in `client/Board.tsx`.
 
 ## Needs you
 
-Component `NeedsYou` in `client/NeedsYou.tsx`.
+Component `MergeHoldCard` in `client/NeedsYou.tsx`.
 
 | Name | Kind |
 |---|---|
 | Needs you › Open review | control |
+
+## Needs you
+
+Component `PermissionCard` in `client/NeedsYou.tsx`.
+
+| Name | Kind |
+|---|---|
 | Needs you › Deny | control |
 | Needs you › Allow once | control |
 | Needs you › Always allow | control |
 | Needs you › Cancel | control |
-| Needs you › Answer (×4) | control |
+
+## Needs you
+
+Component `DecisionCard` in `client/NeedsYou.tsx`.
+
+| Name | Kind |
+|---|---|
+| Needs you › Answer (×2) | control |
+| Needs you › Workflow answer (×2) | control |
 | Needs you › Show or hide actions | control |
 | Needs you › Details | control |
 | Needs you › Start discussion | control |
-| Needs you › Open chat (×2) | control |
+| Needs you › Open chat | control |
 | Needs you › Confirm (×2) | control |
 | Needs you › Note | control |
 | Needs you › Send note | control |
 | Needs you › Cancel note | control |
+
+## Needs you
+
+Component `QuestionCard` in `client/NeedsYou.tsx`.
+
+| Name | Kind |
+|---|---|
 | Needs you › Question option | control |
 | Needs you › Custom answer | control |
 | Needs you › Send answer | control |
-| Needs you › Show or hide body | control |
+| Needs you › Open question chat | control |
+
+## Needs you
+
+Component `IntakeButtons` in `client/NeedsYou.tsx`.
+
+| Name | Kind |
+|---|---|
 | Needs you › File issue (×2) | control |
 | Needs you › Edit issue | control |
-| Needs you › Edit field | control |
 | Needs you › Cancel edit | control |
 | Needs you › Decline issue (×2) | control |
 | Needs you › Cancel decline | control |
+
+## Needs you
+
+Component `IntakeCard` in `client/NeedsYou.tsx`.
+
+| Name | Kind |
+|---|---|
+| Needs you › Show or hide body | control |
+| Needs you › Edit field | control |
 
 ## New request sheet
 
