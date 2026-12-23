@@ -7,8 +7,9 @@
 // `engine.hostLoad`, the engine writes one dispatch-wide `pause` runtime entry of its own (`by: engine`,
 // `noNew: true`, reason `host: …`) that ends `holdMinutes` later: in-flight runs, merges and cleanup go on. While the
 // host stays over the limit the engine extends the entry, and it removes the entry when the host is back under the
-// limits (the CPU and the load at 80% of their limits or less; a pause for memory pressure runs to its end). A pause
-// that has held for LONG_HOLD_MS tells the maintainer once. Another dispatch-wide pause (a maintainer's, the engine's
+// limits (the CPU and the load at 80% of their limits or less; a pause for memory pressure runs to its end, and so does
+// a pause for the CPU while there is no CPU share to judge). A pause that has held for LONG_HOLD_MS on a host that is
+// still over a limit tells the maintainer, at most one time in NOTIFY_AGAIN_MS. Another dispatch-wide pause (a maintainer's, the engine's
 // quota pause) is never replaced or removed, and none is written beside it. The engine's quota pause replaces a host
 // pause (quota.mjs). An engine without `hostReading` (a bare `engine tick`, a test) has no guard.
 import { execFileSync } from "node:child_process";
@@ -19,6 +20,7 @@ import { engineState } from "./state/index.mjs";
 
 const HOST_REASON = "host:";
 const MEMORY = "memory pressure";
+const CPU = "CPU ";
 const PRESSURE = { warn: 2, critical: 4 };
 const PRESSURE_NAME = { 1: "normal", 2: "warn", 4: "critical" };
 // The CPU and the load must fall to this share of their limits before the pause lifts, so a host at the limit does not flap.
@@ -27,8 +29,12 @@ const HOST_DOC = "host-load";
 // The CPU share is the mean over this window. A window shorter than MIN_WINDOW_MS (an engine that just started) gives no share.
 const WINDOW_MS = 5 * 60_000;
 const MIN_WINDOW_MS = 2 * 60_000;
-// A pause that has held this long tells the maintainer, one time for each pause.
+// A sample older than this is not used: the share must tell the last minutes, not the hours an engine was stopped.
+const MAX_WINDOW_MS = 15 * 60_000;
+// A pause that has held this long tells the maintainer. The notification has the pause as its key, so quiet hours and
+// the rate limit only delay it, and a pause that holds on tells again after NOTIFY_AGAIN_MS.
 const LONG_HOLD_MS = 30 * 60_000;
+const NOTIFY_AGAIN_MS = 24 * 3600_000;
 
 export function hostLoadConfig(config) {
   const c = config?.engine?.hostLoad ?? {};
@@ -42,7 +48,8 @@ export function hostLoadConfig(config) {
 }
 
 // The host now: { cpu, load5, cores, memoryPressure }. `cpu` is { busy, total }: the CPU time of every core since boot,
-// in milliseconds (the guard takes the difference of two readings). memoryPressure is the macOS kernel level (1 normal,
+// in milliseconds (the guard takes the difference of two readings), null where the system gives no CPU times: the load
+// average and the memory pressure guard alone then. memoryPressure is the macOS kernel level (1 normal,
 // 2 warn, 4 critical), null where it cannot be read (another system, a failed read).
 export function readHostLoad() {
   let memoryPressure = null;
@@ -58,14 +65,16 @@ export function readHostLoad() {
     cpu.total += all;
     cpu.busy += all - times.idle;
   }
-  return { cpu, load5: os.loadavg()[1], cores: os.availableParallelism(), memoryPressure };
+  return { cpu: cpu.total > 0 ? cpu : null, load5: os.loadavg()[1], cores: os.availableParallelism(), memoryPressure };
 }
 
-// The samples to keep (the window) with the new one, and the busy share of the CPU over them in percent: null while
-// the samples cover less than MIN_WINDOW_MS, or when the counters went back (a restart of the computer).
+// The samples to keep with the new one, and the busy share of the CPU over them in percent. The samples are those of
+// the last WINDOW_MS and the newest one before them, so the share covers the full window, and ticks further apart than
+// the window still give a share. null while the samples cover less than MIN_WINDOW_MS, or when the counters went back
+// (a restart of the computer).
 export function cpuWindow(samples, cpu, now) {
-  const fresh = (Array.isArray(samples) ? samples : []).filter((s) => now - s.at <= WINDOW_MS && s.at < now && s.total <= cpu.total && s.busy <= cpu.busy);
-  const next = [...fresh, { at: now, busy: cpu.busy, total: cpu.total }];
+  const valid = (Array.isArray(samples) ? samples : []).filter((s) => s.at < now && now - s.at <= MAX_WINDOW_MS && s.total <= cpu.total && s.busy <= cpu.busy);
+  const next = [...valid.slice(Math.max(0, valid.findLastIndex((s) => now - s.at >= WINDOW_MS))), { at: now, busy: cpu.busy, total: cpu.total }];
   const first = next[0];
   const span = cpu.total - first.total;
   const percent = now - first.at >= MIN_WINDOW_MS && span > 0 ? (100 * (cpu.busy - first.busy)) / span : null;
@@ -76,7 +85,7 @@ export function cpuWindow(samples, cpu, now) {
 export function hostOverload(reading, cfg, share = 1) {
   const out = [];
   const { cpuPercent, load5, cores, memoryPressure } = reading ?? {};
-  if (Number.isFinite(cpuPercent) && cpuPercent > cfg.maxCpuPercent * share) out.push(`CPU ${Math.round(cpuPercent)}% busy (limit ${cfg.maxCpuPercent}%)`);
+  if (Number.isFinite(cpuPercent) && cpuPercent > cfg.maxCpuPercent * share) out.push(`${CPU}${Math.round(cpuPercent)}% busy (limit ${cfg.maxCpuPercent}%)`);
   if (Number.isFinite(load5) && cores > 0 && load5 / cores > cfg.maxLoadPerCore * share) {
     out.push(`load ${load5.toFixed(1)} on ${cores} cores (limit ${(cfg.maxLoadPerCore * cores).toFixed(1)})`);
   }
@@ -88,24 +97,32 @@ export function hostOverload(reading, cfg, share = 1) {
 export const isHostLoadPause = (e) => e?.kind === "pause" && !e.provider && e.by === "engine" && String(e.reason || "").startsWith(HOST_REASON);
 
 // The reading the limits judge: the CPU times become the CPU share over the samples in the state doc (a new engine
-// process goes on with them). Also sends the one notification for a pause that has held for a long time: the guard
-// cannot lower the load, only the maintainer can.
-function trackHost(engine, mine, now) {
+// process goes on with them).
+function trackHost(engine, now) {
   const { cpu, ...reading } = engine.hostReading() ?? {};
+  if (!cpu) return reading;
   const doc = engineState(engine).doc(HOST_DOC);
-  const kept = doc.get({});
-  const next = { ...kept };
-  if (cpu) {
-    const window = cpuWindow(kept.samples, cpu, now);
-    next.samples = window.samples;
-    reading.cpuPercent = window.percent;
-  }
-  if (mine && kept.notified !== mine.id && now - Date.parse(mine.at) >= LONG_HOLD_MS) {
-    next.notified = mine.id;
-    emitNotify(engine.config, "engine.host-overloaded", { repo: engine.repo, minutes: Math.round((now - Date.parse(mine.at)) / 60000), reason: String(mine.reason).slice(HOST_REASON.length).trim() }, { dir: engine.dir, now, repo: engine.repo });
-  }
-  if (next.samples !== kept.samples || next.notified !== kept.notified) doc.set(next);
-  return reading;
+  const window = cpuWindow(doc.get({}).samples, cpu, now);
+  doc.set({ samples: window.samples });
+  return { ...reading, cpuPercent: window.percent };
+}
+
+// A pause that has held for a long time on a host that is still over a limit: the guard cannot lower the load, only
+// the maintainer can. Called when the pause is extended, so at most one time in half a hold.
+function tellLongPause(engine, mine, detail, now) {
+  const held = now - Date.parse(mine.at);
+  if (!(held >= LONG_HOLD_MS)) return;
+  emitNotify(engine.config, "engine.host-overloaded", { repo: engine.repo, minutes: Math.round(held / 60000), reason: detail }, { dir: engine.dir, now, repo: engine.repo, key: `engine.host-overloaded ${mine.id}`, windowMs: NOTIFY_AGAIN_MS });
+}
+
+// True when the host pause may lift. Between the recovery threshold and the limit a pause stays until its end. So does
+// a pause for memory pressure: the level has no band of its own, and a level that moves between warn and normal must
+// not flap. So does a pause for the CPU while there is no CPU share (an engine that just started): nothing shows a
+// recovery.
+function settled(mine, reading, cfg) {
+  const reason = String(mine.reason);
+  if (reason.includes(MEMORY) || (reason.includes(CPU) && !Number.isFinite(reading.cpuPercent))) return false;
+  return !hostOverload(reading, cfg, RECOVER_SHARE).length;
 }
 
 // Writes, extends and removes the engine's host load pause. Returns { action: "pause"|"extend"|"clear", detail } or null.
@@ -122,13 +139,10 @@ export function syncHostLoadPause(engine, now = engine.now?.() ?? Date.now()) {
     return { action: "clear", detail: why };
   };
   if (!cfg.enabled) return mine ? clear("host load guard off") : null;
-  const reading = trackHost(engine, mine, now);
+  const reading = trackHost(engine, now);
   const over = hostOverload(reading, cfg);
   if (!over.length) {
-    // Between the recovery threshold and the limit an existing pause stays until its end. So does a pause for memory
-    // pressure: the level has no band of its own, and a level that moves between warn and normal must not flap.
-    const settled = mine && !String(mine.reason).includes(MEMORY) && !hostOverload(reading, cfg, RECOVER_SHARE).length;
-    return settled ? clear("host recovered") : null;
+    return mine && settled(mine, reading, cfg) ? clear("host recovered") : null;
   }
   // Another dispatch-wide pause stands: it already holds new work, and it is not the engine's to touch.
   if (!mine && entries.some((e) => !e.provider)) return null;
@@ -142,5 +156,6 @@ export function syncHostLoadPause(engine, now = engine.now?.() ?? Date.now()) {
     ? store.extendRuntime(mine.id, until, { by: "engine" })
     : store.addRuntime({ kind: "pause", noNew: true, until, reason: `${HOST_REASON} ${detail}`, by: "engine" }, { by: "engine" });
   events.append({ kind: "engine.host_pause", pauseId: entry.id, until, ...reading }, now);
+  if (mine) tellLongPause(engine, mine, detail, now);
   return { action: mine ? "extend" : "pause", detail };
 }

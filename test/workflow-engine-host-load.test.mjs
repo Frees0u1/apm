@@ -152,6 +152,30 @@ test("cpuWindow: the busy share is a mean over the samples of the last five minu
   const reboot = cpuWindow([at(5, 4000)], { busy: 10, total: 50 }, 8 * MIN);
   assert.equal(reboot.percent, null, "the counters went back: the old samples are dropped");
   assert.equal(reboot.samples.length, 1);
+  const slow = cpuWindow([at(0, 0)], at(6, 3000), 6 * MIN);
+  assert.equal(slow.percent, 50, "ticks six minutes apart: the newest sample before the window is kept");
+  assert.deepEqual(cpuWindow(slow.samples, at(12, 6000), 12 * MIN).samples.map((x) => x.at / MIN), [6, 12]);
+  assert.equal(cpuWindow([at(0, 0)], at(20, 9000), 20 * MIN).percent, null, "a sample from 20 minutes ago is not used");
+});
+
+test("a pause for the CPU stays to its end while there is no CPU share; a notification waits for quiet hours to end", (t) => {
+  const { engine, advance, store, host, dir } = guarded(t, { ...calm, cpuPercent: 95 });
+  syncHostLoadPause(engine);
+  host.cpuPercent = null;
+  advance(30_000);
+  assert.equal(syncHostLoadPause(engine), null, "an engine that just started has no share: no recovery");
+  assert.equal(dispatchPauses(store).length, 1);
+  // Quiet hours from now for one hour: the push becomes an inbox entry. The notify command `false` does nothing.
+  const hhmm = (ms) => new Date(ms).toTimeString().slice(0, 5);
+  host.cpuPercent = 95;
+  const quiet = (from, to) => ({ ...engine.config, notify: ["false"], notifications: { quietHours: { from, to } } });
+  for (let i = 0; i < 7; i += 1) { advance(5.5 * 60_000); engine.config = quiet(hhmm(engine.now()), hhmm(engine.now() + 3600_000)); syncHostLoadPause(engine); }
+  const sent = () => readNotifyLog(dir).filter((e) => e.event === "engine.host-overloaded");
+  assert.deepEqual(sent().map((e) => e.channel), ["inbox"], "in quiet hours: one inbox entry, however many extends");
+  advance(5.5 * 60_000);
+  engine.config = quiet(hhmm(engine.now() + 3600_000), hhmm(engine.now() + 7200_000));
+  syncHostLoadPause(engine);
+  assert.deepEqual(sent().map((e) => e.channel), ["push", "inbox"], "after quiet hours the push goes out");
 });
 
 test("the guard computes the CPU share from the readings it keeps in the state doc", (t) => {
@@ -185,4 +209,16 @@ test("a pause that holds for 30 minutes tells the maintainer one time", (t) => {
   assert.equal(dispatchPauses(store).length, 1);
   assert.equal(sent().length, 1);
   assert.match(sent()[0].message, /CPU 95% busy \(limit 85%\)/);
+});
+
+test("a pause of 30 minutes on a host that is calm again sends nothing", (t) => {
+  const { engine, advance, store, host, dir } = guarded(t, { ...calm, cpuPercent: 95 });
+  engine.config = { ...engine.config, notifications: { events: { "engine.host-overloaded": { channel: "inbox" } } } };
+  syncHostLoadPause(engine);
+  for (let i = 0; i < 5; i += 1) { advance(5.5 * 60_000); syncHostLoadPause(engine); }
+  host.cpuPercent = 20;
+  advance(5.5 * 60_000);
+  assert.equal(syncHostLoadPause(engine).action, "clear");
+  assert.equal(dispatchPauses(store).length, 0);
+  assert.equal(readNotifyLog(dir).length, 0);
 });
