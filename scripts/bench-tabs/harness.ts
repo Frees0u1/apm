@@ -161,6 +161,7 @@ export async function openSession(t: Target): Promise<Session> {
     whoami: async () => { await gh.cachedLogin(); },
     boardPrs: async () => { await need<(fresh?: boolean, repo?: string) => Promise<unknown>>(board, "listPrs", "server/board.ts")(false, t.repo); },
     boardPrPreview: async () => { await need<(repo: string) => Promise<unknown>>(board, "prPreview", "server/board.ts")(t.repo); },
+    boardIssuePreview: async () => { await need<(repo: string) => Promise<unknown>>(board, "issuePreview", "server/board.ts")(t.repo); },
     boardIssues: async () => { await need<(repo?: string) => Promise<unknown>>(board, "listIssues", "server/board.ts")(t.repo); },
     mergeQueueGet: async () => { await apm.mergeQueue(t.repo); },
     attentionPage: async () => { await apm.attentionPage(t.repo); },
@@ -186,8 +187,13 @@ export async function openSession(t: Target): Promise<Session> {
       await docs.list(checkout);
     },
     configGet: async () => { await apm.config(t.repo); },
-    // The handler clears the workflow cache first, so every open reads GitHub again.
+    // The handler reads the workflow cache: the first open reads GitHub, a warm open does not. A ref from before
+    // `readWorkflows` cleared the cache on every open, so it keeps that path and a `--ref` run times its real cost.
     repoWorkflows: async () => {
+      if (typeof workflowMod.readWorkflows === "function") {
+        await (workflowMod.readWorkflows as (repos: string[], fresh?: boolean) => Promise<unknown>)([t.repo]);
+        return;
+      }
       if (typeof workflowMod.clearWorkflowCache === "function") workflowMod.clearWorkflowCache();
       await need<(repos: string[]) => Promise<unknown>>(workflowMod, "allWorkflows", "server/workflow.ts")([t.repo]);
     },

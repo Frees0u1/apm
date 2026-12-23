@@ -71,6 +71,17 @@ export async function connectEngine(opts = {}, load = (name) => import(name)) {
   return connectPaseo(sdk, opts);
 }
 
+// Runs fn with the connection `connect` opens and closes it on every exit, return or throw. `connect` may return null
+// (no connection wanted): nothing is closed then. Nothing may run between connect and the try.
+export async function withPaseo(connect, fn) {
+  const paseo = await connect();
+  try {
+    return await fn(paseo);
+  } finally {
+    await paseo?.close();
+  }
+}
+
 // An agent snapshot in the shape backend.list() returns.
 export function agentView(agent, lastFailure = undefined) {
   const sessionId = agent.persistence?.sessionId ?? agent.runtimeInfo?.sessionId;

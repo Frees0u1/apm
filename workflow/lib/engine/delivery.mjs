@@ -288,7 +288,12 @@ export async function collect(engine, runs) {
         await deliverMessage(backend, r.backend, privacyRefusal ? sanitizeReask(r.run, privacyRefusal) : designRefusal ? designHandoverReask(r.run, designRefusal) : reask(r.run, planProblem, rejected, r.role), intent.id, Boolean(r.delivery?.askIntent));
       } catch (error) {
         const rejection = quotaRejection(r.provider, error, now, now, r.quotaRecoveries);
-        if (!rejection) throw error;
+        if (!rejection) {
+          const message = String(error?.message ?? error).split("\n")[0];
+          engineState(engine).events.append({ kind: "collect.error", run: r.run, error: message }, now);
+          out.push({ run: r.run, error: message });
+          continue;
+        }
         suspendRun(engine, r, rejection, turn);
         out.push({ run: r.run, to: "suspended", pool: rejection.pool });
         continue;

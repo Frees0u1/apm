@@ -159,35 +159,34 @@ export function issuePrimaryAction(
   if (issue.state !== null && !(KIT_STATES as readonly string[]).includes(issue.state)) return null;
   if (closingWorkFor(engine?.runtime, issue.number)) return null;
   if (pausedWorkFor(engine?.runtime, issue.number)) return { kind: "resume", label: "Resume" };
-  switch (issue.state) {
-    case null:
-    case "Triage":
-    case "Backlog":
-      return { kind: "ready", label: "Ready", to: "Ready" };
-    case "Ready":
-      if (activeImplementerRun(engine?.runs, issue.number)) {
-        return { kind: "open-agent", label: "Open agent" };
-      }
-      return { kind: "start", label: "Start now", disabledReason: startWorkRefusal(issue.repo, issue.number, engine) };
-    case "Working":
-      return { kind: "open-agent", label: "Open agent" };
-    case "PendingDesign":
-      return { kind: "review-design", label: "Review design" };
-    case "PendingReview":
-      return { kind: "review", label: "Review" };
-    case "Blocked": {
-      if (issue.breakdown) return null; // a split parent: its children carry the work
-      const hasBlocker = Boolean(issue.blocker);
-      const hasEngineWait = hasIssueEngineWait(engine?.inbox, issue.number);
-      if (hasBlocker || hasEngineWait) {
-        return { kind: "answer", label: "Answer", target: hasBlocker ? "blocked" : "apm" };
-      }
-      return { kind: "ready", label: "Ready", to: "Ready" };
-    }
-    default:
-      return null;
-  }
+  const key = issue.state ?? "";
+  return Object.hasOwn(PRIMARY_ACTIONS, key) ? PRIMARY_ACTIONS[key]!(issue, engine) : null;
 }
+
+type PrimaryIssue = Parameters<typeof issuePrimaryAction>[0];
+type PrimaryRow = (issue: PrimaryIssue, engine?: RepoEngineSnapshot | null) => PrimaryAction | null;
+const readyAction: PrimaryRow = () => ({ kind: "ready", label: "Ready", to: "Ready" });
+const openAgentAction: PrimaryRow = () => ({ kind: "open-agent", label: "Open agent" });
+// The button of an issue by its state (the empty key is no state). A state that is not here has none.
+const PRIMARY_ACTIONS: Record<string, PrimaryRow> = {
+  "": readyAction,
+  Triage: readyAction,
+  Backlog: readyAction,
+  Ready: (issue, engine) => (activeImplementerRun(engine?.runs, issue.number)
+    ? { kind: "open-agent", label: "Open agent" }
+    : { kind: "start", label: "Start now", disabledReason: startWorkRefusal(issue.repo, issue.number, engine) }),
+  Working: openAgentAction,
+  PendingDesign: () => ({ kind: "review-design", label: "Review design" }),
+  PendingReview: () => ({ kind: "review", label: "Review" }),
+  Blocked: (issue, engine) => {
+    if (issue.breakdown) return null; // a split parent: its children carry the work
+    const hasBlocker = Boolean(issue.blocker);
+    if (hasBlocker || hasIssueEngineWait(engine?.inbox, issue.number)) {
+      return { kind: "answer", label: "Answer", target: hasBlocker ? "blocked" : "apm" };
+    }
+    return readyAction(issue, engine);
+  },
+};
 
 // The PR linked to an issue on the Reviews board, preferring a draft for PendingDesign and a review-column PR for PendingReview.
 export function linkedPrForIssue(prs: readonly Pr[], repo: string, issueNumber: number, preferDraft = false): Pr | null {

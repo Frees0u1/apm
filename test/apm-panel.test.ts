@@ -2,7 +2,7 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, FALLBACK_MS, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, type ApmDeps } from "../server/apm.ts";
+import { createApm, FALLBACK_MS, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
@@ -13,6 +13,8 @@ import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
   decisionSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, MERGE_STAGE, MERGE_STAGES, ago, mergeApprover, mergeBadges, mergeEntrySchema, mergeFacts, mergeMeta, mergePanelRows, mergeRowLabel, mergeQueueSchema, mergeStepText, queuedRowsShown, mergeTitle, queueOrder, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
+
+import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
 
 const NOW = Date.parse("2026-12-06T10:00:00Z");
 const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
@@ -1788,4 +1790,192 @@ test("apm server: each part's cache is its own: a read of one part is not served
   const sidebar = await apm.read("acme/widgets", "sidebar");
   assert.equal(sidebar.panel, null);
   assert.equal(sidebar.side?.supervisorMode, "copilot");
+});
+
+test("engine chips: each state shows its facts as labels with the tone that says whether they need action", () => {
+  const chips = (s: EngineStatus, runtime: never[] | null = null, live: boolean | null = null) => engineChips(s, runtime, live, NOW);
+  const tones = (cs: ReturnType<typeof chips>) => Object.fromEntries(cs.map((x) => [x.key, x.tone]));
+  const unique = (cs: ReturnType<typeof chips>) => assert.equal(new Set(cs.map((x) => x.key)).size, cs.length, "no fact twice");
+  // Running: only the tick, in muted. The supervisor mode and the state word are not chips.
+  const running = chips(status());
+  assert.deepEqual(running.map((x) => [x.key, x.label, x.tone]), [["tick", "Tick 12 s ago", "muted"]]);
+  // A fact that needs action is warn: attention, slow tick, holds, live updates off.
+  const busy = chips(status({ attention: 3, alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)" }] }), [{ id: "h", kind: "hold", at: iso(0), by: "m" }] as never, false);
+  assert.deepEqual(tones(busy), { slow: "warn", attention: "warn", holds: "warn", live: "warn", tick: "muted" });
+  unique(busy);
+  // Live updates on shows nothing.
+  assert.equal(chips(status(), [], true).some((x) => x.key === "live"), false);
+  // Error and stale.
+  const failed = chips({ ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } });
+  assert.equal(failed[0].tone, "danger");
+  assert.match(failed[0].label, /GitHub 502/);
+  assert.equal(chips(status({ stale: true })).find((x) => x.key === "stale")?.tone, "warn");
+  // Maintainer pause with an end and a reason, and a hard off.
+  const pause = { id: "pause-1", kind: "pause" as const, at: iso(0), by: "maintainer", until: new Date(NOW + 3600_000).toISOString(), reason: "freeze" };
+  const paused = chips(status({ runs: [], runtime: [pause] }));
+  assert.deepEqual(paused.map((x) => x.label).slice(0, 2), ["Maintainer", `Since ${clock(pause.at, NOW)}`]);
+  assert.deepEqual(tones(paused), { by: "warn", since: "muted", until: "warn", reason: "muted", tick: "muted" });
+  assert.ok(chips(status({ runs: [], runtime: [{ ...pause, until: undefined, hard: true }] })).some((x) => x.label === "Hard off"));
+  // Draining and no new work.
+  assert.deepEqual(chips(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "alice", drain: true }] })).slice(0, 2).map((x) => x.label), ["1 run left", "By alice"]);
+  const noNew = chips(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "alice", noNew: true }] }));
+  assert.deepEqual(noNew.map((x) => x.label).slice(0, 3), ["Finishing in-flight", "1 run active", "By alice"]);
+  // Quota: one chip per provider out, then the resume time; all warn.
+  const over = (name: string, used: number, resetsAt: string) => ({
+    name, allowed: true, running: [], pause: null, quota: { error: null, windows: [{ name: "5h", usedPercent: used, resetsAt }] },
+    status: { available: false, kind: "threshold", detail: `5h ${used}% >= 90%`, pausePercent: 90, resetsAt },
+  });
+  const quota = chips(status({ providers: [over("claude", 92, iso(-3600_000)), over("codex", 95, iso(-7200_000))] }));
+  assert.deepEqual(quota.slice(0, 3).map((x) => x.label), ["claude 5h 92%", "codex 5h 95%", `Resumes ${clock(iso(-3600_000), NOW)}`]);
+  assert.ok(quota.slice(0, 3).every((x) => x.tone === "warn"));
+  unique(quota);
+  // Supervisor missing.
+  const missing = chips(status({ supervisor: null, decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] }));
+  assert.deepEqual([missing[0].label, missing[0].tone], ["1 decision waits", "warn"]);
+  // Not set up: no chips.
+  assert.deepEqual(chips({ ...status(), host: null, panel: null, error: null } as EngineStatus), []);
+});
+
+test("engine chips: the header's facts all appear, none twice", () => {
+  const until = new Date(NOW + 3600_000).toISOString();
+  const s = status({ runs: [], runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", until, reason: "freeze" }] });
+  const text = engineChips(s, null, null, NOW).map((x) => x.label).join(" ");
+  for (const fact of ["alice", "freeze", clock(until, NOW)]) assert.equal(text.split(fact).length - 1, 1, fact);
+});
+
+test("provider reason: the balancer's headroom text parses, any other text does not", () => {
+  assert.deepEqual(parseProviderReason("claude: 62% headroom, load 1"), { target: "claude", headroom: 62, load: 1 });
+  assert.deepEqual(parseProviderReason("agy:gemini: 100% headroom, load 0"), { target: "agy:gemini", headroom: 100, load: 0 });
+  assert.equal(parseProviderReason("only candidate"), null);
+  assert.equal(parseProviderReason("claude: 62% headroom"), null);
+});
+
+test("subscribeLoop: registers { once: true }, clears timer 0, deletes empty listener sets, and cleans up on throw (#1630)", async () => {
+  const listeners = new Map<string, Set<() => void>>();
+  const cleared: unknown[] = [];
+  const added: { type: string; opts: AddEventListenerOptions | boolean | undefined }[] = [];
+  const ctl = new AbortController();
+  const signal = ctl.signal;
+  const origAdd = signal.addEventListener.bind(signal);
+  const origRemove = signal.removeEventListener.bind(signal);
+  let removed = 0;
+  signal.addEventListener = (type: string, fn: EventListenerOrEventListenerObject, opts?: AddEventListenerOptions | boolean) => {
+    added.push({ type, opts });
+    return origAdd(type, fn, opts);
+  };
+  signal.removeEventListener = (type: string, fn: EventListenerOrEventListenerObject, opts?: EventListenerOptions | boolean) => {
+    removed++;
+    return origRemove(type, fn, opts);
+  };
+
+  let handle = 0;
+  let releaseStart!: () => void;
+  const startGate = new Promise<void>((r) => { releaseStart = r; });
+  const p = subscribeLoop({
+    repo: ["acme/a", "acme/b"],
+    listeners,
+    interval: 1000,
+    onTick: () => {},
+    onStart: () => startGate,
+    signal,
+    setTimer: () => handle++,
+    clearTimer: (h) => cleared.push(h),
+  });
+  assert.equal(listeners.get("acme/a")?.size, 1);
+  assert.equal(listeners.get("acme/b")?.size, 1);
+  assert.deepEqual(added, [{ type: "abort", opts: { once: true } }]);
+
+  ctl.abort();
+  releaseStart();
+  await p;
+  assert.equal(listeners.size, 0, "empty listener sets are deleted on abort");
+  assert.equal(handle, 0, "timer is never armed after abort during onStart");
+  assert.equal(removed, 1, "abort listener is removed when exiting after early abort");
+
+  // Active timer handle 0 is cleared on abort.
+  const ctl2 = new AbortController();
+  let timerCount = 0;
+  await subscribeLoop({
+    repo: "acme/c",
+    listeners,
+    interval: 1000,
+    onTick: () => {},
+    signal: ctl2.signal,
+    setTimer: () => timerCount++,
+    clearTimer: (h) => cleared.push(h),
+  });
+  assert.equal(timerCount, 1);
+  assert.equal(listeners.get("acme/c")?.size, 1);
+  ctl2.abort();
+  assert.equal(listeners.size, 0);
+  assert.deepEqual(cleared, [0]);
+
+  // If onStart throws, listener, empty set, and abort handler are cleaned up.
+  const ctl3 = new AbortController();
+  const cleared3: unknown[] = [];
+  let removed3 = 0;
+  const origRemove3 = ctl3.signal.removeEventListener.bind(ctl3.signal);
+  ctl3.signal.removeEventListener = (type: string, fn: EventListenerOrEventListenerObject, opts?: EventListenerOptions | boolean) => {
+    removed3++;
+    return origRemove3(type, fn, opts);
+  };
+  await assert.rejects(
+    subscribeLoop({
+      repo: "acme/d",
+      listeners,
+      interval: 1000,
+      onTick: () => {},
+      onStart: async () => { throw new Error("start failed"); },
+      signal: ctl3.signal,
+      setTimer: () => 99,
+      clearTimer: (h) => cleared3.push(h),
+    }),
+    /start failed/,
+  );
+  assert.equal(listeners.size, 0);
+  assert.equal(removed3, 1);
+  assert.deepEqual(cleared3, []);
+});
+
+test("apm server: watch and watchSidebar aborting during pending checkRepo or initial read leave zero timers and zero listeners (#1630)", async () => {
+  // Abort while checkRepo is pending in watch.
+  let releaseCheck!: () => void;
+  const checkGate = new Promise<void>((r) => { releaseCheck = r; });
+  const activeTimers = new Set<number>();
+  let tid = 0;
+  const f1 = fakes({
+    checkRepo: async () => { await checkGate; return "acme/widgets"; },
+    setTimer: (fn) => { const id = ++tid; activeTimers.add(id); void fn; return id; },
+    clearTimer: (h) => { activeTimers.delete(h as number); },
+  });
+  const apm1 = createApm(f1.deps);
+  const ctl1 = new AbortController();
+  const w1 = apm1.watch("acme/widgets", "status", () => {}, ctl1.signal);
+  ctl1.abort();
+  releaseCheck();
+  await w1;
+  assert.equal(activeTimers.size, 0, "no timer left after abort during checkRepo");
+
+  // Abort while initial send/read is pending in watch and watchSidebar.
+  let releaseRead!: () => void;
+  const readGate = new Promise<void>((r) => { releaseRead = r; });
+  const f2 = fakes({
+    read: async (checkout, op, args) => { await readGate; return readVia(f2.deps.cli)(checkout, op, args); },
+    setTimer: (fn) => { const id = ++tid; activeTimers.add(id); void fn; return id; },
+    clearTimer: (h) => { activeTimers.delete(h as number); },
+  });
+  const apm2 = createApm(f2.deps);
+  const ctl2 = new AbortController();
+  const w2 = apm2.watch("acme/widgets", "status", () => {}, ctl2.signal);
+  const w3 = apm2.watchSidebar(["acme/widgets"], NOW - 3600_000, () => {}, ctl2.signal);
+  await new Promise((r) => setImmediate(r));
+  ctl2.abort();
+  releaseRead();
+  await Promise.all([w2, w3]);
+  assert.equal(activeTimers.size, 0, "no timer left after abort during initial send");
+  // Changing the repo after abort must not trigger any further reads.
+  const callsBefore = f2.calls.length;
+  apm2.changed("acme/widgets");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f2.calls.length, callsBefore, "no listener remains after abort");
 });

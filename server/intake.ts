@@ -43,7 +43,7 @@ export function createIntake(deps: IntakeDeps) {
     subscribe(api: Api, push: (rows: RequestRow[]) => void, signal: AbortSignal) {
       if (signal.aborted) return;
       ctx.subscribers.add(push);
-      signal.addEventListener("abort", () => ctx.subscribers.delete(push));
+      signal.addEventListener("abort", () => ctx.subscribers.delete(push), { once: true });
       push(ctx.list());
       void reconcile(api);
     },

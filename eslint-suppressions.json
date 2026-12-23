@@ -193,11 +193,6 @@
       "count": 3
     }
   },
-  "client/WorkClose.tsx": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "client/agents-line.ts": {
     "no-nested-ternary": {
       "count": 3
@@ -658,7 +653,7 @@
   },
   "shared/cards.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "shared/chips.ts": {
@@ -668,10 +663,10 @@
   },
   "shared/config-schema.mjs": {
     "complexity": {
-      "count": 4
+      "count": 2
     },
     "no-nested-ternary": {
-      "count": 10
+      "count": 8
     }
   },
   "shared/contracts.ts": {
@@ -689,10 +684,10 @@
   },
   "shared/line-history.mjs": {
     "complexity": {
-      "count": 11
+      "count": 10
     },
     "no-nested-ternary": {
-      "count": 7
+      "count": 5
     }
   },
   "shared/notify-events.mjs": {
@@ -702,10 +697,10 @@
   },
   "shared/panel.ts": {
     "complexity": {
-      "count": 4
+      "count": 3
     },
     "no-nested-ternary": {
-      "count": 29
+      "count": 18
     }
   },
   "shared/progress.ts": {

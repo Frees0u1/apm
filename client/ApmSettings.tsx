@@ -4,6 +4,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createRequestGuard } from "./requestGuard";
 import { Platform, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import {
   canStepDown, capacityRows, changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, profileDiff, profileExport,
@@ -174,13 +175,17 @@ function Profiles({ view, toast, onChanged, edits, onDiscard }: { view: ConfigVi
   const [drain, setDrain] = useState(false);
   // The profile chosen while edits were unsaved, held until the discard dialog is answered.
   const [holding, setHolding] = useState<string | null>(null);
+  // A diff answer counts only for the newest ask and only while this page is mounted.
+  const diffGuard = useRef(createRequestGuard());
+  useEffect(() => { const g = diffGuard.current; return () => g.cancel(); }, []);
   const locals = view.profiles.filter((p) => p.kind === "local");
   const templates = view.profiles.filter((p) => p.kind === "template");
   const ask = (name: string) => {
     setSwitching(name);
     setDrain(false);
     setPreview(null);
-    if (view.profile) diff({ repo: view.repo, a: view.profile, b: name }).then((d) => setPreview({ diff: d.diff }), (e) => setPreview({ error: msg(e) }));
+    const token = diffGuard.current.begin();
+    if (view.profile) diff({ repo: view.repo, a: view.profile, b: name }).then((d) => { if (diffGuard.current.isCurrent(token)) setPreview({ diff: d.diff }); }, (e) => { if (diffGuard.current.isCurrent(token)) setPreview({ error: msg(e) }); });
     else setPreview({ diff: [] });
   };
   const doSwitch = async () => {
@@ -291,21 +296,26 @@ function DiffSheet({ open, view, onClose }: { open: boolean; view: ConfigView; o
   );
 }
 
-function NewProfile({ open, from, view, toast, onClose, onDone }: { open: boolean; from: string | null; view: ConfigView; toast: ToastApi; onClose(): void; onDone(): void }) {
+type NewProfileProps = { from: string | null; view: ConfigView; toast: ToastApi; onClose(): void; onDone(): void };
+
+// The body mounts only while the sheet is open, so every open starts with an empty name, no error and `from` as the source.
+function NewProfile({ open, ...p }: NewProfileProps & { open: boolean }) {
+  return open ? <NewProfileBody {...p} /> : null;
+}
+
+function NewProfileBody({ from, view, toast, onClose, onDone }: NewProfileProps) {
   const { c } = useUi();
   const create = useRpc(profileNew);
   const [name, setName] = useState("");
-  const [src, setSrc] = useState<string | null>(from);
+  const [base, setBase] = useState<string | null>(from);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const base = open ? src ?? from : null;
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
       await create({ repo: view.repo, name: name.trim(), ...(base ? { from: base } : {}) });
       toast.show(`Created ${name.trim()}`, { variant: "success" });
-      setName("");
       onDone();
     } catch (e) {
       setError(msg(e));
@@ -314,7 +324,7 @@ function NewProfile({ open, from, view, toast, onClose, onDone }: { open: boolea
     }
   };
   return (
-    <Sheet title="New profile" open={open} onOpenChange={(o) => { if (!o) { setSrc(null); onClose(); } }} contentContainerStyle={{ gap: space[3] }} footer={
+    <Sheet title="New profile" open onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[3] }} footer={
       <>
         {error ? <InlineError text={error} /> : null}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
@@ -324,11 +334,11 @@ function NewProfile({ open, from, view, toast, onClose, onDone }: { open: boolea
       </>
     }>
       <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Name</Text>
-      <TextInput key={`${open}`} defaultValue="" onChangeText={setName} placeholder="claude-only" autoCapitalize="none" accessibilityLabel="Profile name" />
+      <TextInput defaultValue="" onChangeText={setName} placeholder="claude-only" autoCapitalize="none" accessibilityLabel="Profile name" />
       <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>Start from</Text>
       <View style={{ gap: 0 }}>
-        <PickRow label="Empty" current={!base} onPress={() => setSrc(null)} />
-        {view.profiles.map((p) => <PickRow key={p.name} label={p.kind === "template" ? `${p.name.replace(/^repo:/, "")} (template)` : p.name} current={base === p.name} onPress={() => setSrc(p.name)} />)}
+        <PickRow label="Empty" current={!base} onPress={() => setBase(null)} />
+        {view.profiles.map((p) => <PickRow key={p.name} label={p.kind === "template" ? `${p.name.replace(/^repo:/, "")} (template)` : p.name} current={base === p.name} onPress={() => setBase(p.name)} />)}
       </View>
     </Sheet>
   );
@@ -590,7 +600,14 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
 
 const FOR_TEXT: Record<OverrideFor, string> = { "1h": "1 h", "2h": "2 h", tomorrow: "Until 09:00", custom: "Custom" };
 
-function OverrideDialog(p: { row: ConfigRow | null; initial?: unknown; repo: string; toast: ToastApi; onClose(): void; onDone(): void }) {
+type OverrideProps = { row: ConfigRow | null; initial?: unknown; repo: string; toast: ToastApi; onClose(): void; onDone(): void };
+
+// The body mounts only while a row is set and remounts per row, so choice, custom, reason and error start fresh on each open.
+function OverrideDialog(p: OverrideProps) {
+  return p.row ? <OverrideBody key={p.row.key} {...p} row={p.row} /> : null;
+}
+
+function OverrideBody(p: OverrideProps & { row: ConfigRow }) {
   const { c } = useUi();
   const add = useRpc(overrideAdd);
   const [text, setText] = useState<string | null>(null);
@@ -600,22 +617,19 @@ function OverrideDialog(p: { row: ConfigRow | null; initial?: unknown; repo: str
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const r = p.row;
-  const start = r ? showValue(p.initial !== undefined ? p.initial : r.value) : "";
-  const value = r ? parseValue(text ?? start, r.key) : null;
-  const errors = r ? changeErrors(r.key, value) : [];
+  const start = showValue(p.initial !== undefined ? p.initial : r.value);
+  const value = parseValue(text ?? start, r.key);
+  const errors = changeErrors(r.key, value);
   const now = useNow();
   const until = overrideUntil(choice, custom, now);
   const label = choice === "custom" ? (custom.trim() ? `Override for ${custom.trim()}` : "Override") : choice === "tomorrow" ? "Override until 09:00" : `Override for ${FOR_TEXT[choice]}`;
-  const close = () => { setText(null); setReason(""); setError(null); p.onClose(); };
+  const close = p.onClose;
   const submit = async () => {
-    if (!r) return;
     setBusy(true);
     setError(null);
     try {
       await add({ repo: p.repo, key: r.key, value, for: overrideUntil(choice, custom, nowMs()), reason: reason.trim() });
       p.toast.show(`${r.key} overridden`, { variant: "success" });
-      setText(null);
-      setReason("");
       p.onDone();
     } catch (e) {
       setError(msg(e));
@@ -624,7 +638,7 @@ function OverrideDialog(p: { row: ConfigRow | null; initial?: unknown; repo: str
     }
   };
   return (
-    <Sheet title="Override for a while" open={!!r} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }} footer={r ? (
+    <Sheet title="Override for a while" open onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }} footer={(
       <>
         {error ? <InlineError text={`Not overridden: ${error}`} onRetry={() => void submit()} /> : null}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
@@ -632,8 +646,8 @@ function OverrideDialog(p: { row: ConfigRow | null; initial?: unknown; repo: str
           <Btn kind="accent" label={label} a11y={label} disabled={busy || !!errors.length || !reason.trim() || !until} onPress={() => void submit()} />
         </View>
       </>
-    ) : undefined}>
-      {r ? (
+    )}>
+      {(
         <>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexWrap: "wrap" }}>
             <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{r.key}</Text>
@@ -658,7 +672,7 @@ function OverrideDialog(p: { row: ConfigRow | null; initial?: unknown; repo: str
           <TextInput defaultValue="" onChangeText={setReason} placeholder="land one at a time" accessibilityLabel="Reason" />
           <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>Expires back to {showValue(r.value)}</Text>
         </>
-      ) : null}
+      )}
     </Sheet>
   );
 }

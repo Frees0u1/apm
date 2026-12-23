@@ -98,22 +98,22 @@ export async function runScenarios(root, { tmpBase = os.tmpdir() } = {}) {
 
   for (const scenario of SCENARIOS) {
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(tmpBase, "apm-trace-")));
-    const dir = path.join(tmp, "engine");
-    fs.mkdirSync(dir, { recursive: true });
-    const worktree = path.join(tmp, "worktree");
-    if (scenario.worktree) {
-      // A linked worktree of a throwaway local repository, as an implementer's checkout is.
-      const repo = path.join(tmp, "repo");
-      const git = (...a) => execFileSync("git", ["-c", "user.name=trace", "-c", "user.email=trace@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: repo, stdio: "pipe" });
-      fs.mkdirSync(repo, { recursive: true });
-      git("init", "-q", "-b", "main");
-      git("commit", "-q", "--allow-empty", "-m", "init");
-      git("worktree", "add", "-q", "-b", "agent/issue-12", worktree);
-    }
-    // Ids repeat in every scenario: r01, r02, ...
-    let seq = 0;
-    store.setIdSource((bytes) => String(++seq).padStart(bytes * 2, "0"));
     try {
+      const dir = path.join(tmp, "engine");
+      fs.mkdirSync(dir, { recursive: true });
+      const worktree = path.join(tmp, "worktree");
+      if (scenario.worktree) {
+        // A linked worktree of a throwaway local repository, as an implementer's checkout is.
+        const repo = path.join(tmp, "repo");
+        const git = (...a) => execFileSync("git", ["-c", "user.name=trace", "-c", "user.email=trace@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: repo, stdio: "pipe" });
+        fs.mkdirSync(repo, { recursive: true });
+        git("init", "-q", "-b", "main");
+        git("commit", "-q", "--allow-empty", "-m", "init");
+        git("worktree", "add", "-q", "-b", "agent/issue-12", worktree);
+      }
+      // Ids repeat in every scenario: r01, r02, ...
+      let seq = 0;
+      store.setIdSource((bytes) => String(++seq).padStart(bytes * 2, "0"));
       let clock = START;
       const mem = memoryBackend();
       const issueOf = (labels) => ({ number: 12, title: "Issue 12", body: "", labels: labels.map((name) => ({ name })), items: [planItem], complete: true });

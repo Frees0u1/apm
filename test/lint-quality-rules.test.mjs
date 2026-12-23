@@ -36,7 +36,8 @@ test("temp-dir-cleanup: mkdtemp needs a try right after it whose finally removes
   const other = `${head}export const f = (g) => {\n  const dir = fs.mkdtempSync("x-");\n  try {\n    g(dir);\n  } finally {\n    fs.rmSync("elsewhere", { recursive: true });\n  }\n};\n`;
   assert.equal((await hits(other, "workflow/lib/x.mjs", rule)).length, 1, "the finally removes another path");
   assert.equal((await hits(`${head}export const d = fs.mkdtempSync("x-");\n`, "server/x.mjs", rule)).length, 1, "never removed");
-  assert.deepEqual(await hits(`${head}export const d = fs.mkdtempSync("x-");\n`, "scripts/x.mjs", rule), [], "scripts/ are out of scope");
+  assert.equal((await hits(`${head}export const d = fs.mkdtempSync("x-");\n`, "scripts/x.mjs", rule)).length, 1, "scripts/ are in scope");
+  assert.deepEqual(await hits(`${head}export const d = fs.mkdtempSync("x-");\n`, "test/x.mjs", rule), [], "test/ fixtures are out of scope");
 });
 
 test("timer-needs-handle: a setInterval whose handle is thrown away fails", async () => {
