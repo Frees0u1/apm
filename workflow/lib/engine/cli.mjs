@@ -309,17 +309,19 @@ export function runHandoffCli({ issue, from, to, yes, json, runId, engine, by, f
 // `engine cancel|permission|handoff <run>`: acts on the run's agent over the engine's own Paseo connection, which
 // withPaseo closes on every exit, a refusal through fail() included. `connect` opens the guarded connection (it throws
 // when there is none); only `permission` needs one, so cancel and handoff go on without it. Returns the text to print.
-export async function runEngineActionCli({ sub, id, request, answer, dir, root, by, option, flag, fail, connect, loadConfig, store }) {
+export async function runEngineActionCli({ sub, id, request, answer, dir, root, by, option, flag, fail, connect, loadConfig, store, backendOf = (paseo) => (paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null) }) {
   const engineOf = () => ({ dir, config: loadConfig(root), store, now: () => Date.now() });
-  const backendOf = (paseo) => (paseo ? paseoBackend(paseo.api, { client: paseo.client, log: (m) => console.error(m) }) : null);
   if (sub === "permission" && (id === "supervisor" || id === "overseer")) {
     return withPaseo(connect, async (paseo) => {
+      const backend = backendOf(paseo);
       try {
-        const res = await answerSupervisorPermission(engineOf(), request, answer, { by, backend: backendOf(paseo), answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null) });
+        const res = await answerSupervisorPermission(engineOf(), request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null) });
         return formatPermissionAnswer(res, "the supervisor");
       } catch (e) {
         if (["NOT_PENDING", "INVALID_ANSWER"].includes(e.code)) fail(e.message);
         throw e;
+      } finally {
+        backend?.dispose?.();
       }
     });
   }
@@ -354,6 +356,8 @@ export async function runEngineActionCli({ sub, id, request, answer, dir, root, 
     } catch (e) {
       if (["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER", "DRAFT_CHANGED", "NO_EDIT", "INVALID_DRAFT"].includes(e.code)) fail(e.message);
       throw e;
+    } finally {
+      backend?.dispose?.();
     }
   });
 }

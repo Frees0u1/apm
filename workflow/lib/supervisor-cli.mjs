@@ -76,9 +76,14 @@ export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = pro
       const [run, request, answer] = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason");
       try {
         return await withPaseo(connectPaseo, async (paseo) => {
-          const res = await answerPermissionGated({ dir, config: ctx().config, store: configStore(root), run, request, answer, reason: option("--reason", ""), paseoAgentId, backend: paseoBackendOf(paseo) });
-          if (res.answer === "ask") return print(`noted request ${res.request} of ${run} for the maintainer`);
-          return print(`${res.answer === "deny" ? "denied" : "allowed once"} request ${res.request} of ${run}`);
+          const backend = paseoBackendOf(paseo);
+          try {
+            const res = await answerPermissionGated({ dir, config: ctx().config, store: configStore(root), run, request, answer, reason: option("--reason", ""), paseoAgentId, backend });
+            if (res.answer === "ask") return print(`noted request ${res.request} of ${run} for the maintainer`);
+            return print(`${res.answer === "deny" ? "denied" : "allowed once"} request ${res.request} of ${run}`);
+          } finally {
+            backend?.dispose?.();
+          }
         });
       } catch (e) {
         return fail(e.message);

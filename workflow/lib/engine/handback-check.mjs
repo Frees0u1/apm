@@ -145,7 +145,14 @@ export async function handbackCli({ target: raw, flag, option, fail, ctx, dirOf,
   const dir = dirOf(config);
   const agentId = env.PASEO_AGENT_ID || null;
   const who = login();
-  const r = await withPaseo(connectPaseo, (paseo) => handbackCheck(makeEngine(paseo, config, gh, dir), gh, { target: Number(target), agent, noAgent, anyway, caller: { login: who, role: env.APM_ROLE || null, agentId } }));
+  const r = await withPaseo(connectPaseo, async (paseo) => {
+    const engine = makeEngine(paseo, config, gh, dir);
+    try {
+      return await handbackCheck(engine, gh, { target: Number(target), agent, noAgent, anyway, caller: { login: who, role: env.APM_ROLE || null, agentId } });
+    } finally {
+      for (const backend of Object.values(engine?.backends ?? {})) backend?.dispose?.();
+    }
+  });
   if (check) {
     print(asJson ? JSON.stringify(r, null, 2) : formatHandback(r, { check: true }));
     return 0;
