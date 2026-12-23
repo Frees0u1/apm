@@ -193,11 +193,6 @@
       "count": 3
     }
   },
-  "client/WorkClose.tsx": {
-    "no-nested-ternary": {
-      "count": 1
-    }
-  },
   "client/agents-line.ts": {
     "no-nested-ternary": {
       "count": 3

@@ -75,6 +75,7 @@ function statsFixture() {
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
 // login (the gh login read never answers, the board reads do), login-slow (it answers after LOGIN_DELAY_MS), quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
 // prs-slow (only the PR list answers after LOGIN_DELAY_MS), prs-error (the PR list and the login fail; the local PR preview answers in every scenario),
+// issues-slow (only the full issue list answers after LOGIN_DELAY_MS: Tasks shows the local issue preview first), issues-error (the issue list fails; the preview stays under the error and Retry),
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both),
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings),
 // repos also gives the second repository its own queue (the first answers late: isolation on a switch),
@@ -533,6 +534,18 @@ out["apm.prs.preview"] = {
     { number: 52, title: "Design: Reviews board layout", url: `https://github.com/${REPO}/pull/52` },
   ] },
 };
+// The local issue preview: the happy path's cards from the engine's snapshot, without blocker text (same string-name rule).
+{
+  const full = out[boardIssues.name] as { issues: Record<string, unknown>[]; states: string[]; repoStates: Record<string, string[]>; blocked: string; blockedLabels: string[] };
+  out["apm.issues.preview"] = {
+    repo: REPO,
+    preview: {
+      at: new Date(Date.now() - 4 * 60_000).toISOString(),
+      issues: full.issues.map((i) => ({ ...i, blocker: null, context: null, unblockTo: null, breakdown: null, epic: null })),
+      states: full.states, repoStates: full.repoStates, blocked: full.blocked, blockedLabels: full.blockedLabels,
+    },
+  };
+}
 out[webhookStatus.name] = { listening: true, address: "0.0.0.0:7842", error: null, lastDelivery: Date.now() - 20_000, lastRejected: null, repos: [{ repo: REPO, lastDelivery: Date.now() - 20_000, lastEvent: "pull_request" }], recent: [] };
 
 // A Docs file reads as a short document with a heading, a list, a table and code, whatever its path.
@@ -593,6 +606,10 @@ export const fixtureFor = (method: string, input?: unknown): unknown => {
   if (scenario === "error" && board(method)) throw new Error("GitHub returned 502");
   if (scenario === "empty" && method === boardIssues.name) return { ...(out[method] as object), issues: [] };
   if (scenario === "empty" && method === boardPrs.name) return { ...(out[method] as object), prs: [] };
+  if (scenario === "empty" && method === "apm.issues.preview") return { repo: REPO, preview: null };
+  // issues-slow: only the full issue list answers late, so the local preview shows first; issues-error: it fails, the preview stays.
+  if (scenario === "issues-slow" && method === boardIssues.name) return new Promise((resolve) => setTimeout(() => resolve(out[method]), LOGIN_DELAY_MS));
+  if (scenario === "issues-error" && method === boardIssues.name) throw new Error("GitHub returned 502");
   if (scenario === "prs-slow" && method === boardPrs.name) return new Promise((resolve) => setTimeout(() => resolve(out[method]), LOGIN_DELAY_MS));
   if (scenario === "prs-error" && (method === boardPrs.name || method === whoami.name)) throw new Error("GitHub returned 502");
   if (scenario === "login" && method === whoami.name) return new Promise(() => {});

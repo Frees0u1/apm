@@ -310,23 +310,21 @@ const PICKER_ROWS = 50;
 const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 // Multi-select. Changes apply only on Done; dismissing the sheet keeps the previous selection.
-function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; selected: string[]; onClose(): void; onDone(repos: string[]): void }) {
+// The body mounts only while the sheet is open, so each open starts from `selected` with an empty search.
+type RepoPickerProps = { selected: string[]; onClose(): void; onDone(repos: string[]): void };
+function RepoPicker({ open, ...p }: RepoPickerProps & { open: boolean }) {
+  return open ? <RepoPickerOpen {...p} /> : null;
+}
+
+function RepoPickerOpen({ selected, onClose, onDone }: RepoPickerProps) {
   const { c, compact, touch } = useUi();
   const toast = useToast();
   const list = useRpc(listRepos);
-  const q = useQuery({ queryKey: ["apm", "repos"], queryFn: () => list({}), enabled: open, staleTime: 5 * 60_000 });
+  const q = useQuery({ queryKey: ["apm", "repos"], queryFn: () => list({}), staleTime: 5 * 60_000 });
   // Uncontrolled like Multiline (see there): `search` only filters the list and never feeds back into the input.
   const [search, setSearch] = useState("");
-  const [searchKey, setSearchKey] = useState(0); // bumped on close only; while open, clear() keeps focus
   const searchRef = useRef<NativeTextInput>(null);
   const [sel, setSel] = useState<string[]>(selected);
-  // Reset only when the sheet opens or closes (adjusted during render).
-  const [wasOpen, setWasOpen] = useState(open);
-  if (wasOpen !== open) {
-    setWasOpen(open);
-    if (open) setSel(selected);
-    else { setSearch(""); setSearchKey((n) => n + 1); }
-  }
   const typed = search.trim();
   const repos = q.data?.repos ?? [];
   const toggle = (name: string) => setSel((s) => (s.includes(name) ? s.filter((x) => x !== name) : [...s, name]));
@@ -346,9 +344,9 @@ function RepoPicker({ open, selected, onClose, onDone }: { open: boolean; select
     if (name) add(name);
   };
   return (
-    <Sheet title="Choose repositories" open={open} onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
+    <Sheet title="Choose repositories" open onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ padding: space[2], gap: 0 }}>
       <View style={{ padding: space[2], gap: space[2] }}>
-        <TextInput key={searchKey} ref={searchRef} defaultValue="" onChangeText={setSearch} onSubmitEditing={submit} placeholder="Search or type owner/name" accessibilityLabel="Search repositories"
+        <TextInput ref={searchRef} defaultValue="" onChangeText={setSearch} onSubmitEditing={submit} placeholder="Search or type owner/name" accessibilityLabel="Search repositories"
           placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false} autoFocus={!touch} returnKeyType="done"
           style={{ height: 44, paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground, fontSize: compact ? INPUT_FONT_COMPACT : type.title.fontSize }} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
