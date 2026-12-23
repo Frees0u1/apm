@@ -1,7 +1,7 @@
 // Written-out `for` loops for the permission broker (spec: workflow/spec/permissions.md): a loop over literal words is
 // judged as the commands it runs, once per word.
 import path from "node:path";
-import { parseCommand, simples, subEnd } from "./parse-cmd.mjs";
+import { parseCommand, quoteEnd, simples, subEnd } from "./parse-cmd.mjs";
 import { neverFollow } from "./broker-vars.mjs";
 import { isInside } from "./paths.mjs";
 
@@ -195,15 +195,8 @@ function splitSegments(text) {
       continue;
     }
     if (c === "\\") i++;
-    else if (c === "'") { i = text.indexOf("'", i + 1); if (i < 0) return null; }
-    else if (c === '"') {
-      for (i++; i < text.length && text[i] !== '"'; i++) {
-        if (text[i] === "\\") i++;
-        else if (text[i] === "`") return null;
-        else if (text[i] === "$" && text[i + 1] === "(" && text[i + 2] !== "(") { i = subEnd(text, i); if (i < 0) return null; }
-      }
-      if (i >= text.length) return null;
-    } else if (c === "`") return null;
+    else if (c === "'" || c === '"') { i = quoteEnd(text, i); if (i < 0) return null; }
+    else if (c === "`") return null;
     else if (c === "#" && (i === 0 || /\s|[;&|(]/.test(text[i - 1]))) return null;
     else if (c === "(") { if (inCase && text[i - 1] !== "$") return null; depth++; }
     else if (c === ")") { if (--depth < 0) { if (!inCase) return null; depth = 0; } }
@@ -276,11 +269,8 @@ export function expandLoop(command, ctx = {}, opts = {}) {
     for (; i < t.length && !/\s/.test(t[i]); i++) {
       const c = t[i];
       if (c === "\\") i++;
-      else if (c === "'") { i = t.indexOf("'", i + 1); if (i < 0) fail(); }
-      else if (c === '"') {
-        for (i++; i < t.length && t[i] !== '"'; i++) { if (t[i] === "\\") i++; else if (t[i] === "`" || (t[i] === "$" && t[i + 1] === "(")) fail(); }
-        if (i >= t.length) fail();
-      } else if (/[`()<>;&|]/.test(c) || (c === "$" && t[i + 1] === "(")) fail();
+      else if (c === "'" || c === '"') { i = quoteEnd(t, i, "paren"); if (i < 0) fail(); }
+      else if (/[`()<>;&|]/.test(c) || (c === "$" && t[i + 1] === "(")) fail();
     }
     const inM = /^\s+in(?=\s)/.exec(t.slice(i));
     if (!inM || !t.endsWith("esac")) fail();
@@ -293,11 +283,8 @@ export function expandLoop(command, ctx = {}, opts = {}) {
       for (; p < s.length && s[p] !== ")"; p++) {
         const c = s[p];
         if (c === "\\") p++;
-        else if (c === "'") { p = s.indexOf("'", p + 1); if (p < 0) fail(); }
-        else if (c === '"') {
-          for (p++; p < s.length && s[p] !== '"'; p++) { if (s[p] === "\\") p++; else if (s[p] === "`" || s[p] === "$") fail(); }
-          if (p >= s.length) fail();
-        } else if (/[$`(;&<>\n]/.test(c)) fail();
+        else if (c === "'" || c === '"') { p = quoteEnd(s, p, "any"); if (p < 0) fail(); }
+        else if (/[$`(;&<>\n]/.test(c)) fail();
       }
       if (p >= s.length || !s.slice(ps, p).trim()) fail();
       const bs = ++p;
@@ -305,15 +292,8 @@ export function expandLoop(command, ctx = {}, opts = {}) {
       for (; p < s.length; p++) {
         const c = s[p];
         if (c === "\\") p++;
-        else if (c === "'") { p = s.indexOf("'", p + 1); if (p < 0) fail(); }
-        else if (c === '"') {
-          for (p++; p < s.length && s[p] !== '"'; p++) {
-            if (s[p] === "\\") p++;
-            else if (s[p] === "`") fail();
-            else if (s[p] === "$" && s[p + 1] === "(" && s[p + 2] !== "(") { p = subEnd(s, p); if (p < 0) fail(); }
-          }
-          if (p >= s.length) fail();
-        } else if (c === "`" || (c === "#" && /\s/.test(s[p - 1] ?? " "))) fail();
+        else if (c === "'" || c === '"') { p = quoteEnd(s, p); if (p < 0) fail(); }
+        else if (c === "`" || (c === "#" && /\s/.test(s[p - 1] ?? " "))) fail();
         else if (c === "$" && s[p + 1] === "(" && s[p + 2] !== "(") { p = subEnd(s, p); if (p < 0) fail(); }
         else if (c === "(") depth++;
         else if (c === ")") { if (--depth < 0) fail(); }

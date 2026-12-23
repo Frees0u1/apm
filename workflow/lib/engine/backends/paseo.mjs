@@ -18,10 +18,10 @@ import fs from "node:fs";
 import os from "node:os";
 import { connectPaseo } from "../../../../server/paseo-connect.mjs";
 import { acceptsOutputSchema, BYPASS_MODES, hasObservableSkills, paseoModeAlias, PROVIDER_IDS, providerFor } from "../../providers/index.mjs";
+import { realPath } from "../../paths.mjs";
 import { toPaseo } from "../models.mjs";
 import { isTransportError } from "../../../../shared/transport.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
-import path from "node:path";
 
 export const PASEO_KIND = "paseo";
 export const MANUAL_USAGE_REFRESH_MS = 15 * 60_000;
@@ -45,14 +45,7 @@ export function markAgentTitle(title, tag = ARCHIVED_TAG) {
 
 // Whether two folders are the same one (real paths: macOS spells /var and /private/var both).
 function sameFolder(a, b) {
-  const real = (p) => {
-    try {
-      return fs.realpathSync.native(p);
-    } catch {
-      return path.resolve(p);
-    }
-  };
-  return real(a) === real(b);
+  return realPath(a) === realPath(b);
 }
 
 const agentRank =(a) => (a.archived ? 2 : a.status === "running" || a.status === "initializing" || a.pendingPermissions > 0 ? 0 : 1);
