@@ -74,7 +74,7 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
   ]);
   const droppedRule = (r) => [...dropped].some((c) => r === `Bash(${c}:*)` || r === `command(${c})` || r.startsWith(`command(regex:npm (test|run (test|typecheck|lint|check|build)`));
   // `apm-flow artifacts`, `apm-flow request`, `apm-flow skills check` and `apm-flow supervisor` are commands added since main's lists were recorded; so are the exact-name `Skill(<name>)` rules.
-  // The help rule's agy regexes (#1709) are new too.
+  // The help rule's agy regexes are new too.
   const isCheckRule = (r) => /^Skill\([^*()]+\)$/.test(r) || /^command\(regex:(?:git help|git\( \[a-z\]|man\()/.test(r) || /apm-flow (?:artifacts|request\b|skills check|supervisor\b)/.test(r) || Object.values(config.checks).some((c) => r === `Bash(${c}:*)` || r.startsWith(`command(regex:${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(`));
   for (const provider of COMPILED_PROVIDERS) {
     if (provider === "codex" || provider === "muse") continue;
