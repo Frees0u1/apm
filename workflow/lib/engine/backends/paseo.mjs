@@ -327,9 +327,12 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     swapping ??= (async () => {
       try {
         const next = await reconnect(delayMs);
-        // Timeline subscriptions belong to the old API: drop them so `watch` subscribes again on the new one.
-        for (const sub of subscriptions.values()) { try { sub.off?.(); } catch (e) { ignore("the old connection is gone", e); } }
-        subscriptions.clear();
+        // Timeline subscriptions belong to the old API: unsubscribe so `watch` subscribes again on the new one. The entry
+        // (labels, sequence) stays, so a complete list and `forget` still cover the agents watched before the reconnect.
+        for (const sub of subscriptions.values()) {
+          try { sub.off?.(); } catch (e) { ignore("the old connection is gone", e); }
+          sub.off = null;
+        }
         api = next.api;
         client = next.client ?? client;
         generation++;
@@ -386,12 +389,12 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     failures.delete(agentId);
     history.delete(agentId);
   };
+  // An entry with `off: null` lost its subscription in a reconnect (swap): it subscribes again on the current API and
+  // keeps its sequence number, because the agent existed before any list that started since.
   const watch = (agentId, labels = null) => {
     const existing = subscriptions.get(agentId);
-    if (existing) {
-      if (labels && typeof labels === "object") existing.labels = { ...labels };
-      return;
-    }
+    if (existing && labels && typeof labels === "object") existing.labels = { ...labels };
+    if (existing && existing.off !== null) return;
     const timeline = api.agents.ref(agentId).timeline;
     if (typeof timeline?.subscribe !== "function") return;
     const off = timeline.subscribe(({ event }) => {
@@ -399,11 +402,8 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
         failures.set(agentId, { provider: event.provider, code: event.code ?? null, error: event.error, diagnostic: event.diagnostic ?? null, turnId: event.turnId ?? null });
       } else if (event?.type === "turn_completed") failures.set(agentId, null);
     });
-    subscriptions.set(agentId, {
-      off,
-      labels: labels && typeof labels === "object" ? { ...labels } : null,
-      subscribedSeq: ++watchSeq,
-    });
+    if (existing) existing.off = off;
+    else subscriptions.set(agentId, { off, labels: labels && typeof labels === "object" ? { ...labels } : null, subscribedSeq: ++watchSeq });
   };
   const view = (agent) => {
     if (agent.archivedAt) forget(agent.id);
