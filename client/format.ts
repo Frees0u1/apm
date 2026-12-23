@@ -3,6 +3,7 @@ import type { Pr } from "../shared/contracts";
 import type { PrActKind } from "./applied.ts";
 import { inboxItems, MERGE_STAGES, type Inbox } from "../shared/panel.ts";
 import { placePrReview } from "../shared/review-placement.mjs";
+import { shortSha } from "../shared/helpers.mjs";
 
 // Compact relative age for card metadata: 12m, 5h, 6d, 2w.
 // The Retry of a failed review action in the sheet: not for a stale head, and not once the PR has left the full list
@@ -235,7 +236,7 @@ export function approvalConfirmation(
   pr: Pick<Pr, "number" | "draft" | "mine" | "selfApprove" | "verdict" | "headSha">,
   headSha: string,
 ): ApprovalConfirm {
-  const sha7 = headSha.slice(0, 7);
+  const sha7 = shortSha(headSha);
   const design = pr.draft;
   const own = pr.mine;
   const comment = !design && own ? (pr.selfApprove || null) : null;

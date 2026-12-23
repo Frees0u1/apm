@@ -1,4 +1,5 @@
 import { gh } from "./gh.ts";
+import { ignore } from "../shared/ignore.mjs";
 
 export type Comment = { body: string; author: { login: string } | null; createdAt: string; url: string };
 export type Detail = { body: string; comments: Comment[]; commits: { oid: string; committedDate: string }[] };
@@ -45,7 +46,7 @@ export function detailLoader(repo: string, read: typeof readDetails = readDetail
         // One tick later, so every card of a synchronous list pass has registered its numbers before the request goes out.
         loaded = Promise.resolve().then(() => read(repo, [...wanted]));
       }
-      return (await loaded.catch(() => null))?.get(n) ?? null;
+      return (await loaded.catch((e) => { ignore("batched detail read failed; the caller reads this item alone", e); return null; }))?.get(n) ?? null;
     },
   };
 }

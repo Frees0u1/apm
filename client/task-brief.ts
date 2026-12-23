@@ -3,6 +3,7 @@
 import { AGENT_COLORS, isAgentRole, providerOf, ROLE_ICON, type AgentRole, type CardAgent } from "../shared/agents.ts";
 import type { LineBrief, ShipItem } from "../shared/agents-line.ts";
 import { canCancel, canHandOff, canRetry, clock, type RunRow } from "../shared/panel.ts";
+import { shortSha } from "../shared/helpers.mjs";
 
 type Entry = LineBrief["entries"][number];
 
@@ -44,7 +45,7 @@ export function selectedRun(brief: LineBrief, pressed: string | null): string | 
 
 // A run's detail line: its provider and model, the PR and the head it worked on.
 const runDetail = (e: Extract<Entry, { kind: "run" }>) =>
-  [[e.provider, e.model].filter(Boolean).join(" · "), e.pr ? `PR ${e.pr}` : "", e.head ? e.head.slice(0, 7) : "", e.note ?? ""].filter(Boolean).join(" · ") || null;
+  [[e.provider, e.model].filter(Boolean).join(" · "), e.pr ? `PR ${e.pr}` : "", shortSha(e.head), e.note ?? ""].filter(Boolean).join(" · ") || null;
 
 export function briefView(brief: LineBrief, pressed: string | null, now: number): { rows: BriefRow[]; selected: string | null } {
   const selected = selectedRun(brief, pressed);

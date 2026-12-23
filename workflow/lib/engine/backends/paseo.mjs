@@ -21,6 +21,7 @@ import { acceptsOutputSchema, BYPASS_MODES, hasObservableSkills, paseoModeAlias,
 import { realPath } from "../../paths.mjs";
 import { toPaseo } from "../models.mjs";
 import { isTransportError } from "../../../../shared/transport.mjs";
+import { firstLine } from "../../../../shared/helpers.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
 
 export const PASEO_KIND = "paseo";
@@ -336,8 +337,8 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
         return await read();
       } catch (e) {
         if (typeof reconnect !== "function" || !isTransportError(e) || tries >= RECONNECT_BACKOFF_MS.length) throw e;
-        log(`paseo: ${String(e?.message ?? e).split("\n")[0]}; reconnecting (try ${tries + 1} of ${RECONNECT_BACKOFF_MS.length})`);
-        await swap(seen, RECONNECT_BACKOFF_MS[tries]).catch((err) => log(`paseo: reconnect failed: ${String(err?.message ?? err).split("\n")[0]}`));
+        log(`paseo: ${firstLine(e)}; reconnecting (try ${tries + 1} of ${RECONNECT_BACKOFF_MS.length})`);
+        await swap(seen, RECONNECT_BACKOFF_MS[tries]).catch((err) => log(`paseo: reconnect failed: ${firstLine(err)}`));
       }
     }
   }
@@ -505,7 +506,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     async setMode(handle, modeId) {
       if (!client || typeof client.setAgentMode !== "function" || !handle?.agentId || !modeId) return null;
       await client.setAgentMode(handle.agentId, modeId);
-      const r = await api.agents.ref(handle.agentId).refresh().catch(() => null);
+      const r = await api.agents.ref(handle.agentId).refresh().catch((e) => { ignore("agent refresh failed; no view is returned", e); return null; });
       return r?.agent ? view(r.agent) : null;
     },
     async create(spec) {
@@ -563,7 +564,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
         const projectId = await primaryProjectIdOf(spec.cwd).catch((e) => (log(`supervisor: no workspace made: ${e.message}`), null));
         if (projectId) {
           // A list that cannot be read leaves the workspace unnamed.
-          const listed = await listAllWorkspaces().catch(() => null);
+          const listed = await listAllWorkspaces().catch((e) => { ignore("workspace list unreadable; the workspace stays unnamed", e); return null; });
           const before = new Set((listed ?? []).filter((w) => w.directory && sameFolder(w.directory, spec.cwd)).map((w) => w.id));
           const ws = await api.workspaces.create({
             source: { kind: "directory", path: spec.cwd, projectId },
@@ -615,7 +616,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
         ? await api.workspaces.ref(workspaceId).agents.create(options)
         : await api.agents.create({ ...options, cwd: spec.cwd, ...(spec.worktree ? { worktree: spec.worktree } : {}) });
       watch(handle.id);
-      const refreshed = handle.cwd ? null : await handle.refresh?.().catch(() => null);
+      const refreshed = handle.cwd ? null : await handle.refresh?.().catch((e) => { ignore("handle refresh failed; the working directory stays unknown", e); return null; });
       const cwd = handle.cwd ?? refreshed?.agent?.cwd ?? null;
       const wsId = handle.workspaceId ?? workspaceId ?? null;
       const rawSessionId = handle.persistence?.sessionId ?? handle.runtimeInfo?.sessionId ?? refreshed?.agent?.persistence?.sessionId ?? refreshed?.agent?.runtimeInfo?.sessionId ?? null;

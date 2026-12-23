@@ -8,6 +8,7 @@ import { capacityFor } from "./engine/admit.mjs";
 import { quotaRejection,strictQuotaRejection } from "./engine/recovery.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { appendEvent } from "./engine/store.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
 
 const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
@@ -185,7 +186,7 @@ export function audit(config, gh, { dryRun = false, fix = false, dir = null } = 
     try {
       syncNativeStatus(config, gh, open);
     } catch (e) {
-      out.push(`native Status sync failed: ${e.message.split("\n")[0]}`);
+      out.push(`native Status sync failed: ${firstLine(e)}`);
     }
   } else if (config.nativeStatus && !dryRun) {
     out.push("native Status would sync; pass --fix");
@@ -267,7 +268,7 @@ export function prLabel(gh, pr, want, config, { worker = false } = {}) {
   try {
     syncVerdict(gh, config, pr);
   } catch (e) {
-    note = ` (verdict label not synced: ${String(e.stderr || e.message || "gh failed").trim().split("\n")[0]})`;
+    note = ` (verdict label not synced: ${firstLine(e.stderr || e.message || "gh failed")})`;
   }
   return names(gh.json("api", `repos/{owner}/{repo}/issues/${pr}`)).join(", ") + note;
 }
@@ -321,8 +322,6 @@ export function hasRequestedReviewer(requests, login) {
   return Boolean(want) && Array.isArray(requests) && requests.some((r) => r?.login?.toLowerCase() === want);
 }
 
-export const firstLine = (e) => String(e.stderr || "").trim().split("\n")[0] || "gh failed";
-
 // Restores a missing review request for the eligible first maintainer on an open PR. `view` is
 // `gh pr view --json state,isDraft,author,reviewRequests`. Uses the REST endpoint, since `gh pr edit --add-reviewer`
 // fails on some gh versions (Projects classic), and checks the response. Never throws; returns
@@ -337,6 +336,6 @@ export function ensureReviewer(config, gh, pr, view) {
     if (hasRequestedReviewer(res?.requested_reviewers, check.reviewer)) return { status: "requested", reviewer: check.reviewer, reason: null };
     return { status: "unrecorded", reviewer: check.reviewer, reason: `GitHub did not record the review request${view.isDraft ? " on this draft PR" : ""}` };
   } catch (e) {
-    return { status: "failed", reviewer: check.reviewer, reason: firstLine(e) };
+    return { status: "failed", reviewer: check.reviewer, reason: firstLine(e.stderr) || "gh failed" };
   }
 }

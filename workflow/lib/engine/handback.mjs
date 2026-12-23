@@ -2,6 +2,7 @@
 // turn: a verifier fail, a red CI, a conflict or maintainer feedback. The engine starts no agent for it by itself. It
 // opens one maintainer-only ask card per issue: "start a new agent" or "I do it myself" (Manual again). asks.mjs carries
 // the answer out; queue.mjs dispatchTurns holds the events while the card is open (spec: workflow/spec/engine.md).
+import { firstLine as errorLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, marker } from "../protocol.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
@@ -73,7 +74,7 @@ export async function checkExternal(engine, agentId, issue) {
   try {
     view = await backend.status({ kind: backend.kind, agentId });
   } catch (e) {
-    return { reason: `the backend could not look up agent ${agentId}: ${String(e?.message || e).split("\n")[0]}` };
+    return { reason: `the backend could not look up agent ${agentId}: ${errorLine(e)}` };
   }
   if (!view) return { reason: `agent ${agentId} was not found` };
   if (view.archived) return { reason: `agent ${agentId} is archived` };

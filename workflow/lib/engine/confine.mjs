@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../../../shared/ignore.mjs";
 import { placeholderValues } from "../agysettings.mjs";
+import { atomicWrite } from "../atomic-write.mjs";
 import { compile, POLICY_ROLES } from "../policy.mjs";
 import { parseTarget } from "../providers.mjs";
 import { providerFor } from "../providers/index.mjs";
@@ -47,8 +48,7 @@ export function updateLocalSettings(file, update, label = file) {
     ignore("no settings file yet: start from empty settings", e);
   }
   const next = update(cur);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
+  atomicWrite(file, `${JSON.stringify(next, null, 2)}\n`);
   return file;
 }
 
@@ -191,7 +191,7 @@ export function confineWorktree(config, r, cwd, { backupDir = null, keepAllow = 
           backup(path.join(dir, name));
           fs.rmSync(path.join(dir, name), { recursive: true, force: true });
         }
-        fs.writeFileSync(target, f.text);
+        atomicWrite(target, f.text);
         file ??= target;
       }
     return { file, launch: adapter.launchOptions?.(out) ?? null, problems: out.problems, ...(replaced ? { replaced } : {}), ...(backedUp.length ? { backedUp } : {}) };

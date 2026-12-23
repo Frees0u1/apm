@@ -112,14 +112,16 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
           </Empty>
         ) : (
           <View aria-busy={loading} accessibilityLabel={loading ? "Loading agent statistics" : undefined} style={{ gap: space[6] }}>
-            {delivery ? <Tiles delivery={delivery} /> : state === "all-time" ? (
-              <Empty title="Delivery figures need a time window">
-                <Btn kind="secondary" label={WINDOW_TEXT["30d"].show} a11y={WINDOW_TEXT["30d"].show} onPress={() => p.onWindow("30d")} />
-              </Empty>
-            ) : state === "no-delivery" ? (
-              <Empty title="Delivery figures are not available" text="Update apm-flow on this host." />
-            ) : <TileSkeletons />}
-            {shown ? <Totals data={shown} /> : null}
+            <View style={{ gap: space[3] }}>
+              {delivery ? <Tiles delivery={delivery} /> : state === "all-time" ? (
+                <Empty title="Delivery figures need a time window">
+                  <Btn kind="secondary" label={WINDOW_TEXT["30d"].show} a11y={WINDOW_TEXT["30d"].show} onPress={() => p.onWindow("30d")} />
+                </Empty>
+              ) : state === "no-delivery" ? (
+                <Empty title="Delivery figures are not available" text="Update apm-flow on this host." />
+              ) : <TileSkeletons />}
+              {shown ? <Totals data={shown} /> : null}
+            </View>
             {shown?.permissions?.flow ? <PermissionFlowChart flow={shown.permissions.flow} /> : null}
             {delivery ? <AgentTable rows={delivery.byAgent} /> : loading ? <Skeleton h={132} r={radius.panel} /> : null}
             {shown ? <Note unpriced={shown.unpriced} /> : null}
@@ -163,7 +165,8 @@ const refreshStatsQuery = async (refetch: () => Promise<unknown>) => {
 const TILE_W = 80;
 const TILE_H = 28;
 
-// The trend line is inline SVG through the host Icon, clipped to its box like ApmLockup. A day without data breaks the line.
+// The trend line is inline SVG through the host Icon, clipped to its box like ApmLockup. Non-null observations connect
+// into one continuous line across null gaps; fewer than two non-null points render empty.
 function Trend({ points, color }: { points: (number | null)[]; color: string }) {
   const d = trendPath(points, TILE_W, TILE_H);
   if (!d) return <View style={{ width: TILE_W, height: TILE_H }} />;
@@ -210,22 +213,26 @@ function TileSkeletons() {
   return <View style={TILE_ROW}>{[0, 1, 2, 3].map((i) => <View key={i} style={{ flexGrow: 1, flexBasis: compact ? "45%" : "22%", minWidth: compact ? 140 : 180 }}><Skeleton h={112} r={radius.panel} /></View>)}</View>;
 }
 
-// One cost and one token figure for the window, smaller than the tiles.
+// One cost and one token figure for the window in a secondary summary strip matching the KPI tile framing.
 function Totals({ data }: { data: AgentStats }) {
   const { c } = useUi();
   const t = data.totals;
-  const style = { fontSize: type.heading.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR } as const;
+  const style = { fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: "600", color: c.foreground, fontVariant: TABULAR } as const;
   // The values ease on a window change like the tiles: cents and tokens, as integers.
   const items: [string, string, number, (n: number) => string][] = [
     ["Est. cost", money(t.costUsd, t.unpriced), Math.round(t.costUsd * 100), (n) => money(n / 100, t.unpriced)],
     ["Tokens", human(tokenTotal(t)), tokenTotal(t), human],
   ];
   return (
-    <View style={{ flexDirection: "row", columnGap: space[7] + space[2], rowGap: space[3] }}>
+    <View style={{
+      flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[6], rowGap: space[2],
+      paddingHorizontal: space[4], paddingVertical: space[3],
+      backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel,
+    }}>
       {items.map(([label, value, n, fmt]) => (
-        <View key={label} accessible accessibilityLabel={`${label} ${value}`} style={{ gap: optical }}>
-          <AnimText value={n} text={fmt} style={style} />
+        <View key={label} accessible accessibilityLabel={`${label} ${value}`} style={{ flexDirection: "row", alignItems: "baseline", gap: space[2] }}>
           <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
+          <AnimText value={n} text={fmt} style={style} />
         </View>
       ))}
     </View>

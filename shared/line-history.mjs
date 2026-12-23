@@ -11,6 +11,7 @@
 // The fold lives in shared/ so the board server reads the same projection in its own process (docs/design.md 10.12.2);
 // workflow/lib/engine/history.mjs re-exports it. It imports no Node built-in.
 import { KNOWN_PROVIDERS } from "./config-schema.mjs";
+import { utcDay } from "./helpers.mjs";
 
 export const STATIONS = ["plan", "implement", "review", "verify", "approval", "merge"];
 const STATION_OF = { planner: "plan", implementer: "implement", verifier: "verify", reviewer: "review" };
@@ -28,13 +29,13 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const runDay = (r) => {
   const t = Date.parse(r?.times?.admitted ?? "");
-  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null;
+  return Number.isFinite(t) ? utcDay(t) : null;
 };
 
 // The read-only source over a valid projection (`line/activity.json`, parsed): { events(filter), runs(), range() }. The CLI
 // (state/activity.mjs `activitySource`) and the board server (server/line.ts) both build it here, so the two paths fold the
 // same rows. `today()` is the UTC day the range ends on, read at each `range()` call.
-export function projectionSource(cache, today = () => new Date().toISOString().slice(0, 10)) {
+export function projectionSource(cache, today = () => utcDay(Date.now())) {
   const dayOf = (rel) => rel.slice("events/".length, "events/".length + 10);
   // The projection cannot change under this source, so the unfiltered events and the runs are built once. The fold only
   // reads them (it never changes what `events` and `runs` return).
@@ -47,7 +48,7 @@ export function projectionSource(cache, today = () => new Date().toISOString().s
   };
   const build = ({ since = null, run = null, kind = null } = {}) => {
     const from = since == null ? null : typeof since === "number" ? since : Date.parse(since);
-    const first = from == null || !Number.isFinite(from) ? null : new Date(from).toISOString().slice(0, 10);
+    const first = from == null || !Number.isFinite(from) ? null : utcDay(from);
     const seen = new Set();
     const out = [];
     for (const group of cache.events) {

@@ -51,18 +51,21 @@ test("tiles: the animated integer round-trips to the tile text", () => {
   assert.equal(kpiText("findingsPerPr", kpiScaled("findingsPerPr", 1.5)), "1.5 / PR");
 });
 
-test("trend path: days with null break the line, a lone point is a dot, nothing is nothing", () => {
+test("trend path: bridges null gaps continuously, draws flat series at midpoint, and hides fewer than two points", () => {
   assert.equal(trendPath([], 100, 20), "");
   assert.equal(trendPath([null, null], 100, 20), "");
-  const broken = trendPath([1, null, 3], 100, 20);
-  assert.equal((broken.match(/M/g) ?? []).length, 2);
-  assert.ok(!broken.includes("NaN"));
-  assert.ok(trendPath([2, 2, 2], 100, 20).includes(" 10"), "a flat series is a middle line");
-  const dot = /^M(\d+(?:\.\d+)?) (\d+(?:\.\d+)?) a0\.75 0\.75 0 1 0 1\.5 0 a0\.75 0\.75 0 1 0 -1\.5 0$/;
-  assert.equal(trendPath([5], 100, 20), "M49.25 10 a0.75 0.75 0 1 0 1.5 0 a0.75 0.75 0 1 0 -1.5 0");
-  const between = trendPath([null, 4, null], 100, 20);
-  assert.match(between, dot, "a lone point between nulls is a dot too");
-  assert.ok(!between.includes("L"), "a dot has no line segment");
+  assert.equal(trendPath([5], 100, 20), "");
+  assert.equal(trendPath([null, 4, null], 100, 20), "");
+  const bridged = trendPath([1, null, 3], 100, 20);
+  assert.equal(bridged, "M2 18 L98 2", "non-null points connect across null gaps at their true day x-positions");
+  assert.equal((bridged.match(/M/g) ?? []).length, 1);
+  assert.ok(!bridged.includes("NaN"));
+  const multiGap = trendPath([null, 2, null, 4, null, 3, null], 100, 20);
+  assert.equal((multiGap.match(/M/g) ?? []).length, 1);
+  assert.equal((multiGap.match(/L/g) ?? []).length, 2);
+  assert.ok(!multiGap.includes("NaN"));
+  assert.equal(trendPath([2, 2, 2], 100, 20), "M2 10 L50 10 L98 10", "a flat series is a middle line");
+  assert.equal(trendPath([2, null, 2], 100, 20), "M2 10 L98 10", "a flat series with a null gap stays a middle line");
 });
 
 test("updated text: just now under a minute, else the age", () => {
@@ -76,8 +79,8 @@ test("updated text: just now under a minute, else the age", () => {
 test("trend path makes SVG the host accepts", () => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 28"><path d="${trendPath([1, null, 3, 2], 112, 28)}" fill="none" stroke="#888888" stroke-width="1.5"/></svg>`;
   assert.equal(findSvgIconProblem(svg), null);
-  const dot = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 28"><path d="${trendPath([4], 112, 28)}" fill="none" stroke="#888888" stroke-width="1.5" stroke-linecap="round"/></svg>`;
-  assert.equal(findSvgIconProblem(dot), null, "the dot's arcs pass too");
+  const flatSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 28"><path d="${trendPath([4, null, 4], 112, 28)}" fill="none" stroke="#888888" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+  assert.equal(findSvgIconProblem(flatSvg), null);
 });
 
 test("state: merges without transcript runs are not empty; All time and an older CLI say why there is no delivery", () => {

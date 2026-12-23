@@ -1,5 +1,6 @@
 // The merge queue record (merge-queue.json, spec: workflow/spec/merge.md): where each open PR stands and why it has not
 // merged. Split from merge.mjs, which holds the merge itself; this module reads from it and is never imported by it.
+import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { isMaintainer } from "../protocol.mjs";
 import { verdictInfoFor } from "../verdict.mjs";
 import { verifierMismatchStallKey } from "./delivery.mjs";
@@ -17,8 +18,7 @@ import { verifierOverrideOf } from "./verifier-loop.mjs";
 import { approvalOf, implementerHoldOf, issueNumberOf, MERGE_ATTEMPTS, mergeGate, readMerge, readMerges, runningVerifier, syncOf, WAIVED_VERDICT } from "./merge.mjs";
 
 const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
-const short = (sha) => String(sha ?? "").slice(0, 12);
-const firstLine = (e) => String(e?.message || e).split("\n")[0];
+const short = (sha) => shortSha(sha, 12);
 
 // Why a PR is not merged, by a stable code: what clears the hold, and whether only the maintainer can clear it. The
 // codes come from mergeGate (its `code`) and from the merge step (the rest). Documented in workflow/spec/merge.md.
@@ -203,7 +203,7 @@ export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), pau
     } else if (sync && ["checks-pending", "no-checks"].includes(gate.code)) {
       // The engine's own sync landed and CI runs on the synced head: still the engine's merge, so it stays queued.
       [stage, code, why] = ["syncing", "syncing", `waiting for the checks on the synced head ${short(pr.headRefOid)}`];
-      step = { n: 2, of: MERGE_STEPS, doing: `waiting for CI on ${pr.headRefOid.slice(0, 7)}` };
+      step = { n: 2, of: MERGE_STEPS, doing: `waiting for CI on ${shortSha(pr.headRefOid)}` };
     } else if (onHead?.state === "waiting" && Date.parse(onHead.until) > now) {
       stage = "backing-off";
       code = "backoff";

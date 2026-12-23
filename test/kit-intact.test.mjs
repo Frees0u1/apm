@@ -126,6 +126,7 @@ test("the real entry exits 75 with the marker when the CLI module cannot load, a
   copyFileSync(here("bin/apm-flow.mjs"), path.join(dir, "bin/apm-flow.mjs"));
   copyFileSync(here("workflow/lib/kit-intact.mjs"), path.join(dir, "workflow/lib/kit-intact.mjs"));
   copyFileSync(here("shared/install-marker.mjs"), path.join(dir, "shared/install-marker.mjs"));
+  copyFileSync(here("shared/helpers.mjs"), path.join(dir, "shared/helpers.mjs"));
   const run = () => spawnSync(process.execPath, [path.join(dir, "bin/apm-flow.mjs")], { encoding: "utf8" });
   writeFileSync(path.join(dir, "bin/cli.mjs"), 'import "./missing.mjs";\nexport const main = async () => {};\n');
   const broken = run();
