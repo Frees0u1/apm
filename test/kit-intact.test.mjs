@@ -47,19 +47,20 @@ test("engine broker and tick check the kit after the backend connects and before
   // Every Paseo connect goes through paseoOrFail, which checks the kit once the backend is up.
   assert.match(src, /const paseoOrFail = async \(\) => \(await lib\("engine\/backends\/paseo"\)\)\.connectEngine\(\)\.then\(\(p\) => \(assertKitIntact\(\), p\)/);
   const broker = src.slice(src.indexOf('if (sub === "broker")'), src.indexOf('if (sub === "tick")'));
-  assert.ok(broker.indexOf("await paseoOrFail()") < broker.indexOf("brokerPass("));
+  assert.ok(broker.indexOf("withPaseo(paseoOrFail,") < broker.indexOf("brokerPass("));
   const tick = src.slice(src.indexOf('if (sub === "tick")'), src.indexOf('const dir = (sub === "line"'));
-  assert.ok(tick.indexOf("await paseoOrFail()") < tick.indexOf("engineTick("));
+  assert.ok(tick.indexOf("paseoOrFail()") < tick.indexOf("engineTick("));
 });
 
 test("the permission answer path and pause --now check the kit after they connect", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
-  assert.match(src, /paseo = await connectEngine\(\);\s*assertKitIntact\(\)/);
-  // Every direct connectEngine() call in the CLI is followed by the guard.
-  const connects = [...src.matchAll(/await connectEngine\(\);/g)];
-  assert.equal(connects.length, 2);
-  for (const m of connects) assert.match(src.slice(m.index, m.index + 80), /^await connectEngine\(\);\s*assertKitIntact\(\)/);
+  // No command opens a connection on its own: pause --now and the permission answer path connect through the guarded paseoOrFail.
+  assert.equal([...src.matchAll(/connectEngine\(/g)].length, 1, "connectEngine is called only inside paseoOrFail");
+  assert.match(src, /paseo = await paseoOrFail\(\);/);
+  const cliSrc = readFileSync(new URL("../workflow/lib/engine/cli.mjs", import.meta.url), "utf8");
+  assert.match(cliSrc, /return await connect\(\);/);
+  assert.doesNotMatch(cliSrc, /connectEngine/);
 });
 
 test("the entry loads the CLI after the guard, and a failed load exits 75 with the marker", async () => {

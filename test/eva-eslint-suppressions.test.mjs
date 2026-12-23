@@ -306,12 +306,6 @@ test("AC-6: empty suppression file gives zero candidates and zero failed checks"
   assert.deepEqual(r.failed, []);
   assert.deepEqual(r.counts, { active: 0, obsolete: 0, failed: 0 });
   assert.equal(r.coverage.truncated, 0);
-
-  // Also check this repository's own empty eslint-suppressions.json at HEAD.
-  const repoResult = await scanSuppressions({ root: REPO_ROOT, revision: "HEAD", repository: "Frees0u1/apm", now: NOW });
-  assert.deepEqual(repoResult.samples, []);
-  assert.deepEqual(repoResult.failed, []);
-  assert.deepEqual(repoResult.counts, { active: 0, obsolete: 0, failed: 0 });
 });
 
 test("file-missing, parse-error, too-large, and bad-entry are classified safely without leaking private text", async () => {

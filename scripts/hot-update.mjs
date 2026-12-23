@@ -181,8 +181,7 @@ if (ok("npm", ["ls", "-g", "paseo-apm", "--depth", "0"])) run("npm", ["uninstall
 run("npm", ["install", "-g", archive]);
 if (!dry) {
   console.log(`apm-flow ${text("apm-flow", ["version"])}`);
-  const dir = path.dirname(path.dirname(archive));
-  if (path.basename(dir).startsWith("apm-pack-")) fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(archive, { force: true });
 }
 
 // 5. Every skill set installed in a user directory, restamped by the new CLI.

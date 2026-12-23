@@ -36,8 +36,13 @@ export function useHandBack({ onFallback }: { onFallback(target: HandBackTarget)
 }
 
 // The agent is optional: an empty field and no chip hands back with no agent. A refusal keeps the sheet open and the item Manual.
+// The body mounts only while a target is set and remounts per target, so each open starts with an empty form.
 // The field is uncontrolled and remounted by `resets` when a chip fills it (see Multiline in TaskBoard.tsx for why).
 function HandBackSheet({ state, onClose, onRefresh }: { state: { target: HandBackTarget; check: HandbackCheck } | null; onClose(): void; onRefresh(target: HandBackTarget): void }) {
+  return state ? <HandBackBody key={`${state.target.repo}#${state.target.number}`} state={state} onClose={onClose} onRefresh={onRefresh} /> : null;
+}
+
+function HandBackBody({ state, onClose, onRefresh }: { state: { target: HandBackTarget; check: HandbackCheck }; onClose(): void; onRefresh(target: HandBackTarget): void }) {
   const { c, compact } = useUi();
   const toast = useToast();
   const qc = useQueryClient();
@@ -46,19 +51,11 @@ function HandBackSheet({ state, onClose, onRefresh }: { state: { target: HandBac
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resets, setResets] = useState(0);
-  const key = state ? `${state.target.repo}#${state.target.number}` : null;
-  const [seen, setSeen] = useState(key);
-  if (seen !== key) {
-    setSeen(key);
-    setAgent(""); setBusy(false); setError(null);
-    setResets((n) => n + 1);
-  }
-  const target = state?.target;
-  const check = state?.check;
-  const problems = check ? [...check.refused, ...check.state.problems] : [];
-  const missing = check?.missing ?? [];
+  const { target, check } = state;
+  const problems = [...check.refused, ...check.state.problems];
+  const missing = check.missing;
   const go = () => {
-    if (!target || busy || problems.length) return;
+    if (busy || problems.length) return;
     setBusy(true);
     setError(null);
     // No optimistic overlay: the write only queues the request, and the engine can still refuse the agent at its next tick,
@@ -77,7 +74,7 @@ function HandBackSheet({ state, onClose, onRefresh }: { state: { target: HandBac
   const pick = (agentId: string) => { setAgent(agent === agentId ? "" : agentId); setResets((n) => n + 1); };
   const label = busy ? "Handing back…" : missing.length ? "Hand back anyway" : "Hand back";
   return (
-    <Sheet title={target ? `Hand back #${target.number}` : "Hand back"} open={!!target} onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
+    <Sheet title={`Hand back #${target.number}`} open onOpenChange={(o) => { if (!o && !busy) onClose(); }} contentContainerStyle={{ gap: space[4] }}>
       {problems.map((p) => <InlineError key={p} text={p} />)}
       {missing.length ? (
         <View style={{ gap: space[1] }}>
@@ -87,7 +84,7 @@ function HandBackSheet({ state, onClose, onRefresh }: { state: { target: HandBac
       ) : null}
       <View style={{ gap: space[1] + optical, alignSelf: "stretch" }}>
         <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>Agent ID</Text>
-        {check?.suggestions.length ? (
+        {check.suggestions.length ? (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
             {check.suggestions.map((s) => (
               <Press key={s.agentId} accessibilityRole="button" accessibilityLabel={`Agent ${s.title ?? s.agentId}`} accessibilityState={{ selected: agent === s.agentId }} hover={false} onPress={() => pick(s.agentId)}>
@@ -102,7 +99,7 @@ function HandBackSheet({ state, onClose, onRefresh }: { state: { target: HandBac
       {error ? <InlineError text={error} /> : null}
       <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
         <Btn kind="secondary" label="Cancel" a11y="Cancel" disabled={busy} onPress={onClose} />
-        <Btn kind={missing.length ? "warning" : "accent"} label={label} a11y={target ? `${label} #${target.number}` : label} disabled={busy || problems.length > 0} onPress={go} />
+        <Btn kind={missing.length ? "warning" : "accent"} label={label} a11y={`${label} #${target.number}`} disabled={busy || problems.length > 0} onPress={go} />
       </View>
     </Sheet>
   );

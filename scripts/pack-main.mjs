@@ -31,7 +31,7 @@ function localVersion(packageVersion, hash) {
   return version;
 }
 
-const { values } = parseArgs({ options: { "run-number": { type: "string" } } });
+const { values } = parseArgs({ options: { "run-number": { type: "string" }, out: { type: "string" } } });
 const hash = git("rev-parse", "--short=7", "HEAD");
 const pkg = JSON.parse(git("show", "HEAD:package.json"));
 const ci = values["run-number"] === undefined ? null : ciVersion({
@@ -39,23 +39,28 @@ const ci = values["run-number"] === undefined ? null : ciVersion({
 });
 const version = ci?.version ?? localVersion(pkg.version, hash);
 
+// The archive outlives the script (CI uploads it, hot-update installs it), so it goes to a
+// folder (--out, default <tmpdir>/apm-pack). The staging directory below is removed on every path.
+const out = path.resolve(values.out ?? path.join(os.tmpdir(), "apm-pack"));
+fs.mkdirSync(out, { recursive: true });
+let tgz;
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "apm-pack-"));
-const src = path.join(work, "src");
-const out = path.join(work, "out");
-fs.mkdirSync(src);
-fs.mkdirSync(out);
-git("archive", "--format=tar", "-o", path.join(work, "src.tar"), "HEAD");
-run("tar", ["-xf", path.join(work, "src.tar"), "-C", src], work);
-fs.rmSync(path.join(work, "src.tar"));
-for (const f of ["package.json", "package-lock.json"]) {
-  const file = path.join(src, f);
-  if (!fs.existsSync(file)) continue;
-  const json = JSON.parse(fs.readFileSync(file, "utf8"));
-  json.version = version;
-  if (json.packages?.[""]) json.packages[""].version = version;
-  fs.writeFileSync(file, JSON.stringify(json, null, 2) + "\n");
+try {
+  const src = path.join(work, "src");
+  fs.mkdirSync(src);
+  git("archive", "--format=tar", "-o", path.join(work, "src.tar"), "HEAD");
+  run("tar", ["-xf", path.join(work, "src.tar"), "-C", src], work);
+  for (const f of ["package.json", "package-lock.json"]) {
+    const file = path.join(src, f);
+    if (!fs.existsSync(file)) continue;
+    const json = JSON.parse(fs.readFileSync(file, "utf8"));
+    json.version = version;
+    if (json.packages?.[""]) json.packages[""].version = version;
+    fs.writeFileSync(file, JSON.stringify(json, null, 2) + "\n");
+  }
+  tgz = run("npm", ["pack", "--pack-destination", out, "--ignore-scripts"], src, "ignore").split("\n").at(-1);
+} finally {
+  fs.rmSync(work, { recursive: true, force: true });
 }
-const tgz = run("npm", ["pack", "--pack-destination", out, "--ignore-scripts"], src, "ignore").split("\n").at(-1);
-fs.rmSync(src, { recursive: true, force: true });
 const archive = path.join(out, tgz);
 console.log(ci ? JSON.stringify({ tag: ci.tag, archive }) : archive);

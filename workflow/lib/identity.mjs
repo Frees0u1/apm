@@ -213,6 +213,37 @@ export function shellHasWrapper(files = defaultShellProfiles(), wrapperDir = WRA
 const home = () => process.env.HOME || os.homedir();
 // Per repository: client-id and app.pem, written by the person who created the App.
 export const appDir = (slug) => path.join(xdgConfigBase(), "apm", "app", slug.replace("/", "-"));
+
+// Saves an App's Client ID and private key for `slug`, checked first in a scratch directory next to the key
+// directory. A wrong key or an App other than `appSlug` returns `{ facts, rejected }` and changes nothing. The scratch
+// copy holds the private key, so it is removed on every path; the working keys move aside before the swap and come
+// back when the swap fails. `check` is appFacts, replaceable in tests.
+export async function saveAppKeys(slug, { clientId, key, appSlug, check = appFacts }) {
+  const dir = appDir(slug);
+  fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
+  const scratch = fs.mkdtempSync(`${dir}.new-`);
+  try {
+    atomicWrite(path.join(scratch, "client-id"), `${clientId.trim()}\n`, { mode: 0o600 });
+    atomicWrite(path.join(scratch, "app.pem"), key, { mode: 0o600 });
+    const facts = await check(slug, { dir: scratch });
+    if (facts.error === "keys") return { facts, rejected: facts.detail };
+    if (facts.app && facts.app.slug !== appSlug) return { facts, rejected: `these keys belong to App ${facts.app.slug}, not ${appSlug}` };
+    const old = `${dir}.old-${process.pid}`;
+    const had = fs.existsSync(dir);
+    if (had) fs.renameSync(dir, old);
+    try {
+      fs.renameSync(scratch, dir);
+    } catch (e) {
+      if (had) fs.renameSync(old, dir);
+      throw e;
+    }
+    if (had) fs.rmSync(old, { recursive: true, force: true });
+    fs.chmodSync(dir, 0o700);
+    return { facts, rejected: null };
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
 const cacheFile = (slug) => path.join(process.env.XDG_CACHE_HOME || path.join(home(), ".cache"), "apm", "app", `${slug.replace("/", "-")}.json`);
 
 const b64url = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");

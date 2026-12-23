@@ -61,49 +61,12 @@ const reduce = args.motion === "reduce";
 const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise"];
 const SETTINGS = new Set(["settings", "settings-about", "settings-live", "settings-notifications"]);
 
-// The code to render: this checkout, or the client and shared code of a ref extracted next to a copy of this script.
-fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
-let src = root;
-let refDir = null;
-if (args.ref) {
-  refDir = fs.mkdtempSync(path.join(root, ".apm/tmp/shots-ref-"));
-  const tar = execFileSync("git", ["archive", args.ref, "client", "shared"], { cwd: root, maxBuffer: 1 << 28 });
-  execFileSync("tar", ["-x", "-C", refDir], { input: tar });
-  fs.cpSync(path.join(root, "scripts/screenshots"), path.join(refDir, "scripts/screenshots"), { recursive: true });
-  fs.symlinkSync(path.join(root, "node_modules"), path.join(refDir, "node_modules"));
-  src = refDir;
-}
-const here = path.join(src, "scripts/screenshots");
-
 const chrome = process.env.CHROME_PATH || ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((p) => fs.existsSync(p));
 if (!chrome) { console.error("No Chrome found: install Google Chrome or set CHROME_PATH."); process.exit(1); }
 
-const tmp = fs.mkdtempSync(path.join(root, ".apm/tmp/shots-build-"));
-const cleanup = () => { if (!process.env.APM_KEEP_BUILD) { fs.rmSync(tmp, { recursive: true, force: true }); if (refDir) fs.rmSync(refDir, { recursive: true, force: true }); } };
-const bundle = (entry, outfile) => build({
-  entryPoints: [path.join(here, entry)], bundle: true, outfile: path.join(tmp, outfile), format: "iife", jsx: "automatic", logLevel: "error",
-  define: { "process.env.NODE_ENV": '"development"', __DEV__: "true", global: "window" },
-  alias: {
-    "react-native": "react-native-web",
-    "@getpaseo/plugin/client/ui": path.join(here, "shim-ui.tsx"),
-    "@getpaseo/plugin/client": path.join(here, "shim-client.tsx"),
-  },
-  resolveExtensions: [".web.tsx", ".web.ts", ".tsx", ".ts", ".web.js", ".mjs", ".js", ".json"],
-  loader: { ".ttf": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
-});
-const html = (name, script) => fs.writeFileSync(path.join(tmp, name), `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script src="${script}"></script>`);
-await bundle("harness.tsx", "app.js");
-html("index.html", "app.js");
-if (agentStates.length || FRAMES.includes("agents")) {
-  await bundle("agents-harness.tsx", "agents.js");
-  html("agents.html", "agents.js");
-}
-
-fs.mkdirSync(out, { recursive: true });
-const browser = await chromium.launch({ executablePath: chrome });
 const failures = [];
 // One interaction as numbered frames. Each step is [action, number of frames to take after it]; the clock starts at the first action.
-async function recordFrames(browser, name, size, theme) {
+async function recordFrames(browser, tmp, name, size, theme) {
   const s = sizes[size];
   const line = name === "agents"; // the Agents tab page: one theme of its own, so its files carry no theme
   const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
@@ -162,9 +125,46 @@ async function recordFrames(browser, name, size, theme) {
   console.log(`${base}-NN.png (${i} frames)`);
   await page.close();
 }
+fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
+fs.mkdirSync(out, { recursive: true });
+let browser;
+const work = fs.mkdtempSync(path.join(root, ".apm/tmp/shots-"));
 try {
+  // The code to render: this checkout, or the client and shared code of a ref extracted next to a copy of this script.
+  const tmp = path.join(work, "build");
+  fs.mkdirSync(tmp);
+  let src = root;
+  if (args.ref) {
+    const refDir = path.join(work, "ref");
+    fs.mkdirSync(refDir);
+    const tar = execFileSync("git", ["archive", args.ref, "client", "shared"], { cwd: root, maxBuffer: 1 << 28 });
+    execFileSync("tar", ["-x", "-C", refDir], { input: tar });
+    fs.cpSync(path.join(root, "scripts/screenshots"), path.join(refDir, "scripts/screenshots"), { recursive: true });
+    fs.symlinkSync(path.join(root, "node_modules"), path.join(refDir, "node_modules"));
+    src = refDir;
+  }
+  const here = path.join(src, "scripts/screenshots");
+  const bundle = (entry, outfile) => build({
+    entryPoints: [path.join(here, entry)], bundle: true, outfile: path.join(tmp, outfile), format: "iife", jsx: "automatic", logLevel: "error",
+    define: { "process.env.NODE_ENV": '"development"', __DEV__: "true", global: "window" },
+    alias: {
+      "react-native": "react-native-web",
+      "@getpaseo/plugin/client/ui": path.join(here, "shim-ui.tsx"),
+      "@getpaseo/plugin/client": path.join(here, "shim-client.tsx"),
+    },
+    resolveExtensions: [".web.tsx", ".web.ts", ".tsx", ".ts", ".web.js", ".mjs", ".js", ".json"],
+    loader: { ".ttf": "dataurl", ".png": "dataurl", ".svg": "dataurl" },
+  });
+  const html = (name, script) => fs.writeFileSync(path.join(tmp, name), `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script src="${script}"></script>`);
+  await bundle("harness.tsx", "app.js");
+  html("index.html", "app.js");
+  if (agentStates.length || FRAMES.includes("agents")) {
+    await bundle("agents-harness.tsx", "agents.js");
+    html("agents.html", "agents.js");
+  }
+  browser = await chromium.launch({ executablePath: chrome });
   if (FRAMES.length) {
-    for (const name of FRAMES) for (const size of wanted) for (const theme of name === "agents" ? themes.slice(0, 1) : themes) await recordFrames(browser, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${e.message.split("\n")[0]}`); });
+    for (const name of FRAMES) for (const size of wanted) for (const theme of name === "agents" ? themes.slice(0, 1) : themes) await recordFrames(browser, tmp, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${e.message.split("\n")[0]}`); });
   } else for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
@@ -315,7 +315,7 @@ try {
     await page.close();
   }
 } finally {
-  await browser.close();
-  cleanup();
+  await browser?.close();
+  if (!process.env.APM_KEEP_BUILD) fs.rmSync(work, { recursive: true, force: true });
 }
 if (failures.length) { console.error(`Page errors:\n${[...new Set(failures)].join("\n")}`); process.exit(1); }

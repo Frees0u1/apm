@@ -13,9 +13,9 @@ import { promisify } from "node:util";
 import { ignore } from "../../shared/ignore.mjs";
 import { identitySettings } from "../../workflow/lib/config.mjs";
 import { resolveGhLogin, WRAPPER_DIR } from "../../workflow/lib/identity.mjs";
-import { renderHeader, renderNotes, renderTable, summarize } from "./format.mjs";
+import { renderFirst, renderHeader, renderNotes, renderTable, summarize } from "./format.mjs";
 import { IDENTITY_MODES, resolveBenchIdentity } from "./identity.mjs";
-import { readsOfTab, TAB_NAMES, WORKER_READS } from "./reads.mjs";
+import { FIRST_CONTENT, readsOfTab, TAB_NAMES, WORKER_READS } from "./reads.mjs";
 import { remoteRepo } from "../../server/logic.ts";
 import { primaryOf, readRepoRegistry } from "../../server/stats.ts";
 
@@ -107,7 +107,7 @@ async function measure(sides, target) {
       // A worker read that left no live worker went through the one-run CLI fallback: warm is then not a warm worker.
       const noWorker = runs[s].filter((r) => r.workers === 0);
       if (usesWorker && noWorker.length) warnings.push(`no warm worker served the reads in ${noWorker.length} of ${runs[s].length} runs${noWorker[0].log?.[0] ? ` (${noWorker[0].log[0]})` : ""}`);
-      outs[s][tab] = summarize(runs[s], names, warnings);
+      outs[s][tab] = summarize(runs[s], names, warnings, FIRST_CONTENT[tab]);
     }
   }
   return outs;
@@ -137,18 +137,29 @@ const { identity, env: childEnv } = resolveBenchIdentity({
 const out = path.resolve(root, args.out ?? ".apm/tmp/bench-tabs");
 fs.mkdirSync(out, { recursive: true });
 
+// Measures the tree against a detached worktree of `sha`. `refDir` is set first so the signal handler sees it.
+async function measureAgainstRef(sha) {
+  fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
+  const dir = fs.mkdtempSync(path.join(root, ".apm/tmp/bench-ref-"));
+  try {
+    refDir = dir;
+    execFileSync("git", ["worktree", "add", "--detach", "--force", dir, sha], { cwd: root, stdio: "ignore" });
+    fs.symlinkSync(path.join(root, "node_modules"), path.join(dir, "node_modules"));
+    return await measure([{ label: "tree", root }, { label: "ref", root: dir }], target);
+  } finally {
+    cleanup();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 let tree, base = null, refSha = null;
 try {
-  const sides = [{ label: "tree", root }];
   if (args.ref) {
     refSha = git(root, "rev-parse", "--verify", `${args.ref}^{commit}`);
-    fs.mkdirSync(path.join(root, ".apm/tmp"), { recursive: true });
-    refDir = fs.mkdtempSync(path.join(root, ".apm/tmp/bench-ref-"));
-    execFileSync("git", ["worktree", "add", "--detach", "--force", refDir, refSha], { cwd: root, stdio: "ignore" });
-    fs.symlinkSync(path.join(root, "node_modules"), path.join(refDir, "node_modules"));
-    sides.push({ label: "ref", root: refDir });
+    [tree, base] = await measureAgainstRef(refSha);
+  } else {
+    [tree] = await measure([{ label: "tree", root }], target);
   }
-  [tree, base = null] = await measure(sides, target);
 } finally {
   cleanup();
 }
@@ -168,11 +179,13 @@ const meta = {
 };
 
 const table = renderTable(tabs, tree, base);
+const first = renderFirst(tabs, tree, base);
 const notes = renderNotes(tabs, [["tree", tree], ...(base ? [["ref", base]] : [])]);
 const md = [
   ...renderHeader(meta),
   "",
   table,
+  ...(first ? ["", first] : []),
   ...(notes ? ["", notes] : []),
   "",
 ].join("\n");

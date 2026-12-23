@@ -328,6 +328,62 @@ function providerEntrySet(config, providerName, scope, root, cache) {
   return set;
 }
 
+function pathExists(target) {
+  try {
+    fs.lstatSync(target);
+    return true;
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+    ignore("no existing skill directory to back up before swap", e);
+    return false;
+  }
+}
+
+function installDirUnit(u, owners) {
+  const parent = path.dirname(u.remove);
+  const base = path.basename(u.remove);
+  fs.mkdirSync(parent, { recursive: true });
+  const token = `${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
+  const stage = path.join(parent, `.${base}.stage.${token}`);
+  const backup = path.join(parent, `.${base}.bak.${token}`);
+  let backedUp = false;
+  try {
+    fs.mkdirSync(stage, { recursive: true });
+    for (const f of u.files) {
+      const staged = path.join(stage, path.relative(u.remove, f.path));
+      fs.mkdirSync(path.dirname(staged), { recursive: true });
+      if (f.copyFrom) fs.copyFileSync(f.copyFrom, staged);
+      else atomicWrite(staged, f.path === u.entry ? u.render(owners) : f.text);
+    }
+    if (pathExists(u.remove)) {
+      fs.renameSync(u.remove, backup);
+      backedUp = true;
+    }
+    fs.renameSync(stage, u.remove);
+    if (backedUp) {
+      try {
+        fs.rmSync(backup, { recursive: true, force: true });
+      } catch (cleanErr) {
+        ignore("failed to remove backup directory after skill install swap", cleanErr);
+      }
+    }
+  } catch (err) {
+    if (backedUp && !fs.existsSync(u.remove)) {
+      try {
+        fs.renameSync(backup, u.remove);
+      } catch (restoreErr) {
+        ignore("failed to restore previous skill directory after install swap error", restoreErr);
+      }
+    }
+    try {
+      fs.rmSync(stage, { recursive: true, force: true });
+    } catch (cleanErr) {
+      ignore("failed to remove staging directory after skill install error", cleanErr);
+    }
+    throw err;
+  }
+}
+
 export function install(config, providerName, scope, root, { force = false } = {}) {
   const { units } = plan(config, providerName, scope, root);
   const conflicts = units.filter((u) => fs.existsSync(u.remove) && !ours(u.entry)).map((u) => u.remove);
@@ -341,60 +397,8 @@ export function install(config, providerName, scope, root, { force = false } = {
       const retained = existingOwners.filter((p) => p !== providerName && providerEntrySet(config, p, scope, root, entryCache).has(resolvedEntry));
       owners = normalizeProviders([...retained, providerName]);
     }
-    if (u.remove === u.entry) {
-      atomicWrite(u.entry, u.render(owners));
-      continue;
-    }
-    const parent = path.dirname(u.remove);
-    const base = path.basename(u.remove);
-    fs.mkdirSync(parent, { recursive: true });
-    const token = `${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
-    const stage = path.join(parent, `.${base}.stage.${token}`);
-    const backup = path.join(parent, `.${base}.bak.${token}`);
-    let backedUp = false;
-    try {
-      fs.mkdirSync(stage, { recursive: true });
-      for (const f of u.files) {
-        const staged = path.join(stage, path.relative(u.remove, f.path));
-        fs.mkdirSync(path.dirname(staged), { recursive: true });
-        if (f.copyFrom) fs.copyFileSync(f.copyFrom, staged);
-        else atomicWrite(staged, f.path === u.entry ? u.render(owners) : f.text);
-      }
-      let hadExisting = false;
-      try {
-        fs.lstatSync(u.remove);
-        hadExisting = true;
-      } catch (e) {
-        if (e.code !== "ENOENT") throw e;
-        ignore("no existing skill directory to back up before swap", e);
-      }
-      if (hadExisting) {
-        fs.renameSync(u.remove, backup);
-        backedUp = true;
-      }
-      fs.renameSync(stage, u.remove);
-      if (backedUp) {
-        try {
-          fs.rmSync(backup, { recursive: true, force: true });
-        } catch (cleanErr) {
-          ignore("failed to remove backup directory after skill install swap", cleanErr);
-        }
-      }
-    } catch (err) {
-      if (backedUp) {
-        try {
-          if (!fs.existsSync(u.remove)) fs.renameSync(backup, u.remove);
-        } catch (restoreErr) {
-          ignore("failed to restore previous skill directory after install swap error", restoreErr);
-        }
-      }
-      try {
-        fs.rmSync(stage, { recursive: true, force: true });
-      } catch (cleanErr) {
-        ignore("failed to remove staging directory after skill install error", cleanErr);
-      }
-      throw err;
-    }
+    if (u.remove === u.entry) atomicWrite(u.entry, u.render(owners));
+    else installDirUnit(u, owners);
   }
   return units.map((u) => u.entry);
 }

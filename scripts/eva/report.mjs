@@ -16,7 +16,7 @@ import { failuresCollector } from "./failures.mjs";
 import { atomicWrite, guardWrite } from "./fsutil.mjs";
 import { openHistory } from "./history.mjs";
 import { interventionCollector } from "./intervention.mjs";
-import { PROPOSALS_VERSION, COLLECTOR_ID as PROPOSALS_ID, proposalsCollector } from "./proposals.mjs";
+import { PROPOSALS_VERSION, COLLECTOR_ID as PROPOSALS_ID, TEMPLATE_TEXT, proposalsCollector } from "./proposals.mjs";
 import { parseRegressionEvidence, qualityCollector } from "./quality.mjs";
 import { INPUT as REVIEW_INPUT, DETECTOR_ID as REVIEW_ID, reviewOutcomesCollector } from "./review-outcomes.mjs";
 import { DEFAULT_SCRATCH_ROOT, DEFAULT_STORE_DIR, runCollectors } from "./run.mjs";
@@ -351,6 +351,27 @@ function renderComparison(report) {
 }
 
 // Renders the summary only from the report JSON object, so each count equals the count in report.json.
+// One block for each selected proposal. The text comes from the fixed TEMPLATE_TEXT table; the counts come from the proposal.
+export function renderProposals(proposals) {
+  const L = [];
+  for (const x of proposals) {
+    const shown = x.issues.slice(0, 5).map((n) => `#${n}`).join(", ");
+    const more = x.issues.length > 5 ? ` and ${x.issues.length - 5} more` : "";
+    L.push(
+      `### ${x.kind === "diagnosis" ? "Diagnosis task" : "Repair"}: ${x.target.path ?? x.target.symbol ?? "none"}`,
+      "",
+      `- class: ${x.class} (${x.detector})`,
+      ...(x.affected > 0 ? [`- affected issues: ${x.affected} (${shown}${more})`] : []),
+      `- ${x.kind === "diagnosis" ? "task" : "change"}: ${TEMPLATE_TEXT[x.hypothesis]}`,
+      `- test: ${TEMPLATE_TEXT[x.acceptance]}`,
+      `- risk: ${TEMPLATE_TEXT[x.risk]}`,
+      `- rollback: ${TEMPLATE_TEXT[x.rollback]}`,
+      "",
+    );
+  }
+  return L.join("\n");
+}
+
 export function renderSummary(report) {
   const res = (id) => report.collectors.find((c) => c.id === id)?.result ?? null;
   const L = [];
@@ -422,9 +443,7 @@ export function renderSummary(report) {
   L.push(`- candidates: ${p?.counts?.candidates ?? 0}`, `- selected: ${p?.counts?.selected ?? 0}`, `- excluded: ${p?.counts?.excluded ?? 0}`, `- invalid: ${p?.counts?.invalid ?? 0}`, "");
   L.push("Excluded by reason:", "", ...bullets(p?.counts?.byReason), "");
   if ((p?.proposals ?? []).length) {
-    L.push("| Class | Detector | Target | Risk |", "|---|---|---|---|");
-    for (const x of p.proposals) L.push(`| ${x.class} | ${x.detector} | ${x.target.path ?? x.target.symbol ?? "none"} | ${x.risk} |`);
-    L.push("");
+    L.push(renderProposals(p.proposals));
   }
   return `${L.join("\n")}\n`;
 }

@@ -129,16 +129,16 @@ export function createRunsTracker(fetch: FetchRunsSections, emit: (snap: Section
       else if (cur.filter === "all") history = null;
     },
     // A deep link outside the lists reads its run. The request captures the repository: an answer that arrives
-    // after a repository switch writes nothing and consumes no nonce in the new repository.
+    // after a repository switch writes nothing and consumes no nonce in the new repository. After dispose it writes nothing at all.
     deepLink(repo: string, run: string, nonce: number, onRow: (r: RunRow) => void, onSettled: (nonce: number) => void) {
       void fetch.runRecord(repo, run).then(
         (record) => {
-          if (repo !== cur.repo) return;
+          if (dead || repo !== cur.repo) return;
           const row = rowOfRecord(record as Record<string, unknown>);
           if (row) onRow(row);
           onSettled(nonce);
         },
-        () => { if (repo === cur.repo) onSettled(nonce); },
+        () => { if (!dead && repo === cur.repo) onSettled(nonce); },
       );
     },
     dispose() {
