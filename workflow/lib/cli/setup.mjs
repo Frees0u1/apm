@@ -135,7 +135,7 @@ function whatIsLeft(config, { root, providers, deps, freshExample, keptLabels, w
 // first thing that needs a person, with the exact command, and ends with what is left (judgment for the apm-setup
 // skill, the bot identity). Each step runs the same apm-flow command a person would.
 export async function setup(cli) {
-  const [k, doctor, { discoverableProviders, parseTarget }, { TEMPLATE: memoryTemplate }, { firstLine }] = await Promise.all([cli.kit(), lib("doctor"), lib("providers"), lib("memory"), need("../../shared/helpers.mjs")]);
+  const [k, doctor, { discoverableProviders, parseTarget }, { TEMPLATE: memoryTemplate }, { firstLine }] = await Promise.all([cli.kit(), lib("doctor"), lib("providers"), lib("memory"), need("../../../shared/helpers.mjs")]);
   const r = reporter(cli.print);
   const dryRun = cli.flag("--dry-run");
   const pruneLabels = cli.flag("--prune-labels");

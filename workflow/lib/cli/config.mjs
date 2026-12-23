@@ -229,7 +229,7 @@ async function pause(cli, { k, v2, m }, { store, root, provider, by }) {
 }
 
 export async function pauseResume(cli) {
-  const [k, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns }, { overQuotaTargets, heldQuotaTargets, readUsage }, { paseoBackend, withPaseo }, { firstLine }] = await Promise.all([cli.kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), lib("engine/backends/paseo"), need("../../shared/helpers.mjs")]);
+  const [k, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns }, { overQuotaTargets, heldQuotaTargets, readUsage }, { paseoBackend, withPaseo }, { firstLine }] = await Promise.all([cli.kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), lib("engine/backends/paseo"), need("../../../shared/helpers.mjs")]);
   const m = { refreshRepoBase, requeueStoppedRuns, stopRunsForHardOff, ACTIVE_STATES, listRuns, overQuotaTargets, heldQuotaTargets, readUsage, paseoBackend, withPaseo, firstLine };
   const { store, root, primary } = k.v2ctx();
   if (cli.sub && !cli.sub.startsWith("-")) cli.fail(await cli.usage(cli.cmd));

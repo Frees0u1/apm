@@ -65,7 +65,7 @@ function printTick(cli, r) {
 
 async function tick(cli, { primaryRoot, configStore, stateDir }) {
   const { paseoOrFail } = cli;
-  const [{ ctx }, { cliEngine }, { paseoBackend, cliUsageRunner, withPaseo }, { tick: engineTick }, { botGh }, { firstLine }] = await Promise.all([cli.kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick"), lib("engine/publisher"), need("../../shared/helpers.mjs")]);
+  const [{ ctx }, { cliEngine }, { paseoBackend, cliUsageRunner, withPaseo }, { tick: engineTick }, { botGh }, { firstLine }] = await Promise.all([cli.kit(), lib("engine/cli"), lib("engine/backends/paseo"), lib("engine/tick"), lib("engine/publisher"), need("../../../shared/helpers.mjs")]);
   const snapshotMaxAgeMs = snapshotMaxAge(cli);
   const { config, gh } = ctx();
   const { readGh, readIdentity } = await readsAs(cli, { config, gh, botGh, firstLine });

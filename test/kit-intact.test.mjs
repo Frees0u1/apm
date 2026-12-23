@@ -103,6 +103,19 @@ test("each handler module loads other modules only through its own guarded need(
   }
 });
 
+test("every module a handler module loads by a relative path exists, so no command exits 75 on a wrong path", async () => {
+  const { existsSync } = await import("node:fs");
+  const dir = new URL("../workflow/lib/cli/", import.meta.url);
+  for (const [name, src] of Object.entries(await handlerSources())) {
+    const paths = [
+      ...[...src.matchAll(/\bneed\("(\.[^"]+)"\)/g)].map((m) => new URL(m[1], dir)),
+      ...[...src.matchAll(/\blib\("([^"]+)"\)/g)].map((m) => new URL(`../${m[1]}.mjs`, dir)),
+    ];
+    assert.ok(paths.length > 0, `${name}: the scan sees its loads`);
+    for (const u of paths) assert.ok(existsSync(u), `${name} loads ${u.pathname}, which does not exist`);
+  }
+});
+
 test("bin/cli.mjs dispatches every handler module through lib(), so the kit is checked after the load", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../bin/cli.mjs", import.meta.url), "utf8");
