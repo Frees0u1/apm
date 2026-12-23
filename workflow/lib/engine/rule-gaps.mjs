@@ -12,7 +12,7 @@ import { engineState } from "./state/index.mjs";
 // nothing classified the command (`needs:`). A kit or configured rule (`rule:`), the manifest (`manifest:`), a Tier 0
 // invariant (`invariant:`) and every other label chose the denial, and its message already tells the agent what to do.
 // An allowlist: a deny label added later opens no card.
-const isGapRule =(rule) => /^(?:policy|needs):/.test(String(rule ?? ""));
+const isGapRule = (rule) => /^(?:policy|needs):/.test(String(rule ?? ""));
 const isGapDenial = (ev) => ev?.tier !== 0 && isGapRule(ev?.rule);
 
 // The time an answer counts from: when the engine applied it, else when the maintainer gave it.
@@ -71,7 +71,7 @@ export function openRuleGapDecisions(engine, now = engine.now()) {
   // The latest answer per key, applied or not yet applied (a tick between the answer and the apply must not reopen it).
   const priorByKey = new Map();
   for (const d of allDecisions(state)) {
-    if (d.kind !== "rule-gap" || !d.answer || (d.status !== "answered" && d.status !== "applied")) continue;
+    if (d.kind !== "rule-gap" || (d.status !== "answered" && d.status !== "applied")) continue;
     const ms = answerMs(d);
     const prev = priorByKey.get(d.key);
     if (!prev || ms > prev.ms) priorByKey.set(d.key, { ms, decision: d });
