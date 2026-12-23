@@ -197,7 +197,8 @@ export const SCHEMA = obj({
     }, { doc: "when repeated Paseo connection errors at worker start become one host fault" }),
     hostLoad: obj({
       enabled: bool({ default: true, doc: "false turns the host load guard off" }),
-      maxLoadPerCore: num({ default: 1.5, min: 0, exclusiveMin: true, doc: "the 5 minute load average divided by the number of cores above which the engine starts no new work" }),
+      maxCpuPercent: num({ default: 85, min: 0, exclusiveMin: true, max: 100, doc: "the busy share of the CPU, in percent, as a mean over the last minutes, above which the engine starts no new work" }),
+      maxLoadPerCore: num({ default: 4, min: 0, exclusiveMin: true, doc: "the 5 minute load average divided by the number of cores above which the engine starts no new work; a coarse second limit, because many short processes raise the load average on a CPU that is not full" }),
       memoryPressure: oneOf(["warn", "critical", "off"], { default: "warn", doc: "the macOS kernel memory pressure level at or above which the engine starts no new work; off ignores memory pressure" }),
       holdMinutes: int({ default: 10, min: 1, doc: "how long the engine's host load pause lasts; the engine extends it while the host stays overloaded and removes it when the host recovers" }),
     }, { doc: "the host load guard: no new work while the host is overloaded" }),

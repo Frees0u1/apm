@@ -965,6 +965,7 @@
               "report.needs-you",
               "report.status",
               "engine.stalled",
+              "engine.host-overloaded",
               "permission.waiting",
               "permission.still-waiting",
               "supervisor.escalate",
@@ -1109,11 +1110,18 @@
               "description": "false turns the host load guard off",
               "default": true
             },
+            "maxCpuPercent": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 100,
+              "description": "the busy share of the CPU, in percent, as a mean over the last minutes, above which the engine starts no new work",
+              "default": 85
+            },
             "maxLoadPerCore": {
               "type": "number",
               "exclusiveMinimum": 0,
-              "description": "the 5 minute load average divided by the number of cores above which the engine starts no new work",
-              "default": 1.5
+              "description": "the 5 minute load average divided by the number of cores above which the engine starts no new work; a coarse second limit, because many short processes raise the load average on a CPU that is not full",
+              "default": 4
             },
             "memoryPressure": {
               "enum": [

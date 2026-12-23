@@ -124,12 +124,13 @@ The engine starts no new work while the computer it runs on is overloaded. Work 
 engine:
   hostLoad:
     enabled: true          # false turns the guard off
-    maxLoadPerCore: 1.5    # 5 minute load average divided by the number of cores
+    maxCpuPercent: 85      # busy share of the CPU in percent, a mean over the last 5 minutes
+    maxLoadPerCore: 4      # 5 minute load average divided by the number of cores; a coarse second limit
     memoryPressure: warn   # macOS memory pressure level: warn, critical, or off
     holdMinutes: 10        # how long one pause lasts; the engine extends it while the overload stays
 ```
 
-Over a limit, the engine writes a pause of its own. `apm-flow runtime ls` and the board show it with a reason such as `host: load 30.0 on 12 cores (limit 18.0)`. The engine removes the pause when the load is back at 80% of the limit or less. A pause for memory pressure lasts its full `holdMinutes`. `apm-flow resume` removes it earlier, but the next tick writes it again while the overload stays: to work through an overload, raise the limits or set `enabled: false`. The engine leaves your own pause as it is. Set the keys in a local profile (policy scope).
+Over a limit, the engine writes a pause of its own. `apm-flow runtime ls` and the board show it with a reason such as `host: CPU 93% busy (limit 85%)`. The engine removes the pause when the CPU share and the load are back at 80% of their limits or less. The CPU share is the main limit: a test run starts many short processes, and they raise the load average far above the number of cores on a CPU that is not full. When the pause has held for 30 minutes, the engine tells you one time (`engine.host-overloaded`). A pause for memory pressure lasts its full `holdMinutes`. `apm-flow resume` removes it earlier, but the next tick writes it again while the overload stays: to work through an overload, raise the limits or set `enabled: false`. The engine leaves your own pause as it is. Set the keys in a local profile (policy scope).
 
 ## Profiles, overrides and the runtime layer
 

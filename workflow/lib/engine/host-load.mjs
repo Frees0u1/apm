@@ -1,50 +1,82 @@
 // Host load guard: nothing new starts while the host is overloaded.
-// Each tick the engine host reads the 5 minute load average for each core and, on macOS, the kernel memory pressure
-// level (`engine.hostReading`, readHostLoad below). Over a limit of `engine.hostLoad`, the engine writes one
-// dispatch-wide `pause` runtime entry of its own (`by: engine`, `noNew: true`, reason `host: …`) that ends
-// `holdMinutes` later: in-flight runs, merges and cleanup go on. While the host stays over the limit the engine extends
-// the entry, and it removes the entry when the host is back under the limits (the load at 80% of its limit or less; a
-// pause for memory pressure runs to its end). Another dispatch-wide pause (a maintainer's, the engine's quota pause) is
-// never replaced or removed, and none is written beside it. The engine's quota pause replaces a host pause (quota.mjs). An engine without `hostReading` (a bare `engine tick`, a test) has no guard.
+// Each tick the engine host reads the CPU times, the 5 minute load average and, on macOS, the kernel memory pressure
+// level (`engine.hostReading`, readHostLoad below). The CPU limit is the main one: the busy share of the CPU time in
+// the last minutes (the state doc `host-load` keeps the samples, so the share is a real mean and not one instant).
+// The load average counts processes that wait to run, and a test run that starts many short processes raises it far
+// above the number of cores on a CPU that is one third busy: its limit is only a coarse second guard. Over a limit of
+// `engine.hostLoad`, the engine writes one dispatch-wide `pause` runtime entry of its own (`by: engine`,
+// `noNew: true`, reason `host: …`) that ends `holdMinutes` later: in-flight runs, merges and cleanup go on. While the
+// host stays over the limit the engine extends the entry, and it removes the entry when the host is back under the
+// limits (the CPU and the load at 80% of their limits or less; a pause for memory pressure runs to its end). A pause
+// that has held for LONG_HOLD_MS tells the maintainer once. Another dispatch-wide pause (a maintainer's, the engine's
+// quota pause) is never replaced or removed, and none is written beside it. The engine's quota pause replaces a host
+// pause (quota.mjs). An engine without `hostReading` (a bare `engine tick`, a test) has no guard.
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { ignore } from "../../../shared/ignore.mjs";
+import { emitNotify } from "../notify.mjs";
 import { engineState } from "./state/index.mjs";
 
 const HOST_REASON = "host:";
 const MEMORY = "memory pressure";
 const PRESSURE = { warn: 2, critical: 4 };
 const PRESSURE_NAME = { 1: "normal", 2: "warn", 4: "critical" };
-// The load must fall to this share of its limit before the pause lifts, so a load at the limit does not flap.
+// The CPU and the load must fall to this share of their limits before the pause lifts, so a host at the limit does not flap.
 const RECOVER_SHARE = 0.8;
+const HOST_DOC = "host-load";
+// The CPU share is the mean over this window. A window shorter than MIN_WINDOW_MS (an engine that just started) gives no share.
+const WINDOW_MS = 5 * 60_000;
+const MIN_WINDOW_MS = 2 * 60_000;
+// A pause that has held this long tells the maintainer, one time for each pause.
+const LONG_HOLD_MS = 30 * 60_000;
 
 export function hostLoadConfig(config) {
   const c = config?.engine?.hostLoad ?? {};
   return {
     enabled: c.enabled !== false,
-    maxLoadPerCore: typeof c.maxLoadPerCore === "number" && c.maxLoadPerCore > 0 ? c.maxLoadPerCore : 1.5,
+    maxCpuPercent: typeof c.maxCpuPercent === "number" && c.maxCpuPercent > 0 && c.maxCpuPercent <= 100 ? c.maxCpuPercent : 85,
+    maxLoadPerCore: typeof c.maxLoadPerCore === "number" && c.maxLoadPerCore > 0 ? c.maxLoadPerCore : 4,
     memoryPressure: ["warn", "critical", "off"].includes(c.memoryPressure) ? c.memoryPressure : "warn",
     holdMinutes: Number.isInteger(c.holdMinutes) && c.holdMinutes >= 1 ? c.holdMinutes : 10,
   };
 }
 
-// The host now: { load5, cores, memoryPressure }. memoryPressure is the macOS kernel level (1 normal, 2 warn,
-// 4 critical), null where it cannot be read (another system, a failed read).
+// The host now: { cpu, load5, cores, memoryPressure }. `cpu` is { busy, total }: the CPU time of every core since boot,
+// in milliseconds (the guard takes the difference of two readings). memoryPressure is the macOS kernel level (1 normal,
+// 2 warn, 4 critical), null where it cannot be read (another system, a failed read).
 export function readHostLoad() {
   let memoryPressure = null;
   if (process.platform === "darwin") {
     try {
       const n = Number(execFileSync("/usr/sbin/sysctl", ["-n", "kern.memorystatus_vm_pressure_level"], { encoding: "utf8", timeout: 2000 }).trim());
       if (Number.isInteger(n)) memoryPressure = n;
-    } catch (e) { ignore("memory pressure unknown: the load average still guards", e); }
+    } catch (e) { ignore("memory pressure unknown: the CPU and the load average still guard", e); }
   }
-  return { load5: os.loadavg()[1], cores: os.availableParallelism(), memoryPressure };
+  const cpu = { busy: 0, total: 0 };
+  for (const { times } of os.cpus()) {
+    const all = times.user + times.nice + times.sys + times.irq + times.idle;
+    cpu.total += all;
+    cpu.busy += all - times.idle;
+  }
+  return { cpu, load5: os.loadavg()[1], cores: os.availableParallelism(), memoryPressure };
 }
 
-// What is over its limit in a reading: [] when nothing is. `share` scales the load limit (the recovery threshold).
+// The samples to keep (the window) with the new one, and the busy share of the CPU over them in percent: null while
+// the samples cover less than MIN_WINDOW_MS, or when the counters went back (a restart of the computer).
+export function cpuWindow(samples, cpu, now) {
+  const fresh = (Array.isArray(samples) ? samples : []).filter((s) => now - s.at <= WINDOW_MS && s.at < now && s.total <= cpu.total && s.busy <= cpu.busy);
+  const next = [...fresh, { at: now, busy: cpu.busy, total: cpu.total }];
+  const first = next[0];
+  const span = cpu.total - first.total;
+  const percent = now - first.at >= MIN_WINDOW_MS && span > 0 ? (100 * (cpu.busy - first.busy)) / span : null;
+  return { samples: next, percent };
+}
+
+// What is over its limit in a reading: [] when nothing is. `share` scales the CPU and load limits (the recovery threshold).
 export function hostOverload(reading, cfg, share = 1) {
   const out = [];
-  const { load5, cores, memoryPressure } = reading ?? {};
+  const { cpuPercent, load5, cores, memoryPressure } = reading ?? {};
+  if (Number.isFinite(cpuPercent) && cpuPercent > cfg.maxCpuPercent * share) out.push(`CPU ${Math.round(cpuPercent)}% busy (limit ${cfg.maxCpuPercent}%)`);
   if (Number.isFinite(load5) && cores > 0 && load5 / cores > cfg.maxLoadPerCore * share) {
     out.push(`load ${load5.toFixed(1)} on ${cores} cores (limit ${(cfg.maxLoadPerCore * cores).toFixed(1)})`);
   }
@@ -54,6 +86,27 @@ export function hostOverload(reading, cfg, share = 1) {
 }
 
 export const isHostLoadPause = (e) => e?.kind === "pause" && !e.provider && e.by === "engine" && String(e.reason || "").startsWith(HOST_REASON);
+
+// The reading the limits judge: the CPU times become the CPU share over the samples in the state doc (a new engine
+// process goes on with them). Also sends the one notification for a pause that has held for a long time: the guard
+// cannot lower the load, only the maintainer can.
+function trackHost(engine, mine, now) {
+  const { cpu, ...reading } = engine.hostReading() ?? {};
+  const doc = engineState(engine).doc(HOST_DOC);
+  const kept = doc.get({});
+  const next = { ...kept };
+  if (cpu) {
+    const window = cpuWindow(kept.samples, cpu, now);
+    next.samples = window.samples;
+    reading.cpuPercent = window.percent;
+  }
+  if (mine && kept.notified !== mine.id && now - Date.parse(mine.at) >= LONG_HOLD_MS) {
+    next.notified = mine.id;
+    emitNotify(engine.config, "engine.host-overloaded", { repo: engine.repo, minutes: Math.round((now - Date.parse(mine.at)) / 60000), reason: String(mine.reason).slice(HOST_REASON.length).trim() }, { dir: engine.dir, now, repo: engine.repo });
+  }
+  if (next.samples !== kept.samples || next.notified !== kept.notified) doc.set(next);
+  return reading;
+}
 
 // Writes, extends and removes the engine's host load pause. Returns { action: "pause"|"extend"|"clear", detail } or null.
 export function syncHostLoadPause(engine, now = engine.now?.() ?? Date.now()) {
@@ -69,7 +122,7 @@ export function syncHostLoadPause(engine, now = engine.now?.() ?? Date.now()) {
     return { action: "clear", detail: why };
   };
   if (!cfg.enabled) return mine ? clear("host load guard off") : null;
-  const reading = engine.hostReading();
+  const reading = trackHost(engine, mine, now);
   const over = hostOverload(reading, cfg);
   if (!over.length) {
     // Between the recovery threshold and the limit an existing pause stays until its end. So does a pause for memory
