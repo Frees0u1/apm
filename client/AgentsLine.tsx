@@ -18,7 +18,7 @@ import { useRequests } from "./Requests";
 import type { ShipItem, Supervisor } from "../shared/agents-line";
 import { vendorIcon } from "./vendor-icons";
 import {
-  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, CARD_H, chipDy, CHIP, CHIP_IN, chipText, HOLD_H, laneTops, markBlock, pileTop, PILE_BACK, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleText, lanes, liveLanes, lineGeometry, logRows, mergeRuns, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
+  approvalMark, type ApprovalMark as ApprovalMarkData, bandTop, CARD_H, chipDy, CHIP, CHIP_IN, chipText, HOLD_H, laneTops, markBlock, pileTop, PILE_BACK, SKIP_H, STAMP_GAP, STAMP_PR, TEXT_H, drawnCrew, escapeLeavesFull, eventAt, FACTORY, handBacks, handBackTone, hasIdleHead, holdsForYou, idleLabel, idleText, lanes, liveLanes, lineGeometry, logRows, mergeRuns, nearestEvent, parseIssueInput, queueCounts, reworkLoop, shipAnimates, shipBackwardAfter, skipAt, stampAt, stampStyle, stampTop, STATION_LABEL, STATIONS, taskLifeDraft, trackStops, trackTicks, visitsNow, wrapsOnShip,
   type Arrivals, type Crate, type EngineHead, type Geometry, type LineData, type ReplayEvent, type Stamp, type Station, type StationState, type Tone,
 } from "./agents-line";
 export { FACTORY };
@@ -43,10 +43,12 @@ const FACTORY_C: C = {
 const toneColor = (t: Tone) => (t === "ok" ? F.ok : t === "warn" ? F.warn : t === "danger" ? F.danger : F.steel);
 // The color of a word in a tone: the muted tone is text, so it takes the muted text color (steel is for lamps and lines).
 const toneText = (t: Tone) => (t === "muted" ? F.muted : toneColor(t));
+// Maintainer-attention states (warn, danger) carry stronger color and weight than routine states (ok, muted).
+const isAttentionTone = (t: Tone) => t === "warn" || t === "danger";
 const useNativeDriver = Platform.OS !== "web";
 const NOOP = () => {};
 const SLAT = 10; // px between two slats of a belt
-const FULL_SIDE = 100; // the station column opened on a phone
+const FULL_SIDE = 140; // the station column opened on a phone
 const SHORT_LABEL: Record<Station, string> = { plan: "Plan", implement: "Impl", review: "Review", verify: "Verify", approval: "Appr", merge: "Merge" };
 const LOG_W = 280; // the log beside the line on wide
 // A spring leg ends once it is within half a pixel, not at Animated's default rest (0.001 px), which would hold the
@@ -340,17 +342,22 @@ function StationColumn({ g, stations, loading, shipped }: { g: Geometry; station
       {STATIONS.map((s) => {
         const st = stations.get(s);
         const tone = st?.tone ?? "muted";
+        const attn = isAttentionTone(tone);
+        const badge = st?.slots && !loading ? (
+          <View style={{ paddingHorizontal: 3, paddingVertical: 1, borderRadius: 4, backgroundColor: F.panel, borderWidth: 1, borderColor: F.edge }}>
+            <Text numberOfLines={1} style={{ fontSize: 9, lineHeight: 11, color: F.muted, fontFamily: MONO, fontVariant: TABULAR }}>{st.slots}</Text>
+          </View>
+        ) : null;
         return (
-          <View key={s} accessibilityLabel={loading ? STATION_LABEL[s] : `${STATION_LABEL[s]}, ${st?.word ?? "no state"}${st?.slots ? `, ${st.slots}` : ""}`} style={{ height: g.bandH, paddingHorizontal: short ? 4 : space[2], paddingVertical: short ? 4 : space[2], gap: short ? 2 : 3, borderTopWidth: 1, borderColor: F.edge }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: short ? 3 : 5 }}>
+          <View key={s} accessibilityLabel={loading ? STATION_LABEL[s] : `${STATION_LABEL[s]}, ${st?.word ?? "no state"}${st?.slots ? `, ${st.slots}` : ""}`} style={{ height: g.bandH, paddingHorizontal: short ? 4 : space[2], paddingVertical: short ? 4 : space[2], justifyContent: "center", gap: short ? 3 : 4, borderTopWidth: 1, borderColor: F.edge }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: short ? 3 : 4 }}>
               <Lamp color={s === "merge" && tone === "ok" ? F.merge : toneColor(tone)} size={8} glow={tone !== "muted"} />
-              <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: g.compact ? (short ? 9 : 10) : type.caption.fontSize, fontWeight: "800", color: s === "merge" ? F.merge : F.text, letterSpacing: g.compact ? 0 : 1 }}>{(short ? SHORT_LABEL[s] : STATION_LABEL[s]).toUpperCase()}</Text>
+              <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: g.compact ? (short ? 9 : 10) : type.caption.fontSize, fontWeight: "800", color: s === "merge" ? F.merge : F.text, letterSpacing: g.compact ? 0 : 0.2 }}>{(short ? SHORT_LABEL[s] : STATION_LABEL[s]).toUpperCase()}</Text>
+              {short ? null : badge}
             </View>
             {loading ? <View style={{ width: "80%" }}><Skeleton h={8} r={2} /></View>
-              : short ? null
-              : <Text numberOfLines={g.compact ? 1 : 2} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: "600", color: toneText(tone) }}>{st?.word ?? "—"}</Text>}
-            {st?.slots && !loading ? <Text style={{ fontSize: 10, color: F.muted, fontFamily: MONO }}>{st.slots}</Text> : null}
-            {g.compact ? null : <View style={{ position: "absolute", left: space[2], bottom: 6 }}><Icon name="ChevronsDown" size={11} color={F.roller} /></View>}
+              : short ? (badge ? <View style={{ alignSelf: "flex-start" }}>{badge}</View> : null)
+              : <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, fontWeight: attn ? "700" : "500", color: attn ? toneText(tone) : F.muted }}>{st?.word ?? "—"}</Text>}
           </View>
         );
       })}
@@ -431,21 +438,21 @@ function Lane({ g, crate: c, x, tread, fresh, animates, onRobot, onCrate }: { g:
   // The lit part of the belt reaches the middle of the crate: what the item has travelled.
   const lit = y.interpolate({ inputRange: [trackTop - g.crateH / 2, trackTop + trackH - g.crateH / 2], outputRange: [0, 1], extrapolate: "clamp" });
   const urgent = c.waitsOnYou || c.agents.some((a) => a.status === "attention");
+  const idle = idleLabel(c);
+  const idleAttn = !!c.idle && isAttentionTone(c.idle.tone);
   return (
     <Animated.View pointerEvents={leaving ? "none" : "box-none"} style={{ position: "absolute", left: 0, top: 0, width: g.laneW, height: seamY, zIndex: leaving ? 2 : 1, opacity, transform: [{ translateX: ax }] }}>
       {/* The head opens the same task brief as the crate. Its label holds the idle text, which the button hides from the reader. */}
       <Press accessibilityRole="button" accessibilityLabel={[[`#${c.issue}`, c.title].filter(Boolean).join(" "), idleText(c), "Open task brief"].filter(Boolean).join(". ")} onPress={onCrate} hover={false} dim={false}
-        style={{ height: g.headH, paddingHorizontal: 6, justifyContent: "center", borderRightWidth: 1, borderColor: F.edge }}>
+        style={{ height: g.headH, paddingHorizontal: 6, paddingTop: g.compact ? 5 : 6, justifyContent: "flex-start", borderRightWidth: 1, borderColor: F.edge }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {urgent ? <Lamp color={F.hazard} size={6} glow /> : null}
-          <Text style={{ fontSize: g.compact ? 11 : type.meta.fontSize, fontWeight: "800", color: F.text, fontFamily: MONO, fontVariant: TABULAR }}>#{c.issue}</Text>
-          {g.compact ? <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: 9, lineHeight: 12, color: F.muted }}>{c.title}</Text> : null}
+          <Text numberOfLines={1} style={{ fontSize: g.compact ? 11 : type.meta.fontSize, lineHeight: g.compact ? 14 : type.meta.lineHeight, fontWeight: "800", color: F.text, fontFamily: MONO, fontVariant: TABULAR }}>#{c.issue}</Text>
         </View>
-        {g.compact ? null : <Text numberOfLines={1} style={{ fontSize: 10, lineHeight: 13, color: F.muted }}>{c.title}</Text>}
-        {c.idle ? (
+        <Text numberOfLines={1} style={{ fontSize: g.compact ? 9 : 10, lineHeight: g.compact ? 12 : 13, color: F.muted }}>{c.title}</Text>
+        {idle ? (
           <View {...{ title: idleText(c) ?? undefined }} style={{ marginTop: 2 }}>
-            <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, fontWeight: "800", color: toneText(c.idle.tone) }}>{c.idle.status}</Text>
-            {c.idle.reason ? <Text numberOfLines={2} style={{ fontSize: 9, lineHeight: 12, color: F.muted }}>{c.idle.reason}</Text> : null}
+            <Text numberOfLines={1} style={{ fontSize: 9, lineHeight: 12, fontWeight: idleAttn ? "700" : "500", color: idleAttn ? toneText(c.idle!.tone) : F.muted }}>{idle}</Text>
           </View>
         ) : null}
       </Press>
