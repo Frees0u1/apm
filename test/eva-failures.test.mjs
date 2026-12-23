@@ -571,7 +571,22 @@ test("sub-causes: three revise-only reworks qualify, two do not, and the issues 
   };
   const three = mk([1, 2, 3]).candidates.find((c) => c.class === "rework");
   assert.deepEqual(three.issues, [1, 2, 3]);
-  assert.deepEqual(three.subCauses, [{ id: "revise-without-verify-fail", issues: [1, 2, 3] }]);
+  assert.deepEqual(three.subCauses.map(({ id, issues }) => ({ id, issues })), [{ id: "revise-without-verify-fail", issues: [1, 2, 3] }]);
   const two = mk([1, 2]).candidates.find((c) => c.class === "rework");
   assert.deepEqual(two.subCauses, []);
+});
+
+test("rework rule counts verifier fails on the earliest merged PR only", () => {
+  const runs = [];
+  const merged = [];
+  for (const n of [1, 2, 3]) {
+    runs.push(mkRun(`imp-${n}`, n, at(SINCE, n * HOUR), { pr: n * 10 }));
+    runs.push(mkRun(`rev-${n}`, n, at(SINCE, n * HOUR + 1000), { phase: "revise", attempt: 2, pr: n * 10 }));
+    // A verifier fail on another PR of the same issue does not make the first PR a verify-fail-first case.
+    runs.push(mkRun(`ver-${n}`, n, at(SINCE, n * HOUR + 2000), { role: "verifier", phase: "verify", pr: n * 10 + 1, state: "reported", result: { status: "fail", findings: null, head: SHA1 } }));
+    merged.push(mkMerge(n, n * 10, at(SINCE, n * HOUR + 5000)));
+  }
+  const c = rankFailures(mkSnap({ runs, merged })).candidates.find((x) => x.class === "rework");
+  assert.deepEqual(c.subCauses.map((s) => s.id), ["revise-without-verify-fail"]);
+  assert.ok(c.subCauses[0].evidence.includes("issue-1"));
 });

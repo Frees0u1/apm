@@ -2,6 +2,7 @@
 // delivery snapshot (workflow/spec/report.md, "Failure ranking").
 // Reuses the Phase 1 measures (quality, intervention, review-outcomes, ci-recovery), imports no engine code,
 // makes no network call and writes no file.
+import { prFacts } from "../../workflow/lib/delivery-stats.mjs";
 import { traceCiRecovery } from "./ci-recovery.mjs";
 import { DEFAULT_HORIZON_MS, measureIntervention } from "./intervention.mjs";
 import { DEFAULT_MATURITY_DAYS, measureQuality } from "./quality.mjs";
@@ -16,6 +17,7 @@ export const RECURRING_MIN_ISSUES = 3;
 
 // Fixed sub-cause rules. Each maps the count of verifier fail runs of one issue to a sub-cause ID, or null.
 // A sub-cause qualifies when it covers at least RECURRING_MIN_ISSUES issues. Only recorded run fields are used.
+// For rework the count is 1 when the earliest merged PR had a verifier fail; for verify-fail it is all fails of the issue.
 export const SUB_CAUSES = {
   rework: (fails) => (fails > 0 ? "verify-fail-first" : "revise-without-verify-fail"),
   "verify-fail": (fails) => (fails >= 2 ? "repeat-fail" : null),
@@ -109,6 +111,7 @@ function createAccumulator() {
         issues: new Set(),
         evidence: new Set(),
         intervalsByIssue: new Map(),
+        evidenceByIssue: new Map(),
       };
       byClass.set(cls, entry);
     } else if (cause === "unknown") {
@@ -123,7 +126,10 @@ function createAccumulator() {
     entry.issues.add(issue);
     for (const raw of evidenceIds) {
       const id = safeId(raw);
-      if (id) entry.evidence.add(id);
+      if (!id) continue;
+      entry.evidence.add(id);
+      if (!entry.evidenceByIssue.has(issue)) entry.evidenceByIssue.set(issue, new Set());
+      entry.evidenceByIssue.get(issue).add(id);
     }
     if (tier === "delay" && Array.isArray(interval) && Number.isFinite(interval[0]) && Number.isFinite(interval[1]) && interval[1] > interval[0]) {
       if (!entry.intervalsByIssue.has(issue)) entry.intervalsByIssue.set(issue, []);
@@ -446,17 +452,30 @@ export function rankFailures(
     const issue = posInt(r.ref?.issue) ?? (posInt(r.ref?.pr) ? prToIssue.get(r.ref.pr) ?? null : null);
     if (issue) verifierFails.set(issue, (verifierFails.get(issue) ?? 0) + 1);
   }
-  const subCausesOf = (cls, issues) => {
-    const rule = SUB_CAUSES[cls];
+  // Rework is judged on the runs of the earliest merged PR (quality.mjs). The rework rule counts a verifier fail on those runs only.
+  const runsAll = Array.isArray(snapshot.runs) ? snapshot.runs : [];
+  const reworkFails = (issue) => {
+    const first = (Array.isArray(snapshot.merged) ? snapshot.merged : [])
+      .filter((m) => m?.issue === issue && parseInstant(m.at) != null)
+      .sort((a, b) => parseInstant(a.at) - parseInstant(b.at) || a.pr - b.pr)[0];
+    return first && !prFacts(runsAll, first).firstPass ? 1 : 0;
+  };
+  const subCausesOf = (entry) => {
+    const rule = SUB_CAUSES[entry.class];
     if (!rule) return [];
     const groups = new Map();
-    for (const issue of issues) {
-      const id = rule(verifierFails.get(issue) ?? 0);
+    for (const issue of entry.issues) {
+      const fails = entry.class === "rework" ? reworkFails(issue) : verifierFails.get(issue) ?? 0;
+      const id = rule(fails);
       if (id) groups.set(id, [...(groups.get(id) ?? []), issue]);
     }
     return [...groups]
       .filter(([, list]) => list.length >= RECURRING_MIN_ISSUES)
-      .map(([id, list]) => ({ id, issues: list.sort((a, b) => a - b) }))
+      .map(([id, list]) => ({
+        id,
+        issues: list.sort((a, b) => a - b),
+        evidence: [...new Set(list.flatMap((n) => [...(entry.evidenceByIssue.get(n) ?? [])]))].sort(cmpStr).slice(0, MAX_EVIDENCE),
+      }))
       .sort((a, b) => cmpStr(a.id, b.id));
   };
 
@@ -483,7 +502,7 @@ export function rankFailures(
       recurring: affected >= RECURRING_MIN_ISSUES,
       cause: entry.cause,
       issues: [...entry.issues].sort((a, b) => a - b),
-      subCauses: subCausesOf(entry.class, entry.issues),
+      subCauses: subCausesOf(entry),
       evidence: allEv.slice(0, MAX_EVIDENCE),
       overlaps,
     });

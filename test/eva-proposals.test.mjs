@@ -175,6 +175,31 @@ test("a sub-cause makes a repair; a class with none is a diagnosis with the same
   assert.equal(open.counts.byReason["open-work"], 1);
 });
 
+test("review findings: flat fingerprint, own-issue evidence, every sub-cause, whole-class open work", () => {
+  // 1. The fingerprint is the flat v1 hash; counters never change it.
+  assert.equal(evidenceFingerprint(["issue-1", "pr-2", "attempt-3"]), evidenceFingerprint(["pr-2", "issue-1"]));
+  assert.equal(evidenceFingerprint(["check-1"]), evidenceFingerprint(groupEvidence(["check-1"])));
+  const a = { id: "revise-without-verify-fail", issues: [1, 2, 3], evidence: ["issue-1", "issue-2", "issue-3", "pr-10"] };
+  const b = { id: "verify-fail-first", issues: [4, 5, 6, 7], evidence: ["issue-4", "issue-5", "issue-6", "issue-7"] };
+  const cand = (extra = {}) => failure("rework", { issues: [1, 2, 3, 4, 5, 6, 7], subCauses: [a, b], evidence: ["issue-1", "issue-9"], ...extra });
+  // 3. Both qualifying sub-causes become candidates, largest first.
+  const out = selectProposals({ repository: REPO, slots: 5, failures: failures(cand()) });
+  assert.deepEqual(out.proposals.map((p) => p.target.symbol), ["rework:verify-fail-first", "rework:revise-without-verify-fail"]);
+  assert.ok(reconciles(out));
+  // 2. A repair's evidence and fingerprint come from its own issues; an unrelated issue changes neither.
+  const [big, small] = out.proposals;
+  assert.deepEqual(small.evidence.issues, ["issue-1", "issue-2", "issue-3"]);
+  const later = selectProposals({ repository: REPO, slots: 5, failures: failures(cand({ evidence: ["issue-1", "issue-9", "issue-10"] })) });
+  assert.equal(later.proposals[1].fingerprint, small.fingerprint);
+  const rejected = selectProposals({ repository: REPO, slots: 5, failures: failures(cand()), decisions: [{ key: big.key, fingerprint: big.fingerprint }] });
+  assert.deepEqual(rejected.proposals.map((p) => p.target.symbol), ["rework:revise-without-verify-fail"]);
+  assert.equal(rejected.counts.byReason["rejected-unchanged"], 1);
+  // 4. Open work on the whole-class key keeps the class's repairs out.
+  const classKey = proposalKey({ repository: REPO, detector: "failures", class: "rework", symbol: "rework" });
+  const open = selectProposals({ repository: REPO, slots: 5, failures: failures(cand()), openWork: [{ key: classKey, origin: "human", priority: "P3" }] });
+  assert.equal(open.counts.byReason["open-work"], 2);
+});
+
 test("every template ID has plain text and no ID list holds a counter", () => {
   const ids = new Set(["risk-low", "risk-medium", "revert-change"]);
   for (const t of [...Object.values(TEMPLATES), ...Object.values(SUB_TEMPLATES)]) for (const f of ["hypothesis", "acceptance", "risk", "rollback"]) ids.add(t[f]);

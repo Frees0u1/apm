@@ -146,6 +146,13 @@ test("AC-1, AC-2, AC-3: one run writes report.json and summary.md with the five 
   assert.deepEqual(fs.readdirSync(store()).sort(), ["history", "report.json", "summary.md"]);
   const report = JSON.parse(read("report.json"));
   assert.equal(read("summary.md"), renderSummary(report));
+  // Each selected proposal appears in the summary with the counts of report.json.
+  const picked = result(report, "proposals").proposals;
+  assert.ok(picked.length > 0);
+  for (const x of picked) {
+    assert.ok(read("summary.md").includes(`### ${x.kind === "diagnosis" ? "Diagnosis task" : "Repair"}: ${x.target.path ?? x.target.symbol}`));
+    if (x.affected > 0) assert.ok(read("summary.md").includes(`- affected issues: ${x.affected} (${x.issues.slice(0, 5).map((n) => `#${n}`).join(", ")}`));
+  }
   assert.equal(report.coverage.complete, true);
   assert.deepEqual(
     report.coverage.collectors.map((c) => [c.id, c.status]),

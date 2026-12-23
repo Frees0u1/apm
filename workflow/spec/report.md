@@ -453,11 +453,11 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 `exposed` is the number of issues that could show the class (evaluated regression issues, merged cohort issues, reviewed or verified issues, admitted issues or CI-exposed issues). A missing or zero denominator gives `rate.rate: null`, never `0` or `NaN`. `recurring` is `true` only when `affected >= 3` (`RECURRING_MIN_ISSUES`). Evidence IDs are deduplicated, sorted and capped at `100` (`MAX_EVIDENCE`).
 
-**Sub-causes.** `SUB_CAUSES` is a fixed table of rules. Each rule reads only the count of verifier fail runs that the snapshot records for one issue. No rule reads fail-reason text, because the snapshot has none. `subCauses` is `[{ id, issues }]`, sorted by `id`. A sub-cause is listed only when it covers at least `RECURRING_MIN_ISSUES` issues.
+**Sub-causes.** `SUB_CAUSES` is a fixed table of rules. Each rule reads only the count of verifier fail runs that the snapshot records for one issue. No rule reads fail-reason text, because the snapshot has none. `subCauses` is `[{ id, issues, evidence }]`, sorted by `id`. `evidence` holds the evidence IDs of the sub-cause issues. A sub-cause is listed only when it covers at least `RECURRING_MIN_ISSUES` issues. For `rework`, the rule reads the runs of the earliest merged PR, the same runs that mark the rework.
 
 | Class | Sub-cause | Rule for one issue |
 |---|---|---|
-| `rework` | `verify-fail-first` | The verifier failed the PR at least once. |
+| `rework` | `verify-fail-first` | The verifier failed the earliest merged PR at least once. |
 | `rework` | `revise-without-verify-fail` | The issue had revise rounds and no verifier fail. The cause is maintainer feedback or CI. |
 | `verify-fail` | `repeat-fail` | The verifier failed the issue on two or more runs. |
 
@@ -482,7 +482,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Key.** The key is a hash of `repository`, `detector.id`, `class`, `target.path` and `target.symbol`. For a sample it equals `sampleId`. For a failure candidate, the detector is `failures`. The target symbol is the failure class, or `<class>:<sub-cause>` when the candidate has a qualifying sub-cause. A whole-class proposal keeps the key that it had before sub-causes. The key holds no revision, no time and no line number. When several records have the same key, the first record in the fixed order is the candidate. Each other record is excluded as `duplicate`, and its evidence IDs join the candidate.
 
-**Fingerprint.** The fingerprint is a hash of the sorted, unique evidence IDs of the candidate, taken as the four lists `issues`, `prs`, `runs` and `other`. The counters `attempt-<n>` and `findings-<n>` are not evidence and are removed. Evidence IDs that hash the revision are removed: `sha:` (failures), `check:` (doc-links) and `chk-` (ESLint suppressions). A new revision alone does not change the fingerprint. Version 2 removes the counters, so one earlier rejection of a failure-class proposal can come back once. A rejection suppresses a candidate when the key and the fingerprint are the same. Changed evidence makes the candidate eligible again.
+**Fingerprint.** The fingerprint is a hash of the sorted, unique evidence IDs of the candidate, taken as the four lists `issues`, `prs`, `runs` and `other`. The counters `attempt-<n>` and `findings-<n>` are not evidence and are removed. Evidence IDs that hash the revision are removed: `sha:` (failures), `check:` (doc-links) and `chk-` (ESLint suppressions). A new revision alone does not change the fingerprint. The hash is over one flat list, so a fingerprint of a sample is the same as in version 1. Version 2 removes the counters, so one earlier rejection of a failure-class proposal whose evidence had counters can come back once. A repair hashes only the evidence of its own sub-cause issues. A rejection suppresses a candidate when the key and the fingerprint are the same. Changed evidence makes the candidate eligible again.
 
 **Qualification.** A failure candidate qualifies only when `recurring` is `true`. A repository sample qualifies on its own, because it is a reproducible check with a clean control. A candidate that fails a check gets the first reason in this list:
 
@@ -497,7 +497,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Template table.** `TEMPLATES` gives `hypothesis`, `acceptance`, `risk` and `rollback` as fixed ID strings for each class. It holds no free text and no repository text. The classes are `missing-local-target`, `active-violation`, `obsolete-suppression`, `complex-uncovered-branch` and the failure classes that have an attributed cause: `regression`, `rework`, `verify-fail`, `review-findings`, `human-intervention`, `unrecovered-failure`, `repeated-failure`, `stall-delay`, `open-decision-wait`, `ci-unresolved`, `ci-repeated` and `ci-rerun`. A failure class row holds diagnosis IDs (`hyp-diagnose-<class>`, `ac-diagnose-<class>`). `SUB_TEMPLATES` has one repair row for each sub-cause, keyed `<class>:<sub-cause>`.
 
-**Repair or diagnosis.** A repository sample is a `repair`. A failure candidate with a qualifying sub-cause is a `repair`. Its `target.symbol` is `<class>:<sub-cause>`, and its `issues` are the issues of the largest sub-cause. A failure candidate with no qualifying sub-cause is a `diagnosis`: the task is to find what the issues share, not to change code. Its `target.symbol` is the class.
+**Repair or diagnosis.** A repository sample is a `repair`. Each qualifying sub-cause of a failure candidate is its own `repair` candidate, largest first. Its `target.symbol` is `<class>:<sub-cause>`, and its `issues` are the issues of that sub-cause. Open work on the whole-class key also excludes its repairs as `open-work`. A failure candidate with no qualifying sub-cause is a `diagnosis`: the task is to find what the issues share, not to change code. Its `target.symbol` is the class.
 
 **Plain text.** `TEMPLATE_TEXT` maps each template ID to one fixed English sentence. The summary reads this table. `report.json` keeps the IDs only.
 

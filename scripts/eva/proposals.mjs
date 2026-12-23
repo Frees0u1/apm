@@ -128,10 +128,11 @@ export function groupEvidence(evidence) {
 
 // The evidence fingerprint. Revision-salted evidence IDs and counters are removed, so a new revision alone changes nothing.
 // It takes a flat ID list or the grouped lists.
+// The hash is over one flat sorted list, so a fingerprint of IDs without counters equals the one of version 1.
 export function evidenceFingerprint(evidence) {
   const g = Array.isArray(evidence) ? groupEvidence(evidence) : evidence;
-  const keep = (list) => [...new Set(list)].sort(cmpStr);
-  return hash([keep(g.issues), keep(g.prs), keep(g.runs), keep(g.other.filter((e) => !REVISION_EVIDENCE.some((p) => e.startsWith(p))))]);
+  const ids = [...g.issues, ...g.prs, ...g.runs, ...g.other].filter((e) => !REVISION_EVIDENCE.some((p) => e.startsWith(p)));
+  return hash([...new Set(ids)].sort(cmpStr));
 }
 
 const issueNumbers = (ids) => ids.map((e) => Number(e.slice("issue-".length))).filter((n) => Number.isSafeInteger(n) && n > 0);
@@ -171,30 +172,37 @@ export function selectProposals({ repository, failures = null, sources = [], ope
     }
     const evidence = Array.isArray(c.evidence) ? c.evidence.filter((e) => typeof e === "string" && ID.test(e)) : [];
     const posInts = (list) => (Array.isArray(list) ? [...new Set(list.filter((n) => Number.isSafeInteger(n) && n > 0))].sort((a, b) => a - b) : []);
-    // The largest qualifying sub-cause with a repair template makes a repair; otherwise the class is a diagnosis task.
-    const sub = (Array.isArray(c.subCauses) ? c.subCauses : [])
+    // Each qualifying sub-cause with a repair template makes its own repair candidate, largest first.
+    // With none, the class is one diagnosis task.
+    const subs = (Array.isArray(c.subCauses) ? c.subCauses : [])
       .filter((s) => isObject(s) && typeof s.id === "string" && ID.test(s.id) && Object.hasOwn(SUB_TEMPLATES, `${c.class}:${s.id}`) && posInts(s.issues).length >= RECURRING_MIN_ISSUES)
-      .sort((a, b) => posInts(b.issues).length - posInts(a.issues).length || cmpStr(a.id, b.id))[0];
-    const symbol = sub ? `${c.class}:${sub.id}` : c.class;
+      .sort((a, b) => posInts(b.issues).length - posInts(a.issues).length || cmpStr(a.id, b.id));
     const own = posInts(c.issues);
-    raw.push({
-      origin: "failure",
-      key: proposalKey({ repository, detector: FAILURES_DETECTOR, class: c.class, symbol }),
-      cls: c.class,
-      detector: FAILURES_DETECTOR,
-      path: null,
-      symbol,
-      kind: sub ? "repair" : "diagnosis",
-      templateKey: symbol,
-      issues: sub ? posInts(sub.issues) : own.length ? own : posInts(issueNumbers(groupEvidence(evidence).issues)),
-      evidence,
-      recurring: c.recurring === true,
-      cause: c.cause === "unknown" ? "unknown" : "attributed",
-      revision: null,
-      at: null,
-      usable: true,
-      order: i,
-    });
+    const classKey = proposalKey({ repository, detector: FAILURES_DETECTOR, class: c.class, symbol: c.class });
+    for (const sub of subs.length ? subs : [null]) {
+      const symbol = sub ? `${c.class}:${sub.id}` : c.class;
+      // A repair keeps only the evidence of its own issues, so an unrelated issue does not change its fingerprint.
+      const subEvidence = sub && Array.isArray(sub.evidence) ? sub.evidence.filter((e) => typeof e === "string" && ID.test(e)) : evidence;
+      raw.push({
+        origin: "failure",
+        key: sub ? proposalKey({ repository, detector: FAILURES_DETECTOR, class: c.class, symbol }) : classKey,
+        classKey,
+        cls: c.class,
+        detector: FAILURES_DETECTOR,
+        path: null,
+        symbol,
+        kind: sub ? "repair" : "diagnosis",
+        templateKey: symbol,
+        issues: sub ? posInts(sub.issues) : own.length ? own : posInts(issueNumbers(groupEvidence(evidence).issues)),
+        evidence: subEvidence,
+        recurring: c.recurring === true,
+        cause: c.cause === "unknown" ? "unknown" : "attributed",
+        revision: null,
+        at: null,
+        usable: true,
+        order: i,
+      });
+    }
   });
 
   // 2. Repository samples. A source that is not complete, or whose status is not ok, gives no proposal.
@@ -289,7 +297,7 @@ export function selectProposals({ repository, failures = null, sources = [], ope
     if (c.cause === "unknown" || c.evidence.length === 0) excl(c, "unknown-evidence");
     else if (!Object.hasOwn(TEMPLATES, c.cls)) excl(c, "no-template");
     else if (c.origin === "failure" && !c.recurring) excl(c, "not-recurring");
-    else if (openKeys.has(c.key)) excl(c, "open-work");
+    else if (openKeys.has(c.key) || (c.classKey && openKeys.has(c.classKey))) excl(c, "open-work");
     else if (rejected.get(c.key)?.has(c.fingerprint)) excl(c, "rejected-unchanged");
     else eligible.push(c);
   }
