@@ -13,7 +13,9 @@ import { confineStale, confineWorktree } from "../workflow/lib/engine/confine.mj
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
+import { readRun } from "../workflow/lib/engine/runs.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
+import { readSession } from "../workflow/lib/supervisor-session.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { briefSupervisor } from "../workflow/lib/engine/supervisor-agent.mjs";
@@ -136,6 +138,7 @@ test("one tick rewrites the stale file of a live run, records refreshed, and lea
   advance(30_000);
   await tick(engine);
   assert.equal(confines().filter((e) => e.refreshed).length, 1, "written once, not every tick");
+  assert.ok(readRun(dir, run).rulesRefreshedAt, "the run records that its session still runs on the old rules");
 });
 
 test("one tick rewrites the primary checkout's file of a live supervisor (AC-1)", async (t) => {
@@ -158,6 +161,56 @@ test("one tick rewrites the primary checkout's file of a live supervisor (AC-1)"
   const after = read(root).permissions;
   assert.ok(after.ask.includes(RULE) && !after.deny.includes(RULE));
   assert.ok(readEvents(dir).some((e) => e.kind === "supervisor.confine" && e.refreshed));
+  assert.ok(readSession(dir).agent.rulesRefreshedAt, "the session record says its session still runs on the old rules");
+  assert.match(confineStaleCheck(config, { supervisor: readSession(dir).agent, root }).detail, /supervisor: its file was rewritten at .*read its rules at start/);
+});
+
+test("the primary checkout's allow list is not judged and stays when the file is rewritten", async (t) => {
+  const root = repo(t);
+  const r = { role: "supervisor", provider: "claude" };
+  confineWorktree(config, r, root);
+  const mine = "Bash(my-own-tool:*)";
+  const cur = read(root);
+  fs.writeFileSync(path.join(root, SETTINGS), JSON.stringify({ ...cur, permissions: { ...cur.permissions, allow: [...cur.permissions.allow, mine] } }));
+  assert.equal(confineStale(config, r, root).stale, false, "an added allow entry alone is not stale");
+  age(root);
+  assert.equal(confineStale(config, r, root).stale, true);
+  confineWorktree(config, r, root, { keepAllow: true });
+  const after = read(root).permissions;
+  assert.ok(after.allow.includes(mine), "the maintainer's entry stays");
+  assert.ok(after.ask.includes(RULE) && !after.deny.includes(RULE));
+});
+
+test("a maintainer's claimed session is not rewritten by a tick", async (t) => {
+  const root = repo(t);
+  const dir = tmp(t);
+  let clock = T0;
+  const mem = memoryBackend();
+  writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues: [], prs: [] });
+  const cfg = { ...config, root, dispatch: { ...config.dispatch, provider: "claude", providers: [] } };
+  const engine = { dir, state: filesState(dir), config: cfg, repo: "acme/widgets", now: () => clock, backends: { memory: mem } };
+  const agent = mem.create({ title: "mine", provider: "claude", cwd: root, labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, metadata: { "apm.role": "supervisor", "apm.repo": "acme/widgets" }, prompt: "x" });
+  await agent;
+  confineWorktree(config, { role: "supervisor", provider: "claude" }, root);
+  age(root);
+  const aged = fs.readFileSync(path.join(root, SETTINGS), "utf8");
+  clock += 30_000;
+  await tick(engine);
+  assert.equal(fs.readFileSync(path.join(root, SETTINGS), "utf8"), aged, "no engine-created supervisor is recorded, so no file is written");
+});
+
+test("doctor names two live runs that share a folder separately, with their own fix", (t) => {
+  const root = repo(t);
+  const wt = path.join(root, "wt");
+  git(root, "worktree", "add", "-q", "-b", "agent/issue-12", wt);
+  const a = { run: "r1", role: "implementer", provider: "claude", cwd: wt, ref: { issue: 12 } };
+  const b = { run: "r2", role: "reviewer", provider: "claude", cwd: wt, ref: { issue: 12 } };
+  confineWorktree(config, a, wt);
+  age(wt);
+  const out = confineStaleCheck(config, { runs: [a, b], root });
+  assert.equal(out.ok, false);
+  assert.match(out.detail, /shares its folder with another live run, so the engine does not rewrite it/);
+  assert.doesNotMatch(out.fix, /next engine tick rewrites the file/);
 });
 
 test("a tick leaves an invalid settings file of a live run untouched (AC-4)", async (t) => {

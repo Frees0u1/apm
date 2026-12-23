@@ -29,7 +29,8 @@ import { admit, gatherAdmitContext } from "./admit.mjs";
 import { stateFromAgent } from "./backend.mjs";
 import { buildHealth, hardOffTick, pauseSignalsFor } from "./control.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
-import { confineStale, confineWorktree } from "./confine.mjs";
+import { confineStale, confineWorktree, sharedFolders } from "./confine.mjs";
+import { editSession, readSession } from "../supervisor-session.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget } from "../providers.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
@@ -95,31 +96,38 @@ const jobOf = (r, extra = {}) => ({ role: r.role, issue: r.ref?.issue ?? null, p
 // then keeps the old rules. Each tick rewrites the file of a live run when it differs from the current compile (and writes
 // nothing otherwise). A file that cannot be read stays untouched (doctor names it), and a folder two live runs share is
 // skipped, so one role never overwrites the rules of another.
+// A session reads its settings file once, at start: the rewritten file reaches only a session that starts after it. So the
+// run record (and the supervisor's session record) gets `rulesRefreshedAt`, which doctor shows until the session is replaced.
 function refreshConfinement(engine, runs, now) {
-  const users = new Map();
-  for (const r of runs) if (r.cwd) users.set(r.cwd, (users.get(r.cwd) ?? 0) + 1);
+  const shared = sharedFolders(runs);
   for (const r of runs) {
-    if (!r.cwd || users.get(r.cwd) > 1) continue;
+    if (!r.cwd || shared.has(r.cwd)) continue;
     try {
       if (!confineStale(engine.config, r, r.cwd)?.stale) continue;
       const confined = confineWorktree(engine.config, r, r.cwd);
-      if (confined) engineState(engine).events.append({ kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems, refreshed: true }, now);
+      if (!confined) continue;
+      engineState(engine).events.append({ kind: "run.confine", run: r.run, file: confined.file, problems: confined.problems, refreshed: true }, now);
+      if (!confined.problems?.length) updateRun(engineState(engine), r.run, { rulesRefreshedAt: new Date(now).toISOString() }, now);
     } catch (e) {
       ignore("a refresh that fails costs only this tick's refresh: doctor names the stale file", e);
     }
   }
 }
 
-// The same for the supervisor, whose file sits in the primary checkout (only the rules every role shares are written there).
+// The same for the supervisor the engine created, whose file sits in the primary checkout (only the rules every role shares
+// are written there, and its allow list stays). A maintainer's own claimed session and a label-fallback agent are not the
+// engine's: it never writes for them.
 async function refreshSupervisorConfinement(engine, backend, now) {
   try {
     const found = await findSupervisor(engine, backend, now);
     const provider = found?.view?.provider;
-    if (!provider) return;
+    if (!provider || found.isClaim || readSession(engine.dir)?.agent?.agentId !== found.handle.agentId) return;
     const r = { role: "supervisor", provider: parseTarget(provider).provider };
     if (!confineStale(engine.config, r, engine.config.root)?.stale) return;
-    const confined = confineWorktree(engine.config, r, engine.config.root);
-    if (confined) engineState(engine).events.append({ kind: "supervisor.confine", file: confined.file, problems: confined.problems, refreshed: true }, now);
+    const confined = confineWorktree(engine.config, r, engine.config.root, { keepAllow: true });
+    if (!confined) return;
+    engineState(engine).events.append({ kind: "supervisor.confine", file: confined.file, problems: confined.problems, refreshed: true }, now);
+    if (!confined.problems?.length) editSession(engine.dir, (cur) => (cur?.agent?.agentId === found.handle.agentId ? { ...cur, agent: { ...cur.agent, rulesRefreshedAt: new Date(now).toISOString() } } : undefined), now);
   } catch (e) {
     ignore("a refresh that fails costs only this tick's refresh: doctor names the stale file", e);
   }

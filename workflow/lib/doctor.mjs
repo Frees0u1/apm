@@ -32,7 +32,7 @@ import { rolePrompt } from "./engine/launcher.mjs";
 import { BYPASS_MODES, providerFor } from "./providers/index.mjs";
 import { COMPILED_PROVIDERS, checkCommands, compile, POLICY_ROLES, rolePolicy } from "./policy.mjs";
 import { quiesced } from "./engine/quiesce.mjs";
-import { confineStale } from "./engine/confine.mjs";
+import { confineStale, sharedFolders } from "./engine/confine.mjs";
 import { readSession } from "./supervisor-session.mjs";
 import { hotUpdateNote, preflight, providerCapabilitiesCheck } from "./preflight.mjs";
 import { ignore } from "../../shared/ignore.mjs";
@@ -915,22 +915,32 @@ export function providerConfineCheck(config, { runs = [], entries = [] } = {}) {
 // rewrites such a file on its next tick; a file it cannot read (invalid JSON) stays as it is and is named here.
 export function confineStaleCheck(config, { runs = [], supervisor = null, root } = {}) {
   const sessions = [
-    ...(supervisor?.provider && root ? [{ name: "supervisor", r: { role: "supervisor", provider: parseTarget(supervisor.provider).provider }, cwd: root }] : []),
-    ...runs.filter((r) => r.cwd).map((r) => ({ name: `run ${r.run} (${r.role}${r.ref?.issue ? ` #${r.ref.issue}` : ""})`, r, cwd: r.cwd })),
+    ...(supervisor?.provider && root ? [{ name: "supervisor", r: { role: "supervisor", provider: parseTarget(supervisor.provider).provider }, cwd: root, rulesRefreshedAt: supervisor.rulesRefreshedAt }] : []),
+    ...runs.filter((r) => r.cwd).map((r) => ({ name: `run ${r.run} (${r.role}${r.ref?.issue ? ` #${r.ref.issue}` : ""})`, r, cwd: r.cwd, rulesRefreshedAt: r.rulesRefreshedAt })),
   ];
+  const shared = sharedFolders(runs);
   const stale = [];
   const broken = [];
+  const unrefreshed = [];
+  const restart = [];
   for (const s of sessions) {
+    if (s.rulesRefreshedAt) restart.push(`${s.name}: its file was rewritten at ${s.rulesRefreshedAt}, but the session read its rules at start`);
     const c = confineStale(config, s.r, s.cwd);
     if (c?.problem) broken.push(`${s.name}: ${c.problem}`);
+    else if (c?.stale && shared.has(s.cwd)) unrefreshed.push(`${s.name}: shares its folder with another live run, so the engine does not rewrite it (${c.detail})`);
     else if (c?.stale) stale.push(`${s.name}: ${c.detail}`);
   }
-  const problems = [...stale, ...broken];
+  const problems = [...stale, ...unrefreshed, ...broken, ...restart];
+  const fixes = [];
+  if (stale.length) fixes.push("the next engine tick rewrites the file; if it stays, check that the engine runs (apm-flow doctor: engine)");
+  if (unrefreshed.length) fixes.push("the file is rewritten when one of the runs in that folder ends and the next turn confines it");
+  if (broken.length) fixes.push("repair the JSON of the file named (the engine never overwrites a file it cannot read), or delete it; the next engine tick writes it");
+  if (restart.length) fixes.push("restart the session named in Paseo (or end the run), so it starts with the new rules");
   return check(
     "confine.stale",
     !problems.length,
     problems.length ? problems.join("; ") : "every live session's settings file matches the current compile",
-    broken.length ? "repair the JSON of the file named (the engine never overwrites a file it cannot read), or delete it; the next engine tick writes it" : "the next engine tick rewrites the file; if it stays, check that the engine runs (apm-flow doctor: engine)",
+    fixes.join("; "),
     "warn",
   );
 }

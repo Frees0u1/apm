@@ -54,7 +54,7 @@ export function updateLocalSettings(file, update, label = file) {
 
 // Writes the compiled settings over the file `rel` already there (its other keys stay; its allow and deny lists are
 // replaced, so a worktree reused by another role never keeps the previous role's rules). Returns the file.
-function writeSettings(cwd, rel, settings, deny, replacedBy) {
+function writeSettings(cwd, rel, settings, deny, replacedBy, keepAllow) {
   let replaced = null;
   const file = updateLocalSettings(
     path.join(cwd, rel),
@@ -62,7 +62,8 @@ function writeSettings(cwd, rel, settings, deny, replacedBy) {
       replaced = replacedBy?.(cur.permissions?.allow, cur.permissions?.deny) ?? null;
       // The ask rules every role shares are added to the file's own; none of the file's is dropped.
       const ask = [...new Set([...(cur.permissions?.ask ?? []), ...(settings.permissions.ask ?? [])])];
-      return { ...cur, permissions: { ...cur.permissions, allow: settings.permissions.allow, deny, ...(ask.length ? { ask } : {}) } };
+      const allow = keepAllow && cur.permissions?.allow ? cur.permissions.allow : settings.permissions.allow;
+      return { ...cur, permissions: { ...cur.permissions, allow, deny, ...(ask.length ? { ask } : {}) } };
     },
     rel,
   );
@@ -96,6 +97,13 @@ function profileOwner(config, provider, cwd, own, linked) {
 // so only a new session takes them). A session whose binding records none (created before they were recorded) is not judged.
 export const launchChanged = (agent, confined) => Boolean(agent && "launch" in agent && confined && !confined.problems?.length && JSON.stringify(agent.launch ?? null) !== JSON.stringify(confined.launch ?? null));
 
+// The folders that more than one of `runs` works in: the file there holds one role's rules, so no refresh judges it.
+export function sharedFolders(runs) {
+  const count = new Map();
+  for (const r of runs) if (r.cwd) count.set(r.cwd, (count.get(r.cwd) ?? 0) + 1);
+  return new Set([...count].filter(([, n]) => n > 1).map(([cwd]) => cwd));
+}
+
 // Whether the settings file of run `r` in `cwd` differs from what `confineWorktree` would write now (a rule change since
 // the last write). Writes nothing. Returns null when the provider has no settings file or the worktree has no git, else
 // { stale, file, detail, problem }: `detail` names what differs; `problem` is set (and `stale` false) when the file or the
@@ -122,7 +130,9 @@ export function confineStale(config, r, cwd) {
     const have = cur.permissions ?? {};
     const diffs = [];
     const same = (a, b) => JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
-    if (!same(have.allow, out.settings.permissions.allow)) diffs.push("allow differs from the current compile");
+    // The primary checkout's allow list is not judged: a maintainer's own session adds entries there, and only the deny and
+    // ask rules every role shares matter for what the supervisor and the workers may not do.
+    if (isLinkedWorktree(cwd) && !same(have.allow, out.settings.permissions.allow)) diffs.push("allow differs from the current compile");
     for (const rule of (have.deny ?? []).filter((x) => !deny.includes(x))) diffs.push(`deny holds ${rule}; the current compile does not deny it${(out.settings.permissions.ask ?? []).includes(rule) ? " (it is under ask)" : ""}`);
     for (const rule of deny.filter((x) => !(have.deny ?? []).includes(x))) diffs.push(`deny lacks ${rule}`);
     for (const rule of (out.settings.permissions.ask ?? []).filter((x) => !(have.ask ?? []).includes(x))) diffs.push(`ask lacks ${rule}`);
@@ -138,7 +148,8 @@ export function confineStale(config, r, cwd) {
 // worktree that cannot be written costs only the first layer.
 // `backupDir`: a folder that is not the run's own (a worktree that was there before it): a settings or rules file of the
 // worktree's owner that the writes would replace or delete is copied there first, and named in `backedUp`.
-export function confineWorktree(config, r, cwd, { backupDir = null } = {}) {
+// `keepAllow`: the file's own allow list stays (the primary checkout, where a maintainer's own session adds entries).
+export function confineWorktree(config, r, cwd, { backupDir = null, keepAllow = false } = {}) {
   const base = parseTarget(r.provider ?? "").provider;
   const adapter = providerFor(base);
   const rel = adapter?.localProfile.worktreeFile;
@@ -164,7 +175,7 @@ export function confineWorktree(config, r, cwd, { backupDir = null } = {}) {
       backup(path.join(cwd, rel));
       const linked = isLinkedWorktree(cwd);
       const deny = linked ? out.settings.permissions.deny : sharedDeny(config, base, out.settings.permissions.deny, cwd);
-      ({ file, replaced } = writeSettings(cwd, rel, out.settings, deny, profileOwner(config, base, cwd, r.role, linked)));
+      ({ file, replaced } = writeSettings(cwd, rel, out.settings, deny, profileOwner(config, base, cwd, r.role, linked), keepAllow));
     }
     // A provider's own text files (Codex execpolicy rules) are written whole: they hold only this role's rules. The primary
     // checkout (the supervisor's directory) gets none: its project files may reach the repository's other checkouts, and a
