@@ -106,6 +106,33 @@ test("#1670 AC-1/AC-2: a run's ordinary answer that cannot be sent keeps deliver
   assert.equal(last.resolution, "maintainer:always");
 });
 
+test("#1670 review: a run answer whose send fails after another answer settled the request writes nothing to the run", async (t) => {
+  const ctx = setup(t);
+  const { dir, engine, startRun, tick } = ctx;
+  const r = startRun();
+  updateRun(dir, r.run, pendingSet(), T0);
+  const runUpdates = () => readEvents(dir, { kind: "run.update" }).length;
+  let settledAt = null;
+  let updatesAfterSettle = null;
+  // The board's answer settles the request while this answer's send is still in flight; then this send fails.
+  const racing = {
+    kind: "memory",
+    async respondToPermission() {
+      updateRun(dir, r.run, (cur) => ({ permissions: { ...cur.permissions, "req-once": "approve" }, asks: Object.fromEntries(Object.entries(cur.asks).filter(([id]) => id !== "req-once")) }), tick(1_000));
+      settledAt = readRun(dir, r.run).times.updated;
+      updatesAfterSettle = runUpdates();
+      tick(1_000);
+      throw new Error("Paseo socket closed");
+    },
+  };
+  await assert.rejects(answerPermission(engine, r.run, "req-once", "once", { by: "alice", backend: racing }), /Paseo socket closed/);
+  const after = readRun(dir, r.run);
+  assert.equal(after.permissions["req-once"], "approve");
+  assert.equal(after.asks["req-once"], undefined, "no deliveryError on a settled request");
+  assert.equal(after.times.updated, settledAt, "times.updated does not move");
+  assert.equal(runUpdates(), updatesAfterSettle, "no empty run.update event");
+});
+
 test("#1670 AC-1/AC-2: a bound implementer's ordinary answer that cannot be sent keeps deliveryError and settles on retry", async (t) => {
   const ctx = setup(t);
   const { engine, backend, bind } = ctx;

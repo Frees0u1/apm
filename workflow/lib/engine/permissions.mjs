@@ -711,7 +711,8 @@ function runAnswerTarget(engine, r, requestId) {
       due: () => mustQueue(engine, r, r.role),
       write: (resume) => updateRun(st, r.run, (cur) => queuedPatch(cur, requestId, resume), engine.now()),
     },
-    merge: (fn) => updateRun(st, r.run, (cur) => fn({ permissions: cur.permissions, asks: cur.asks, raw: cur }) ?? {}, engine.now()),
+    // A null patch reaches updateRun as is, so it writes nothing (an empty patch would still bump times.updated).
+    merge: (fn) => updateRun(st, r.run, (cur) => fn({ permissions: cur.permissions, asks: cur.asks, raw: cur }), engine.now()),
     settleExtra: (cur) => (cur.userWaitSuspended ? { userWaitSuspended: null } : {}),
   };
 }
