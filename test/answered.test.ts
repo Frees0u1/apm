@@ -191,6 +191,63 @@ test("+1 h twice with the first expiry never seen: the settled second one takes 
   assert.deepEqual(untilOf(a, list, T + 3), [["b", "2026-01-01T02:00:00.000Z"]]); // a lagging read still shows the newest expiry
 });
 
+// A timer stub that records what is pending, so a test can count live timers and fire the last one.
+function timers() {
+  const live = new Map<number, { f: () => void; ms: number }>();
+  let n = 0;
+  return {
+    live,
+    timer: (f: () => void, ms: number) => { const id = ++n; live.set(id, { f, ms }); return () => void live.delete(id); },
+    fire() { const [id, t] = [...live].at(-1)!; live.delete(id); t.f(); },
+  };
+}
+
+test("one expiry timer at a time: a new record replaces it, a settle moves it to the earliest deadline, the last drop cancels it", () => {
+  const tm = timers();
+  let clock = T;
+  const a = createAnswered(tm.timer, () => clock);
+  const one = a.answer("o/r", "d:d1", T);
+  a.answer("o/r", "d:d2", T);
+  assert.equal(tm.live.size, 1);
+  assert.equal([...tm.live.values()][0].ms, APPLIED_TTL_MS);
+  clock = T + 10;
+  a.settleInbox("o/r", inbox(["d2"]), clock); // d1 is gone from the inbox: it settles
+  assert.equal(tm.live.size, 1);
+  assert.equal([...tm.live.values()][0].ms, SETTLED_GRACE_MS); // d1 settled at T+10: deadline T+10+grace, from now T+10
+  clock = T + 10 + SETTLED_GRACE_MS;
+  tm.fire(); // d1 expired; d2 is still open, so the timer is set again for its deadline
+  assert.equal(tm.live.size, 1);
+  assert.equal([...tm.live.values()][0].ms, APPLIED_TTL_MS - 10 - SETTLED_GRACE_MS);
+  a.drop(one);
+  a.drop(2);
+  assert.equal(tm.live.size, 0);
+});
+
+test("an expiry callback that could not be cancelled does nothing once replaced", () => {
+  const calls: (() => void)[] = [];
+  const a = createAnswered((f) => void calls.push(f), () => T);
+  let heard = 0;
+  a.answer("o/r", "d:d1", T);
+  a.subscribe(() => heard++);
+  a.answer("o/r", "d:d2", T);
+  const before = heard;
+  calls[0](); // the first timer was replaced
+  assert.equal(heard, before);
+});
+
+test("settleInbox drops the failures of cards that left this repository's inbox, and nothing else", () => {
+  const a = createAnswered((f) => void f);
+  a.fail("o/r", "d:gone", "refused");
+  a.fail("o/r", "d:here", "refused");
+  a.fail("o/other", "d:gone", "refused");
+  a.settleInbox("o/r", { ...inbox(["here"]), error: "boom" }, T); // a failed read prunes nothing
+  assert.equal(a.failure("o/r", "d:gone"), "refused");
+  a.settleInbox("o/r", inbox(["here"]), T);
+  assert.equal(a.failure("o/r", "d:gone"), undefined);
+  assert.equal(a.failure("o/r", "d:here"), "refused");
+  assert.equal(a.failure("o/other", "d:gone"), "refused");
+});
+
 test("kept values outlive a component: a write lands in the store and a later read finds it", () => {
   assert.equal(keptRead("test:note", ""), "");
   keptWrite("test:note", "", "my note");
