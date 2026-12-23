@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, laneTops, markBlock, markTop, mergeRuns, pileTop, PILE_BACK, wrapsOnShip, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type OwnMarks, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
+import { CHIP, chipBox, chipDy, STAMP_CHIP_DY, logRows, handBackTone, stampStyle, hasIdleHead, IDLE_HEAD, idleLabel, idleText, liveLanes, approvalMark, holdsForYou, laneBoxes, FACTORY, lineRefresher, agentsFullOn, agentsFullPlace, escapeLeavesFull, DEFAULT_SPEED, nextSpeed, readSpeed, refreshGate, reworkLoop, SHIP_BELT_GAP, SHIP_BELT_LIMIT, SHIP_BELT_PAD, SHIP_OVERFLOW_W, shipAnimates, shipBackwardAfter, shipBeltWidth, shipBeltWindow, shipCrateSettleTargets, shipCrateSize, shipLabel, shipSlotX, SPEEDS, stepMs, STATIONS, writeSpeed, arrivals, bandTop, crateTop, laneTops, markBlock, markTop, mergeRuns, pileTop, PILE_BACK, wrapsOnShip, drawnCrew, eventAt, frameScheduler, handBacks, laneOrder, lanes, lineGeometry, nearestEvent, nextEventAt, parseIssueInput, pendingEnterKey, PRESET_RANGES, queueCounts, rangeQuery, replayEvents, shouldEnterReplay, skipAt, stampAt, taskLifeDraft, trackStops, trackTicks, validRangeKey, visitsNow, type Crate, type LaneBox, type LaneDraw, type LineData, type OwnMarks, type ShipItem, type Stamp, type Station } from "../client/agents-line.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { shipBrief } from "../client/task-brief.ts";
 import { dropLeaving, mergePresence } from "../client/motion-tokens.ts";
@@ -568,8 +568,12 @@ test("the marks and labels of one lane never overlap and stay inside the lane, p
   }
   const overlap = (a: LaneBox, b: LaneBox) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   // A chip and the hourglass sit on the crate's edge by design.
-  const edge = new Set(["chip-more", "chip-visits", "hourglass"]);
-  const touch = new Set([...edge, "crate"]);
+  const edge = new Set(["chip-more", "chip-visits", "hourglass", "stamp-visits"]);
+  const touch = new Set([...edge, "crate", "stamp"]);
+  // Every chip comes from the one anchor rule against its crate or its stamp ring.
+  const anchorOf = (b: LaneBox, boxes: LaneBox[]) => b.item === "stamp-visits"
+    ? boxes.filter((o) => o.item === "stamp" && o.y === b.y - STAMP_CHIP_DY)
+    : boxes.filter((o) => o.item === "crate");
   for (const compact of [true, false]) {
     for (const idle of [false, true]) {
       // 380 and 460 give the narrowest phone lane (80 px).
@@ -583,9 +587,16 @@ test("the marks and labels of one lane never overlap and stay inside the lane, p
           for (const b of boxes) {
             assert.ok(b.x >= 0 && b.x + b.w <= g.laneW, `${what}: ${b.item} inside the lane width`);
             assert.ok(b.y >= g.headH && b.y + b.h <= seam, `${what}: ${b.item} inside the tracks`);
+            if (edge.has(b.item)) {
+              assert.deepEqual([b.w, b.h], [CHIP, CHIP], `${what}: ${b.item} is one chip size`);
+              const dy = chipDy(g);
+              const rule = { "chip-more": ["right", dy.more], "chip-visits": ["right", dy.visits], hourglass: ["left", dy.hourglass], "stamp-visits": ["right", STAMP_CHIP_DY] } as const;
+              const [side, off] = rule[b.item as keyof typeof rule];
+              assert.ok(anchorOf(b, boxes).some((a) => { const want = chipBox(a, side, off); return want.x === b.x && want.y === b.y; }), `${what}: ${b.item} follows the shared anchor rule`);
+            }
           }
           boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => {
-            if ((edge.has(a.item) && b.item === "crate") || (edge.has(b.item) && a.item === "crate")) return;
+            if ((edge.has(a.item) && (b.item === "crate" || b.item === "stamp")) || (edge.has(b.item) && (a.item === "crate" || a.item === "stamp"))) return;
             assert.ok(!overlap(a, b), `${what}: ${a.item} meets ${b.item}`);
             // Stamps, marks and labels keep 1 px between them and from the robots (a chip, the hourglass and the crate touch by design).
             if (!touch.has(a.item) && !touch.has(b.item)) assert.ok(!overlap({ ...a, x: a.x - 1, y: a.y - 1, w: a.w + 2, h: a.h + 2 }, b), `${what}: ${a.item} is less than 1 px from ${b.item}`);
