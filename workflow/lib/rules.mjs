@@ -5,6 +5,7 @@
 // Pure: the broker builds a "unit" for each simple command or tool call and the predicates here only read it.
 
 import { parseCommand, simples } from "./parse-cmd.mjs";
+import { sedScripts } from "./broker-sed.mjs";
 
 const DEFAULT_BRANCHES = ["main", "master"];
 // ~/.paseo is Paseo's own state, except its worktrees (~/.paseo/worktrees/<id>/<name>), where runs work; a
@@ -12,7 +13,7 @@ const DEFAULT_BRANCHES = ["main", "master"];
 // Home secret directories (~/.ssh, ~/.gnupg, ~/.aws, ~/.netrc, ~/.config/gh) are matched as path components: nothing
 // word-like or dotted before the dot, a separator or the end after it, so `.sshd` and `x.aws` stay ordinary text. They
 // are tested on the command without its search patterns and messages (withoutPatterns), so `grep -rn "\.ssh" src` is
-// a search for the text, not a read of the directory.
+// a search for the text, not a read of the directory. CREDENTIALS (below) is tested on the same text.
 const HOME_SECRETS = /(?<![\w.-])\.(?:ssh|gnupg|aws|netrc)(?=$|[\s/"'])|(?<![\w.-])\.config\/gh(?=$|[\s/"'])/;
 const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json|\.codex\/rules\b/;
 // Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including supervisor).
@@ -90,11 +91,18 @@ const tidy = (t) => t.replace(/\/(?:\.?\/)+/g, "/");
 
 // The command's words without the ones that are text, not paths: the pattern of grep, rg, sed, jq and awk (the first
 // word that is not an option, or the value of -e; none when -f names a file to read) and the message of a git or gh
-// command (-m, --message, --body, --title). Any other command, wrapper or shell string is kept whole.
+// command (-m, --message, --body, --title). The script of a sed line is found by sedScripts (it knows the BSD `-i ''`
+// suffix and several `-e`); a script that can write, read or run a file, or that it cannot parse, stays scanned. Any
+// other command, wrapper or shell string is kept whole.
 function withoutPatterns(words) {
   const cmd = words[0];
   const skip = new Set();
-  const search = /^(?:grep|egrep|fgrep|rg|sed|jq|awk|gawk|mawk)$/.test(cmd) ? 1 : cmd === "git" && words[1] === "grep" ? 2 : 0;
+  if (cmd === "sed") {
+    const { idx, bad } = sedScripts(words, () => true);
+    if (!bad) idx.forEach((i) => skip.add(i));
+    return words.filter((_, i) => !skip.has(i));
+  }
+  const search = /^(?:grep|egrep|fgrep|rg|jq|awk|gawk|mawk)$/.test(cmd) ? 1 : cmd === "git" && words[1] === "grep" ? 2 : 0;
   if (search && !words.some((w) => /^-[A-Za-z]*f|^--file/.test(w))) {
     const e = words.findIndex((w, i) => i >= search && (w === "-e" || w === "--regexp" || w === "--expression"));
     const first = words.findIndex((w, i) => i >= search && !w.startsWith("-"));
@@ -107,6 +115,16 @@ function withoutPatterns(words) {
     });
   }
   return words.filter((_, i) => !skip.has(i));
+}
+
+// A whole line as the credential scan reads it: for each simple command its words without the text ones
+// (withoutPatterns), its env values and its redirect targets. The heredoc bodies are not in it (the parser cuts them out;
+// the caller keeps the raw line when a program reads one). Null, so the raw line is scanned, when the line does not
+// parse or holds a substitution or a brace word, which the words do not show.
+export function scanText(line) {
+  const parts = simples(parseCommand(line));
+  if (!parts.length || parts.some((p) => p.hasSubstitution || p.hasBrace)) return null;
+  return parts.flatMap((p) => [...p.env.map((e) => `${e.name}=${e.value}`), withoutPatterns(p.words).join(" "), ...p.redirects.map((r) => r.target ?? "")]).join(" ");
 }
 
 // Prefixes that run the words after them: `env`, `command`, `nohup`, `time`, `exec`, `nice`, `stdbuf`, `timeout`,
@@ -370,8 +388,11 @@ const WORD_INVARIANTS = [
 //   unit: { kind, words?, cmd?, path?, paths?, server?, tool? }
 export function invariant(unit, role, ctx = {}) {
   const text = tidy([unit.cmd, unit.path, ...(unit.paths || [])].filter(Boolean).join(" "));
-  const pathText = unit.kind === "command" && unit.words?.length && !unit.unparsed ? tidy([withoutPatterns(unit.words).join(" "), unit.path, ...(unit.paths || [])].filter(Boolean).join(" ")) : text;
-  if (CREDENTIALS.test(text) || HOME_SECRETS.test(pathText) || text.split(/\s+/).some((w) => globsGuarded(w, DOT_GLOBS.test(text)))) return "credentials";
+  // `credCmd`: the line with its cat/tee heredoc bodies cut out (broker.mjs wholeLine), the text that is scanned for paths.
+  let pathText = text;
+  if (unit.kind === "command" && unit.words?.length && !unit.unparsed) pathText = tidy([withoutPatterns(unit.words).join(" "), unit.path, ...(unit.paths || [])].filter(Boolean).join(" "));
+  else if (unit.credCmd != null) pathText = tidy(unit.credCmd);
+  if (CREDENTIALS.test(pathText) || HOME_SECRETS.test(pathText) || text.split(/\s+/).some((w) => globsGuarded(w, DOT_GLOBS.test(text)))) return "credentials";
   if (unit.kind === "command") {
     // A line the parser could not read (not one that merely has `$(...)` or a redirect: its words are real), or one led by a wrapper or a shell (`env -u X git push`, `bash -lc '...'`, a
     // subshell), is scanned as text: better a deny than a push or a merge slipping through unread.
