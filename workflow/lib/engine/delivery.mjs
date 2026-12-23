@@ -38,7 +38,7 @@ import { runtimeGates } from "./admit.mjs";
 import { clearStall, readStalls, recordStall } from "./stalls.mjs";
 
 import { withEvidence } from "./evidence.mjs";
-import { stopAgent } from "./stop.mjs";
+import { cancelByEngine, stopAgent, stopForCancel } from "./stop.mjs";
 import { skillDirs } from "../skill-check.mjs";
 
 export const OUTBOX = path.join(".apm", "outbox");
@@ -464,12 +464,7 @@ export function cancelStaleVerifierLaunch(engine, record, targetPr, now, { rateL
   const live = livePrHead(engine.gh, record.ref.pr);
   if (!live.ok || live.head === targetPr.headRefOid) return null;
   const reason = `snapshot head ${String(targetPr.headRefOid).slice(0, 12)} lags live head ${String(live.head).slice(0, 12)}`;
-  const cancelled = transition(engineState(engine), record.run, "cancelled", {
-    note: `stopped by the engine: ${reason}`,
-    routed: { at: new Date(now).toISOString(), next: "none", by: "engine" },
-  }, now);
-  engineState(engine).events.append({ kind: "run.cancel", run: record.run, by: "engine", reason }, now);
-  return cancelled;
+  return cancelByEngine(engine, record, { reason, now });
 }
 
 export function recordPublishReconciliation(engine, r, res, now) {
@@ -505,6 +500,24 @@ export async function checkVerifierStartHead(engine, job, pr, snap, { rateLimite
   return { snap: nextSnap, pr: nextPr, defer: null };
 }
 
+// A waiting verifier against the PR's live head (one gh read): a run whose target is not the live head is cancelled; a
+// snapshot that lags the live head makes the run wait for a refresh. Null: the live head is unknown or agrees.
+function staleLiveHead(engine, run, pr, now) {
+  const live = livePrHead(engine.gh, run.ref.pr);
+  if (!live.ok) return null;
+  if (!run.targetHead || live.head !== run.targetHead) {
+    const reason = !run.targetHead
+      ? `its target PR head could not be verified while it waited to start (live head ${String(live.head).slice(0, 12)})`
+      : `the live PR head moved to ${String(live.head).slice(0, 12)} while it waited to start`;
+    cancelByEngine(engine, run, { reason, now });
+    return { why: reason, stale: true, refresh: true, liveHead: live.head };
+  }
+  if (!pr?.headRefOid || live.head === pr.headRefOid) return null;
+  const reason = `snapshot head ${String(pr.headRefOid).slice(0, 12)} lags live head ${String(live.head).slice(0, 12)}`;
+  if (run.note !== `waiting: ${reason}`) updateRun(engineState(engine), run.run, { note: `waiting: ${reason}` }, now);
+  return { why: reason, staleSnapshot: true, refresh: true, liveHead: live.head };
+}
+
 // Whether a verifier or reviewer run waiting to be created (reconcile's re-create, resume) is held: the hold's reason is
 // then its note (`waiting: <why>`). Without a snapshot it waits too (the hold reads the PR from it). A red head is the
 // verifier's own business (stopRedVerifiers), not a wait. A verifier whose hold lifted on a PR head other than the one it
@@ -518,30 +531,20 @@ export function heldRun(engine, snap, run, now, { rateLimited = false } = {}) {
   }
   const pr = snap?.prs?.find((p) => p.number === run.ref?.pr);
   if (run.role === "verifier" && run.ref?.pr && !rateLimited && engine.gh) {
-    const live = livePrHead(engine.gh, run.ref.pr);
-    if (live.ok) {
-      if (!run.targetHead || live.head !== run.targetHead) {
-        const reason = !run.targetHead
-          ? `its target PR head could not be verified while it waited to start (live head ${String(live.head).slice(0, 12)})`
-          : `the live PR head moved to ${String(live.head).slice(0, 12)} while it waited to start`;
-        transition(engineState(engine), run.run, "cancelled", { note: `stopped by the engine: ${reason}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
-        engineState(engine).events.append({ kind: "run.cancel", run: run.run, by: "engine", reason }, now);
-        return { why: reason, stale: true, refresh: true, liveHead: live.head };
-      }
-      if (pr?.headRefOid && live.head !== pr.headRefOid) {
-        const reason = `snapshot head ${String(pr.headRefOid).slice(0, 12)} lags live head ${String(live.head).slice(0, 12)}`;
-        if (run.note !== `waiting: ${reason}`) updateRun(engineState(engine), run.run, { note: `waiting: ${reason}` }, now);
-        return { why: reason, staleSnapshot: true, refresh: true, liveHead: live.head };
-      }
-    }
+    const stale = staleLiveHead(engine, run, pr, now);
+    if (stale) return stale;
   }
+  return cancelMovedHead(engine, run, pr, now);
+}
+
+// A run whose target is not the PR's head in the snapshot is cancelled (a reviewer is retargeted to the new head).
+function cancelMovedHead(engine, run, pr, now) {
   const targetHead = run.role === "reviewer" ? reviewerHeadOf(run) : (run.targetHead ?? null);
   if (!pr?.headRefOid || (targetHead && pr.headRefOid === targetHead)) return null;
   const reason = !targetHead
     ? `its target PR head could not be verified while it waited to start (current head ${String(pr.headRefOid).slice(0, 12)})`
     : `the PR head moved to ${String(pr.headRefOid).slice(0, 12)} while it waited to start`;
-  transition(engineState(engine), run.run, "cancelled", { note: `stopped by the engine: ${reason}`, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
-  engineState(engine).events.append({ kind: "run.cancel", run: run.run, by: "engine", reason }, now);
+  cancelByEngine(engine, run, { reason, now });
   if (run.role === "reviewer") retargetReviewer(engine.state, pr.number, run, pr.headRefOid);
   return { why: reason, stale: true };
 }
@@ -558,15 +561,8 @@ export async function stopRedVerifiers(engine, snap, runs) {
     const reason = `CI is red on head ${String(pr.headRefOid).slice(0, 12)}`;
     let note = `stopped by the engine: ${reason}`;
     const backend = engine.backends?.[r.backend?.kind];
-    if (backend && hasHandle(r.backend)) {
-      try {
-        await stopAgent(backend, r.backend, r);
-      } catch (e) {
-        note += ` (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`;
-      }
-    }
-    transition(engineState(engine), r.run, "cancelled", { note, routed: { at: new Date(now).toISOString(), next: "none", by: "engine" } }, now);
-    engineState(engine).events.append({ kind: "run.cancel", run: r.run, by: "engine", reason }, now);
+    if (backend && hasHandle(r.backend)) ({ note } = await stopForCancel(backend, r.backend, r, note));
+    cancelByEngine(engine, r, { reason, note, now });
     out.push({ run: r.run, pr: r.ref.pr, reason });
   }
   return out;
