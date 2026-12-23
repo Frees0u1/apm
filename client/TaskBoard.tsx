@@ -44,8 +44,8 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
   useEffect(() => {
     if (previewAt === null) return;
     const left = previewAt + PREVIEW_MAX_AGE_MS - Date.now();
-    if (left <= 0) return;
-    const t = setTimeout(() => setNow(Date.now()), left + 1000);
+    // An already old preview (read again after a long wait) must not be judged by a clock from before: take the time now.
+    const t = setTimeout(() => setNow(Date.now()), left <= 0 ? 0 : left + 1000);
     return () => clearTimeout(t);
   }, [previewAt]);
   const view = issuesView({ data: list.data, failed: !!list.error, loading: list.isLoading, repo, preview: preview.data, now });
@@ -60,10 +60,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
     () => (previewData ? { ...previewData, errors: listData?.errors ?? [], supervisors: NO_SUPERVISORS, repos: listData?.repos } : view.kind === "loading" ? undefined : listData),
     [previewData, listData, view.kind],
   );
-  const q = useMemo(
-    () => ({ ...list, isLoading: view.kind === "loading", data, refetch: () => { void refetchPreview(); return retryList(); } }),
-    [list, view.kind, data, retryList, refetchPreview],
-  );
+  const q = { ...list, isLoading: view.kind === "loading", data, refetch: () => { void refetchPreview(); return retryList(); } };
   // Columns and the blocked label come from the repositories' own workflow files, through the server.
   // Until they load, the default states give the board its column headers and loading blocks.
   const states = useMemo(() => q.data?.states ?? DEFAULT_STATES, [q.data]);
