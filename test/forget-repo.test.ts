@@ -137,3 +137,26 @@ test("gh: a changed ghUser drops the old token promise and asks gh for the new a
   assert.deepEqual(asked, ["alice", "bob"]);
   assert.deepEqual(tokenKeys(), [`${path}\0bob`], "the old account's key is gone");
 });
+
+test("intake: forgetRepo publishes the shortened list to an open Requests subscriber", () => {
+  const { ctx } = intakeRig();
+  ctx.rows.set("r1", { id: "r1", repo: "acme/one", number: null, status: "drafting", startedAt: "" } as never);
+  const seen: number[] = [];
+  ctx.subscribers.add((rows) => void seen.push(rows.length));
+  ctx.forgetRepo("acme/two");
+  assert.deepEqual(seen, [], "nothing of the repository was listed: no push");
+  ctx.forgetRepo("acme/one");
+  assert.deepEqual(seen, [0]);
+});
+
+test("intake: a reconcile drops rows and cleared marks of a repository that left the settings while it ran", async () => {
+  const { ctx, rec } = intakeRig();
+  ctx.rows.set("r1", { id: "r1", repo: "acme/gone", number: 7, status: "filed", startedAt: "" } as never);
+  ctx.cleared.set("c1", { repo: "acme/gone", attempt: 1 });
+  ctx.setSynced("acme/gone", 7, { title: "t", issueType: null, githubState: "open", state: null });
+  await rec.reconcile({ agents: { list: async () => ({ entries: [], pageInfo: { hasMore: false, nextCursor: null } }) } } as unknown as Api);
+  assert.equal(ctx.rows.size, 0);
+  assert.equal(ctx.cleared.size, 0);
+  assert.equal(ctx.synced.size, 0);
+  assert.equal(ctx.syncVer.size, 0);
+});

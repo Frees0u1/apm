@@ -164,9 +164,12 @@ export function createIntakeContext(deps: IntakeDeps) {
   // A repository left the settings: its rows, synced issues, versions and cleared marks go, whatever the case of its name.
   const forgetRepo = (repo: string) => {
     const want = repo.toLowerCase();
-    for (const [id, r] of [...rows]) if (r.repo.toLowerCase() === want) rows.delete(id);
+    let dropped = false;
+    for (const [id, r] of [...rows]) if (r.repo.toLowerCase() === want) { rows.delete(id); dropped = true; }
     for (const map of [synced, syncVer]) for (const k of [...map.keys()]) if (k.startsWith(`${want}#`)) map.delete(k);
     for (const [id, c] of [...cleared]) if (c.repo.toLowerCase() === want) cleared.delete(id);
+    // An open Requests list stops showing the repository's requests.
+    if (dropped) publish();
   };
 
   return { deps, github, inflight, rows, synced, syncVer, cleared, subscribers, log, iso, issueKey, setSynced, hold, list, publish, setRow, save, tell, card, note, rowOf, forgetRepo };

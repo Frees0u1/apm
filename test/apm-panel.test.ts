@@ -2018,3 +2018,28 @@ test("apm server: a read still running when its repository is forgotten does not
   await settle();
   ctl.abort();
 });
+
+test("apm server: a read still running when its repository is forgotten leaves no last output, so the next read parses again (#1665)", async () => {
+  const h = held();
+  const apm = createApm(h.deps);
+  const release = h.hold();
+  const running = apm.read("acme/widgets", "status", true);
+  await settle();
+  apm.forgetRepo("acme/widgets");
+  release();
+  const stale = await running;
+  await settle();
+  const next = await apm.read("acme/widgets", "status", true);
+  assert.notEqual(stale.panel, null);
+  assert.notStrictEqual(next.panel, stale.panel, "the old read was not kept as the last output: the new read parsed again");
+});
+
+test("apm server: forgetRepo also drops the line reader's entry of the repository (#1665)", async () => {
+  const line = createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async () => ({}) });
+  const f = fakes({ line });
+  const apm = createApm(f.deps);
+  await f.deps.line.lineBrief("acme/widgets", 1);
+  assert.equal(f.deps.line.servedIdentity("acme/widgets"), null);
+  apm.forgetRepo("acme/widgets");
+  assert.equal(f.deps.line.servedIdentity("acme/widgets"), undefined);
+});

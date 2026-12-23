@@ -107,7 +107,10 @@ export function createIntakeReconcile(ctx: IntakeContext, agent: IntakeAgent, fi
         }
       }
     }
-    for (const id of [...rows.keys()]) if (!seen.has(id) && !inflight.has(id)) rows.delete(id);
+    // A repository removed while this pass listed agents, or while a held worker ran, leaves nothing behind.
+    const listed = new Set((await deps.settings()).repos.map((r) => r.toLowerCase()));
+    for (const [id, r] of [...rows]) if (!listed.has(r.repo.toLowerCase()) || (!seen.has(id) && !inflight.has(id))) rows.delete(id);
+    for (const [id, c] of [...cleared]) if (!listed.has(c.repo.toLowerCase())) cleared.delete(id);
     const liveKeys = new Set([...rows.values()].filter((r) => r.number != null).map((r) => issueKey(r.repo, r.number!)));
     for (const key of [...synced.keys()]) {
       if (!liveKeys.has(key)) {

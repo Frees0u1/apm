@@ -255,7 +255,10 @@ export default function contribute(server: PluginServerContext) {
   });
   onEngineTick = hooks.onTick;
   // A repository removed from the settings leaves no key in any per-repo map. The last list is kept here; one change at a time.
-  let knownRepos: Promise<string[]> = readSettings().then((s) => s.repos);
+  let knownRepos: Promise<string[]> = readSettings().then((s) => s.repos, (e: Error) => {
+    console.warn(`forget removed repos: ${e.message}`);
+    return [];
+  });
   const forgetters = [apm.forgetRepo, forgetAgents, forgetWorkflow, forgetFormats, intake.forgetRepo, hooks.forgetRepo];
   const stopForget = settingsStore.subscribe(() => {
     knownRepos = knownRepos.then(async (prev) => {

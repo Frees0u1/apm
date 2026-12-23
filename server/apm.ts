@@ -292,7 +292,8 @@ export function createApm(deps: ApmDeps) {
       if (prior?.out === out) return { ...prior.read, checkout };
       const parsed = PART_SCHEMAS[part].parse(json);
       const result: Read = part === "sidebar" ? { checkout, panel: null, side: parsed as LiveSidebar, error: null } : { checkout, panel: parsed as PartPanel, error: null };
-      lastOut.set(key, { out, read: result });
+      // Only while a read of this key is current: a repository forgotten (or written to) while this read ran must not come back.
+      if (reads.has(key)) lastOut.set(key, { out, read: result });
       return result;
     } catch (e) {
       return { checkout, panel: null, side: null, error: firstLine(e) };
@@ -319,6 +320,7 @@ export function createApm(deps: ApmDeps) {
     const mine = (key: string) => textFirstLine(key).toLowerCase() === want;
     for (const map of [reads, lastGood, lastOut]) for (const k of [...map.keys()]) if (mine(k)) map.delete(k);
     for (const map of [writes, listeners, lineListeners]) for (const k of [...map.keys()]) if (k.toLowerCase() === want) map.delete(k);
+    deps.line.forgetRepo(repo);
   };
 
   // A subscription: pushes the part now, every PUSH_MS (FALLBACK_MS when the engine host serves the repository), and right after a write to the repository, until aborted.
