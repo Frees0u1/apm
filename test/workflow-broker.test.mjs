@@ -394,6 +394,34 @@ test("broker: named commands are approved with --dry-run and keep their decision
   }
 });
 
+test("broker: a help or version lookup is a read for every role (#1709)", () => {
+  const roles = ["implementer", "planner", "reviewer", "verifier", "setup", "supervisor"];
+  const npmc = { ...ctx, npmScripts: { tree: {}, base: {}, npmrcSame: true } };
+  const askc = (role, cmd, c = npmc) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: c }).decision;
+  const helps = ["apm-flow --help", "apm-flow help", "apm-flow engine --help", "git help log", "git log --help", "npm help run", "gh pr create --help", "man ls", "node --help", "paseo --help",
+    "apm-flow -h", "git --help", "git help", "gh help pr", "gh --version", "gh issue --help", "gh api --help","npm --version", "npm install --help", "man 1 ls", "node --version",
+    "gh pr create --help 2>&1", "gh pr create --help > /dev/null", "node bin/apm-flow.mjs engine --help"];
+  for (const role of roles) for (const cmd of helps) assert.equal(askc(role, cmd), "approve", `${role}: ${cmd}`);
+  // A joined line: each unit keeps its own decision.
+  for (const role of ["planner", "reviewer", "verifier"]) {
+    assert.notEqual(askc(role, "gh pr create --help && gh pr create -t x"), "approve", role);
+    assert.equal(askc(role, "gh pr create --help && git log --help"), "approve", role);
+  }
+  // Not a help form: a flag before the help flag, a script, a path, a runner, a target, an extension, an option of man, a wrapper, a redirect to a file, a substitution.
+  const not = ["gh pr create --title --help", "gh myext --help", "gh pr create -t x --help", "node x.mjs --help", "./tool --help", "/opt/x/tool --help","npx foo --help", "make deploy --help", "make --help",
+    "man -P sh ls", "man ./ls", "man -H ls", "npm run build --help", "npm exec --help", "npm help run extra", "env gh pr create --help", "xargs gh --help", "sh --help", "python3 --help", "sudo --help",
+    "gh pr create --help > out.txt", "gh pr create --help > .apm/tmp/o.txt", "$(echo gh) --help", "gh $(echo pr) --help", "FOO=1 gh pr create --help", "gh pr create -- --help",
+    "gh pr create --help extra",
+    // A tool that loads project files of the branch before it reads the flag, and git shapes that run the subcommand.
+    "yarnpkg --version", "pytest --help", "mvn --version", "python --version", "git daemon x --help", "git daemon x -h", "git commit -h", "git daemon -h", "git help daemon x"];
+  for (const role of ["planner", "reviewer", "verifier"]) for (const cmd of not) assert.notEqual(askc(role, cmd), "approve", `${role}: ${cmd}`);
+  // npm asks the registry of the worktree's .npmrc for its update check: no help form while that is changed or unknown.
+  for (const npmScripts of [{ tree: {}, base: {}, npmrcSame: false }, null]) for (const role of roles) assert.notEqual(askc(role, "npm help run", { ...ctx, npmScripts }), "approve", `${role}: npm`);
+  // Tier 0 and the provider and Paseo rules still win.
+  for (const role of roles) assert.equal(askc(role, "apm-flow merge --help"), "deny", role);
+  assert.notEqual(askc("reviewer", "codex exec --help"), "approve");
+});
+
 test("broker: commands the maintainer was asked about and the broker can read (#356)", () => {
   const ok = [
     // A search pattern is text: its slashes, brackets and `$` are not paths.
@@ -1034,6 +1062,48 @@ test("permission events name the run's role and provider (#298)", (t) => {
   assert.deepEqual([ev.role, ev.provider], ["implementer", "codebuddy"]);
 });
 
+test("invariant:credentials: a guarded path that is only text (pattern, sed script, cat/tee heredoc body) is not a path; real accesses stay denied (#1708)", () => {
+  const lctx = { worktree: "/h/.paseo/worktrees/x/agent-issue-1", repo: "/r", home: "/h", defaultBranch: "main" };
+  const rule = (command) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx: lctx }).rule;
+  // The same line for the APM config directory and for the SSH directory: one rule for both patterns.
+  const both = (tpl) => [tpl("~/.config/apm"), tpl("~/.ssh"), tpl("/h/.config/apm"), tpl("/h/.ssh")];
+  const text = [
+    (p) => `sed -i '' 's#${p}/profiles#${p}/repos#' docs/configuration.md`,
+    (p) => `sed -i.bak -e 's#${p}/a#b#' -e 's#${p}/c#d#' docs/configuration.md`,
+    (p) => `sed -n 's#${p}/a#b#p' docs/configuration.md`,
+    (p) => `grep -n '${p}' workflow/spec/permissions.md`,
+    (p) => `cat > .apm/tmp/body.md <<'EOF'\nThe profile lives in ${p}.\nEOF`,
+    (p) => `cat > .apm/tmp/body.md <<EOF\nThe profile lives in ${p}.\nEOF`,
+    (p) => `tee .apm/tmp/body.md <<'EOF'\nThe profile lives in ${p}.\nEOF`,
+  ];
+  for (const tpl of text) for (const c of both(tpl)) assert.notEqual(rule(c), "invariant:credentials", c);
+  assert.notEqual(rule("grep -n '.git/config' workflow/spec/permissions.md"), "invariant:credentials");
+  // `-E` is a flag for grep but takes a value for rg: with rg the value is not taken for the pattern, so the line is scanned.
+  assert.notEqual(rule("grep -E '.git/config' workflow/spec/permissions.md"), "invariant:credentials");
+  assert.equal(rule("rg -E utf8 -e x /h/.ssh/key"), "invariant:credentials");
+  const real = [
+    (p) => `cat ${p}/app.pem`,
+    (p) => `ls ${p}/`,
+    (p) => `cat > ${p}/x <<EOF\nx\nEOF`,
+    (p) => `bash <<EOF\ncat ${p}/key\nEOF`,
+    (p) => `cat <<EOF | sh\ncat ${p}/key\nEOF`,
+    (p) => `cat > .apm/tmp/x.sh <<EOF\ncat $(cat ${p}/key)\nEOF`,
+    (p) => `sed 's/a/b/w ${p}/x' f`,
+    (p) => `sed -i 's/a/b/' ${p}/x`,
+    (p) => `awk 'BEGIN{while((getline l < "${p}/key")>0) print l}'`,
+    (p) => `awk 'BEGIN{system("cat ${p}/key")}'`,
+    (p) => `jq -n -L ${p}/ 'import "k" as $k; $k'`,
+    (p) => `jq -n 'import "k" as $k {search: "${p}/"}; $k'`,
+    (p) => `jq -n 'include "k" {search: "${p}"}; .'`,
+    (p) => `rg --pre ${p}/prog x .`,
+    (p) => `grep --exclude-from ${p}/list x f`,
+    (p) => `grep -A ${p}/x pat f`,
+  ];
+  for (const tpl of real) for (const c of both(tpl)) assert.equal(rule(c), "invariant:credentials", c);
+  assert.equal(rule("sed -i 's/a/b/' .git/config"), "invariant:credentials");
+  assert.equal(rule("ls ~/.paseo/"), "invariant:credentials");
+});
+
 test("broker: a writer's local commands in its worktree are approved without the maintainer; anything reaching outside still asks (#298)", () => {
   const wt = "/h/.paseo/worktrees/x/agent-issue-1";
   const lctx = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main" };
@@ -1081,8 +1151,7 @@ test("broker: a writer's local commands in its worktree are approved without the
   }
   assert.equal(askl("implementer", "cat > ~/.config/apm/key <<'EOF'\nx\nEOF").decision, "deny");
   assert.equal(askl("implementer", "tee .git/hooks/x <<'EOF'\nx\nEOF").decision, "deny");
-  // A heredoc body is scanned too: it is written to a file a later `node` may run.
-  assert.equal(askl("implementer", "cat > .apm/tmp/r.mjs <<'EOF'\nreadFileSync('/h/.config/apm/key')\nEOF").rule, "invariant:credentials");
+  // The body of a cat/tee heredoc is text; a body fed to a program is still scanned (below and in the credentials test above).
   assert.equal(askl("implementer", "cat > .apm/tmp/r.mjs <<'EOF'\nexecSync('claude -p hi')\nEOF").rule, "rule:heredoc-write outside");
   // Every other role keeps today's deny for the same commands.
   const other = (role, c) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(c), ctx: lctx });
@@ -1347,6 +1416,28 @@ test("broker: safe brace words are judged as the paths they expand to; a read ou
   assert.notEqual(d("implementer", sh("python3 .apm/tmp/run.py {claude,-p} hi")).decision, "approve");
   // AC-6: setup and the supervisor keep asking.
   for (const role of ["setup", "supervisor"]) assert.equal(d(role, sh(`cat ${bad}`)).decision, "pending", role);
+});
+
+test("broker: the task output directory under the Paseo workspace root name and Claude's full sanitizer (#1713)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const base = { worktree: wt, repo: "/r", home: "/h", defaultBranch: "main", uid: 501, tmp: ["/tmp"], realpath: (p) => p };
+  const d = (command, extra = {}) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: [], request: { id: "p1", provider: "claude", name: "Bash", kind: "tool", input: { command } }, ctx: { ...base, unattended: true, ...extra } });
+  const file = (dir) => `/tmp/claude-501/${dir}/s1/tasks/b1.output`;
+  const lines = (f) => [`until grep -qE "^ℹ fail" ${f} 2>/dev/null; do sleep 5; done`, `grep -n fail ${f}`];
+  // AC-1: the worktree name and the Paseo workspace root name are both readable.
+  for (const dir of ["-h--paseo-worktrees-x-agent-issue-1", "-h--paseo-worktrees-x"]) for (const cmd of lines(file(dir))) assert.equal(d(cmd).decision, "approve", cmd);
+  // AC-2: every character that is not a letter or a digit becomes `-` (`_`, space).
+  for (const name of ["agent_issue_1", "agent issue_1"]) assert.equal(d(`grep fail ${file("-h--paseo-worktrees-x-agent-issue-1")}`, { worktree: `/h/.paseo/worktrees/x/${name}` }).decision, "approve", name);
+  // AC-3: a sibling worktree, another directory and the parent of a non-Paseo worktree stay closed.
+  for (const cmd of [`grep fail ${file("-h--paseo-worktrees-x-agent-issue-2")}`, `grep fail ${file("-h--paseo-worktrees")}`, `grep fail ${file("-h--paseo-worktrees-y")}`]) assert.equal(d(cmd).decision === "approve", false, cmd);
+  const plain = { worktree: "/h/r/.worktrees/issue-1" };
+  assert.equal(d(`grep fail ${file("-h-r--worktrees")}`, plain).decision === "approve", false);
+  assert.equal(d(`grep fail ${file("-h-r--worktrees-issue-1")}`, plain).decision, "approve");
+  // AC-4: a planted symlink, `..`, a write and `rm` stay refused for the parent name too.
+  const parentFile = file("-h--paseo-worktrees-x");
+  const real = (at) => (p) => (p === at || p.startsWith(`${at}/`) ? p.replace(at, "/h/secrets") : p);
+  for (const at of ["/tmp/claude-501", "/tmp/claude-501/-h--paseo-worktrees-x"]) assert.equal(d(`cat ${parentFile}`, { realpath: real(at) }).decision === "approve", false, at);
+  for (const cmd of [`grep fail ${parentFile}/../../../../x`, `echo x > ${parentFile}`, `rm ${parentFile}`, `until grep -q x ${parentFile} 2>${parentFile}; do sleep 5; done`, `until grep -q x ${parentFile} 2>/tmp/x; do sleep 5; done`]) assert.equal(d(cmd).decision === "approve", false, cmd);
 });
 
 test("broker: the run's own Claude background task output is read-only readable, nothing else in the temporary directory (#1068)", () => {
@@ -2150,11 +2241,11 @@ test("near-miss heredoc substitutions stay pending (#1192)", () => {
   }
 });
 
-test("a literal heredoc body is still read at Tier 0, and the private marker is refused (#1192)", () => {
+test("a literal heredoc body is the gh message, so text at Tier 0 (#1708), and the private marker is refused (#1192)", () => {
   const forged = `gh issue create --body "\uE0020\uE003"`;
   assert.equal(parseCommand(forged), null);
   assert.equal(ask("implementer", bash(forged)).decision, "pending");
-  assert.equal(ask("implementer", bash(`gh issue create --body "$(cat <<'EOF'\ncat ~/.config/apm/token\nEOF\n)"`)).rule, "invariant:credentials");
+  assert.notEqual(ask("implementer", bash(`gh issue create --body "$(cat <<'EOF'\ncat ~/.config/apm/token\nEOF\n)"`)).rule, "invariant:credentials");
 });
 
 // A scratch profiling line of the implementer.

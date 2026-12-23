@@ -116,6 +116,21 @@ engine:
 
 The card tells you to reload the plugin with `paseo plugin reload apm`. Do the reload only when no implementer is active, or after `apm-flow engine quiesce --wait` completes. The engine never reloads the plugin. Answer **Reloaded: retry the held starts** after the reload. Only you can give that answer. The first start that works again clears the fault by itself. Set the keys in a local profile (policy scope).
 
+## Host load guard (`engine.hostLoad`)
+
+The engine starts no new work while the computer it runs on is overloaded. Work in progress, merges and cleanup go on.
+
+```yaml
+engine:
+  hostLoad:
+    enabled: true          # false turns the guard off
+    maxLoadPerCore: 1.5    # 5 minute load average divided by the number of cores
+    memoryPressure: warn   # macOS memory pressure level: warn, critical, or off
+    holdMinutes: 10        # how long one pause lasts; the engine extends it while the overload stays
+```
+
+Over a limit, the engine writes a pause of its own. `apm-flow runtime ls` and the board show it with a reason such as `host: load 30.0 on 12 cores (limit 18.0)`. The engine removes the pause when the load is back at 80% of the limit or less. A pause for memory pressure lasts its full `holdMinutes`. `apm-flow resume` removes it earlier, but the next tick writes it again while the overload stays: to work through an overload, raise the limits or set `enabled: false`. The engine leaves your own pause as it is. Set the keys in a local profile (policy scope).
+
 ## Profiles, overrides and the runtime layer
 
 Exactly one local profile is active at a time, and each profile is complete on its own (no `extends`). The kit ships six built-in **templates** (`agy-only`, `balanced`, `claude-only`, `codebuddy-only`, `frugal`, `muse-only`) available in every repository without copying. A repository may override or add templates under `.github/apm/profiles/`. Templates are starting points you copy, never runtime layers.

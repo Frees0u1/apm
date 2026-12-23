@@ -20,6 +20,7 @@ import { ghMergedFacts } from "./merge.mjs";
 import { createLauncher } from "./launcher.mjs";
 import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
 import { filesState, stateOf } from "./state/index.mjs";
+import { readHostLoad } from "./host-load.mjs";
 import { quiesced } from "./quiesce.mjs";
 export { filesState, stateOf };
 import { exportAll, formatRange } from "./state/common.mjs";
@@ -53,6 +54,8 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     mergeGh: backend ? (publishGh ?? (() => botGh(config))) : null,
     // Likewise only the engine host removes the worktrees of closed issues (cleanup.mjs).
     cleanup: Boolean(backend),
+    // And only the engine host reads the host load (host-load.mjs).
+    hostReading: backend ? readHostLoad : null,
     github: refresh ? {
       refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
     } : null,

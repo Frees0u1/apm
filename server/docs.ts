@@ -4,6 +4,7 @@
 import { sep } from "node:path";
 import { ignore } from "../shared/ignore.mjs";
 import { sameName } from "../shared/helpers.mjs";
+import { safeRelPath } from "../shared/safe-rel-path.mjs";
 
 // A file larger than this is refused: the view renders text, and a huge file would stall the board.
 export const DOCS_MAX_BYTES = 1_000_000;
@@ -28,9 +29,8 @@ export type DocsDeps = {
 class Refusal extends Error {}
 const refuse = (path: string, why: string) => new Refusal(`Can't read ${path}: ${why}.`);
 
-// The one test of a name, for the list and for a read: a relative `.md` path with no `..`, NUL or drive prefix.
-export const safeDocPath = (p: string) =>
-  p.endsWith(".md") && !p.includes("\0") && !p.startsWith("/") && !p.startsWith("\\") && !/^[A-Za-z]:/.test(p) && !p.split(/[\\/]/).includes("..");
+// The one test of a name, for the list and for a read: a relative `.md` path with no `..`, `.git`, NUL or drive prefix.
+export const safeDocPath = (p: string) => p.endsWith(".md") && safeRelPath(p);
 
 export function createDocs(deps: DocsDeps) {
   async function list(checkout: string): Promise<string[]> {

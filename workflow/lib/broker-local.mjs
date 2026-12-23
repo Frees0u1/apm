@@ -19,7 +19,7 @@ export const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|a
 
 // A local command (NOT_LOCAL, broker-local.mjs): a writer already runs any code its checks run (`npm test`), so asking the
 // maintainer protects nothing. It is local when every word that names a path and every redirect stays in the worktree, and
-// no word expands (`~`, `$`, a backtick). decide() also scans the whole line, heredoc bodies included, for the Tier 0 invariants and a provider CLI.
+// no word expands (`~`, `$`, a backtick). decide() also scans the whole line, heredoc bodies included, for the other Tier 0 invariants and a provider CLI; the credential scan leaves out text words and `cat`/`tee` heredoc bodies (rules.mjs scanText).
 // Two npm forms stay local: `npm pkg get|set|delete|fix` edits the worktree's package.json, and `npx <bin>` /
 // `npm exec <bin>` runs a tool the worktree already installed (node_modules/.bin/<bin>), which npx never downloads.
 // npx options that could install (`-p`, `--yes`, `-c`) are not local. Returns the words the path checks read, or null.
@@ -56,7 +56,7 @@ const kitScript = (w, ctx) => {
   });
 };
 // A word that is the argument of an interpreter's `-c`/`-e`, or the program of `awk`/`jq`, is code, not a path: the
-// whole-line text scan reads it.
+// whole-line text scan reads it (the credential scan skips a jq filter only when it passes JQ_UNSAFE, rules.mjs).
 const inlineCode = (words, i) => i > 0 && (/^(?:-[A-Za-z]*[ce]|--(?:eval|command))$/.test(words[i - 1]) ||
   (/^(?:awk|gawk|mawk|jq)$/.test(path.basename(words[0])) && i === words.findIndex((w, k) => k > 0 && !w.startsWith("-"))));
 // Whether the part as a whole rules out a local command: nothing to judge, a substitution or brace word, a line that
