@@ -7,7 +7,7 @@ import { jqRead } from "./broker-jq.mjs";
 import { bareAssignment, followPlain, looseSafe, plainLine, unresolved, zshSuffix } from "./broker-vars.mjs";
 import { SPAWN_IN_CODE } from "./broker-local.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
-import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inScratch, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
+import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScratch, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
 import { lookup } from "./manifest.mjs";
 import { fileReads, fileWrites, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, helpQuery, isQuery, providerInfoQuery } from "./read-queries.mjs";
@@ -16,7 +16,7 @@ import { isInside } from "./paths.mjs";
 import { dotGlob, expandLoop, inDoubleQuotes } from "./shell-loop.mjs";
 
 // Commands by capability, matched on the whole command line (first words). `find` is not here: -delete and -exec make
-// it a write or an execution.
+// it a write or an execution. Its listing form has a check of its own (byProgram, findStarts).
 // A nested provider CLI (an in-session agent spawn) in command position, with or without a package runner
 // (`npx`, `bunx`, `pnpm dlx`, `yarn dlx`, each with flags such as `-y`) or a path.
 const SPAWN_AGENT = /^(?:(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)(?:\s+-[^\s]+(?:\s+[^\s]+)?)*\s+)?(?:\S*\/)?(claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)(?:\s|$)/;
@@ -39,7 +39,7 @@ const CLASSIFIERS = [
   // One ref reads it; a second argument would set it.
   [/^git symbolic-ref( (-q|--quiet|--short))* \S+$/, "read"],
   [/^git push\b/, "push"],
-  [/^git (add|commit|fetch|pull|merge|rebase|cherry-pick|stash|checkout|switch|reset|restore|rm|mv|branch|worktree|tag)\b/, "git"],
+  [/^git (add|commit|fetch|pull|merge|rebase|cherry-pick|revert|stash|checkout|switch|reset|restore|rm|mv|branch|worktree|tag)\b/, "git"],
   [/^gh (pr|issue) (view|list|diff|checks|status)\b/, "gh-read"],
   [/^gh (run (view|list)|repo view)\b/, "gh-read"],
   [/^gh api\b/, "gh-api"],
@@ -386,11 +386,55 @@ const literalWords = (part) => part.single?.map((s, i) => s || !!part.plain?.[i]
 // commit or push would change a directory the worktree's rules never covered (a `permissions.readable` entry).
 const leavesWorktree = (git, ctx) => Boolean(ctx.leaves || (git.dir && !(ctx.worktree && inTree(git.dir, ctx))));
 
+// `git diff|log|show|diff-tree … --output=<file>` (or `--output <file>`): the words without the option and its value, and
+// the file. Null for any other command, or when the option appears more than once (the line stays unclassified).
+const GIT_OUTPUT_CMDS = new Set(["diff", "log", "show", "diff-tree"]);
+function gitOutput(words) {
+  if (words[0] !== "git" || !GIT_OUTPUT_CMDS.has(words[1]) || words.includes("--")) return null;
+  // `--no-index` has a read shape of its own (noIndexDiff): with --output it stays unclassified, like --ext-diff and --textconv.
+  if (words.some((w) => w === "--no-index" || w === "--ext-diff" || w === "--textconv")) return null;
+  const at = words.findIndex((w, i) => i > 1 && (w === "--output" || w.startsWith("--output=")));
+  if (at < 0) return null;
+  const spaced = words[at] === "--output";
+  if (spaced && at + 1 >= words.length) return null;
+  // A value that starts with `-` may be taken by git as an option's value or as another option: not classified.
+  if (spaced && words[at + 1].startsWith("-")) return null;
+  // Exactly one `--output` over all the words, the value word too: git may take a bare `--output` as the value of an
+  // option before it (`git log --author --output --output=/x`) and still write the second one.
+  if (words.filter((w) => w === "--output" || w.startsWith("--output=")).length !== 1) return null;
+  const rest = words.filter((_, i) => i !== at && !(spaced && i === at + 1));
+  return { rest, target: spaced ? words[at + 1] : words[at].slice("--output=".length) };
+}
+// Whether the git read's `--output` file is allowed: a plain literal path inside the worktree, on a line that has not left it.
+const outputInTree = (target, git, ctx) => !git.dir && !ctx.leaves && !!target && inTree(target, ctx);
+// A git read whose only unsafe option is `--output`, with a file outside the worktree (or in its `.git`): refused with a hint.
+function outputOutside(git, ctx) {
+  const out = gitOutput(git.words);
+  if (!out) return false;
+  const c = classifyWords(out.rest.join(" "), { ...ctx, npmScripts: null }, out.rest, null);
+  if (c?.cap !== "read" || c.redirect) return false;
+  // Where git runs is not known (`git -C <dir>`, after a `cd` out, an unknown directory): a relative file keeps today's wait.
+  // Only a file that is outside wherever git runs is denied: absolute, home-relative or expanding.
+  if (git.dir || ctx.leaves || ("cwd" in ctx && !ctx.cwd)) {
+    const t = out.target;
+    return t.includes("~") || expands(t) || (t.startsWith("/") && !inTree(t, { ...ctx, cwd: ctx.worktree }));
+  }
+  return !(ctx.worktree && inTree(out.target, ctx));
+}
+
 // The class of the part's words, git's safe global options removed.
 function classifyGit(part, git, ctx) {
   const same = git.words.length === part.words.length;
+  // A git read told to write its output to a file in the worktree is a write there, as a redirect would make it.
+  const out = same ? gitOutput(git.words) : null;
+  if (out) {
+    const c = classifyWords(out.rest.join(" "), { ...ctx, npmScripts: null }, out.rest, null);
+    return c?.cap === "read" && !c.redirect && outputInTree(out.target, git, ctx) ? { cap: "write", redirect: true } : null;
+  }
   // `npm run` and the paseo and npm queries are judged only as the part's own command: a wrapper (`env npm_config_…=x npm run`, `env -C`, `xargs`) is dropped by withoutWrappers.
   if (!same && isQuery(git.words.join(" "))) return null;
+  // The listing `find` is the part's own command too: `xargs` adds words from stdin (`-delete`, `-exec`, a path) and `env -C` changes the directory.
+  if (!same && git.words[0] === "find") return null;
   const c = classifyWords(git.words.join(" "), same ? ctx : { ...ctx, npmScripts: null }, git.words, same ? literalWords(part) : null);
   return c && ["git", "push"].includes(c.cap) && leavesWorktree(git, ctx) ? null : c;
 }
@@ -442,6 +486,10 @@ const awkRead = (words, literal, ctx) => awkReadOf(words, literal, (f) => readab
 function byProgram(words, literal, ctx) {
   if (!words) return undefined;
   if (/^(?:awk|gawk|mawk)$/.test(words[0])) return awkRead(words, literal, ctx) ? { cap: "read" } : null;
+  if (words[0] === "find") {
+    const starts = findStarts(words, literal);
+    return starts && starts.every((s) => readable(s, ctx)) ? { cap: "read" } : null;
+  }
   if (words[0] === "jq") return jqRead(words, literal, (f) => readable(f, ctx)) ? { cap: "read" } : null;
   if (words[0] === "[" || words[0] === "test") return testRead(words, ctx);
   return undefined;
@@ -496,4 +544,4 @@ function classifyWords(cmd, ctx, words = null, literal = null) {
   if (/^cd(?: |$)/.test(cmd) && !cdTarget(words || cmd.split(/\s+/))) return null;
   return byShape(cmd, ctx, words);
 }
-export { CLASSIFIERS, SPAWN_AGENT, SPAWN_AGENT_TEXT, ghApiCap, classifyPart, prepare, unsafePart };
+export { CLASSIFIERS, SPAWN_AGENT, SPAWN_AGENT_TEXT, ghApiCap, classifyPart, outputOutside, prepare, unsafePart };

@@ -204,7 +204,7 @@ test("broker: read means the worktree, the repository and the APM state, nothing
   // A plain read of a path known to be outside is denied at once.
   assert.equal(askc("verifier", bash("head ../../../etc/hosts")).rule, "rule:read-outside");
   // Read commands that write or run something are not reads.
-  for (const cmd of ["find . -delete", "find . -exec rm {} +", "find . -name x", "git log --output=/tmp/x", "git diff --no-index /etc/passwd x", "rg --pre=sh x"]) {
+  for (const cmd of ["find . -delete", "find . -exec rm {} +", "find . -newer x", "git diff --no-index /etc/passwd x", "rg --pre=sh x"]) {
     assert.equal(askc("verifier", bash(cmd)).decision, "pending", cmd);
   }
   // `git diff --no-index` with two readable paths is a read; any other shape of it is not.
@@ -1185,7 +1185,7 @@ test("broker: sed -n prints, a user skill's script and a read redirected into th
     "python3 /h/.claude/skills/oil/scripts/check.py --out .apm/tmp/m",
   ]) {
     assert.deepEqual([askl("implementer", c).decision, askl("implementer", c).rule], ["approve", "rule:local-command"], c);
-    assert.equal(askl("verifier", c).decision, "pending", `read-only roles still ask: ${c}`);
+    assert.deepEqual([askl("verifier", c).decision, askl("verifier", c).rule], ["approve", "rule:skill-script"], `read-only roles run a skill script: ${c}`);
   }
   // Only the script position counts, only kit paths, and $PWD only while the line stays in the worktree.
   for (const c of [
@@ -1225,6 +1225,64 @@ test("broker: a skill script is local by its real path in any built-in skills di
     // AC-3: `..` and a missing realpath are no skill script.
     assert.equal(askc([claude, agents], "node ~/.claude/skills/x/../y/c.mjs").decision, "pending");
     assert.equal(askc([claude, agents], linked, { realpath: undefined }).decision, "pending");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("broker: a skill script and a listing find are decided the same in every role with a worktree (#1714)", () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-skills-")));
+  try {
+    const skills = path.join(home, ".claude", "skills");
+    const outside = path.join(home, "elsewhere");
+    for (const f of [path.join(skills, "s", "scripts", "x.py"), path.join(skills, "s", "scripts", "x.mjs"), path.join(outside, "c.py")]) {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, "");
+    }
+    fs.symlinkSync(outside, path.join(skills, "link"));
+    const builtin = [{ entry: skills, source: "built-in skills", dirs: [skills, fs.realpathSync(skills)], checked: true }];
+    const wt = path.join(home, ".paseo", "worktrees", "x", "agent-issue-1");
+    fs.mkdirSync(wt, { recursive: true });
+    const ctx = { worktree: wt, repo: path.join(home, "r"), home, defaultBranch: "main", realpath: fs.realpathSync, readable: builtin, kit: [skills] };
+    const askr = (role, command) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx });
+    const readRoles = ["planner", "verifier", "reviewer"];
+    const py = "python3 ~/.claude/skills/s/scripts/x.py .apm/tmp/plan.md";
+    const mjs = "node ~/.claude/skills/s/scripts/x.mjs .apm/tmp/plan.md";
+    // AC-1, AC-2: the same decision for both interpreters, by the skill-script rule in the read roles.
+    for (const role of [...readRoles, "implementer", "setup"]) {
+      for (const c of [py, mjs]) {
+        const d = askr(role, c);
+        assert.equal(d.decision, "approve", `${role}: ${c}`);
+        assert.equal(d.rule, readRoles.includes(role) ? "rule:skill-script" : "rule:local-command", `${role}: ${c}`);
+      }
+    }
+    // AC-3: outside the skills directories, through a link out, with `..`, an expansion or a write redirect: not allowed.
+    for (const role of readRoles) {
+      for (const c of [
+        "python3 ~/elsewhere/c.py", "python3 ~/.claude/skills/link/c.py", "python3 ~/.claude/skills/s/../link/c.py",
+        "python3 ~/.claude/skills/$X/scripts/x.py", `${py} > .apm/tmp/out.txt`, `${py} >> x.md`, "python3 -c 'print(1)'",
+        "python3 ~/.claude/skills/s/scripts/x.py ~/elsewhere/c.py",
+        // An option before the script, and a wrapper that adds arguments or changes the directory.
+        "python3 -i ~/.claude/skills/s/scripts/x.py x.md", "node --import=./evil.mjs ~/.claude/skills/s/scripts/x.mjs",
+        "node --inspect=0.0.0.0:9229 ~/.claude/skills/s/scripts/x.mjs", "node --env-file=.env ~/.claude/skills/s/scripts/x.mjs",
+        "echo /etc/hosts | xargs python3 ~/.claude/skills/s/scripts/x.py", "env -C /etc python3 ~/.claude/skills/s/scripts/x.py",
+        "echo -delete | xargs find . -name '*.md'", "xargs -I{} find {} -name x", "env -C /etc find . -name x",
+        // An unquoted glob is expanded by the shell: a file named `-delete` would become a predicate.
+        "find . -name *", "find * -name x", "find ~/.claude/skills/s -name *.py",
+      ]) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
+    }
+    // AC-4: a find that only lists names is a read in every role; any form that writes, runs, follows links or leaves is not.
+    for (const role of [...readRoles, "implementer", "setup"]) {
+      for (const c of ["find ~/.claude/skills/s -name '*.py'", "find ~/.claude/skills -maxdepth 2 -type f -iname 'x*' -print", "find . -ipath ./docs -o -name x.md"]) {
+        assert.equal(askr(role, c).decision, "approve", `${role}: ${c} ${askr(role, c).rule}`);
+      }
+    }
+    for (const role of readRoles) {
+      for (const c of [
+        "find ~/.claude/skills/s -name x -exec cat {} ;", "find ~/.claude/skills/s -delete", "find . -fprint out.txt", "find -L ~/.claude/skills -name x",
+        "find /etc -name passwd", "find ~/.claude/skills/s -newer x", "find ~/.claude/skills/s -follow", "find . -name x -ok rm {} ;",
+      ]) assert.notEqual(askr(role, c).decision, "approve", `${role}: ${c}`);
+    }
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
@@ -2297,4 +2355,43 @@ test("broker: a loop writes out body assignments and ${v%pat} / ${v#pat} trims o
   assert.notEqual(expandLoop(`for p in ${words(40)}; do gh pr view $p; done`, c), null);
   // AC-5
   assert.equal(sup(`${head}git push origin $pr; done`).decision, "deny");
+});
+
+test("git revert and a git --output file inside the worktree are writes; outside it they are denied (#1715)", () => {
+  const roles = ["implementer", "setup", "verifier", "reviewer", "planner", "supervisor"];
+  // git revert is a worktree git write, as git cherry-pick is.
+  const revert = ask("implementer", bash("git revert --no-edit HEAD"));
+  assert.deepEqual([revert.decision, revert.rule], ["approve", "rule:git-worktree"]);
+  assert.equal(ask("setup", bash("git revert --no-edit HEAD")).decision, "approve");
+  for (const role of ["verifier", "reviewer"]) assert.equal(ask(role, bash("git revert --no-edit HEAD")).decision, "deny", role);
+  // A git option that sets an editor still waits.
+  assert.notEqual(ask("implementer", bash("git -c core.editor=vim revert HEAD")).decision, "approve");
+  // --output into the worktree is a write there, in both spellings.
+  for (const cmd of ["git diff origin/main...HEAD --output=.apm/tmp/x.txt", "git diff origin/main...HEAD --output .apm/tmp/x.txt", "git log -1 --output=.apm/tmp/x.txt"]) {
+    const r = ask("implementer", bash(cmd));
+    assert.equal(r.decision, "approve", cmd);
+    for (const role of ["verifier", "planner"]) assert.equal(ask(role, bash(cmd)).decision, "pending", `${role}: ${cmd}`);
+  }
+  // A target outside the worktree, in its git directory, or that expands: a deny with the hint, for every role.
+  for (const cmd of ["git diff --output=/tmp/x.txt", "git diff --output /tmp/x.txt HEAD", "git log --output=../x.txt", "git diff --output=.git/x", "git diff --output=~/x.txt", "git diff --output=$HOME/x.txt", "git log --output=/tmp/x"]) {
+    for (const role of roles) {
+      const r = ask(role, bash(cmd));
+      assert.deepEqual([r.decision, r.rule], ["deny", "rule:git-output outside"], `${role}: ${cmd}`);
+      assert.match(r.response.message, /\.apm\/tmp/, cmd);
+    }
+  }
+  // --output with another unsafe option, or on a repository elsewhere, is still not approved.
+  for (const cmd of ["git diff --no-index --output=.apm/tmp/x a b", "git diff --ext-diff --output=.apm/tmp/x", "git diff --textconv --output=.apm/tmp/x", "git -C /elsewhere diff --output=.apm/tmp/x", "git diff --output=.apm/tmp/a --output=.apm/tmp/b",
+    // A bare --output can be the value of the option before it, so the second one still writes.
+    "git log --author --output --output=/tmp/x", "git diff -S --output --output=/tmp/x", "git diff --output --output=.apm/tmp/x", "git diff --output -x"]) {
+    assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  }
+  // Where git runs is not known after -C: a relative file waits as before, a file outside wherever git runs is denied.
+  // The same after a `cd` to a directory the broker cannot read (a variable) or out of the worktree.
+  for (const cmd of ["git -C sub diff --output=../x.txt", "git -C sub diff --output=x.txt", "cd $SOMEWHERE && git diff --output=x.txt", "cd /elsewhere && git diff --output=x.txt"]) {
+    for (const role of ["implementer", "verifier"]) assert.equal(ask(role, bash(cmd)).decision, "pending", `${role}: ${cmd}`);
+  }
+  for (const cmd of ["git -C sub diff --output=/tmp/x.txt", "git -C sub diff --output=~/x.txt", "git -C sub diff --output=$HOME/x.txt"]) {
+    assert.deepEqual([ask("implementer", bash(cmd)).decision, ask("implementer", bash(cmd)).rule], ["deny", "rule:git-output outside"], cmd);
+  }
 });

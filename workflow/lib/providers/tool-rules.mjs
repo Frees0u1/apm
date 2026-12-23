@@ -19,7 +19,7 @@ const TOOL_RULES = {
   read: ["Read", "Grep", "Glob", "LS", ...bash("git status", "git rev-parse", "git merge-base", "git ls-files")],
   test: bash("{test}", "{setup}"),
   write: ["Edit(/{worktree}/**)"],
-  git: bash("git add", "git commit", "git fetch", "git pull", "git merge", "git rebase", "git cherry-pick", "git stash", "git checkout", "git switch", "git reset", "git restore", "git rm", "git mv", "git branch", "git worktree"),
+  git: bash("git add", "git commit", "git fetch", "git pull", "git merge", "git rebase", "git cherry-pick", "git revert", "git stash", "git checkout", "git switch", "git reset", "git restore", "git rm", "git mv", "git branch", "git worktree"),
   push: bash("git push"),
   "gh-read": [],
   // `gh issue|pr create|edit` and `apm-flow issue-state|pr-label` are left to the broker (BROKER_JUDGED_APM): a prefix

@@ -1342,7 +1342,7 @@
             "threshold": {
               "type": "integer",
               "minimum": 1,
-              "description": "identical non-Tier-0 broker denials for the same role and shape within the window before opening one rule-gap decision card",
+              "description": "identical rule-gap broker denials (needs:, or policy: of a capability not forbidden outright) for the same role and shape within the window before opening one rule-gap decision card",
               "default": 2
             },
             "window": {
@@ -1355,11 +1355,11 @@
                   "type": "null"
                 }
               ],
-              "description": "rolling window for repeated-denial detection and Ignore suppression (30s, 5m, 24h, 7d; null = disable)",
+              "description": "rolling window in which repeated denials count (30s, 5m, 24h, 7d; null = disable). An Ignore answer holds past it",
               "default": "24h"
             }
           },
-          "description": "detect repeated identical non-Tier-0 broker denials and raise one rule-gap decision card per (role, shape)"
+          "description": "detect repeated identical rule-gap broker denials (not deliberate forbidden-capability, kit, configured or manifest denies) and raise one rule-gap decision card per (role, shape)"
         }
       },
       "x-apm-scope": "policy"

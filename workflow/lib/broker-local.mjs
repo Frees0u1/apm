@@ -1,7 +1,7 @@
 // The broker's "local command" test (`isLocal`), the escape test (`escapes`) and the `cp` rule (`treeFiles`), plus what
 // they refuse and the provider-CLI-in-code scan. Pure, like broker.mjs.
 import path from "node:path";
-import { FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inTree, knownOutside, pathWords, readable, sedPrint } from "./broker-paths.mjs";
+import { FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inGitDir, inTree, knownOutside, pathWords, readable, sedPrint } from "./broker-paths.mjs";
 import { sedScripts } from "./broker-sed.mjs";
 import { fileUrlInTree, isUrlWord } from "./broker-vars.mjs";
 import { fileReads, fileWrites } from "./parse-cmd.mjs";
@@ -142,6 +142,18 @@ function isLocal(part, all, ctx) {
   if (ctx.realpath && PLAIN_READS.test(words[0]) && FOLLOW_LINKS.test(words.join(" "))) return false;
   return fileWrites(part).every((r) => tree(r.target)) && fileReads(part).every((r) => tree(r.target) || readable(r.target, ctx));
 }
+// A local command (isLocal) that runs an interpreter's script in a skills directory (kitScript): the `skill-script` rule of
+// every role with a worktree. The part writes no file through a redirect, so a read role cannot use it to write.
+function skillRun(part, all, ctx) {
+  // The part's own command: a wrapper (`xargs`, `env`) adds arguments from stdin or changes the directory, and neither
+  // isLocal nor kitScript sees them. The script is the word right after the interpreter: an option before it
+  // (`python3 -i`, `node --import=./x.mjs`, `--inspect=`) can run other code or open a port.
+  if (fileWrites(part).length || all.length !== part.words.length) return false;
+  if (!isLocal(part, all, ctx)) return false;
+  const program = localProgram(all, ctx);
+  if (!program || program.length !== all.length || !INTERPRETER.test(path.basename(program[0]))) return false;
+  return kitScript(program[1] ?? "", ctx);
+}
 // A plain read (not git) whose path words include one known to lie outside every readable directory. Option words are
 // not paths here: only the words that do not start with `-`.
 function outsideRead(words, ctx) {
@@ -174,6 +186,9 @@ function escapes(part, ctx) {
   if (/^(?:sh|bash|zsh)$/.test(words[0]) && words.slice(1).some((w) => /^-[a-z]*c$/.test(w))) return true;
   const cmd = words.join(" ");
   if (isPlainRead(words, cmd)) return plainReadEscapes(words, cmd, ctx);
+  // A listing `find` (findStarts) escapes by a start path outside the readable directories: the `-name` patterns are text.
+  const starts = words.length === part.words.length ? findStarts(words, part.words.map((_, i) => !!part.single?.[i] || !!part.plain?.[i])) : null;
+  if (starts) return ctx.worktree ? starts.some((s) => knownOutside(s, ctx)) : starts.some((s) => !readable(s, ctx));
   // A run with no worktree (the supervisor) settles plain reads only: anything else has no tree to stay inside.
   if (!ctx.worktree) return true;
   if (/^(?:cd|pushd|popd)$/.test(words[0]) && !cdTarget(words)) return true;
@@ -217,4 +232,4 @@ function treeFiles(words, ctx) {
   const target = args.at(-1);
   return inTree(target, ctx) && target !== "/dev/null" && path.resolve(ctx.worktree, target) !== ctx.worktree && args.slice(0, -1).every((w) => readable(w, ctx));
 }
-export { escapes, isLocal, outsideRead, treeFiles };
+export { escapes, isLocal, outsideRead, skillRun, treeFiles };

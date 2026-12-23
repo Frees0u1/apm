@@ -22,7 +22,7 @@ const GIT_SUBCOMMANDS = new Set([
   "ls-remote", "diff-tree", "blame", "describe", "cat-file", "grep", "rev-list",
   "for-each-ref", "name-rev", "shortlog", "reflog", "branch", "tag", "worktree",
   "remote", "config", "symbolic-ref", "push", "add", "commit", "fetch", "pull",
-  "merge", "rebase", "cherry-pick", "stash", "checkout", "switch", "reset",
+  "merge", "rebase", "cherry-pick", "revert", "stash", "checkout", "switch", "reset",
   "restore", "rm", "mv", "clone", "bisect", "submodule", "filter-branch",
   "difftool", "mergetool", "clean", "init", "am", "apply", "format-patch",
 ]);
