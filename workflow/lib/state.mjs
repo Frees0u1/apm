@@ -4,8 +4,8 @@
 // entries live in the config directory instead (workflow/spec/config.md).
 import { ignore } from "../../shared/ignore.mjs";
 import { originUrl } from "./git-facts.mjs";
+import { atomicWrite } from "./atomic-write.mjs";
 import { stateDirOf } from "../../server/apm-paths.mjs";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -45,8 +45,4 @@ export const readJson = (file, fallback) => {
   }
 };
 // Atomic: a temp file of its own per writer, then rename, so concurrent writers never collide on the temp file.
-export const writeJson = (file, value) => {
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
-  fs.renameSync(tmp, file);
-};
+export const writeJson = (file, value) => atomicWrite(file, JSON.stringify(value, null, 2));

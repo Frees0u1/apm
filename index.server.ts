@@ -56,7 +56,7 @@ async function issueTitles(repo: string, numbers: number[]): Promise<Record<numb
     return await titleBatch(repo, numbers);
   } catch (e) {
     if (numbers.length === 1) throw e;
-    const each = await Promise.all(numbers.map((n) => titleBatch(repo, [n]).catch(() => ({}))));
+    const each = await Promise.all(numbers.map((n) => titleBatch(repo, [n]).catch((err) => { ignore("title read failed for one item; it has no title", err); return {}; })));
     return Object.assign({}, ...each);
   }
 }

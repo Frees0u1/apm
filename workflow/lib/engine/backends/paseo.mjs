@@ -546,7 +546,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     const projectId = await primaryProjectIdOf(spec.cwd).catch((e) => (log(`supervisor: no workspace made: ${e.message}`), null));
     if (!projectId) return {};
     // A list that cannot be read leaves the workspace unnamed.
-    const listed = await listAllWorkspaces().catch(() => null);
+    const listed = await listAllWorkspaces().catch((e) => { ignore("workspace list unreadable; the workspace stays unnamed", e); return null; });
     const before = new Set((listed ?? []).filter((w) => w.directory && sameFolder(w.directory, spec.cwd)).map((w) => w.id));
     const ws = await api.workspaces.create({
       source: { kind: "directory", path: spec.cwd, projectId },
@@ -618,7 +618,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
 
   // The handle a created agent answers with, and its workspace named after the issue.
   async function createResult(spec, handle, workspaceId, titleable) {
-    const refreshed = handle.cwd ? null : await handle.refresh?.().catch(() => null);
+    const refreshed = handle.cwd ? null : await handle.refresh?.().catch((e) => { ignore("handle refresh failed; the working directory stays unknown", e); return null; });
     const cwd = handle.cwd ?? refreshed?.agent?.cwd ?? null;
     const wsId = handle.workspaceId ?? workspaceId ?? null;
     const sessionKey = sessionKeyOf(handle, refreshed?.agent);
@@ -638,7 +638,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     async setMode(handle, modeId) {
       if (!client || typeof client.setAgentMode !== "function" || !handle?.agentId || !modeId) return null;
       await client.setAgentMode(handle.agentId, modeId);
-      const r = await api.agents.ref(handle.agentId).refresh().catch(() => null);
+      const r = await api.agents.ref(handle.agentId).refresh().catch((e) => { ignore("agent refresh failed; no view is returned", e); return null; });
       return r?.agent ? view(r.agent) : null;
     },
     async create(spec) {
