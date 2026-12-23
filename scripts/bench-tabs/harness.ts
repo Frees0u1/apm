@@ -1,8 +1,8 @@
 // The board server's read path without Paseo (docs/development.md "Tab open benchmark"). `openSession` builds the read
 // objects the way index.server.ts does (its `createStats`, `createApmWorker`, `createApm`, `createDocs` blocks and the
 // `server.handle(...)` read handlers), from the modules under `root`: the tree or a worktree of a base ref. Each entry of
-// `readsOf` runs one read of scripts/bench-tabs/reads.mjs to its first value. A module or export that the ref lacks gives
-// a `Missing` error, which the runner reports as n/a.
+// `readsOf` runs one read of scripts/bench-tabs/reads.mjs to its first value. A module, an export or a method of a server
+// object that the ref lacks gives a `Missing` error, which the runner reports as n/a.
 //
 // This file runs in the child process that run.mjs starts, once per cold run. It imports nothing from @getpaseo/plugin;
 // the server modules it loads under `root` may.
@@ -54,9 +54,11 @@ export async function openSession(t: Target): Promise<Session> {
       throw e;
     }
   };
-  const need = <T>(mod: Mod, name: string, file: string): T => {
-    if (typeof mod[name] !== "function") throw new Missing(`${file} has no ${name}`);
-    return mod[name] as unknown as T;
+  // A function of a loaded module or of an object that a module built. Bound to its owner, so a method keeps `this`.
+  const need = <T>(owner: Mod | Obj | null | undefined, name: string, file: string): T => {
+    const fn = owner?.[name];
+    if (typeof fn !== "function") throw new Missing(`${file} has no ${name}`);
+    return fn.bind(owner) as unknown as T;
   };
   const [config, contracts, gh, board, statsMod, docsMod, apmMod, workerMod, lineMod, hostMod, logic, workflowMod] = await Promise.all([
     load("server/config.ts"), load("shared/contracts.ts"), load("server/gh.ts"), load("server/board.ts"), load("server/stats.ts"), load("server/docs.ts"),
@@ -67,7 +69,7 @@ export async function openSession(t: Target): Promise<Session> {
   // without a Paseo workspace list.
   const { settingsSchema } = contracts as unknown as { settingsSchema: { parse(x: unknown): unknown } };
   const values = settingsSchema.parse({ repos: [t.repo], statsCheckouts: { [t.repo]: t.checkout } });
-  config.useStore({ read: async () => ({ status: "ok", values }) });
+  need<(store: unknown) => void>(config, "useStore", "server/config.ts")({ read: async () => ({ status: "ok", values }) });
   // index.server.ts starts these reads when the plugin loads, before any tab opens (a ref without it starts none).
   if (typeof board.warmListReads === "function") board.warmListReads();
 
@@ -86,8 +88,8 @@ export async function openSession(t: Target): Promise<Session> {
     settings: config.readSettings,
     remoteOf,
     primaryOf: statsMod.primaryOf,
-    registry: () => statsMod.readRepoRegistry(),
-    run: (cwd: string, window: string) => statsMod.runBundled(cwd, window, t.cli),
+    registry: () => need<() => unknown>(statsMod, "readRepoRegistry", "server/stats.ts")(),
+    run: (cwd: string, window: string) => need<(cwd: string, window: string, cli: string) => unknown>(statsMod, "runBundled", "server/stats.ts")(cwd, window, t.cli),
     supervisor: (cwd: string, sinceIso: string) => need<(cwd: string, sinceIso: string, cli?: string | null) => Promise<string>>(statsMod, "runSupervisorSummary", "server/stats.ts")(cwd, sinceIso, t.cli),
     titles: async () => ({}),
     closingIssues: async () => [],
@@ -109,19 +111,19 @@ export async function openSession(t: Target): Promise<Session> {
     log: (m: string) => workerLog.push(m),
   });
   // The board finds the checkout on every read (settings read, then git rev-parse); so do these reads.
-  const checkoutOf = async (): Promise<string | null> => (await stats.checkout(paseo, t.repo)) as string | null;
-  const apm =need<(deps: unknown) => Obj>(apmMod, "createApm", "server/apm.ts")({
+  const checkoutOf = async (): Promise<string | null> => (await need<(p: unknown, repo: string) => Promise<unknown>>(stats, "checkout", "server/stats.ts stats")(paseo, t.repo)) as string | null;
+  const apm = need<(deps: unknown) => Obj>(apmMod, "createApm", "server/apm.ts")({
     checkoutOf,
     host: () => null,
     cli: async (checkout: string, args: string[]) => (await runCli(checkout, args)).stdout,
-    read: (checkout: string, op: string, args?: unknown) => worker.read(checkout, op, args),
+    read: (checkout: string, op: string, args?: unknown) => need<(c: string, op: string, a?: unknown) => unknown>(worker, "read", "server/apm-worker.ts worker")(checkout, op, args),
     checkRepo: gh.checkRepo,
     login: gh.whoami,
     nudge: () => {},
     now: Date.now,
     setTimer: (fn: () => void, ms: number) => setTimeout(fn, ms),
     clearTimer: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>),
-    line: need<(deps: unknown) => Obj>(lineMod, "createLineReader", "server/line.ts")(lineMod.fsLineDeps(
+    line: need<(deps: unknown) => Obj>(lineMod, "createLineReader", "server/line.ts")(need<(run: unknown, log: unknown) => unknown>(lineMod, "fsLineDeps", "server/line.ts")(
       async (_repo: string, args: string[]) => {
         const checkout = await checkoutOf();
         if (!checkout) throw new Error(`No checkout of ${t.repo} on this host.`);
@@ -149,7 +151,9 @@ export async function openSession(t: Target): Promise<Session> {
     join: path.join,
   });
 
-  const part = (p: "status" | "inbox" | "runs" | "runtime") => () => firstEvent((push, signal) => apm.watch(t.repo, p, push, signal) as Promise<void>);
+  // A method of an object that a module built, looked up in the read, so one missing method only fails its own read.
+  const aw = (name: string) => need<(...a: unknown[]) => Promise<unknown>>(apm, name, "server/apm.ts apm");
+  const part = (p: "status" | "inbox" | "runs" | "runtime") => () => firstEvent((push, signal) => aw("watch")(t.repo, p, push, signal) as Promise<void>);
   // The same arguments as the client: Stats asks for no issue rows, the history pages start at the first page.
   const readsOf: Record<string, () => Promise<void>> = {
     engineStatus: part("status"),
@@ -157,36 +161,38 @@ export async function openSession(t: Target): Promise<Session> {
     runsFeed: part("runs"),
     runtimeFeed: part("runtime"),
     // The client sends dayStart (midnight); the handler (apm.ts sidebarHandler) lists the configured repositories.
-    sidebarSummary: () => firstEvent((push, signal) => apm.watchSidebar([t.repo], new Date().setHours(0, 0, 0, 0), push, signal) as Promise<void>),
-    whoami: async () => { await gh.cachedLogin(); },
+    sidebarSummary: () => firstEvent((push, signal) => aw("watchSidebar")([t.repo], new Date().setHours(0, 0, 0, 0), push, signal) as Promise<void>),
+    whoami: async () => { await need<() => Promise<unknown>>(gh, "cachedLogin", "server/gh.ts")(); },
     boardPrs: async () => { await need<(fresh?: boolean, repo?: string) => Promise<unknown>>(board, "listPrs", "server/board.ts")(false, t.repo); },
     boardPrPreview: async () => { await need<(repo: string) => Promise<unknown>>(board, "prPreview", "server/board.ts")(t.repo); },
     boardIssuePreview: async () => { await need<(repo: string) => Promise<unknown>>(board, "issuePreview", "server/board.ts")(t.repo); },
     boardIssues: async () => { await need<(repo?: string) => Promise<unknown>>(board, "listIssues", "server/board.ts")(t.repo); },
-    mergeQueueGet: async () => { await apm.mergeQueue(t.repo); },
-    attentionPage: async () => { await apm.attentionPage(t.repo); },
-    runsPage: async () => { await apm.runsPage(t.repo); },
-    lineAt: async () => { await apm.lineAt(t.repo, new Date().toISOString()); },
+    mergeQueueGet: async () => { await aw("mergeQueue")(t.repo); },
+    attentionPage: async () => { await aw("attentionPage")(t.repo); },
+    runsPage: async () => { await aw("runsPage")(t.repo); },
+    lineAt: async () => { await aw("lineAt")(t.repo, new Date().toISOString()); },
     // The Agents tab asks for the last day (client/AgentsTab.tsx rangeKey "day").
-    lineEvents: async () => { await apm.lineEvents(t.repo, { since: new Date(Date.now() - 86_400_000).toISOString() }); },
+    lineEvents: async () => { await aw("lineEvents")(t.repo, { since: new Date(Date.now() - 86_400_000).toISOString() }); },
     agentStats: async () => {
-      const r = await stats.agentStats(paseo, { repo: t.repo, window: "7d", issues: { offset: 0, limit: 0 } }) as { status: string; message: string };
+      const r = await need<(p: unknown, a: unknown) => Promise<unknown>>(stats, "agentStats", "server/stats.ts stats")(paseo, { repo: t.repo, window: "7d", issues: { offset: 0, limit: 0 } }) as { status: string; message: string };
       if (r.status === "error") throw new Error(r.message);
       if (r.status === "no-checkout") throw new Error("no checkout for the stats read");
     },
-    statsCheckouts: async () => { await stats.checkouts(paseo); },
+    statsCheckouts: async () => { await need<(p: unknown) => Promise<unknown>>(stats, "checkouts", "server/stats.ts stats")(paseo); },
     supervisorSummary: async () => {
-      const r = await stats.supervisorSummary(paseo, { repo: t.repo }) as { status: string; message: string };
+      const r = await need<(p: unknown, a: unknown) => Promise<unknown>>(stats, "supervisorSummary", "server/stats.ts stats")(paseo, { repo: t.repo }) as { status: string; message: string };
       if (r.status === "error") throw new Error(r.message);
       if (r.status === "no-checkout") throw new Error("no checkout for the supervisor summary read");
     },
     // index.server.ts docsCheckout: the checkout is found, then checked against the repository.
     docsList: async () => {
-      const checkout = (await docs.checkout(await checkoutOf(), t.repo)) as string | null;
+      const docsCheckout = need<(c: string | null, repo: string) => Promise<unknown>>(docs, "checkout", "server/docs.ts docs");
+      const docsList = need<(c: string) => Promise<unknown>>(docs, "list", "server/docs.ts docs");
+      const checkout = (await docsCheckout(await checkoutOf(), t.repo)) as string | null;
       if (!checkout) throw new Error(`No checkout of ${t.repo} on this host.`);
-      await docs.list(checkout);
+      await docsList(checkout);
     },
-    configGet: async () => { await apm.config(t.repo); },
+    configGet: async () => { await aw("config")(t.repo); },
     // The handler reads the workflow cache: the first open reads GitHub, a warm open does not. A ref from before
     // `readWorkflows` cleared the cache on every open, so it keeps that path and a `--ref` run times its real cost.
     repoWorkflows: async () => {
@@ -198,5 +204,5 @@ export async function openSession(t: Target): Promise<Session> {
       await need<(repos: string[]) => Promise<unknown>>(workflowMod, "allWorkflows", "server/workflow.ts")([t.repo]);
     },
   };
-  return { readsOf, workers: () => (typeof worker.workerCount === "function" ? (worker.workerCount() as number) : -1), log: workerLog, stop: () => worker.stop() };
+  return { readsOf, workers: () => (typeof worker.workerCount === "function" ? (worker.workerCount() as number) : -1), log: workerLog, stop: () => { if (typeof worker.stop === "function") worker.stop(); } };
 }

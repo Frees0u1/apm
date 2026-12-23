@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { isInside } from "../workflow/lib/paths.mjs";
+import { isInside, realPath } from "../workflow/lib/paths.mjs";
 
 test("a child below the root is inside; an equal path is inside unless strict", () => {
   assert.equal(isInside("/a/b/c", "/a/b"), true);
@@ -57,5 +57,19 @@ test("real: true compares real paths; a missing path is compared as written", ()
     assert.equal(isInside(path.join(root, "gone"), root, { real: true }), true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("realPath resolves a symlink, and a missing child through its nearest existing parent", () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-realpath-")));
+  try {
+    fs.mkdirSync(path.join(dir, "target"));
+    fs.symlinkSync(path.join(dir, "target"), path.join(dir, "link"));
+    assert.equal(realPath(path.join(dir, "link")), path.join(dir, "target"));
+    assert.equal(realPath(path.join(dir, "link", "a", "b")), path.join(dir, "target", "a", "b"));
+    assert.equal(realPath(path.join(dir, "missing")), path.join(dir, "missing"));
+    assert.equal(isInside(path.join(dir, "link", "gone"), path.join(dir, "target"), { real: true }), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
