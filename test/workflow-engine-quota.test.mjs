@@ -1346,3 +1346,26 @@ test("no issue card opens while no other provider has quota (#1518)", async (t) 
   await tick(engine);
   assert.deepEqual(handoffCards(dir), []);
 });
+
+test("resumeSuspended keeps suspension.intent when deliverMessage throws and deliveryOf returns unknown, and clears it only on none (#1628)", async (t) => {
+  const { resumeSuspended } = await import("../workflow/lib/engine/recovery.mjs");
+  for (const mode of ["missing", "throws"]) {
+    const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+    engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+    const run = (await tick(engine)).started[0].run;
+    mem.fail(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+    await tick(engine);
+    assert.equal(runs.readRun(dir, run).state, "suspended");
+    assert.equal(runs.readRun(dir, run).suspension.intent ?? null, null, "starts with null intent (first-attempt path)");
+    advance(61_000);
+    mem.send = () => { throw new Error("socket reset"); };
+    if (mode === "missing") delete mem.hasMessage;
+    else mem.hasMessage = async () => { throw new Error("probe unavailable"); };
+    await resumeSuspended(engine, null);
+    const afterUnknown = runs.readRun(dir, run);
+    assert.ok(afterUnknown.suspension?.intent?.id, `intent kept when hasMessage ${mode}`);
+    mem.hasMessage = async () => false;
+    await resumeSuspended(engine, null);
+    assert.equal(runs.readRun(dir, run).suspension?.intent ?? null, null, "intent cleared only when deliveryOf returns none");
+  }
+});

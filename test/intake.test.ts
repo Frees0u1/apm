@@ -1295,3 +1295,18 @@ test("observed type: empty issueTypes sees no discrepancy, and syncSubmitted cle
   assert.equal(s2.intake.rows()[0].issueType, "Feature");
   assert.equal(s2.intake.rows()[0].typeDiscrepancy, null);
 });
+
+test("intake.subscribe registers its abort listener with { once: true } (#1630)", async () => {
+  const s = setup();
+  const ctl = new AbortController();
+  const calls: { type: string; opts: AddEventListenerOptions | boolean | undefined }[] = [];
+  const orig = ctl.signal.addEventListener.bind(ctl.signal);
+  ctl.signal.addEventListener = (type: string, fn: EventListenerOrEventListenerObject, opts?: AddEventListenerOptions | boolean) => {
+    calls.push({ type, opts });
+    return orig(type, fn, opts);
+  };
+  s.intake.subscribe(s.paseo, () => {}, ctl.signal);
+  assert.deepEqual(calls, [{ type: "abort", opts: { once: true } }]);
+  ctl.abort();
+  await s.drain();
+});

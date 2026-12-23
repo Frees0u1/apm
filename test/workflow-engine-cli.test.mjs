@@ -10,7 +10,7 @@ import * as signals from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { appendEvent } from "../workflow/lib/engine/store.mjs";
 import { readOnlyState } from "../workflow/lib/engine/state/files.mjs";
-import { formatEngineStatus, formatQueuedJob, formatStatusSections, normalizeQueued } from "../workflow/lib/engine/cli.mjs";
+import { formatEngineStatus, formatQueuedJob, formatStatusSections, normalizeQueued, runEngineActionCli } from "../workflow/lib/engine/cli.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 import { stateDirFrom } from "./state-dir-helper.mjs";
@@ -391,6 +391,32 @@ test("cli: start from an agent session queues the job as the agent's own; --forc
   assert.match(queue[0].job.cause, /^start:agent:paseo-ag@/, "the cause names the agent");
   assert.equal(agent("implementer", "12", "--pr", "30", "--force").status, 2);
   assert.equal(agent("implementer", "12", "--pr", "30", "--model", "x").status, 2);
+});
+
+test("cli: engine permission with invalid --answers closes the Paseo connection and ends as a usage error (exit 2) (#1631)", async () => {
+  let closed = 0;
+  const fail = (m) => { throw Object.assign(new Error(m), { exitCode: 2 }); };
+  await assert.rejects(
+    runEngineActionCli({
+      sub: "permission", id: "supervisor", request: "q1", answer: "answer", dir: "/unused", root: "/unused", by: "alice",
+      option: (name, d) => d, flag: () => false, fail, loadConfig: () => ({}), store: null,
+      connect: async () => ({ api: {}, client: null, close: async () => { closed++; } }),
+    }),
+    (e) => e.exitCode === 2 && /requires --answers/.test(e.message),
+  );
+  assert.equal(closed, 1, "the connection is closed although the command refused");
+});
+
+test("cli: start from an agent session keeps an allowed --provider and refuses one the role does not allow (#1631)", (t) => {
+  const { repo, dir, env } = scratch(t);
+  writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date().toISOString(), defaultBranch: "main", issues: [], prs: [{ number: 30, headRefName: "agent/issue-12", labels: [] }] });
+  const agent = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "start", ...args], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" } });
+  const ok = agent("implementer", "12", "--pr", "30", "--provider", "claude", "--json");
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).job.provider, "claude", "the provider reaches the queued job");
+  const bad = agent("implementer", "12", "--pr", "30", "--provider", "nope");
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /provider "nope" is not allowed for role implementer/);
 });
 
 test("cli: decide enforces option-level maintainerOnly and --on authorization, surfaces NOTE_REQUIRED, and shows rejection history (#699)", (t) => {
