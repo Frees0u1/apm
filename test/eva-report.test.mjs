@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateContent } from "../server/github-privacy.mjs";
-import { ORIGINS, generateReport, main, renderSummary } from "../scripts/eva/report.mjs";
+import { ORIGINS, generateReport, main, renderProposals, renderSummary } from "../scripts/eva/report.mjs";
 
 const SINCE = "2026-12-10T00:00:00Z";
 const UNTIL = "2026-12-12T00:00:00Z";
@@ -165,6 +165,13 @@ test("AC-1, AC-2, AC-3: one run writes report.json and summary.md with the five 
   assert.deepEqual(fs.readdirSync(store()).sort(), ["history", "report.json", "summary.md"]);
   const report = JSON.parse(read("report.json"));
   assert.equal(read("summary.md"), renderSummary(report));
+  // Each selected proposal appears in the summary with the counts of report.json.
+  const picked = result(report, "proposals").proposals;
+  assert.ok(picked.length > 0);
+  for (const x of picked) {
+    assert.ok(read("summary.md").includes(`### ${x.kind === "diagnosis" ? "Diagnosis task" : "Repair"}: ${x.target.path ?? x.target.symbol}`));
+    if (x.affected > 0) assert.ok(read("summary.md").includes(`- affected issues: ${x.affected} (${x.issues.slice(0, 5).map((n) => `#${n}`).join(", ")}`));
+  }
   assert.equal(report.coverage.complete, true);
   assert.deepEqual(
     report.coverage.collectors.map((c) => [c.id, c.status]),
@@ -369,6 +376,23 @@ test("main parses the options, prints the file names and refuses a missing windo
   const bad = await main([...args, "--max-output-bytes", "10"], { out: sink });
   assert.equal(bad.complete, false);
   assert.match(out, /incomplete \(budget:maxOutputBytes\)/);
+});
+
+test("summary.md writes each proposal as readable text with counts from the proposal", () => {
+  const mk = (kind, symbol, hypothesis, issues) => ({
+    class: "rework", detector: "failures", kind, target: { path: null, symbol }, affected: issues.length, issues,
+    hypothesis, acceptance: "ac-diagnose-rework", risk: "risk-medium", rollback: "revert-change",
+  });
+  const proposals = [
+    mk("repair", "rework:revise-without-verify-fail", "hyp-rework-revise-without-verify-fail", [1, 2, 3, 4, 5, 6, 7]),
+    mk("diagnosis", "verify-fail", "hyp-diagnose-verify-fail", [8, 9, 10]),
+  ];
+  const text = renderProposals(proposals);
+  assert.match(text, /### Repair: rework:revise-without-verify-fail/);
+  assert.match(text, /- affected issues: 7 \(#1, #2, #3, #4, #5 and 2 more\)/);
+  assert.match(text, /- change: These pull requests needed revise rounds/);
+  assert.match(text, /### Diagnosis task: verify-fail/);
+  assert.match(text, /- task: No recorded sub-cause explains/);
 });
 
 test("AC-5: summary.md shows the quality cohort as the number in report.json", async () => {
