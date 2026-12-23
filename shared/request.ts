@@ -2,6 +2,7 @@
 // test/request.test.ts. Only trusted text reaches the prompt: the maintainer's words and the repository's forms,
 // labels and guidance. Open issues never do.
 import { z } from "zod";
+import { sameName } from "./helpers.mjs";
 import {
   INTAKE_STATES, LANGUAGE_TAG, LABEL_GROUPS, SUGGESTED_GROUPS, SINGLE_VALUE_GROUPS,
   requestMarker, stripMarkers, markerOf, checkLabels, labelConflictText, labelConflictProblem,
@@ -137,8 +138,8 @@ export function parseAnswer(text: string, types: string[], labels: string[]): An
     const parsed = looseAnswer.safeParse(raw);
     if (!parsed.success) continue;
     const a = parsed.data;
-    const type = types.find((x) => x.toLowerCase() === (a.type ?? "").toLowerCase()) ?? null;
-    const picked = labels.filter((l) => a.labels.some((x) => x.toLowerCase() === l.toLowerCase()));
+    const type = types.find((x) => sameName(x, a.type ?? "")) ?? null;
+    const picked = labels.filter((l) => a.labels.some((x) => sameName(x, l)));
     const title = stripMarkers(a.title).trim();
     if (!title) continue;
     return { type, title, body: a.body, labels: picked, action: a.action };
@@ -182,7 +183,7 @@ export function setTypeSuccessMessage(number: number, issueType: string | null):
 // One muted line of what an update changed, for the issue card in the agent's chat.
 export function changeLine(before: { title: string; body: string; labels: string[]; type: string | null }, after: typeof before): string {
   const parts: string[] = [];
-  const has = (xs: string[], x: string) => xs.some((y) => y.toLowerCase() === x.toLowerCase());
+  const has = (xs: string[], x: string) => xs.some((y) => sameName(y, x));
   const removed = before.labels.filter((l) => !has(after.labels, l));
   const added = after.labels.filter((l) => !has(before.labels, l));
   // Same key, new value: Priority:P2 → P1.

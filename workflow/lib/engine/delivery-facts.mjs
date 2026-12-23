@@ -4,9 +4,9 @@
 import { PROVIDER_IDS } from "../providers/index.mjs";
 import { issueSize } from "../plan.mjs";
 import { markerOf } from "../../../shared/intake.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 
 const UNKNOWN = "unknown";
-const labelNames = (issue) => (Array.isArray(issue?.labels) ? issue.labels : []).map((l) => (typeof l === "string" ? l : l?.name)).filter((n) => typeof n === "string");
 const suffix = (name) => name.split(":").pop();
 
 // `generated`: a bot author, the request marker, or a title that starts with `[<provider id>] `.

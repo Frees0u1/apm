@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { labelNames } from "../../shared/queue-order.mjs";
 import { docSkillFor } from "./config.mjs";
 import { issueFromBranch } from "./protocol.mjs";
 import { resolveProvider } from "./providers.mjs";
@@ -71,7 +72,7 @@ export function skillsReport({ config, gh, pr, json = false, runsOf }) {
   const head = gh.json("pr", "view", pr, "--json", "headRefName");
   const files = gh.list(`repos/{owner}/{repo}/pulls/${pr}/files?per_page=100`).map((f) => f.filename);
   const issue = issueFromBranch(config.branchPrefix, head.headRefName);
-  const labels = issue ? (gh.json("issue", "view", String(issue), "--json", "labels").labels ?? []).map((l) => l.name) : [];
+  const labels = issue ? labelNames(gh.json("issue", "view", String(issue), "--json", "labels")) : [];
   const runs = issue ? runsOf(config).filter((r) => r.role === "implementer" && r.ref?.issue === issue) : [];
   const result = skillsOf({ config, files, labels, runs });
   if (json) return JSON.stringify(result, null, 2);

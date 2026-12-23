@@ -2,6 +2,7 @@
 // low thinking. The listing of providers and models and the pure helpers live here; intake-agent.ts holds the rest of the Paseo calls.
 import type { PaseoApi } from "@getpaseo/client";
 import { ignore } from "../shared/ignore.mjs";
+import { sameName } from "../shared/helpers.mjs";
 
 type Api = Pick<PaseoApi, "providers">;
 const PLANNING = "planning";
@@ -44,7 +45,7 @@ export function lightChoice<M extends Model>(listed: M[], configured?: LightSpec
   const options = model?.thinkingOptions ?? [];
   const want = configured ? configured.thinking : "low";
   const thinking = !want ? null
-    : options.length ? (options.find((t) => t.id.toLowerCase() === want.toLowerCase() || t.label.toLowerCase() === want.toLowerCase())?.id ?? null)
+    : options.length ? (options.find((t) => sameName(t.id, want) || sameName(t.label, want))?.id ?? null)
     : (configured ? configured.thinking : null);
   return { model, thinking };
 }

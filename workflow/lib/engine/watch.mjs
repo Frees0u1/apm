@@ -22,6 +22,7 @@
 import crypto from "node:crypto";
 import { shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
 import { runtimeGates } from "./admit.mjs";
@@ -38,7 +39,6 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 export const WATCH_LIMITS = { turnHours: 2, quotaHours: 1, idleHours: 24, decisionHours: 1, designHours: 1 };
 const WATCHED_LABELS = ["Working", "PendingReview"];
-const labelsOf = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 const ago = (ms) => (ms >= DAY ? `${Math.round(ms / DAY)} d` : ms >= HOUR ? `${Math.round(ms / HOUR)} h` : `${Math.max(1, Math.round(ms / 60_000))} min`);
 const target = (ref) => (ref?.pr ? `PR #${ref.pr}` : ref?.issue ? `#${ref.issue}` : "the engine");
 
@@ -140,11 +140,11 @@ const idleFacts = (w, bindings) => {
   const prOf = (issue) => snap.prs.find((p) => bindings.find((b) => b.issue === issue)?.pr === p.number) ?? null;
   for (const item of [...snap.issues.map((i) => ({ i, pr: prOf(i.number) })), ...snap.prs.map((p) => ({ p }))]) {
     const x = item.i ?? item.p;
-    if (!WATCHED_LABELS.some((l) => labelsOf(x).includes(l))) continue;
+    if (!WATCHED_LABELS.some((l) => labelNames(x).includes(l))) continue;
     const since = Date.parse(x.updated_at ?? x.updatedAt ?? "");
     const ref = item.i ? { issue: x.number, pr: item.pr?.number ?? null } : { issue: null, pr: x.number };
     if (!since || w.now - since < WATCH_LIMITS.idleHours * HOUR || covered(w, ref.issue, ref.pr)) continue;
-    w.add({ key: `idle:${item.i ? "issue" : "pr"}-${x.number}`, kind: "idle", ...ref, text: `${item.i ? `#${x.number}` : `PR #${x.number}`} has been ${labelsOf(x).find((l) => WATCHED_LABELS.includes(l))} for ${ago(w.now - since)} with nothing running on it`, since: new Date(since).toISOString() });
+    w.add({ key: `idle:${item.i ? "issue" : "pr"}-${x.number}`, kind: "idle", ...ref, text: `${item.i ? `#${x.number}` : `PR #${x.number}`} has been ${labelNames(x).find((l) => WATCHED_LABELS.includes(l))} for ${ago(w.now - since)} with nothing running on it`, since: new Date(since).toISOString() });
   }
 };
 
@@ -153,7 +153,7 @@ const idleFacts = (w, bindings) => {
 // accepted or non-draft PR gives none). The marker time is the only clock: no marker among the comments read (a cut
 // list, or none) gives no fact, so the key never follows updated_at.
 function designWaitAt(w, p, bindings) {
-  if (!p.isDraft || !labelsOf(p).includes("PendingDesign") || covered(w, null, p.number)) return null;
+  if (!p.isDraft || !labelNames(p).includes("PendingDesign") || covered(w, null, p.number)) return null;
   const comments = p.comments || [];
   const mark = comments.filter((c) => phaseOf(c.body)).at(-1);
   if (!mark || phaseOf(mark.body) !== "design-review") return null;
