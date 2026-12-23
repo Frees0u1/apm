@@ -225,38 +225,45 @@ function foldOf(state) {
 
 // The indexes `lineAt` reads, so that it makes no pass over the log or the run facts for each crate. Each list holds every
 // row of its key in log order (the time cutoff stays in `lineAt`).
+function pushTo(map, key, value) {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+const byKind = (rows) => Object.assign(Object.create(null), rows);
+// The index step of each log kind: (event, index, issueOfPr). A kind with no row adds nothing.
+const INDEX_ROWS = byKind({
+  merged: (e, index, issueOfPr) => {
+    const x = { ...e, issue: e.issue ?? issueOfPr.get(e.pr) ?? null };
+    pushTo(index.mergedBy, x.issue, x);
+    if (x.issue) index.everShipped.add(x.issue);
+  },
+  "merge.done": (e, index, issueOfPr) => {
+    const x = { ...e, issue: e.issue ?? issueOfPr.get(e.pr) ?? null };
+    pushTo(index.donesBy, x.issue, x);
+    if (x.issue) index.everShipped.add(x.issue);
+  },
+  "issue.closed": (e, index, issueOfPr) => {
+    pushTo(index.closedBy, e.issue, e);
+    const issue = e.issue ?? issueOfPr.get(e.pr);
+    if (issue) index.everShipped.add(issue);
+  },
+  approval: (e, index) => pushTo(index.approvalsBy, e.pr, e),
+  "supervisor.approve": (e, index) => index.supervisorApproves.push(e),
+  "merge.start": (e, index) => pushTo(index.mergeStartBy, e.pr, e),
+  "implementer.event": (e, index) => {
+    if (e.event === "sync-main" && MERGE_REWORK.has(e.reason)) pushTo(index.reworkBy, e.pr, e);
+  },
+});
 function indexOf(fold) {
   if (fold.index) return fold.index;
   const { log, facts, issueOfPr, source } = fold;
-  const push = (map, key, value) => {
-    const list = map.get(key);
-    if (list) list.push(value);
-    else map.set(key, [value]);
-  };
-  const withIssue = (e) => ({ ...e, issue: e.issue ?? issueOfPr.get(e.pr) ?? null });
   const index = {
     mergedBy: new Map(), donesBy: new Map(), closedBy: new Map(), approvalsBy: new Map(), reworkBy: new Map(),
     mergeStartBy: new Map(), factsBy: new Map(), supervisorApproves: [], everShipped: new Set(), skips: null,
   };
-  for (const e of log) {
-    if (e.kind === "merged") {
-      const x = withIssue(e);
-      push(index.mergedBy, x.issue, x);
-      if (x.issue) index.everShipped.add(x.issue);
-    } else if (e.kind === "merge.done") {
-      const x = withIssue(e);
-      push(index.donesBy, x.issue, x);
-      if (x.issue) index.everShipped.add(x.issue);
-    } else if (e.kind === "issue.closed") {
-      push(index.closedBy, e.issue, e);
-      const issue = e.issue ?? issueOfPr.get(e.pr);
-      if (issue) index.everShipped.add(issue);
-    } else if (e.kind === "approval") push(index.approvalsBy, e.pr, e);
-    else if (e.kind === "supervisor.approve") index.supervisorApproves.push(e);
-    else if (e.kind === "merge.start") push(index.mergeStartBy, e.pr, e);
-    else if (e.kind === "implementer.event" && e.event === "sync-main" && MERGE_REWORK.has(e.reason)) push(index.reworkBy, e.pr, e);
-  }
-  for (const f of facts) if (f.issue) push(index.factsBy, f.issue, f);
+  for (const e of log) INDEX_ROWS[e.kind]?.(e, index, issueOfPr);
+  for (const f of facts) if (f.issue) pushTo(index.factsBy, f.issue, f);
   index.issues = [...index.factsBy.keys()].sort((a, b) => a - b);
   index.skips = skipOf(log, source.reviewOf);
   fold.index = index;
@@ -264,6 +271,16 @@ function indexOf(fold) {
 }
 
 const holdEntry = (e) => (e.type === "runtime.add" && e.entry?.kind === "hold" ? e.entry : null);
+const isHoldRemoved = (e) => e.type === "runtime.remove" && e.kind === "hold";
+// A hold's target: the issue, else its PR. The brief of an issue always names that issue.
+const holdRef = (h) => (h.issue ? `#${h.issue}` : `PR ${h.pr}`);
+const holdText = (h, ref) => `${h.paused ? "paused" : "held"} ${ref}${h.reason ? `: ${h.reason}` : ""}`;
+// The hold an `add` event made (null for any other event), kept by id so that the later `remove` event can name it.
+function trackHold(holds, e) {
+  const h = holdEntry(e);
+  if (h) holds.set(h.id, h);
+  return h;
+}
 const label = (f) => (f.pr ? `PR ${f.pr}` : f.issue ? `#${f.issue}` : "the repository");
 const VERDICT_WORD = { done: "passed", fail: "failed" };
 
@@ -288,12 +305,9 @@ function supervisorEvent(e, issueOfPr) {
 // The event carries the observation time in `at` and the GitHub or answer
 // time in `decidedAt`. `role` is the actor (`human` or `supervisor`),
 // `decision` is `approved` or `rejected`, `reason` names the source.
-const APPROVAL_TEXT = {
-  "human:approved": "human approved",
-  "human:rejected": "human rejected",
-  "supervisor:approved": "supervisor approved",
-  "supervisor:rejected": "supervisor rejected",
-};
+// The text of a decision is `<actor> <word>`: the actor is `human` or `supervisor`, the word `approved` or `rejected`.
+const approvalWord = (e) => (e.decision === "rejected" ? "rejected" : "approved");
+const approvalText = (actor, e) => `${actor} ${approvalWord(e)} PR ${e.pr}`;
 // The actor of an approval event (docs/design.md 10.3): `supervisor` when a `supervisor.approve` matches the approved
 // decision's PR and head, else the event's `role`. Where both records carry a review id, only the id decides (the
 // `supervisor.approve` writer stores `id: review:<reviewId>`). Else the same login and a `supervisor.approve` at or before
@@ -315,13 +329,12 @@ function approvalActor(e, supervisorApproves) {
 }
 function approvalLineEvent(e, issueOfPr, supervisorApproves) {
   const actor = approvalActor(e, supervisorApproves);
-  const word = e.decision === "rejected" ? "rejected" : "approved";
   return {
     kind: "approval",
     pr: e.pr ?? null,
     issue: e.issue ?? issueOfPr.get(e.pr) ?? null,
     outcome: e.decision ?? null,
-    text: `${APPROVAL_TEXT[`${actor}:${word}`] ?? `${actor} ${word}`} PR ${e.pr}`,
+    text: approvalText(actor, e),
     approval: { state: approvalState(actor, e.decision), by: e.by ?? null, actor, pr: e.pr ?? null, head: e.head ?? null, at: e.decidedAt ?? e.at },
   };
 }
@@ -365,11 +378,65 @@ export function lineEvents(state, { since = null, until = null, issue = null, si
   return { events: list, range, truncated: first !== null && lower !== null && lower < first };
 }
 
+// The line event of each log kind: (event, ctx), where ctx holds `add`, `out`, `issueOfPr`, `supervisorApproves`, `runOf` and
+// the `holds` seen so far. A row that returns `false` leaves the event to the checks after the table.
+const issueOfEvent = (e, c) => e.issue ?? c.issueOfPr.get(e.pr) ?? null;
+const mergeRow = (kind, text) => (e, c) => c.add(ms(e.at), kind, { issue: issueOfEvent(e, c), pr: e.pr ?? null, text: text(e) });
+const quotaRow = (kind, text) => (e, c) => {
+  const f = c.runOf.get(e.run);
+  const base = f ? { issue: f.issue, pr: f.pr, role: f.run.role, station: f.station, run: e.run, provider: f.run.provider ?? null } : { run: e.run };
+  c.add(ms(e.at), kind, { ...base, text: text(base.role ?? "run", e.pool) });
+};
+const supervisorRow = (e, c) => {
+  const s = supervisorEvent(e, c.issueOfPr);
+  c.add(ms(e.at), s.kind, s);
+};
+const LINE_ROWS = byKind({
+  merged: mergeRow("merge", (e) => `PR ${e.pr} merged${e.issue ? ` (#${e.issue})` : ""}`),
+  "merge.start": mergeRow("merge.start", (e) => `merge of PR ${e.pr} started`),
+  "merge.failed": mergeRow("merge.failed", (e) => `merge of PR ${e.pr} failed${e.failure ? `: ${e.failure}` : ""}`),
+  "merge.unknown": mergeRow("merge.unknown", (e) => `merge of PR ${e.pr} has an unknown outcome`),
+  "merge.done": mergeRow("merge.done", (e) => `merge of PR ${e.pr} finished`),
+  "implementer.event": (e, c) => {
+    if (e.event !== "sync-main" || !MERGE_REWORK.has(e.reason)) return false;
+    return mergeRow("rework", (x) => `PR ${x.pr} sent back for rework`)(e, c);
+  },
+  "issue.closed": (e, c) => c.add(ms(e.at), "close", { issue: e.issue ?? null, pr: e.pr ?? null, text: `#${e.issue} closed` }),
+  "run.suspended": quotaRow("quota.wait", (role, pool) => `${role} waits for ${pool} quota`),
+  "run.resumed": quotaRow("quota.resumed", (role, pool) => `${role} resumed on ${pool}`),
+  ...Object.fromEntries(SUPERVISOR_KINDS.map((kind) => [kind, supervisorRow])),
+  approval: (e, c) => {
+    const s = approvalLineEvent(e, c.issueOfPr, c.supervisorApproves);
+    c.out.push({ at: iso(ms(e.at)), kind: s.kind, issue: s.issue, pr: s.pr, role: s.approval.actor, station: null, run: null, outcome: s.outcome, provider: null, text: s.text, approval: s.approval });
+  },
+});
+function lineEventOf(e, c) {
+  const row = LINE_ROWS[e.kind];
+  if (row && row(e, c) !== false) return;
+  const at = ms(e.at);
+  const h = trackHold(c.holds, e);
+  if (h) c.add(at, "hold", { issue: h.issue ?? c.issueOfPr.get(h.pr) ?? null, pr: h.pr ?? null, text: holdText(h, holdRef(h)) });
+  else if (isHoldRemoved(e)) {
+    const gone = c.holds.get(e.id);
+    c.add(at, "hold.cleared", { issue: gone?.issue ?? null, pr: gone?.pr ?? null, text: `${gone ? holdRef(gone) : "a hold"} released` });
+  }
+}
+
 // Every line event of the history, in time order, before any filter.
 function allLineEvents({ log, facts, issueOfPr }) {
   const supervisorApproves = log.filter((e) => e.kind === "supervisor.approve");
   const out = [];
   const add = (at, kind, f = {}) => out.push({ at: iso(at), kind, issue: f.issue ?? null, pr: f.pr ?? null, role: f.role ?? null, station: f.station ?? null, run: f.run ?? null, outcome: f.outcome ?? null, provider: f.provider ?? null, text: f.text });
+  runLineEvents(facts, add);
+  const runOf = new Map(facts.map((f) => [f.run.run, f]));
+  const ctx = { add, out, issueOfPr, supervisorApproves, runOf, holds: new Map() };
+  for (const e of log) lineEventOf(e, ctx);
+  // Time order; events at one time keep the order they were made in (start, bind, handover, verdict, end).
+  return out.map((e, i) => [e, i]).sort((a, b) => ms(a[0].at) - ms(b[0].at) || a[1] - b[1]).map((x) => x[0]);
+}
+
+// The events of the runs: start, bind, handover, verdict and end of each.
+function runLineEvents(facts, add) {
   const seen = new Set();
   const sorted = [...facts].sort((a, b) => a.start - b.start);
   // The run before each run on its issue: the issue's newest run with a station that started earlier (of several at that
@@ -397,38 +464,6 @@ function allLineEvents({ log, facts, issueOfPr }) {
     if (f.reported !== null) add(f.reported, "verdict", { ...base, outcome: f.outcome, text: `${r.role} ${VERDICT_WORD[f.outcome]} ${label(f)}` });
     if (f.end !== null) add(f.end, "run.end", { ...base, outcome: f.line.at(-1)?.to ?? null, text: `${r.role} ended on ${label(f)}` });
   }
-  const runOf = new Map(facts.map((f) => [f.run.run, f]));
-  const holds = new Map();
-  for (const e of log) {
-    const at = ms(e.at);
-    if (e.kind === "merged") add(at, "merge", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `PR ${e.pr} merged${e.issue ? ` (#${e.issue})` : ""}` });
-    else if (e.kind === "merge.start") add(at, "merge.start", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `merge of PR ${e.pr} started` });
-    else if (e.kind === "merge.failed") add(at, "merge.failed", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `merge of PR ${e.pr} failed${e.failure ? `: ${e.failure}` : ""}` });
-    else if (e.kind === "merge.unknown") add(at, "merge.unknown", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `merge of PR ${e.pr} has an unknown outcome` });
-    else if (e.kind === "merge.done") add(at, "merge.done", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `merge of PR ${e.pr} finished` });
-    else if (e.kind === "implementer.event" && e.event === "sync-main" && MERGE_REWORK.has(e.reason)) add(at, "rework", { issue: e.issue ?? issueOfPr.get(e.pr) ?? null, pr: e.pr ?? null, text: `PR ${e.pr} sent back for rework` });
-    else if (e.kind === "issue.closed") add(at, "close", { issue: e.issue ?? null, pr: e.pr ?? null, text: `#${e.issue} closed` });
-    else if (e.kind === "run.suspended" || e.kind === "run.resumed") {
-      const f = runOf.get(e.run);
-      const base = f ? { issue: f.issue, pr: f.pr, role: f.run.role, station: f.station, run: e.run, provider: f.run.provider ?? null } : { run: e.run };
-      add(at, e.kind === "run.suspended" ? "quota.wait" : "quota.resumed", { ...base, text: e.kind === "run.suspended" ? `${base.role ?? "run"} waits for ${e.pool} quota` : `${base.role ?? "run"} resumed on ${e.pool}` });
-    } else if (holdEntry(e)) {
-      const h = holdEntry(e);
-      holds.set(h.id, h);
-      add(at, "hold", { issue: h.issue ?? issueOfPr.get(h.pr) ?? null, pr: h.pr ?? null, text: `${h.paused ? "paused" : "held"} ${h.issue ? `#${h.issue}` : `PR ${h.pr}`}${h.reason ? `: ${h.reason}` : ""}` });
-    } else if (SUPERVISOR_KINDS.includes(e.kind)) {
-      const s = supervisorEvent(e, issueOfPr);
-      add(at, s.kind, s);
-    } else if (e.kind === "approval") {
-      const s = approvalLineEvent(e, issueOfPr, supervisorApproves);
-      out.push({ at: iso(at), kind: s.kind, issue: s.issue, pr: s.pr, role: s.approval.actor, station: null, run: null, outcome: s.outcome, provider: null, text: s.text, approval: s.approval });
-    } else if (e.type === "runtime.remove" && e.kind === "hold") {
-      const h = holds.get(e.id);
-      add(at, "hold.cleared", { issue: h?.issue ?? null, pr: h?.pr ?? null, text: `${h ? (h.issue ? `#${h.issue}` : `PR ${h.pr}`) : "a hold"} released` });
-    }
-  }
-  // Time order; events at one time keep the order they were made in (start, bind, handover, verdict, end).
-  return out.map((e, i) => [e, i]).sort((a, b) => ms(a[0].at) - ms(b[0].at) || a[1] - b[1]).map((x) => x[0]);
 }
 
 // The brief of one item (spec: engine.md "Line history", the brief): the life of an issue as one ordered list, from the
@@ -471,6 +506,111 @@ function waitsOf(f, log) {
   return { quota, permission };
 }
 
+// The brief entry of each log kind: (event, at, bc, add). `bc` holds the issue and what the rows read. A row adds nothing
+// for an event of another item.
+const BRIEF_MERGE_TEXT = {
+  "merge.queue.added": (e) => `PR ${e.pr} joined the merge queue`,
+  "merge.synced": (e) => `PR ${e.pr} synced with the default branch`,
+  "merge.start": (e) => `merge of PR ${e.pr} started`,
+  "merge.done": (e) => `merge of PR ${e.pr} finished`,
+  "merge.failed": (e) => `merge of PR ${e.pr} failed${e.failure ? `: ${e.failure}` : ""}`,
+  "merge.unknown": (e) => `merge of PR ${e.pr} has an unknown outcome`,
+  merged: (e) => `PR ${e.pr} merged`,
+};
+const BRIEF_MARKS = new Set(["merge.queue.added", "merge.start"]);
+const briefMergeRow = (text) => (e, at, bc, add) => {
+  if (bc.issueOf(e) !== bc.issue) return;
+  add(at, { kind: e.kind, pr: e.pr ?? null, head: e.head ?? null, text: text(e) });
+  if (BRIEF_MARKS.has(e.kind)) bc.mark.push({ at, kind: e.kind });
+};
+const ofIssue = (e, bc) => e.issue === bc.issue || bc.issueOfPr.get(e.pr) === bc.issue;
+const BRIEF_ROWS = byKind({
+  // One entry for the PR the skip was recorded for, at the recorded time, with the full plan reason. It adds no
+  // run or reviewer time: the durations only sum runs.
+  "review.planned": (e, at, bc, add) => {
+    const s = bc.skips.get(e.pr);
+    if (s && s.issue === bc.issue && s.at === at) add(s.at, { kind: "review.skip", pr: e.pr, text: `Review skipped: ${s.reason}` });
+  },
+  "supervisor.approve": (e, at, bc, add) => {
+    if (bc.issueOf(e) !== bc.issue) return;
+    add(at, { kind: "supervisor.approve", pr: e.pr, by: e.by ?? null, head: e.head ?? null, text: `supervisor approved PR ${e.pr}` });
+    bc.mark.push({ at, kind: e.kind });
+  },
+  approval: (e, at, bc, add) => {
+    if (!ofIssue(e, bc)) return;
+    const actor = approvalActor(e, bc.supervisorApproves);
+    add(at, { kind: "approval", pr: e.pr ?? null, by: e.by ?? null, head: e.head ?? null, role: actor, outcome: e.decision ?? null, text: approvalText(actor, e) });
+    if (e.decision === "approved") bc.mark.push({ at, kind: e.kind });
+  },
+  "supervisor.escalate": (e, at, bc, add) => {
+    if (e.ref?.issue !== bc.issue && !(e.ref?.pr && bc.issueOfPr.get(e.ref.pr) === bc.issue)) return;
+    add(at, { kind: "supervisor.escalate", pr: e.ref?.pr ?? null, text: `supervisor escalated ${e.eventKind ?? "an event"}${e.reason ? ` (${e.reason})` : ""}` });
+  },
+  "supervisor.allow": (e, at, bc, add) => {
+    if (!bc.live.some((l) => l.role === e.role && l.from <= at && at <= l.to)) return;
+    add(at, { kind: "supervisor.allow", role: e.role ?? null, by: e.by ?? null, text: `supervisor allowed ${e.role} for ${e.for ?? "a while"}` });
+  },
+  ...Object.fromEntries(Object.entries(BRIEF_MERGE_TEXT).map(([kind, text]) => [kind, briefMergeRow(text)])),
+  "implementer.event": (e, at, bc, add) => {
+    if (e.event !== "sync-main" || !MERGE_REWORK.has(e.reason) || !ofIssue(e, bc)) return;
+    add(at, { kind: "rework", pr: e.pr ?? null, head: e.head ?? null, text: `PR ${e.pr} sent back for rework` });
+  },
+  "issue.cleaned": (e, at, bc, add) => {
+    if (e.issue === bc.issue && !bc.merged) add(at, { kind: "closed", pr: null, text: `#${bc.issue} closed` });
+  },
+});
+
+// The note of a run: the note of its last ended move, else the run's own, unless that is a permission note.
+const runNote = (r, log) => {
+  const endMove = [...log].reverse().find((e) => e.kind === "run" && e.run === r.run && ENDED.includes(e.to) && e.note);
+  return endMove?.note ?? (ENDED.includes(r.state) && r.note && !String(r.note).startsWith("permission:") ? r.note : null);
+};
+const findingCount = (r) => {
+  if (r.role !== "reviewer") return null;
+  return Array.isArray(r.result?.findings) ? r.result.findings.length : 0;
+};
+// The handover entry (before its run) and the run entry of one run of the issue; it also records the run's waits and its span.
+function briefRunEntry(f, i, { mine, log, issue, push, firstMove, endAts, runWaits, live }) {
+  const r = f.run;
+  const before = mine.slice(0, i).findLast((x) => x.station);
+  const idx = firstMove.get(r.run) ?? -1;
+  if (f.station && before && before.station !== f.station) push(f.start, { kind: "handover", pr: f.pr, text: `${before.station} handed #${issue} to ${f.station}` }, idx, 0);
+  const w = waitsOf(f, log);
+  runWaits.set(r.run, w);
+  const started = f.line.find((x) => x.to === "running")?.at ?? null;
+  const reportedAt = f.line.find((x) => REPORTED.includes(x.to))?.at ?? null;
+  const endAt = endAts.get(f);
+  live.push({ role: r.role, from: f.start, to: endAt ?? Infinity });
+  push(f.start, {
+    kind: "run", run: r.run, role: r.role, station: f.station, provider: r.provider ?? null, model: r.model ?? null, attempt: r.attempt ?? 1, pr: f.pr,
+    queued: iso(f.start), started: isoOrNull(started), ended: isoOrNull(endAt), reported: isoOrNull(reportedAt),
+    status: r.result?.status ?? null, findings: findingCount(r),
+    head: r.result?.head ?? null, note: runNote(r, log),
+    quotaWaits: w.quota.map((q) => ({ from: iso(q.from), to: isoOrNull(q.to), pool: q.pool, ms: RUN_STAMP_MS(q.from, q.to) })),
+    permissionWaits: w.permission.map((p) => ({ from: iso(p.from), to: isoOrNull(p.to), request: p.request, subject: p.subject, decision: p.decision, answer: p.answer, by: p.by, waitMs: p.waitMs })),
+  }, idx, 1);
+}
+
+// Durations: time in each role per round (started to ended, less its quota waits), the waits per round.
+function briefRounds(mine, { runWaits, endAts, roundAt }) {
+  const rounds = new Map();
+  const roundOf = (n) => rounds.get(n) ?? rounds.set(n, { round: n, roles: {}, quotaWait: 0, permissionWait: 0 }).get(n);
+  for (const f of mine) {
+    const w = runWaits.get(f.run.run);
+    const row = roundOf(roundAt(f.start));
+    const quota = w.quota.reduce((s, q) => s + (RUN_STAMP_MS(q.from, q.to) ?? 0), 0);
+    const permission = w.permission.reduce((s, p) => s + (p.waitMs ?? 0), 0);
+    const began = f.line.find((x) => x.to === "running")?.at ?? f.start;
+    // Only the part of a quota wait inside started..ended comes off the role's time (a run waits for quota before it runs).
+    const endAt = endAts.get(f);
+    const inside = endAt === null ? 0 : w.quota.reduce((s, q) => s + Math.max(0, Math.min(q.to ?? endAt, endAt) - Math.max(q.from, began)), 0);
+    if (endAt !== null) row.roles[f.run.role] = (row.roles[f.run.role] ?? 0) + Math.max(0, endAt - began - inside);
+    row.quotaWait += quota;
+    row.permissionWait += permission;
+  }
+  return [...rounds.values()].sort((a, b) => a.round - b.round);
+}
+
 export function lineBrief(state, { issue } = {}) {
   if (!Number.isSafeInteger(issue) || issue < 1) throw fail("--issue: not a positive integer");
   const fold = foldOf(state);
@@ -508,63 +648,24 @@ export function lineBrief(state, { issue } = {}) {
   const endAts = new Map(mine.map((f) => [f, endOf(f)]));
   const runWaits = new Map();
   const live = [];
-  mine.forEach((f, i) => {
-    const r = f.run;
-    const before = mine.slice(0, i).findLast((x) => x.station);
-    const idx = firstMove.get(r.run) ?? -1;
-    if (f.station && before && before.station !== f.station) push(f.start, { kind: "handover", pr: f.pr, text: `${before.station} handed #${issue} to ${f.station}` }, idx, 0);
-    const w = waitsOf(f, log);
-    runWaits.set(r.run, w);
-    const started = f.line.find((x) => x.to === "running")?.at ?? null;
-    const reportedAt = f.line.find((x) => REPORTED.includes(x.to))?.at ?? null;
-    const endMove = [...log].reverse().find((e) => e.kind === "run" && e.run === r.run && ENDED.includes(e.to) && e.note);
-    const note = endMove?.note ?? (ENDED.includes(r.state) && r.note && !String(r.note).startsWith("permission:") ? r.note : null);
-    const endAt = endAts.get(f);
-    live.push({ role: r.role, from: f.start, to: endAt ?? Infinity });
-    push(f.start, {
-      kind: "run", run: r.run, role: r.role, station: f.station, provider: r.provider ?? null, model: r.model ?? null, attempt: r.attempt ?? 1, pr: f.pr,
-      queued: iso(f.start), started: isoOrNull(started), ended: isoOrNull(endAt), reported: isoOrNull(reportedAt),
-      status: r.result?.status ?? null, findings: r.role === "reviewer" ? (Array.isArray(r.result?.findings) ? r.result.findings.length : 0) : null,
-      head: r.result?.head ?? null, note,
-      quotaWaits: w.quota.map((q) => ({ from: iso(q.from), to: isoOrNull(q.to), pool: q.pool, ms: RUN_STAMP_MS(q.from, q.to) })),
-      permissionWaits: w.permission.map((p) => ({ from: iso(p.from), to: isoOrNull(p.to), request: p.request, subject: p.subject, decision: p.decision, answer: p.answer, by: p.by, waitMs: p.waitMs })),
-    }, idx, 1);
-  });
+  const rc = { mine, log, issue, push, firstMove, endAts, runWaits, live };
+  mine.forEach((f, i) => briefRunEntry(f, i, rc));
 
   const merged = log.some((e) => e.kind === "merged" && issueOf(e) === issue);
   const holds = new Map();
   const mark = [];
-  const pushAt = push;
+  const bc = { issue, issueOfPr, issueOf, skips, supervisorApproves, live, mark, merged };
   for (const [i, e] of log.entries()) {
     const at = ms(e.at);
-    const push = (t, x) => pushAt(t, x, i);
-    const h = holdEntry(e);
-    if (h) holds.set(h.id, h);
-    if (h && (h.issue === issue || issueOfPr.get(h.pr) === issue)) push(at, { kind: "hold", pr: h.pr ?? null, by: h.by ?? null, text: `${h.paused ? "paused" : "held"} #${issue}${h.reason ? `: ${h.reason}` : ""}` });
-    else if (e.type === "runtime.remove" && e.kind === "hold" && holds.has(e.id) && (holds.get(e.id).issue === issue || issueOfPr.get(holds.get(e.id).pr) === issue)) push(at, { kind: "hold.cleared", pr: holds.get(e.id).pr ?? null, by: e.by ?? null, text: `hold on #${issue} released` });
-    else if (e.kind === "review.planned") {
-      // One entry for the PR the skip was recorded for, at the recorded time, with the full plan reason. It adds no
-      // run or reviewer time: the durations only sum runs.
-      const s = skips.get(e.pr);
-      if (s && s.issue === issue && s.at === at) push(s.at, { kind: "review.skip", pr: e.pr, text: `Review skipped: ${s.reason}` });
-    }
-    else if (e.kind === "supervisor.approve" && issueOf(e) === issue) { push(at, { kind: "supervisor.approve", pr: e.pr, by: e.by ?? null, head: e.head ?? null, text: `supervisor approved PR ${e.pr}` }); mark.push({ at, kind: e.kind }); }
-    else if (e.kind === "approval" && (e.issue === issue || issueOfPr.get(e.pr) === issue)) {
-      const actor = approvalActor(e, supervisorApproves);
-      const word = e.decision === "rejected" ? "rejected" : "approved";
-      push(at, { kind: "approval", pr: e.pr ?? null, by: e.by ?? null, head: e.head ?? null, role: actor, outcome: e.decision ?? null, text: `${actor} ${word} PR ${e.pr}` });
-      if (e.decision === "approved") mark.push({ at, kind: e.kind });
-    }
-    else if (e.kind === "supervisor.escalate" && (e.ref?.issue === issue || (e.ref?.pr && issueOfPr.get(e.ref.pr) === issue))) push(at, { kind: "supervisor.escalate", pr: e.ref?.pr ?? null, text: `supervisor escalated ${e.eventKind ?? "an event"}${e.reason ? ` (${e.reason})` : ""}` });
-    else if (e.kind === "supervisor.allow") {
-      if (live.some((l) => l.role === e.role && l.from <= at && at <= l.to)) push(at, { kind: "supervisor.allow", role: e.role ?? null, by: e.by ?? null, text: `supervisor allowed ${e.role} for ${e.for ?? "a while"}` });
-    } else if (["merge.queue.added", "merge.synced", "merge.start", "merge.done", "merge.failed", "merge.unknown", "merged"].includes(e.kind) && issueOf(e) === issue) {
-      const text = { "merge.queue.added": `PR ${e.pr} joined the merge queue`, "merge.synced": `PR ${e.pr} synced with the default branch`, "merge.start": `merge of PR ${e.pr} started`, "merge.done": `merge of PR ${e.pr} finished`, "merge.failed": `merge of PR ${e.pr} failed${e.failure ? `: ${e.failure}` : ""}`, "merge.unknown": `merge of PR ${e.pr} has an unknown outcome`, merged: `PR ${e.pr} merged` }[e.kind];
-      push(at, { kind: e.kind, pr: e.pr ?? null, head: e.head ?? null, text });
-      if (e.kind === "merge.queue.added" || e.kind === "merge.start") mark.push({ at, kind: e.kind });
-    } else if (e.kind === "implementer.event" && e.event === "sync-main" && ["merge-refused", "conflict"].includes(e.reason) && (e.issue === issue || issueOfPr.get(e.pr) === issue)) {
-      push(at, { kind: "rework", pr: e.pr ?? null, head: e.head ?? null, text: `PR ${e.pr} sent back for rework` });
-    } else if (e.kind === "issue.cleaned" && e.issue === issue && !merged) push(at, { kind: "closed", pr: null, text: `#${issue} closed` });
+    const add = (t, x) => push(t, x, i);
+    const h = trackHold(holds, e);
+    const holdOfIssue = (hold) => hold.issue === issue || issueOfPr.get(hold.pr) === issue;
+    if (h) {
+      if (holdOfIssue(h)) add(at, { kind: "hold", pr: h.pr ?? null, by: h.by ?? null, text: holdText(h, `#${issue}`) });
+    } else if (isHoldRemoved(e)) {
+      const gone = holds.get(e.id);
+      if (gone && holdOfIssue(gone)) add(at, { kind: "hold.cleared", pr: gone.pr ?? null, by: e.by ?? null, text: `hold on #${issue} released` });
+    } else BRIEF_ROWS[e.kind]?.(e, at, bc, add);
   }
 
   const list = out.sort((a, b) => a.at - b.at || a.idx - b.idx || a.sub - b.sub);
@@ -575,23 +676,7 @@ export function lineBrief(state, { issue } = {}) {
     return entry;
   });
 
-  // Durations: time in each role per round (started to ended, less its quota waits), the waits per round, and the maintainer's.
-  const rounds = new Map();
-  const roundOf = (n) => rounds.get(n) ?? rounds.set(n, { round: n, roles: {}, quotaWait: 0, permissionWait: 0 }).get(n);
-  for (const f of mine) {
-    const w = runWaits.get(f.run.run);
-    const n = roundAt(f.start);
-    const row = roundOf(n);
-    const quota = w.quota.reduce((s, q) => s + (RUN_STAMP_MS(q.from, q.to) ?? 0), 0);
-    const permission = w.permission.reduce((s, p) => s + (p.waitMs ?? 0), 0);
-    const began = f.line.find((x) => x.to === "running")?.at ?? f.start;
-    // Only the part of a quota wait inside started..ended comes off the role's time (a run waits for quota before it runs).
-    const endAt = endAts.get(f);
-    const inside = endAt === null ? 0 : w.quota.reduce((s, q) => s + Math.max(0, Math.min(q.to ?? endAt, endAt) - Math.max(q.from, began)), 0);
-    if (endAt !== null) row.roles[f.run.role] = (row.roles[f.run.role] ?? 0) + Math.max(0, endAt - began - inside);
-    row.quotaWait += quota;
-    row.permissionWait += permission;
-  }
+  // The time that waits on the maintainer.
   const waitSpans = [];
   const closeAt = (from, extra) => [...mark.filter((m) => m.at > from).map((m) => m.at), ...mine.filter((f) => f.start > from).map((f) => f.start), ...extra].sort((a, b) => a - b)[0] ?? null;
   for (const f of mine) {
@@ -609,7 +694,7 @@ export function lineBrief(state, { issue } = {}) {
   const partial = mine.some((f) => f.line[0]?.to !== "queued" || (first !== null && ms(f.run.times?.admitted ?? "") < first));
   return {
     issue, entries,
-    durations: { rounds: [...rounds.values()].sort((a, b) => a.round - b.round), maintainerWait: { totalMs: spans.reduce((s, x) => s + (x.ms ?? 0), 0), spans } },
+    durations: { rounds: briefRounds(mine, { runWaits, endAts, roundAt }), maintainerWait: { totalMs: spans.reduce((s, x) => s + (x.ms ?? 0), 0), spans } },
     range, truncated: fallback || partial || (first !== null && list.length > 0 && list[0].at < first),
   };
 }
