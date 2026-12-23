@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-115 views, 330 sites.
+115 views, 331 sites.
 
 ## Board
 
@@ -54,7 +54,7 @@ Component `TaskBoard` in `client/TaskBoard.tsx`.
 
 ## Block dialog
 
-Component `BlockDialog` in `client/TaskBoard.tsx`.
+Component `BlockBody` in `client/TaskBoard.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -110,7 +110,7 @@ Component `RunWorkButtons` in `client/WorkClose.tsx`.
 
 ## Close dialog
 
-Component `CloseWorkDialog` in `client/WorkClose.tsx`.
+Component `CloseWorkBody` in `client/WorkClose.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -121,7 +121,7 @@ Component `CloseWorkDialog` in `client/WorkClose.tsx`.
 
 ## Hand back sheet
 
-Component `HandBackSheet` in `client/HandBack.tsx`.
+Component `HandBackBody` in `client/HandBack.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -378,7 +378,7 @@ Component `RequestsIndicator` in `client/Requests.tsx`.
 
 ## Requests sheet
 
-Component `RequestsList` in `client/Requests.tsx`.
+Component `RequestsListOpen` in `client/Requests.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -781,7 +781,7 @@ Component `RangeSheet` in `client/AgentsLine.tsx`.
 
 ## Already-running dialog
 
-Component `AlreadyRunningDialog` in `client/AlreadyRunningDialog.tsx`.
+Component `AlreadyRunningBody` in `client/AlreadyRunningDialog.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -839,7 +839,7 @@ Component `DiffSheet` in `client/ApmSettings.tsx`.
 
 ## New profile sheet
 
-Component `NewProfile` in `client/ApmSettings.tsx`.
+Component `NewProfileBody` in `client/ApmSettings.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -925,7 +925,7 @@ Component `SaveDialog` in `client/ApmSettings.tsx`.
 
 ## Override dialog
 
-Component `OverrideDialog` in `client/ApmSettings.tsx`.
+Component `OverrideBody` in `client/ApmSettings.tsx`.
 
 | Name | Kind |
 |---|---|
@@ -1053,6 +1053,7 @@ Component `About` in `client/About.tsx`.
 | Name | Kind |
 |---|---|
 | About › Back | control |
+| About › Refresh | control |
 | About › Copy diagnostics | control |
 
 ## About line
@@ -1081,7 +1082,7 @@ Component `RepoField` in `client/SettingsView.tsx`.
 
 ## Repository picker
 
-Component `RepoPicker` in `client/SettingsView.tsx`.
+Component `RepoPickerOpen` in `client/SettingsView.tsx`.
 
 | Name | Kind |
 |---|---|

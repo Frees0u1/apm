@@ -10,7 +10,9 @@ import {
   canSendRequest, confirmRequest, discardRequest, firstLineOf, MAX_IMAGES, paginate, partitionRequests, refreshRequests, requestChips, withEditedImages, withEditedWords, newRequestId, reopenRequest, requestProviders, requestsFeed, retryRequest, clearRequest, reviseRequest, setRequestType, setTypeSuccessMessage, submitRequest, SUBMITTED_PAGE_SIZE, undoRequest,
   type IssueCard, type RequestChip, type RequestImage, type RequestRow,
 } from "../shared/contracts";
-import { canAttach, ImageTarget, pickImages, readImages, Thumbnails } from "./images";
+import { withoutImage } from "./draftImages";
+import { createSlotTimer } from "./timers";
+import { canAttach,ImageTarget, pickImages, readImages, Thumbnails } from "./images";
 import { useNow } from "./useNow";
 import type { LoginState } from "./login";
 import { lift, optical, radius, space, type } from "./tokens";
@@ -95,19 +97,21 @@ export function RequestsProvider(p: {
   // The request whose Confirm & file succeeded: its button shows the check for a moment before the sheet closes.
   const [doneId, setDoneId] = useState<string | null>(null);
   const doneRef = useRef<string | null>(null);
-  const doneTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const doneTimer = useRef(createSlotTimer());
   const confirming = useRef(new Set<string>());
+  // A second request finishing replaces the first one's timer, so the first never clears the second's check early.
   const finishPreview = (id: string) => {
     if (doneRef.current === id) return;
     doneRef.current = id;
     setDoneId(id);
-    doneTimer.current = setTimeout(() => {
+    doneTimer.current.set(DONE_MS, () => {
+      if (doneRef.current !== id) return;
       doneRef.current = null;
       setDoneId(null);
       setPreviewId((cur) => (cur === id ? null : cur));
-    }, DONE_MS);
+    });
   };
-  useEffect(() => () => clearTimeout(doneTimer.current), []);
+  useEffect(() => { const t = doneTimer.current; return () => t.clear(); }, []);
   const [refreshing, setRefreshing] = useState(false);
   const refreshSeq = useRef(0);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -374,7 +378,7 @@ function ComposeSheet(p: {
   return (
     <Sheet title="New request" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[4], gap: space[3] }}>
       <ComposeBody {...p} repo={repo} fieldKey={field.key} initial={field.initial} picking={picking} canSend={canSend} images={images} chosen={chosen} onChosen={setChosen}
-        onText={edit} onPicking={setPicking} onSendNow={send} onFiles={(f) => void addFiles(f)} onRemoveImage={(i) => changeImages(images.filter((_, j) => j !== i))} />
+        onText={edit} onPicking={setPicking} onSendNow={send} onFiles={(f) => void addFiles(f)} onRemoveImage={(i) => changeImages(withoutImage(draft.images, images[i]))} />
     </Sheet>
   );
 }
@@ -729,27 +733,25 @@ const clock = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-function RequestsList(p: {
+type RequestsListProps = {
   open: boolean; rows: RequestRow[]; busy: string | null; refreshing: boolean; canChange: boolean; onClose(): void; onRefresh(): void; onNew(): void;
   onPreview(r: RequestRow): void; onDiscard(r: RequestRow): void;
   onChange(r: RequestRow): void; onCloseIssue(r: RequestRow): void; onRetry(r: RequestRow): void; onClear(r: RequestRow): void; onEdit(r: RequestRow): void; onSetType(r: RequestRow): void;
-}) {
+};
+
+// Every time the sheet opens, unfinished items (drafting, preview, filing, failed) show first and submitted items start
+// collapsed on page 1: the body mounts only while the sheet is open, so its state starts fresh.
+function RequestsList(p: RequestsListProps) {
+  return p.open ? <RequestsListOpen {...p} /> : null;
+}
+
+function RequestsListOpen(p: RequestsListProps) {
   const [submittedOpen, setSubmittedOpen] = useState(false);
   const [page, setPage] = useState(1);
-  // Every time the sheet opens, unfinished items (drafting, preview, filing, failed) show first and submitted items start collapsed on page 1.
-  // Adjusted during render when `open` turns true (React's "adjust state when a prop changes").
-  const [wasOpen, setWasOpen] = useState(p.open);
-  if (p.open !== wasOpen) {
-    setWasOpen(p.open);
-    if (p.open) {
-      setSubmittedOpen(false);
-      setPage(1);
-    }
-  }
-  const ticking = p.open && p.rows.some((r) => r.status === "drafting" || r.status === "filing");
+  const ticking = p.rows.some((r) => r.status === "drafting" || r.status === "filing");
   const now = useNow(ticking ? 1000 : null);
   return (
-    <Sheet title="Requests" open={p.open} onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[4], gap: space[3] }}>
+    <Sheet title="Requests" open onOpenChange={(o) => { if (!o) p.onClose(); }} contentContainerStyle={{ padding: space[4], gap: space[3] }}>
       <View style={{ alignItems: "flex-start" }}>
         <Btn kind="secondary" icon="Plus" label="New request" a11y="New request" onPress={p.onNew} />
       </View>

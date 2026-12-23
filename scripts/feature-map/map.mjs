@@ -23,7 +23,7 @@ export const GROUPS = [
 
   // ── Tasks ────────────────────────────────────────────────────
   { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", sheets: [["Move sheet", "{picking ? `#${picking.number}` : \"Move\"}"]], controls: [["Move target", "{columnTitle(s)}"], ["Move sheet action", "{`${a.label} #${picking.number}`}"]] },
-  { view: "Block dialog", file: "TaskBoard.tsx", component: "BlockDialog", sheets: [["Block dialog", "{target ? `Block ${refOf(target, multi)}` : \"Block\"}"]], controls: [["Cancel", "Cancel"], ["Block", "{target ? `Block issue ${refOf(target, multi)}` : \"Block\"}"]] },
+  { view: "Block dialog", file: "TaskBoard.tsx", component: "BlockBody", sheets: [["Block dialog", "Block "]], controls: [["Cancel", "Cancel"], ["Block", "Block issue "]] },
   { view: "Multiline field", file: "TaskBoard.tsx", component: "Multiline", controls: [["Text field", "{label}"]] },
   {
     view: "Task card", file: "TaskBoard.tsx", component: "IssueCard",
@@ -36,13 +36,13 @@ export const GROUPS = [
   },
   { view: "Run work buttons", file: "WorkClose.tsx", component: "RunWorkButtons", controls: [["Resume", "Resume #"], ["Pause", "Pause #"], ["Close", "Close #"]] },
   {
-    view: "Close dialog", file: "WorkClose.tsx", component: "CloseWorkDialog", sheets: [["Close dialog", "{target ? `Close #${target.issue}` : \"Close\"}"]],
-    controls: [["Reason", "Reason"], ["Cancel", "Cancel"], ["Close for good", "{target ? `Close #${target.issue} for good` : \"Close\"}"]],
+    view: "Close dialog", file: "WorkClose.tsx", component: "CloseWorkBody", sheets: [["Close dialog", "Close #"]],
+    controls: [["Reason", "Reason"], ["Cancel", "Cancel"], ["Close for good", "Close #"]],
   },
 
   {
-    view: "Hand back sheet", file: "HandBack.tsx", component: "HandBackSheet", sheets: [["Hand back sheet", "{target ? `Hand back #${target.number}` : \"Hand back\"}"]],
-    controls: [["Agent", "Agent ", 1], ["Agent ID", "Agent ID"], ["Cancel", "Cancel"], ["Hand back", "{target ? `${label} #${target.number}` : label}"]],
+    view: "Hand back sheet", file: "HandBack.tsx", component: "HandBackBody", sheets: [["Hand back sheet", "Hand back #"]],
+    controls: [["Agent", "Agent "], ["Agent ID", "Agent ID"], ["Cancel", "Cancel"], ["Hand back", "{`${label} #${target.number}`}"]],
   },
 
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
@@ -129,7 +129,7 @@ export const GROUPS = [
   },
   { view: "Request toast", file: "Requests.tsx", component: "RequestToast", controls: [["Toast", "{a11y}"], ["Dismiss", "Dismiss"]] },
   { view: "Requests indicator", file: "Requests.tsx", component: "RequestsIndicator", controls: [["Indicator", "{label}", 2], ["Open requests", "Requests: "]] },
-  { view: "Requests sheet", file: "Requests.tsx", component: "RequestsList", sheets: [["Requests sheet", "Requests"]], controls: [["New request", "New request"]] },
+  { view: "Requests sheet", file: "Requests.tsx", component: "RequestsListOpen", sheets: [["Requests sheet", "Requests"]], controls: [["New request", "New request"]] },
   {
     view: "Request row", file: "Requests.tsx", component: "RequestRowCard",
     controls: [
@@ -206,7 +206,7 @@ export const GROUPS = [
   { view: "Log sheet", file: "AgentsLine.tsx", component: "LogSheet", sheets: [["Log sheet", "Log"]], controls: [] },
   { view: "Range sheet", file: "AgentsLine.tsx", component: "RangeSheet", sheets: [["Range sheet", "Range"]], controls: [["Range choice", "{c.label}"], ["Task life issue number", "Task life issue number"], ["Show task life", "Show task life"]] },
   {
-    view: "Already-running dialog", file: "AlreadyRunningDialog.tsx", component: "AlreadyRunningDialog", sheets: [["Already-running dialog", "Implementer already running"]],
+    view: "Already-running dialog", file: "AlreadyRunningDialog.tsx", component: "AlreadyRunningBody", sheets: [["Already-running dialog", "Implementer already running"]],
     controls: [["Cancel", "Cancel"], ["Open run", "Open run "], ["Open agent", "Open agent for #"]],
   },
 
@@ -227,7 +227,7 @@ export const GROUPS = [
   },
   { view: "Profile diff", file: "ApmSettings.tsx", component: "DiffSheet", sheets: [["Profile diff sheet", "Diff "]], controls: [["Compare with", "(no label)"]] },
   {
-    view: "New profile sheet", file: "ApmSettings.tsx", component: "NewProfile", sheets: [["New profile sheet", "New profile"]],
+    view: "New profile sheet", file: "ApmSettings.tsx", component: "NewProfileBody", sheets: [["New profile sheet", "New profile"]],
     controls: [["Name", "Profile name"], ["Empty", "Empty"], ["Template", "{p.kind === \"template\" ? `${p.name.replace(/^repo:/, \"\")} (template)` : p.name}"], ["Cancel", "Cancel"], ["Create", "Create the profile"]],
   },
   { view: "Overrides strip", file: "ApmSettings.tsx", component: "OverridesStrip", controls: [["Remove override", "Remove the override of "]] },
@@ -253,7 +253,7 @@ export const GROUPS = [
     controls: [["Close", "Close"], ["Cancel", "Cancel"], ["Save", "Save to "]],
   },
   {
-    view: "Override dialog", file: "ApmSettings.tsx", component: "OverrideDialog", sheets: [["Override dialog", "Override for a while"]],
+    view: "Override dialog", file: "ApmSettings.tsx", component: "OverrideBody", sheets: [["Override dialog", "Override for a while"]],
     controls: [["New value", "New value"], ["Duration choice", "(no label)"], ["Custom duration", "Custom duration"], ["Reason", "Reason"], ["Cancel", "Cancel"], ["Apply", "{label}"]],
   },
 
@@ -294,12 +294,12 @@ export const GROUPS = [
     view: "Request settings", file: "SettingsView.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", "{picking === \"model\" ? \"Model\" : \"Drafting agent\"}"]],
     controls: [["Automatic", "Automatic"], ["Drafting agent", "Choose the drafting agent"], ["Drafting model", "Choose the drafting model"], ["Agent choice", "{x.label}"], ["Provider default", "Provider default"], ["Model choice", "{m.label}"]],
   },
-  { view: "About", file: "About.tsx", component: "About", controls: [["Back", "Back to Settings"], ["Copy diagnostics", "Copy diagnostics"]] },
+  { view: "About", file: "About.tsx", component: "About", controls: [["Back", "Back to Settings"], ["Refresh", "Refresh About"], ["Copy diagnostics", "Copy diagnostics"]] },
   { view: "About line", file: "About.tsx", component: "AboutLine", controls: [["Repair", "{fix.a11y}"]] },
   { view: "Workflows", file: "About.tsx", component: "Workflows", controls: [["Open workflow", "Open "]] },
   { view: "Repository field", file: "SettingsView.tsx", component: "RepoField", controls: [["Repositories", "{value.length ? `Repositories: ${value.join(\", \")}. Change` : \"Choose repositories\"}"]] },
   {
-    view: "Repository picker", file: "SettingsView.tsx", component: "RepoPicker", sheets: [["Repository picker sheet", "Choose repositories"]],
+    view: "Repository picker", file: "SettingsView.tsx", component: "RepoPickerOpen", sheets: [["Repository picker sheet", "Choose repositories"]],
     controls: [["Search", "Search repositories"], ["Done", "Done, "], ["Add", "Add "]],
   },
 

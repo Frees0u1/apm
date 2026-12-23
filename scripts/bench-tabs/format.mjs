@@ -13,8 +13,10 @@ export function median(xs) {
  * One tab, one side, from its runs. A run is `{ cold, warm }`, each a map from read name to
  * `{ ms } | { skipped } | { na } | { error }`. `names` are the reads that count for the tab (the shell's reads are not
  * among them). The tab time of a run is its slowest read; the result is the median over the runs.
+ * `firstOf` (optional) lists reads by preference: the first content of a run is the cold time of the first of them that
+ * gave one, so a side without the preferred read is timed by the next. `first` is the median, null when none gave a time.
  */
-export function summarize(runs, names, warnings = []) {
+export function summarize(runs, names, warnings = [], firstOf = []) {
   const phase = (key) => {
     const perRun = runs.map((r) => names.flatMap((n) => (r[key]?.[n] && "ms" in r[key][n] ? [r[key][n].ms] : [])));
     const tab = median(perRun.filter((x) => x.length).map((x) => Math.max(...x)));
@@ -30,7 +32,10 @@ export function summarize(runs, names, warnings = []) {
     const x = r.cold?.[n];
     return x && field in x ? [[n, x[field]]] : [];
   }))).entries()].map(([name, why]) => ({ name, why }));
-  return { cold: cold.tab, warm: warm.tab, slowest, reads: cold.reads, skipped: notes("skipped"), na: notes("na"), errors: notes("error"), warnings };
+  const firstRead = (r) => firstOf.find((n) => r.cold?.[n] && "ms" in r.cold[n]);
+  const firsts = runs.flatMap((r) => { const n = firstRead(r); return n ? [r.cold[n].ms] : []; });
+  const first = firstOf.length ? { ms: median(firsts), read: runs.map(firstRead).find(Boolean) ?? null } : null;
+  return { cold: cold.tab, warm: warm.tab, first, slowest, reads: cold.reads, skipped: notes("skipped"), na: notes("na"), errors: notes("error"), warnings };
 }
 
 const ms = (x) => (x === null || x === undefined ? "–" : `${Math.round(x)} ms`);
@@ -58,6 +63,17 @@ export function renderTable(tabs, tree, base) {
     ? ["| Tab | Cold before | Cold after | Cold change | Warm before | Warm after | Warm change | Slowest read (after, cold) |", "|---|---:|---:|---:|---:|---:|---:|---|"]
     : ["| Tab | Cold | Warm | Slowest read (cold) |", "|---|---:|---:|---|"];
   return [...head, ...rows].join("\n");
+}
+
+/**
+ * The first content of the tabs that have one (reads.mjs FIRST_CONTENT), one line each, under the table: the read that
+ * gave it and its cold time, with the ref's beside it when there is a base. Empty when no tab has one.
+ */
+export function renderFirst(tabs, tree, base) {
+  const one = (s) => (s?.first ? `${ms(s.first.ms)} (${s.first.read ?? "no read"})` : "n/a");
+  return tabs.filter((t) => tree[t]?.first).map((t) => (base
+    ? `- ${t} first content (cold): ${one(base[t])} before, ${one(tree[t])} after`
+    : `- ${t} first content (cold): ${one(tree[t])}`)).join("\n");
 }
 
 /** The two header lines of the Markdown output. meta.identity names who ran the GitHub reads: "person" or "app". */

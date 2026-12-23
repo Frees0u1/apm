@@ -11,6 +11,7 @@ import { useAct, type Act } from "./act";
 import { forYouClear } from "./format";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, INPUT_FONT_COMPACT, InlineError, MONO, Skeleton, useUi } from "./kit";
+import { confirmKey, isArmed } from "./confirmKey";
 import { displayOptionLabel, groupDecisionOptions, recAttribution, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
@@ -403,10 +404,10 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const workflowButton = (o: DecisionOption) => {
     const a11y = `Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`;
     if (o.id !== "drop") return <Btn kind="secondary" label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => answer(o)} />;
-    if (confirmDrop !== d.id) return <Btn kind="quiet" label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => setConfirmDrop(d.id)} />;
+    if (!isArmed(confirmDrop, repo, d.id)) return <Btn kind="quiet" label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => setConfirmDrop(confirmKey(repo, d.id))} />;
     return (
       <Btn kind="danger" label={`${optionLabel(o)}: close and release everything`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
-        onPress={() => void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`)} />
+        onPress={() => { setConfirmDrop(null); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />
     );
   };
   return (
@@ -431,7 +432,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       {p.failure(repo, key)}
       {discussErrors[key] ? <InlineError text={`Couldn't start discussion: ${discussErrors[key]}`} /> : null}
       {p.actions(<>
-        {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => setOpenMenu(menuOpen ? null : key)} /> : null}
+        {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { setConfirmDrop(null); setConfirmClose(null); setOpenMenu(menuOpen ? null : key); }} /> : null}
         <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
         {compact ? null : discussBtn}
         {compact ? null : chatBtn}
@@ -463,10 +464,10 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
             <View style={{ gap: optical }}>
               <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
                 {optionBody(closeOption)}
-                {confirmClose !== d.id
-                  ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => setConfirmClose(d.id)} />
+                {!isArmed(confirmClose, repo, d.id)
+                  ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => setConfirmClose(confirmKey(repo, d.id))} />
                   : <Btn kind="danger" label={`Confirm: ${optionLabel(closeOption)}`} a11y={`Confirm ${d.id}: ${optionLabel(closeOption)}`} disabled={!!busy}
-                    onPress={() => void p.send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`)} />}
+                    onPress={() => { setConfirmClose(null); void p.send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`); }} />}
               </View>
             </View>
           ) : null}

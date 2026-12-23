@@ -18,7 +18,8 @@ const LINE = keys<LineData>({ crates: true, stations: true, engine: true, shippe
 const CRATE = keys<Crate>({ issue: true, title: true, prs: true, station: true, agents: true, since: true, trail: true, waitsOnYou: true, paused: true, approval: true, rework: true, reviewSkip: true, merge: true, idle: true });
 const STAMP = keys<Stamp>({ station: true, outcome: true, at: true, pr: true });
 const STATION = keys<StationState>({ station: true, word: true, tone: true, slots: true });
-const HEAD = keys<EngineHead>({ word: true, tone: true, facts: true, running: true });
+// The replayed engine carries string facts only; `chips` belongs to the live booth.
+const HEAD = keys<Omit<EngineHead, "chips">>({ word: true, tone: true, facts: true, running: true });
 const AGENT = keys<CardAgent>({ id: true, run: true, name: true, role: true, provider: true, model: true, status: true, since: true, open: true });
 const OPTIONAL = ["waitsOnYou", "paused", "approval", "rework", "reviewSkip", "merge", "idle"];
 const min = (n: number) => Date.parse("2026-12-10T10:00:00Z") + n * 60_000;
