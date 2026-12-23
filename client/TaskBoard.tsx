@@ -10,6 +10,7 @@ import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
 import { Draggable, DropZone } from "./dnd";
 import { moveDirection, recordTravel } from "./motion";
 import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, msg, open, PickRow, Sheet, useLastValue, useUi, Press, Card, Empty } from "./kit";
+import { useLatest } from "./useLatest";
 import { Meta, StateMark } from "./Marks";
 import { BreakdownLine, EpicLine, useIssueWaiting, WaitingChip } from "./WaitingChip";
 import { OpenApmContext, OpenRunsContext, RepoEnginesContext } from "./RepoEngines";
@@ -512,9 +513,8 @@ function BlockedSheet({ issue, onClose }: {
   });
   // A refused reply keeps its error on `mut`: drop it when another issue opens or the sheet closes, so it never shows on the wrong issue.
   const { reset: resetMut, isPending: mutPending } = mut;
-  const mutPendingRef = useRef(mutPending);
-  useLayoutEffect(() => { mutPendingRef.current = mutPending; });
-  useEffect(() => { if (!mutPendingRef.current) resetMut(); }, [forKey, closed, resetMut]);
+  const mutPendingRef = useLatest(mutPending);
+  useEffect(() => { if (!mutPendingRef.current) resetMut(); }, [forKey, closed, resetMut, mutPendingRef]);
   const send = (unblock: boolean) => issue && mut.mutate({ repo: issue.repo, number: issue.number, body: draft.current, unblock, from: issue.state });
   const b = issue?.blocker;
   const long = !!issue?.context && (issue.context.length > 320 || issue.context.split("\n").length > 6);
