@@ -3,9 +3,9 @@
 // resumes without filing twice. `g` has the github.mjs shape: json(...args) and gh(...args).
 import { ignore } from "../../shared/ignore.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
+import { labelNames } from "../../shared/queue-order.mjs";
 import { sizeLabel, sizesOf } from "./plan.mjs";
 
-const labelsOf = (i) => (i?.labels || []).map((l) => l.name ?? l);
 const CHILD_LINE = /^\s*[-*] \[[ xX]\] #(\d+)\b.*<!-- apm:child (\S+) -->/gm;
 // The children already filed for a parent, from its tracker checklist: { key: number }.
 export const filedChildren = (body) => Object.fromEntries([...String(body || "").matchAll(CHILD_LINE)].map((m) => [m[2], Number(m[1])]));
@@ -21,7 +21,7 @@ export const filedChildren = (body) => Object.fromEntries([...String(body || "")
 //   itemTrailer  (key) => a line that ends the body of the child filed for the key.
 export function fileChildren(g, config, parent, number, children, state, { trailer = "", existing = null, itemTrailer = null } = {}) {
   const sizes = sizesOf(config);
-  const inherited = labelsOf(parent).filter((l) => /^(?:Priority|Area):/.test(l));
+  const inherited = labelNames(parent).filter((l) => /^(?:Priority|Area):/.test(l));
   const nums = filedChildren(parent.body);
   let body = String(parent.body || "").replace(/\s+$/, "");
   if (trailer && body.endsWith(trailer)) body = body.slice(0, -trailer.length).replace(/\s+$/, "");

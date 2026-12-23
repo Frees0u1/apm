@@ -19,6 +19,8 @@ import noStyleLiteral from "./eslint/rules/no-style-literal.mjs";
 import noInlineFirstLine from "./eslint/rules/no-inline-first-line.mjs";
 import noInlineShortSha from "./eslint/rules/no-inline-short-sha.mjs";
 import noInlineUtcDay from "./eslint/rules/no-inline-utc-day.mjs";
+import noInlineSameName from "./eslint/rules/no-inline-same-name.mjs";
+import noInlineLabelNames from "./eslint/rules/no-inline-label-names.mjs";
 import tempDirCleanup from "./eslint/rules/temp-dir-cleanup.mjs";
 import timerNeedsHandle from "./eslint/rules/timer-needs-handle.mjs";
 import effectNeedsCleanup from "./eslint/rules/effect-needs-cleanup.mjs";
@@ -44,16 +46,16 @@ const apm = {
     "no-inline-first-line": noInlineFirstLine,
     "no-inline-short-sha": noInlineShortSha,
     "no-inline-utc-day": noInlineUtcDay,
+    "no-inline-same-name": noInlineSameName,
+    "no-inline-label-names": noInlineLabelNames,
   },
 };
 
 // File-size ratchet: no source file is longer than MAX_LINES. The files that were over it when the rule landed are
 // pinned at their length here. A pin may only be lowered, in the same change that shrinks the file; delete the entry
-// once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
+// once the file is under MAX_LINES. test/scans/lint-rules.test.mjs fails on a pin above the file's real length.
 export const MAX_LINES = 1000;
-export const MAX_LINES_PINS = {
-  "bin/cli.mjs": 1589,
-};
+export const MAX_LINES_PINS = {};
 
 const TS = "**/*.{ts,tsx,mts}";
 const JS = "**/*.{js,mjs,cjs}";
@@ -417,7 +419,14 @@ for (const block of [
     files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}", "index.client.tsx", "scripts/**/*.{mjs,ts,tsx}"],
     ignores: ["shared/helpers.mjs"],
     plugins: { apm },
-    rules: { "apm/no-inline-first-line": "error", "apm/no-inline-short-sha": "error", "apm/no-inline-utc-day": "error" },
+    rules: { "apm/no-inline-first-line": "error", "apm/no-inline-short-sha": "error", "apm/no-inline-utc-day": "error", "apm/no-inline-same-name": "error" },
+  },
+  {
+    name: "apm: no inline label names",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}", "index.client.tsx", "scripts/**/*.{mjs,ts,tsx}"],
+    ignores: ["shared/queue-order.mjs"],
+    plugins: { apm },
+    rules: { "apm/no-inline-label-names": "error" },
   },
   {
     // Runtime code only: a `.catch` that just returns a fallback says why with `ignore()`. test/ and scripts/ are out of scope.

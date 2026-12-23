@@ -1,4 +1,5 @@
-// The text of `apm-flow help`: one line group per command, kept apart from the command switch in bin/cli.mjs.
+// The text of `apm-flow help`: one line group per command, kept apart from the command handlers (COMMAND_TABLE in
+// bin/cli.mjs, and the handler modules in workflow/lib/cli/).
 import { CONFIG_PATH, EXAMPLE_PATH, SCHEDULE_JOBS } from "./config.mjs";
 import { SECTIONS } from "./memory.mjs";
 import * as skills from "./skills.mjs";

@@ -1,6 +1,7 @@
 // Work stops (moved from tick.mjs): adopt orphan Working issues, read the dispatch-wide pause, and stop runs whose
 // work closed or now carries Manual.
 import { ignore } from "../../../shared/ignore.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { retireBinding } from "./merge.mjs";
 import { targetClosed } from "./post-merge.mjs";
@@ -11,7 +12,6 @@ import { engineState } from "./state/index.mjs";
 import { isExternal, stopForCancel } from "./stop.mjs";
 import { GONE_GRACE_MS, openTarget } from "./queue.mjs";
 
-const names = (x) => (x.labels || []).map((l) => (typeof l === "string" ? l : l.name));
 
 // A Working issue on GitHub that no implementer or planner run of the registry covers (a v1 orphan left from before v2
 // was installed, or a label set by hand) is adopted as one lost implementer run. It is never retried
@@ -20,7 +20,7 @@ export function adoptOrphans(engine, snap, runsList) {
   if (!snap) return [];
   const now = engine.now();
   const out = [];
-  for (const i of snap.issues.filter((x) => names(x).includes("Working") && !hasManualLabel(x))) {
+  for (const i of snap.issues.filter((x) => labelNames(x).includes("Working") && !hasManualLabel(x))) {
     if (runsList.some((r) => ["implementer", "planner"].includes(r.role) && r.ref?.issue === i.number) || handedBack(readBinding(engine.state, i.number))) continue;
     const linkedPr = snap.prs.find((p) => p.headRefName === `${engine.config.branchPrefix}${i.number}`) ?? null;
     if (hasManualLabel(linkedPr)) continue;

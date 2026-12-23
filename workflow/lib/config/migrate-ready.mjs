@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NEW_STATE, OLD_STATE, renameInText, renameInValue } from "../../../shared/state-rename.mjs";
+import { sameName } from "../../../shared/helpers.mjs";
 import { acquireLease, releaseLease } from "../engine/lease.mjs";
 import { editBinding, readBinding } from "../engine/implementers.mjs";
 import { indexed } from "../engine/state/common.mjs";
@@ -32,7 +33,7 @@ const list = (d) => {
     return [];
   }
 };
-const isOld = (n) => typeof n === "string" && n.toLowerCase() === OLD_STATE.toLowerCase();
+const isOld = (n) => sameName(n, OLD_STATE);
 
 // The live state documents that name the old state: [{ file, value, count }].
 export function stateTargets(dir) {
@@ -91,7 +92,7 @@ export function planReady({ store, stateDir, gh }) {
   if (gh) {
     const labels = gh.list("repos/{owner}/{repo}/labels?per_page=100");
     const old = labels.find((l) => isOld(l.name));
-    const fresh = labels.find((l) => l.name.toLowerCase() === NEW_STATE.toLowerCase());
+    const fresh = labels.find((l) => sameName(l.name, NEW_STATE));
     // GitHub label names ignore case but the engine compares them exactly: another spelling must be renamed first.
     if (fresh && fresh.name !== NEW_STATE) plan.blockers.push(`the label "${fresh.name}" exists: rename it to exactly "${NEW_STATE}" on GitHub (the engine compares label names exactly), then run again`);
     if (old) {

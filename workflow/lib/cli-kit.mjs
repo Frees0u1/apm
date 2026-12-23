@@ -1,5 +1,6 @@
 // The config, repository, GitHub and state helpers most `apm-flow` commands share. bin/cli.mjs loads this module on
-// demand (a command that needs none of it never pays for it) and passes its own `option` and `fail`.
+// demand (a command that needs none of it never pays for it) and passes its own `option` and `fail`. The handler
+// modules in workflow/lib/cli/ get the same loaded instance through the `kit` of their handler context.
 import { ignore } from "../../shared/ignore.mjs";
 import * as cfg from "./config.mjs";
 import { actor } from "./config/store.mjs";

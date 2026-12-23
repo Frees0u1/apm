@@ -1,6 +1,7 @@
 // The workflow protocol as code: states, markers, signals and results. Normative text: workflow/spec/states.md.
 
 import { hasMarker, PHASES, phaseOf } from "../../shared/markers.mjs";
+import { sameName } from "../../shared/helpers.mjs";
 import { compareQueue, inGroup, labelNames } from "../../shared/queue-order.mjs";
 
 export const STATES = ["Backlog", "Triage", "Ready", "Working", "PendingDesign", "PendingReview", "Blocked"];
@@ -28,11 +29,11 @@ export function isAgentItem(item, agents = []) {
   return agents.some((a) => body.trimStart().toLowerCase().startsWith(`[${a.toLowerCase()}]`));
 }
 // GitHub logins are case-insensitive.
-export const isMaintainer = (login, maintainers) => Boolean(login) && maintainers.some((m) => m.toLowerCase() === login.toLowerCase());
+export const isMaintainer = (login, maintainers) => Boolean(login) && maintainers.some((m) => sameName(m, login));
 // A maintainer, or with `identity: app` the App the agents write as (bot login `<appSlug>[bot]`): who may post reports
 // or make work dispatchable. Other bots are not trusted.
 export const isTrustedActor = (login, bot, { maintainers, identity, appSlug }) =>
-  isMaintainer(login, maintainers) || (identity === "app" && Boolean(bot) && Boolean(appSlug) && login.toLowerCase() === `${appSlug}[bot]`.toLowerCase());
+  isMaintainer(login, maintainers) || (identity === "app" && Boolean(bot) && Boolean(appSlug) && sameName(login, `${appSlug}[bot]`));
 export const isSignalItem = (item, opts) => isMaintainer(item.login, opts.maintainers) && !isAgentItem(item, opts.agents);
 
 const sorted = (items) => [...items].sort((a, b) => a.at.localeCompare(b.at));

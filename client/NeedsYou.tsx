@@ -14,7 +14,10 @@ import { Btn, INPUT_FONT_COMPACT, InlineError, MONO, Skeleton, useUi } from "./k
 import { confirmKey, isArmed } from "./confirmKey";
 import { displayOptionLabel, groupDecisionOptions, recAttribution, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
+import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
+
+type Confirmer = ReturnType<typeof useConfirm>;
 
 // Card titles per decision kind (an ask is titled by its worker in the card); the question stays as the body sentence.
 const KIND_TITLES: Record<string, string> = { "implementer-handoff": "Move to another model", stalled: "Stalled", quota: "Weekly quota", "quota-handoff": "Quota wait", "rule-gap": "Rule gap", "host-fault": "Paseo connection" };
@@ -79,11 +82,11 @@ type CardEnv = Rpcs & {
   qText: Record<string, Record<string, string>>; setQText: Setter<Record<string, Record<string, string>>>;
   qReset: Record<string, Record<string, number>>; setQReset: Setter<Record<string, Record<string, number>>>;
   intake: Record<string, IntakeState>; setIntakeOf(key: string, patch: Partial<IntakeState> | null): void;
-  confirm: string | null; setConfirm: Setter<string | null>;
+  confirm: Confirmer;
   openMenu: string | null; setOpenMenu: Setter<string | null>;
   openDetails: Record<string, boolean>; setOpenDetails: Setter<Record<string, boolean>>;
-  confirmDrop: string | null; setConfirmDrop: Setter<string | null>;
-  confirmClose: string | null; setConfirmClose: Setter<string | null>;
+  confirmDrop: Confirmer;
+  confirmClose: Confirmer;
   discussErrors: Record<string, string>; setDiscussErrors: Setter<Record<string, string>>; clearDiscussError(key: string): void;
   noteFor: { key: string; option: string } | null; setNoteFor: Setter<{ key: string; option: string } | null>;
   note: string; setNote: Setter<string>;
@@ -293,10 +296,10 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
 // A worker asks to run a command: Deny, Allow once and, for a command with a pattern, Always allow behind its own confirmation.
 function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
   const { c } = useUi();
-  const { repo, busy, confirm, setConfirm } = p;
+  const { repo, busy, confirm } = p;
   const key = p.cardKey;
   const who = actorText(q.ref, q.role);
-  const always = confirm === key;
+  const always = confirm.armed === key;
   return (
     <Row first={p.first} icon="ShieldQuestion" iconColor={c.statusDanger}
       title={<>{p.strong(`${who} asks to run`)}{q.subject ? <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground, backgroundColor: c.surface2, borderRadius: radius.control - optical, paddingHorizontal: space[1] }}>{q.subject}</Text> : null}</>}
@@ -310,12 +313,11 @@ function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
         {q.pattern === null ? null : (
           <Btn kind={always ? "accent" : "secondary"} label={always ? `Allow ${q.pattern ?? q.subject} in all profiles` : "Always allow"} a11y={always ? `Confirm: always allow ${q.pattern} for the ${q.role} in all profiles` : `Always allow: ${q.pattern}`} disabled={!!busy}
             onPress={() => {
-              if (!always) return setConfirm(key);
-              setConfirm(null);
+              if (confirm.press(key) !== "confirm") return;
               void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "always" }), `Allowed for ${q.role} in all profiles`);
             }} />
         )}
-        {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => setConfirm(null)} /> : null}
+        {always ? <Btn kind="quiet" label="Cancel" a11y="Cancel" onPress={() => confirm.clear()} /> : null}
       </>)}
     </Row>
   );
@@ -331,7 +333,7 @@ function decisionTitle(d: Decision, refLabel: string, role: string | null): stri
 // A decision of the engine or an ask of a worker: the choices, then Show actions with the workflow controls and the close option.
 function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const { c, compact } = useUi();
-  const { repo, busy, a, decide, discuss, openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, setConfirmDrop, confirmClose, setConfirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote } = p;
+  const { repo, busy, a, decide, discuss, openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote } = p;
   const key = p.cardKey;
   const f = d.facts;
   const facts = d.kind !== "rule-gap" && d.kind !== "host-fault" && f ? [`original ${f.original ?? "-"}`, `proposed ${f.proposed ?? "-"}`, `quota ${f.quota ?? "unknown"}`].join(" · ") : null;
@@ -404,10 +406,10 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const workflowButton = (o: DecisionOption) => {
     const a11y = `Answer ${d.id}: ${optionLabel(o)}, ${o.effect}`;
     if (o.id !== "drop") return <Btn kind="secondary" label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => answer(o)} />;
-    if (!isArmed(confirmDrop, repo, d.id)) return <Btn kind="quiet" label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => setConfirmDrop(confirmKey(repo, d.id))} />;
+    if (!isArmed(confirmDrop.armed, repo, d.id)) return <Btn kind="quiet" label={optionLabel(o)} a11y={a11y} disabled={!!busy} onPress={() => confirmDrop.press(confirmKey(repo, d.id))} />;
     return (
       <Btn kind="danger" label={`${optionLabel(o)}: close and release everything`} a11y={`Confirm ${d.id}: ${optionLabel(o)}`} disabled={!!busy}
-        onPress={() => { setConfirmDrop(null); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />
+        onPress={() => { confirmDrop.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: o.id }), `${d.id}: ${o.label}`); }} />
     );
   };
   return (
@@ -432,7 +434,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
       {p.failure(repo, key)}
       {discussErrors[key] ? <InlineError text={`Couldn't start discussion: ${discussErrors[key]}`} /> : null}
       {p.actions(<>
-        {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { setConfirmDrop(null); setConfirmClose(null); setOpenMenu(menuOpen ? null : key); }} /> : null}
+        {hasPanel ? <Btn kind="secondary" label={menuOpen ? "Hide actions" : "Show actions"} a11y={`${menuOpen ? "Hide" : "Show"} actions for ${d.id}`} onPress={() => { confirmDrop.clear(); confirmClose.clear(); setOpenMenu(menuOpen ? null : key); }} /> : null}
         <Btn kind="quiet" label={detailsOpen ? "Hide details" : "Details"} a11y={`${detailsOpen ? "Hide" : "Show"} details for ${d.id}`} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
         {compact ? null : discussBtn}
         {compact ? null : chatBtn}
@@ -464,10 +466,10 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
             <View style={{ gap: optical }}>
               <View style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
                 {optionBody(closeOption)}
-                {!isArmed(confirmClose, repo, d.id)
-                  ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => setConfirmClose(confirmKey(repo, d.id))} />
+                {!isArmed(confirmClose.armed, repo, d.id)
+                  ? <Btn kind="quiet" label={optionLabel(closeOption)} a11y={`Answer ${d.id}: ${optionLabel(closeOption)}, ${closeOption.effect}`} disabled={!!busy} onPress={() => confirmClose.press(confirmKey(repo, d.id))} />
                   : <Btn kind="danger" label={`Confirm: ${optionLabel(closeOption)}`} a11y={`Confirm ${d.id}: ${optionLabel(closeOption)}`} disabled={!!busy}
-                    onPress={() => { setConfirmClose(null); void p.send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`); }} />}
+                    onPress={() => { confirmClose.clear(); void p.send(repo, key, () => decide({ repo, id: d.id, option: closeOption.id }), `${d.id}: ${closeOption.label}`); }} />}
               </View>
             </View>
           ) : null}
@@ -523,12 +525,12 @@ export function NeedsYou(p: {
   const decide = useDecideRpc();
   const discuss = useDiscussRpc();
   const respond = useRespondRpc();
-  const [confirm, setConfirm] = useState<string | null>(null);
+  const confirm = useConfirm(null);
   const [more, setMore] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [openDetails, setOpenDetails] = useState<Record<string, boolean>>({});
-  const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
-  const [confirmClose, setConfirmClose] = useState<string | null>(null);
+  const confirmDrop = useConfirm(null);
+  const confirmClose = useConfirm(null);
   const [discussErrors, setDiscussErrors] = useState<Record<string, string>>({});
   const clearDiscussError = (k: string) => setDiscussErrors((prev) => {
     if (!(k in prev)) return prev;
@@ -596,8 +598,8 @@ export function NeedsYou(p: {
   const shared = {
     decide, discuss, respond, now, busy, a, openAgent: p.openAgent, canOpenReview: p.canOpenReview, onOpenReview: p.onOpenReview,
     send, failure, strong, actions,
-    qSel, setQSel, qText, setQText, qReset, setQReset, intake, setIntakeOf, confirm, setConfirm,
-    openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, setConfirmDrop, confirmClose, setConfirmClose,
+    qSel, setQSel, qText, setQText, qReset, setQReset, intake, setIntakeOf, confirm,
+    openMenu, setOpenMenu, openDetails, setOpenDetails, confirmDrop, confirmClose,
     discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote,
   };
   const row = ({ src, it }: NeedsCard, i: number) => {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { sameName } from "../shared/helpers.mjs";
 
 const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const firstRelease = "0.6.0";
@@ -21,7 +22,7 @@ export function releaseKind(previous, proposed) {
 
 export function hasMinorAuthorization(owner, version, reviews) {
   const decision = reviews.findLast(({ user, state }) =>
-    user?.type === "User" && user.login.toLowerCase() === owner.toLowerCase()
+    user?.type === "User" && sameName(user.login, owner)
       && ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(state));
   return decision?.state === "APPROVED" && decision.body?.trim() === `/release-minor ${version}`;
 }

@@ -26,6 +26,7 @@
 // issueItems, comment, json, gh, list); tests pass a fake.
 import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { labelNames } from "../../../shared/queue-order.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
@@ -45,7 +46,6 @@ import { fileChildren, filedChildren } from "../children.mjs";
 
 // The states that approve an issue as work: a split's children are filed in the parent's.
 const APPROVED = ["Ready", "Backlog"];
-const labelsOf = (i) => (i?.labels || []).map((l) => l.name ?? l);
 // The child filer lives in ../children.mjs (shared with `apm-flow request file`); its importers keep this path.
 export { filedChildren };
 
@@ -138,7 +138,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
         if (!posted && planned && plannedIssue && run.sizeAtStart != null && (config.labels || []).some((l) => l.group === "size")) {
           const live = g.json("api", `repos/{owner}/{repo}/issues/${plannedIssue}`);
           const label = sizeLabel(planned.plan.size, sizesOf(config));
-          const others = (live?.labels || []).map((l) => (typeof l === "string" ? l : l?.name)).filter((n) => sizesOf(config).includes(n) && n !== label);
+          const others = labelNames(live).filter((n) => sizesOf(config).includes(n) && n !== label);
           if (live?.state === "open" && label && others.length === 1 && others[0] === run.sizeAtStart) {
             g.setState(plannedIssue, sizesOf(config), label);
             out.size = label;
@@ -199,7 +199,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
             if (split) {
               splitting = true;
               const paused = pausedWork(store).some((p) => p.issue === issue);
-              const state = APPROVED.find((s) => labelsOf(i).includes(s)) ?? (wasBlocked && !paused ? "Ready" : "Triage");
+              const state = APPROVED.find((s) => labelNames(i).includes(s)) ?? (wasBlocked && !paused ? "Ready" : "Triage");
               out.children = fileChildren(g, config, i, issue, planned.plan.children, state);
               // The parent now only tracks its children: Blocked (task breakdown), so nothing starts it again.
               if (out.children.length || Object.keys(filedChildren(i.body)).length) {

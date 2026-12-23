@@ -81,7 +81,8 @@ verification:
       `View › Name`). Before comes from the
       base (`npm run screenshots -- --ref origin/main --out .apm/tmp/before`), After from the tree
       (`npm run screenshots -- --out .apm/tmp/after`; it renders the real client in Chrome on fixture data, wide and
-      phone, light and dark; `--views tasks,reviews,apm,stats`, `--sizes`, `--themes` narrow it)
+      phone, light and dark; `--views tasks,reviews,apm,stats`, `--sizes`, `--themes` narrow it). `--ref origin/main`
+      works for every view, `agents` included (`--views agents --ref origin/main`)
     command: npm run screenshots
   - name: engine-trace
     paths: ["workflow/lib/engine/**", "workflow/lib/broker*.mjs"]

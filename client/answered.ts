@@ -7,6 +7,7 @@
 // started before the write can finish after a newer one), so it keeps its overlay for SETTLED_GRACE_MS, then goes. When a
 // record settles, the older records of the same item go with it: their result was skipped or overtaken.
 import type { Inbox, RuntimeEntry } from "../shared/panel.ts";
+import { sameName } from "../shared/helpers.mjs";
 import { APPLIED_TTL_MS } from "./applied.ts";
 
 // Longer than the server's push interval (server/apm.ts), so one late push cannot undo a settled answer.
@@ -19,14 +20,19 @@ type Rec =
   | { id: number; at: number; repo: string; kind: "extend"; key: string; to: string; settledAt?: number };
 type NewRec = Rec extends infer R ? (R extends Rec ? Omit<R, "id" | "at" | "settledAt"> : never) : never;
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 // The keys `inboxItems` gives a card (shared/panel.ts).
 const decisionKey = (id: string) => `d:${id}`;
 const askKey = (a: { run: string; request: string }) => `p:${a.run}:${a.request}`;
 const cardId = (repo: string, key: string) => `${repo.toLowerCase()}\0${key}`;
 
-// `timer` is injectable so a test can fire the expiry by hand.
-export function createAnswered(timer: (f: () => void, ms: number) => void = (f, ms) => { (setTimeout(f, ms) as { unref?: () => void }).unref?.(); }) {
+// `timer` is injectable so a test can fire the expiry by hand; it may return a function that cancels the timer.
+type Timer = (f: () => void, ms: number) => (() => void) | void;
+const defaultTimer: Timer = (f, ms) => {
+  const t = setTimeout(f, ms) as unknown as { unref?: () => void };
+  t.unref?.();
+  return () => clearTimeout(t as unknown as ReturnType<typeof setTimeout>);
+};
+export function createAnswered(timer: Timer = defaultTimer, clock: () => number = Date.now) {
   let recs: Rec[] = [];
   const failures = new Map<string, string>();
   const listeners = new Set<() => void>();
@@ -34,17 +40,35 @@ export function createAnswered(timer: (f: () => void, ms: number) => void = (f, 
   let nextId = 1;
   const changed = () => { version++; listeners.forEach((f) => f()); };
   const visible = (r: Rec, now: number) => now - r.at < APPLIED_TTL_MS && (r.settledAt === undefined || now - r.settledAt < SETTLED_GRACE_MS);
-  // Nothing re-renders when a record only ages out, so the store announces it.
-  const later = (ms: number) => timer(() => { recs = recs.filter((r) => visible(r, Date.now())); changed(); }, ms);
+  const deadline = (r: Rec) => Math.min(r.at + APPLIED_TTL_MS, r.settledAt === undefined ? Infinity : r.settledAt + SETTLED_GRACE_MS);
+  // Nothing re-renders when a record only ages out, so the store announces it. One timer waits for the earliest deadline
+  // and, when it fires, for the next one; it is cancelled when no record is left. `armed` guards a callback that was
+  // replaced but could not be cancelled.
+  let cancel: (() => void) | void;
+  let armed = 0;
+  const arm = (now: number) => {
+    armed++;
+    cancel?.();
+    cancel = undefined;
+    if (!recs.length) return;
+    const mine = armed;
+    cancel = timer(() => {
+      if (mine !== armed) return;
+      cancel = undefined;
+      recs = recs.filter((r) => visible(r, clock()));
+      arm(clock());
+      changed();
+    }, Math.max(0, Math.min(...recs.map(deadline)) - now));
+  };
   const put = (r: NewRec, now: number) => {
     const id = nextId++;
     recs = [...recs, { ...r, id, at: now } as Rec];
     if (r.kind === "inbox") failures.delete(cardId(r.repo, r.key));
-    later(APPLIED_TTL_MS);
+    arm(now);
     changed();
     return id;
   };
-  const of = <K extends Rec["kind"]>(kind: K, repo: string, now: number) => recs.filter((r): r is Extract<Rec, { kind: K }> => r.kind === kind && same(r.repo, repo) && visible(r, now));
+  const of = <K extends Rec["kind"]>(kind: K, repo: string, now: number) => recs.filter((r): r is Extract<Rec, { kind: K }> => r.kind === kind && sameName(r.repo, repo) && visible(r, now));
   const paused = (repo: string, provider: string, server: boolean, now = Date.now()): boolean => {
     const r = of("pause", repo, now).filter((x) => x.key === provider).at(-1);
     return r ? r.to : server;
@@ -57,7 +81,7 @@ export function createAnswered(timer: (f: () => void, ms: number) => void = (f, 
     for (const r of caught) newest.set(`${r.kind}\0${r.repo.toLowerCase()}\0${r.key}`, Math.max(r.id, newest.get(`${r.kind}\0${r.repo.toLowerCase()}\0${r.key}`) ?? 0));
     recs = recs.filter((r) => visible(r, now) && r.id >= (newest.get(`${r.kind}\0${r.repo.toLowerCase()}\0${r.key}`) ?? 0));
     for (const r of recs) if (caught.some((c) => c.id === r.id)) r.settledAt = now;
-    later(SETTLED_GRACE_MS);
+    arm(now);
     changed();
   };
   return {
@@ -73,6 +97,7 @@ export function createAnswered(timer: (f: () => void, ms: number) => void = (f, 
     drop(id: number | undefined) {
       if (id === undefined || !recs.some((r) => r.id === id)) return;
       recs = recs.filter((r) => r.id !== id);
+      arm(clock());
       changed();
     },
     // What a refused card answer said. It lives here, not in a component, so it survives leaving the For you tab.
@@ -104,15 +129,18 @@ export function createAnswered(timer: (f: () => void, ms: number) => void = (f, 
     settleInbox(repo: string, inbox: Pick<Inbox, "decisions" | "permissions"> & { error?: string | null }, now = Date.now()) {
       if (inbox.error) return;
       const have = new Set([...inbox.decisions.map((d) => decisionKey(d.id)), ...inbox.permissions.map(askKey)]);
-      settle((r) => r.kind === "inbox" && same(r.repo, repo) && !have.has(r.key), now);
+      // A refused answer's message belongs to a card that is still there; a card gone from this repository's inbox takes it along.
+      const prefix = `${repo.toLowerCase()}\0`;
+      for (const k of [...failures.keys()]) if (k.startsWith(prefix) && !have.has(k.slice(prefix.length))) failures.delete(k);
+      settle((r) => r.kind === "inbox" && sameName(r.repo, repo) && !have.has(r.key), now);
     },
     settlePauses(repo: string, pauses: ReadonlyMap<string, RuntimeEntry>, now = Date.now()) {
-      settle((r) => r.kind === "pause" && same(r.repo, repo) && pauses.has(r.key) === r.to, now);
+      settle((r) => r.kind === "pause" && sameName(r.repo, repo) && pauses.has(r.key) === r.to, now);
     },
     settleRuntime(repo: string, entries: RuntimeEntry[], error: string | null = null, now = Date.now()) {
       if (error) return;
       const byId = new Map(entries.map((e) => [e.id, e]));
-      settle((r) => same(r.repo, repo) && ((r.kind === "release" && !byId.has(r.key)) || (r.kind === "extend" && (!byId.has(r.key) || byId.get(r.key)!.until === r.to))), now);
+      settle((r) => sameName(r.repo, repo) && ((r.kind === "release" && !byId.has(r.key)) || (r.kind === "extend" && (!byId.has(r.key) || byId.get(r.key)!.until === r.to))), now);
     },
   };
 }

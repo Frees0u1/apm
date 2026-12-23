@@ -7,7 +7,7 @@ import {
 } from "../shared/contracts.ts";
 import { firstLine } from "../shared/helpers.mjs";
 import { ignore } from "../shared/ignore.mjs";
-import { lightChoice, models, providers, type LightSpec } from "./drafting-agent.ts";
+import { createLightAgent } from "./drafting-agent.ts";
 import { META_KEY, metaOf, USED_TOOL, type Api, type Entry, type IntakeContext, type RequestMeta } from "./intake-context.ts";
 
 const isPlanExit = (name: string) => /exit_?plan_?mode/i.test(name);
@@ -17,41 +17,29 @@ export function createIntakeAgent(ctx: IntakeContext) {
 
   async function start(api: Api, meta: RequestMeta): Promise<PaseoAgentHandle> {
     const settings = await deps.settings();
-    const pinned = meta.provider || settings.requests.provider || undefined;
-    const { options, current, ranked } = await providers(api, pinned);
-    if (!current) throw new Error("No agent on this host can draft without tools. Choose one in the New request sheet or under Settings, Default drafting agent.");
-    // A provider the user chose is tried alone; otherwise every usable one in ranked order, so one out of quota does not stop the draft.
-    const tries = pinned && current === pinned ? [current] : ranked;
-    const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
-    const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group));
-    const images = await deps.loadImages(meta.id);
-    const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake, images: images.length });
-    const cwd = await deps.scratch();
-    let handle: PaseoAgentHandle | null = null;
-    let lastError: unknown = null;
-    const lights = (await deps.lightModels?.()) ?? new Map<string, LightSpec>();
-    for (const target of tries) {
-      const mode = options.find((o) => o.id === target)?.mode;
-      const listed = await models(api, target);
-      const light = lightChoice(listed, lights.get(target));
-      // The SDK takes one "provider/model" string, so a model is always named: a model pinned in Settings, else the light one.
-      const model = (settings.requests.provider === target && settings.requests.model) || light.model?.id;
-      if (!mode || !model) { lastError = new Error(`${target} lists no models on this host`); continue; }
-      const thinking = model === light.model?.id ? light.thinking : null;
-      try {
-        handle = await api.agents.create({
+    const handle = await createLightAgent({
+      api,
+      pinnedProvider: meta.provider || settings.requests.provider || undefined,
+      pinnedModel: { provider: settings.requests.provider, model: settings.requests.model },
+      lightModels: deps.lightModels,
+      noProviderError: "No agent on this host can draft without tools. Choose one in the New request sheet or under Settings, Default drafting agent.",
+      startFailedError: "No agent on this host could start the draft",
+      create: async () => {
+        const [workflow, formats] = await Promise.all([deps.workflow(meta.repo), deps.formats(meta.repo)]);
+        const allowed = workflow.labels.filter((l) => SUGGESTED_GROUPS.includes(l.group));
+        const images = await deps.loadImages(meta.id);
+        const prompt = draftPrompt({ repo: meta.repo, text: meta.text, formats: formats.formats, labels: workflow.labels, intake: workflow.intake, images: images.length });
+        const cwd = await deps.scratch();
+        return {
           idempotencyKey: `${meta.id}:${meta.attempt}`,
-          config: { provider: `${target}/${model}`, modeId: mode, ...(thinking ? { thinkingOptionId: thinking } : {}) },
           cwd, prompt, background: true, ...(images.length ? { images } : {}),
           outputSchema: answerJsonSchema(formats.formats.map((f) => f.name), allowed.map((l) => l.name)),
           title: `Request: ${firstLineOf(meta.text, 60)}`,
           labels: { [META_KEY]: meta.repo },
           metadata: { [META_KEY]: JSON.parse(JSON.stringify(meta)) },
-        });
-        break;
-      } catch (e) { lastError = e; }
-    }
-    if (!handle) throw lastError instanceof Error ? lastError : new Error("No agent on this host could start the draft");
+        };
+      },
+    });
     setRow(meta, handle.id);
     return handle;
   }
