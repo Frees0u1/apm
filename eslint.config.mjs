@@ -40,7 +40,7 @@ const apm = {
 // once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
 export const MAX_LINES = 1000;
 export const MAX_LINES_PINS = {
-  "bin/cli.mjs": 1592,
+  "bin/cli.mjs": 1569,
 };
 
 const TS = "**/*.{ts,tsx,mts}";
