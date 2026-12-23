@@ -117,6 +117,8 @@ npm run eva:snapshot -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00
 - `--max-bytes`, `--max-file-bytes` and `--max-records` set the read limits. The reader checks the size of a file before it reads the file.
 - `--repo <owner/name>` sets the `repo` field. The default is `null`.
 
+The command reads runs from `runs/<YYYY-MM-DD>/*.json` and from `runs/archive/<YYYY-MM-DD>.json` for the days of the window and lookback. The engine packs old ended runs into the archive files. Each archived run uses one unit of the record budget. When a run is in a day file and in an archive, the record with the newer `times.updated` stays. On equal `times.updated`, the day file stays.
+
 The `coverage` object counts `missing`, `invalid`, `truncated` and `afterCutoff` input for runs, events and decisions. The snapshot contains no free text and no absolute path. [Delivery snapshot](../workflow/spec/report.md#delivery-snapshot) gives the format. `test/eva-snapshot.test.mjs` tests the reader.
 
 ### Run budget

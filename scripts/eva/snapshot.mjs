@@ -199,6 +199,7 @@ function readRuns(dir, win, b, cov) {
   const files = [];
   const lo = dayOf(win.since - (win.until - win.since));
   const hi = dayOf(win.until);
+  const archives = [];
   for (const n of names) {
     if (DAY.test(n)) {
       if (n < lo || n > hi) continue;
@@ -206,7 +207,27 @@ function readRuns(dir, win, b, cov) {
     } else if (n.endsWith(".json") && n !== "active.json") files.push(path.join(root, n));
   }
   for (const f of list(path.join(root, "_migrating")) ?? []) if (f.endsWith(".json")) files.push(path.join(root, "_migrating", f));
+  for (const f of list(path.join(root, "archive")) ?? []) {
+    const day = f.slice(0, -".json".length);
+    if (f.endsWith(".json") && DAY.test(day) && day >= lo && day <= hi) archives.push(path.join(root, "archive", f));
+  }
   const by = new Map();
+  // Precedence is explicit, not read-order: the newer `times.updated` wins; on a tie a day copy wins over an archive copy.
+  const add = (rec, fromArchive) => {
+    const p = isObject(rec) ? projectRun(rec, cov) : null;
+    if (!p) {
+      cov.invalid++;
+      return;
+    }
+    if (p.admittedMs >= win.until) {
+      cov.afterCutoff++;
+      return;
+    }
+    if (p.admittedMs < win.since - (win.until - win.since)) return;
+    p.fromArchive = fromArchive;
+    const old = by.get(p.out.run);
+    if (!old || p.updated > old.updated || (p.updated === old.updated && old.fromArchive && !fromArchive)) by.set(p.out.run, p);
+  };
   for (const file of files) {
     const text = b.read(file, cov);
     if (text == null) continue;
@@ -218,18 +239,26 @@ function readRuns(dir, win, b, cov) {
       cov.invalid++;
       continue;
     }
-    const p = isObject(rec) ? projectRun(rec, cov) : null;
-    if (!p) {
+    add(rec, false);
+  }
+  archive: for (const file of archives) {
+    const text = b.read(file, cov);
+    if (text == null) continue;
+    let env;
+    try {
+      env = JSON.parse(text);
+    } catch {
       cov.invalid++;
       continue;
     }
-    if (p.admittedMs >= win.until) {
-      cov.afterCutoff++;
+    if (!isObject(env) || !isObject(env.runs)) {
+      cov.invalid++;
       continue;
     }
-    if (p.admittedMs < win.since - (win.until - win.since)) continue;
-    const old = by.get(p.out.run);
-    if (!old || p.updated > old.updated) by.set(p.out.run, p);
+    for (const rec of Object.values(env.runs)) {
+      if (!b.take(cov)) break archive;
+      add(rec, true);
+    }
   }
   return [...by.values()]
     .sort((x, y) => x.admittedMs - y.admittedMs || (x.out.run < y.out.run ? -1 : x.out.run > y.out.run ? 1 : 0))
