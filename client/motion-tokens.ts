@@ -105,3 +105,26 @@ export const dropLeaving = <T>(list: Entry<T>[], key: string) => list.filter((e)
 
 // The picked-up card's scale in the drag image.
 export const DRAG_SCALE = 1.02;
+
+// Where a card was when a move started, by key, until the card shows up in its new place. An entry older than TRAVEL_TTL is
+// gone: a write drops the expired ones, so keys of cards that never came back do not pile up.
+export type Travel = { dir: number; at: number; x?: number; y?: number };
+export const TRAVEL_TTL = 4000;
+export function createTravels(clock: () => number = Date.now) {
+  const map = new Map<string, Travel>();
+  return {
+    record(key: string, dir: number): Travel {
+      const now = clock();
+      for (const [k, t] of map) if (now - t.at > TRAVEL_TTL) map.delete(k);
+      const t: Travel = { dir, at: now };
+      map.set(key, t);
+      return t;
+    },
+    peek(key: string): Travel | undefined {
+      const t = map.get(key);
+      if (t && clock() - t.at > TRAVEL_TTL) { map.delete(key); return undefined; }
+      return t;
+    },
+    size: () => map.size,
+  };
+}
