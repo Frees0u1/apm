@@ -207,6 +207,28 @@ const cdTarget = (words) => {
 const knownOutside = (p, ctx) => !!ctx.worktree && p !== "/dev/null" && !expands(p) && !(p.startsWith("~") && p !== "~" && !p.startsWith("~/")) && !readable(p, ctx);
 // (`uniq` is not here: with a second path word it writes it, and these checks only read path words.)
 const PLAIN_READS = /^(cat|head|tail|wc|ls|grep|rg|stat|file|diff|sort|cut|sed|sleep|cmp|md5)$/;
+// The start paths of a `find` that only lists names, or null for any other form. No option before the start paths (`-L`,
+// `-H`, `-P`), and only predicates that neither write, run a program nor read another file: a name or path pattern, a type,
+// a depth, `-print`, `-print0` and the operators. `-newer`, `-exec`, `-delete`, `-fprint` and the rest are not listed.
+const FIND_PATTERN = /^-(?:name|iname|path|ipath)$/;
+const FIND_FLAG = /^(?:-print0?|-not|!|-o|-a|-or|-and)$/;
+// A word with a glob character must be quoted (`literal`): the shell expands an unquoted one into the file names of the
+// directory, and a file named `-delete` or `-exec` would then become a predicate of the `find`.
+const findStarts = (words, literal) => {
+  if (words[0] !== "find") return null;
+  if (words.some((w, i) => i > 0 && /[*?[]/.test(w) && !literal?.[i])) return null;
+  let i = 1;
+  const starts = [];
+  while (i < words.length && !words[i].startsWith("-") && words[i] !== "!" && words[i] !== "(") starts.push(words[i++]);
+  for (; i < words.length; i++) {
+    const w = words[i];
+    if (FIND_PATTERN.test(w)) { if (++i >= words.length) return null; }
+    else if (w === "-type") { if (!/^[fdl]$/.test(words[++i] ?? "")) return null; }
+    else if (/^-(?:max|min)depth$/.test(w)) { if (!/^\d+$/.test(words[++i] ?? "")) return null; }
+    else if (!FIND_FLAG.test(w)) return null;
+  }
+  return starts.length ? starts : ["."];
+};
 // A path word the run may name when a command writes: inside the worktree (or /dev/null), nothing that expands.
 // Never the worktree's `.git` (a `cd` into it would make every later relative word name a repository file), and no glob
 // that could match it (`.gi?`).
@@ -218,7 +240,7 @@ const inTree = (w, ctx) => {
   return isInside(file, ctx.worktree) && !inGitDir(file, ctx);
 };
 
-export { ARITH, FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, inGitDir, inScratch, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
+export { ARITH, FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inGitDir, inScratch, inTree, knownOutside, readable, readTarget, sedPrint, withPwd };
 // Whether a `NAME=value` in front of a command only sets data. A harmless editor (`GIT_EDITOR=true`) is data. NODE_PATH
 // is data when every `:`-separated entry is a readable directory (not a read-only one: node loads code from it). Any
 // other value may not expand, except `$PWD`, and a value that is a path (starts with `/` or `.`, has a `..` segment or a
