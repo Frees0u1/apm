@@ -15,6 +15,7 @@ import type { Settings } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { registryPath, stateBase } from "./apm-paths.mjs";
 import { readTextOrNull } from "./read-text.ts";
+import { ttlCache } from "./ttl-cache.ts";
 
 type Api = Pick<PaseoApi, "workspaces">;
 export type StatsDeps = {
@@ -46,27 +47,9 @@ export const SUPERVISOR_TTL = 60_000;
 const TITLE_TTL = 60 * 60_000;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-// A cache whose entries are promises: one read per key at a time (a second caller waits for it), and a failed read is
-// dropped at once so the next request tries again.
-function cache<T>(ttl: number, now: () => number) {
-  const map = new Map<string, { at: number; value: Promise<T>; done: boolean }>();
-  const get = (key: string, refresh: boolean, load: () => Promise<T>): Promise<T> => {
-    const hit = map.get(key);
-    // A refresh skips a finished read, but joins one still running rather than starting a second.
-    if (hit && (!hit.done || (!refresh && now() - hit.at < ttl))) return hit.value;
-    const entry = { at: now(), value: load(), done: false };
-    map.set(key, entry);
-    // The age counts from when the read finished, so a slow All read is not already stale when it lands.
-    entry.value.then(() => { entry.done = true; entry.at = now(); }, () => { if (map.get(key) === entry) map.delete(key); });
-    return entry.value;
-  };
-  // fresh: a finished read inside the TTL; running: a read under way; idle: none, or one that has expired.
-  const state = (key: string): "fresh" | "running" | "idle" => {
-    const hit = map.get(key);
-    return !hit ? "idle" : !hit.done ? "running" : now() - hit.at < ttl ? "fresh" : "idle";
-  };
-  return Object.assign(get, { state });
-}
+// Entries kept at most per cache: well above normal use (a few checkouts and windows, a few hundred shown titles).
+const READS_MAX = 64;
+const TITLES_MAX = 1000;
 
 // The last finished read of each checkout and window, kept on disk so a board server that has just started can show it
 // at once. The value is whatever the server wrote; the reader checks it before use.
@@ -76,13 +59,13 @@ type SavedReads = {
 };
 
 export function createStats(deps: StatsDeps) {
-  const reads = cache<Read>(STATS_TTL, deps.now);
+  const reads = ttlCache<Read>({ ttl: STATS_TTL, max: READS_MAX, now: deps.now });
   const backgroundFailed = new Map<string, Error>();
-  const supervisorReads = cache<{ computedAt: string; day: SupervisorDay }>(SUPERVISOR_TTL, deps.now);
-  const discovered = cache<Map<string, string>>(STATS_TTL, deps.now);
-  const closing = cache<number[]>(STATS_TTL, deps.now);
-  // title null: GitHub had no such issue or PR; remembered for STATS_TTL so each request does not ask again.
-  const titleCache = new Map<string, { at: number; title: string | null }>();
+  const supervisorReads = ttlCache<{ computedAt: string; day: SupervisorDay }>({ ttl: SUPERVISOR_TTL, max: READS_MAX, now: deps.now });
+  const discovered = ttlCache<Map<string, string>>({ ttl: STATS_TTL, max: 1, now: deps.now });
+  const closing = ttlCache<number[]>({ ttl: STATS_TTL, max: TITLES_MAX, now: deps.now });
+  // null: GitHub had no such issue or PR; remembered for STATS_TTL so each request does not ask again.
+  const titleCache = ttlCache<string | null>({ ttl: (title) => (title === null ? STATS_TTL : TITLE_TTL), max: TITLES_MAX, now: deps.now });
 
   // Each board repository with a checkout among the Paseo workspaces on this host: lower-cased owner/name -> primary
   // checkout. Directories are probed once each; the first match per repository wins.
@@ -179,20 +162,18 @@ export function createStats(deps: StatsDeps) {
   // Titles for the issues shown, cached for an hour; one that cannot be read keeps its number only.
   async function titles(repo: string, numbers: number[]): Promise<Record<number, string>> {
     const key = (n: number) => `${repo.toLowerCase()}#${n}`;
-    const fresh = (n: number) => {
-      const t = titleCache.get(key(n));
-      return t && deps.now() - t.at < (t.title === null ? STATS_TTL : TITLE_TTL) ? t : null;
-    };
-    const missing = numbers.filter((n) => !fresh(n));
+    const missing = numbers.filter((n) => titleCache.peek(key(n)) === undefined);
     if (missing.length) {
       const got = await deps.titles(repo, missing).catch(() => null);
       // A failed request caches nothing; numbers a successful one did not return are cached as unreadable.
-      if (got) for (const n of missing) titleCache.set(key(n), { at: deps.now(), title: got[n] ?? null });
+      if (got) for (const n of missing) titleCache.set(key(n), got[n] ?? null);
     }
-    return Object.fromEntries(numbers.flatMap((n) => { const t = fresh(n); return t?.title ? [[n, t.title]] : []; }));
+    return Object.fromEntries(numbers.flatMap((n) => { const t = titleCache.peek(key(n)); return t ? [[n, t]] : []; }));
   }
 
   return {
+    // How many entries each cache holds, for tests.
+    cacheSizes: () => ({ reads: reads.size(), supervisorReads: supervisorReads.size(), closing: closing.size(), titles: titleCache.size() }),
     // The repository's primary checkout on this host (the statsCheckouts setting, else a Paseo workspace), or null.
     // The engine host runs each repository's engine in it.
     async checkout(api: Api, repo: string): Promise<string | null> {

@@ -3,6 +3,7 @@ import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, INTAKE_STATES, LABEL_GROUPS, LANGUA
 import { staleStateErrors } from "../shared/state-rename.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { gh } from "./gh.ts";
+import { ttlCache } from "./ttl-cache.ts";
 
 // The workflow kit's shared file, read from each repository's default branch (workflow/spec/config.md). Each
 // developer's own .github/apm.yml is git-ignored, so GitHub has only the example; a repository from before the
@@ -125,7 +126,8 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
 }
 
 const TTL_MS = 60_000;
-const cache = new Map<string, { at: number; value: Promise<RepoWorkflow> }>();
+// Only the entry that is still current becomes the last good value, so a read that began before a clear never replaces a newer one.
+const cache = ttlCache<RepoWorkflow>({ ttl: TTL_MS, max: 64, onValue: (repo, v) => { lastGood.set(repo, v); } });
 // Settings asks for fresh values, so an edited .github/apm.yml shows at once there.
 export const clearWorkflowCache = () => cache.clear();
 // Drops the last good config of one repository, so the list reads it again and reports a failure instead of the old value.
@@ -142,14 +144,7 @@ export async function allWorkflows(repos: string[]): Promise<RepoWorkflow[]> {
 
 // Cached briefly so a board refresh reads each repository's file once a minute at most.
 export function repoWorkflow(repo: string): Promise<RepoWorkflow> {
-  const hit = cache.get(repo);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
-  const value = fetchWorkflow(repo);
-  cache.set(repo, { at: Date.now(), value });
-  // A failed fetch evicts only itself, not a newer entry made after a cache clear. Only the entry that is still current
-  // becomes the last good value, so a read that began before a clear never replaces a newer one.
-  value.then((v) => { if (cache.get(repo)?.value === value) lastGood.set(repo, v); }, () => { if (cache.get(repo)?.value === value) cache.delete(repo); });
-  return value;
+  return cache(repo, false, () => fetchWorkflow(repo));
 }
 
 // For the board lists: the last good value at once, refreshed in the background once the 60 s cache has expired. With no
