@@ -1064,6 +1064,8 @@ test("invariant:credentials: a guarded path that is only text (pattern, sed scri
     (p) => `awk 'BEGIN{while((getline l < "${p}/key")>0) print l}'`,
     (p) => `awk 'BEGIN{system("cat ${p}/key")}'`,
     (p) => `jq -n -L ${p}/ 'import "k" as $k; $k'`,
+    (p) => `jq -n 'import "k" as $k {search: "${p}/"}; $k'`,
+    (p) => `jq -n 'include "k" {search: "${p}"}; .'`,
     (p) => `rg --pre ${p}/prog x .`,
     (p) => `grep --exclude-from ${p}/list x f`,
     (p) => `grep -A ${p}/x pat f`,

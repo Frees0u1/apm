@@ -6,6 +6,7 @@
 
 import { parseCommand, simples } from "./parse-cmd.mjs";
 import { sedScripts } from "./broker-sed.mjs";
+import { JQ_UNSAFE } from "./broker-jq.mjs";
 
 const DEFAULT_BRANCHES = ["main", "master"];
 // ~/.paseo is Paseo's own state, except its worktrees (~/.paseo/worktrees/<id>/<name>), where runs work; a
@@ -117,6 +118,8 @@ function withoutPatterns(words) {
     // <program>`, `--exclude-from <file>`) would make that value the "first word", a path or a program read as text.
     const plain = PLAIN_FLAGS[cmd === "rg" || cmd === "jq" ? cmd : "grep"];
     if (first >= 0 && !words.slice(search, first).every((w) => plain.test(w))) first = -1;
+    // A jq filter that can load a file (`import "x" as $k {search: "<dir>"}`, `include`, `env`) is not text.
+    if (cmd === "jq" && first >= 0 && JQ_UNSAFE.test(words[first])) first = -1;
     if (e >= 0) skip.add(e + 1);
     else if (first >= 0) skip.add(first);
   }
