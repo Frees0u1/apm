@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { privateContent } from "../server/github-privacy.mjs";
-import { ORIGINS, generateReport, main, renderSummary } from "../scripts/eva/report.mjs";
+import { ORIGINS, generateReport, main, renderProposals, renderSummary } from "../scripts/eva/report.mjs";
 
 const SINCE = "2026-12-10T00:00:00Z";
 const UNTIL = "2026-12-12T00:00:00Z";
@@ -165,6 +165,13 @@ test("AC-1, AC-2, AC-3: one run writes report.json and summary.md with the five 
   assert.deepEqual(fs.readdirSync(store()).sort(), ["history", "report.json", "summary.md"]);
   const report = JSON.parse(read("report.json"));
   assert.equal(read("summary.md"), renderSummary(report));
+  // Each selected proposal appears in the summary with the counts of report.json.
+  const picked = result(report, "proposals").proposals;
+  assert.ok(picked.length > 0);
+  for (const x of picked) {
+    assert.ok(read("summary.md").includes(`### ${x.kind === "diagnosis" ? "Diagnosis task" : "Repair"}: ${x.target.path ?? x.target.symbol}`));
+    if (x.affected > 0) assert.ok(read("summary.md").includes(`- affected issues: ${x.affected} (${x.issues.slice(0, 5).map((n) => `#${n}`).join(", ")}`));
+  }
   assert.equal(report.coverage.complete, true);
   assert.deepEqual(
     report.coverage.collectors.map((c) => [c.id, c.status]),
@@ -371,10 +378,159 @@ test("main parses the options, prints the file names and refuses a missing windo
   assert.match(out, /incomplete \(budget:maxOutputBytes\)/);
 });
 
+test("summary.md writes each proposal as readable text with counts from the proposal", () => {
+  const mk = (kind, symbol, hypothesis, issues) => ({
+    class: "rework", detector: "failures", kind, target: { path: null, symbol }, affected: issues.length, issues,
+    hypothesis, acceptance: "ac-diagnose-rework", risk: "risk-medium", rollback: "revert-change",
+  });
+  const proposals = [
+    mk("repair", "rework:revise-without-verify-fail", "hyp-rework-revise-without-verify-fail", [1, 2, 3, 4, 5, 6, 7]),
+    mk("diagnosis", "verify-fail", "hyp-diagnose-verify-fail", [8, 9, 10]),
+  ];
+  const text = renderProposals(proposals);
+  assert.match(text, /### Repair: rework:revise-without-verify-fail/);
+  assert.match(text, /- affected issues: 7 \(#1, #2, #3, #4, #5 and 2 more\)/);
+  assert.match(text, /- change: These pull requests needed revise rounds/);
+  assert.match(text, /### Diagnosis task: verify-fail/);
+  assert.match(text, /- task: No recorded sub-cause explains/);
+});
+
 test("AC-5: summary.md shows the quality cohort as the number in report.json", async () => {
   await gen();
   const report = JSON.parse(read("report.json"));
   const cohort = result(report, "quality").cohort;
   assert.equal(typeof cohort, "number");
   assert.match(read("summary.md"), new RegExp(`^- cohort: ${cohort}$`, "m"));
+});
+
+// The previous window is [2026-12-08, 2026-12-10). Two more runs and a merged delivery sit in it.
+function addPrevious(dir) {
+  const files = {
+    "runs/2026-12-09/p1.json": runRec("p1", "implementer", "done", null, "2026-12-09T07:00:00Z"),
+    "runs/2026-12-09/p2.json": { ...runRec("p2", "implementer", "done", null, "2026-12-09T08:00:00Z"), ref: { issue: 6, pr: 8 } },
+    "runs/2026-12-09/p3.json": { ...runRec("p3", "verifier", "reported", { status: "pass", head: HEAD40 }, "2026-12-09T09:00:00Z"), ref: { issue: 6, pr: 8 } },
+  };
+  for (const [rel, rec] of Object.entries(files)) put(dir, { [rel]: JSON.stringify(rec) });
+  const lines = [{ at: "2026-12-09T10:00:00Z", kind: "merged", pr: 8, issue: 6, sha: "fedcba7654321", base: "main", files: ["src/b.mjs"] }];
+  put(dir, { "events/2026-12-09.jsonl": `${lines.map((l) => JSON.stringify(l)).join("\n")}\n` });
+  return dir;
+}
+const rowOf = (rows, measure) => rows.find((r) => r.measure === measure);
+
+test("AC-1, AC-2: report.json holds both windows and the comparison, and summary.md shows each count in step", async () => {
+  const stateDir = addPrevious(makeState());
+  assert.equal((await gen({ stateDir })).complete, true);
+  const report = JSON.parse(read("report.json"));
+  assert.deepEqual(report.windows, {
+    current: { since: "2026-12-10T00:00:00.000Z", until: "2026-12-12T00:00:00.000Z" },
+    previous: { since: "2026-12-08T00:00:00.000Z", until: "2026-12-10T00:00:00.000Z" },
+  });
+  assert.deepEqual(report.previous.coverage.collectors.map((c) => c.id), ["ci-recovery", "quality", "intervention", "failures"]);
+  assert.equal(report.previous.coverage.complete, true);
+  const c = report.comparison;
+  const cohort = rowOf(c.quality.rows, "cohort");
+  assert.equal(cohort.current.numerator, result(report, "quality").cohort);
+  assert.ok(Number.isInteger(cohort.previous.numerator));
+  assert.equal(cohort.change, cohort.current.value - cohort.previous.value);
+  const admitted = rowOf(c.intervention, "admittedIssues");
+  assert.equal(admitted.current.value, 1);
+  assert.equal(admitted.previous.value, 2);
+  assert.equal(admitted.change, -1);
+  assert.ok(c.coverage.previous.quality.exclusions);
+  const summary = read("summary.md");
+  assert.equal(summary, renderSummary(report));
+  assert.match(summary, /\| admittedIssues \| 2 \| 1 \| -1 \|/);
+  assert.match(summary, new RegExp(`\\| cohort \\| ${cohort.previous.value} \\| ${cohort.current.value} \\|`));
+  for (const t of ["### Quality", "### Intervention", "### CI recovery", "### Failure ranking", "#### Quality by origin: unknown"]) assert.ok(summary.includes(t), t);
+  assert.ok(c.quality.groups.origin.unknown);
+});
+
+test("AC-3: an empty previous window gives unknown for every rate, never 0", async () => {
+  assert.equal((await gen()).complete, true);
+  const report = JSON.parse(read("report.json"));
+  const rates = report.comparison.quality.rows.filter((r) => r.measure !== "cohort");
+  assert.ok(rates.length > 0);
+  for (const r of rates) assert.equal(r.change, null, r.measure);
+  assert.equal(rowOf(report.comparison.intervention, "personRequired").change, null);
+  assert.equal(rowOf(report.comparison.ciRecovery, "repairs").change, null);
+  assert.match(read("summary.md"), /\| firstPass \| 0\/0 \(unknown\) \| .* \| unknown \|/);
+  // A statistic over chains shows how many chains it has.
+  assert.match(read("summary.md"), /\| elapsedMs\.median \| unknown \(n=0\) \| \d+ \(n=1\) \| unknown \|/);
+});
+
+test("AC-5: two runs of the same window give the same report.json", async () => {
+  const stateDir = addPrevious(makeState());
+  const repo = makeRepo();
+  await gen({ repo, stateDir });
+  const first = read("report.json");
+  await gen({ repo, stateDir, storeDir: store("store2") });
+  assert.equal(read("report.json", store("store2")), first);
+});
+
+const PREV_IDS = ["ci-recovery", "quality", "intervention", "failures"];
+
+// Two more runs in [2026-12-06, 2026-12-08): only the snapshot of the previous window reads them (its lookback).
+function addBeforePrevious(dir) {
+  for (const id of ["b1", "b2", "b3"]) put(dir, { [`runs/2026-12-07/${id}.json`]: JSON.stringify(runRec(id, "implementer", "done", null, "2026-12-07T07:00:00Z")) });
+  return dir;
+}
+
+test("AC-6: an exhausted budget in the previous window keeps the pair and commits nothing", async () => {
+  const repo = makeRepo();
+  const stateDir = makeState();
+  // The smallest record limit that the run passes without the data that only the previous window reads.
+  let limit = 1;
+  for (; limit < 400; limit++) {
+    const r = await gen({ repo, stateDir, storeDir: store(`probe-${limit}`), rest: { limits: { maxRecords: limit } } });
+    if (r.complete) break;
+  }
+  assert.ok(limit < 400);
+  await gen({ repo, stateDir });
+  const before = { report: read("report.json"), summary: read("summary.md") };
+  const samples = fs.readdirSync(path.join(store(), "history", "samples")).length;
+  addBeforePrevious(stateDir);
+  const r = await gen({ repo, stateDir, rest: { limits: { maxRecords: limit } } });
+  assert.equal(r.complete, false);
+  const inc = JSON.parse(read("incomplete.json"));
+  assert.match(inc.coverage.reason, /^budget:/);
+  // The file says that the previous window failed: its four collectors and the mark.
+  assert.equal(inc.window, "previous");
+  assert.deepEqual(inc.coverage.collectors.map((c) => c.id), PREV_IDS);
+  assert.equal(read("report.json"), before.report);
+  assert.equal(read("summary.md"), before.summary);
+  assert.equal(fs.readdirSync(path.join(store(), "history", "samples")).length, samples);
+});
+
+test("AC-6: a run cancelled during the previous window keeps the pair and says which window stopped", async () => {
+  const repo = makeRepo();
+  const stateDir = addPrevious(makeState());
+  await gen({ repo, stateDir });
+  const before = read("report.json");
+  // A signal that reports "aborted" from its k-th read on. Some k falls in the previous window.
+  let found = null;
+  for (let k = 1; k < 80 && !found; k++) {
+    let n = 0;
+    const signal = { get aborted() { return ++n > k; }, addEventListener() {}, removeEventListener() {} };
+    const r = await gen({ repo, stateDir, rest: { signal } });
+    if (!r.complete) {
+      const inc = JSON.parse(read("incomplete.json"));
+      if (inc.window === "previous") found = inc;
+    }
+  }
+  assert.ok(found, "a cancel reached the previous window");
+  assert.equal(found.coverage.reason, "cancelled");
+  assert.equal(read("report.json"), before);
+});
+
+test("an output that is too large because of the previous window commits nothing to the history", async () => {
+  const repo = makeRepo();
+  const stateDir = addPrevious(makeState());
+  // The largest output limit that fails: find the size of a complete report, then stay under it.
+  await gen({ repo, stateDir, storeDir: store("full") });
+  const size = Buffer.byteLength(read("report.json", store("full")));
+  const r = await gen({ repo, stateDir, rest: { limits: { maxOutputBytes: size - 1 } } });
+  assert.equal(r.complete, false);
+  assert.equal(JSON.parse(read("incomplete.json")).coverage.reason, "budget:maxOutputBytes");
+  assert.equal(fs.existsSync(path.join(store(), "history", "samples")), false);
+  assert.equal(fs.existsSync(path.join(store(), "history", "checkpoints")), false);
 });

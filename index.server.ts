@@ -363,6 +363,7 @@ export default function contribute(server: PluginServerContext) {
     intake.subscribe(paseo, (requests) => void push({ requests }).catch((e) => ignore("the subscriber is gone; the next push or the abort ends it", e)), signal);
   });
   server.handle(boardChanges, (_input, { push, signal }) => {
+    if (signal.aborted) return;
     const send = (event: BoardChange) => void push(event).catch((e) => ignore("the subscriber is gone; the next push or the abort ends it", e));
     watchers.add(send);
     signal.addEventListener("abort", () => watchers.delete(send), { once: true });
@@ -495,6 +496,8 @@ export default function contribute(server: PluginServerContext) {
     stopPermission();
     void stopWarm();
     worker.stop();
+    watchers.clear();
+    notices.clear();
     // Waits for a running tick (a hot update's quiesce has kept a new one from starting), then closes the connection.
     const ended = engines.stop();
     void stopSettings();
