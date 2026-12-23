@@ -7,6 +7,7 @@ import test from "node:test";
 import { invariant } from "../workflow/lib/rules.mjs";
 import { parseCommand } from "../workflow/lib/parse-cmd.mjs";
 import { apmFlowCommand, classify, decide, expandLoop, normalize, patternFor, tooSpecific } from "../workflow/lib/broker.mjs";
+import { treeLink } from "../workflow/lib/broker-local.mjs";
 import { grantsCheck } from "../workflow/lib/doctor.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { alwaysAllow, onPermission } from "../workflow/lib/engine/permissions.mjs";
@@ -1585,6 +1586,8 @@ test("broker: own-process pkill and tree-link ln -s for the implementer (#1716)"
     for (const cmd of ["ln -s /etc/hosts .apm/tmp/x", "ln -s ../../../.. .apm/tmp/a/x", "ln -s ~/.claude/skills/x docs/skill", "ln -s .git/info docs/i", "ln -s ../.git/info docs/i", "ln -s docs/a.md .git/x",
       // through a worktree symlink to a directory outside, and a link placed through it
       "ln -s ../out/x docs/y", "ln -s ../node_modules out/nm", "ln -s ../node_modules out/new/nm",
+      // a `..` after that symlink goes to the parent of its target, outside: in the target (absolute or relative) and in the link
+      "ln -s ../out/../x docs/z", "ln -s node_modules out/../docs/l",
       // after a cd: from the cwd the target is inside, from the link's directory it is not
       "cd a/b && ln -s ../../x ../../l",
       // an existing directory as the link (ln would put the link inside it), another option, a third word
@@ -1593,6 +1596,9 @@ test("broker: own-process pkill and tree-link ln -s for the implementer (#1716)"
       assert.deepEqual([r.decision, r.rule], ["deny", "rule:ln outside"], cmd);
       assert.match(r.response.message, /symbolic link is allowed only/, cmd);
     }
+    // The same for an absolute target, checked on the matcher itself: Tier 0 may deny the absolute line first, by its temporary path.
+    assert.equal(treeLink({}, ["ln", "-s", `${wt}/node_modules`, "docs/z"], c), true);
+    assert.equal(treeLink({}, ["ln", "-s", `${wt}/out/../x`, "docs/z"], c), false);
     // A link to `.git/hooks` is denied earlier still, at Tier 0.
     assert.deepEqual([decision("ln -s .git/hooks docs/h").decision, decision("ln -s .git/hooks docs/h").tier], ["deny", 0]);
     // Without a disk check nothing passes.

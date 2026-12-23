@@ -150,6 +150,9 @@ const cmdName = (word = "") => {
   return base === "apm-flow.mjs" ? "apm-flow" : base;
 };
 
+// An `ln` that makes a symbolic link: a short option cluster with `s`, or `--symbolic`.
+export const symbolicLn = (words) => cmdName(words[0]) === "ln" && words.slice(1).some((w) => /^-[A-Za-z]*s/.test(w) || w === "--symbolic");
+
 export function withoutWrappers(words) {
   let w = words;
   if (!w.length) return w;
@@ -481,11 +484,7 @@ const NAMED = {
   "tree-link": (u) => u.kind === "command" && !!u.treeLink,
   // Every other `pkill` or `killall`, and every other `ln -s`, also behind a wrapper: denied with a hint, never asked.
   "pkill outside": (u) => u.kind === "command" && !u.ownProcess && /^(?:pkill|killall)$/.test(withoutWrappers(u.words)[0] || ""),
-  "ln outside": (u) => {
-    if (u.kind !== "command" || u.treeLink) return false;
-    const w = withoutWrappers(u.words);
-    return w[0] === "ln" && w.slice(1).some((x) => /^-[A-Za-z]*s/.test(x) || x === "--symbolic");
-  },
+  "ln outside": (u) => u.kind === "command" && !u.treeLink && symbolicLn(withoutWrappers(u.words)),
   "local-command": (u) => u.kind === "command" && !!u.local,
   "figma-upload": (u) => u.kind === "command" && !!u.figma,
   // The supervisor's own auto-memory files (the broker sets `memory` only with ctx.memoryDir): an edit, or a `sed -i`.

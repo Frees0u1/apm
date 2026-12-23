@@ -5,7 +5,7 @@ import { FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, 
 import { sedScripts } from "./broker-sed.mjs";
 import { fileUrlInTree, isUrlWord } from "./broker-vars.mjs";
 import { fileReads, fileWrites } from "./parse-cmd.mjs";
-import { withoutWrappers } from "./rules.mjs";
+import { symbolicLn, withoutWrappers } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
 
 // A local command: one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
@@ -220,9 +220,6 @@ function treeFiles(words, ctx) {
   return inTree(target, ctx) && target !== "/dev/null" && path.resolve(ctx.worktree, target) !== ctx.worktree && args.slice(0, -1).every((w) => readable(w, ctx));
 }
 
-// An `ln` that makes a symbolic link: a short option cluster with `s`, or `--symbolic`.
-const symbolicLn = (words) => path.basename(words[0] || "") === "ln" && words.slice(1).some((w) => /^-[A-Za-z]*s/.test(w) || w === "--symbolic");
-
 // The rule `own-process`: `pkill -f <pattern>` (plus at most one signal word) whose one pattern names the run's own
 // scratch directory, `<worktree basename>/.apm/tmp/`. The basename (`agent-issue-<n>`) is what the agent knows and is
 // unique among the repository's worktrees; `.apm/tmp/` limits the match to processes the run started from its own
@@ -250,11 +247,6 @@ function realJoined(file, ctx) {
     rest.unshift(path.basename(f));
   }
 }
-// The rule `tree-link`: `ln -s[fnv] <target> <link>` where the link and the real path of its target both lie in the
-// worktree, outside `.git`, and neither word has a `.git` part. The link is taken from the cwd and may not name the worktree itself or an existing directory
-// (ln would put the link inside it); the real path of its parent (as for the target below) lies in the worktree's real path. A relative target
-// is resolved from that real parent, as the system does when it follows the link, with each `..` taken physically. A
-// target that does not exist yet passes when its path does. Without ctx.realpath nothing passes.
 // The target and link words of `ln -s[fnv] <target> <link>`, or null for any other form. No word names a `.git`
 // anywhere: from the link's directory a `.git/…` target may be a nested repository's.
 function lnArgs(words) {
@@ -263,21 +255,25 @@ function lnArgs(words) {
   if (args.length !== 2 || !opts.some((o) => o.includes("s")) || !opts.every((o) => /^-[sfnv]+$/.test(o))) return null;
   return args.some((w) => !w || w.includes("~") || expands(w) || /[*?[]/.test(w) || w.split("/").some((s) => s.toLowerCase() === ".git")) ? null : args;
 }
-// `$PWD` is written out as for a local command (placeWords).
+// The rule `tree-link`: `ln -s[fnv] <target> <link>` where the link and the real path of its target both lie in the
+// worktree, outside `.git`, and neither word has a `.git` part. `$PWD` is written out as for a local command
+// (placeWords). The link is taken from the cwd, with each `..` taken physically (a `..` after a symlink goes to the
+// link target's parent), and may not name the worktree itself or an existing directory (ln would put the link inside
+// it). The real path of its parent lies in the worktree's real path. The target is resolved from that real parent, as
+// the system does when it follows the link, also with each `..` taken physically. A target or parent that does not
+// exist yet passes when its path does. Without ctx.realpath nothing passes.
 function treeLink(part, words, ctx) {
   const args = words[0] === "ln" && ctx.worktree && ctx.realpath ? lnArgs(placeWords(part, words, ctx).words) : null;
-  if (!args) return false;
+  const root = args && ctx.realpath(ctx.worktree);
+  if (!root || !inTree(args[1], ctx) || args[1] === "/dev/null") return false;
   const [target, link] = args;
-  const base = "cwd" in ctx ? ctx.cwd : ctx.worktree;
-  const root = ctx.realpath(ctx.worktree);
-  if (!base || !root || !inTree(link, ctx) || link === "/dev/null") return false;
-  const linkFile = path.resolve(base, link);
-  if (linkFile === ctx.worktree || (ctx.realpath(linkFile) !== null && (!ctx.isDir || ctx.isDir(linkFile)))) return false;
+  const linkFile = physicalPath(link, ctx);
+  if (!linkFile || linkFile === ctx.worktree || (ctx.realpath(linkFile) !== null && (!ctx.isDir || ctx.isDir(linkFile)))) return false;
   const within = (p) => !!p && isInside(p, root) && !inGitDir(p, { worktree: root });
   // The parent may not exist yet (`mkdir -p d && ln -s … d/l` is judged before the mkdir runs).
   const parent = realJoined(path.dirname(linkFile), ctx);
   if (!within(parent)) return false;
-  const resolved = path.isAbsolute(target) ? path.resolve(target) : physicalPath(target, { ...ctx, cwd: parent });
+  const resolved = physicalPath(target, { ...ctx, cwd: parent });
   return !!resolved && within(realJoined(resolved, ctx));
 }
 export { escapes, isLocal, outsideRead, ownProcess, treeFiles, treeLink };
