@@ -1,5 +1,6 @@
 // The merge queue record (merge-queue.json, spec: workflow/spec/merge.md): where each open PR stands and why it has not
 // merged. Split from merge.mjs, which holds the merge itself; this module reads from it and is never imported by it.
+import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { isMaintainer } from "../protocol.mjs";
 import { verdictInfoFor } from "../verdict.mjs";
 import { verifierMismatchStallKey } from "./delivery.mjs";
@@ -17,8 +18,7 @@ import { verifierOverrideOf } from "./verifier-loop.mjs";
 import { approvalOf, implementerHoldOf, issueNumberOf, MERGE_ATTEMPTS, mergeGate, readMerge, readMerges, runningVerifier, syncOf, WAIVED_VERDICT } from "./merge.mjs";
 
 const names = (x) => (x?.labels || []).map((l) => (typeof l === "string" ? l : l.name));
-const short = (sha) => String(sha ?? "").slice(0, 12);
-const firstLine = (e) => String(e?.message || e).split("\n")[0];
+const short = (sha) => shortSha(sha, 12);
 
 // Why a PR is not merged, by a stable code: what clears the hold, and whether only the maintainer can clear it. The
 // codes come from mergeGate (its `code`) and from the merge step (the rest). Documented in workflow/spec/merge.md.
@@ -144,7 +144,7 @@ function syncingCase(pr, { onHead, unconfirmed, sync, gate }) {
   // Queued only while the gate still holds: a maintainer's later words or red checks since the request fall through to their own hold.
   if (onHead?.awaiting && (gate.ok || checksWait)) return syncingStage(`the engine asked GitHub to merge ${pr.baseRefName ?? "the default branch"} into the branch (${onHead.behind ?? "?"} commit(s) behind)`, 1, "syncing with main");
   // The engine's own sync landed and CI runs on the synced head: still the engine's merge, so it stays queued.
-  if (sync && checksWait) return syncingStage(`waiting for the checks on the synced head ${short(pr.headRefOid)}`, 2, `waiting for CI on ${pr.headRefOid.slice(0, 7)}`);
+  if (sync && checksWait) return syncingStage(`waiting for the checks on the synced head ${short(pr.headRefOid)}`, 2, `waiting for CI on ${shortSha(pr.headRefOid)}`);
   return null;
 }
 

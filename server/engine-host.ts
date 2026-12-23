@@ -353,7 +353,7 @@ export async function runCli(checkout: string, args: string[], { cli: given = nu
     try {
       return await run(cli);
     } catch (e) {
-      const fallback = given || env.APM_ENGINE_CLI || !isLoadFailure(e as Record<string, never>) ? null : await bundled().catch(() => null);
+      const fallback = given || env.APM_ENGINE_CLI || !isLoadFailure(e as Record<string, never>) ? null : await bundled().catch((err) => { ignore("bundled engine CLI unavailable; the first load error is thrown", err); return null; });
       if (!fallback || fallback === cli) throw e;
       log(`engine host: apm-flow global copy is being reinstalled; used the bundled copy for \`${args.slice(0, 2).join(" ")}\``);
       return await run(fallback);

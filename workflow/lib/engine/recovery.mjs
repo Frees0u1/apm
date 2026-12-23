@@ -1,5 +1,6 @@
 // Recovery state is separate from a worker's report: infrastructure must never publish a verdict or Blocked label.
 import { createHash } from "node:crypto";
+import { shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget } from "../providers.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
@@ -440,8 +441,8 @@ async function supersededStep({ engine, snap, run, hold, now, out }) {
   if (!pr?.headRefOid || (targetHead && pr.headRefOid === targetHead)) return false;
   const backend = engine.backends?.[run.backend?.kind];
   const headDesc = targetHead
-    ? `obsolete head ${String(targetHead).slice(0, 12)} (current head ${String(pr.headRefOid).slice(0, 12)})`
-    : `unverifiable target head (current head ${String(pr.headRefOid).slice(0, 12)})`;
+    ? `obsolete head ${shortSha(targetHead, 12)} (current head ${shortSha(pr.headRefOid, 12)})`
+    : `unverifiable target head (current head ${shortSha(pr.headRefOid, 12)})`;
   const reason = `quota-suspended ${run.role} superseded: ${headDesc} (quota pool ${hold.pool})`;
   const note = `stopped by the engine: ${reason}`;
   const stopped = backend && hasHandle(run.backend) ? await stopForCancel(backend, run.backend, run, note) : { note };
@@ -685,7 +686,7 @@ export async function liveSession(engine, b, backend) {
 export async function alignMode(engine, backend, run) {
   const expected = await expectedModeId(backend, run);
   if (!expected || BYPASS_MODES.has(expected) || typeof backend.setMode !== "function") return null;
-  const view = await Promise.resolve(backend.setMode(run.backend, expected)).catch(() => null);
+  const view = await Promise.resolve(backend.setMode(run.backend, expected)).catch((e) => { ignore("mode reset refused by the backend; the session keeps its mode", e); return null; });
   if (!view || !await sessionModeMatches(backend, run, view)) return null;
   engineState(engine).events.append({ kind: "run.mode", run: run.run, agentId: run.backend?.agentId ?? null, mode: expected }, engine.now());
   return view;

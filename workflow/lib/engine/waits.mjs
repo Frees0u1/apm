@@ -12,6 +12,7 @@
 //   pr-ci-finished  the CI of PR `target`'s head is green or red; pending and "no checks yet" do not hold
 //
 // An issue or PR missing from the snapshot is confirmed with one REST read; a failed read leaves the wait for the next tick.
+import { shortSha } from "../../../shared/helpers.mjs";
 import { engineState } from "./state/index.mjs";
 import { readIssue, readPr } from "./cleanup.mjs";
 import { listBindings, resumeWait } from "./implementers.mjs";
@@ -27,7 +28,7 @@ import { enqueueJobs } from "./queue.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 import { formatWaitFor, resumePausedWork } from "./work.mjs";
 
-const short = (sha) => (sha ? String(sha).slice(0, 7) : "?");
+const short = (sha) => shortSha(sha) || "?";
 
 // The CI of commit `sha` from the REST check runs and combined status, mapped through ciState; null when a read fails.
 async function readHeadCi(engine, sha) {

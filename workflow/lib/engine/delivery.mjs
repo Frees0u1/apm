@@ -11,6 +11,7 @@
 // one), and "every PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one"
 // (subject to admit(), like every job).
 import { engineState } from "./state/index.mjs";
+import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { isInside } from "../paths.mjs";
@@ -185,7 +186,7 @@ async function readSkills(engine, backend, r) {
     return { skills: res.skills, ...(res.truncated ? { truncated: true } : {}) };
   } catch (e) {
     try {
-      engineState(engine).events.append({ kind: "run.skills-unreadable", run: r.run, error: String(e?.message || e).split("\n")[0] }, engine.now());
+      engineState(engine).events.append({ kind: "run.skills-unreadable", run: r.run, error: firstLine(e) }, engine.now());
     } catch (noteError) {
       ignore("the note of an unreadable skills record is best effort", noteError);
     }
@@ -251,7 +252,7 @@ export async function collect(engine, runs) {
         // The exact body the publisher will post (report fields included, local links stripped).
         assertPublicText(commentBody(found.text, { ...found.report, run: r.run }));
       } catch (e) {
-        privacyRefusal = String(e?.message || e).split("\n")[0];
+        privacyRefusal = firstLine(e);
       }
       // A design-review handover on a PR that is not a draft is never recorded either: it is asked again the same way.
       if (!privacyRefusal) designRefusal = designHandoverRefusal(engine, r, found.report);
@@ -289,7 +290,7 @@ export async function collect(engine, runs) {
       } catch (error) {
         const rejection = quotaRejection(r.provider, error, now, now, r.quotaRecoveries);
         if (!rejection) {
-          const message = String(error?.message ?? error).split("\n")[0];
+          const message = firstLine(error);
           engineState(engine).events.append({ kind: "collect.error", run: r.run, error: message }, now);
           out.push({ run: r.run, error: message });
           continue;
@@ -324,7 +325,7 @@ export async function verifierTimeouts(engine, runs) {
     try {
       if (backend && r.backend?.agentId) await stopAgent(backend, r.backend, r);
     } catch (e) {
-      note += ` (archive failed: ${String(e?.message || e).split("\n")[0]})`;
+      note += ` (archive failed: ${firstLine(e)})`;
     }
     transition(engineState(engine), r.run, "lost", { note }, now);
     out.push({ run: r.run, to: "lost", note });
@@ -345,7 +346,7 @@ export function startHold(engine, snap, job) {
   const pr = snap?.prs?.find((p) => p.number === job.pr);
   if (!pr) return null;
   const verifier = job.role === "verifier";
-  const head = String(pr.headRefOid ?? "").slice(0, 12);
+  const head = shortSha(pr.headRefOid, 12);
   const ci = ciState(pr);
   if (verifier && ci === "red") return { red: true, why: `CI is red on head ${head}` };
   if (verifier && ci === "pending") return { why: `CI is still running on head ${head}` };
@@ -378,7 +379,7 @@ export function livePrHead(gh, pr) {
     if (!head) return { ok: false, error: "live PR head unavailable" };
     return { ok: true, head };
   } catch (e) {
-    return { ok: false, error: String(e?.stderr || e?.message || e).trim().split("\n")[0] };
+    return { ok: false, error: firstLine(e?.stderr || e?.message || e) };
   }
 }
 
@@ -438,13 +439,13 @@ export function routeVerifierReconciliation(engine, r, runs, snap, now) {
       || (x.run !== r.run && x.reconciliation?.status === "mismatch" && x.reconciliation?.liveHead === liveHead)
     )));
   if (!liveHead || alreadyReconciled) {
-    const shortSha = (s) => (s ? String(s).slice(0, 12) : "none");
+    const shortHead = (s) => shortSha(s, 12) || "none";
     recordStall(engine.state, {
       key: verifierMismatchStallKey(pr), kind: "verifier", role: "verifier", issue, pr, run: r.run,
       provider: r.provider ?? null, model: r.model ?? null,
       reason: !liveHead
         ? `verifier run ${r.run} could not reconcile live head for PR #${pr} (${rec.error ?? rec.reason})`
-        : `verifier head mismatch persisted on PR #${pr} head ${shortSha(liveHead)} (target ${shortSha(rec.targetHead)}, reported ${shortSha(rec.reportedHead)})`,
+        : `verifier head mismatch persisted on PR #${pr} head ${shortHead(liveHead)} (target ${shortHead(rec.targetHead)}, reported ${shortHead(rec.reportedHead)})`,
       retry: { job: { role: "verifier", issue, pr, cause: `reconcile-retry:${r.run}:${liveHead ?? "unknown"}` } },
     }, now);
     return { handled: true, next: "stall", job: null, refreshSnapshot: false, reconciliation: rec };
@@ -463,7 +464,7 @@ export function cancelStaleVerifierLaunch(engine, record, targetPr, now, { rateL
   if (record.role !== "verifier" || !record.ref?.pr || !targetPr?.headRefOid || rateLimited || !engine.gh) return null;
   const live = livePrHead(engine.gh, record.ref.pr);
   if (!live.ok || live.head === targetPr.headRefOid) return null;
-  const reason = `snapshot head ${String(targetPr.headRefOid).slice(0, 12)} lags live head ${String(live.head).slice(0, 12)}`;
+  const reason = `snapshot head ${shortSha(targetPr.headRefOid, 12)} lags live head ${shortSha(live.head, 12)}`;
   return cancelByEngine(engine, record, { reason, now });
 }
 
@@ -495,7 +496,7 @@ export async function checkVerifierStartHead(engine, job, pr, snap, { rateLimite
     }
   }
   if (!nextPr || nextPr.headRefOid !== live.head) {
-    return { snap: nextSnap, pr: nextPr, defer: `snapshot head ${String(nextPr?.headRefOid ?? "").slice(0, 12)} lags live head ${String(live.head).slice(0, 12)}` };
+    return { snap: nextSnap, pr: nextPr, defer: `snapshot head ${shortSha(nextPr?.headRefOid, 12)} lags live head ${shortSha(live.head, 12)}` };
   }
   return { snap: nextSnap, pr: nextPr, defer: null };
 }
@@ -507,13 +508,13 @@ function staleLiveHead(engine, run, pr, now) {
   if (!live.ok) return null;
   if (!run.targetHead || live.head !== run.targetHead) {
     const reason = !run.targetHead
-      ? `its target PR head could not be verified while it waited to start (live head ${String(live.head).slice(0, 12)})`
-      : `the live PR head moved to ${String(live.head).slice(0, 12)} while it waited to start`;
+      ? `its target PR head could not be verified while it waited to start (live head ${shortSha(live.head, 12)})`
+      : `the live PR head moved to ${shortSha(live.head, 12)} while it waited to start`;
     cancelByEngine(engine, run, { reason, now });
     return { why: reason, stale: true, refresh: true, liveHead: live.head };
   }
   if (!pr?.headRefOid || live.head === pr.headRefOid) return null;
-  const reason = `snapshot head ${String(pr.headRefOid).slice(0, 12)} lags live head ${String(live.head).slice(0, 12)}`;
+  const reason = `snapshot head ${shortSha(pr.headRefOid, 12)} lags live head ${shortSha(live.head, 12)}`;
   if (run.note !== `waiting: ${reason}`) updateRun(engineState(engine), run.run, { note: `waiting: ${reason}` }, now);
   return { why: reason, staleSnapshot: true, refresh: true, liveHead: live.head };
 }
@@ -542,8 +543,8 @@ function cancelMovedHead(engine, run, pr, now) {
   const targetHead = run.role === "reviewer" ? reviewerHeadOf(run) : (run.targetHead ?? null);
   if (!pr?.headRefOid || (targetHead && pr.headRefOid === targetHead)) return null;
   const reason = !targetHead
-    ? `its target PR head could not be verified while it waited to start (current head ${String(pr.headRefOid).slice(0, 12)})`
-    : `the PR head moved to ${String(pr.headRefOid).slice(0, 12)} while it waited to start`;
+    ? `its target PR head could not be verified while it waited to start (current head ${shortSha(pr.headRefOid, 12)})`
+    : `the PR head moved to ${shortSha(pr.headRefOid, 12)} while it waited to start`;
   cancelByEngine(engine, run, { reason, now });
   if (run.role === "reviewer") retargetReviewer(engine.state, pr.number, run, pr.headRefOid);
   return { why: reason, stale: true };
@@ -558,7 +559,7 @@ export async function stopRedVerifiers(engine, snap, runs) {
   for (const r of runs.filter((x) => x.role === "verifier" && [...ACTIVE_STATES, "suspended"].includes(x.state) && x.ref?.pr)) {
     const pr = snap.prs.find((p) => p.number === r.ref.pr);
     if (!pr || (r.targetHead && r.targetHead !== pr.headRefOid) || ciState(pr) !== "red") continue;
-    const reason = `CI is red on head ${String(pr.headRefOid).slice(0, 12)}`;
+    const reason = `CI is red on head ${shortSha(pr.headRefOid, 12)}`;
     let note = `stopped by the engine: ${reason}`;
     const backend = engine.backends?.[r.backend?.kind];
     if (backend && hasHandle(r.backend)) ({ note } = await stopForCancel(backend, r.backend, r, note));

@@ -291,7 +291,7 @@ export async function placePr(
 ): Promise<Pr["column"]> {
   let selfOk = false;
   if (mine && !!selfApprove && !p.isDraft) {
-    const d = await read().catch(() => null);
+    const d = await read().catch((e) => { ignore("PR detail unreadable; the PR is not treated as self-approved", e); return null; });
     const head = d && (d.commits.find((c) => c.oid === p.headRefOid) ?? d.commits.at(-1));
     if (d && head) selfOk = selfApproved(d.comments, me, selfApprove, head.committedDate);
   }

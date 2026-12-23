@@ -11,12 +11,12 @@ import { COMMANDS } from "../workflow/lib/manifest.mjs";
 // exits 75 with the install marker, and the kit is checked after each load, before the command acts.
 const need = (spec) => loadChecked(() => import(spec));
 const lib = (name) => need(`../workflow/lib/${name}.mjs`);
+const { firstLine } = await need("../shared/helpers.mjs");
 const usage = async (cmd) => (await lib("help")).usage(cmd);
 // The config, repository, GitHub and state helpers most commands share, loaded once. ctx, v2ctx and byLogin stay
 // synchronous: the callbacks other modules call take them.
 let kitLoad;
 const kit = () => (kitLoad ??= lib("cli-kit").then((m) => m.loadKit({ option, fail })));
-
 const argv = process.argv.slice(2);
 // Flags and options are looked up only before `--`; everything after it is positional.
 const flagIndex = (name) => {
@@ -83,7 +83,7 @@ async function checkArgs(cmd, args) {
 }
 
 // The engine's own Paseo connection, or the command ends with why there is none.
-const paseoOrFail = async () => (await lib("engine/backends/paseo")).connectEngine().then((p) => (assertKitIntact(), p), (e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${String(e?.message || e).split("\n")[0]}`));
+const paseoOrFail = async () => (await lib("engine/backends/paseo")).connectEngine().then((p) => (assertKitIntact(), p), (e) => fail(e?.code === "NO_SDK" ? e.message : `could not connect to the Paseo daemon: ${firstLine(e?.message || e)}`));
 async function emit(cmd, run) {
   let r;
   try {
@@ -151,7 +151,7 @@ async function setupCommand() {
   const slug = repoSlug(root);
   if (slug.startsWith("local/")) stop("this repository has no GitHub remote", "its origin must be a GitHub repository. Check with: git remote -v. To add one: git remote add origin https://github.com/<owner>/<repo>.git");
   const repo = spawnSync("gh", ["api", `repos/${slug}`, "--jq", ".permissions.push"], { encoding: "utf8" });
-  if (repo.status !== 0) stop(`GitHub does not show ${slug} to ${me}`, `${(repo.stderr || "").trim().split("\n")[0]}\nCheck the remote (git remote -v), or sign in with the account that has access: gh auth login`);
+  if (repo.status !== 0) stop(`GitHub does not show ${slug} to ${me}`, `${firstLine(repo.stderr)}\nCheck the remote (git remote -v), or sign in with the account that has access: gh auth login`);
   if (repo.stdout.trim() !== "true") stop(`${me} cannot push to ${slug}`, "ask an owner of the repository for write access, or sign in with another account: gh auth login");
   ok(`repository ${slug}`);
 
@@ -205,7 +205,7 @@ async function setupCommand() {
 
   // 6b. The Paseo project of the engine's role checkouts; without a daemon the engine makes it on its first run.
   const projects = self(["engine", "project"]);
-  ok("Paseo project for the agents' checkouts", projects.status === 0 ? projects.stdout.trim() : `not made now (${(projects.stderr || projects.stdout).trim().split("\n")[0]}); the engine makes it on its first run`);
+  ok("Paseo project for the agents' checkouts", projects.status === 0 ? projects.stdout.trim() : `not made now (${firstLine(projects.stderr || projects.stdout)}); the engine makes it on its first run`);
 
   // 7. Doctor.
   const results = runDoctor({ cwd: root });
@@ -384,7 +384,7 @@ async function main() {
       return setupCommand();
 
     case "init": {
-      const [{ repoRoot, EXAMPLE_PATH, CONFIG_PATH, KIT_ROOT, activeProfile, configStore, actor, isTracked, ensureIgnored, loadConfig, repos }, { TEMPLATE: MEMORY_TEMPLATE }, { formatProposal, proposeBaseline }, { default: YAML }] = await Promise.all([kit(), lib("memory"), lib("stack"), need("yaml")]);
+      const [{ repoRoot, EXAMPLE_PATH, CONFIG_PATH, KIT_ROOT, activeProfile, configStore, actor, isTracked, ensureIgnored, loadConfig, repos }, { TEMPLATE: MEMORY_TEMPLATE }, { formatProposal, proposeBaseline }, { atomicWrite }, { default: YAML }] = await Promise.all([kit(), lib("memory"), lib("stack"), lib("atomic-write"), need("yaml")]);
       const root = repoRoot();
       const force = flag("--force");
       const example = path.join(root, EXAMPLE_PATH);
@@ -406,7 +406,7 @@ async function main() {
           else if (!Object.keys(p.checks).length) console.log("No checks to propose.");
           else {
             doc.set("checks", doc.createNode(p.checks));
-            fs.writeFileSync(example, doc.toString());
+            atomicWrite(example, doc.toString());
             console.log(`wrote checks to ${EXAMPLE_PATH}: ${Object.keys(p.checks).join(", ")} (commit it by PR)`);
           }
         }
@@ -414,8 +414,7 @@ async function main() {
           const ciFile = path.join(root, p.ci.path);
           if (fs.existsSync(ciFile) && !force) console.log(`${p.ci.path} exists, kept (use --force to replace)`);
           else {
-            fs.mkdirSync(path.dirname(ciFile), { recursive: true });
-            fs.writeFileSync(ciFile, p.ci.text);
+            atomicWrite(ciFile, p.ci.text);
             console.log(`wrote ${p.ci.path} (commit it by PR)`);
           }
         }
@@ -434,9 +433,8 @@ async function main() {
             fail("Could not read your GitHub login. Pass --maintainer <login>.");
           }
         }
-        fs.mkdirSync(path.dirname(example), { recursive: true });
         const tpl = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
-        fs.writeFileSync(example, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
+        atomicWrite(example, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
         console.log(`wrote ${EXAMPLE_PATH} (shared: commit it)`);
       }
       if (!legacy && !activeProfile(root)) {
@@ -469,8 +467,7 @@ async function main() {
       }
       const memory = path.join(root, memoryRel);
       if (!fs.existsSync(memory)) {
-        fs.mkdirSync(path.dirname(memory), { recursive: true });
-        fs.writeFileSync(memory, MEMORY_TEMPLATE);
+        atomicWrite(memory, MEMORY_TEMPLATE);
         console.log(`wrote ${memoryRel} (empty; the apm-setup skill fills it in)`);
       }
       // Local to this checkout: lessons are collected without a PR. A repository that already tracks it keeps that.
@@ -674,7 +671,7 @@ async function main() {
         try {
           quotaTargets.push(...overQuotaTargets(ctx().config, readUsage(dir)), ...heldQuotaTargets(dir, store));
         } catch (e) {
-          console.error(`warning: quota auto-resume not armed: ${String(e.message).split("\n")[0]}`);
+          console.error(`warning: quota auto-resume not armed: ${firstLine(e)}`);
         }
       }
       const scopedTargets = provider ? quotaTargets.filter((t) => t === provider || t.startsWith(`${provider}:`)) : quotaTargets;
@@ -1142,7 +1139,7 @@ async function main() {
             readGh = await botGh(config);
             readIdentity = "app";
           } catch (e) {
-            console.error(`warning: could not mint GitHub App token for engine reads (${String(e?.message || e).split("\n")[0]}); falling back to user gh`);
+            console.error(`warning: could not mint GitHub App token for engine reads (${firstLine(e)}); falling back to user gh`);
           }
         }
         const dir = stateDir(primaryRoot(config.root));
@@ -1540,7 +1537,7 @@ async function main() {
     }
 
     case "memory": {
-      const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, { addEntry, checkMemory, collectProposals, verifierProposals }] = await Promise.all([kit(), lib("memory")]);
+      const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, { addEntry, checkMemory, collectProposals, verifierProposals }, { atomicWrite }] = await Promise.all([kit(), lib("memory"), lib("atomic-write")]);
       const root = repoRoot();
       const rel = loadRepoConfig(root).verifierMemory;
       // In a linked worktree a git-ignored memory is the primary checkout's file.
@@ -1558,7 +1555,7 @@ async function main() {
         if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
         const { config, gh } = ctx();
         const { text: next, added } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
-        if (added.length) fs.writeFileSync(file, next);
+        if (added.length) atomicWrite(file, next);
         console.log(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
         return process.exit(checkMemory(next).length ? 1 : 0);
       }
@@ -1567,7 +1564,7 @@ async function main() {
       const entry = positional(2).join(" ");
       const out = addEntry(text, section, entry);
       if (!out.added) return console.log("An equivalent entry exists; nothing added.");
-      fs.writeFileSync(file, out.text);
+      atomicWrite(file, out.text);
       const problems = checkMemory(out.text);
       console.log(`added to ${rel}${problems.length ? `\nnow over the limit, prune it: ${problems.join("; ")}` : ""}`);
       return process.exit(problems.length ? 1 : 0);

@@ -3,6 +3,7 @@
 // or PR is cancelled and its agent archived, the issue's implementer binding is retired, an open PR is closed with a
 // comment (its branch is kept, so the work can be read or reopened later), and an open issue goes back to Triage with a
 // comment saying who gave it up and why. A step that fails stays pending and is tried again next tick.
+import { firstLine } from "../../../shared/helpers.mjs";
 import { issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { cancelRun } from "./control.mjs";
 import { mergerOf, retireBinding } from "./merge.mjs";
@@ -53,7 +54,7 @@ export async function dropStep(engine, snap) {
       engine.state.events.append({ kind: "drop", issue: d.issue, pr: d.pr, by: d.by, decision: d.decision ?? null }, now);
       out.push({ issue: d.issue, pr: d.pr, done: true });
     } catch (e) {
-      const error = String(e?.message || e).split("\n")[0];
+      const error = firstLine(e);
       edit(engine.state, (all) => all.map((x) => (x.issue === pending.issue && x.pr === pending.pr ? { ...x, error } : x)));
       out.push({ issue: d.issue, pr: d.pr, done: false, error });
     }
