@@ -73,9 +73,10 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
   - `apm/temp-dir-cleanup` (`workflow/`, `bin/`, `scripts/`, `server/`, `shared/`, `client/`): a `mkdtemp` / `mkdtempSync` result is bound to a name, and the next statement is a `try` whose `finally` removes that name (`rm`, `rmSync`, `rmdir`, `rmdirSync`). `test/` is out of scope. A script that needs a signal handler keeps the handler next to the `try`.
   - `apm/timer-needs-handle` (same directories): a `setInterval` whose return value is thrown away is an error. Keep the handle and clear it on stop or dispose.
   - `apm/effect-needs-cleanup` (`client/`): a `useEffect` / `useLayoutEffect` callback with a block body that starts a timer, `requestAnimationFrame`, a listener (`addEventListener`, `addListener`, `subscribe`), an `AbortController`, `EventSource`, `WebSocket` or an observer returns a cleanup function. A concise arrow body passes.
+- **Effects have a dependency array (`apm/effect-needs-deps`)**: In `client/` and `index.client.tsx`, a `useEffect` or `useLayoutEffect` call with no second argument, or with a literal `undefined`, is an error. Without an array the effect runs after every render. The only exception is the call inside `useLatest` (`client/useLatest.ts`). Tested by `test/lint-quality-rules.test.mjs`. The rule has no recorded suppression.
 - **Flat control flow**: `no-else-return` (`allowElseIf: false`), `no-lonely-if` and `max-nested-callbacks` (4) are errors in every linted file.
 - **Function size** (`quality: function size`, outside `test/`): `max-depth` 4, `complexity` 20, `no-nested-ternary` and `max-params` 5. The sites over these limits when the rules landed are recorded in `eslint-suppressions.json` (see the suppression ratchet). For a chain keyed on one value use a lookup table, for guard clauses use early returns, and for many parameters use an options object.
-- **React Hooks in `client/`**: `rules-of-hooks`, `exhaustive-deps`, `refs`, `purity`, and `set-state-in-effect` are errors. Create `Animated.Value` with `useAnimatedValue` (`client/motion.ts`), sync handler refs in `useLayoutEffect`, read the clock with `useNow(intervalMs)` (`client/useNow.ts`) and `nowMs()` in handlers, and avoid synchronous `setState` in effect bodies (timers, promises, and subscriptions are fine). The remaining `eslint-disable` lines in `client/Screen.tsx`, `client/Board.tsx` and `client/board-context.ts` carry reasons.
+- **React Hooks in `client/`**: `rules-of-hooks`, `exhaustive-deps`, `refs`, `purity`, and `set-state-in-effect` are errors. Create `Animated.Value` with `useAnimatedValue` (`client/motion.ts`), keep the latest value of a prop or handler in a ref with `useLatest(value)` (`client/useLatest.ts`), read the clock with `useNow(intervalMs)` (`client/useNow.ts`) and `nowMs()` in handlers, and avoid synchronous `setState` in effect bodies (timers, promises, and subscriptions are fine). The remaining `eslint-disable` lines in `client/Screen.tsx`, `client/Board.tsx` and `client/board-context.ts` carry reasons.
 
 ### Ratchets
 
@@ -96,6 +97,16 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 6. Worktree confinement (`run.confine` and written provider settings).
 
 Paths and process ids are normalized for deterministic output. `test/workflow-engine-trace.test.mjs` asserts determinism and equality against `test/fixtures/engine-trace.jsonl`. Run `npm run trace -- --update` when engine behavior changes intentionally, and `npm run trace -- --ref origin/main [--out <dir>]` to generate `trace.base.jsonl` and `trace.diff` for PR verification on `workflow/lib/engine/**` or `workflow/lib/broker*.mjs`. `--ref` extracts every folder that the engine reads (`TRACE_PATHS` in `scripts/trace/scenarios.mjs`, `skills/` included), so a tree and its ref with the same engine code give the same trace.
+
+### Screenshots
+
+`npm run screenshots` renders the board client in Chrome on fixture data and writes PNG files to `.apm/tmp/shots`. The header of `scripts/screenshots/run.mjs` lists the options. Use `--ref <git ref>` to make Before images from a base commit, with no second checkout:
+
+```sh
+npm run screenshots -- --views agents --ref origin/main --out .apm/tmp/before
+```
+
+`--ref` works for every view. The board views use `client/` and `shared/` of the ref with the harness and fixtures of this checkout. The Agents page (`--views agents` and `--frames agents`) uses `client/`, `shared/` and `scripts/screenshots/` of the ref, so the ref's client gets the fixtures that fit it. A `--states` value that the ref does not know exits with code 1. The default list skips such states and prints one line for them. A ref with no `agents-harness.tsx` exits with code 1.
 
 ### Tab open benchmark
 

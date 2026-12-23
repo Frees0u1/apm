@@ -838,7 +838,7 @@ function ReplayBar(p: ReplayProps & { logOpen: boolean; onLogOpen(open: boolean)
       }).panHandlers,
     };
   });
-  useEffect(() => { Object.assign(pan.g, { x, width, events: p.events, onScrub: p.onScrub }); });
+  useEffect(() => { Object.assign(pan.g, { x, width, events: p.events, onScrub: p.onScrub }); }, [pan, x, width, p.events, p.onScrub]);
   return (
     <View style={{ borderTopWidth: 1, borderColor: F.edge, backgroundColor: F.panel, paddingHorizontal: space[4], paddingTop: space[2], paddingBottom: space[3], gap: space[2] }}>
       <RangeSheet {...p} />

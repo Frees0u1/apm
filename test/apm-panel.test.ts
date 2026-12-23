@@ -1979,3 +1979,67 @@ test("apm server: watch and watchSidebar aborting during pending checkRepo or in
   await new Promise((r) => setImmediate(r));
   assert.equal(f2.calls.length, callsBefore, "no listener remains after abort");
 });
+
+test("apm server: forgetRepo drops the last read of a repository, whatever the case of its name (#1665)", async () => {
+  const h = held();
+  const apm = createApm(h.deps);
+  await apm.read("acme/widgets", "status", true);
+  apm.forgetRepo("ACME/Widgets");
+  h.clockAt.now += 4_000;
+  const release = h.hold();
+  const got: unknown[] = [];
+  const ctl = new AbortController();
+  void apm.watch("acme/widgets", "status", (e) => void got.push(e), ctl.signal);
+  await settle();
+  assert.equal(got.length, 0, "no last read is pushed first after the repository was forgotten");
+  release();
+  await settle();
+  ctl.abort();
+});
+
+test("apm server: a read still running when its repository is forgotten does not bring its last read back (#1665)", async () => {
+  const h = held();
+  const apm = createApm(h.deps);
+  const release = h.hold();
+  const running = apm.read("acme/widgets", "status", true);
+  await settle();
+  apm.forgetRepo("acme/widgets");
+  release();
+  await running;
+  await settle();
+  h.clockAt.now += 4_000;
+  const release2 = h.hold();
+  const got: unknown[] = [];
+  const ctl = new AbortController();
+  void apm.watch("acme/widgets", "status", (e) => void got.push(e), ctl.signal);
+  await settle();
+  assert.equal(got.length, 0, "the read that settled after the forget left no last read");
+  release2();
+  await settle();
+  ctl.abort();
+});
+
+test("apm server: a read still running when its repository is forgotten leaves no last output, so the next read parses again (#1665)", async () => {
+  const h = held();
+  const apm = createApm(h.deps);
+  const release = h.hold();
+  const running = apm.read("acme/widgets", "status", true);
+  await settle();
+  apm.forgetRepo("acme/widgets");
+  release();
+  const stale = await running;
+  await settle();
+  const next = await apm.read("acme/widgets", "status", true);
+  assert.notEqual(stale.panel, null);
+  assert.notStrictEqual(next.panel, stale.panel, "the old read was not kept as the last output: the new read parsed again");
+});
+
+test("apm server: forgetRepo also drops the line reader's entry of the repository (#1665)", async () => {
+  const line = createLineReader({ stateDir: () => null, read: () => null, identity: () => null, snapshot: () => null, log: () => {}, cli: async () => ({}) });
+  const f = fakes({ line });
+  const apm = createApm(f.deps);
+  await f.deps.line.lineBrief("acme/widgets", 1);
+  assert.equal(f.deps.line.servedIdentity("acme/widgets"), null);
+  apm.forgetRepo("acme/widgets");
+  assert.equal(f.deps.line.servedIdentity("acme/widgets"), undefined);
+});

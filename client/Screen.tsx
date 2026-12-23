@@ -242,6 +242,22 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   else if (gate === "onboarding") body = <Onboarding data={data} onRetry={retry} />;
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
+    const openApmConfig = () => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); };
+    // The page of one repository: a switch remounts it, and the guard has asked about its edits before that.
+    const panelPages: Record<NonNullable<typeof panel>, () => ReactNode> = {
+      settings: () => <SettingsView data={data} onRetry={retry} repo={repo} onStats={() => guard(() => { setView("stats"); closeSettings(); })} onNotifications={() => openNotifications()} />,
+      notifications: () => <NotificationsView key={repo} repo={repo} onBack={() => setPanel("settings")} onShowIssue={showIssue} />,
+      "apm-config": () => <ApmConfigPage key={repo} repo={repo} focus={configFocus} onBack={() => guard(closeSettings)} onDirty={reportDirty} />,
+    };
+    // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
+    const viewPages: Record<BoardView, () => ReactNode> = {
+      tasks: () => <TabEnginesProvider repo={repo}><TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} /></TabEnginesProvider>,
+      stats: () => <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />,
+      docs: () => <DocsView key={repo} repo={repo} open={docsOpen?.repo === repo ? docsOpen.path : null} onOpen={(path) => setDocsOpen(path ? { repo, path } : null)} />,
+      agents: () => <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} openRun={apmRun} liteRequest={liteRequest} onConsumeOpenRun={() => setApmRun(null)} onSettings={openApmConfig} />,
+      apm: () => <ApmView repo={repo} onSettings={openApmConfig} openAgent={openAgent} />,
+      reviews: () => <TabEnginesProvider repo={repo}><ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} /></TabEnginesProvider>,
+    };
     body = (
       <RequestsProvider repos={repos} repo={repo} login={data.login}
         openAgent={openAgent}
@@ -260,17 +276,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           <FocusPrContext.Provider value={focusValue}>
           <OpenNeedsContext.Provider value={needsValue}>
           <Animated.View style={[{ flex: 1 }, enter]}>
-          {panel === "settings" ? <SettingsView data={data} onRetry={retry} repo={repo} onStats={() => guard(() => { setView("stats"); closeSettings(); })} onNotifications={() => openNotifications()} />
-            : panel === "notifications" ? <NotificationsView key={repo} repo={repo} onBack={() => setPanel("settings")} onShowIssue={showIssue} />
-            // The page of one repository: a switch remounts it, and the guard has asked about its edits before that.
-            : panel === "apm-config" ? <ApmConfigPage key={repo} repo={repo} focus={configFocus} onBack={() => guard(closeSettings)} onDirty={reportDirty} />
-            // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
-            : view === "tasks" ? <TabEnginesProvider repo={repo}><TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} /></TabEnginesProvider>
-            : view === "stats" ? <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />
-            : view === "docs" ? <DocsView key={repo} repo={repo} open={docsOpen?.repo === repo ? docsOpen.path : null} onOpen={(path) => setDocsOpen(path ? { repo, path } : null)} />
-            : view === "agents" ? <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} openRun={apmRun} liteRequest={liteRequest} onConsumeOpenRun={() => setApmRun(null)} onSettings={() => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); }} />
-            : view === "apm" ? <ApmView repo={repo} onSettings={() => { rememberApmOpener(); setConfigFocus(undefined); setPanel("apm-config"); }} openAgent={openAgent} />
-            : <TabEnginesProvider repo={repo}><ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} /></TabEnginesProvider>}
+          {panel ? panelPages[panel]() : viewPages[view]()}
           </Animated.View>
           </OpenNeedsContext.Provider>
           </FocusPrContext.Provider>
@@ -292,13 +298,16 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
 
 /* ---------- Toolbar: brand and repository, then the engine, requests and settings; the view tabs on a row under it ---------- */
 
+// The list each view's Refresh button reads again; For you (and no view) reads the pull requests.
+const REFRESH_KEY: Record<BoardView, string> = { tasks: "issues", stats: "stats", apm: "config", agents: "line", docs: "docs", reviews: "prs" };
+
 function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
   const { c, compact } = useUi();
   const engines = useContext(RepoEnginesContext);
   // The For you count is the selected repository's; the shell reads no other repository.
   const badge = reviewBadge([engines.get(p.repo.toLowerCase())?.inbox]);
   const qc = useQueryClient();
-  const key = ["apm", p.settings ? "workflows" : p.view === "tasks" ? "issues" : p.view === "stats" ? "stats" : p.view === "apm" ? "config" : p.view === "agents" ? "line" : p.view === "docs" ? "docs" : "prs"];
+  const key = ["apm", p.settings ? "workflows" : p.view ? REFRESH_KEY[p.view] : "prs"];
   // The button spins for its own press only, not for background refetches of the same lists.
   const press = useUserRefresh(() => {
     // Settings and About: the workflow files and issue forms are read from GitHub again, like About › Refresh.

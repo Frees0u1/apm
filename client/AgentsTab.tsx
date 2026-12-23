@@ -19,6 +19,7 @@ import { Segmented } from "./kit";
 import { keptRead, keptWrite, useKept } from "./kept";
 import { AGENTS_MODES, AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE, effectiveMode, type AgentsMode, arrivals, frameScheduler, lineRefresher, nextEventAt, nextSpeed, pendingEnterKey, PRESET_RANGES, rangeQuery, readSpeed, replayEvents, shouldEnterReplay, stepMs, validRangeKey, writeSpeed, type FrameScheduler, type LineData } from "./agents-line";
 import { liveLine } from "./agents-plates";
+import { useLatest } from "./useLatest";
 import { useNow } from "./useNow";
 import { useWebhookStatus } from "./useWebhookStatus";
 
@@ -97,14 +98,13 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   // The decisions (read now, keep the push, read once more, skip the first live) are `lineRefresher` of client/agents-line.ts.
   // It asks the query cache whether a read runs, not this component's render, so no push falls between the two.
   const qc = useQueryClient();
-  const refresh = useRef(readAgain);
-  useEffect(() => { refresh.current = readAgain; });
+  const refresh = useLatest(readAgain);
   const refresher = useRef<ReturnType<typeof lineRefresher> | null>(null);
   useEffect(() => {
     const r = lineRefresher(qc, [...LINE_KEY, repo], () => refresh.current());
     refresher.current = r;
     return () => { r.stop(); refresher.current = null; };
-  }, [qc, repo]);
+  }, [qc, repo, refresh]);
   const onChange = useCallback(() => refresher.current?.push(), []);
   const feed = useSubscription(lineChanged as never, { repo }, onChange);
   useEffect(() => {
@@ -112,8 +112,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   }, [feed.status]);
 
   // The frame scheduler of the replay. The read goes through a ref: the rpc function is new every render.
-  const readLine = useRef(fetchLine);
-  useEffect(() => { readLine.current = fetchLine; });
+  const readLine = useLatest(fetchLine);
   const sched = useRef<FrameScheduler | null>(null);
   useEffect(() => {
     const s = frameScheduler(
@@ -124,7 +123,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
     );
     sched.current = s;
     return () => s.stop();
-  }, [repo]);
+  }, [repo, readLine]);
   // The scheduler follows `at`: a time to read the frame for, or null to drop what it wants.
   // A scrub waits for a newer time (the debounce); Play, Next and a range pick read at once.
   const scrubbed = useRef(false);

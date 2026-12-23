@@ -25,6 +25,7 @@ export function createIntake(deps: IntakeDeps) {
     rows: ctx.list,
     inflight: ctx.inflight,
     reconcile,
+    forgetRepo: ctx.forgetRepo,
     ...createDraftCommands(ctx, agent, filing, rec),
     ...createFiledCommands(ctx, agent, filing, rec),
 

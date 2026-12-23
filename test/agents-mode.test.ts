@@ -50,6 +50,9 @@ test("agents mode: a Lite request reaches a mounted tab and is applied once", ()
 test("agents mode: the toolbar Refresh reads the Runs sections in Lite, and the dialog and tasks open Lite without a run too", () => {
   assert.match(src("Screen.tsx"), /=== "lite"\) return retryLite\(\)/);
   assert.match(src("AgentsLite.tsx"), /setLiteRetry\(retry\)/);
+  // It registers once per `retry`, and `retry` keeps its reference until the view changes (and selects again itself).
+  assert.match(src("AgentsLite.tsx"), /return \(\) => setLiteRetry\(null\); \}, \[retry\]\)/);
+  assert.match(src("useRunsPaging.ts"), /const retry = useCallback\(\(\) => \{ tracker\.retry\(\); tracker\.select\(repo, filter, base, liveIds\); \}, \[tracker, repo, filter, base, liveIds\]\)/);
   const dialog = src("AlreadyRunningDialog.tsx");
   assert.ok(!dialog.includes("OpenApmContext") && !dialog.includes("APM panel") && dialog.includes("OpenRunsContext"));
   assert.match(src("TaskBoard.tsx"), /openRuns\(issue\.repo, run\?\.run\)/);

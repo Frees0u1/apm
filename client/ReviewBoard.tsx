@@ -310,6 +310,24 @@ function ReviewRowBody({ pr, onOpen, openAgent }: { pr: ReviewPr; onOpen(): void
   );
 }
 
+// What each action says once it is done, when it fails and while it runs; `own` comments the repository's approve text.
+const ACT_DONE: Record<PrAct["kind"], (n: number, selfApprove: string) => string> = {
+  accept: (n) => `Accepted #${n}, now ready for review`,
+  own: (n, selfApprove) => `Commented ${selfApprove} on #${n}`,
+  approve: (n) => `Approved #${n}`,
+  // A revise shows its result in the footer, never as a toast.
+  revise: (n) => `Approved #${n}`,
+};
+const ACT_VERB: Record<PrAct["kind"], string> = { accept: "accept", own: "comment on", approve: "approve", revise: "approve" };
+const ACT_PENDING: Record<PrAct["kind"], string> = { accept: "Accepting…", own: "Commenting…", approve: "Approving…", revise: "Sending…" };
+// A refusal for an old head: an accepted design needs its own words.
+const staleMessage = (kind: PrAct["kind"]) => kind === "accept" ? STALE_DESIGN : STALE_HEAD;
+function confirmLabel(confirm: ReturnType<typeof approvalConfirmation>, verb: string): ReactNode {
+  if (confirm.warning) return confirm.confirmLabel;
+  const sha = <Text style={{ fontFamily: MONO }}>{confirm.comment ?? confirm.sha7}</Text>;
+  return <>{confirm.comment ? "Comment" : verb} {sha}</>;
+}
+
 // The review sheet holds the one action, in two steps and pinned to the head commit: Approve on a code review, or
 // Accept on a design review (marks the draft Ready for review). On your own PRs (GitHub forbids self-approval)
 // Approve posts the repository's approve comment instead. Hooks stay out here, in the component that renders the Sheet.
@@ -365,8 +383,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
     // A revise keeps its sheet open and shows the sent message and a refusal in the footer instead.
     onSuccess: (_, { kind }) => {
       if (kind === "revise") { setText(""); return; } // the text stays until it is sent: a refused Send reopens the box with it
-      const text =kind === "accept" ? `Accepted #${pr.number}, now ready for review` : kind === "own" ? `Commented ${selfApprove} on #${pr.number}` : `Approved #${pr.number}`;
-      toast.show(text, { variant: "success" });
+      toast.show(ACT_DONE[kind](pr.number, selfApprove), { variant: "success" });
     },
     onError: (e, { kind }, id) => {
       applied.drop(id);
@@ -374,7 +391,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
         if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
         return;
       }
-      toast.error(`Couldn't ${kind === "accept" ? "accept" : kind === "own" ? "comment on" : "approve"} #${pr.number}. ${isStale(e) ? (kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(e)} Open it in To review to retry.`);
+      toast.error(`Couldn't ${ACT_VERB[kind]} #${pr.number}. ${isStale(e) ? staleMessage(kind) : msg(e)} Open it in To review to retry.`);
       if (isStale(e)) void qc.invalidateQueries({ queryKey: ["apm", "summary", pr.repo, pr.number] });
     },
     // The refetch brings the server's view; the list keeps showing the action until that view has caught up.
@@ -423,7 +440,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
   // and retrying never need a scroll.
   const footer = (
     <>
-      {failed ? <InlineError text={stale ? (failed.variables.kind === "accept" ? STALE_DESIGN : STALE_HEAD) : msg(failed.error)} onRetry={canRetryAct(!!stale, listed) ? () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); } : undefined} /> : null}
+      {failed ? <InlineError text={stale ? staleMessage(failed.variables.kind) : msg(failed.error)} onRetry={canRetryAct(!!stale, listed) ? () => { mut.mutate(failed.variables); if (failed.variables.kind !== "revise") onClose(); } : undefined} /> : null}
       {sent ? <Text accessibilityLabel="Sent message" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
       {boxOpen ? <Multiline label="Message" hideLabel autoFocus initial={text} onChange={setText} /> : null}
       {notice.mounted && confirm.warning ? (
@@ -467,11 +484,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
           {canAct && !boxOpen ? (
             <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending} shrink
               a11y={confirming ? confirm.confirmA11y : design ? `Accept design PR #${pr.number}` : `Approve PR #${pr.number}`}
-              label={pending ? { accept: "Accepting…", own: "Commenting…", approve: "Approving…", revise: "Sending…" }[last!.variables!.kind]
-                : confirming ? (confirm.warning ? confirm.confirmLabel
-                  : confirm.comment ? <>Comment <Text style={{ fontFamily: MONO }}>{confirm.comment}</Text></>
-                  : <>{verb} <Text style={{ fontFamily: MONO }}>{confirm.sha7}</Text></>)
-                : verb}
+              label={pending ? ACT_PENDING[last!.variables!.kind] : confirming ? confirmLabel(confirm, verb) : verb}
               onPress={() => { if (confirmSha !== null) { mut.mutate({ kind: confirm.actionKind, headSha: confirmSha }); onClose(); } else { clearActErrors(qc, actKey); setConfirmSha(sha); } }} />
           ) : null}
         </View>
@@ -479,6 +492,13 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
       </View>
     </>
   );
+
+  // The summary, its error with a retry, or a skeleton while it loads.
+  const summaryArea = (): ReactNode => {
+    if (sum.data) return <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />;
+    if (sum.error) return <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />;
+    return <View style={{ gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>;
+  };
 
   return (
     <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[4] }} footer={footer}>
@@ -510,9 +530,7 @@ function ReviewSheet({ pr, listed, onClose }: { pr: Pr; listed: boolean; onClose
           </View>
         ))}
       </View>
-      {sum.data ? <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />
-        : sum.error ? <InlineError text="Couldn't load summary" onRetry={() => void sum.refetch()} />
-        : <View style={{ gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>}
+      {summaryArea()}
     </>
     </Sheet>
   );

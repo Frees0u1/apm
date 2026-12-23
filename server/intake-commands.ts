@@ -210,7 +210,7 @@ export function createDraftCommands(ctx: IntakeContext, agent: IntakeAgent, fili
             refused = `Couldn't clear this request: ${firstLine(e)}`;
             return;
           }
-          cleared.set(id, meta.attempt);
+          cleared.set(id, { repo: meta.repo, attempt: meta.attempt });
           if (!newest.agent.archivedAt) await h.archive().catch((e) => log(`archive: ${(e as Error).message}`));
         }
         await deps.discard?.(id).catch((e) => log(`discard: ${(e as Error).message}`));

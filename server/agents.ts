@@ -105,6 +105,15 @@ const runIdOf = (r: unknown): string | null => {
 
 type ParsedRecord = { mtimeMs: number; size: number; value: unknown };
 const parsedRecords = new Map<string, Map<string, ParsedRecord>>();
+// A repository left the settings: drop the parsed files of its state directory. The keys are state directories (`<dir>/runs`,
+// `<dir>/<sub>`, `<dir>\0top`, `<dir>\0snapshot`), not repositories.
+export function forgetRepo(repo: string, base = stateBase()): void {
+  const dir = stateDirOf(repo, base);
+  if (!dir) return;
+  for (const key of [...parsedRecords.keys()]) {
+    if (key === dir || key.startsWith(`${dir}${path.sep}`) || key.startsWith(`${dir}\0`)) parsedRecords.delete(key);
+  }
+}
 // The parsed files of one cache key; the records are shared, so callers must not change them.
 function keptOf(key: string): Map<string, ParsedRecord> {
   let kept = parsedRecords.get(key);
