@@ -95,6 +95,28 @@ test("a transport error from list reconnects once for parallel reads, finishes t
   assert.equal((await b.status({ agentId: "a1" })).status, "running");
 });
 
+test("after a reconnect, a complete list still forgets an agent the daemon dropped, failure entry included (#1666)", async () => {
+  const a1 = agent("a1", "r1");
+  const stale = fakeApi({ agents: [a1, agent("a2", "r1")] });
+  const freshAgents = [agent("a2", "r1")];
+  const fresh = fakeApi({ agents: freshAgents });
+  const b = paseoBackend(stale, { reconnect: async () => ({ api: fresh }) });
+  await b.list({ runs: [{ run: "r1" }] });
+  stale.handlers.get("a1")({ event: { type: "turn_failed", provider: "claude", error: "live-err", turnId: "t1" } });
+  assert.equal((await b.status({ agentId: "a1" })).lastFailure.error, "live-err");
+  // The connection breaks, and the daemon deleted a1 meanwhile: the list reconnects and does not return a1.
+  stale.agents.list = fail("Transport closed");
+  const views = await b.list({ runs: [{ run: "r1" }] });
+  assert.deepEqual(views.map((v) => v.handle.agentId), ["a2"]);
+  assert.equal(stale.handlers.size, 0, "the old connection's subscriptions are gone");
+  assert.deepEqual([...fresh.handlers.keys()], ["a2"], "a2 subscribes again on the new connection; a1 does not");
+  // a1's failure entry was forgotten with it: an agent that comes back under that id shows no stale live failure.
+  freshAgents.push(a1);
+  assert.equal((await b.status({ agentId: "a1" })).lastFailure?.error, undefined);
+  b.dispose();
+  assert.equal(fresh.handlers.size, 0, "dispose unsubscribes the entries made again after the reconnect");
+});
+
 test("connectPaseo.reconnect closes a client that failed to connect and keeps the old pair, and closes the old pair after a swap", async () => {
   const { connectPaseo } = await import("../server/paseo-connect.mjs");
   const made = [];
