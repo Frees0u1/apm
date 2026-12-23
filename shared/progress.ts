@@ -6,6 +6,7 @@
 // Reviewer x/y is returned/planned: the planner decides y, x counts the reviewers that reported. "Reviewer —" means the
 // plan asked for none. A skip by the maintainer's approval and a reviewer that never reported are said on hover.
 import { z } from "zod";
+import { shortSha } from "./helpers.mjs";
 
 export const reviewerSlotSchema = z.object({ focus: z.string().nullable(), provider: z.string().nullable(), status: z.string(), wait: z.string().nullable().default(null) });
 export const progressSchema = z.object({
@@ -67,7 +68,7 @@ export function progressOf({ binding = null, stall = null, review = null, planne
   };
 }
 
-const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "start");
+const short = (sha: string | null) => shortSha(sha) || "start";
 
 // The line's parts, in pipeline order. checks and verdict are the card's own fields; they only decide "Ready to approve".
 export function progressParts(p: Progress, { checks, verdict }: { checks: "pass" | "fail" | "pending" | "none"; verdict: "pass" | "fail" | "none" | null }): string[] {

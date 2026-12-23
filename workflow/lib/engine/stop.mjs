@@ -1,5 +1,7 @@
 // Stops an agent the engine no longer wants working. A handle marked `external: true` is a session APM did not create
 // (the maintainer's own): a stop only cancels its running turn and never archives it. Every other handle is archived.
+import { firstLine } from "../../../shared/helpers.mjs";
+
 export const isExternal = (handle) => handle?.external === true;
 
 // `run` (when the caller has one): a suspended run has no turn of APM's in the session, so what runs there is the
@@ -17,7 +19,7 @@ export async function stopForCancel(backend, handle, run, note) {
     await stopAgent(backend, handle, run);
     return { note };
   } catch (e) {
-    return { note: `${note} (archiving its agent failed: ${String(e?.message || e).split("\n")[0]})`, archiveFailed: true };
+    return { note: `${note} (archiving its agent failed: ${firstLine(e)})`, archiveFailed: true };
   }
 }
 

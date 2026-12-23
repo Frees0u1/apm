@@ -4,6 +4,7 @@
 // merged. The v1 personal file (.github/apm.yml) is never read here; `apm-flow migrate` imports it once.
 import crypto from "node:crypto";
 import { ignore } from "../../../shared/ignore.mjs";
+import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
@@ -94,7 +95,7 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
   const base = primary === true ? readRepoBase(stateDir) : null;
   // transient: the layer fell back because a git question failed, so a later read may differ with no file change.
   if (!base) return primary === null && readRepoBase(stateDir) ? { ...fromTree(), transient: true } : fromTree();
-  const label = `origin/${base.branch}@${base.sha.slice(0, 12)}:${EXAMPLE_PATH}`;
+  const label = `origin/${base.branch}@${shortSha(base.sha, 12)}:${EXAMPLE_PATH}`;
   let text;
   try {
     // The file at a commit never changes, so it is read once for each (checkout, commit); a failed read is not kept.
@@ -111,13 +112,13 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
     if (read.text === null) return { raw: null };
     text = read.text;
   } catch (e) {
-    return { ...fromTree(), transient: true, warning: `recorded commit ${base.sha.slice(0, 12)} of ${base.branch} cannot be read (${String(e.stderr || e.message).split("\n")[0]}); the repository config comes from the working tree` };
+    return { ...fromTree(), transient: true, warning: `recorded commit ${shortSha(base.sha, 12)} of ${base.branch} cannot be read (${firstLine(e.stderr || e.message)}); the repository config comes from the working tree` };
   }
   let raw;
   try {
     raw = YAML.parse(text) ?? {};
   } catch (e) {
-    throw new Error(`${label}: not valid YAML: ${e.message.split("\n")[0]}`);
+    throw new Error(`${label}: not valid YAML: ${firstLine(e)}`);
   }
   if (!isObj(raw)) throw new Error(`${label}: the file must be a mapping`);
   return { raw, file: label };

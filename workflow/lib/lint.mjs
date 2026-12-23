@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { COMMANDS } from "./manifest.mjs";
+import { firstLine } from "../../shared/helpers.mjs";
 import { splitFrontmatter } from "./skills.mjs";
 
 // Top-level apm-flow commands; skills may only mention these. The command manifest is their one list.
@@ -26,7 +27,7 @@ export function lintText(text, { kind, dirName, exists = () => true, commands = 
   try {
     ({ data, body } = splitFrontmatter(text));
   } catch (e) {
-    return [`frontmatter is not valid YAML: ${e.message.split("\n")[0]}`];
+    return [`frontmatter is not valid YAML: ${firstLine(e)}`];
   }
   if (!data) return ["frontmatter is not closed with ---"];
   const { name, description, compatibility, metadata } = data;

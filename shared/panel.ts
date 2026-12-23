@@ -4,8 +4,8 @@
 import { z } from "zod";
 import { DISPATCH_ROLES, nodeAt, notAKey, splitKey, validateValue } from "./config-schema.mjs";
 import { poolName } from "./burn-rate.ts";
+import { shortSha as rawShortSha } from "./helpers.mjs";
 import { formatNonBlockingWait, nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
-
 export {
   formatNonBlockingWait, NON_BLOCKING_DEFAULT_MINUTES, NON_BLOCKING_MAX_MINUTES, NON_BLOCKING_MIN_MINUTES,
   nonBlockingSchema, parseNonBlockingWait, userWaitSuspendedSchema,
@@ -598,7 +598,7 @@ export const MERGE_STAGE: Record<MergeStage, { icon: string; word: string; color
   "backing-off": { icon: "RotateCw", word: "backing off", color: "statusWarning" },
   held: { icon: "CirclePause", word: "held", color: "statusWarning" },
 };
-export const shortSha = (s: string | null | undefined) => (s ? s.slice(0, 7) : "-");
+export const shortSha = (s: string | null | undefined) => rawShortSha(s) || "-";
 // The hold card's title and meta. "approved" only when the approval covers the current head: a Blocked hold is
 // checked before any approval, so the entry can carry an older approval or none.
 export const holdTitle = (e: MergeEntry) => `PR #${e.pr} ${e.approvedHead && e.approvedHead === e.head ? "approved, held" : "held"}: ${e.why}`;

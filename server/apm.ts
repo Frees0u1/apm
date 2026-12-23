@@ -10,6 +10,7 @@
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
+import { firstLine as textFirstLine } from "../shared/helpers.mjs";
 import type { LineChanged, SidebarSummary } from "../shared/contracts.ts";
 import type { createLineReader } from "./line.ts";
 import type { ReadArgs, WorkerOp } from "./apm-worker.ts";
@@ -66,7 +67,7 @@ const firstLine = (e: unknown) => {
     const more = e.issues.length > 1 ? ` (+${e.issues.length - 1} more)` : "";
     return `Invalid data (${path}${first.message}${more})`;
   }
-  return String((e as Error)?.message ?? e).split("\n")[0];
+  return textFirstLine(e);
 };
 
 // JSON from the CLI, also when it exits 1 after printing it (config --sources with an invalid layer).
@@ -300,7 +301,7 @@ export function createApm(deps: ApmDeps) {
   const changed = (repo: string) => {
     const want = repo.toLowerCase();
     const keys = new Set<string>([repo]);
-    const repoOf = (key: string) => key.split("\n")[0];
+    const repoOf = (key: string) => textFirstLine(key);
     for (const k of reads.keys()) if (repoOf(k).toLowerCase() === want) keys.add(repoOf(k));
     for (const k of lastGood.keys()) if (repoOf(k).toLowerCase() === want) keys.add(repoOf(k));
     for (const k of writes.keys()) if (k.toLowerCase() === want) keys.add(k);

@@ -13,6 +13,7 @@
 // One decision per stall (its key names the stall and when it was recorded); a stall that is lifted or whose work closed
 // dismisses its open decision. Each decision states the original model, the proposed one, quota now and what every
 // option does. A run that stalled gets a note pointing at the decision, nothing more.
+import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { grantPatternForShape } from "../denial-shape.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
@@ -135,8 +136,8 @@ function supersededStallReason(engine, snap, s, runs, queue, held) {
   if (run.reconciliation?.liveHead === pr.headRefOid) return null;
   const stalledHead = s.kind === "reviewer" ? reviewerHeadOf(run) : (run.targetHead ?? null);
   if (stalledHead && stalledHead === pr.headRefOid) return null;
-  const headInfo = stalledHead ? `obsolete head ${String(stalledHead).slice(0, 12)}` : "unverifiable target head";
-  const currentShort = String(pr.headRefOid).slice(0, 12);
+  const headInfo = stalledHead ? `obsolete head ${shortSha(stalledHead, 12)}` : "unverifiable target head";
+  const currentShort = shortSha(pr.headRefOid, 12);
   if (s.kind === "verifier") {
     const complete = runs.some((r) => r.run !== run.run && r.role === "verifier" && r.ref?.pr === pr.number &&
       r.result?.head === pr.headRefOid && COMPLETED.includes(r.result.status) && r.reconciliation?.status !== "mismatch") ||
@@ -239,7 +240,7 @@ function failureOf(engine, s) {
   if (!r) return null;
   const d = r.delivery ?? {};
   const error = [...(d.evidence ?? [])].reverse().find((e) => e?.error)?.error ?? d.backendError ?? null;
-  return { summary: r.result?.summary ?? null, error: error ? String(error).split("\n")[0].slice(0, 300) : null, run: r.run, report: d.published?.commentUrl ?? null, ...(r.denials?.length ? { denials: r.denials } : {}) };
+  return { summary: r.result?.summary ?? null, error: error ? firstLine(error).slice(0, 300) : null, run: r.run, report: d.published?.commentUrl ?? null, ...(r.denials?.length ? { denials: r.denials } : {}) };
 }
 
 function stalledDecision(engine, s, now, snap = null) {
