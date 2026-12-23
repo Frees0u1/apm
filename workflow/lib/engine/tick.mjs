@@ -256,7 +256,7 @@ export async function brokerPass(engine, { agent = null } = {}) {
     const byAgent = new Map(listed.map((a) => [a.handle?.agentId, a]));
     for (const r of mine) {
       let a = byAgent.get(r.backend.agentId) ?? byRun.get(r.run) ?? null;
-      if (!a && r.backend?.agentId) a = await backend.status(r.backend).catch(() => null);
+      if (!a && r.backend?.agentId) a = await backend.status(r.backend).catch((e) => { ignore("agent status unreadable; the run counts as having no live agent", e); return null; });
       if (!a || a.archived) continue;
       out.runs++;
       noteBypass(engine, r, a);

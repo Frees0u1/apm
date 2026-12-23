@@ -2,6 +2,7 @@
 // (`hookSettings` in the adapter table) support it; for the others the report envelope and routing table are the guard.
 import fs from "node:fs";
 import path from "node:path";
+import { atomicWrite } from "./atomic-write.mjs";
 import { KIT_ROOT } from "./config.mjs";
 import { resolveProvider } from "./providers.mjs";
 
@@ -29,10 +30,7 @@ export function settingsFile(config, provider, scope, root) {
   return scope === "user" ? (typeof d.user === "function" ? d.user() : d.user) : path.join(root, d.project);
 }
 const read = (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {});
-const write = (file, data) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
-};
+const write = (file, data) => atomicWrite(file, `${JSON.stringify(data, null, 2)}\n`);
 
 export function hooks(action, config, provider, scope, root) {
   const file = settingsFile(config, provider, scope, root);

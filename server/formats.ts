@@ -2,6 +2,7 @@ import YAML from "yaml";
 import type { Format, FormatSection } from "../shared/contracts.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { gh } from "./gh.ts";
+import { ttlCache } from "./ttl-cache.ts";
 
 // The kit's issue forms (workflow/templates/github/ISSUE_TEMPLATE), bundled with the board for repositories without
 // forms of their own. test/request.test.ts keeps these copies equal to the files.
@@ -118,15 +119,9 @@ export async function fetchFormats(repo: string, run: Fetch = (a) => gh(a)): Pro
 }
 
 const TTL_MS = 60_000;
-const cache = new Map<string, { at: number; value: Promise<RepoFormats> }>();
+const cache = ttlCache<RepoFormats>({ ttl: TTL_MS, max: 64 });
 export const clearFormatCache = () => cache.clear();
 // Cached with the rest of the workflow: one minute.
 export function repoFormats(repo: string): Promise<RepoFormats> {
-  const hit = cache.get(repo);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
-  const value = fetchFormats(repo);
-  cache.set(repo, { at: Date.now(), value });
-  // A failed fetch evicts only itself, not a newer entry made after a cache clear.
-  value.catch(() => { if (cache.get(repo)?.value === value) cache.delete(repo); });
-  return value;
+  return cache(repo, false, () => fetchFormats(repo));
 }

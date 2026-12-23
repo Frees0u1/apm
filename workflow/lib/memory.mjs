@@ -2,6 +2,7 @@
 // Rules for adding and pruning: workflow/spec/memory.md.
 import fs from "node:fs";
 import path from "node:path";
+import { atomicWrite } from "./atomic-write.mjs";
 import { isTracked, memoryFile } from "./config.mjs";
 import { extractReport, reportDetails, selectReportItem } from "./report.mjs";
 
@@ -106,6 +107,6 @@ export function collectMemoryFile(config, items) {
   if (!fs.existsSync(target)) return { added: 0, skipped: "no verifier memory file" };
   if (target === path.join(root, rel) && isTracked(root, rel)) return { added: 0, skipped: "the memory is tracked: it changes through a PR" };
   const { text, added } = collectProposals(fs.readFileSync(target, "utf8"), verifierProposals(items, config));
-  if (added.length) fs.writeFileSync(target, text);
+  if (added.length) atomicWrite(target, text);
   return { added: added.length };
 }

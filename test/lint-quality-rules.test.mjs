@@ -18,7 +18,7 @@ const hits = async (code, file, ruleId) => {
 test("no new rule of this file is recorded in eslint-suppressions.json except the function-size rules", () => {
   const recorded = JSON.parse(fs.readFileSync(path.join(repo, "eslint-suppressions.json"), "utf8"));
   const rules = new Set(Object.values(recorded).flatMap((r) => Object.keys(r)));
-  for (const rule of ["apm/temp-dir-cleanup", "apm/timer-needs-handle", "apm/effect-needs-cleanup", "no-else-return", "no-lonely-if", "max-nested-callbacks"]) {
+  for (const rule of ["apm/temp-dir-cleanup", "apm/timer-needs-handle", "apm/effect-needs-cleanup", "no-else-return", "no-lonely-if", "max-nested-callbacks", "apm/no-fallback-catch"]) {
     assert.equal(rules.has(rule), false, rule);
   }
 });
@@ -66,6 +66,42 @@ test("effect-needs-cleanup: an effect that starts a timer, listener or controlle
     "nothing started": `${head}export function A() {\n  useEffect(() => {\n    document.title = "x";\n  }, []);\n  return null;\n}\n`,
   };
   for (const [name, code] of Object.entries(ok)) assert.deepEqual(await hits(code, file, rule), [], name);
+});
+
+test("no-fallback-catch: a .catch that only returns null, undefined, [] or {} fails in runtime code", async () => {
+  const rule = "apm/no-fallback-catch";
+  const file = "server/x.mjs";
+  const bad = [
+    "p.catch(() => null)",
+    "p.catch(() => undefined)",
+    "p.catch(() => void 0)",
+    "p.catch(() => [])",
+    "p.catch(() => ({}))",
+    "p.catch((e) => null)",
+    "p.catch(() => { return null; })",
+    "p.catch(function () { return []; })",
+    "p.catch(() => { return; })",
+    "p.catch(function () { return; })",
+  ];
+  for (const call of bad) assert.equal((await hits(`export const r = ${call};\n`, file, rule)).length, 1, call);
+  // Type assertions only change the type: the fallback is still silent. A TypeScript file must exist for the project service.
+  for (const call of ["p.catch(() => [] as string[])", "p.catch(() => ({}) as Record<string, string>)", "p.catch(() => null as string | null)", "p.catch(() => null satisfies string | null)", "p.catch(() => <string[]>[])"]) {
+    assert.equal((await hits(`export const r = ${call};\n`, "server/gh.ts", rule)).length, 1, call);
+  }
+
+  const ok = [
+    'p.catch((e) => { ignore("why", e); return null; })',
+    "p.catch(handler)",
+    "p.catch((e) => { log(e); return null; })",
+    "p.catch((e) => rethrow(e))",
+    "p.catch((e) => void log(e))",
+    "p.catch(() => false)",
+    "p.catch(() => null, extra)",
+  ];
+  for (const call of ok) assert.deepEqual(await hits(`export const r = ${call};\n`, file, rule), [], call);
+  for (const out of ["test/x.mjs", "scripts/x.mjs"]) {
+    assert.deepEqual(await hits("export const r = p.catch(() => null);\n", out, rule), [], `${out} is out of scope`);
+  }
 });
 
 test("flat control flow: no else after return, no lonely if", async () => {

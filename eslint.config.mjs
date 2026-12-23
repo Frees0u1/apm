@@ -9,9 +9,11 @@ import reactHooks from "eslint-plugin-react-hooks";
 import disableNeedsReason from "./eslint/rules/disable-needs-reason.mjs";
 import noIssueRefs from "./eslint/rules/no-issue-refs.mjs";
 import noSilentCatch from "./eslint/rules/no-silent-catch.mjs";
+import noFallbackCatch from "./eslint/rules/no-fallback-catch.mjs";
 import noProviderBranch from "./eslint/rules/no-provider-branch.mjs";
 import maxLines from "./eslint/rules/max-lines.mjs";
 import noSettingsPath from "./eslint/rules/no-settings-path.mjs";
+import noDirectWrite from "./eslint/rules/no-direct-write.mjs";
 import noStateFs from "./eslint/rules/no-state-fs.mjs";
 import noStyleLiteral from "./eslint/rules/no-style-literal.mjs";
 import tempDirCleanup from "./eslint/rules/temp-dir-cleanup.mjs";
@@ -24,9 +26,11 @@ const apm = {
     "no-issue-refs": noIssueRefs,
     "disable-needs-reason": disableNeedsReason,
     "no-silent-catch": noSilentCatch,
+    "no-fallback-catch": noFallbackCatch,
     "no-provider-branch": noProviderBranch,
     "max-lines": maxLines,
     "no-settings-path": noSettingsPath,
+    "no-direct-write": noDirectWrite,
     "no-state-fs": noStateFs,
     "no-style-literal": noStyleLiteral,
     "temp-dir-cleanup": tempDirCleanup,
@@ -40,7 +44,7 @@ const apm = {
 // once the file is under MAX_LINES. test/lint-rules.test.mjs fails on a pin above the file's real length.
 export const MAX_LINES = 1000;
 export const MAX_LINES_PINS = {
-  "bin/cli.mjs": 1569,
+  "bin/cli.mjs": 1566,
 };
 
 const TS = "**/*.{ts,tsx,mts}";
@@ -360,6 +364,22 @@ for (const block of [
     rules: { "apm/no-settings-path": "error" },
   },
   {
+    // Its own block: only atomic-write.mjs and the recorded allowlist of non-shared or special-flag writers may call writeFileSync.
+    name: "apm: no direct write",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs"],
+    ignores: [
+      "workflow/lib/atomic-write.mjs",
+      "workflow/lib/mutex.mjs", // exclusive wx lockfile creation and stale takeover
+      "workflow/lib/permissions.mjs", // create-if-absent (wx) initial permission profile
+      "workflow/lib/github.mjs", // private temporary payload file inside mkdtempSync for gh --input
+      "workflow/lib/prassets.mjs", // files inside a throwaway mkdtempSync git checkout before pushing pr-assets
+      "workflow/lib/engine/state/activity.mjs", // writes to an open fd with fsyncSync before inventory check and rename
+      "workflow/lib/engine/state/files.mjs", // hard-link / newer-timestamp swap during legacy run migration
+    ],
+    plugins: { apm },
+    rules: { "apm/no-direct-write": "error" },
+  },
+  {
     // Its own block: the files backend and its helpers are the one place that builds a path under the state directory.
     name: "apm: no state fs",
     files: ["workflow/**/*.mjs", "bin/**/*.mjs"],
@@ -382,6 +402,13 @@ for (const block of [
     files: ["workflow/**/*.mjs", "bin/**/*.mjs", "scripts/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}"],
     plugins: { apm },
     rules: { "apm/temp-dir-cleanup": "error", "apm/timer-needs-handle": "error" },
+  },
+  {
+    // Runtime code only: a `.catch` that just returns a fallback says why with `ignore()`. test/ and scripts/ are out of scope.
+    name: "apm: no fallback catch",
+    files: ["workflow/**/*.mjs", "bin/**/*.mjs", "server/**/*.{ts,mts,mjs}", "index.server.ts", "shared/**/*.{ts,mts,mjs}", "client/**/*.{ts,tsx}"],
+    plugins: { apm },
+    rules: { "apm/no-fallback-catch": "error" },
   },
   {
     name: "apm: effect needs cleanup",
