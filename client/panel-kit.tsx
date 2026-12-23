@@ -32,20 +32,41 @@ export function Group({ children, outline }: { children: ReactNode; outline?: st
 }
 
 type RowProps = {
-  children?: ReactNode; first?: boolean; highlight?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean; expanded?: boolean;
+  children?: ReactNode; first?: boolean; dense?: boolean; highlight?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean; expanded?: boolean;
   icon?: string; vendor?: Vendor | null; iconColor?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
 };
 
 // The one row anatomy of every panel: icon, then title (with a tag) and meta on the left, actions on the right (under the text
 // on compact). `children` is extra content under the line (a meter, a body); a row without icon or title is just a padded box.
+// `dense` renders a compact one-line key-value row for secondary static facts.
 export function Row(p: RowProps) {
   const { c, compact } = useUi();
-  const style = { paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2], borderTopWidth: p.first ? 0 : 1, borderColor: c.border, minHeight: compact ? 48 : 44, ...(p.highlight ? { backgroundColor: c.surface2 } : null) } as const;
-  const body = <>{p.icon || p.title !== undefined || p.right ? <RowLine {...p} /> : null}{p.children}</>;
+  const minHeight = p.dense ? (p.onPress ? (compact ? 44 : 36) : 34) : (compact ? 48 : 44);
+  const style = { paddingHorizontal: space[4], paddingVertical: p.dense ? space[2] : space[3], gap: space[2], borderTopWidth: p.first ? 0 : 1, borderColor: c.border, minHeight, ...(p.highlight ? { backgroundColor: c.surface2 } : null) } as const;
+  const body = p.dense
+    ? <>{p.icon || p.title !== undefined || p.meta !== undefined || p.right ? <DenseRowLine {...p} /> : null}{p.children}</>
+    : <>{p.icon || p.title !== undefined || p.right ? <RowLine {...p} /> : null}{p.children}</>;
   if (!p.onPress) return <View style={style}>{body}</View>;
   const { checked, expanded } = p;
   const state = checked !== undefined ? { checked } : expanded !== undefined ? { expanded } : undefined;
   return <Press accessibilityRole={p.role ?? "button"} accessibilityLabel={p.label} accessibilityState={state} onPress={p.onPress} style={style}>{body}</Press>;
+}
+
+function DenseRowLine(p: RowProps) {
+  const { c } = useUi();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], flexShrink: 0 }}>
+        {p.icon ? (p.vendor ? <VendorMark vendor={p.vendor} size={14} /> : <Icon name={p.icon} size={14} color={p.iconColor ?? c.foregroundMuted} />) : null}
+        {typeof p.title === "string"
+          ? <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "500", color: c.foregroundMuted }}>{p.title}</Text>
+          : p.title}
+      </View>
+      {p.meta ? <Text style={{ flex: 1, minWidth: 0, textAlign: "right", fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: p.metaColor ?? c.foreground }}>{p.meta}</Text> : <View style={{ flex: 1 }} />}
+      {p.right}
+      {p.onPress && p.expanded === undefined ? <Icon name="ChevronRight" size={14} color={c.foregroundMuted} /> : null}
+    </View>
+  );
 }
 
 function RowLine(p: RowProps) {

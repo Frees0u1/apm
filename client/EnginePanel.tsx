@@ -105,40 +105,40 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
   const folded = foldedRows(compact, { host: !!health?.host, github: !!rate, profile: !!panel?.profile, provider: !!reason }, !!rate?.limited);
   const at = (k: FoldKey, row: ReactNode) => (folded.includes(k) ? null : row);
   const inFold = (k: FoldKey, row: ReactNode) => (folded.includes(k) ? row : null);
-  const hostRow = health?.host ? <Row key="host" icon="Server" title="Host" meta={health.host} /> : null;
-  const githubRow = rate ? <Row key="github" icon="Github" vendor="github" title="GitHub" meta={rate.text} metaColor={rate.limited ? c.statusDanger : undefined} /> : null;
+  const hostRow = health?.host ? <Row key="host" dense icon="Server" title="Host" meta={health.host} /> : null;
+  const githubRow = rate ? <Row key="github" dense icon="Github" vendor="github" title="GitHub" meta={rate.text} metaColor={rate.limited ? c.statusDanger : undefined} /> : null;
   const profileRow = panel?.profile ? <ProfileRow key="profile" profile={panel.profile} onPress={p.onSettings} /> : null;
-  const providerRow = reason ? <Row key="provider" icon="Shuffle" title="Supervisor provider" meta={`${panel?.supervisor?.provider ?? ""} · ${reason}`} /> : null;
+  const providerRow = reason ? <Row key="provider" dense icon="Shuffle" title="Supervisor provider" meta={`${panel?.supervisor?.provider ?? ""} · ${reason}`} /> : null;
   const names = { host: "Host", github: "GitHub", profile: "Profile", provider: "Supervisor provider" } as const;
   return (
     <Group>
       <Row first icon="Info" title={<Text selectable style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{p.h.line}</Text>} />
-      {at("host", hostRow)}
-      {at("github", githubRow)}
-      {at("profile", profileRow)}
+      {p.actions}
       {p.h.state !== "unset" ? (
-        <Row icon="Bot" title="Supervisor">
+        <Row icon="Bot" title="Supervisor" right={
           <SupervisorModeSwitch mode={panelSupervisorMode(panel)} disabled={!!p.a.busy} onSelect={(m) => void p.a.act(`supervisor:${m}`, () => setMode({ repo: p.repo, mode: m }))} />
-        </Row>
+        } />
       ) : null}
       {p.h.state !== "unset" ? (
-        <Row icon="FastForward" title="Non-blocking">
+        <Row icon="FastForward" title="Non-blocking" right={
           <NonBlockingControl
             state={panel?.nonBlocking}
             disabled={!!p.a.busy}
             onToggle={(enabled) => void p.a.act(`non-blocking:${enabled ? "on" : "off"}`, () => setNonBlocking({ repo: p.repo, enabled }))}
             onSaveWait={(wait) => void p.a.act(`non-blocking:wait:${wait}`, () => setNonBlocking({ repo: p.repo, wait }))}
           />
-        </Row>
+        } />
       ) : null}
       {(panel?.supervisorDeadLetters ?? 0) > 0 ? <Row icon="TriangleAlert" title={`${panel?.supervisorDeadLetters} dead ${panel?.supervisorDeadLetters === 1 ? "letter" : "letters"}`} /> : null}
       {quiet ? <Row icon="Clock" title={quiet.until ? `Quiet until ${new Date(quiet.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "Quiet"} meta={`supervisor ${quiet.reason}`} /> : null}
+      {at("host", hostRow)}
+      {at("github", githubRow)}
+      {at("profile", profileRow)}
       {at("provider", providerRow)}
       {folded.length ? (
-        <Row expanded={open} onPress={() => setOpen((v) => !v)} label={`Details, ${folded.map((k) => names[k]).join(", ")}`} icon="ChevronDown" title="Details" />
+        <Row dense expanded={open} onPress={() => setOpen((v) => !v)} label={`Details, ${folded.map((k) => names[k]).join(", ")}`} icon="ChevronDown" title="Details" />
       ) : null}
       {open ? <>{inFold("host", hostRow)}{inFold("github", githubRow)}{inFold("profile", profileRow)}{inFold("provider", providerRow)}</> : null}
-      {p.actions}
     </Group>
   );
 }
@@ -147,7 +147,7 @@ function ProfileRow({ profile, onPress }: { profile: { name?: string | null; ove
   const { c } = useUi();
   const overrides = profile.overrides ? plural(profile.overrides, "override") : null;
   return (
-    <Row onPress={onPress} label={`Profile ${profile.name ?? "none"}, ${plural(profile.overrides, "override")}. Open the APM configuration`} icon="SlidersHorizontal" title="Profile"
+    <Row dense onPress={onPress} label={`Profile ${profile.name ?? "none"}, ${plural(profile.overrides, "override")}. Open the APM configuration`} icon="SlidersHorizontal" title="Profile"
       meta={`${profile.name ?? "no profile"}${overrides ? ` · ${overrides}` : ""}`} metaColor={overrides ? c.statusWarning : undefined} />
   );
 }
