@@ -201,8 +201,7 @@ async function stopLiveRuns(cli, { k, m }, { dir, store, res }) {
       k.ignore("no Paseo daemon reachable: the pause is recorded without touching live agents", e);
     }
   }
-  await m.withPaseo(() => paseo, async () => {
-    const backend = paseo ? m.paseoBackend(paseo.api, { client: paseo.client, log: (msg) => cli.errPrint(msg) }) : null;
+  await m.withPaseo(() => paseo, () => m.withBackend(paseo ? m.paseoBackend(paseo.api, { client: paseo.client, log: (msg) => cli.errPrint(msg) }) : null, async (backend) => {
     const { stopped, deferred } = await m.stopRunsForHardOff(
       { dir, now: () => Date.now() },
       res.entry,
@@ -212,7 +211,7 @@ async function stopLiveRuns(cli, { k, m }, { dir, store, res }) {
     if (stopped.length) lines.push(`stopped ${stopped.length} live ${runsWord(stopped.length)}: ${stopped.map((s) => `${s.run} (${s.role} ${runTarget(s)})`).join(", ")}`);
     if (deferred.length) lines.push(`${deferred.length} live Paseo ${runsWord(deferred.length)} will be stopped on the next engine tick (Paseo daemon unreachable from CLI)`);
     cli.print(lines.join("\n"));
-  });
+  }));
 }
 
 async function pause(cli, { k, v2, m }, { store, root, provider, by }) {
@@ -229,8 +228,8 @@ async function pause(cli, { k, v2, m }, { store, root, provider, by }) {
 }
 
 export async function pauseResume(cli) {
-  const [k, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns }, { overQuotaTargets, heldQuotaTargets, readUsage }, { paseoBackend, withPaseo }, { firstLine }] = await Promise.all([cli.kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), lib("engine/backends/paseo"), need("../../../shared/helpers.mjs")]);
-  const m = { refreshRepoBase, requeueStoppedRuns, stopRunsForHardOff, ACTIVE_STATES, listRuns, overQuotaTargets, heldQuotaTargets, readUsage, paseoBackend, withPaseo, firstLine };
+  const [k, v2, { refreshRepoBase }, { requeueStoppedRuns, stopRunsForHardOff }, { ACTIVE_STATES, listRuns }, { overQuotaTargets, heldQuotaTargets, readUsage }, { paseoBackend, withBackend, withPaseo }, { firstLine }] = await Promise.all([cli.kit(), lib("config/commands"), lib("config/repo-base"), lib("engine/control"), lib("engine/runs"), lib("engine/quota"), lib("engine/backends/paseo"), need("../../../shared/helpers.mjs")]);
+  const m = { refreshRepoBase, requeueStoppedRuns, stopRunsForHardOff, ACTIVE_STATES, listRuns, overQuotaTargets, heldQuotaTargets, readUsage, paseoBackend, withBackend, withPaseo, firstLine };
   const { store, root, primary } = k.v2ctx();
   if (cli.sub && !cli.sub.startsWith("-")) cli.fail(await cli.usage(cli.cmd));
   const scope = { store, root, primary, provider: cli.option("--provider"), by: k.byLogin(root) };

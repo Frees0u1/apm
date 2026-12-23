@@ -12,7 +12,7 @@ import path from "node:path";
 import { trackDirs } from "./broker-dirs.mjs";
 import { unquoted } from "./broker-text.mjs";
 import { figmaUpload } from "./broker-figma.mjs";
-import { SPAWN_IN_CODE, escapes, isLocal, outsideRead, treeFiles } from "./broker-local.mjs";
+import { SPAWN_IN_CODE, escapes, isLocal, outsideRead, skillRun, treeFiles } from "./broker-local.mjs";
 import { bypassesGithubPrivacyWrapper } from "./broker-privacy.mjs";
 import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, ghApiCap, outputOutside, prepare, unsafePart } from "./broker-classify.mjs";
 import { cdTarget, expands, inMemoryDir, inTree, knownOutside, ownProjectDir, readTarget, readable } from "./broker-paths.mjs";
@@ -132,7 +132,7 @@ function commandUnit(part, partCtx, f, figma) {
     memory: !bad && !!git && !opts.length && memorySed(part, partCtx),
     kind: "command", escapes: escapes(part, partCtx), words, cmd: words.join(" "), c,
     cap: c?.cap ?? (local || files ? "write" : undefined),
-    pin: !!c?.pin, scratch: !!f.media, treeFiles: files, local, outside: f.outside, outputOutside: !!f.outputOutside,
+    pin: !!c?.pin, scratch: !!f.media, treeFiles: files, local, skill: f.skill, outside: f.outside, outputOutside: !!f.outputOutside,
     heredoc: part.redirects.some((r) => r.op === "<<"),
     envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name),
     rawScan: opts.includes(UNREADABLE_COMMAND),
@@ -156,8 +156,9 @@ function unitIn(part, idx, cand, cands, env) {
   const files = unnamed && !partCtx.leaves && treeFiles(words, partCtx);
   const local = isLocalPart(part, { c, media, opts }, partCtx);
   const outside = unnamed && !!git && !local && outsideRead(withoutWrappers(words), partCtx);
+  const skill = local && skillRun(part, withoutWrappers(part.words), partCtx);
   const outputOut = !bad && !!git && !opts.length && outputOutside(git, partCtx);
-  return commandUnit(part, partCtx, { c, media, opts, files, local, outside, words, bad, git, outputOutside: outputOut }, figma);
+  return commandUnit(part, partCtx, { c, media, opts, files, local, skill, outside, words, bad, git, outputOutside: outputOut }, figma);
 }
 
 const rank = (u) => (!u.c && !u.local && !u.treeFiles && !u.scratch ? 3 : u.unsafe ? 2 : u.cap === "read" ? 0 : 1);
@@ -278,7 +279,7 @@ function wholeLine(req, units, run, ctx) {
   if (!heredocs.length || units.every((u) => u.heredoc && u.kind === "command" && /^(?:cat|tee)$/.test(u.words?.[0]))) whole.credCmd = scanText(req.command);
   const inv = invariant(whole, run.role, ctx);
   if (inv === "credentials") return { credentials: true, invariantText: false };
-  if (inv || spawnText(req.command, units)) for (const u of units) if (u.local || u.heredoc) Object.assign(u, { local: false, cap: u.local ? u.c?.cap : undefined, unsafe: true });
+  if (inv || spawnText(req.command, units)) for (const u of units) if (u.local || u.heredoc) Object.assign(u, { local: false, skill: false, cap: u.local ? u.c?.cap : undefined, unsafe: true });
   return { credentials: false, invariantText: Boolean(inv) };
 }
 
@@ -288,6 +289,9 @@ const RULE_DECISION = new Map([["ask", "pending"], ["allow", "approve"]]);
 // The kit's free Figma MCP tools write to the user's Figma account, so they need the policy's `write` too.
 function narrowed(r, u, figma, policy) {
   if (r?.tier !== 2 || r.decision !== "allow") return r;
+  // A skill's script (rule `skill-script`) is the tool a read-only role was given: the rule refuses a write redirect, so the
+  // `write` the local command carries does not need the policy's `write`.
+  if (u.skill && r.match === "skill-script") return r;
   if ((u.cap || figma) && !u.pin && !r.beyondPolicy && !policy.caps.includes(figma ? "write" : u.cap)) return null;
   return u.kind === "mcp" && !r.beyondPolicy && !policy.caps.includes("write") ? null : r;
 }
