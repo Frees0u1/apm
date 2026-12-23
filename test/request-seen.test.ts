@@ -49,6 +49,21 @@ test("a refused call puts the old state back and leaves nothing in flight", () =
   assert.deepEqual(t.size(), { mine: 0, seen: 1 });
 });
 
+test("a refusal after the feed reported a newer status keeps that status, so its toast does not repeat", () => {
+  const t = createRequestSeen();
+  t.begin("a", "drafting");
+  t.observe([row("a", "preview")]);
+  const undo = t.begin("a", "filing");
+  assert.deepEqual(t.observe([row("a", "failed")]), [{ id: "a", to: "failed" }]);
+  undo(); // confirm rejects after the feed already said failed
+  assert.deepEqual(t.observe([row("a", "failed")]), []);
+  // Retry that rejects after the feed showed filed
+  const retry = t.begin("a", "filing");
+  assert.deepEqual(t.observe([row("a", "filed")]), [{ id: "a", to: "filed" }]);
+  retry();
+  assert.deepEqual(t.observe([row("a", "filed")]), []);
+});
+
 test("Requests.tsx delegates to the helper and keeps no collections of its own", () => {
   const src = readFileSync(new URL("../client/Requests.tsx", import.meta.url), "utf8");
   assert.match(src, /createRequestSeen/);

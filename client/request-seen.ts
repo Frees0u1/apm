@@ -36,6 +36,8 @@ export function createRequestSeen() {
       mine.add(id);
       seen.set(id, status);
       return () => {
+        // The feed has reported a newer status since: that one stands, and the id stays ours.
+        if (seen.get(id) !== status) return;
         if (!wasMine) mine.delete(id);
         if (before === undefined) seen.delete(id);
         else seen.set(id, before);
